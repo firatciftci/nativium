@@ -72,9 +72,51 @@ jobs:
           path: hermes-android
           if-no-files-found: error
 
+  android-decoders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Enable pnpm
+        run: |
+          npm install --global --force corepack@0.37.0
+          corepack enable pnpm
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ndk;30.0.16248370
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install Ninja
+        run: sudo apt-get install --yes ninja-build
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/nativium/decoders/vpx*/arm64-v8a
+            ~/.cache/nativium/decoders/vpx*/x86_64
+          key: android-decoders-${{ hashFiles('scripts/build-android-decoders.ts') }}
+      - name: Build the decoders
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/30.0.16248370 node scripts/build-android-decoders.ts "$RUNNER_TEMP" arm64-v8a x86_64
+      - name: Collect the libraries
+        run: |
+          for dir in ~/.cache/nativium/decoders/vpx*; do
+            mkdir -p "android-decoders/$(basename "$dir")"
+            cp -R "$dir/arm64-v8a" "$dir/x86_64" "android-decoders/$(basename "$dir")/"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-decoders
+          path: android-decoders
+          if-no-files-found: error
+
   windows:
     name: ${{ matrix.binding }}
-    needs: [hermesc, hermes-android]
+    needs: [hermesc, hermes-android, android-decoders]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -117,6 +159,10 @@ jobs:
         with:
           name: hermes-android
           path: hosts/android/hermes
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-decoders
+          path: ~/.cache/nativium/decoders
       - name: Check hermesc against the Mac's bytecode
         run: node scripts/hermes.ts check packages/cli/hermesc/${{ matrix.hermesc }}
       - name: Build the binding

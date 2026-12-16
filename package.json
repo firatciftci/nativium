@@ -13,7 +13,7 @@
     "specs": "node scripts/specs.ts",
     "header": "cbindgen --config crates/core/cbindgen.toml --crate nativium-core --output crates/core/include/nativium.h crates/core && cbindgen --config crates/crypto/cbindgen.toml --crate nativium-crypto --output crates/core/include/nativium_crypto.h crates/crypto",
     "build:node": "node scripts/heavy.ts node scripts/build-node.ts",
-    "pack": "node scripts/heavy.ts node scripts/pack.ts",
+    "pack": "node scripts/heavy.ts --mem=20000 node scripts/pack.ts",
     "dev-app:ios": "node scripts/heavy.ts node scripts/build-dev-ios.ts",
     "dev-app:android": "node scripts/heavy.ts node scripts/build-dev-android.ts",
     "compile-hosts": "node scripts/heavy.ts node scripts/compile-hosts.ts",
