@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Assigning to a const throws when it runs
+
+- Hermes rejected code that assigns to a `const`, a class's own name, an import, or (in strict mode) a function expression's own name at compile time with `SyntaxError: invalid assignment left-hand side`, so the whole script or module failed to load. V8 compiles such code and throws `TypeError: Assignment to constant variable.` only when the assignment runs. The Hermes patch `0051` drops the compile-time check (Hermes already skipped it for test262) and gives the run-time error V8's message.
+- In sloppy mode, an assignment to a function expression's own name now does nothing, as the spec says, whereas Hermes used to store the value. When the compiler can prove that the assignment comes before the declaration, the temporal dead zone check throws a `ReferenceError` first, as in V8.
+- `test/hermes/const-assignment.js` compares 13 cases with Chromium.
+
 ### 2026-12-14: Change array by copy
 
 - Hermes patch `0050` adds `Array.prototype.toSorted` and the typed array `toReversed`, `toSorted`, and `with`, so the globals no longer load their core-js modules. The typed array methods make a new array of the same type, without `Symbol.species`, as the spec says. `sort` and `toSorted` throw V8's TypeError when the comparison function is neither a function nor `undefined`.
