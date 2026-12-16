@@ -58,6 +58,10 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .cols .collapsed { border-collapse: collapse; border: 3px solid rgb(30 60 200); margin-left: 0.4px; }
 .cols.short { height: 44px; }
 .collapsed td { height: 14px; border: 1px solid rgb(30 200 60); }
+.sub { display: grid; grid-template-columns: 1fr 2fr 1.5fr; grid-template-rows: auto auto; gap: 2.3px; }
+.sub > div { grid-column: 1 / 4; grid-row: span 2; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; padding: 1.7px; background: rgb(220 220 220); }
+.sub b { margin: 0; height: 9.4px; }
+.sub b:nth-child(2) { grid-row: 2; grid-column: 2 / 4; height: 6.3px; background: rgb(30 60 200); }
 .collapsed .wide { border: 4px solid rgb(40 40 40); }
 .g > :nth-child(n+5) { order: 1; }
 .g > .list { order: 0; margin: 0; list-style: disc outside; font: 16px/20px sans-serif; }
@@ -198,6 +202,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe scoped"><b></b><div class="stop"><b></b></div><div><style>@scope { b { background: rgb(30 60 200); } }</style><b></b></div></div>
 <div class="probe imaged"><i></i><u></u><s></s></div>
 <div class="probe live"><b id="sn-live"></b><i id="sn-shown"></i></div>
+<div class="probe sub"><div><b></b><b></b><b></b></div></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
