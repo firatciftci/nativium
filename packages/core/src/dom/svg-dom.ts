@@ -245,6 +245,7 @@ const FOCUS_GROUP = new Set([
   "menu",
   "menubar",
   "none",
+  "nowrap",
 ]);
 const RENDERED = new Set([
   "a",

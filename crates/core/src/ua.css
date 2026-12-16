@@ -170,8 +170,12 @@ noembed,
 noframes,
 param,
 rp,
-[hidden] {
+[hidden]:not([hidden="until-found" i]) {
   display: none;
+}
+
+[hidden="until-found" i] {
+  content-visibility: hidden;
 }
 
 body {

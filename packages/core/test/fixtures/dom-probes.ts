@@ -2484,6 +2484,91 @@ export const probes: Record<string, () => unknown> = {
     style.remove();
     return out;
   },
+  fontFaceRuleText() {
+    const style = document.createElement("style");
+    style.textContent =
+      "@font-face { font-family: X; font-width: 75%; font-size: 1px; font-language-override: normal; subscript-size-override: 10%; size-adjust: 90%; }";
+    document.head.append(style);
+    const text = style.sheet?.cssRules[0]?.cssText;
+    style.remove();
+    return text;
+  },
+  hiddenValues() {
+    const div = document.createElement("div");
+    document.body.append(div);
+    const seen: Array<unknown> = [];
+    for (const value of [
+      "until-found",
+      "UNTIL-FOUND",
+      "",
+      "x",
+      0,
+      1,
+      NaN,
+      true,
+      false,
+    ]) {
+      div.hidden = value as boolean;
+      seen.push(
+        div.getAttribute("hidden"),
+        div.hidden,
+        getComputedStyle(div).display,
+      );
+    }
+    div.setAttribute("hidden", "Until-Found");
+    seen.push(div.hidden, getComputedStyle(div).contentVisibility);
+    div.remove();
+    return seen;
+  },
+  legacyPresentationHints() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<table align="center" width="100"></table><table align="right"><tr><td align="middle" valign="top">a</td><th align="absmiddle">b</th><td align="left">c</td></tr></table><textarea wrap="off"></textarea><textarea wrap="hard"></textarea>';
+    document.body.append(host);
+    document.body.setAttribute("leftmargin", "3");
+    document.body.setAttribute("marginheight", "4");
+    const read = (
+      selector: string,
+      names: Array<string>,
+    ): Array<string> | null => {
+      const target = host.querySelector(selector);
+      if (target == null) return null;
+      const computed = getComputedStyle(target);
+      return names.map((name) => computed.getPropertyValue(name));
+    };
+    const body = getComputedStyle(document.body);
+    const seen = [
+      read("table:nth-of-type(2)", ["float"]),
+      read("td", ["text-align", "vertical-align"]),
+      read("th", ["text-align"]),
+      read("td:last-child", ["text-align"]),
+      read("table", ["margin-left", "margin-right", "float"]),
+      read("textarea", [
+        "white-space-collapse",
+        "text-wrap-mode",
+        "overflow-wrap",
+      ]),
+      read("textarea:last-of-type", [
+        "white-space-collapse",
+        "text-wrap-mode",
+        "overflow-wrap",
+      ]),
+      [body.marginLeft, body.marginRight, body.marginTop, body.marginBottom],
+    ];
+    document.body.removeAttribute("leftmargin");
+    document.body.removeAttribute("marginheight");
+    host.remove();
+    return seen;
+  },
+  propertyRuleLastDescriptor() {
+    const style = document.createElement("style");
+    style.textContent =
+      '@property --a { syntax: "*"; inherits: false; initial-value: 0px; syntax: "<length>"; inherits: true; }';
+    document.head.append(style);
+    const text = style.sheet?.cssRules[0]?.cssText;
+    style.remove();
+    return text;
+  },
   fontFaceWithoutSource() {
     const style = document.createElement("style");
     style.textContent =
