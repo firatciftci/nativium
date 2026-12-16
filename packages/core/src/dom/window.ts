@@ -192,6 +192,7 @@ import { onPrintMedia, printDocument } from "./print.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
+import { installSmil } from "./smil.ts";
 import { installStorageEvents } from "./storage-events.ts";
 import { DOMStringMap } from "./string-map.ts";
 import { installStyleMaps } from "./style-map.ts";
@@ -928,6 +929,7 @@ export function installWindow(): void {
   installFrames();
   installStorageEvents();
   installNamedProperties();
+  installSmil();
   if (Object.getPrototypeOf(globalThis) !== Window.prototype)
     Object.setPrototypeOf(globalThis, Window.prototype);
   Reflect.deleteProperty(globalThis, Symbol.toStringTag);

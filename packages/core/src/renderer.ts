@@ -84,6 +84,7 @@ import {
   Selection,
   selectionHooks,
 } from "./dom/selection.ts";
+import { SMIL_TAGS } from "./dom/smil-timing.ts";
 import { createStringMap } from "./dom/string-map.ts";
 import { inlineStyle } from "./dom/style.ts";
 import { installTextSelection } from "./dom/text-selection.ts";
@@ -4457,11 +4458,15 @@ for (const name of ["HTMLElement", "SVGElement", "MathMLElement"])
     handlerDescriptors(GLOBAL_EVENTS, name),
   );
 
+export const smilPresence = { isPresent: false };
+
 function newElement(
   nodeId: number,
   tag: string,
   namespace: string | null = HTML_NAMESPACE,
 ): SNElement {
+  if (namespace === SVG_NAMESPACE && SMIL_TAGS.has(tag))
+    smilPresence.isPresent = true;
   return Reflect.construct(
     SNElement,
     [nodeId, tag, namespace],

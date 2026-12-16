@@ -237,7 +237,7 @@ fn parse_range(json: &Json) -> Result<Edge, ()> {
 
 fn kind_name(a: &Animation) -> &'static str {
     match a.kind {
-        Kind::Script => "script",
+        Kind::Script | Kind::Smil => "script",
         Kind::Css { .. } => "css-animation",
         Kind::Transition(_) => "css-transition",
     }
@@ -306,7 +306,7 @@ impl Engine {
 
     fn relevant(&self, a: &Animation) -> bool {
         let now = self.time();
-        if a.removed || a.target.is_none() {
+        if a.removed || a.target.is_none() || matches!(a.kind, Kind::Smil) {
             return false;
         }
         match a.play_state(now) {
@@ -348,7 +348,7 @@ impl Engine {
                 match a.kind {
                     Kind::Transition(_) => (0, at, a.sequence, a),
                     Kind::Css { index, .. } => (1, at, index as u64, a),
-                    Kind::Script => (2, 0, a.sequence, a),
+                    Kind::Script | Kind::Smil => (2, 0, a.sequence, a),
                 }
             })
             .collect();
@@ -428,6 +428,9 @@ impl Engine {
                 let play = request.get("play").and_then(Json::as_bool).unwrap_or(true);
                 let id = self.animate(target, timing.clone(), frames, false);
                 let i = self.index(id).expect("created");
+                if request.get("smil").and_then(Json::as_bool) == Some(true) {
+                    self.animations[i].kind = Kind::Smil;
+                }
                 self.set_composite(i, composite);
                 if let Some(source) = source {
                     let is_auto = request["timing"]
@@ -484,6 +487,10 @@ impl Engine {
                     "finish" => self.finish(i).map_err(str::to_owned),
                     "cancel" => {
                         self.cancel(i);
+                        if matches!(self.animations[i].kind, Kind::Smil) {
+                            self.remove_animation(i);
+                            return Json::Null;
+                        }
                         Ok(())
                     }
                     "persist" => {

@@ -79,6 +79,8 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .g > .lines ~ .cols { order: 4; }
 .g > .lines ~ .cols ~ .cols { order: 5; }
 .g > .sub { position: absolute; top: 358px; left: 360px; width: 24px; }
+.g > .smil { position: absolute; top: 406px; left: 360px; width: 24px; height: 24px; }
+.smil svg { display: block; }
 .g > .scrolled { order: 1; width: 60px; padding: 2px; border: 0; background: none; font: 16px/20px sans-serif; }
 .carousel { display: flex; width: 60px; height: 24px; overflow: auto; scrollbar-width: none; scroll-marker-group: after; }
 .carousel > b { flex: none; width: 40px; height: 24px; margin: 0; }
@@ -205,6 +207,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe imaged"><i></i><u></u><s></s></div>
 <div class="probe live"><b id="sn-live"></b><i id="sn-shown"></i></div>
 <div class="probe sub"><div><b></b><b></b><b></b></div></div>
+<div class="probe smil"><svg width="24" height="24"><rect width="10" height="24" fill="rgb(200 40 40)"><set attributeName="fill" to="rgb(30 60 200)" /></rect><rect x="12" width="12" height="12" fill="rgb(40 40 40)"><animateTransform attributeName="transform" type="translate" to="0 12" dur="0.01s" fill="freeze" /><animate attributeName="fill-opacity" values="1;0.5" dur="0.01s" fill="freeze" /></rect></svg></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
