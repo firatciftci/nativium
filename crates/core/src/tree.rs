@@ -84,6 +84,7 @@ impl Pseudo {
 }
 
 pub const FIRST_LETTER: &str = "::first-letter";
+pub const FIRST_LINE: &str = "::first-line";
 pub const GENERATED_IMAGE: &str = "::image";
 
 pub fn shows_generated_image(element: &Element) -> bool {
@@ -1274,6 +1275,24 @@ impl Tree {
             if is_pseudo(current) {
                 self.retired.push(current);
             }
+        }
+    }
+
+    pub fn unproxied(&self, id: NodeId) -> NodeId {
+        match self.get(id) {
+            Some(node)
+                if is_pseudo(id)
+                    && matches!(&node.kind, Kind::Element(element) if element.tag == FIRST_LINE) =>
+            {
+                node.parent.unwrap_or(id)
+            }
+            _ => id,
+        }
+    }
+
+    pub fn set_owner(&mut self, id: NodeId, owner: Option<NodeId>) {
+        if let Some(node) = self.get_mut(id) {
+            node.parent = owner;
         }
     }
 

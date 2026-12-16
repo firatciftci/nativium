@@ -126,6 +126,8 @@ pub enum Display {
     TableCaption,
     TableColumn,
     TableColumnGroup,
+    Ruby,
+    RubyText,
 }
 
 impl Display {
@@ -138,6 +140,7 @@ impl Display {
                 | Self::InlineGrid
                 | Self::InlineTable
                 | Self::WebkitInlineBox
+                | Self::Ruby
         )
     }
 
@@ -189,6 +192,8 @@ impl Display {
             Self::TableCaption => "table-caption",
             Self::TableColumn => "table-column",
             Self::TableColumnGroup => "table-column-group",
+            Self::Ruby => "ruby",
+            Self::RubyText => "ruby-text",
         }
     }
 }
@@ -612,6 +617,7 @@ pub struct ComputedStyle {
     pub float: Float,
     pub clear: Float,
     pub flow_root: bool,
+    pub ruby: bool,
     pub inset: [Option<Len>; 4],
     pub width: Option<Len>,
     pub height: Option<Len>,
@@ -1106,6 +1112,7 @@ impl ComputedStyle {
             float: Float::None,
             clear: Float::None,
             flow_root: false,
+            ruby: false,
             inset: [None; 4],
             width: None,
             height: None,
@@ -3153,6 +3160,7 @@ impl ComputedStyle {
             "display" => {
                 self.display = from.display;
                 self.flow_root = from.flow_root;
+                self.ruby = from.ruby;
                 if self.generated.list_item != from.generated.list_item {
                     Rc::make_mut(&mut self.generated).list_item = from.generated.list_item;
                 }
@@ -3536,9 +3544,13 @@ impl ComputedStyle {
                     ["inline-grid"] => Display::InlineGrid,
                     ["-webkit-box"] => Display::WebkitBox,
                     ["-webkit-inline-box"] => Display::WebkitInlineBox,
+                    ["ruby"] | ["inline", "ruby"] => Display::Ruby,
+                    ["block", "ruby"] => Display::Block,
+                    ["ruby-text"] => Display::RubyText,
                     _ => return false,
                 };
                 self.flow_root = parts[0] == "flow-root";
+                self.ruby = matches!(parts.as_slice(), ["block", "ruby"]);
                 let list_item = parts.last() == Some(&"list-item");
                 if self.generated.list_item != list_item {
                     Rc::make_mut(&mut self.generated).list_item = list_item;
@@ -4645,6 +4657,7 @@ impl ComputedStyle {
                 "flow-root list-item".to_owned()
             }
             "display" if self.flow_root && self.display == Display::Block => "flow-root".to_owned(),
+            "display" if self.ruby && self.display == Display::Block => "block ruby".to_owned(),
             "display" if self.generated.list_item && self.display == Display::Block => {
                 "list-item".to_owned()
             }
@@ -5046,6 +5059,62 @@ fn parse_clip(value: &str, units: &Units) -> Option<Option<[Option<f32>; 4]>> {
 fn trim_float(value: f32) -> String {
     values::serialize_number(value)
 }
+
+const FIRST_LINE: &[&str] = &[
+    "background-attachment",
+    "background-blend-mode",
+    "background-clip",
+    "background-color",
+    "background-image",
+    "background-origin",
+    "background-position-x",
+    "background-position-y",
+    "background-repeat",
+    "background-size",
+    "box-shadow",
+    "color",
+    "font-family",
+    "font-feature-settings",
+    "font-kerning",
+    "font-optical-sizing",
+    "font-palette",
+    "font-size",
+    "font-size-adjust",
+    "font-stretch",
+    "font-style",
+    "font-synthesis-small-caps",
+    "font-synthesis-style",
+    "font-synthesis-weight",
+    "font-variant-alternates",
+    "font-variant-caps",
+    "font-variant-east-asian",
+    "font-variant-emoji",
+    "font-variant-ligatures",
+    "font-variant-numeric",
+    "font-variant-position",
+    "font-variation-settings",
+    "font-weight",
+    "letter-spacing",
+    "line-height",
+    "opacity",
+    "ruby-position",
+    "text-autospace",
+    "text-decoration-color",
+    "text-decoration-inset",
+    "text-decoration-line",
+    "text-decoration-skip-ink",
+    "text-decoration-style",
+    "text-decoration-thickness",
+    "text-justify",
+    "text-shadow",
+    "text-transform",
+    "text-underline-offset",
+    "text-underline-position",
+    "vertical-align",
+    "visibility",
+    "word-spacing",
+    "-webkit-font-smoothing",
+];
 
 const NO_EFFECT: &[&str] = &[
     "cursor",
@@ -5952,6 +6021,8 @@ pub struct Styler {
     highlights: bool,
     custom_highlights: Vec<u32>,
     first_letter: bool,
+    first_line: bool,
+    first_line_only: std::cell::Cell<bool>,
     columns: bool,
     highlight_refs: VarRefs,
     font_generation: u32,
@@ -6697,6 +6768,8 @@ impl Styler {
             highlights: false,
             custom_highlights: Vec::new(),
             first_letter: false,
+            first_line: false,
+            first_line_only: std::cell::Cell::new(false),
             columns: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
@@ -7106,6 +7179,7 @@ impl Styler {
         self.highlights = false;
         self.custom_highlights.clear();
         self.first_letter = false;
+        self.first_line = false;
         self.columns = false;
         self.highlight_refs = VarRefs::default();
         for (e, entry) in self.entries.iter().enumerate() {
@@ -7150,6 +7224,9 @@ impl Styler {
                 }
                 self.first_letter |= rule.selectors.iter().any(|selector| {
                     selector.pseudo_element().copied() == Some(PseudoElement::FirstLetter)
+                });
+                self.first_line |= rule.selectors.iter().any(|selector| {
+                    selector.pseudo_element().copied() == Some(PseudoElement::FirstLine)
                 });
                 self.columns |= rule.selectors.iter().any(|selector| {
                     selector.pseudo_element().copied() == Some(PseudoElement::Column)
@@ -7339,9 +7416,33 @@ impl Styler {
             env,
             pseudo,
             false,
+            true,
             &HashMap::default(),
         )
         .expect("computed")
+    }
+
+    pub fn compute_unshared(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        parent: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+    ) -> ComputedStyle {
+        self.compute_with(
+            lookup,
+            id,
+            parent,
+            initial,
+            env,
+            None,
+            false,
+            false,
+            &HashMap::default(),
+        )
+        .expect("computed")
+        .0
     }
 
     pub fn compute_animated(
@@ -7353,9 +7454,11 @@ impl Styler {
         env: &Env,
         overrides: &HashMap<String, String>,
     ) -> ComputedStyle {
-        self.compute_with(lookup, id, parent, initial, env, None, false, overrides)
-            .expect("computed")
-            .0
+        self.compute_with(
+            lookup, id, parent, initial, env, None, false, true, overrides,
+        )
+        .expect("computed")
+        .0
     }
 
     pub fn registered(&self) -> &HashMap<String, Registration> {
@@ -7381,6 +7484,7 @@ impl Styler {
             env,
             None,
             true,
+            true,
             &HashMap::default(),
         )
         .map(|(style, _)| style)
@@ -7396,6 +7500,7 @@ impl Styler {
         env: &Env,
         pseudo: Option<&PseudoElement>,
         starting: bool,
+        shared: bool,
         overrides: &HashMap<String, String>,
     ) -> Option<(ComputedStyle, Vec<String>)> {
         let tree = lookup.tree;
@@ -7405,7 +7510,8 @@ impl Styler {
             Vec::new()
         };
         let sibling_parent = tree.node(id).parent.filter(|_| {
-            pseudo.is_none()
+            shared
+                && pseudo.is_none()
                 && !starting
                 && overrides.is_empty()
                 && hints.is_empty()
@@ -7638,6 +7744,10 @@ impl Styler {
         self.first_letter
     }
 
+    pub fn has_first_line(&self) -> bool {
+        self.first_line
+    }
+
     pub fn has_highlights(&self) -> bool {
         self.highlights
     }
@@ -7719,6 +7829,7 @@ impl Styler {
         if matched.is_empty() && pseudo != PseudoElement::Marker {
             return None;
         }
+        self.first_line_only.set(pseudo == PseudoElement::FirstLine);
         let (style, _) = self.resolve(
             lookup,
             id,
@@ -7729,6 +7840,7 @@ impl Styler {
             env,
             &HashMap::default(),
         );
+        self.first_line_only.set(false);
         Some(style)
     }
 
@@ -8187,6 +8299,9 @@ impl Styler {
                 if is_capability && !crate::capability::allows(&longhand) {
                     continue;
                 }
+                if self.first_line_only.get() && !FIRST_LINE.contains(&longhand.as_str()) {
+                    continue;
+                }
                 let longhand = if relative {
                     orient(&longhand, mode, rtl)
                 } else {
@@ -8554,7 +8669,11 @@ impl Styler {
             || style.float != Float::None;
         if blockifies {
             style.display = match style.display {
-                Display::Inline | Display::InlineBlock => Display::Block,
+                Display::Inline | Display::InlineBlock | Display::RubyText => Display::Block,
+                Display::Ruby => {
+                    style.ruby = true;
+                    Display::Block
+                }
                 Display::InlineTable => Display::Table,
                 display if display.is_table_part() => Display::Block,
                 Display::InlineFlex => Display::Flex,

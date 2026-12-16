@@ -111,6 +111,7 @@ impl Builder {
                 underline_thickness: 0.0,
                 cap_height: 0.0,
                 used: [0.0, 0.0],
+                typo: [0.0; 2],
             }
         }
         let strings: Vec<SnStr> = self

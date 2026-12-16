@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import type { MediaSourceFormat } from "./web/media.native.ts";
 import { binding } from "./binding.ts";
 import { trackBinding } from "./headless-tracks.ts";
 import { nodeFetch } from "./headless-web.ts";
@@ -10,12 +11,49 @@ type Props = Record<string, unknown>;
 type Probe = { duration: number; width: number; height: number };
 type Span = { id: number; start: number; end: number };
 type Pcm = { channels: number; samples: Int16Array };
+type Chunk = { start: number; pcm: Pcm };
 
 const decodePcm = (
   binding as {
     audioDecodePcm?: (bytes: Uint8Array, sampleRate: number) => Pcm | null;
   }
 ).audioDecodePcm;
+
+function adtsFields(config: Uint8Array): [number, number, number] | null {
+  for (let at = 4; at < config.length - 2; at += 1) {
+    if (config[at] !== 5) continue;
+    let index = at + 1;
+    while (index < config.length && ((config[index] ?? 0) & 0x80) !== 0)
+      index += 1;
+    const first = config[index + 1] ?? 0;
+    const second = config[index + 2] ?? 0;
+    return [
+      (first >> 3) - 1,
+      ((first & 7) << 1) | (second >> 7),
+      (second >> 3) & 15,
+    ];
+  }
+  return null;
+}
+
+function adts(
+  [profile, rate, channels]: [number, number, number],
+  payload: Uint8Array,
+): Uint8Array {
+  const length = payload.length + 7;
+  const framed = new Uint8Array(length);
+  framed.set([
+    0xff,
+    0xf1,
+    (profile << 6) | (rate << 2) | (channels >> 2),
+    ((channels & 3) << 6) | (length >> 11),
+    (length >> 3) & 0xff,
+    ((length & 7) << 5) | 0x1f,
+    0xfc,
+  ]);
+  framed.set(payload, 7);
+  return framed;
+}
 
 const SPEED = 8;
 const TAP_RATE = 48_000;
@@ -216,6 +254,8 @@ export class HeadlessMedia {
   private source = 0;
   private sourceEnded = false;
   private spans = new Map<number, Array<Span>>();
+  private audioFormats = new Map<string, [number, number, number]>();
+  private chunks: Array<Chunk> = [];
   private tap = 0;
   private pcm: Pcm | null = null;
   private volume = 1;
@@ -300,7 +340,13 @@ export class HeadlessMedia {
 
   private sourceTick(): void {
     const limit = this.playableEnd();
-    this.time = Math.min(limit, this.time + (TICK / 1000) * SPEED * this.rate);
+    const from = this.time;
+    this.time = Math.min(
+      limit,
+      this.time + (TICK / 1000) * (this.tap === 0 ? SPEED : 1) * this.rate,
+    );
+    for (const chunk of this.chunks)
+      this.pushTap(chunk.pcm, chunk.start, from, this.time);
     this.send("time", { time: this.time });
     if (!this.sourceEnded || this.time < this.lastEnd() - 1e-3) return;
     this.stop();
@@ -334,19 +380,24 @@ export class HeadlessMedia {
       probe.duration,
       this.time + (TICK / 1000) * (this.tap === 0 ? SPEED : 1) * this.rate,
     );
-    this.pushTap(from, this.time);
+    if (this.pcm != null) this.pushTap(this.pcm, 0, from, this.time);
     this.send("time", { time: this.time });
     if (this.time < probe.duration) return;
     this.stop();
     this.send("ended", null);
   }
 
-  private pushTap(from: number, to: number): void {
-    const { pcm } = this;
-    if (pcm == null || this.tap === 0 || to <= from) return;
+  private pushTap(pcm: Pcm, offset: number, from: number, to: number): void {
+    if (this.tap === 0 || to <= from) return;
     const total = pcm.samples.length / pcm.channels;
-    const start = Math.min(total, Math.round(from * TAP_RATE));
-    const end = Math.min(total, Math.round(to * TAP_RATE));
+    const start = Math.max(
+      0,
+      Math.min(total, Math.round((from - offset) * TAP_RATE)),
+    );
+    const end = Math.max(
+      0,
+      Math.min(total, Math.round((to - offset) * TAP_RATE)),
+    );
     if (end <= start) return;
     const samples = pcm.samples.slice(start * pcm.channels, end * pcm.channels);
     const gain = this.isMuted ? 0 : this.volume;
@@ -407,15 +458,33 @@ export class HeadlessMedia {
     }, 5);
   }
 
-  sourceFormat(): void {}
+  sourceFormat(
+    track: number,
+    format: number,
+    described: MediaSourceFormat,
+  ): void {
+    if (described.kind !== "audio" || !described.codec.startsWith("mp4a"))
+      return;
+    const fields = adtsFields(new Uint8Array(described.config));
+    if (fields != null) this.audioFormats.set(`${track} ${format}`, fields);
+  }
 
   sourceFrames(track: number, packed: ArrayBuffer): void {
     const view = new DataView(packed);
     const count = view.getUint32(0, true);
     const spans = this.spans.get(track) ?? [];
+    const framed: Array<Uint8Array> = [];
+    let payload = 8 + 40 * count;
     for (let index = 0; index < count; index += 1) {
       const at = 8 + index * 40;
       const start = view.getFloat64(at + 16, true);
+      const size = view.getUint32(at + 12, true);
+      const fields = this.audioFormats.get(
+        `${track} ${view.getUint32(at + 4, true)}`,
+      );
+      if (fields != null && this.tap !== 0)
+        framed.push(adts(fields, new Uint8Array(packed, payload, size)));
+      payload += size;
       spans.push({
         id: view.getUint32(at, true),
         start,
@@ -423,6 +492,23 @@ export class HeadlessMedia {
       });
     }
     this.spans.set(track, spans);
+    if (framed.length === 0) return;
+    let length = 0;
+    for (const each of framed) length += each.length;
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const each of framed) {
+      bytes.set(each, offset);
+      offset += each.length;
+    }
+    const pcm = decodePcm?.(bytes, TAP_RATE);
+    if (pcm == null) return;
+    const start = view.getFloat64(8 + 16, true);
+    const end = start + pcm.samples.length / pcm.channels / TAP_RATE;
+    this.chunks = this.chunks.filter(
+      (chunk) => chunk.start < start - 1e-3 || chunk.start >= end,
+    );
+    this.chunks.push({ start, pcm });
   }
 
   sourceRemove(track: number, ids: ArrayBuffer): void {

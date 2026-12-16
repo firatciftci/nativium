@@ -285,6 +285,7 @@ impl Core {
             "::marker" => PseudoElement::Marker,
             "::backdrop" => PseudoElement::Backdrop,
             "::first-letter" => PseudoElement::FirstLetter,
+            "::first-line" => PseudoElement::FirstLine,
             _ => return None,
         };
         let initial = ComputedStyle::initial(&self.env);
@@ -342,6 +343,7 @@ impl Core {
         };
         let mut base = ComputedStyle::inheriting(video, &initial);
         base.font_size = size;
+        base.font_family = std::rc::Rc::from("sans-serif");
         let style_of = |pseudo: PseudoElement, parent: &ComputedStyle| {
             self.styler
                 .compute_pseudo(&lookup, id, pseudo, parent, &initial, &self.env)
@@ -361,6 +363,18 @@ impl Core {
         let rgba = |color: crate::values::Rgba, opacity: f32| {
             [color.r, color.g, color.b, color.a * opacity]
         };
+        let outline = |style: &ComputedStyle, opacity: f32, shown: bool| {
+            let paint = &style.paint;
+            if !shown || paint.outline_style == 0 || paint.outline_width <= 0.0 {
+                return serde_json::Value::Null;
+            }
+            serde_json::json!({
+                "width": paint.outline_width,
+                "offset": paint.outline_offset,
+                "style": crate::paint::OUTLINE_STYLES[usize::from(paint.outline_style)],
+                "color": rgba(paint.outline_color.resolve(style.color), opacity),
+            })
+        };
         let mut out = Vec::with_capacity(runs.len());
         for path in runs {
             let mut style = root.clone();
@@ -372,6 +386,7 @@ impl Core {
             } else {
                 [0.0; 4]
             };
+            let mut outlines = vec![outline(&root, opacity, shown)];
             for node in path {
                 style = crate::select::with_cue_node(node, || {
                     style_of(PseudoElement::Cue(crate::select::CUE_NODE), &style)
@@ -379,6 +394,7 @@ impl Core {
                 opacity *= style.opacity;
                 lines |= style.text_decoration_line;
                 shown = style.visible;
+                outlines.push(outline(&style, opacity, shown));
                 if shown {
                     background = over(
                         rgba(style.background_color.resolve(style.color), opacity),
@@ -394,6 +410,22 @@ impl Core {
                 "italic": style.italic,
                 "underline": lines & crate::style::Decoration::UNDERLINE != 0,
                 "through": lines & crate::style::Decoration::LINE_THROUGH != 0,
+                "family": style.font_family.as_ref(),
+                "shadows": style
+                    .text
+                    .shadows
+                    .iter()
+                    .filter(|_| shown)
+                    .map(|shadow| {
+                        serde_json::json!({
+                            "x": shadow.x,
+                            "y": shadow.y,
+                            "blur": shadow.blur,
+                            "color": rgba(shadow.color.resolve(style.color), opacity),
+                        })
+                    })
+                    .collect::<Vec<_>>(),
+                "outlines": outlines,
             }));
         }
         Some(serde_json::Value::Array(out))

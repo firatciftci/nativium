@@ -16,7 +16,7 @@ The plugin checks every declaration in a component's `<style>` block, and the st
 
 These selectors warn:
 
-`::checkmark`, `::details-content`, `::first-line`, `::grammar-error`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::spelling-error`, `::target-text`, `:autofill`, `:buffering`, `:current`, `:first-line`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:visited`, `:volume-locked`, `:xr-overlay`
+`::checkmark`, `::details-content`, `::grammar-error`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::spelling-error`, `::target-text`, `:autofill`, `:buffering`, `:current`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:visited`, `:volume-locked`, `:xr-overlay`
 
 These at-rules warn:
 
@@ -44,7 +44,7 @@ In a component's markup, the plugin checks each element against the [supported e
 
 These elements warn:
 
-`<camera>`, `<fencedframe>`, `<frame>`, `<frameset>`, `<install>`, `<marquee>`, `<annotation>`, `<annotation-xml>`, `<maction>`, `<math>`, `<merror>`, `<mfrac>`, `<mi>`, `<mmultiscripts>`, `<mn>`, `<mo>`, `<mover>`, `<mpadded>`, `<mphantom>`, `<mprescripts>`, `<mroot>`, `<mrow>`, `<ms>`, `<mspace>`, `<msqrt>`, `<mstyle>`, `<msub>`, `<msubsup>`, `<msup>`, `<mtable>`, `<mtd>`, `<mtext>`, `<mtr>`, `<munder>`, `<munderover>`, `<semantics>`, `<microphone>`, `<ruby>`, `<animateMotion>`, `<mpath>`, `<usermedia>`
+`<camera>`, `<fencedframe>`, `<frame>`, `<frameset>`, `<install>`, `<marquee>`, `<annotation>`, `<annotation-xml>`, `<maction>`, `<math>`, `<merror>`, `<mfrac>`, `<mi>`, `<mmultiscripts>`, `<mn>`, `<mo>`, `<mover>`, `<mpadded>`, `<mphantom>`, `<mprescripts>`, `<mroot>`, `<mrow>`, `<ms>`, `<mspace>`, `<msqrt>`, `<mstyle>`, `<msub>`, `<msubsup>`, `<msup>`, `<mtable>`, `<mtd>`, `<mtext>`, `<mtr>`, `<munder>`, `<munderover>`, `<semantics>`, `<microphone>`, `<animateMotion>`, `<mpath>`, `<usermedia>`
 
 <!-- end generated -->
 

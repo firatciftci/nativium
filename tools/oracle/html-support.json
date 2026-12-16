@@ -66,7 +66,7 @@
     "element:fencedframe": {"chromium":true,"bcd":true,"core":false,"status":"PLATFORM","group":"fenced-frame","example":"HTMLFencedFrameElement|inline"},
     "element:svg feDropShadow": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"filter-effects-1","example":"SVGFEDropShadowElement|"},
     "element:geolocation": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"geolocation-element","example":"HTMLGeolocationElement|inline-block"},
-    "element:ruby": {"chromium":true,"bcd":true,"core":false,"status":"gap","group":"html","example":"HTMLElement|ruby"},
+    "element:ruby": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"html","example":"HTMLElement|ruby"},
     "element:rb": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"html","example":"HTMLElement|inline"},
     "element:rt": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"html","example":"HTMLElement|inline"},
     "element:rtc": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"html","example":"HTMLElement|inline"},

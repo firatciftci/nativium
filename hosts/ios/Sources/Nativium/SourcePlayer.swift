@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreMedia
+import NativiumCore
 import UIKit
 
 private struct SourceFrame {
@@ -19,6 +20,7 @@ private struct SourceFrame {
   var sizes: Dictionary<Int, CGSize> = [:]
   var frames: Array<SourceFrame> = []
   var cursor = 0
+  var tapCursor = 0
   var isStale = false
 
   init(renderer: any AVQueuedSampleBufferRendering, isVideo: Bool) {
@@ -59,6 +61,16 @@ private struct SourceFrame {
   var onEnded: () -> Void = {}
   var onSize: (CGSize) -> Void = { _ in }
   private(set) var size = CGSize.zero
+  private var converters: Dictionary<Int, AVAudioConverter> = [:]
+  private var samples: Array<Int16> = []
+  var tapSource: UInt32 = 0 {
+    didSet {
+      guard tapSource != oldValue else { return }
+      audio.isMuted = isMuted || tapSource != 0
+      rewindTap(to: time)
+    }
+  }
+  var tapGain: Float = 1
 
   init() {
     layer.videoGravity = .resizeAspect
@@ -80,9 +92,8 @@ private struct SourceFrame {
     set { audio.volume = newValue }
   }
 
-  var isMuted: Bool {
-    get { audio.isMuted }
-    set { audio.isMuted = newValue }
+  var isMuted = false {
+    didSet { audio.isMuted = isMuted || tapSource != 0 }
   }
 
   private func track(_ id: Int, isVideo: Bool) -> SourceTrack {
@@ -138,8 +149,10 @@ private struct SourceFrame {
     }
     var kept: Array<SourceFrame> = []
     var cursor = owner.cursor
+    var tapCursor = owner.tapCursor
     for (index, frame) in owner.frames.enumerated() {
       if removed.contains(frame.id) {
+        if index < owner.tapCursor { tapCursor -= 1 }
         if index < owner.cursor { owner.isStale = true }
         if index < owner.cursor { cursor -= 1 }
         continue
@@ -148,6 +161,7 @@ private struct SourceFrame {
     }
     owner.frames = kept
     owner.cursor = max(0, min(cursor, kept.count))
+    owner.tapCursor = max(0, min(tapCursor, kept.count))
     settle()
   }
 
@@ -157,6 +171,7 @@ private struct SourceFrame {
       index = owner.frames.firstIndex { $0.dts > frame.dts } ?? owner.frames.count
     }
     owner.frames.insert(frame, at: index)
+    if index < owner.tapCursor { owner.tapCursor += 1 }
     if index < owner.cursor {
       owner.cursor += 1
       if frame.pts + frame.duration > time { owner.isStale = true }
@@ -174,6 +189,7 @@ private struct SourceFrame {
   private func restart(_ owner: SourceTrack, at target: Double) {
     owner.isStale = false
     owner.renderer.flush()
+    if !owner.isVideo { rewindTap(to: target) }
     if owner.isVideo {
       let start = owner.frames.lastIndex { $0.isSync && $0.pts <= target + 1e-6 }
       owner.cursor = start ?? (owner.frames.firstIndex { $0.pts + $0.duration > target } ?? owner.frames.count)
@@ -295,7 +311,10 @@ private struct SourceFrame {
 
   private func canPlay(at now: Double) -> Bool {
     guard !tracks.isEmpty else { return false }
-    for owner in tracks.values where owner.playableEnd(from: now) <= now + 0.02 { return false }
+    for owner in tracks.values where owner.playableEnd(from: now) <= now + 0.02 {
+      if isEnded, now >= owner.lastEnd - 0.02 { continue }
+      return false
+    }
     return true
   }
 
@@ -308,8 +327,78 @@ private struct SourceFrame {
     if clock.rate != target { clock.setRate(target, time: clock.currentTime()) }
   }
 
+  private func rewindTap(to target: Double) {
+    for converter in converters.values { converter.reset() }
+    for owner in tracks.values where !owner.isVideo {
+      owner.tapCursor = owner.frames.firstIndex { $0.pts + $0.duration > target + 1e-6 } ?? owner.frames.count
+    }
+  }
+
+  private func pushTap(until end: Double) {
+    guard tapSource != 0, let table = sn_media_tracks() else { return }
+    let start = time - 0.05
+    for owner in tracks.values where !owner.isVideo {
+      while owner.tapCursor < owner.frames.count, owner.frames[owner.tapCursor].pts < end {
+        let frame = owner.frames[owner.tapCursor]
+        owner.tapCursor += 1
+        if frame.pts + frame.duration < start { continue }
+        guard let decoded = decode(frame, owner), decoded.frameLength > 0,
+          let data = decoded.int16ChannelData?[0]
+        else { continue }
+        let channels = Int(decoded.format.channelCount)
+        let count = Int(decoded.frameLength) * channels
+        samples.removeAll(keepingCapacity: true)
+        for index in 0..<count { samples.append(Int16(max(-32768, min(32767, Float(data[index]) * tapGain)))) }
+        samples.withUnsafeBufferPointer { pointer in
+          var pushed = SnAudioFrame(
+            samples: pointer.baseAddress, frames: decoded.frameLength, channels: UInt32(channels),
+            sample_rate: UInt32(decoded.format.sampleRate), timestamp_us: Int64(frame.pts * 1_000_000))
+          table.pointee.source_push_audio(tapSource, &pushed)
+        }
+      }
+    }
+  }
+
+  private func decode(_ frame: SourceFrame, _ owner: SourceTrack) -> AVAudioPCMBuffer? {
+    guard let description = owner.formats[frame.format] else { return nil }
+    let input = AVAudioFormat(cmAudioFormatDescription: description)
+    let converter: AVAudioConverter
+    if let found = converters[frame.format] {
+      converter = found
+    } else {
+      guard
+        let output = AVAudioFormat(
+          commonFormat: .pcmFormatInt16, sampleRate: input.sampleRate, channels: input.channelCount, interleaved: true),
+        let made = AVAudioConverter(from: input, to: output)
+      else { return nil }
+      converters[frame.format] = made
+      converter = made
+    }
+    let packet = AVAudioCompressedBuffer(format: input, packetCapacity: 1, maximumPacketSize: frame.data.count)
+    frame.data.withUnsafeBytes { raw in
+      packet.data.copyMemory(from: raw.baseAddress!, byteCount: raw.count)
+    }
+    packet.byteLength = UInt32(frame.data.count)
+    packet.packetCount = 1
+    packet.packetDescriptions?.pointee = AudioStreamPacketDescription(
+      mStartOffset: 0, mVariableFramesInPacket: 0, mDataByteSize: UInt32(frame.data.count))
+    guard let decoded = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: 4096) else { return nil }
+    var isGiven = false
+    converter.convert(to: decoded, error: nil) { _, status in
+      if isGiven {
+        status.pointee = .noDataNow
+        return nil
+      }
+      isGiven = true
+      status.pointee = .haveData
+      return packet
+    }
+    return decoded
+  }
+
   private func tick() {
     let now = time
+    if clock.rate != 0 { pushTap(until: now + 0.15) }
     if isEnded, !hasEnded, !tracks.isEmpty, now >= (tracks.values.map(\.lastEnd).max() ?? 0) - 0.02, wantsPlaying {
       hasEnded = true
       applyRate()

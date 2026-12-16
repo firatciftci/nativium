@@ -24,6 +24,7 @@ mod initial;
 mod invalidation;
 pub mod layout;
 mod letter;
+mod line;
 mod markup;
 pub mod mask;
 pub mod motion;
@@ -445,6 +446,8 @@ pub struct Core {
     autos: rustc_hash::FxHashSet<NodeId>,
     letter_blocks: rustc_hash::FxHashSet<NodeId>,
     letters: rustc_hash::FxHashMap<NodeId, letter::Letter>,
+    line_blocks: rustc_hash::FxHashMap<NodeId, ComputedStyle>,
+    lines_stale: bool,
     relevant: rustc_hash::FxHashSet<NodeId>,
     determined: rustc_hash::FxHashSet<NodeId>,
     skips: Vec<(NodeId, bool)>,
@@ -551,6 +554,8 @@ impl Core {
             anchored: Vec::new(),
             autos: rustc_hash::FxHashSet::default(),
             letter_blocks: rustc_hash::FxHashSet::default(),
+            line_blocks: rustc_hash::FxHashMap::default(),
+            lines_stale: false,
             letters: rustc_hash::FxHashMap::default(),
             relevant: rustc_hash::FxHashSet::default(),
             determined: rustc_hash::FxHashSet::default(),
@@ -2632,6 +2637,7 @@ impl Core {
                 if self.tree.element(id).is_some() {
                     self.generate(id, rem, &initial);
                     self.track_letter(id, rem, &initial);
+                    self.track_line(id, rem, &initial);
                 }
             }
             let hidden = parent_hidden
@@ -2675,6 +2681,7 @@ impl Core {
         }
         self.number();
         self.sync_letters(main_rem, &initial);
+        self.sync_lines(main_rem, &initial);
     }
 
     fn inherit_independent(
@@ -4024,6 +4031,7 @@ impl Core {
             });
             let ([dx, dy], snapped) = frames.get(&id).copied().unwrap_or(([0.0; 2], size));
             let bounds = [-dx, -dy, snapped[0], snapped[1]];
+            let unoriented = style.svg.image_orientation == 1;
             let mut signature = format!("{mask:?}{areas:?}{bounds:?}{}", self.env.scale);
             let mut decoded = Vec::new();
             for image in &mask.images {
@@ -4044,8 +4052,13 @@ impl Core {
                     }
                     paint::Image::Url(url) => {
                         let image = self.image(url);
-                        signature.push(if image.is_some() { '1' } else { '0' });
-                        Ok(image)
+                        let turned = unoriented && self.is_readable(url);
+                        signature.push(match (image.is_some(), turned) {
+                            (false, _) => '0',
+                            (true, false) => '1',
+                            (true, true) => '2',
+                        });
+                        Ok(image.map(|image| (image, turned)))
                     }
                     _ => Ok(None),
                 });
@@ -4062,7 +4075,7 @@ impl Core {
             let sources = decoded
                 .iter()
                 .map(|source| match source {
-                    Ok(Some(image)) => mask::Source::Image(image),
+                    Ok(Some((image, turned))) => mask::Source::Image(image, *turned),
                     Err(Some(markup)) => vector::mask_content(markup, width, height, placement)
                         .map_or(mask::Source::None, |(content, kind)| {
                             mask::Source::Content(content, kind)
@@ -4899,7 +4912,10 @@ impl Core {
         } && !matches!(
             style.display,
             style::Display::None | style::Display::Contents
-        ) && (style.display != style::Display::Inline || self.is_atomic_inline(id))
+        ) && (!matches!(
+            style.display,
+            style::Display::Inline | style::Display::Ruby | style::Display::RubyText
+        ) || self.is_atomic_inline(id))
             && let Some(node) = self.render_node(id)
             && let Some(frame) = self.unfragmented(id)
         {
@@ -4931,7 +4947,10 @@ impl Core {
             "transform" | "transform-origin" | "perspective-origin"
         ) && let Some(frame) = self.unfragmented(id)
         {
-            let atomic = style.display != style::Display::Inline || self.is_atomic_inline(id);
+            let atomic = !matches!(
+                style.display,
+                style::Display::Inline | style::Display::Ruby | style::Display::RubyText
+            ) || self.is_atomic_inline(id);
             let size = if atomic {
                 [
                     device::unit_span(frame.x, frame.width),
@@ -6481,7 +6500,7 @@ impl Core {
         if !self.layout.has_collapsed() {
             return false;
         }
-        let mut current = Some(node.style_of);
+        let mut current = Some(self.tree.unproxied(node.style_of));
         while let Some(id) = current {
             if self.layout.is_collapsed(id) {
                 return node.id != id;
@@ -6981,17 +7000,18 @@ impl Core {
                                 | Display::TableColumnGroup
                         ))
             })
-            && !self.is_blocked(node.style_of)
+            && !self.is_blocked(self.tree.unproxied(node.style_of))
         {
+            let styled = self.tree.unproxied(node.style_of);
             let slotted = node.node != node.style_of
                 && self
                     .tree
                     .get(node.node)
                     .is_some_and(|text| text.slot.is_some());
             let hit = if slotted {
-                self.tree.dom_parent(node.node).unwrap_or(node.style_of)
+                self.tree.dom_parent(node.node).unwrap_or(styled)
             } else {
-                node.style_of
+                styled
             };
             if let Some(hit) = Self::report(sink, hit) {
                 return Some(hit);

@@ -1736,6 +1736,12 @@ impl Accessibility {
             || blocked && !core.holds_modal(id)
             || tag == "::backdrop"
             || !option_like && style.is_none_or(|style| style.display == Display::None)
+            || tag == "rt"
+                && tree
+                    .node(id)
+                    .parent
+                    .and_then(|parent| core.style(parent))
+                    .is_some_and(|parent| parent.display == Display::Ruby || parent.ruby)
             || element
                 .aria("aria-hidden")
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
@@ -1812,6 +1818,8 @@ impl Accessibility {
             })
         } else if replaced {
             Some(Role::Image)
+        } else if tag == "ruby" && style.is_some_and(|style| style.display == Display::Ruby) {
+            Some(Role::Ruby)
         } else {
             role::implicit(element, &scope)
         };
@@ -2107,6 +2115,16 @@ impl Accessibility {
                 .find(|text| !text.is_empty())
         {
             return text;
+        }
+        if element.tag == "ruby"
+            && let Some(annotation) = tree
+                .element_children(id)
+                .find(|&child| tree.element(child).is_some_and(|child| child.tag == "rt"))
+        {
+            let text = name::normalize(&name::text_content(tree, annotation));
+            if !text.is_empty() {
+                return text;
+            }
         }
         let tag = element.tag.as_str();
         if tag == "input"

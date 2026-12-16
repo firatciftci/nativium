@@ -666,7 +666,9 @@ class Media {
       !this.paused &&
       !this.muted;
     const playing = new Set(
-      isAudible ? (this.stream?.getAudioTracks() ?? []) : [],
+      isAudible && this.tap == null
+        ? (this.stream?.getAudioTracks() ?? [])
+        : [],
     );
     for (const track of this.heard)
       if (!playing.has(track)) setOutput(track, this, 0);
@@ -710,8 +712,11 @@ class Media {
       queueMicrotask(start);
       return;
     }
-    video?.addEventListener("unmute", start);
-    this.streamWatch = () => video?.removeEventListener("unmute", start);
+    const unmuted = (): void => {
+      this.queue(start);
+    };
+    video?.addEventListener("unmute", unmuted);
+    this.streamWatch = () => video?.removeEventListener("unmute", unmuted);
   }
 
   private streamReady(video: MediaStreamTrack | null): void {

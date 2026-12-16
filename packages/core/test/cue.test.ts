@@ -78,3 +78,67 @@ it("styles cue text with ::cue and ::cue() rules as Chromium does", async () => 
     ].map((selector) => CSS.supports(`selector(${selector})`)),
   ).toEqual([true, true, true, false, false]);
 });
+
+it("gives cue runs the font family, text shadows, and outlines Chromium computes", async () => {
+  apps.push(render(Counter));
+  const style = document.createElement("style");
+  style.textContent = [
+    "video { font-family: serif; text-shadow: 1px 2px 3px rgb(255, 0, 0); outline: 4px solid rgb(9, 9, 9) }",
+    "video::cue { outline: 1px solid rgb(0, 0, 255) }",
+    "video::cue(c.k) { font-family: monospace; outline: 2px dashed rgb(0, 255, 0); text-shadow: none }",
+    "video::cue(b) { opacity: 0.5 }",
+  ].join("\n");
+  document.head.append(style);
+  const video = document.createElement("video");
+  video.style.cssText = "display: block; width: 320px; height: 180px";
+  document.body.append(video);
+  const track = video.addTextTrack("subtitles", "", "en");
+  track.mode = "showing";
+  track.addCue(new VTTCue(0, 10, "Aa <c.k>Bb <b>Cc</b></c> Dd"));
+  video.src = pathToFileURL(
+    path.resolve(
+      import.meta.dirname,
+      "../../../apps/lab/public/media/clip.webm",
+    ),
+  ).href;
+  await new Promise((resolve) => {
+    video.addEventListener("loadedmetadata", resolve, { once: true });
+  });
+  timeMarchesOn(video as never);
+  const box = displayCues(video as never)[0];
+  expect(
+    box?.runs.map((run) => [
+      run.text,
+      run.family,
+      run.shadows.map((shadow) => [
+        shadow.x,
+        shadow.y,
+        shadow.blur,
+        shadow.color,
+      ]),
+    ]),
+  ).toEqual([
+    ["Aa ", "sans-serif", [[1, 2, 3, [1, 0, 0, 1]]]],
+    ["Bb ", "monospace", []],
+    ["Cc", "monospace", []],
+    [" Dd", "sans-serif", [[1, 2, 3, [1, 0, 0, 1]]]],
+  ]);
+  expect(box?.outlines).toEqual([
+    {
+      start: 0,
+      end: 11,
+      width: 1,
+      offset: 0,
+      style: "solid",
+      color: [0, 0, 1, 1],
+    },
+    {
+      start: 3,
+      end: 8,
+      width: 2,
+      offset: 0,
+      style: "dashed",
+      color: [0, 1, 0, 1],
+    },
+  ]);
+});

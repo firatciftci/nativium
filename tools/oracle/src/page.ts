@@ -112,7 +112,8 @@ if (
     const computed = getComputedStyle(element);
     return (
       computed.contentVisibility === "auto" ||
-      computed.getPropertyValue("scroll-target-group") === "auto"
+      computed.getPropertyValue("scroll-target-group") === "auto" ||
+      computed.getPropertyValue("anchor-name") !== "none"
     );
   })
 )
