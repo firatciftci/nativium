@@ -46,6 +46,17 @@ export interface MediaFrame {
   height: Int;
 }
 
+export interface MediaPicture {
+  active: boolean;
+  width: number;
+  height: number;
+}
+
+export interface MediaQuality {
+  total: Int;
+  dropped: Int;
+}
+
 export interface MediaPoster {
   width: number;
   height: number;
@@ -84,6 +95,7 @@ export interface Media {
     src: string;
     track: Int;
     controls: boolean;
+    controlsList: string;
     poster: string;
     showPoster: boolean;
     playing: boolean;
@@ -113,11 +125,14 @@ export interface Media {
     seek: Event<MediaTime>;
     fullscreen: Event<MediaFullscreen>;
     poster: Event<MediaPoster>;
+    picture: Event<MediaPicture>;
   };
   methods: {
     seek(time: number): void;
     fullscreen(isActive: boolean): void;
     frame(previous: Int): MediaFrame | null;
+    pictureInPicture(isActive: boolean): void;
+    quality(): MediaQuality;
     sourceFormat(track: Int, format: Int, described: MediaSourceFormat): void;
     sourceFrames(track: Int, packed: ArrayBuffer): void;
     sourceRemove(track: Int, ids: ArrayBuffer): void;

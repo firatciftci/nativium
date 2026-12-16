@@ -44,10 +44,8 @@ In a component's markup, the plugin checks each element against the [supported e
 
 These elements warn:
 
-`<camera>`, `<fencedframe>`, `<frame>`, `<frameset>`, `<install>`, `<marquee>`, `<annotation>`, `<annotation-xml>`, `<maction>`, `<math>`, `<merror>`, `<mfrac>`, `<mi>`, `<mmultiscripts>`, `<mn>`, `<mo>`, `<mover>`, `<mpadded>`, `<mphantom>`, `<mprescripts>`, `<mroot>`, `<mrow>`, `<ms>`, `<mspace>`, `<msqrt>`, `<mstyle>`, `<msub>`, `<msubsup>`, `<msup>`, `<mtable>`, `<mtd>`, `<mtext>`, `<mtr>`, `<munder>`, `<munderover>`, `<semantics>`, `<microphone>`, `<ruby>`, `<animate>`, `<animateMotion>`, `<animateTransform>`, `<mpath>`, `<set>`, `<usermedia>`
-
-These attributes warn:
-
-`<audio controlslist>`, `<video controlslist>`
+`<camera>`, `<fencedframe>`, `<frame>`, `<frameset>`, `<install>`, `<marquee>`, `<annotation>`, `<annotation-xml>`, `<maction>`, `<math>`, `<merror>`, `<mfrac>`, `<mi>`, `<mmultiscripts>`, `<mn>`, `<mo>`, `<mover>`, `<mpadded>`, `<mphantom>`, `<mprescripts>`, `<mroot>`, `<mrow>`, `<ms>`, `<mspace>`, `<msqrt>`, `<mstyle>`, `<msub>`, `<msubsup>`, `<msup>`, `<mtable>`, `<mtd>`, `<mtext>`, `<mtr>`, `<munder>`, `<munderover>`, `<semantics>`, `<microphone>`, `<ruby>`, `<animateMotion>`, `<mpath>`, `<usermedia>`
 
 <!-- end generated -->
+
+SVG animation elements (`<animate>`, `<animateTransform>`, and `<set>`) also warn when a static `begin` or `end` value depends on an event or on another animation, as in `begin="click"` or `end="spin.end"`. The native app ignores those values and runs only the time offsets.

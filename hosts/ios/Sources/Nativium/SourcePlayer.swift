@@ -53,6 +53,7 @@ private struct SourceFrame {
     didSet { applyRate() }
   }
   var isEnded = false
+  private(set) var decodedFrames = 0
   var onTime: (Double) -> Void = { _ in }
   var onSeeked: (Double) -> Void = { _ in }
   var onEnded: () -> Void = {}
@@ -189,6 +190,7 @@ private struct SourceFrame {
       owner.cursor += 1
       guard let buffer = sample(frame, owner, hidden: owner.isVideo && frame.pts + frame.duration <= now) else { continue }
       owner.renderer.enqueue(buffer)
+      if owner.isVideo { decodedFrames += 1 }
       if owner.isVideo, let size = owner.sizes[frame.format], size != self.size {
         self.size = size
         onSize(size)

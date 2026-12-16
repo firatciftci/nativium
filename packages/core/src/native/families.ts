@@ -173,6 +173,14 @@ export const FAMILIES: Array<Family> = [
     },
   },
   {
+    name: "picture-in-picture",
+    globals: [],
+    members: ["requestPictureInPicture", "pictureInPictureEnabled"],
+    elements: [],
+    purposes: [],
+    native: { ios: { backgroundModes: ["audio"] } },
+  },
+  {
     name: "media",
     globals: ["Audio"],
     elements: ["video", "audio"],

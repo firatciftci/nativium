@@ -123,7 +123,8 @@ async function inChromium(names: Array<string>): Promise<Array<Result>> {
         results.push(result);
         continue;
       }
-      await page.keyboard.type(result.typing.text, { delay: 20 });
+      if (result.typing.text === "") await page.click(result.typing.selector);
+      else await page.keyboard.type(result.typing.text, { delay: 20 });
       results.push(
         await page.evaluate(
           async (route) =>
@@ -237,9 +238,10 @@ async function inNative(
         results.push(result);
         continue;
       }
+      const { selector, text } = result.typing;
       await controller.drive(
-        "type",
-        [result.typing.selector, result.typing.text],
+        text === "" ? "tap" : "type",
+        text === "" ? [selector] : [selector, text],
         target,
       );
       await evaluate(`corpus.startFinish(${JSON.stringify(name)})`);

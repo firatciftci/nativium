@@ -220,6 +220,16 @@
   kind: tolerance
   reason: "On Android emulators whose Chrome draws through SwiftShader, probe 38 allows up to 20 wrong pixels. Chrome there draws border-image space and round tiles at fractional positions with antialiased edges, while Chrome on a GPU (real phones and the host-GPU emulators) draws them on whole pixels, as the Android host does. Other renderers compare exactly."
   track: css
+- file: scripts/device-paint.ts
+  match: .mp
+  kind: tolerance
+  reason: "On Android emulators whose Chrome draws through SwiftShader, the motion path probe allows up to 30 wrong pixels. Chrome there draws the box that offset-rotate turns by 90 degrees at a fractional device position with antialiased edges, while the Android host draws it on whole pixels. The translated box in the same probe, and every other renderer, compare exactly."
+  track: css
+- file: tools/oracle/test/smil.test.ts
+  match: getBoundingClientRect()
+  kind: tolerance
+  reason: "Chromium samples SMIL animations in single precision, so boxes that an animation moves or transforms can sit up to 0.0001px away from the core's double-precision sample. Computed values and every other box compare exactly."
+  track: css
 
 - file: packages/core/test/fixtures/webrtc-wpt-subset.json
   match: webrtc-encoded-transform/sframe-transform.html

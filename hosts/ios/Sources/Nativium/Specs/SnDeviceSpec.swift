@@ -98,6 +98,7 @@ protocol SnDeviceSpec: NativeModule {
   func vibrate(pattern: [Double]) throws
   func keepAwake(isAwake: Bool) throws
   func fullscreen(isActive: Bool, hasNavigation: Bool) throws
+  func pictureInPicture() throws -> Bool
   func orientation() throws -> OrientationReading
   @concurrent func lockOrientation(type: String) async throws
   func unlockOrientation() throws
@@ -110,7 +111,7 @@ protocol SnDeviceSpec: NativeModule {
 extension SnDeviceSpec {
   static var nativeName: String { "sn.device" }
 
-  static var nativeHash: String { "e0fd0ac57599be73" }
+  static var nativeHash: String { "ca92f18f5b04e725" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -130,6 +131,9 @@ extension SnDeviceSpec {
       let p1 = try a.bool(1)
       try self.fullscreen(isActive: p0, hasNavigation: p1)
       return .void
+    },
+    .sync { a in
+      return .bool(try self.pictureInPicture())
     },
     .sync { a in
       let value = try self.orientation()
@@ -181,7 +185,7 @@ extension SnDeviceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(9, w)
+    nativeEmit(10, w)
   }
 
   func emitNetworkChanged(_ detail: NetworkReading) {
@@ -192,6 +196,6 @@ extension SnDeviceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(10, w)
+    nativeEmit(11, w)
   }
 }

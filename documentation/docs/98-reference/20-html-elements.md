@@ -80,19 +80,15 @@ These elements are not supported:
 
 `button`, `checkbox`, `color`, `date`, `datetime-local`, `email`, `file`, `hidden`, `image`, `month`, `number`, `password`, `radio`, `range`, `reset`, `search`, `submit`, `tel`, `text`, `time`, `url`, `week`
 
-These attributes and values are not supported:
-
-`<audio controlslist>`, `<video controlslist>`
-
 ## SVG
 
 Inline SVG supports these elements:
 
-`<a>`, `<circle>`, `<clipPath>`, `<defs>`, `<desc>`, `<ellipse>`, `<feBlend>`, `<feColorMatrix>`, `<feComponentTransfer>`, `<feComposite>`, `<feConvolveMatrix>`, `<feDiffuseLighting>`, `<feDisplacementMap>`, `<feDistantLight>`, `<feDropShadow>`, `<feFlood>`, `<feFuncA>`, `<feFuncB>`, `<feFuncG>`, `<feFuncR>`, `<feGaussianBlur>`, `<feImage>`, `<feMerge>`, `<feMergeNode>`, `<feMorphology>`, `<feOffset>`, `<fePointLight>`, `<feSpecularLighting>`, `<feSpotLight>`, `<feTile>`, `<feTurbulence>`, `<filter>`, `<foreignObject>`, `<g>`, `<image>`, `<line>`, `<linearGradient>`, `<marker>`, `<mask>`, `<metadata>`, `<path>`, `<pattern>`, `<polygon>`, `<polyline>`, `<radialGradient>`, `<rect>`, `<script>`, `<stop>`, `<style>`, `<svg>`, `<switch>`, `<symbol>`, `<text>`, `<textPath>`, `<title>`, `<tspan>`, `<use>`, `<view>`
+`<a>`, `<animate>`, `<animateTransform>`, `<circle>`, `<clipPath>`, `<defs>`, `<desc>`, `<ellipse>`, `<feBlend>`, `<feColorMatrix>`, `<feComponentTransfer>`, `<feComposite>`, `<feConvolveMatrix>`, `<feDiffuseLighting>`, `<feDisplacementMap>`, `<feDistantLight>`, `<feDropShadow>`, `<feFlood>`, `<feFuncA>`, `<feFuncB>`, `<feFuncG>`, `<feFuncR>`, `<feGaussianBlur>`, `<feImage>`, `<feMerge>`, `<feMergeNode>`, `<feMorphology>`, `<feOffset>`, `<fePointLight>`, `<feSpecularLighting>`, `<feSpotLight>`, `<feTile>`, `<feTurbulence>`, `<filter>`, `<foreignObject>`, `<g>`, `<image>`, `<line>`, `<linearGradient>`, `<marker>`, `<mask>`, `<metadata>`, `<path>`, `<pattern>`, `<polygon>`, `<polyline>`, `<radialGradient>`, `<rect>`, `<script>`, `<set>`, `<stop>`, `<style>`, `<svg>`, `<switch>`, `<symbol>`, `<text>`, `<textPath>`, `<title>`, `<tspan>`, `<use>`, `<view>`
 
 Inline SVG doesn't support these elements:
 
-`<animate>`, `<animateMotion>`, `<animateTransform>`, `<mpath>`, `<set>`
+`<animateMotion>`, `<mpath>`
 
 ## MathML
 
