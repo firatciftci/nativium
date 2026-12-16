@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Promise finally and RegExp split follow the spec's lookups
+
+- Because `Promise.prototype.finally` resolved the value that `onFinally` returns with `C.resolve`, a page that replaced `Promise.resolve` saw a call from every `finally`, and a subclass whose static `resolve` throws also rejected the result. V8 uses the spec's PromiseResolve, which never reads `resolve`. Once Hermes patch `0052` gives `finally` and `Promise.try` an internal PromiseResolve, the 29 `finally` tests that Hermes's runner skipped as an unsupported feature now run in test262 and pass.
+- `RegExp.prototype[Symbol.split]` searched the string itself whenever the species constructor was `RegExp`, which meant it never called a replaced `RegExp.prototype.exec`. V8 calls `exec` at each position, as the spec says. Patch `0052` takes the spec's path when `RegExp.prototype.exec` isn't the built-in and keeps the fast search otherwise.
+- `test/hermes/promise-finally-resolve.js` and `test/hermes/regexp-split-exec.js` compare 15 cases with Chromium.
+
 ### 2026-12-16: Assigning to a const throws when it runs
 
 - Hermes rejected code that assigns to a `const`, a class's own name, an import, or (in strict mode) a function expression's own name at compile time with `SyntaxError: invalid assignment left-hand side`, so the whole script or module failed to load. V8 compiles such code and throws `TypeError: Assignment to constant variable.` only when the assignment runs. The Hermes patch `0051` drops the compile-time check (Hermes already skipped it for test262) and gives the run-time error V8's message.
