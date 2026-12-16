@@ -31,6 +31,7 @@ These are the ones you're most likely to see:
 - on iOS, a contact's address lists its street lines in `addressLine` and gives its ISO country code in `country`, while Chrome on Android puts the whole formatted address in one `addressLine` entry
 - on Android 17 and later, `navigator.contacts.select()` returns the contacts the user picks in the system contact picker, while Chrome then shows its own screen to confirm what it shares. Below Android 17, the app asks for the contacts permission and lists the contacts in a plain dialog, while Chrome's own picker also has search and lets the user leave out properties
 - on Android, the `origin` in a passkey's `clientDataJSON` is `android:apk-key-hash:` followed by the hash of the app's signing key, not the page's origin, because Credential Manager reports native apps that way. Your server has to accept that origin too
+- when an async function has resumed after an `await`, its stack traces leave out the `at async` lines that Chromium adds for the async functions awaiting it
 
 ## Intl
 
@@ -43,4 +44,5 @@ On Android, `Intl` formats with the system's ICU data. Chrome on Android ships i
 
 ## WebAssembly
 
-- on iOS, in an app that bundles a WebAssembly module, a module compiled at run time (one the app downloads or generates) can't import a shared `WebAssembly.Memory` that JavaScript created, and instantiating it throws a `LinkError`. Bundle that module too, so that the build compiles it ahead of time, or create the shared memory in the module group that's compiled at run time.
+- JavaScript Promise Integration (JSPI) isn't there: `WebAssembly.Suspending`, `WebAssembly.promising`, and `WebAssembly.SuspendError` don't exist, as in Safari on iOS, so code that checks for them falls back as it does in Safari. Builds that use Asyncify instead (Emscripten and wa-sqlite, for example) work, as does Pyodide without its JSPI features.
+- on iOS, a module compiled at run time (one the app downloads or generates) can't use threads or shared memory, because the interpreter that runs it doesn't support them. Compiling a module that has a shared memory or atomic instructions throws a `CompileError`. Bundle the module so the build compiles it ahead of time.

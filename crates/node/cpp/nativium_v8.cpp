@@ -1,7 +1,6 @@
 #include "nativium_v8.h"
 
 #include <cstring>
-#include <pthread.h>
 #include <memory>
 #include <v8.h>
 
@@ -240,25 +239,6 @@ extern "C" void nativium_v8_growable_shared_free(NativiumGrowableShared *buffer)
 
 namespace {
 
-bool onThreadStack() {
-  char probe = 0;
-  auto here = reinterpret_cast<uintptr_t>(&probe);
-#if defined(__APPLE__)
-  pthread_t self = pthread_self();
-  auto top = reinterpret_cast<uintptr_t>(pthread_get_stackaddr_np(self));
-  return here <= top && here > top - pthread_get_stacksize_np(self);
-#else
-  pthread_attr_t attributes;
-  if (pthread_getattr_np(pthread_self(), &attributes) != 0) return false;
-  void *low = nullptr;
-  size_t size = 0;
-  pthread_attr_getstack(&attributes, &low, &size);
-  pthread_attr_destroy(&attributes);
-  auto bottom = reinterpret_cast<uintptr_t>(low);
-  return here >= bottom && here < bottom + size;
-#endif
-}
-
 v8::MaybeLocal<v8::Value> callAtomics(v8::Isolate *isolate, const char *name, uint8_t *address, bool is64,
                                       v8::Local<v8::Value> third, v8::Local<v8::Value> fourth) {
   v8::Local<v8::Context> context = isolate->GetCurrentContext();
@@ -281,7 +261,7 @@ v8::MaybeLocal<v8::Value> callAtomics(v8::Isolate *isolate, const char *name, ui
 
 extern "C" int32_t nativium_v8_wait(uint8_t *address, uint64_t expected, bool is64, double timeout) {
   v8::Isolate *isolate = v8::Isolate::TryGetCurrent();
-  if (isolate == nullptr || !onThreadStack()) return -1;
+  if (isolate == nullptr) return -1;
   v8::HandleScope scope(isolate);
   v8::TryCatch tryCatch(isolate);
   v8::Local<v8::Value> value =
@@ -300,7 +280,7 @@ extern "C" int32_t nativium_v8_wait(uint8_t *address, uint64_t expected, bool is
 
 extern "C" int64_t nativium_v8_notify(uint8_t *address, uint32_t count) {
   v8::Isolate *isolate = v8::Isolate::TryGetCurrent();
-  if (isolate == nullptr || !onThreadStack()) return -1;
+  if (isolate == nullptr) return -1;
   v8::HandleScope scope(isolate);
   v8::TryCatch tryCatch(isolate);
   v8::Local<v8::Value> result;

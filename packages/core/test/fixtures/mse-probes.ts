@@ -148,6 +148,7 @@ export async function msePlayback(
   fixtures: MseFixtures,
 ): Promise<Array<unknown>> {
   const log: Array<unknown> = [];
+  const events: Array<string> = [];
   const bytes = (text: string): Uint8Array<ArrayBuffer> =>
     Uint8Array.from(atob(text), (character) => character.codePointAt(0) ?? 0);
   const round = (value: number): number =>
@@ -174,17 +175,27 @@ export async function msePlayback(
     "error",
   ])
     video.addEventListener(type, () => {
-      log.push([
-        `video ${type}`,
-        video.readyState,
-        video.networkState,
-        round(video.duration),
-      ]);
+      events.push(`video ${type}`);
     });
   for (const type of ["sourceopen", "sourceended", "sourceclose"])
     source.addEventListener(type, () => {
-      log.push([`source ${type}`, source.readyState]);
+      events.push(`source ${type}`);
     });
+  const fired = async (
+    target: EventTarget,
+    type: string,
+    count = 1,
+  ): Promise<void> => {
+    const name = `${target === video ? "video" : "source"} ${type}`;
+    const deadline = Date.now() + 5000;
+    while (
+      events.filter((event) => event === name).length < count &&
+      Date.now() < deadline
+    )
+      await new Promise((resolve) => {
+        setTimeout(resolve, 10);
+      });
+  };
   const url = URL.createObjectURL(source);
   video.src = url;
   log.push(["attached", source.readyState, video.networkState]);
@@ -232,7 +243,7 @@ export async function msePlayback(
     video.videoHeight,
   ]);
   await append(sound, bytes(audioInit));
-  await settle();
+  await fired(video, "loadedmetadata");
   log.push([
     "audio init",
     round(source.duration),
@@ -245,10 +256,8 @@ export async function msePlayback(
   log.push(["duration set", round(video.duration)]);
   for (const part of videoParts) await append(tracks, bytes(part));
   log.push(["video parts", ranges(tracks.buffered), ranges(video.buffered)]);
-  for (const part of audioParts) {
-    await append(sound, bytes(part));
-    await settle();
-  }
+  for (const part of audioParts) await append(sound, bytes(part));
+  await fired(video, "canplaythrough");
   log.push([
     "audio parts",
     ranges(sound.buffered),
@@ -278,7 +287,7 @@ export async function msePlayback(
     round(video.duration),
     ranges(video.buffered),
   ]);
-  await settle();
+  await fired(source, "sourceended");
   tracks.appendWindowEnd = Infinity;
   await append(tracks, bytes(videoParts[1] ?? ""));
   log.push(["reopened", source.readyState]);
@@ -287,7 +296,8 @@ export async function msePlayback(
   });
   sound.appendBuffer(new Uint8Array([0, 0, 0, 8, 0x6a, 0x75, 0x6e, 0x6b, 1]));
   await garbage;
-  await settle();
+  await fired(video, "error");
+  await fired(source, "sourceended", 2);
   log.push([
     "garbage",
     source.readyState,
@@ -296,7 +306,8 @@ export async function msePlayback(
   ]);
   video.removeAttribute("src");
   video.load();
-  await settle();
+  await fired(video, "emptied");
+  await fired(source, "sourceclose");
   log.push([
     "detached",
     source.readyState,
@@ -304,5 +315,12 @@ export async function msePlayback(
     Number.isNaN(source.duration),
   ]);
   URL.revokeObjectURL(url);
-  return log;
+  const durationChanges = events.filter(
+    (event) => event === "video durationchange",
+  ).length;
+  return [
+    ...log,
+    ["events", events.filter((event) => event !== "video durationchange")],
+    ["durationchanges", durationChanges],
+  ];
 }

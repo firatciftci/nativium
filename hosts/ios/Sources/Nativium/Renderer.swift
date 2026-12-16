@@ -248,11 +248,13 @@ final class Renderer {
 
   func restore(_ id: UInt32, at offset: CGPoint) {
     guard id != 0 else { return }
+    transitions.scrolled()
     offsets[id] = offset
     if let view = entries[id]?.view { view.clipOffset = offset }
   }
 
   func scrolled(_ scroller: Scroller) {
+    transitions.scrolled()
     guard !isBusy else { return }
     let id = scroller.nodeID
     let offset = scroller.contentOffset

@@ -190,10 +190,10 @@ describe("client", () => {
     expect(client(stale.slice(0, 1), "android", [ours])).toBe("android");
     const mixed = [
       ...stale,
-      { name: "sn-shared", platform: "ios", app: ours, id: "4" },
+      { name: "sn-ios", platform: "ios", app: ours, id: "4" },
     ];
     expect(client(mixed, undefined, [ours])).toBeUndefined();
     expect(client(mixed, "android", [ours])).toBe("2");
-    expect(client(mixed, "sn-shared", [ours])).toBe("sn-shared");
+    expect(client(mixed, "sn-ios", [ours])).toBe("sn-ios");
   });
 });
