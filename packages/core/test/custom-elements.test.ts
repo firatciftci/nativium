@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
 import { FormData } from "#web/form-data";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 import {
   customElementHelpers,
   customElementProbes,
@@ -12,7 +12,7 @@ import {
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
-render(Counter);
+launch(Counter);
 const host = nativeHost();
 if (host == null) throw new Error("the headless host is not connected");
 const ORIGIN = "http://app.test/";

@@ -1,6 +1,5 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 const FIXTURE = "RootLanguage";
 
@@ -29,8 +28,7 @@ it(
       document.documentElement.setAttribute("lang", "en");
       return (${measure.toString()})([...document.querySelectorAll("p")]);
     })()`);
-    const component = await isolatedFixture(FIXTURE);
-    const app = render(component, { viewport: oracle.viewport });
+    const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
     const paragraphs = [...app.elements()].filter(
       (element) => element.localName === "p",
     );

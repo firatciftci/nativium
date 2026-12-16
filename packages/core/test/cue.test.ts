@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { displayCues, timeMarchesOn } from "#dom/text-tracks";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const apps: Array<Headless> = [];
 
@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 it("styles cue text with ::cue and ::cue() rules as Chromium does", async () => {
-  apps.push(render(Counter));
+  apps.push(launch(Counter));
   const style = document.createElement("style");
   style.textContent = [
     "video { color: blue; font-family: serif }",
@@ -80,7 +80,7 @@ it("styles cue text with ::cue and ::cue() rules as Chromium does", async () => 
 });
 
 it("gives cue runs the font family, text shadows, and outlines Chromium computes", async () => {
-  apps.push(render(Counter));
+  apps.push(launch(Counter));
   const style = document.createElement("style");
   style.textContent = [
     "video { font-family: serif; text-shadow: 1px 2px 3px rgb(255, 0, 0); outline: 4px solid rgb(9, 9, 9) }",

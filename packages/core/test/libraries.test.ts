@@ -1,22 +1,20 @@
-import "#dom/html-element";
-import { render } from "@nativium/svelte/headless";
-import { flushSync } from "svelte";
 import { describe, expect, it } from "vitest";
+import "#dom/html-element";
+import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
+import { launch } from "@nativium/core/headless";
 
 installWindow();
-const { default: Libraries } =
-  await import("./fixtures/libraries/Libraries.svelte");
+const { default: Libraries } = await import("./fixtures/Libraries.ts");
 
 const settle = async (): Promise<void> => {
   for (let round = 0; round < 5; round++) {
     await Promise.resolve();
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
-  flushSync();
 };
 
-function byName(app: ReturnType<typeof render>, name: string): HTMLElement {
+function byName(app: Headless, name: string): HTMLElement {
   return app.find((element) => element.localName === name);
 }
 
@@ -28,7 +26,7 @@ function inside(host: HTMLElement, selector: string): HTMLElement {
 
 describe("web component libraries", () => {
   it("renders a Lit element with shadow styles, slots, parts, and events", async () => {
-    const app = render(Libraries, { viewport: { width: 390, height: 844 } });
+    const app = launch(Libraries, { viewport: { width: 390, height: 844 } });
     await settle();
     const counter = byName(app, "lit-counter");
     const button = inside(counter, "button");
@@ -52,7 +50,7 @@ describe("web component libraries", () => {
   });
 
   it("runs Web Awesome's button, input, and dialog", async () => {
-    const app = render(Libraries, { viewport: { width: 390, height: 844 } });
+    const app = launch(Libraries, { viewport: { width: 390, height: 844 } });
     await settle();
     const open = byName(app, "wa-button");
     const base = inside(open, "button");

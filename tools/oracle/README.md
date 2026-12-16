@@ -1,6 +1,6 @@
 # The Chromium oracle
 
-Nativium treats Chromium on a phone as the specification for layout, CSS, paint, the DOM, and events. The oracle checks that. It renders the same Svelte component twice, once in the Rust core through the headless host and once in headless Chromium, and compares every element.
+Nativium treats Chromium on a phone as the specification for layout, CSS, paint, the DOM, and events. The oracle checks Nativium against that: it renders the same fixture twice, once in the Rust core through the headless host and once in headless Chromium, and compares every element.
 
 ## What it compares
 
@@ -20,7 +20,7 @@ Two smaller suites use the same setup. One seeks animations to a series of times
 
 ## Fixtures
 
-A fixture is a Svelte component in `fixtures/`, named for what it covers (for example `Flex.svelte`). The oracle runs every component in that folder, the accessibility fixtures in `a11y/`, and the `src/App.svelte` of each app in `apps/`. `fetch` never resolves on either side, so an app renders its loading state.
+A fixture is a plain HTML file in `fixtures/`, named for what it covers (for example `Flex.html`). The oracle inserts the markup into `<body>` and moves the fixture's `<title>` and `<style>` elements into `<head>`. If a fixture needs script (to open a dialog, scroll a box, or attach a shadow root), it has a module of the same name beside it (`TopLayer.ts`), whose default export receives `<body>` after the markup is in place. The oracle runs every fixture in that folder, the accessibility fixtures in `a11y/`, and the `src/app.ts` of each app in `apps/`. Because `fetch` never resolves on either side, an app renders its loading state.
 
 ## Run it
 

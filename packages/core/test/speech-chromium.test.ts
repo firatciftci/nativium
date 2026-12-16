@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -438,7 +438,7 @@ async function chromiumAnswer(isGesture: boolean): Promise<unknown> {
 }
 
 it("matches Chromium's Web Speech API surface, defaults, and errors", async () => {
-  const app = render(Counter, { url: "https://app.test/" });
+  const app = launch(Counter, { url: "https://app.test/" });
   expect(JSON.parse(await probe())).toEqual(await chromiumAnswer(false));
   app.tap(app.byText("Count: 0"));
   expect(JSON.parse(await probe())).toEqual(await chromiumAnswer(true));

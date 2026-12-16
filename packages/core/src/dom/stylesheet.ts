@@ -886,6 +886,20 @@ function normalizeSelectors(): void {
   });
 }
 
+function lastDescriptors(text: string): string {
+  const open = text.indexOf("{");
+  if (open === -1) return text;
+  const body = text.slice(open + 1).replace(/;?\s*\}\s*$/, "");
+  const byName = new Map<string, string>();
+  for (const part of body.split(";")) {
+    const name = part.split(":", 1)[0]?.trim().toLowerCase() ?? "";
+    if (name === "") continue;
+    byName.delete(name);
+    byName.set(name, part.trim());
+  }
+  return `${text.slice(0, open + 1)} ${[...byName.values()].join("; ")};}`;
+}
+
 function closeLastDescriptor(): void {
   const prototype: object = cssom.CSSPropertyRule.prototype;
   const parse: unknown = Reflect.get(prototype, "parse");
@@ -894,7 +908,7 @@ function closeLastDescriptor(): void {
     parse: {
       configurable: true,
       value(this: object, text: string): unknown {
-        return Reflect.apply(parse, this, [text.replace(/;?\s*\}\s*$/, ";}")]);
+        return Reflect.apply(parse, this, [lastDescriptors(text)]);
       },
     },
   }) as object;

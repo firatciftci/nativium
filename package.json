@@ -8,7 +8,7 @@
   },
   "scripts": {
     "prepare": "simple-git-hooks",
-    "fast": "node scripts/heavy.ts --mem=14000 node scripts/fast.ts",
+    "fast": "node scripts/budget.ts",
     "check": "svelte-check --tsconfig tsconfig.json --fail-on-warnings --compiler-warnings options_missing_custom_element:ignore && pnpm --filter kit run check",
     "specs": "node scripts/specs.ts",
     "header": "cbindgen --config crates/core/cbindgen.toml --crate nativium-core --output crates/core/include/nativium.h crates/core && cbindgen --config crates/crypto/cbindgen.toml --crate nativium-crypto --output crates/core/include/nativium_crypto.h crates/crypto",

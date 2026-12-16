@@ -1,11 +1,11 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { internals, nodeIdOf } from "#headless-internals";
 import { document, hostInput } from "#renderer";
-import Validation from "./fixtures/Validation.svelte";
+import { launch } from "@nativium/core/headless";
+import Validation from "./fixtures/Validation.ts";
 
 it("keeps a text field's selection in sync with the native field both ways", async () => {
-  const app = render(Validation);
+  const app = launch(Validation);
   const name = app.find(
     (element): element is HTMLInputElement =>
       element.localName === "input" &&
@@ -52,7 +52,7 @@ it("keeps a text field's selection in sync with the native field both ways", asy
 });
 
 it("moves the native caret to the end when a script sets the value", async () => {
-  const app = render(Validation);
+  const app = launch(Validation);
   const name = app.find(
     (element): element is HTMLInputElement =>
       element.localName === "input" &&
@@ -70,7 +70,7 @@ it("moves the native caret to the end when a script sets the value", async () =>
 });
 
 it("keeps the native caret where the user typed in the middle of a field", async () => {
-  const app = render(Validation);
+  const app = launch(Validation);
   const name = app.find(
     (element): element is HTMLInputElement =>
       element.localName === "input" &&

@@ -127,7 +127,17 @@ async function unpack(
     throw new Error(`${url}: SHA-256 ${digest}, expected ${sha256}`);
   const archive = `${partial}.tar`;
   writeFileSync(archive, bytes);
-  execFileSync("tar", ["-xf", archive, "-C", partial, "--strip-components=1"]);
+  execFileSync(
+    "tar",
+    [
+      "-xf",
+      path.basename(archive),
+      "-C",
+      path.basename(partial),
+      "--strip-components=1",
+    ],
+    { cwd: path.dirname(partial) },
+  );
   rmSync(archive);
   cpSync(partial, directory, { recursive: true });
   rmSync(partial, { recursive: true });
@@ -281,10 +291,24 @@ function cmakeEnvironment(): NodeJS.ProcessEnv {
   };
 }
 
+function isBuilt(name: string): boolean {
+  const slice = SLICES[name];
+  if (slice == null) return false;
+  const files = [
+    "lib/libvpx.a",
+    "lib/libaom.a",
+    ...(slice.opus ? ["lib/libopus.a"] : []),
+    "PATENTS-libaom",
+  ];
+  return files.every((file) => existsSync(path.join(codecsDir(name), file)));
+}
+
 export async function buildCodecs(names: ReadonlyArray<string>): Promise<void> {
   mkdirSync(CODECS, { recursive: true });
   const release = lockDirectory(CODECS);
   try {
+    const missing = names.filter((name) => !isBuilt(name));
+    if (missing.length === 0) return;
     const libvpx = await unpack(
       `libvpx-${LIBVPX}`,
       `https://github.com/webmproject/libvpx/archive/refs/tags/v${LIBVPX}.tar.gz`,
@@ -300,7 +324,7 @@ export async function buildCodecs(names: ReadonlyArray<string>): Promise<void> {
       `https://storage.googleapis.com/aom-releases/libaom-${AOM}.tar.gz`,
       "12c01dc731ed7b5a999e28120b45bf58a002ba3435a4ba2cfbc1e084a27c9c04",
     );
-    for (const name of names) {
+    for (const name of missing) {
       const slice = SLICES[name];
       if (slice == null) throw new Error(`unknown codec slice ${name}`);
       buildVpx(libvpx, name, slice);

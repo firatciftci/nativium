@@ -7,19 +7,17 @@
   },
   "dependencies": {
     "@nativium/core": "workspace:*",
-    "@nativium/svelte": "workspace:*",
-    "@nativium/vite": "workspace:*",
-    "svelte": "^5.60.2"
+    "@nativium/vite": "workspace:*"
   },
   "devDependencies": {
     "@awesome.me/webawesome": "3.15.0",
     "@mdn/browser-compat-data": "8.1.12",
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@webref/css": "8.8.2",
     "@webref/elements": "2.9.2",
     "@webref/idl": "3.88.1",
     "css-tree": "3.2.1",
     "pdfjs-dist": "6.5.438",
+    "svelte": "^5.60.2",
     "typescript": "6.0.3",
     "webidl2": "24.5.0"
   }

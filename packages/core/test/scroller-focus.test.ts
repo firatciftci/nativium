@@ -1,6 +1,6 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import Title from "./fixtures/Title.svelte";
+import { launch } from "@nativium/core/headless";
+import Title from "./fixtures/Title.ts";
 
 function box(mode: string, overflow: string): void {
   const scroller = document.createElement("div");
@@ -13,7 +13,7 @@ function box(mode: string, overflow: string): void {
 }
 
 it("makes overflowing scrollers keyboard-focusable in every writing mode, as Chromium does", async () => {
-  const app = render(Title);
+  const app = launch(Title);
   for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr"])
     for (const overflow of ["auto", "scroll", "hidden"]) box(mode, overflow);
   app.settle();

@@ -1,10 +1,10 @@
 import type { CDPSession } from "playwright-core";
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, afterEach, describe, expect, inject, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { document as root } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 type Step = ["mark", string] | ["commit", string];
 type Case = { name: string; steps: Array<Step> };
@@ -88,7 +88,7 @@ function nativeRun(
   tag: string,
   steps: Array<Step>,
 ): unknown {
-  const view = render(Counter, { profile });
+  const view = launch(Counter, { profile });
   apps.push(view);
   prepare(tag);
   view.settle();

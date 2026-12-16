@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { launch } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -8,6 +7,7 @@ import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { SecurityPolicyViolationEvent } from "#web/csp";
 import { trustedTypes } from "#web/trusted-types";
+import { launch } from "@nativium/core/headless";
 
 Reflect.set(globalThis, "trustedTypes", trustedTypes);
 

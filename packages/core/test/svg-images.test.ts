@@ -1,8 +1,8 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -88,7 +88,7 @@ it("sizes and lays out SVG images like Chromium", async () => {
       return (${measure.toString()})();
     })()`,
   );
-  const app = render(Counter);
+  const app = launch(Counter);
   installWindow();
   build(SOURCES, PLACEMENTS);
   app.settle();

@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { binding } from "#binding";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -133,7 +133,7 @@ function failure(run: () => unknown): string {
 it.skipIf(process.platform === "win32")(
   "keeps JavaScript from detaching a buffer that only the host can detach, as V8 does for wasm memory",
   async () => {
-    const app = render(Counter);
+    const app = launch(Counter);
     try {
       const fixed = new ArrayBuffer(8);
       const resizable = new ArrayBuffer(8, { maxByteLength: 16 });

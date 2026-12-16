@@ -1,10 +1,9 @@
 import { removeStyle } from "@nativium/core/internal/renderer";
-import { render } from "@nativium/svelte/headless";
 import { afterAll, expect, it } from "vitest";
 import {
   AHEM_STYLE,
-  isolatedFixture,
   ORACLE_TIMEOUT,
+  renderFixture,
   startOracle,
 } from "./harness.ts";
 
@@ -31,8 +30,7 @@ it(
         .map((element) => element.localName + " " + getComputedStyle(element).fontSize);
     })()`);
     removeStyle(AHEM_STYLE);
-    const component = await isolatedFixture(FIXTURE);
-    const app = render(component, { viewport: oracle.viewport });
+    const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
     const actual = [...app.elements()]
       .filter((element) => TAGS.has(element.localName))
       .map(

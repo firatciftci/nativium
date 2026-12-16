@@ -1,9 +1,9 @@
-import { render } from "@nativium/svelte/headless";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { launch } from "@nativium/core/headless";
 import { sharedChromium } from "./fixtures/chromium.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 import { ISOLATED, PACKAGES } from "./fixtures/wasm-packages/packages.ts";
 import { webPage } from "./fixtures/wasm-packages/web.ts";
 
@@ -37,7 +37,7 @@ for (const [name, run] of Object.entries(runs))
         )(key),
       name,
     );
-    const app = render(Counter, { crossOriginIsolated: true });
+    const app = launch(Counter, { crossOriginIsolated: true });
     try {
       expect(await run(load)).toEqual(expected);
     } finally {

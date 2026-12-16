@@ -1,0 +1,121 @@
+<div class="lines" data-pixels>
+  <p>
+    Some text <span class="slice">wraps across three lines in here</span> done.
+  </p>
+  <p>
+    Some text <span class="clone">wraps across three lines in here</span> done.
+  </p>
+  <p>
+    Some <span class="clone outer"
+      >outer <span class="clone inner">inner box that wraps</span> tail</span
+    > end.
+  </p>
+  <p class="rtl" dir="rtl">
+    نص <span class="clone">عربي يلتف على عدة أسطر</span> هنا
+  </p>
+  <p>A <span class="clone radius">rounded clone box wraps</span> z.</p>
+  <p>A <span class="clone margin">margins clone too wraps</span> z.</p>
+</div>
+<div class="columns" data-pixels>
+  <div class="frag slice">
+    one two three four five six seven eight nine ten eleven
+  </div>
+</div>
+<div class="columns" data-pixels>
+  <div class="frag clone">
+    one two three four five six seven eight nine ten eleven
+  </div>
+</div>
+<div class="columns blocks" data-pixels>
+  <div class="frag clone">
+    <b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b
+    ></b>
+  </div>
+</div>
+<div class="columns blocks" data-pixels>
+  <div class="frag">
+    <b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b
+    ></b>
+  </div>
+</div>
+<div class="columns balanced" data-pixels>
+  <p>Lead line</p>
+  <div class="frag clone">
+    one two three four five six seven eight nine ten eleven twelve
+  </div>
+  <p>Tail line</p>
+</div>
+<div class="columns balanced" data-pixels>
+  <div class="frag clone">
+    one two three
+    <div class="frag clone nested">four five six seven eight nine ten</div>
+    eleven twelve
+  </div>
+</div>
+
+<style>
+  html {
+    background: rgb(255 255 255);
+  }
+  .lines,
+  .columns {
+    color: transparent;
+  }
+  .lines {
+    width: 120px;
+    font: 12px/20px sans-serif;
+  }
+  p {
+    margin: 0 0 6px;
+  }
+  span {
+    padding: 1px 6px;
+    border: 2px solid rgb(30 60 200);
+    background: rgb(250 220 220);
+  }
+  .clone {
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+  .inner {
+    border-color: rgb(200 60 30);
+    padding: 0 3px;
+  }
+  .radius {
+    border-radius: 6px;
+  }
+  .margin {
+    margin: 0 5px;
+  }
+  .columns {
+    columns: 3;
+    column-gap: 8px;
+    width: 300px;
+    height: 60px;
+    font: 12px/16px sans-serif;
+  }
+  .blocks {
+    height: 70px;
+  }
+  .blocks b {
+    display: block;
+    height: 14px;
+    margin-bottom: 2px;
+    background: rgb(40 40 40);
+  }
+  .balanced {
+    height: auto;
+  }
+  .columns p {
+    margin: 0;
+  }
+  .nested {
+    border-color: rgb(30 160 60);
+    padding: 2px 6px 5px;
+  }
+  .frag {
+    padding: 4px;
+    border: 3px solid rgb(30 60 200);
+    background: rgb(250 220 220);
+  }
+</style>

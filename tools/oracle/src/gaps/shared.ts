@@ -43,11 +43,16 @@ export type Scope = Record<
   { class: Exclusion; reason: string; fallback?: string }
 >;
 export type ChromiumSide = { items: Array<Item>; chromium: Array<boolean> };
+type Settled = Record<
+  string,
+  { shipped: boolean; reason: string; example?: string }
+>;
 
 export const root = path.resolve(import.meta.dirname, "../../../..");
 export const oracle = path.join(root, "tools", "oracle");
 const cache = path.join(root, ".oracle", "web-gaps");
 const require = createRequire(path.join(oracle, "package.json"));
+const installed: { headless?: Promise<void> } = {};
 
 const PACKAGES: Record<Area, Array<string>> = {
   css: ["@webref/css", "@mdn/browser-compat-data"],
@@ -84,6 +89,15 @@ export function versions(area: Area): Record<string, string> {
 
 function major(): number {
   return Math.trunc(Number(chromiumVersion().split(".", 1)[0]));
+}
+
+export async function headless(): Promise<void> {
+  installed.headless ??= (async () => {
+    const host = await import("@nativium/core/headless");
+    if (!Reflect.has(globalThis, "document")) host.installWindow();
+    host.launch(() => {});
+  })();
+  return installed.headless;
 }
 
 export function load<T>(name: string): T {
@@ -182,6 +196,47 @@ export function readSnapshot(area: Area): Snapshot | null {
     : null;
 }
 
+function readSettled(area: Area): Settled {
+  const file = path.join(oracle, "settled.json");
+  const all = JSON.parse(readFileSync(file, "utf8")) as Partial<
+    Record<Area, Settled>
+  >;
+  return all[area] ?? {};
+}
+
+export function settle(area: Area, side: ChromiumSide): ChromiumSide {
+  const settled = readSettled(area);
+  return {
+    items: side.items.map((item) => {
+      const example = settled[item.id]?.example;
+      return example == null ? item : { ...item, example };
+    }),
+    chromium: side.items.map(
+      (item, index) =>
+        settled[item.id]?.shipped ?? side.chromium[index] ?? false,
+    ),
+  };
+}
+
+export function staleSettled(area: Area, raw: ChromiumSide): Array<string> {
+  const settled = readSettled(area);
+  const ids = new Set(Object.keys(settled));
+  const stale: Array<string> = [];
+  for (const [index, item] of raw.items.entries()) {
+    if (!ids.delete(item.id)) continue;
+    const isShipped = raw.chromium[index] ?? false;
+    const entry = settled[item.id];
+    if (
+      bcdShipped(item.bcd) === isShipped &&
+      entry?.shipped === isShipped &&
+      entry.example == null
+    )
+      stale.push(`${item.id}: Chromium and BCD agree`);
+  }
+  for (const id of ids) stale.push(`${id}: not in the universe`);
+  return stale;
+}
+
 export function readScope(area: Area): Scope {
   const file = scopeFile(area);
   return existsSync(file)
@@ -255,10 +310,11 @@ export function build(
   core: Record<string, boolean | null>,
 ): Snapshot {
   const scope = readScope(area);
+  const settled = readSettled(area);
   const items: Record<string, Entry> = {};
   for (const [index, item] of side.items.entries()) {
     const isChromium = side.chromium[index] ?? false;
-    const bcd = bcdShipped(item.bcd);
+    const bcd = settled[item.id] == null ? bcdShipped(item.bcd) : null;
     const ours = core[item.id] ?? null;
     const { id, bcd: _, ...rest } = item;
     items[id] = {
