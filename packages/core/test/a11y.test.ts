@@ -420,7 +420,7 @@ it("presents a list marker as its own element and keeps its item apart when the 
   expect(readerMismatches(root, reader)).toEqual([]);
 });
 
-it("keeps a modal dialog focusable but not clickable, as Chrome does", () => {
+it("keeps a modal dialog focusable but not clickable, as Chrome does", async () => {
   const app = render(Title);
   document.body.innerHTML =
     '<dialog><div tabindex="0">Card</div><button>Close</button></dialog>';
@@ -434,6 +434,7 @@ it("keeps a modal dialog focusable but not clickable, as Chrome does", () => {
   expect(actions("dialog")).not.toContain("click");
   expect(actions("button")).toContain("click");
   expect(actions("generic")).toContain("click");
+  await app.destroy();
 });
 
 it("presents a list item as one element followed by its marker without the list suffix, as Safari on iOS does", () => {
