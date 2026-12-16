@@ -187,6 +187,11 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun roleName(code: Int): String = nativeRoleName(code)
 
+  fun a11yFind(start: Int, key: String, forwards: Boolean): Int =
+    if (handle == 0L) 0 else nativeA11yFind(handle, start, key, forwards)
+
+  fun a11yFindKeys(): String = nativeA11yFindKeys()
+
   fun brokenImage(): String = nativeBrokenImage()
 
   fun action(id: Int, name: String, value: String = ""): Boolean = handle != 0L && nativeAction(handle, id, name, value)
@@ -232,8 +237,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun frame(nanos: Long) { if (handle != 0L) nativeFrame(handle, nanos) }
 
-  fun loaded(id: Int, width: Int, height: Int, intrinsic: FloatArray = NO_INTRINSIC) {
-    if (handle != 0L) nativeLoaded(handle, id, width, height, intrinsic[0], intrinsic[1], intrinsic[2])
+  fun loaded(id: Int, width: Int, height: Int, intrinsic: FloatArray = NO_INTRINSIC, orientation: Int = 1) {
+    if (handle != 0L) nativeLoaded(handle, id, width, height, intrinsic[0], intrinsic[1], intrinsic[2], orientation)
   }
 
   fun failed(id: Int) { if (handle != 0L) nativeFailed(handle, id) }
@@ -534,6 +539,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeFocused(handle: Long, id: Int)
   private external fun nativeA11y(handle: Long, full: Boolean): ByteArray
   private external fun nativeRoleName(code: Int): String
+  private external fun nativeA11yFind(handle: Long, start: Int, key: String, forwards: Boolean): Int
+  private external fun nativeA11yFindKeys(): String
 
   private external fun nativeBrokenImage(): String
   private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
@@ -565,6 +572,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     intrinsicWidth: Float,
     intrinsicHeight: Float,
     ratio: Float,
+    orientation: Int,
   )
   private external fun nativeFailed(handle: Long, id: Int)
   private external fun nativeResponded(

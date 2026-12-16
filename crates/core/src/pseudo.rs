@@ -2,6 +2,7 @@ use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 
 use crate::generated::{self, Content, Item, ListStyle, Marker};
+use crate::paint::Image;
 use crate::select::{ButtonArg, Generated, PseudoElement, Virtual};
 use crate::style::{ChangedVars, ComputedStyle, Display, Profile, TextAlign, WhiteSpace};
 use crate::tree::{Element, Kind, LabeledInput, NodeId, Pseudo, State, is_pseudo};
@@ -382,7 +383,9 @@ impl Core {
         if element.svg || NO_GENERATED.contains(&element.tag.as_str()) {
             return None;
         }
-        let is_listed = is_marker && style.generated.list_style_type != ListStyle::None;
+        let is_listed = is_marker
+            && (style.generated.list_style_type != ListStyle::None
+                || style.generated.list_style_image.0 != Image::None);
         if !is_listed && !self.styler.may_generate(&self.tree, id, pseudo, None) {
             return None;
         }
@@ -409,12 +412,31 @@ impl Core {
             return wants_box(&resolved).then_some(resolved);
         }
         let mut marker = marker_style(resolved, style, initial);
+        if marker.generated.content == Content::Normal {
+            let image = match &marker.generated.list_style_image.0 {
+                Image::None => None,
+                Image::Url(url) => self.image_usable(url),
+                Image::Set(set) => self.image_usable(&set.url),
+                Image::Gradient(_) => Some(()),
+            }
+            .map(|()| marker.generated.list_style_image.clone());
+            if image.is_some() && marker.generated.marker == Some(Marker::Inside) {
+                let mode = crate::layout::writing::Mode::of(&marker);
+                let (start, end) = if marker.rtl { (1, 3) } else { (3, 1) };
+                marker.margin[mode.side(start)] = Some(Len::px(0.0));
+                marker.margin[mode.side(end)] = Some(Len::px(generated::IMAGE_GAP));
+            }
+            Rc::make_mut(&mut marker.generated).marker_image = image;
+        }
         if let Some(symbol) = marker.generated.symbol().map(str::to_owned) {
             let ascent = self.layout.ascent(&marker, &*self.measurer);
             size_symbol(&mut marker, &symbol, ascent);
         }
         let shown = match &marker.generated.content {
-            Content::Normal => marker.generated.list_style_type != ListStyle::None,
+            Content::Normal => {
+                marker.generated.list_style_type != ListStyle::None
+                    || marker.generated.marker_image.is_some()
+            }
             Content::None => false,
             Content::Items(..) => true,
         };
@@ -694,7 +716,9 @@ impl Core {
             match (node, wanted) {
                 (None, None) => {}
                 (Some(node), None) => self.drop_pseudo(id, Pseudo::ColumnMarker, node),
-                (node, Some(style)) => self.place_pseudo(id, Pseudo::ColumnMarker, node, style),
+                (node, Some(style)) => {
+                    self.place_pseudo(id, Pseudo::ColumnMarker, node, style, initial);
+                }
             }
         }
         self.tree.pseudos(id, Pseudo::ColumnMarker).len() != existing.len()
@@ -795,7 +819,7 @@ impl Core {
         match (existing, wanted) {
             (None, None) => {}
             (Some(node), None) => self.drop_pseudo(id, pseudo, node),
-            (existing, Some(style)) => self.place_pseudo(id, pseudo, existing, style),
+            (existing, Some(style)) => self.place_pseudo(id, pseudo, existing, style, initial),
         }
     }
 
@@ -816,9 +840,11 @@ impl Core {
         pseudo: Pseudo,
         existing: Option<NodeId>,
         mut style: ComputedStyle,
+        initial: &ComputedStyle,
     ) {
         style.settle_flow();
         let node = existing.unwrap_or_else(|| self.attach_pseudo(id, pseudo));
+        self.place_image_child(id, node, &style, initial);
         self.styles.ensure(&self.tree, None);
         self.restyle.ensure(&self.tree, 0);
         let initial = if pseudo == Pseudo::ScrollMarkerGroup
@@ -846,7 +872,7 @@ impl Core {
         let count = self
             .tree
             .children(node)
-            .filter(|&child| !self.tree.is_first_letter(child))
+            .filter(|&child| self.tree.is_text_slot(child))
             .count();
         if existing.is_none() || !self.is_ordered_node(node) || count != initial.len() {
             self.set_pseudo_texts(node, initial);
@@ -887,6 +913,94 @@ impl Core {
         node
     }
 
+    fn place_image_child(
+        &mut self,
+        id: NodeId,
+        node: NodeId,
+        style: &ComputedStyle,
+        initial: &ComputedStyle,
+    ) {
+        let existing = self.tree.children(node).find(|&child| {
+            self.tree
+                .element(child)
+                .is_some_and(|element| element.tag == crate::tree::GENERATED_IMAGE)
+        });
+        let (image, listed) = match (&style.generated.marker_image, style.generated.image()) {
+            (Some(image), _) => (Some(image.0.clone()), true),
+            (None, Some(url)) => (Some(Image::Url(url.clone())), false),
+            (None, None) => (None, false),
+        };
+        let url = match &image {
+            Some(Image::Url(url)) => Some(url.clone()),
+            Some(Image::Set(set)) => Some(set.url.clone()),
+            _ => None,
+        };
+        let loaded = url.as_ref().and_then(|url| {
+            if self.pending_images.contains(url) {
+                self.image_users.entry(url.clone()).or_default().insert(id);
+            }
+            self.image(url).map(|picture| picture.natural())
+        });
+        let wanted = image.filter(|_| listed || loaded.is_some());
+        let Some(image) = wanted else {
+            if let Some(child) = existing {
+                self.a11y.detach(&self.tree, child);
+                self.layout.forget([child]);
+                self.tree.destroy(child);
+                self.layout.restructure();
+                self.pseudo_changed(node);
+            }
+            return;
+        };
+        let child = existing.unwrap_or_else(|| {
+            let child = self
+                .tree
+                .create_pseudo(Kind::Element(Element::new(crate::tree::GENERATED_IMAGE)));
+            self.tree.insert_flat(node, child, None);
+            self.layout.restructure();
+            self.pseudo_changed(node);
+            child
+        });
+        let mut boxed = ComputedStyle::inheriting(style, initial);
+        if loaded.is_some() {
+            boxed.display = Display::Inline;
+            Rc::make_mut(&mut boxed.generated).content =
+                Content::Items(vec![Item::Image(url)], None);
+        } else {
+            let side = (self.layout.ascent(style, &*self.measurer).round() / 2.0).max(0.0);
+            boxed.display = Display::InlineBlock;
+            boxed.width = Some(Len::px(side));
+            boxed.height = Some(Len::px(side));
+            if matches!(image, Image::Gradient(_)) {
+                Rc::make_mut(&mut boxed.paint).images = vec![image];
+            }
+        }
+        let natural = loaded.map(|[width, height]| (width, height));
+        if let Some(element) = self.tree.element_mut(child)
+            && element.natural.as_ref().map(|natural| natural.size) != natural
+        {
+            element.natural = natural.map(|size| {
+                Box::new(crate::tree::Natural {
+                    size,
+                    intrinsic: None,
+                    orientation: 0,
+                })
+            });
+            self.layout.invalidate(&self.tree, child);
+        }
+        self.styles.ensure(&self.tree, None);
+        self.restyle.ensure(&self.tree, 0);
+        if self.styles[child].as_ref() != Some(&boxed) {
+            self.changes.styles.push(child);
+            self.styles[child] = Some(boxed);
+            self.pseudo_changed(child);
+        }
+    }
+
+    fn image_usable(&mut self, url: &Rc<str>) -> Option<()> {
+        (self.image(url).is_some() || self.pending_images.contains(url)).then_some(())
+    }
+
     pub(crate) fn pseudo_changed(&mut self, id: NodeId) {
         self.layout.invalidate(&self.tree, id);
         let originating = self.tree.originating(id);
@@ -900,7 +1014,7 @@ impl Core {
         let mut children: Vec<NodeId> = self
             .tree
             .children(node)
-            .filter(|&child| !self.tree.is_first_letter(child))
+            .filter(|&child| self.tree.is_text_slot(child))
             .collect();
         let mut is_changed = false;
         while children.len() > texts.len() {
@@ -1116,6 +1230,9 @@ pub(crate) fn runs(style: &ComputedStyle) -> Vec<Run> {
 fn texts(style: &ComputedStyle, counters: &mut Counters) -> Vec<String> {
     let generated = &style.generated;
     let Content::Items(items, _) = &generated.content else {
+        if generated.marker_image.is_some() {
+            return Vec::new();
+        }
         let text = match &generated.list_style_type {
             ListStyle::Text(text) => text.to_string(),
             kind => generated::marker_text(kind, counters.value("list-item")),

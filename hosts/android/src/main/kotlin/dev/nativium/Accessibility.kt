@@ -78,10 +78,15 @@ private val NAMED_FROM_CONTENT_ROLES = setOf(
   "menuitemradio", "option", "radio", "row", "rowheader", "switch", "tab", "tooltip", "treeitem",
 )
 private val CONTROL_ROLES = setOf("listbox", "treegrid", "treeitem", "scrollbar")
-private val OPEN_LEAVES = setOf(BUTTON, CHECKBOX, RADIO, SWITCH, TAB, OPTION)
+private val OPEN_LEAVES = setOf(CHECKBOX, RADIO, SWITCH, TAB, OPTION)
 private const val CUSTOM_ACTION_BASE = 0x00f0_0000
 private const val THROTTLE_MILLIS = 100L
 private const val OFFSCREEN = "AccessibilityNodeInfo.offscreen"
+private const val SCROLL_SHARE = "0.8"
+private const val ELEMENT_KEYS = "ACTION_ARGUMENT_HTML_ELEMENT_STRING_VALUES"
+private const val GRANULARITIES =
+  AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER or AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD or
+    AccessibilityNodeInfo.MOVEMENT_GRANULARITY_LINE or AccessibilityNodeInfo.MOVEMENT_GRANULARITY_PARAGRAPH
 private val LISTS = setOf("list", "listbox", "menu", "menubar", "tree", "tablist", "radiogroup")
 private val COLLECTIONS = setOf("list", "listbox", "grid", "table", "treegrid", "tablist", "radiogroup", "menu", "menubar", "tree")
 private val ITEMS = setOf("listitem", "row", "treeitem")
@@ -164,7 +169,10 @@ internal class Accessibility(
   private val read: (Boolean) -> ByteArray,
   private val act: (Int, String, String) -> Boolean,
   private val roleName: (Int) -> String,
+  private val find: (Int, String, Boolean) -> Int,
+  private val findKeys: () -> String,
 ) {
+  private val elementKeys by lazy(findKeys)
   private val manager = root.context.getSystemService(AccessibilityManager::class.java)
   private val items = HashMap<Int, Item>()
   private val parents = HashMap<Int, Int>()
@@ -260,7 +268,15 @@ internal class Accessibility(
       provider.send(HOST, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
     }
     for (provider in providers.values) provider.changed()
-    if (focus != previousFocus && focus != rootId) providerFor(focus)?.send(target(focus), AccessibilityEvent.TYPE_VIEW_FOCUSED)
+    if (focus != previousFocus && focus != rootId) {
+      val focused = target(focus)
+      providerFor(focus)?.let { provider ->
+        provider.send(focused, AccessibilityEvent.TYPE_VIEW_FOCUSED)
+        if (focused != HOST && field(focused) == null) {
+          provider.performAction(focused, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        }
+      }
+    }
     for ((text, _) in announcements(live)) root.announceForAccessibility(text)
   }
 
@@ -413,7 +429,8 @@ internal class Accessibility(
   }
 
   private fun isGroup(item: Item): Boolean =
-    item.role in collections || item.role in listItems || item.actions and SCROLLS != 0 || item.kind == 0 && (item.label.isNotEmpty() || roleName(item.role) in ROLE_CLASSES)
+    item.role in collections || item.role in listItems || item.actions and SCROLLS != 0 ||
+      item.kind == 0 && (item.label.isNotEmpty() || roleName(item.role) in ROLE_CLASSES || roleName(item.role) in LANDMARK_ROLES)
 
   private fun roleOf(item: Item): String =
     when (item.offset) {
@@ -624,7 +641,18 @@ internal class Accessibility(
         PICKER_CLASSES[roleName(item.role)]?.let { info.className = it }
       }
       if (item.description.isNotEmpty() && item.flags and TITLE_DESCRIPTION != 0) info.tooltipText = item.description
+      info.addAction(AccessibilityAction.ACTION_NEXT_HTML_ELEMENT)
+      info.addAction(AccessibilityAction.ACTION_PREVIOUS_HTML_ELEMENT)
     }
+
+    override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean =
+      when (action) {
+        AccessibilityNodeInfo.ACTION_SET_TEXT ->
+          perform(id, "setValue", args?.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)?.toString().orEmpty())
+        AccessibilityNodeInfo.ACTION_NEXT_HTML_ELEMENT -> provider.jump(id, args, true)
+        AccessibilityNodeInfo.ACTION_PREVIOUS_HTML_ELEMENT -> provider.jump(id, args, false)
+        else -> super.performAccessibilityAction(host, action, args)
+      }
   }
 
   inner class Provider(val surface: Int, val view: View) : AccessibilityNodeProvider() {
@@ -709,6 +737,9 @@ internal class Accessibility(
         val start = if (surface == NodeView.NONE) rootId else surface
         items[start]?.let { scrollActions(info, it) }
         if (surface != NodeView.NONE && isModal()) info.addAction(AccessibilityAction.ACTION_DISMISS)
+        info.extras.putString(ELEMENT_KEYS, elementKeys)
+        info.addAction(AccessibilityAction.ACTION_NEXT_HTML_ELEMENT)
+        info.addAction(AccessibilityAction.ACTION_PREVIOUS_HTML_ELEMENT)
         return info
       }
       val item = items[virtualViewId] ?: return null
@@ -730,6 +761,13 @@ internal class Accessibility(
       info.setBoundsInScreen(Rect(rect).apply { offset(location[0], location[1]) })
       info.isVisibleToUser = true
       describe(info, item, virtualViewId, parent)
+      info.addAction(AccessibilityAction.ACTION_NEXT_HTML_ELEMENT)
+      info.addAction(AccessibilityAction.ACTION_PREVIOUS_HTML_ELEMENT)
+      if (!info.text.isNullOrEmpty() && !info.isEditable) {
+        info.movementGranularities = GRANULARITIES
+        info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY, null))
+        info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY, null))
+      }
       if (accessibilityFocus == virtualViewId) {
         info.isAccessibilityFocused = true
         info.addAction(AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
@@ -737,6 +775,99 @@ internal class Accessibility(
         info.addAction(AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS)
       }
       return info
+    }
+
+    private var granularityNode = HOST
+    private var granularityIndex = 0
+
+    @Suppress("DEPRECATION")
+    private fun traverse(id: Int, arguments: Bundle?, action: Int): Boolean {
+      val forwards = action == AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY
+      val granularity = arguments?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT) ?: return false
+      val text = createAccessibilityNodeInfo(id)?.text?.toString().orEmpty()
+      if (text.isEmpty()) return false
+      if (granularityNode != id) {
+        granularityNode = id
+        granularityIndex = if (forwards) 0 else text.length
+      }
+      val cursor = granularityIndex
+      val range =
+        when (granularity) {
+          AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER ->
+            if (forwards) {
+              if (cursor >= text.length) null else cursor to text.offsetByCodePoints(cursor, 1)
+            } else {
+              if (cursor <= 0) null else text.offsetByCodePoints(cursor, -1) to cursor
+            }
+          AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD -> segment(words(text), cursor, forwards)
+          AccessibilityNodeInfo.MOVEMENT_GRANULARITY_LINE -> segment(listOf(0 to text.length), cursor, forwards)
+          AccessibilityNodeInfo.MOVEMENT_GRANULARITY_PARAGRAPH -> return jump(id, "PARAGRAPH", forwards)
+          else -> null
+        } ?: return false
+      granularityIndex = if (forwards) range.second else range.first
+      if (!manager.isEnabled) return true
+      val parent = view.parent ?: return true
+      val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY)
+      event.packageName = view.context.packageName
+      event.setSource(view, id)
+      event.className = items[id]?.let(::className)
+      event.fromIndex = range.first
+      event.toIndex = range.second
+      event.movementGranularity = granularity
+      event.action = action
+      event.text.add(text)
+      parent.requestSendAccessibilityEvent(view, event)
+      return true
+    }
+
+    private fun words(text: String): List<Pair<Int, Int>> {
+      val iterator = android.icu.text.BreakIterator.getWordInstance()
+      iterator.setText(text)
+      val out = ArrayList<Pair<Int, Int>>()
+      var start = iterator.first()
+      var end = iterator.next()
+      while (end != android.icu.text.BreakIterator.DONE) {
+        if (text.substring(start, end).isNotBlank()) out.add(start to end)
+        start = end
+        end = iterator.next()
+      }
+      return out
+    }
+
+    private fun segment(segments: List<Pair<Int, Int>>, cursor: Int, forwards: Boolean): Pair<Int, Int>? =
+      if (forwards) segments.firstOrNull { it.first >= cursor } else segments.lastOrNull { it.first < cursor }
+
+    private fun presentedAround(id: Int, presented: Map<Int, Int>): Int? {
+      var current: Int? = id
+      while (current != null) {
+        if (presented.containsKey(current)) return current
+        current = parents[current]
+      }
+      val stack = ArrayDeque(listOf(id))
+      while (stack.isNotEmpty()) {
+        val next = stack.removeFirst()
+        if (presented.containsKey(next)) return next
+        items[next]?.children?.reversed()?.forEach(stack::addFirst)
+      }
+      return null
+    }
+
+    fun jump(start: Int, arguments: Bundle?, forwards: Boolean): Boolean =
+      arguments?.getString(AccessibilityNodeInfo.ACTION_ARGUMENT_HTML_ELEMENT_STRING)?.let { jump(start, it, forwards) } ?: false
+
+    private fun jump(start: Int, key: String, forwards: Boolean): Boolean {
+      val presented = layout(surface).parents
+      var from = start
+      while (true) {
+        val found = find(from, key, forwards)
+        if (found == 0 || items[found] == null) return false
+        val target = presentedAround(found, presented) ?: return false
+        if (target != start && target != accessibilityFocus) {
+          return field(target)?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+            ?: performAction(target, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        }
+        from = found
+      }
     }
 
     private fun isModal(): Boolean {
@@ -792,8 +923,7 @@ internal class Accessibility(
           when {
             collapsedText(item) != null -> if (role in PLAIN_ROLES && role != "LabelText") "android.widget.TextView" else "android.view.View"
             role in ROLE_CLASSES -> ROLE_CLASSES.getValue(role)
-            item.actions and SCROLLS != 0 -> "android.widget.ScrollView"
-            role in PLAIN_ROLES -> "android.view.ViewGroup"
+            role in PLAIN_ROLES && item.actions and SCROLLS == 0 -> "android.view.ViewGroup"
             else -> "android.view.View"
           }
         }
@@ -848,6 +978,7 @@ internal class Accessibility(
       info.isImportantForAccessibility = true
       if (isCheckable(item)) {
         if (Build.VERSION.SDK_INT >= 36) {
+          info.isCheckable = true
           info.setChecked(
             when (item.toggled) {
               2 -> AccessibilityNodeInfo.CHECKED_STATE_TRUE
@@ -863,7 +994,7 @@ internal class Accessibility(
       info.isSelected = item.selected == 2
       if (item.actions and FOCUS != 0) info.isFocusable = true
       if (focus == id) info.isFocused = true
-      if (item.actions and CLICK != 0 && item.kind != OPTION || !enabled && item.kind == BUTTON || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD || roleName(item.role) in CONTROL_ROLES) info.isClickable = true
+      if (item.actions and CLICK != 0 && (item.kind != OPTION || item.flags and ARIA_ROLE == 0) || !enabled && item.kind == BUTTON || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD || roleName(item.role) in CONTROL_ROLES) info.isClickable = true
       if (enabled && item.actions and CLICK != 0) info.addAction(AccessibilityAction.ACTION_CLICK)
       val owner = items[layout(surface).owners[id] ?: id] ?: item
       if (enabled && owner.flags and DISABLED == 0 && owner.actions and SHOW_CONTEXT_MENU != 0) {
@@ -915,17 +1046,26 @@ internal class Accessibility(
       if (virtualViewId == HOST) {
         val start = if (surface == NodeView.NONE) rootId else surface
         return when (action) {
-          AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> perform(start, "scrollDown")
-          AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> perform(start, "scrollUp")
+          AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> perform(start, "scrollDown", SCROLL_SHARE)
+          AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> perform(start, "scrollUp", SCROLL_SHARE)
           AccessibilityNodeInfo.ACTION_DISMISS -> root.overlays.dismiss(surface)
+          AccessibilityNodeInfo.ACTION_NEXT_HTML_ELEMENT -> jump(start, arguments, true)
+          AccessibilityNodeInfo.ACTION_PREVIOUS_HTML_ELEMENT -> jump(start, arguments, false)
           else -> view.performAccessibilityAction(action, arguments)
         }
+      }
+      if (action == AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY || action == AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY) {
+        return traverse(virtualViewId, arguments, action)
+      }
+      if (action == AccessibilityNodeInfo.ACTION_NEXT_HTML_ELEMENT || action == AccessibilityNodeInfo.ACTION_PREVIOUS_HTML_ELEMENT) {
+        return jump(virtualViewId, arguments, action == AccessibilityNodeInfo.ACTION_NEXT_HTML_ELEMENT)
       }
       val item = items[virtualViewId] ?: return false
       val isRange = item.kind == ADJUSTABLE
       return when (action) {
         AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> {
           if (accessibilityFocus == virtualViewId) return false
+          granularityNode = HOST
           val previous = accessibilityFocus
           accessibilityFocus = virtualViewId
           if (previous != HOST) send(previous, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
@@ -948,8 +1088,10 @@ internal class Accessibility(
         AccessibilityNodeInfo.ACTION_CLEAR_FOCUS -> perform(virtualViewId, "blur")
         AccessibilityNodeInfo.ACTION_EXPAND -> perform(virtualViewId, "expand")
         AccessibilityNodeInfo.ACTION_COLLAPSE -> perform(virtualViewId, "collapse")
-        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> perform(virtualViewId, if (isRange) "increment" else "scrollDown")
-        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> perform(virtualViewId, if (isRange) "decrement" else "scrollUp")
+        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ->
+          if (isRange) perform(virtualViewId, "increment") else perform(virtualViewId, "scrollDown", SCROLL_SHARE)
+        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD ->
+          if (isRange) perform(virtualViewId, "decrement") else perform(virtualViewId, "scrollUp", SCROLL_SHARE)
         android.R.id.accessibilityActionSetProgress -> {
           val value = arguments?.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE) ?: return false
           perform(virtualViewId, "setValue", if (value % 1f == 0f) value.toInt().toString() else value.toString())

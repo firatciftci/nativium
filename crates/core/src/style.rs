@@ -3390,7 +3390,13 @@ impl ComputedStyle {
             return paint::set(Rc::make_mut(&mut self.paint), name, value, units, self.dark);
         }
         if generated::is_longhand(name) {
-            return generated::set(Rc::make_mut(&mut self.generated), name, value);
+            return generated::set(
+                Rc::make_mut(&mut self.generated),
+                name,
+                value,
+                units,
+                self.dark,
+            );
         }
         if svg::is_longhand(name) {
             return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
@@ -4857,7 +4863,9 @@ impl ComputedStyle {
                 typography::css_value(&self.text, name, self.color)?
             }
             _ if variant::is_longhand(name) => variant::css_value(&self.variant, name, None)?,
-            _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
+            _ if generated::is_longhand(name) => {
+                generated::css_value(&self.generated, name, self.color)?
+            }
             _ => {
                 return paint::css_value(&self.paint, name, self.color)
                     .or_else(|| computed::value(self, name));

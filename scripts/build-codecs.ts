@@ -97,9 +97,12 @@ export function codecsDir(slice: string): string {
   return path.join(CODECS, slice);
 }
 
-export function hostSlice(): string {
-  const arch = process.arch === "arm64" ? "arm64" : "x64";
-  return process.platform === "darwin" ? `darwin-${arch}` : `linux-${arch}`;
+export function hostSlice(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string | null {
+  if (platform !== "darwin" && platform !== "linux") return null;
+  return `${platform}-${arch === "arm64" ? "arm64" : "x64"}`;
 }
 
 const sources = path.join(CODECS, "src");
@@ -329,5 +332,7 @@ export async function buildCodecs(names: ReadonlyArray<string>): Promise<void> {
 
 if (import.meta.main) {
   const names = process.argv.slice(2);
-  await buildCodecs(names.length === 0 ? [hostSlice()] : names);
+  const host = hostSlice();
+  if (host != null && names.length === 0) names.push(host);
+  await buildCodecs(names);
 }

@@ -403,7 +403,7 @@
   track: a11y
 
 - file: scripts/device-a11y.ts
-  match: 'lists: - button "Closed details" value="▸ Closed details" [button staticText]'
+  match: 'lists: - button "Closed details" value="▶ Closed details" [button staticText]'
   kind: known difference
   reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
   track: a11y
@@ -415,7 +415,7 @@
   track: a11y
 
 - file: scripts/device-a11y.ts
-  match: 'lists: - button "Open details" value="▾ Open details" [button staticText]'
+  match: 'lists: - button "Open details" value="▼ Open details" [button staticText]'
   kind: known difference
   reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
   track: a11y
@@ -429,138 +429,6 @@
   match: 'fields: - Spinner "" text="#00000000" [clickable focusable]'
   kind: known difference
   reason: Chrome 145 on Android shows an input of type color as "#00000000" because it never fills in the color value it reads (kColorValue stays 0), which is a Chrome bug. Nativium shows the real value (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'names: + TextView "" text="Content"'
-  kind: tolerance
-  reason: Chrome on Android showed the text inside a button named by aria-label in the first capture of the page and not in the next three, so the row stays out of the baseline (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'landmarks: + TextView "" text="Unnamed section text"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'landmarks: + TextView "" text="Search landmark text"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'landmarks: + TextView "" text="Region text"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'controls: + TextView "" text="ARIA disabled button"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'controls: + TextView "" text="Pressed toggle"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'controls: + TextView "" text="Expanded button"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'fields: + TextView "" text="Time "'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'fields: + TimePicker "" text="09:30" hint="Time" [clickable focusable]'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'selects: + TextView "" text="Option one"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'widgets: + View "" text="Feed article"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'widgets: + TextView "" text="Checked item"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'widgets: + TextView "" text="Tool"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'widgets: + TextView "" text="Timer text"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'widgets: + TextView "" text="x²"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'names: + TextView "" text="Split "'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'names: + TextView "" text="across "'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'names: + TextView "" text="spans"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'dialog: + TextView "" text="Dialog title"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'dialog: + TextView "" text="Dialog body"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'dialog: + Button "" text="Close" [clickable focusable]'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'live: + TextView "" text="Popover text"'
-  kind: tolerance
-  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
   track: a11y
 
 - file: scripts/device-a11y.ts
@@ -624,7 +492,7 @@
   track: a11y
 
 - file: scripts/device-a11y.ts
-  match: 'fields: - colorWell "Color" value="dark red"'
+  match: 'fields: - colorWell "Color" value="dark red" [bit40]'
   kind: known difference
   reason: XCUITest types Safari's color input as colorWell from a private attribute and the host's as other. Both have the pop-up button trait that WebKit gives a color well and the same label and color name (UIColor.accessibilityName), so VoiceOver announces them the same way (coordinator decision, 2026-12-16).
   track: a11y
@@ -674,66 +542,6 @@
   kind: fixture filter
   reason: Chrome on Android reports HEVC as supported when the phone has a hardware HEVC decoder, and the hosts decode HEVC in hardware, so decodingInfo answers supported. The Chromium build that the tests drive has no HEVC decoder and answers unsupported.
   track: media
-
-- file: scripts/device-a11y.ts
-  match: 'controls: + ToggleButton "" text="Pressed toggle" [checked clickable focusable]'
-  kind: known difference
-  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'controls: - ToggleButton "" text="Pressed toggle" [clickable focusable]'
-  kind: known difference
-  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'controls: + CheckBox "" text="Checked box" [checked clickable focusable]'
-  kind: known difference
-  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'controls: - CheckBox "" text="Checked box" [clickable focusable]'
-  kind: known difference
-  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'controls: + RadioButton "" text="Radio one" [checked clickable focusable]'
-  kind: known difference
-  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'controls: - RadioButton "" text="Radio one" [clickable focusable]'
-  kind: known difference
-  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'controls: + Switch "" text="Switch on" [checked clickable focusable]'
-  kind: known difference
-  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'controls: - Switch "" text="Switch on" [clickable focusable]'
-  kind: known difference
-  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'widgets: + MenuItem "" text="Checked item" [checked clickable focusable]'
-  kind: known difference
-  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'widgets: - MenuItem "" text="Checked item" [clickable focusable]'
-  kind: known difference
-  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
-  track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'widgets: + android.app.ActionBar$Tab "" text="First tab" [clickable focusable selected]'
@@ -823,6 +631,96 @@
   match: 'fields: - textField "Read only" value="Fixed" [bit18 bit51]'
   kind: known difference
   reason: Safari's accessibility runtime adds this trait bit (1 << 42 for math, 1 << 51 for read-only fields) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + TextView "" text="ARIA button"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + TextView "" text="Button"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + TextView "" text="Mixed box"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + TextView "" text="9:30 AM"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'selects: + TextView "" text="Option two"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + TextView "" text="Alert text"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + TextView "" text="Described button"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + TextView "" text="Status text"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'names: + TextView "" text="Before "'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'names: + TextView "" text="Generated"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'names: + TextView "" text=" after"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - TextView ""'
+  kind: known difference
+  reason: Chrome on Android exposes the space between two inline fields as an empty TextView where the line wraps. The row has no text and can't take focus, so TalkBack never reaches it, and Nativium leaves it out.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: - TextView "" text="Output text"'
+  kind: known difference
+  reason: Chromium makes a node whose children are all text a leaf on Android (BrowserAccessibilityAndroid::ComputeIsLeaf), so an output element should expose no text child. Chrome 145 still showed the child in two of three captures, and it showed the same child for role=status in one of three, so Nativium follows the source.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: "flow closing: +   toggle dialog"
+  kind: tolerance
+  reason: The HTML standard queues the toggle and close events of a closing dialog on different task sources, and Chrome 145 fired them in either order across captures, so either order is accepted.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: "flow closing: -   toggle dialog"
+  kind: tolerance
+  reason: The HTML standard queues the toggle and close events of a closing dialog on different task sources, and Chrome 145 fired them in either order across captures, so either order is accepted.
   track: a11y
 
 - file: scripts/corpus.ts

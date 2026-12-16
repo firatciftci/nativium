@@ -791,7 +791,10 @@ fn context_call(
             let method = method.to_owned();
             std::thread::spawn(move || {
                 match method.as_str() {
-                    "resume" => context.resume_sync(),
+                    "resume" => {
+                        let _registry = registry();
+                        context.resume_sync();
+                    }
                     "suspend" => context.suspend_sync(),
                     _ => context.close_sync(),
                 }

@@ -37,7 +37,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "Nativium";
-constexpr int STRIDE = 94;
+constexpr int STRIDE = 106;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -308,6 +308,7 @@ void encodeLayer(std::vector<float>& out, const SnLayer& layer) {
   out.push_back(layer.resolution);
   out.push_back(layer.blend);
   out.push_back(layer.pixelated ? 1.0f : 0.0f);
+  out.push_back(layer.unoriented ? 1.0f : 0.0f);
   out.push_back(static_cast<float>(layer.url.len));
   for (size_t byte = 0; byte < layer.url.len; ++byte) out.push_back(layer.url.ptr[byte]);
 }
@@ -1625,7 +1626,9 @@ struct Host {
       out[40] = node.clip == 0 ? 0 : static_cast<int32_t>(node.clip ^ (node.clip >> 32)) | 1;
       out[89] = node.mask == 0 ? 0 : static_cast<int32_t>(node.mask ^ (node.mask >> 32)) | 1;
       out[90] = node.resizer;
-      out[93] = node.text_orientation | (node.pixelated ? 1 << 8 : 0);
+      out[93] = node.text_orientation | (node.pixelated ? 1 << 8 : 0) | (node.image_orientation << 9);
+      for (int k = 0; k < 4; ++k) out[94 + k] = bits(node.clip_inset[k]);
+      for (int k = 0; k < 8; ++k) out[98 + k] = bits(node.clip_radii[k]);
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       if (node.id == transitionRoot) put(i * SLOTS + 2, "::view-transition");
@@ -2738,14 +2741,12 @@ struct Host {
     enter([&] { callBridge("scrollEnded", static_cast<double>(id)); });
   }
 
-  void loaded(uint32_t id, int32_t width, int32_t height, float intrinsicWidth, float intrinsicHeight, float ratio) {
+  void loaded(uint32_t id, int32_t width, int32_t height, float intrinsicWidth, float intrinsicHeight, float ratio,
+              int32_t orientation) {
     enter([&] {
-      if (ratio < 0) {
-        callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height));
-      } else {
-        callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height),
-                   static_cast<double>(intrinsicWidth), static_cast<double>(intrinsicHeight), static_cast<double>(ratio));
-      }
+      callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height),
+                 static_cast<double>(intrinsicWidth), static_cast<double>(intrinsicHeight), static_cast<double>(ratio),
+                 static_cast<double>(orientation));
     });
   }
 
@@ -3036,6 +3037,20 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeA11y(JNIEnv* env
   return out;
 }
 
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeA11yFind(JNIEnv* env, jobject, jlong handle, jint start,
+                                                                   jstring key, jboolean forwards) {
+  const char* chars = env->GetStringUTFChars(key, nullptr);
+  std::string name = chars;
+  env->ReleaseStringUTFChars(key, chars);
+  SnStr text{reinterpret_cast<const uint8_t*>(name.data()), name.size()};
+  return static_cast<jint>(sn_core_a11y_find(from(handle)->core, static_cast<uint32_t>(start), text, forwards));
+}
+
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeA11yFindKeys(JNIEnv* env, jobject) {
+  SnStr keys = sn_core_a11y_find_keys();
+  return javaString(env, keys.ptr, keys.len);
+}
+
 JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeRoleName(JNIEnv* env, jobject, jint code) {
   SnStr name = sn_core_a11y_role_name(static_cast<uint8_t>(code));
   return javaString(env, name.ptr, name.len);
@@ -3140,8 +3155,9 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSync(JNIEnv*, jobject,
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeLoaded(JNIEnv*, jobject, jlong handle, jint id, jint width,
                                                                      jint height, jfloat intrinsicWidth,
-                                                                     jfloat intrinsicHeight, jfloat ratio) {
-  from(handle)->loaded(static_cast<uint32_t>(id), width, height, intrinsicWidth, intrinsicHeight, ratio);
+                                                                     jfloat intrinsicHeight, jfloat ratio,
+                                                                     jint orientation) {
+  from(handle)->loaded(static_cast<uint32_t>(id), width, height, intrinsicWidth, intrinsicHeight, ratio, orientation);
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFailed(JNIEnv*, jobject, jlong handle, jint id) {

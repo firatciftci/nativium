@@ -111,8 +111,20 @@ pub fn split_intrinsic(value: &str) -> Option<Vec<String>> {
     (!pending && (1..=2).contains(&out.len())).then_some(out)
 }
 
+pub const UNCLIPPED: f32 = 1.0e6;
+
 pub fn clips(style: &ComputedStyle) -> bool {
     style.overflow_x != taffy::Overflow::Visible || used_contain(style, false) & CONTAIN_PAINT != 0
+}
+
+pub fn clip_axes(style: &ComputedStyle) -> [bool; 2] {
+    use taffy::Overflow::{Hidden, Scroll, Visible};
+    if used_contain(style, false) & CONTAIN_PAINT != 0 {
+        return [true, true];
+    }
+    let values = [style.overflow_x, style.overflow_y];
+    let scroller = values.iter().any(|value| matches!(value, Hidden | Scroll));
+    values.map(|value| scroller || value != Visible)
 }
 
 pub const VISIBLE: u8 = 0;

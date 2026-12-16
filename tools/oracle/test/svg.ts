@@ -34,6 +34,7 @@ const HTML_PIXELS = new Set([
   "MaskHtml",
   "MulticolFragmentPaint",
   "MulticolPaint",
+  "OverflowClipMargin",
   "RoundedBleed",
   "TextDecorationPaint",
   "TextEmphasisPaint",

@@ -14,7 +14,7 @@ A screen reader says "Like, button" and skips the image because its `alt` is emp
 ## What carries over
 
 - Roles, names, states, and the reading order come from your elements, as they do in a browser.
-- Headings, lists, links, and form controls get the platform's own navigation.
+- VoiceOver's rotor and TalkBack's reading controls jump between headings, links, landmarks, lists, tables, and form fields, the same way they do in Safari and Chrome. TalkBack also reads text by character, word, and line.
 - The screen reader announces `aria-live` regions and skips `inert` and `aria-hidden` elements.
 - `document.title` names the screen.
 - A double tap clicks an element. A swipe up or down steps a slider and fires `input` and `change`.

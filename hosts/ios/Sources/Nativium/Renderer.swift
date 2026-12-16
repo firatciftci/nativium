@@ -37,7 +37,7 @@ final class Renderer {
   func showImages() {
     for entry in entries.values where !entry.node.image.isEmpty {
       guard let view = entry.view else { continue }
-      images.show(entry.node.id, in: view, rect: entry.node.imageRect, scale: scale)
+      images.show(entry.node.id, in: view, rect: entry.node.drawnRect, scale: scale)
     }
   }
   private var pieced: Set<UInt32> = []
@@ -67,6 +67,7 @@ final class Renderer {
     self.text = text
     images.backgroundLoaded = { [weak self] url in self?.loaded(url) }
     images.displayed = { [weak self] in self?.transitions.contentChanged() }
+    images.measured = { [weak self] id in self?.reconfigure([id]) }
   }
 
   func want(_ sources: String) {
@@ -92,6 +93,10 @@ final class Renderer {
       if !waiting.isEmpty, !images.didFail(url) { masks[url] = waiting }
     }
     guard let ids = waiting.removeValue(forKey: url) else { return }
+    reconfigure(ids)
+  }
+
+  private func reconfigure(_ ids: some Sequence<UInt32>) {
     begin()
     defer { isBusy = false }
     CATransaction.begin()
@@ -549,7 +554,7 @@ final class Renderer {
     if node.image.hasPrefix(snapshotScheme) {
       transitions.show(node.image, in: view)
     } else if !node.image.isEmpty {
-      images.show(node.id, in: view, rect: node.imageRect, scale: scale)
+      images.show(node.id, in: view, rect: node.drawnRect, scale: scale)
     }
     view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { svgPicture($0, rect: $1, transform: $2, align: $3, for: node.id) })
     if node.id == top {
@@ -592,7 +597,8 @@ final class Renderer {
   private func placeBackground(_ background: inout Background, for id: UInt32) {
     guard let url = cssImageURL(background.url) else { return }
     switch images.background(url) {
-    case .bitmap(let image):
+    case .bitmap(let upright):
+      let image = background.raw.unoriented ? images.unoriented(url) ?? upright : upright
       background.place(image)
       owner.backgroundPainted(id, background.url, CGSize(width: image.width, height: image.height))
     case .vector(let vector):
