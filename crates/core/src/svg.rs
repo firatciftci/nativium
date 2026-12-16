@@ -68,6 +68,7 @@ pub struct Svg {
     pub flood_color: ColorValue,
     pub flood_opacity: f32,
     pub lighting_color: ColorValue,
+    pub alpha_mask: bool,
 }
 
 pub const MARKERS: [&str; 3] = ["marker-start", "marker-mid", "marker-end"];
@@ -157,6 +158,7 @@ impl Default for Svg {
             flood_color: ColorValue::Rgba(Rgba::BLACK),
             flood_opacity: 1.0,
             lighting_color: ColorValue::Rgba(Rgba::WHITE),
+            alpha_mask: false,
             stop_opacity: 1.0,
             transform_box: 0,
             cx: Len::ZERO,
@@ -301,7 +303,8 @@ pub const ALIGNMENTS: [(&str, u8); 12] = [
 
 pub const GEOMETRY: [&str; 8] = ["cx", "cy", "r", "rx", "ry", "x", "y", "d"];
 
-pub const PRESENTATION: [&str; 46] = [
+pub const PRESENTATION: [&str; 47] = [
+    "mask-type",
     "marker-start",
     "marker-mid",
     "marker-end",
@@ -381,6 +384,7 @@ pub fn is_longhand(name: &str) -> bool {
                 | "flood-color"
                 | "flood-opacity"
                 | "lighting-color"
+                | "mask-type"
                 | "vector-effect"
                 | "stop-color"
                 | "stop-opacity"
@@ -656,6 +660,9 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
         "lighting-color" => values::color(value, Rgba::WHITE, dark)
             .map(|v| svg.lighting_color = v)
             .is_some(),
+        "mask-type" => keyword(&["luminance", "alpha"], value)
+            .map(|v| svg.alpha_mask = v == 1)
+            .is_some(),
         "transform-box" => keyword(&TRANSFORM_BOXES, value)
             .map(|v| svg.transform_box = v)
             .is_some(),
@@ -786,6 +793,7 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
         "flood-color" => svg.flood_color = from.flood_color,
         "flood-opacity" => svg.flood_opacity = from.flood_opacity,
         "lighting-color" => svg.lighting_color = from.lighting_color,
+        "mask-type" => svg.alpha_mask = from.alpha_mask,
         "transform-box" => svg.transform_box = from.transform_box,
         "cx" => svg.cx = from.cx,
         "cy" => svg.cy = from.cy,
@@ -891,6 +899,7 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
         "flood-color" => svg.flood_color.resolve(current).to_css(),
         "flood-opacity" => number(svg.flood_opacity),
         "lighting-color" => svg.lighting_color.resolve(current).to_css(),
+        "mask-type" => if svg.alpha_mask { "alpha" } else { "luminance" }.to_owned(),
         "transform-box" => TRANSFORM_BOXES[usize::from(svg.transform_box)].to_owned(),
         "cx" => svg.cx.css(),
         "cy" => svg.cy.css(),

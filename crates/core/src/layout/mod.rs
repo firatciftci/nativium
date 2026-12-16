@@ -1305,6 +1305,8 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.overflow_wrap != b.overflow_wrap
         || a.word_break != b.word_break
         || a.ellipsis != b.ellipsis
+        || a.ellipsis_text != b.ellipsis_text
+        || a.baseline_source != b.baseline_source
         || a.line_clamp != b.line_clamp
         || a.box_flex != b.box_flex
         || a.box_orient_vertical != b.box_orient_vertical

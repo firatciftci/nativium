@@ -692,6 +692,10 @@ pub struct ComputedStyle {
     pub overflow_wrap: OverflowWrap,
     pub word_break: WordBreak,
     pub ellipsis: bool,
+    pub overlay: bool,
+    pub baseline_source: u8,
+    pub timeline_scope: Option<Rc<[Rc<str>]>>,
+    pub ellipsis_text: Option<Rc<str>>,
     pub text_box_trim: [bool; 2],
     pub text_box_edge: Option<[u8; 2]>,
     pub overflow_anchor: bool,
@@ -711,12 +715,14 @@ pub struct ComputedStyle {
     pub language: Rc<str>,
     pub variant: Variant,
     pub appearance: bool,
+    pub appearance_keyword: u8,
     pub accent_color: Option<ColorValue>,
     pub caret_color: Option<ColorValue>,
     pub print_exact: bool,
     pub author_box: bool,
     pub quirky_margins: [bool; 2],
     pub color_scheme: u8,
+    pub color_scheme_css: Option<Rc<str>>,
     pub dark: bool,
     pub text_decoration_line: u8,
     pub text_decoration_style: u8,
@@ -1185,6 +1191,10 @@ impl ComputedStyle {
             overflow_wrap: OverflowWrap::Normal,
             word_break: WordBreak::Normal,
             ellipsis: false,
+            overlay: false,
+            baseline_source: 0,
+            timeline_scope: None,
+            ellipsis_text: None,
             text_box_trim: [false; 2],
             text_box_edge: None,
             overflow_anchor: true,
@@ -1204,6 +1214,7 @@ impl ComputedStyle {
             language: Rc::from(""),
             variant: Variant::default(),
             appearance: false,
+            appearance_keyword: 0,
             accent_color: None,
             caret_color: None,
             print_exact: false,
@@ -1213,6 +1224,7 @@ impl ComputedStyle {
             author_box: false,
             quirky_margins: [false; 2],
             color_scheme: 0,
+            color_scheme_css: None,
             dark: false,
             text_decoration_line: 0,
             text_decoration_style: 0,
@@ -1312,6 +1324,7 @@ impl ComputedStyle {
             print_exact: parent.print_exact,
             decoration: parent.used_decoration(),
             color_scheme: parent.color_scheme,
+            color_scheme_css: parent.color_scheme_css.clone(),
             dark: parent.dark,
             vars: parent.vars.clone(),
             inert: parent.inert.clone(),
@@ -1474,6 +1487,22 @@ fn touch_action_css(action: u8) -> String {
 
 pub const USER_SELECT: [&str; 4] = ["auto", "none", "text", "all"];
 const USER_DRAG: [&str; 3] = ["auto", "none", "element"];
+const BASELINE_SOURCES: [&str; 3] = ["auto", "first", "last"];
+const APPEARANCES: [&str; 13] = [
+    "none",
+    "auto",
+    "textfield",
+    "textarea",
+    "checkbox",
+    "radio",
+    "button",
+    "menulist",
+    "menulist-button",
+    "searchfield",
+    "listbox",
+    "meter",
+    "progress-bar",
+];
 const USER_MODIFY: [&str; 3] = ["read-only", "read-write", "read-write-plaintext-only"];
 pub const POINTER_EVENTS: [&str; 11] = [
     "auto",
@@ -1502,6 +1531,8 @@ const INHERITED: &[&str] = &[
     "text-align",
     "border-collapse",
     "border-spacing",
+    "-webkit-border-horizontal-spacing",
+    "-webkit-border-vertical-spacing",
     "caption-side",
     "empty-cells",
     "visibility",
@@ -2605,6 +2636,27 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             out.push(("font-family".to_owned(), family));
             out
         }
+        "border-spacing" => {
+            let pair = match parts.as_slice() {
+                _ if keyword => Some([value, value]),
+                [both] => Some([*both, *both]),
+                [horizontal, vertical] => Some([*horizontal, *vertical]),
+                _ => None,
+            };
+            pair.map(|[horizontal, vertical]| {
+                vec![
+                    (
+                        "-webkit-border-horizontal-spacing".to_owned(),
+                        horizontal.to_owned(),
+                    ),
+                    (
+                        "-webkit-border-vertical-spacing".to_owned(),
+                        vertical.to_owned(),
+                    ),
+                ]
+            })
+            .unwrap_or_default()
+        }
         _ => vec![(name.to_owned(), value.to_owned())],
     }
 }
@@ -2695,6 +2747,7 @@ pub enum Spelling {
     Left,
     Right,
     LastBaseline,
+    Baseline,
     Legacy,
     LegacyLeft,
     LegacyRight,
@@ -2709,6 +2762,7 @@ impl Spelling {
             Self::Left => "left",
             Self::Right => "right",
             Self::LastBaseline => "last baseline",
+            Self::Baseline => "baseline",
             Self::Legacy => "legacy",
             Self::LegacyLeft => "legacy left",
             Self::LegacyRight => "legacy right",
@@ -2894,6 +2948,12 @@ fn content_alignment(value: &str, justify: bool) -> Option<(AlignContent, Spelli
         "space-around" => AlignContent::SPACE_AROUND,
         "space-evenly" => AlignContent::SPACE_EVENLY,
         "stretch" => AlignContent::STRETCH,
+        "baseline" | "first baseline" if !justify => {
+            return Some((
+                AlignContent::START.with_safety(taffy::style::AlignmentSafety::Safe),
+                Spelling::Baseline,
+            ));
+        }
         _ => return None,
     };
     Some((alignment.with_safety(safety), spelling))
@@ -3158,6 +3218,13 @@ impl ComputedStyle {
             "text-align" => self.text_align = from.text_align,
             "border-collapse" => self.border_collapse = from.border_collapse,
             "border-spacing" => self.border_spacing = from.border_spacing,
+            "-webkit-border-horizontal-spacing" => {
+                self.border_spacing[0] = from.border_spacing[0];
+            }
+            "-webkit-border-vertical-spacing" => self.border_spacing[1] = from.border_spacing[1],
+            "overlay" => self.overlay = from.overlay,
+            "baseline-source" => self.baseline_source = from.baseline_source,
+            "timeline-scope" => self.timeline_scope.clone_from(&from.timeline_scope),
             "table-layout" => self.table_fixed = from.table_fixed,
             "caption-side" => self.caption_bottom = from.caption_bottom,
             "empty-cells" => self.empty_cells_hide = from.empty_cells_hide,
@@ -3186,7 +3253,10 @@ impl ComputedStyle {
             "word-spacing" => self.word_spacing = from.word_spacing,
             "overflow-wrap" => self.overflow_wrap = from.overflow_wrap,
             "word-break" => self.word_break = from.word_break,
-            "text-overflow" => self.ellipsis = from.ellipsis,
+            "text-overflow" => {
+                self.ellipsis = from.ellipsis;
+                self.ellipsis_text.clone_from(&from.ellipsis_text);
+            }
             "text-box-trim" => self.text_box_trim = from.text_box_trim,
             "text-box-edge" => self.text_box_edge = from.text_box_edge,
             "overflow-anchor" => self.overflow_anchor = from.overflow_anchor,
@@ -3214,12 +3284,16 @@ impl ComputedStyle {
                 self.optical_sizing = from.optical_sizing;
                 self.settle_font();
             }
-            "appearance" => self.appearance = from.appearance,
+            "appearance" => {
+                self.appearance = from.appearance;
+                self.appearance_keyword = from.appearance_keyword;
+            }
             "accent-color" => self.accent_color = from.accent_color,
             "caret-color" => self.caret_color = from.caret_color,
             "print-color-adjust" => self.print_exact = from.print_exact,
             "color-scheme" => {
                 self.color_scheme = from.color_scheme;
+                self.color_scheme_css.clone_from(&from.color_scheme_css);
                 self.dark = from.dark;
             }
             "text-decoration-line" => self.text_decoration_line = from.text_decoration_line,
@@ -3401,17 +3475,21 @@ impl ComputedStyle {
 
         match name {
             "display" => {
-                let parts = values::split_top_level(value, ' ');
+                let Some(canonical) = canonical_display(&values::split_top_level(value, ' '))
+                else {
+                    return false;
+                };
+                let parts: Vec<&str> = canonical.split(' ').collect();
                 let display = match parts.as_slice() {
                     ["none"] => Display::None,
                     ["contents"] => Display::Contents,
-                    ["block" | "flow-root" | "list-item"] | ["block", "flow-root"] => {
+                    ["block" | "flow-root" | "list-item"] | ["flow-root", "list-item"] => {
                         Display::Block
                     }
                     ["inline"] => Display::Inline,
-                    ["inline-block"] | ["inline", "flow-root"] => Display::InlineBlock,
-                    ["table"] | ["block", "table"] => Display::Table,
-                    ["inline-table"] | ["inline", "table"] => Display::InlineTable,
+                    ["inline-block"] => Display::InlineBlock,
+                    ["table"] => Display::Table,
+                    ["inline-table"] => Display::InlineTable,
                     ["table-row-group"] => Display::TableRowGroup,
                     ["table-header-group"] => Display::TableHeaderGroup,
                     ["table-footer-group"] => Display::TableFooterGroup,
@@ -3420,16 +3498,16 @@ impl ComputedStyle {
                     ["table-caption"] => Display::TableCaption,
                     ["table-column"] => Display::TableColumn,
                     ["table-column-group"] => Display::TableColumnGroup,
-                    ["flex"] | ["block", "flex"] => Display::Flex,
-                    ["inline-flex"] | ["inline", "flex"] => Display::InlineFlex,
-                    ["grid"] | ["block", "grid"] => Display::Grid,
-                    ["inline-grid"] | ["inline", "grid"] => Display::InlineGrid,
+                    ["flex"] => Display::Flex,
+                    ["inline-flex"] => Display::InlineFlex,
+                    ["grid"] => Display::Grid,
+                    ["inline-grid"] => Display::InlineGrid,
                     ["-webkit-box"] => Display::WebkitBox,
                     ["-webkit-inline-box"] => Display::WebkitInlineBox,
                     _ => return false,
                 };
-                self.flow_root = matches!(parts.as_slice(), ["flow-root"] | ["block", "flow-root"]);
-                let list_item = matches!(parts.as_slice(), ["list-item"]);
+                self.flow_root = parts[0] == "flow-root";
+                let list_item = parts.last() == Some(&"list-item");
                 if self.generated.list_item != list_item {
                     Rc::make_mut(&mut self.generated).list_item = list_item;
                 }
@@ -3668,7 +3746,14 @@ impl ComputedStyle {
                 .filter(|len| len.px >= 0.0 && len.pct >= 0.0)
                 .map(|v| self.shape_margin = v)
                 .is_some(),
-            "shape-image-threshold" => values::number(value, units)
+            "shape-image-threshold" => values::number_or_length(value, units)
+                .and_then(|v| match v {
+                    Ok(number) => Some(number),
+                    Err(len) if len.px == 0.0 && value.trim_end().ends_with('%') => {
+                        Some(len.pct / 100.0)
+                    }
+                    Err(_) => None,
+                })
                 .map(|v| self.shape_image_threshold = v.clamp(0.0, 1.0))
                 .is_some(),
             "z-index" => match value {
@@ -3693,12 +3778,11 @@ impl ComputedStyle {
                 .map(|v| self.background_color = v)
                 .is_some(),
             "appearance" => {
-                self.appearance = match value {
-                    "none" => false,
-                    "auto" | "textfield" | "textarea" | "checkbox" | "radio" | "button"
-                    | "menulist" | "menulist-button" | "searchfield" => true,
-                    _ => return false,
+                let Some(index) = APPEARANCES.iter().position(|word| *word == value) else {
+                    return false;
                 };
+                self.appearance = index != 0;
+                self.appearance_keyword = index as u8;
                 true
             }
             "print-color-adjust" => {
@@ -3879,6 +3963,38 @@ impl ComputedStyle {
                 }
                 true
             }
+            "timeline-scope" => {
+                if value == "none" {
+                    self.timeline_scope = None;
+                    return true;
+                }
+                let names: Option<Vec<Rc<str>>> = values::split_top_level(value, ',')
+                    .into_iter()
+                    .map(|name| {
+                        let name = name.trim();
+                        (name.starts_with("--") && is_ident(name)).then(|| Rc::from(name))
+                    })
+                    .collect();
+                let Some(names) = names else { return false };
+                self.timeline_scope = Some(Rc::from(names));
+                true
+            }
+            "baseline-source" => BASELINE_SOURCES
+                .iter()
+                .position(|word| *word == value)
+                .map(|index| self.baseline_source = index as u8)
+                .is_some(),
+            "overlay" => match value {
+                "none" | "auto" => {
+                    self.overlay = value == "auto";
+                    true
+                }
+                _ => false,
+            },
+            "-webkit-border-horizontal-spacing" | "-webkit-border-vertical-spacing" => len(value)
+                .filter(|l| l.pct == 0.0 && l.px >= 0.0)
+                .map(|l| self.border_spacing[usize::from(name.contains("vertical"))] = l.px)
+                .is_some(),
             "text-align" => {
                 self.text_align = match value {
                     "start" => TextAlign::Start,
@@ -4125,10 +4241,13 @@ impl ComputedStyle {
                 true
             }
             "text-overflow" => {
-                self.ellipsis = match value {
-                    "clip" => false,
-                    "ellipsis" => true,
-                    _ => return false,
+                (self.ellipsis, self.ellipsis_text) = match value {
+                    "clip" => (false, None),
+                    "ellipsis" => (true, None),
+                    _ => match css_string(value) {
+                        Some(text) => (true, Some(text)),
+                        None => return false,
+                    },
                 };
                 true
             }
@@ -4252,16 +4371,11 @@ impl ComputedStyle {
                 true
             }
             "color-scheme" => {
-                let mut scheme = 0;
-                for part in value.split_whitespace() {
-                    scheme |= match part {
-                        "normal" | "only" => 0,
-                        "light" => 1,
-                        "dark" => 2,
-                        _ => return false,
-                    };
-                }
+                let Some((scheme, css)) = color_scheme(value) else {
+                    return false;
+                };
                 self.color_scheme = scheme;
+                self.color_scheme_css = css;
                 self.dark = scheme == 2;
                 true
             }
@@ -4482,6 +4596,11 @@ impl ComputedStyle {
             "display" if self.display == Display::WebkitBox && !self.is_legacy_box() => {
                 "flow-root".to_owned()
             }
+            "display"
+                if self.flow_root && self.generated.list_item && self.display == Display::Block =>
+            {
+                "flow-root list-item".to_owned()
+            }
             "display" if self.flow_root && self.display == Display::Block => "flow-root".to_owned(),
             "display" if self.generated.list_item && self.display == Display::Block => {
                 "list-item".to_owned()
@@ -4507,6 +4626,14 @@ impl ComputedStyle {
                     format!("{} {}", px(horizontal), px(vertical))
                 }
             }
+            "overlay" => if self.overlay { "auto" } else { "none" }.to_owned(),
+            "baseline-source" => BASELINE_SOURCES[usize::from(self.baseline_source)].to_owned(),
+            "timeline-scope" => self
+                .timeline_scope
+                .as_deref()
+                .map_or_else(|| "none".to_owned(), |names| names.join(", ")),
+            "-webkit-border-horizontal-spacing" => px(self.border_spacing[0]),
+            "-webkit-border-vertical-spacing" => px(self.border_spacing[1]),
             "table-layout" => if self.table_fixed { "fixed" } else { "auto" }.to_owned(),
             "caption-side" => if self.caption_bottom { "bottom" } else { "top" }.to_owned(),
             "empty-cells" => if self.empty_cells_hide {
@@ -4578,7 +4705,7 @@ impl ComputedStyle {
                 len(self.object_position[0]),
                 len(self.object_position[1])
             ),
-            "appearance" => if self.appearance { "auto" } else { "none" }.to_owned(),
+            "appearance" => APPEARANCES[usize::from(self.appearance_keyword)].to_owned(),
             "accent-color" => self
                 .accent_color
                 .map_or_else(|| "auto".to_owned(), |c| c.resolve(self.color).to_css()),
@@ -4610,13 +4737,11 @@ impl ComputedStyle {
                     set.join(" ")
                 }
             }
-            "color-scheme" => match self.color_scheme {
-                1 => "light",
-                2 => "dark",
-                3 => "light dark",
-                _ => "normal",
-            }
-            .to_owned(),
+            "color-scheme" => self
+                .color_scheme_css
+                .as_deref()
+                .unwrap_or("normal")
+                .to_owned(),
             "text-decoration-style" => {
                 Decoration::STYLES[usize::from(self.text_decoration_style)].to_owned()
             }
@@ -4644,7 +4769,11 @@ impl ComputedStyle {
                 value
             }
             "word-spacing" => px(self.word_spacing),
-            "text-overflow" => if self.ellipsis { "ellipsis" } else { "clip" }.to_owned(),
+            "text-overflow" => match (&self.ellipsis_text, self.ellipsis) {
+                (Some(text), _) => generated::quoted(text),
+                (None, true) => "ellipsis".to_owned(),
+                (None, false) => "clip".to_owned(),
+            },
             "text-box-trim" => match self.text_box_trim {
                 [false, false] => "none",
                 [true, false] => "trim-start",
@@ -6376,10 +6505,12 @@ const QUIRKY_COLORS: [&str; 6] = [
     "border-left-color",
     "color",
 ];
-const QUIRKY_LENGTHS: [&str; 32] = [
+const QUIRKY_LENGTHS: [&str; 34] = [
     "background-position-x",
     "background-position-y",
     "border-spacing",
+    "-webkit-border-horizontal-spacing",
+    "-webkit-border-vertical-spacing",
     "border-top-width",
     "border-right-width",
     "border-bottom-width",
@@ -7277,6 +7408,7 @@ impl Styler {
                 order: (usize::MAX, 0, d),
             });
         }
+        matched.retain(|m| m.origin == Origin::Agent || m.declaration.name != "overlay");
         if pseudo.is_some()
             || starting
             || !overrides.is_empty()
@@ -8377,4 +8509,124 @@ impl Styler {
         }
         (style, important)
     }
+}
+
+pub fn canonical_display<S: AsRef<str>>(words: &[S]) -> Option<String> {
+    let words: Vec<String> = words
+        .iter()
+        .map(|word| word.as_ref().to_ascii_lowercase())
+        .collect();
+    if let [only] = words.as_slice() {
+        return Some(if only == "flow" { "block" } else { only }.to_owned());
+    }
+    if words.len() > 3 {
+        return None;
+    }
+    let (mut outside, mut inside, mut list_item) = (None, None, false);
+    for word in &words {
+        match word.as_str() {
+            "block" | "inline" | "run-in" if outside.is_none() => outside = Some(word.as_str()),
+            "flow" | "flow-root" | "table" | "flex" | "grid" | "ruby" | "math"
+                if inside.is_none() =>
+            {
+                inside = Some(word.as_str());
+            }
+            "list-item" if !list_item => list_item = true,
+            _ => return None,
+        }
+    }
+    let outside = outside.unwrap_or(if inside == Some("ruby") {
+        "inline"
+    } else {
+        "block"
+    });
+    let inside = inside.unwrap_or("flow");
+    if list_item {
+        let root = match inside {
+            "flow" => "",
+            "flow-root" => "flow-root ",
+            _ => return None,
+        };
+        let inline = if outside == "block" {
+            String::new()
+        } else {
+            format!("{outside} ")
+        };
+        return Some(format!("{inline}{root}list-item"));
+    }
+    Some(
+        match (outside, inside) {
+            ("block", "flow") => "block",
+            ("inline", "flow") => "inline",
+            ("block", "flow-root") => "flow-root",
+            ("inline", "flow-root") => "inline-block",
+            ("block", "flex") => "flex",
+            ("inline", "flex") => "inline-flex",
+            ("block", "grid") => "grid",
+            ("inline", "grid") => "inline-grid",
+            ("block", "table") => "table",
+            ("inline", "table") => "inline-table",
+            ("inline", "ruby") => "ruby",
+            ("block", "math") => "block math",
+            ("inline", "math") => "math",
+            _ => return Some(format!("{outside} {inside}")),
+        }
+        .to_owned(),
+    )
+}
+
+fn color_scheme(value: &str) -> Option<(u8, Option<Rc<str>>)> {
+    let words: Vec<&str> = value.split_whitespace().collect();
+    if let [only] = words.as_slice()
+        && only.eq_ignore_ascii_case("normal")
+    {
+        return Some((0, None));
+    }
+    let only = words
+        .iter()
+        .filter(|word| word.eq_ignore_ascii_case("only"))
+        .count();
+    let names: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|word| !word.eq_ignore_ascii_case("only"))
+        .collect();
+    let edge = words
+        .first()
+        .zip(words.last())
+        .is_some_and(|(first, last)| {
+            first.eq_ignore_ascii_case("only") || last.eq_ignore_ascii_case("only")
+        });
+    if names.is_empty() || only > 1 || (only == 1 && !edge) {
+        return None;
+    }
+    let mut scheme = 0;
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        let lower = name.to_ascii_lowercase();
+        match lower.as_str() {
+            "light" => scheme |= 1,
+            "dark" => scheme |= 2,
+            "normal" | "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "default" => {
+                return None;
+            }
+            _ if !is_ident(name) => return None,
+            _ => {
+                out.push(name.to_owned());
+                continue;
+            }
+        }
+        out.push(lower);
+    }
+    if only == 1 {
+        out.push("only".to_owned());
+    }
+    Some((scheme, Some(Rc::from(out.join(" ")))))
+}
+
+fn css_string(value: &str) -> Option<Rc<str>> {
+    let mut parser = cssparser::Parser::new(value);
+    let text: Rc<str> = Rc::from(parser.expect_string().ok()?.as_ref());
+    parser.expect_exhausted().ok()?;
+    Some(text)
 }

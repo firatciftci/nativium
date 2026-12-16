@@ -810,34 +810,7 @@ fn display(nodes: &[Node]) -> Option<String> {
             _ => None,
         })
         .collect::<Option<_>>()?;
-    let [first, second] = names.as_slice() else {
-        return None;
-    };
-    let outer = ["block", "inline", "run-in"];
-    let (outside, inside) = if outer.contains(&first.as_str()) {
-        (first.as_str(), second.as_str())
-    } else {
-        (second.as_str(), first.as_str())
-    };
-    Some(
-        match (outside, inside) {
-            ("block", "flow") => "block",
-            ("inline", "flow") => "inline",
-            ("block", "flow-root") => "flow-root",
-            ("inline", "flow-root") => "inline-block",
-            ("block", "flex") => "flex",
-            ("inline", "flex") => "inline-flex",
-            ("block", "grid") => "grid",
-            ("inline", "grid") => "inline-grid",
-            ("block", "table") => "table",
-            ("inline", "table") => "inline-table",
-            ("inline", "ruby") => "ruby",
-            ("block", "math") => "block math",
-            ("inline", "math") => "math",
-            _ => return Some(format!("{outside} {inside}")),
-        }
-        .to_owned(),
-    )
+    crate::style::canonical_display(&names)
 }
 
 const HORIZONTAL: [&str; 2] = ["left", "right"];

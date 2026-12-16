@@ -5423,7 +5423,8 @@ impl Core {
         let mut moved = false;
         for (i, target, source, start, end) in self.animation.timelines() {
             let time = self.timeline_time(target, &source, start, end);
-            if self.animation.set_scroll_time(i, time) {
+            let detached = time.is_none() && self.detached_timeline(target, &source);
+            if self.animation.set_scroll_time(i, time, detached) {
                 moved = true;
                 self.animation_changed(target);
             }
@@ -5938,12 +5939,83 @@ impl Core {
                                 timeline::parse_inset(&pick(column("view-timeline-inset"), at)),
                             );
                         }
+                        if style
+                            .timeline_scope
+                            .as_deref()
+                            .is_some_and(|names| names.iter().any(|scoped| **scoped == **name))
+                        {
+                            let found = self.scoped_timelines(node, name);
+                            let [found] = found.as_slice() else {
+                                return None;
+                            };
+                            current = Some(*found);
+                            continue;
+                        }
                     }
                     current = self.tree.node(node).parent;
                 }
                 None
             }
         }
+    }
+
+    fn detached_timeline(&self, target: NodeId, source: &timeline::Source) -> bool {
+        let timeline::Source::Named(name) = source else {
+            return *source == timeline::Source::None;
+        };
+        let mut current = Some(target);
+        while let Some(node) = current {
+            if let Some(style) = self.style(node) {
+                let columns = &style.motion.0;
+                let declares = ["scroll-timeline-name", "view-timeline-name"]
+                    .iter()
+                    .any(|list| {
+                        columns[motion::index(list).expect("timeline longhand")]
+                            .iter()
+                            .any(|declared| declared == name)
+                    });
+                let scoped = style
+                    .timeline_scope
+                    .as_deref()
+                    .is_some_and(|names| names.iter().any(|scoped| **scoped == **name));
+                if declares || scoped {
+                    return false;
+                }
+            }
+            current = self.tree.node(node).parent;
+        }
+        true
+    }
+
+    fn scoped_timelines(&self, scope: NodeId, name: &str) -> Vec<NodeId> {
+        let mut found = Vec::new();
+        let mut stack: Vec<NodeId> = Vec::new();
+        let mut child = self.tree.node(scope).first_child;
+        while let Some(id) = child {
+            stack.push(id);
+            child = self.tree.node(id).next;
+        }
+        while let Some(id) = stack.pop() {
+            if let Some(style) = self.style(id) {
+                let columns = &style.motion.0;
+                let declares = ["scroll-timeline-name", "view-timeline-name"]
+                    .iter()
+                    .any(|list| {
+                        columns[motion::index(list).expect("timeline longhand")]
+                            .iter()
+                            .any(|declared| declared == name)
+                    });
+                if declares {
+                    found.push(id);
+                }
+            }
+            let mut child = self.tree.node(id).first_child;
+            while let Some(next) = child {
+                stack.push(next);
+                child = self.tree.node(next).next;
+            }
+        }
+        found
     }
 
     fn child_shift(&self, parent: NodeId) -> (f32, f32) {

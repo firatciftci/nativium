@@ -780,6 +780,9 @@ impl Writer<'_> {
                 &(svg.flood_opacity * color.a).to_string(),
             );
         }
+        if element.tag == "mask" && svg.alpha_mask {
+            attribute(out, "mask-type", "alpha");
+        }
         if matches!(
             element.tag.as_str(),
             "feDiffuseLighting" | "feSpecularLighting"

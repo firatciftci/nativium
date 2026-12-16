@@ -40,7 +40,7 @@ These properties are not supported:
 | `animation-composition`     | `accumulate`, `add`, `replace`                                                                                                                                                                                                |               |
 | `animation-delay`           | `1s`                                                                                                                                                                                                                          |               |
 | `animation-direction`       | `alternate`, `alternate-reverse`, `normal`, `reverse`                                                                                                                                                                         |               |
-| `animation-duration`        | `<time>`                                                                                                                                                                                                                      | `auto`        |
+| `animation-duration`        | `<time>`, `auto`                                                                                                                                                                                                              |               |
 | `animation-fill-mode`       | `backwards`, `both`, `forwards`, `none`                                                                                                                                                                                       |               |
 | `animation-iteration-count` | `<number>`, `infinite`                                                                                                                                                                                                        |               |
 | `animation-name`            | `<custom-ident>`, `<string>`, `none`                                                                                                                                                                                          |               |
@@ -105,21 +105,21 @@ These properties are not supported:
 
 ## CSS Basic User Interface
 
-| Property         | Values                                                                                                                          | Not supported                                     |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `accent-color`   | `<color>`, `auto`                                                                                                               |                                                   |
-| `appearance`     | `auto`, `button`, `checkbox`, `menulist`, `menulist-button`, `none`, `radio`, `searchfield`, `textarea`, `textfield`            | `base-select`, `listbox`, `meter`, `progress-bar` |
-| `caret-color`    | `<color>`, `auto`                                                                                                               |                                                   |
-| `cursor`         | Accepted, with no effect                                                                                                        |                                                   |
-| `field-sizing`   | `content`, `fixed`                                                                                                              |                                                   |
-| `outline`        | Shorthand for `outline-width`, `outline-style`, `outline-color`                                                                 |                                                   |
-| `outline-color`  | `<'border-top-color'>`                                                                                                          |                                                   |
-| `outline-offset` | `<length>`                                                                                                                      |                                                   |
-| `outline-style`  | `auto`, `dashed`, `dotted`, `double`, `groove`, `inset`, `none`, `outset`, `ridge`, `solid`                                     |                                                   |
-| `outline-width`  | `<line-width>`                                                                                                                  |                                                   |
-| `pointer-events` | `all`, `auto`, `bounding-box`, `fill`, `none`, `painted`, `stroke`, `visible`, `visibleFill`, `visiblePainted`, `visibleStroke` |                                                   |
-| `resize`         | `block`, `both`, `horizontal`, `inline`, `none`, `vertical`                                                                     |                                                   |
-| `user-select`    | `all`, `auto`, `none`, `text`                                                                                                   |                                                   |
+| Property         | Values                                                                                                                                                   | Not supported |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `accent-color`   | `<color>`, `auto`                                                                                                                                        |               |
+| `appearance`     | `auto`, `button`, `checkbox`, `listbox`, `menulist`, `menulist-button`, `meter`, `none`, `progress-bar`, `radio`, `searchfield`, `textarea`, `textfield` | `base-select` |
+| `caret-color`    | `<color>`, `auto`                                                                                                                                        |               |
+| `cursor`         | Accepted, with no effect                                                                                                                                 |               |
+| `field-sizing`   | `content`, `fixed`                                                                                                                                       |               |
+| `outline`        | Shorthand for `outline-width`, `outline-style`, `outline-color`                                                                                          |               |
+| `outline-color`  | `<'border-top-color'>`                                                                                                                                   |               |
+| `outline-offset` | `<length>`                                                                                                                                               |               |
+| `outline-style`  | `auto`, `dashed`, `dotted`, `double`, `groove`, `inset`, `none`, `outset`, `ridge`, `solid`                                                              |               |
+| `outline-width`  | `<line-width>`                                                                                                                                           |               |
+| `pointer-events` | `all`, `auto`, `bounding-box`, `fill`, `none`, `painted`, `stroke`, `visible`, `visibleFill`, `visiblePainted`, `visibleStroke`                          |               |
+| `resize`         | `block`, `both`, `horizontal`, `inline`, `none`, `vertical`                                                                                              |               |
+| `user-select`    | `all`, `auto`, `none`, `text`                                                                                                                            |               |
 
 These properties are not supported:
 
@@ -187,13 +187,13 @@ These properties are not supported:
 
 ## CSS Color
 
-| Property              | Values                                  | Not supported    |
-| --------------------- | --------------------------------------- | ---------------- |
-| `color`               | `<color>`                               |                  |
-| `color-scheme`        | `dark`, `light`, `normal`, `only`       | `<custom-ident>` |
-| `forced-color-adjust` | `auto`, `none`, `preserve-parent-color` |                  |
-| `opacity`             | `<number>`, `<percentage>`              |                  |
-| `print-color-adjust`  | `economy`, `exact`                      |                  |
+| Property              | Values                                              | Not supported |
+| --------------------- | --------------------------------------------------- | ------------- |
+| `color`               | `<color>`                                           |               |
+| `color-scheme`        | `<custom-ident>`, `dark`, `light`, `normal`, `only` |               |
+| `forced-color-adjust` | `auto`, `none`, `preserve-parent-color`             |               |
+| `opacity`             | `<number>`, `<percentage>`                          |               |
+| `print-color-adjust`  | `economy`, `exact`                                  |               |
 
 These properties are not supported:
 
@@ -216,28 +216,28 @@ These properties are not supported:
 
 ## CSS Display
 
-| Property        | Values                                                                                                                                                                                                                                                                                                  | Not supported                       |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `display`       | `block`, `contents`, `flex`, `flow-root`, `grid`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `inline-table`, `list-item`, `none`, `table`, `table-caption`, `table-cell`, `table-column`, `table-column-group`, `table-footer-group`, `table-header-group`, `table-row`, `table-row-group` | `flow`, `math`, `ruby`, `ruby-text` |
-| `order`         | `<integer>`                                                                                                                                                                                                                                                                                             |                                     |
-| `reading-flow`  | `flex-flow`, `flex-visual`, `grid-columns`, `grid-order`, `grid-rows`, `normal`, `source-order`                                                                                                                                                                                                         |                                     |
-| `reading-order` | `<integer>`                                                                                                                                                                                                                                                                                             |                                     |
+| Property        | Values                                                                                                                                                                                                                                                                                                          | Not supported               |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `display`       | `block`, `contents`, `flex`, `flow`, `flow-root`, `grid`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `inline-table`, `list-item`, `none`, `table`, `table-caption`, `table-cell`, `table-column`, `table-column-group`, `table-footer-group`, `table-header-group`, `table-row`, `table-row-group` | `math`, `ruby`, `ruby-text` |
+| `order`         | `<integer>`                                                                                                                                                                                                                                                                                                     |                             |
+| `reading-flow`  | `flex-flow`, `flex-visual`, `grid-columns`, `grid-order`, `grid-rows`, `normal`, `source-order`                                                                                                                                                                                                                 |                             |
+| `reading-order` | `<integer>`                                                                                                                                                                                                                                                                                                     |                             |
 
 ## CSS Flexible Box Layout
 
-| Property          | Values                                                                                           | Not supported         |
-| ----------------- | ------------------------------------------------------------------------------------------------ | --------------------- |
-| `align-content`   | `<content-distribution>`, `<content-position>`, `<overflow-position>`, `normal`                  | `<baseline-position>` |
-| `align-items`     | `<baseline-position>`, `<overflow-position>`, `<self-position>`, `normal`, `stretch`             |                       |
-| `align-self`      | `<baseline-position>`, `<self-position>`, `anchor-center`, `auto`, `normal`, `stretch`           |                       |
-| `flex`            | Shorthand for `flex-grow`, `flex-shrink`, `flex-basis`                                           |                       |
-| `flex-basis`      | `<'width'>`, `content`                                                                           |                       |
-| `flex-direction`  | `column`, `column-reverse`, `row`, `row-reverse`                                                 |                       |
-| `flex-flow`       | Shorthand for `flex-direction`, `flex-wrap`                                                      |                       |
-| `flex-grow`       | `<number>`                                                                                       |                       |
-| `flex-shrink`     | `<number>`                                                                                       |                       |
-| `flex-wrap`       | `nowrap`, `wrap`, `wrap-reverse`                                                                 | `balance`             |
-| `justify-content` | `<content-distribution>`, `<content-position>`, `<overflow-position>`, `left`, `normal`, `right` |                       |
+| Property          | Values                                                                                                 | Not supported |
+| ----------------- | ------------------------------------------------------------------------------------------------------ | ------------- |
+| `align-content`   | `<baseline-position>`, `<content-distribution>`, `<content-position>`, `<overflow-position>`, `normal` |               |
+| `align-items`     | `<baseline-position>`, `<overflow-position>`, `<self-position>`, `normal`, `stretch`                   |               |
+| `align-self`      | `<baseline-position>`, `<self-position>`, `anchor-center`, `auto`, `normal`, `stretch`                 |               |
+| `flex`            | Shorthand for `flex-grow`, `flex-shrink`, `flex-basis`                                                 |               |
+| `flex-basis`      | `<'width'>`, `content`                                                                                 |               |
+| `flex-direction`  | `column`, `column-reverse`, `row`, `row-reverse`                                                       |               |
+| `flex-flow`       | Shorthand for `flex-direction`, `flex-wrap`                                                            |               |
+| `flex-grow`       | `<number>`                                                                                             |               |
+| `flex-shrink`     | `<number>`                                                                                             |               |
+| `flex-wrap`       | `nowrap`, `wrap`, `wrap-reverse`                                                                       | `balance`     |
+| `justify-content` | `<content-distribution>`, `<content-position>`, `<overflow-position>`, `left`, `normal`, `right`       |               |
 
 These properties are not supported:
 
@@ -331,15 +331,16 @@ These properties are not supported:
 | -------------------- | --------------------------------------------------------------------------------------- | ------------- |
 | `alignment-baseline` | `alphabetic`, `baseline`, `central`, `hanging`, `ideographic`, `mathematical`, `middle` |               |
 | `baseline-shift`     | `<length-percentage>`, `sub`, `super`                                                   |               |
+| `baseline-source`    | `auto`, `first`, `last`                                                                 |               |
 | `line-height`        | `<length-percentage>`, `<number>`, `normal`                                             |               |
 | `text-box`           | `<'text-box-edge'>`, `<'text-box-trim'>`, `normal`                                      |               |
 | `text-box-edge`      | `alphabetic`, `auto`, `cap`, `ex`, `text`                                               |               |
 | `text-box-trim`      | `none`, `trim-both`, `trim-end`, `trim-start`                                           |               |
-| `vertical-align`     | Shorthand for `alignment-baseline`, `baseline-shift`                                    |               |
+| `vertical-align`     | Shorthand for `alignment-baseline`, `baseline-shift`, `baseline-source`                 |               |
 
 These properties are not supported:
 
-`baseline-source`, `initial-letter`
+`initial-letter`
 
 ## CSS Lists and Counters
 
@@ -420,10 +421,7 @@ These properties are not supported:
 | `mask-position`  | `<position>`                                                                                                                       |               |
 | `mask-repeat`    | `<repeat-style>`                                                                                                                   |               |
 | `mask-size`      | `<bg-size>`                                                                                                                        |               |
-
-These properties are not supported:
-
-`mask-type`
+| `mask-type`      | `alpha`, `luminance`                                                                                                               |               |
 
 ## CSS Mobile Text Size Adjustment
 
@@ -466,7 +464,7 @@ These properties are not supported:
 | `scroll-marker-group` | `after`, `before`, `none`                     |               |
 | `scroll-target-group` | `auto`, `none`                                |               |
 | `scrollbar-gutter`    | `auto`, `both-edges`, `stable`                |               |
-| `text-overflow`       | `clip`, `ellipsis`                            | `<string>`    |
+| `text-overflow`       | `<string>`, `clip`, `ellipsis`                |               |
 
 These properties are not supported:
 
@@ -506,14 +504,11 @@ These properties are not supported:
 | `inset-inline-end`   | `<length-percentage>`, `auto`                                  |               |
 | `inset-inline-start` | `<length-percentage>`, `auto`                                  |               |
 | `left`               | `<anchor-size()>`, `<anchor()>`, `<length-percentage>`, `auto` |               |
+| `overlay`            | `auto`, `none`                                                 |               |
 | `position`           | `absolute`, `fixed`, `relative`, `static`, `sticky`            |               |
 | `right`              | `<anchor-size()>`, `<anchor()>`, `<length-percentage>`, `auto` |               |
 | `top`                | `<anchor-size()>`, `<anchor()>`, `<length-percentage>`, `auto` |               |
 | `z-index`            | `<integer>`, `auto`                                            |               |
-
-These properties are not supported:
-
-`overlay`
 
 ## CSS Ruby
 
@@ -569,11 +564,11 @@ These properties are not supported:
 
 ## CSS Shapes
 
-| Property                | Values                                                           | Not supported  |
-| ----------------------- | ---------------------------------------------------------------- | -------------- |
-| `shape-image-threshold` | `<number>`                                                       | `<percentage>` |
-| `shape-margin`          | `<length-percentage>`                                            |                |
-| `shape-outside`         | `<basic-shape>`, `<image>`, `<visual-box>`, `margin-box`, `none` |                |
+| Property                | Values                                                           | Not supported |
+| ----------------------- | ---------------------------------------------------------------- | ------------- |
+| `shape-image-threshold` | `<number>`, `<percentage>`                                       |               |
+| `shape-margin`          | `<length-percentage>`                                            |               |
+| `shape-outside`         | `<basic-shape>`, `<image>`, `<visual-box>`, `margin-box`, `none` |               |
 
 ## CSS Speech
 
@@ -733,20 +728,22 @@ These properties are not supported:
 
 ## Other
 
-| Property                       | Values                   | Not supported |
-| ------------------------------ | ------------------------ | ------------- |
-| `-webkit-border-image`         | `none`                   |               |
-| `-webkit-box-decoration-break` | `slice`                  |               |
-| `-webkit-box-direction`        | `normal`                 |               |
-| `-webkit-font-smoothing`       | Accepted, with no effect |               |
-| `-webkit-line-break`           | `auto`                   |               |
-| `-webkit-text-combine`         | `none`                   |               |
-| `-webkit-text-orientation`     | `vertical-right`         |               |
-| `-webkit-text-security`        | `none`                   |               |
-| `-webkit-user-drag`            | `auto`                   |               |
-| `-webkit-writing-mode`         | `horizontal-tb`          |               |
-| `buffered-rendering`           | `auto`                   |               |
-| `color-rendering`              | `auto`                   |               |
+| Property                            | Values                   | Not supported |
+| ----------------------------------- | ------------------------ | ------------- |
+| `-webkit-border-horizontal-spacing` | `0px`                    |               |
+| `-webkit-border-image`              | `none`                   |               |
+| `-webkit-border-vertical-spacing`   | `0px`                    |               |
+| `-webkit-box-decoration-break`      | `slice`                  |               |
+| `-webkit-box-direction`             | `normal`                 |               |
+| `-webkit-font-smoothing`            | Accepted, with no effect |               |
+| `-webkit-line-break`                | `auto`                   |               |
+| `-webkit-text-combine`              | `none`                   |               |
+| `-webkit-text-orientation`          | `vertical-right`         |               |
+| `-webkit-text-security`             | `none`                   |               |
+| `-webkit-user-drag`                 | `auto`                   |               |
+| `-webkit-writing-mode`              | `horizontal-tb`          |               |
+| `buffered-rendering`                | `auto`                   |               |
+| `color-rendering`                   | `auto`                   |               |
 
 ## Pointer Events
 
@@ -802,14 +799,11 @@ These properties are not supported:
 | `scroll-timeline`       | Shorthand for `scroll-timeline-name`, `scroll-timeline-axis` |               |
 | `scroll-timeline-axis`  | `block`, `inline`, `x`, `y`                                  |               |
 | `scroll-timeline-name`  | `<dashed-ident>`, `none`                                     |               |
+| `timeline-scope`        | `<dashed-ident>`, `none`                                     |               |
 | `view-timeline`         | Shorthand for `view-timeline-name`, `view-timeline-axis`     |               |
 | `view-timeline-axis`    | `block`, `inline`, `x`, `y`                                  |               |
 | `view-timeline-inset`   | `<length-percentage>`, `auto`                                |               |
 | `view-timeline-name`    | `<dashed-ident>`, `none`                                     |               |
-
-These properties are not supported:
-
-`timeline-scope`
 
 ## WebKit Extensions
 
