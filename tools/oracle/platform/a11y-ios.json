@@ -424,6 +424,18 @@
       "staticText \"Dialog body\" [staticText]",
       "button \"Close\" [button]"
     ],
+    "parts": [
+      "other \"Parts\" value=\"1\" [header]",
+      "textView \"\" [bit18 bit47]",
+      "other \"Closed dialog\"",
+      "other \"Closed sheet\"",
+      "other \"Visits\"",
+      "image \"Monday\" [image]",
+      "textField \"\" value=\"Search countries\" placeholder=\"Search countries\" [bit18]",
+      "staticText \"Search countries\" [staticText]",
+      "staticText \"Search countries\" [staticText]",
+      "staticText \"End\" [staticText]"
+    ],
     "live": [
       "staticText \"Polite region\" [staticText]",
       "staticText \"Assertive region\" [staticText]",

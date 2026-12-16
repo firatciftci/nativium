@@ -116,6 +116,14 @@ export class SnapshotServer {
     if (key === "/next") {
       this.pendingNext = response;
       this.nextWaiter?.();
+      response.once("close", () => {
+        if (this.pendingNext === response) this.pendingNext = null;
+      });
+      setTimeout(() => {
+        if (this.pendingNext !== response) return;
+        this.pendingNext = null;
+        response.end('{"idle":true}');
+      }, 20_000).unref();
       return;
     }
     if (key.startsWith("/page/")) {

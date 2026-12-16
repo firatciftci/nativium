@@ -1,6 +1,6 @@
 appId: ${APP_ID}
 ---
-- tapOn: New todo
+- tapOn: New todo.*
 - inputText: Buy milk
 - tapOn: Add
 - assertVisible: Buy milk

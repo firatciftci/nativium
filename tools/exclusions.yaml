@@ -370,6 +370,18 @@
   track: css
 
 - file: scripts/device-a11y.ts
+  match: 'parts: - staticText "Search countries" [staticText]'
+  kind: known difference
+  reason: "Safari exposes the placeholder of an input with role combobox as two static text elements after the text field, so VoiceOver reads it three times; Chrome exposes it once, as the field's hint, and Nativium follows Chrome, as it does for the label text that Safari repeats after a checkbox (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app lab: -   > staticText "Search countries" [staticText]'
+  kind: known difference
+  reason: "Safari exposes the placeholder of an input with role combobox as two static text elements after the text field, so VoiceOver reads it three times; Chrome exposes it once, as the field's hint, and Nativium follows Chrome, as it does for the label text that Safari repeats after a checkbox (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
   match: 'controls: - staticText "Checked box" [staticText]'
   kind: known difference
   reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
@@ -772,6 +784,30 @@
   match: 'app counter: - click on "Reset": ok focus=page input=page'
   kind: tolerance
   reason: When a button with input focus becomes disabled, Chrome 145 moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}, refined by 20365438c1fd423b70f5cae4cd1e746efc013861) keeps it on the node, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: + click on "About": ok focus=View "About" role="link" input=page'
+  kind: tolerance
+  reason: When SvelteKit navigates, it moves input focus to the body, and Chrome 145 then moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}) keeps it on the node that had it whenever focus moves to the root, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: - click on "About": ok focus=page input=page'
+  kind: tolerance
+  reason: When SvelteKit navigates, it moves input focus to the body, and Chrome 145 then moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}) keeps it on the node that had it whenever focus moves to the root, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > View "About" role="link"'
+  kind: known difference
+  reason: "Chrome marks a link to a page in its history as visited in the role description. Nativium keeps no history for `:visited`, so links never report it (Known differences: `:visited` never matches)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > View "About" role="link visited"'
+  kind: known difference
+  reason: "Chrome marks a link to a page in its history as visited in the role description. Nativium keeps no history for `:visited`, so links never report it (Known differences: `:visited` never matches)."
   track: a11y
 
 - file: scripts/corpus.ts

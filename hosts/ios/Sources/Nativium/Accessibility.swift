@@ -935,6 +935,13 @@ final class Accessibility {
       out.append(list)
       return
     }
+    if id != start, roleName(item.role) == "generic", !item.label.isEmpty, item.source != nameFromContents {
+      var inner: Array<Any> = []
+      for child in item.children { collect(child, start: start, container: container, owner: owner, into: &inner) }
+      closeRun()
+      if inner.isEmpty { out.append(element(id, in: container)) } else { out.append(contentsOf: inner) }
+      return
+    }
     for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
   }
 
