@@ -58,7 +58,8 @@ const route: Route = async (root, probe) => {
   probe.equal("corrupted", quality.corruptedVideoFrames, 0);
   probe.equal(
     "webkitDecodedFrameCount",
-    video.webkitDecodedFrameCount >= quality.totalVideoFrames,
+    Number(Reflect.get(video, "webkitDecodedFrameCount")) >=
+      quality.totalVideoFrames,
     true,
   );
   const events: Array<string> = [];
