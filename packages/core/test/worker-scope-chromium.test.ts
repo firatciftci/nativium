@@ -69,7 +69,7 @@ it("queries permissions from a worker as Chromium does", async () => {
   await compare("permissions.js");
 }, 20_000);
 
-it("exposes the sync, push, and registration interfaces in a dedicated worker as Chromium does", async () => {
+it("exposes the sync, push, background fetch, and registration interfaces in a dedicated worker as Chromium does", async () => {
   await compare("sync.js");
 }, 20_000);
 
