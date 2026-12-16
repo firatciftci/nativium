@@ -9,7 +9,7 @@ import {
 } from "@nativium/core/internal/build";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { parseSync } from "vite";
+import { normalizePath, parseSync } from "vite";
 
 export type Use = { family: string; offset: number };
 
@@ -272,7 +272,7 @@ export function capabilitiesPlugin(capabilities: CapabilitiesConfig = {}): {
           return {
             family,
             location: {
-              file: path.relative(root, file),
+              file: normalizePath(path.relative(root, file)),
               line: original.line ?? generated.line,
               column: original.column ?? generated.column,
             },
