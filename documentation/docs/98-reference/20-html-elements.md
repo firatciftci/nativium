@@ -80,10 +80,6 @@ These elements are not supported:
 
 `button`, `checkbox`, `color`, `date`, `datetime-local`, `email`, `file`, `hidden`, `image`, `month`, `number`, `password`, `radio`, `range`, `reset`, `search`, `submit`, `tel`, `text`, `time`, `url`, `week`
 
-These attributes and values are not supported:
-
-`<audio controlslist>`, `<video controlslist>`
-
 ## SVG
 
 Inline SVG supports these elements:

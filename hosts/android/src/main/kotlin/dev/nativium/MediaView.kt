@@ -1,13 +1,17 @@
 package dev.nativium
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
 import android.view.TextureView
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -42,7 +46,9 @@ import dev.nativium.specs.MediaFrame
 import dev.nativium.specs.MediaFullscreen
 import dev.nativium.specs.MediaLevel
 import dev.nativium.specs.MediaMetadata
+import dev.nativium.specs.MediaPicture
 import dev.nativium.specs.MediaPoster
+import dev.nativium.specs.MediaQuality
 import dev.nativium.specs.MediaSourceFormat
 import dev.nativium.specs.MediaTime
 import dev.nativium.specs.SnMediaChanges
@@ -99,6 +105,7 @@ internal class SnMediaView(
   private var posterBitmap: Bitmap? = null
   private var posterLoading: Loading? = null
   private var dialog: Dialog? = null
+  private var pictureSession: PictureInPictureSession? = null
   private var sourcePlayer: SourcePlayer? = null
   private val activePlayer: ExoPlayer get() = sourcePlayer?.exo ?: player
   private val ticker = object : Runnable {
@@ -202,6 +209,7 @@ internal class SnMediaView(
   override fun update(props: SnMediaProps, changed: SnMediaChanges) {
     if (changed.kind) kind = props.kind
     if (changed.controls) showsControls = props.controls
+    if (changed.controlsList) applyControlsList(props.controlsList)
     if (changed.poster) poster = props.poster
     if (changed.showPoster) showsPoster = props.showPoster
     if (changed.muted) isMuted = props.muted
@@ -412,6 +420,62 @@ internal class SnMediaView(
     events.fullscreen(MediaFullscreen(true))
   }
 
+  private fun applyControlsList(value: String) {
+    val tokens = value.lowercase().split(Regex("\\s+")).toSet()
+    @Suppress("DEPRECATION")
+    controls.setOnFullScreenModeChangedListener(
+      if ("nofullscreen" in tokens) null else PlayerControlView.OnFullScreenModeChangedListener { isFull -> fullscreen(isFull) },
+    )
+  }
+
+  override fun pictureInPicture(isActive: Boolean) {
+    val activity = context as? Activity
+    val current = pictureSession
+    if (!isActive) {
+      if (current == null) events.picture(MediaPicture(false, 0.0, 0.0)) else PictureInPictureActivity.close(current)
+      return
+    }
+    if (activity == null || Build.VERSION.SDK_INT < 30 || kind != "video" || stream.track != 0) {
+      events.picture(MediaPicture(false, 0.0, 0.0))
+      return
+    }
+    if (current != null && PictureInPictureActivity.report(current)) return
+    val session =
+      current
+        ?: PictureInPictureSession(
+          attach = { surface -> activePlayer.setVideoTextureView(surface) },
+          detach = { activePlayer.setVideoTextureView(texture) },
+          changed = { active, width, height ->
+            if (!active) pictureSession = null
+            events.picture(MediaPicture(active, width, height))
+          },
+          dismissed = { events.user(MediaAction("pause")) },
+          aspect = { pictureAspect() },
+        )
+    pictureSession = session
+    val bounds = Rect()
+    getGlobalVisibleRect(bounds)
+    PictureInPictureActivity.open(activity, session, bounds)
+  }
+
+  private fun pictureAspect(): Rational {
+    val size = activePlayer.videoSize
+    if (size.width <= 0 || size.height <= 0) return Rational(16, 9)
+    val value = size.width.toFloat() * size.pixelWidthHeightRatio / size.height
+    return when {
+      value > 2.39f -> Rational(239, 100)
+      value < 1 / 2.39f -> Rational(100, 239)
+      else -> Rational((value * 1000).toInt(), 1000)
+    }
+  }
+
+  override fun quality(): MediaQuality {
+    val counters = activePlayer.videoDecoderCounters ?: return MediaQuality(0, 0)
+    counters.ensureUpdated()
+    val dropped = counters.droppedBufferCount
+    return MediaQuality(counters.renderedOutputBufferCount + counters.skippedOutputBufferCount + dropped, dropped)
+  }
+
   override fun frame(previous: Int): MediaFrame? {
     val id = previous
     if (stream.isAttached) return stream.frame(id)
@@ -502,6 +566,7 @@ internal class SnMediaView(
   override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
   override fun close() {
+    pictureSession?.let { PictureInPictureActivity.close(it) }
     sourcePlayer?.close(texture)
     sourcePlayer = null
     stream.close()

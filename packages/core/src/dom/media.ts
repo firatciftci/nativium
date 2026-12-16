@@ -39,6 +39,7 @@ import MediaView from "#web/media.native";
 import { hostTrack, MediaStream, setOutput } from "#web/parts/mediastream";
 import { playability } from "#web/playability";
 import { imageLoaded } from "#web/rendering";
+import type { Presenter } from "./picture-in-picture.ts";
 import { presentation } from "./canvas.ts";
 import { elementPolicies } from "./csp.ts";
 import {
@@ -46,6 +47,14 @@ import {
   installFullscreen,
   nativeFullscreen,
 } from "./fullscreen.ts";
+import {
+  checkAllowed,
+  exitPictureInPictureOf,
+  pictureInPictureChanged,
+  PictureInPictureEvent,
+  PictureInPictureWindow,
+  requestPictureInPicture,
+} from "./picture-in-picture.ts";
 import {
   addTextTrackTo,
   displayCues,
@@ -217,8 +226,50 @@ function rangesOf(value: Array<Array<number>>): Array<Range> {
   return ranges;
 }
 
+const QUALITY = Symbol("VideoPlaybackQuality");
+const qualities = new WeakMap<
+  object,
+  { creationTime: number; total: number; dropped: number }
+>();
+
+function qualityOf(self: object): {
+  creationTime: number;
+  total: number;
+  dropped: number;
+} {
+  const found = qualities.get(self);
+  if (found == null) throw new TypeError("Illegal invocation");
+  return found;
+}
+
+class VideoPlaybackQuality {
+  constructor(token?: symbol, total = 0, dropped = 0) {
+    if (token !== QUALITY) throw new TypeError("Illegal constructor");
+    qualities.set(this, { creationTime: performance.now(), total, dropped });
+  }
+
+  get creationTime(): number {
+    return qualityOf(this).creationTime;
+  }
+
+  get totalVideoFrames(): number {
+    return qualityOf(this).total;
+  }
+
+  get droppedVideoFrames(): number {
+    return qualityOf(this).dropped;
+  }
+
+  get corruptedVideoFrames(): number {
+    qualityOf(this);
+    return 0;
+  }
+}
+idl(VideoPlaybackQuality);
+
 class Media {
   private view: View | null = null;
+  private presenter: Presenter | null = null;
   private handlers: object | null = null;
   private generation = 0;
   private candidates: Array<SNElement> | null = null;
@@ -349,6 +400,7 @@ class Media {
       sourceTracks: this.source?.tracks() ?? 0,
       track: this.streamVideo == null ? 0 : hostTrack(this.streamVideo),
       controls: element.hasAttribute("controls"),
+      controlsList: element.getAttribute("controlslist") ?? "",
       poster:
         poster != null && poster !== "" && slots(element).tag === "video"
           ? resolved(poster)
@@ -412,6 +464,19 @@ class Media {
       onfullscreen: ({ active }: { active: boolean }) =>
         media.deref()?.fullscreen(active),
       onposter: (detail: MediaPoster) => media.deref()?.posterLoaded(detail),
+      onpicture: ({
+        active,
+        width,
+        height,
+      }: {
+        active: boolean;
+        width: number;
+        height: number;
+      }) => {
+        const self = media.deref();
+        if (self != null)
+          pictureInPictureChanged(self.presenterOf(), active, width, height);
+      },
     };
   }
 
@@ -1101,6 +1166,43 @@ class Media {
     return found;
   }
 
+  presenterOf(): Presenter {
+    this.presenter ??= {
+      element: this.element,
+      present: (isActive) => {
+        if (this.view == null) {
+          if (isActive)
+            pictureInPictureChanged(this.presenterOf(), false, 0, 0);
+          return;
+        }
+        this.view.methods.pictureInPicture(isActive);
+      },
+    };
+    return this.presenter;
+  }
+
+  async requestPictureInPicture(): Promise<PictureInPictureWindow> {
+    checkAllowed(
+      this.element,
+      this.readyState,
+      this.videoWidth > 0 || (this.stream?.getVideoTracks().length ?? 0) > 0,
+    );
+    return requestPictureInPicture(this.presenterOf());
+  }
+
+  leavePictureInPicture(): void {
+    if (this.presenter != null) exitPictureInPictureOf(this.presenter);
+  }
+
+  quality(): VideoPlaybackQuality {
+    const found = this.view?.methods.quality();
+    return new VideoPlaybackQuality(
+      QUALITY,
+      found?.total ?? 0,
+      found?.dropped ?? 0,
+    );
+  }
+
   dismiss(): void {
     if (!this.isPresenting) return;
     this.isPresenting = false;
@@ -1297,6 +1399,16 @@ function defineProperties(): void {
     cancelVideoFrameCallback: {
       value: (media, id: number) => media.cancelFrame(id),
     },
+    getVideoPlaybackQuality: { value: (media) => media.quality() },
+    webkitDecodedFrameCount: {
+      get: (media) => media.quality().totalVideoFrames,
+    },
+    webkitDroppedFrameCount: {
+      get: (media) => media.quality().droppedVideoFrames,
+    },
+    requestPictureInPicture: {
+      value: async (media) => media.requestPictureInPicture(),
+    },
   });
 }
 
@@ -1365,6 +1477,11 @@ function attributeChanged(element: SNElement, name: string): void {
   }
   const media = states.get(element);
   if (media == null) return;
+  if (
+    name === "disablepictureinpicture" &&
+    element.hasAttribute("disablepictureinpicture")
+  )
+    media.leavePictureInPicture();
   if (name === "muted" && media.networkState === EMPTY)
     media.muted = element.hasAttribute("muted");
   if (
@@ -1388,6 +1505,9 @@ function syncMedia(): void {
 export const mediaWindowGlobals = {
   Audio,
   MediaError,
+  PictureInPictureEvent,
+  PictureInPictureWindow,
   TimeRanges,
+  VideoPlaybackQuality,
   ...textTrackInterfaces,
 };

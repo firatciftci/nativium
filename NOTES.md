@@ -4,6 +4,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Picture in picture, video playback quality, and controlslist
+
+- `requestPictureInPicture()`, `exitPictureInPicture()`, the enter and leave events, and `PictureInPictureWindow` follow Chromium. The checks run in Chromium's order and throw its messages, a request needs a user activation unless an element is already in picture in picture, and each element gets a new window. Setting `disablePictureInPicture` closes the window, but removing the element or clearing its source doesn't.
+- On iOS, `AVPictureInPictureController` plays from the element's player layer, or from its sample buffer layer for Media Source Extensions and streams. iOS doesn't tell an app how big the window is until it reports a rendered size, so until then the window's size is an estimate (60 percent of the screen's short side, at the video's aspect ratio).
+- On Android, a separate activity holds the video in picture in picture, as in Chrome, and the app's own activity stays as it is. Because Chrome on Android offers picture in picture only from Android 11 (API 30), `pictureInPictureEnabled` is false before that. On Android 13 and later, the activity launches straight into picture in picture; on 11 and 12, it enters after it starts.
+- `getVideoPlaybackQuality()` reads the decoder's counters: ExoPlayer's rendered, skipped, and dropped buffers on Android, and the sample buffer layer's performance metrics on iOS. When AVPlayer plays the video, iOS counts frames from the current time and the frame rate, and adds the dropped frames from the access log. `corruptedVideoFrames` is always 0, as in Chromium.
+- `controlsList` takes Chromium's four tokens. On Android, `nofullscreen` takes the fullscreen button out of the controls, while iOS ignores the attribute, as Safari does.
+- `packages/core/test/picture-in-picture-chromium.test.ts` runs the same steps in Chromium and in the headless host and compares the event logs. The `picture-in-picture` corpus route checks playback quality, a request from a tap, and an exit on devices.
+- The corpus runs dash.js 5.3.0 (https://www.npmjs.com/package/dashjs, BSD-3-Clause).
+- Prior art checked: Chrome's `PictureInPictureActivity` (a separate activity, launched into picture in picture with `makeLaunchIntoPip` on Android 13 and later), WebKit's picture in picture on iOS (`AVPictureInPictureController` with a sample buffer content source for Media Source Extensions), and react-native-video and expo-video (they put the app's own activity in picture in picture on Android).
+
 ### 2026-12-14: Change array by copy
 
 - Hermes patch `0050` adds `Array.prototype.toSorted` and the typed array `toReversed`, `toSorted`, and `with`, so the globals no longer load their core-js modules. The typed array methods make a new array of the same type, without `Symbol.species`, as the spec says. `sort` and `toSorted` throw V8's TypeError when the comparison function is neither a function nor `undefined`.

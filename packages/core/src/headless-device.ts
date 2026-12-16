@@ -59,6 +59,7 @@ export class HeadlessDevice {
       vibrate: (pattern: Array<number>) => {
         this.vibrations.push(pattern);
       },
+      pictureInPicture: () => true,
       keepAwake: (isAwake: boolean) => {
         this.isAwake = isAwake;
       },
