@@ -792,6 +792,8 @@ function shareBuilds(option: unknown): void {
   };
 }
 
+export const WEB_OUT_DIR = "dist/web";
+
 function native(
   source: Source,
   api: NativeApi,
@@ -856,7 +858,7 @@ function native(
           },
         }),
         environments: {
-          ...(isBuildsWeb && { client: { build: { outDir: "dist/web" } } }),
+          ...(isBuildsWeb && { client: { build: { outDir: WEB_OUT_DIR } } }),
           [NATIVE]: {
             consumer: "client",
             resolve: { conditions: NATIVE_CONDITIONS },

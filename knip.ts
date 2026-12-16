@@ -30,8 +30,10 @@ function scripts(source: string): string {
 export default {
   workspaces: {
     ".": {
-      entry: ["scripts/*.ts", "documentation/docs/*/examples/*/*.ts"],
-      ignoreDependencies: ["@sveltejs/package", "@nativium/ui", "preact"],
+      entry: ["scripts/**/*.ts", "documentation/docs/*/examples/*/*.ts"],
+      ignore: ["hermes/bytecode/**"],
+      ignoreDependencies: ["@sveltejs/package"],
+      ignoreUnresolved: ["./gradlew"],
     },
     "apps/kit": {
       entry: [
@@ -43,35 +45,40 @@ export default {
     },
     "apps/corpus": {
       entry: ["src/routes/*.ts", "public/sw.js"],
-      ignoreDependencies: ["@nativium/core"],
+      ignore: ["public/fixtures/**"],
     },
-    "apps/lab": {
-      ignoreDependencies: ["@nativium/ui"],
-      ignoreIssues: { "src/lib/components/ui/**": ["exports"] },
-    },
+    "apps/lab": { ignoreIssues: { "src/lib/components/ui/**": ["exports"] } },
     "frameworks/next": {
       entry: ["app/**/*.{ts,tsx}"],
       ignoreDependencies: ["next"],
     },
+    "frameworks/tanstack-start": {
+      entry: ["src/routes/**/*.tsx"],
+      ignoreUnresolved: ["./routeTree.gen"],
+    },
+    "tools/push-check": { entry: ["public/sw.js"] },
     "packages/cli": {
-      entry: ["test/fixtures/**/main.js"],
-      ignoreDependencies: ["@nativium/android", "@nativium/ios"],
+      entry: ["test/fixtures/**/*.{js,ts}"],
+      ignoreDependencies: ["computed-lib", "styled-export"],
     },
     "packages/core": {
       entry: [
-        "test/fixtures/**/main.ts",
         "src/dev/{client,device,driver,remote,vite-client}.ts",
         "src/dom/index.ts",
         "src/web/globals.ts",
+        "src/web/realm-runtime.ts",
+        "src/web/part-loader.ts",
+        "src/dom/imported-styles.ts",
         "src/web/relay.ts",
         "src/web/script-parser-install.ts",
         "src/web/worker-runtime.ts",
         "src/headless-worker.ts",
         "src/headless-runtime.ts",
         "src/intl.ts",
-        "test/fixtures/workers/*",
+        "test/fixtures/**/*.{js,ts}",
+        "src/**/*.native.ts",
       ],
-      ignore: ["src/vendor/**"],
+      ignore: ["src/vendor/**", "test/fixtures/specs/golden/**"],
     },
     "packages/svelte": {
       entry: [
@@ -80,6 +87,11 @@ export default {
       ],
     },
     "packages/sveltekit": { entry: ["src/start.ts"] },
+    "packages/nuxt": { ignoreDependencies: ["vue"] },
+    "packages/react-router": {
+      entry: ["src/start.ts"],
+      ignoreDependencies: ["@react-router/dev"],
+    },
     "packages/vite": { ignoreDependencies: [/^@formatjs\//] },
     "tools/oracle": {
       ignoreDependencies: [/^@webref\//, "@mdn/browser-compat-data"],
@@ -87,6 +99,17 @@ export default {
     "packages/create": {
       ignore: ["template/**"],
       ignoreDependencies: [
+        /^@astrojs\//,
+        /^@react-router\//,
+        /^@tanstack\//,
+        /^@types\/react/,
+        "@vitejs/plugin-react",
+        "@sveltejs/vite-plugin-svelte",
+        "astro",
+        "isbot",
+        "react",
+        "react-dom",
+        "react-router",
         "@sveltejs/adapter-node",
         "@sveltejs/kit",
         "@tailwindcss/vite",
@@ -104,6 +127,21 @@ export default {
       ],
     },
   },
-  ignoreBinaries: ["cbindgen", "rustc", "rustfmt", "rustup", "sips"],
+  ignoreDependencies: [/^@nativium\//],
+  ignoreExportsUsedInFile: true,
+  ignoreBinaries: [
+    "build",
+    "cbindgen",
+    "clang",
+    "cmake",
+    "make",
+    "ninja",
+    "nm",
+    "rustc",
+    "rustfmt",
+    "rustup",
+    "sips",
+    "uvx",
+  ],
   compilers: { svelte: scripts },
 } satisfies KnipConfig;
