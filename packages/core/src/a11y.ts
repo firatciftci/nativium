@@ -19,6 +19,7 @@ export type AXState = {
   nameFrom?: (typeof NAME_SOURCES)[number];
   ariaRole?: true;
   listItem?: true;
+  editable?: true;
   current?: string;
   haspopup?: string;
   roledescription?: string;
@@ -108,6 +109,7 @@ const FLAGS = [
 const SURFACE = 1 << 8;
 const ARIA_ROLE = 1 << 9;
 const LIST_ITEM = 1 << 13;
+const EDITABLE = 1 << 14;
 const TABLE_PARTS = new Set([
   "table",
   "cell",
@@ -405,6 +407,7 @@ function record(reader: Reader, roles: ReadonlyArray<string>): AXRecord {
   if ((mask & SURFACE) !== 0) out.surface = true;
   if ((mask & ARIA_ROLE) !== 0) out.ariaRole = true;
   if ((mask & LIST_ITEM) !== 0) out.listItem = true;
+  if ((mask & EDITABLE) !== 0) out.editable = true;
   if (!Number.isNaN(x)) out.bounds = { x, y, width, height };
   tags(reader, out);
   if (role === "StaticText") {
@@ -644,12 +647,44 @@ function listItemText(node: AXNode): string | undefined {
   return joined === "" ? undefined : joined;
 }
 
+const OPEN_LEAVES = new Set([
+  "checkbox",
+  "radio",
+  "switch",
+  "tab",
+  "option",
+  "menuItem",
+]);
+
+function doesKeepChildren(node: AXNode): boolean {
+  const children = node.children ?? [];
+  if (children.length === 0) return false;
+  const isAllText = children.every((child) => child.kind === "text");
+  if (isAllText && children.length <= 2 && node.role !== "treeitem")
+    return false;
+  if (
+    node.focusable === true &&
+    node.nameFrom === "attribute" &&
+    node.role !== "menuitem"
+  )
+    return true;
+  if (node.focusable === true && (node.name ?? "") !== "")
+    return hasExposedChild(node);
+  return !isAllText;
+}
+
 function isOpen(node: AXNode): boolean {
   if (node.kind === "heading") return hasExposedChild(node);
   return (
-    node.role === "treeitem" &&
-    node.focusable !== true &&
-    (node.children ?? []).some((child) => child.kind !== "text")
+    node.kind === "option" && node.focusable !== true && doesKeepChildren(node)
+  );
+}
+
+function isOpenLeaf(node: AXNode): boolean {
+  return (
+    OPEN_LEAVES.has(node.kind ?? "none") &&
+    !isOpen(node) &&
+    doesKeepChildren(node)
   );
 }
 
@@ -752,27 +787,46 @@ function shownAt(node: AXNode, how: Presentation): Array<AXNode> | undefined {
     : [node];
 }
 
+function addPresented(
+  out: Map<number, Array<Presented>>,
+  own: number,
+  entries: Array<Presented>,
+): void {
+  out.set(own, [...(out.get(own) ?? []), ...entries]);
+}
+
+function hushedChildren(node: AXNode, how: Presentation): Array<AXNode> {
+  return how.isCollapsed && isOpenLeaf(node) ? (node.children ?? []) : [];
+}
+
 function presented(
   node: AXNode,
   surface: number,
-  context: { list: number | undefined; actions: number; how: Presentation },
+  context: {
+    list: number | undefined;
+    actions: number;
+    how: Presentation;
+    quiet?: true;
+  },
   out: Map<number, Array<Presented>>,
 ): void {
   const own = node.surface === true ? node.id : surface;
   const actions = actionCount(node) || context.actions;
   const shown = shownAt(node, context.how);
   if (shown != null) {
-    out.set(own, [
-      ...(out.get(own) ?? []),
-      ...shown.map((entry) => ({ node: entry, list: context.list, actions })),
-    ]);
+    if (context.quiet == null || node.focusable === true)
+      addPresented(
+        out,
+        own,
+        shown.map((entry) => ({ node: entry, list: context.list, actions })),
+      );
+    const hushed = hushedChildren(node, context.how);
+    for (const child of hushed)
+      presented(child, own, { ...context, actions, quiet: true }, out);
     return;
   }
   if (context.how.isTrimmed && listItemText(node) != null)
-    out.set(own, [
-      ...(out.get(own) ?? []),
-      { node, list: context.list, actions },
-    ]);
+    addPresented(out, own, [{ node, list: context.list, actions }]);
   const list =
     node.surface === true
       ? undefined
@@ -781,7 +835,7 @@ function presented(
         : context.list;
   const children = node.children ?? [];
   for (const child of children)
-    presented(child, own, { list, actions, how: context.how }, out);
+    presented(child, own, { ...context, list, actions }, out);
 }
 
 function describeNode(node: AXNode): string {

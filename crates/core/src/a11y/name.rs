@@ -27,6 +27,7 @@ struct Mode {
     root: NodeId,
     reference: bool,
     hidden_ok: bool,
+    contents: bool,
 }
 
 struct Walk {
@@ -244,7 +245,7 @@ impl<'a> Names<'a> {
         None
     }
 
-    pub fn name(&self, id: NodeId, role: accesskit::Role) -> (String, NameSource) {
+    pub fn name(&self, id: NodeId, role: accesskit::Role, contents: bool) -> (String, NameSource) {
         let mut walk = Walk {
             visited: HashSet::default(),
             budget: BUDGET,
@@ -253,6 +254,7 @@ impl<'a> Names<'a> {
             root: id,
             reference: false,
             hidden_ok: false,
+            contents,
         };
         let mut source = NameSource::None;
         let text = normalize(&self.alternative(&mut walk, id, mode, Some(role), &mut source));
@@ -288,6 +290,7 @@ impl<'a> Names<'a> {
             root: id,
             reference: false,
             hidden_ok: false,
+            contents: true,
         };
         normalize(&self.content(&mut walk, id, mode))
     }
@@ -303,6 +306,7 @@ impl<'a> Names<'a> {
                 root: target,
                 reference: true,
                 hidden_ok: self.is_hidden_deep(target),
+                contents: true,
             };
             walk.visited.clear();
             let mut source = NameSource::None;
@@ -371,7 +375,7 @@ impl<'a> Names<'a> {
             return text;
         }
         let from_content = if is_root && !mode.reference {
-            role.is_some_and(role::allows_name_from_content) && element.tag != "tr"
+            mode.contents && role.is_some_and(role::allows_name_from_content)
         } else {
             is_root
                 || mode.reference

@@ -53,6 +53,7 @@ private let flagAriaRole: UInt32 = 1 << 9
 private let flagInline: UInt32 = 1 << 11
 private let flagStitchBreak: UInt32 = 1 << 12
 private let flagListItem: UInt32 = 1 << 13
+private let flagEditable: UInt32 = 1 << 14
 private let pseudoBit: UInt32 = 0x4000_0000
 private let actionFocus: UInt32 = 1 << 1
 private let actionScrollDown: UInt32 = 1 << 11
@@ -71,7 +72,8 @@ private let roleDescriptions: Dictionary<String, String> = [
   "complementary": "complementary", "form": "form", "search": "search", "note": "note",
   "contentinfo": "content information", "tabpanel": "tab panel", "dialog": "web dialog", "alert": "alert",
   "status": "application status", "log": "log", "timer": "timer", "tooltip": "tooltip",
-  "sectionheader": "section header", "sectionfooter": "section footer",
+  "sectionheader": "section header", "sectionfooter": "section footer", "application": "web application",
+  "document": "document", "alertdialog": "web alert dialog", "marquee": "marquee",
 ]
 private let cellRoles: Set<String> = ["cell", "gridcell", "columnheader", "rowheader"]
 private let docRoles: Dictionary<String, String> = [
@@ -110,6 +112,10 @@ private func colorName(_ value: String) -> String? {
 }
 
 private func pickerValue(_ value: String, role: String) -> String {
+  let week = value.split(separator: "-W")
+  if role == "DateTime", week.count == 2, let year = Int32(week[0]), let number = Int32(week[1]) {
+    return String(format: webKitString("Week %1$d, %2$d"), number, year)
+  }
   let parse = DateFormatter()
   parse.locale = Locale(identifier: "en_US_POSIX")
   parse.timeZone = TimeZone(identifier: "UTC")
@@ -122,6 +128,9 @@ private func pickerValue(_ value: String, role: String) -> String {
   case "InputTime":
     parse.dateFormat = value.count > 5 ? "HH:mm:ss" : "HH:mm"
     show.timeStyle = .short
+  case _ where value.count == 7:
+    parse.dateFormat = "yyyy-MM"
+    show.setLocalizedDateFormatFromTemplate("MMMMyyyy")
   default:
     parse.dateFormat = value.count > 16 ? "yyyy-MM-dd'T'HH:mm:ss" : "yyyy-MM-dd'T'HH:mm"
     show.dateStyle = .medium
@@ -302,6 +311,7 @@ final class AXElement: UIAccessibilityElement {
       if isSeparator && item.label.isEmpty { return webKitString("separator") }
       if kind == .none, let text = model.listItemText(item) ?? model.labelText(item) { return text }
       if kind == .none, model.roleName(item.role) == "ListMarker" { return markerText(item.label) }
+      if kind == .menuItem, let text = model.ownText(item) { return text }
       return item.label
     }
     set {}
@@ -332,6 +342,11 @@ final class AXElement: UIAccessibilityElement {
         return webKitString("no file selected")
       case .textField where pickerRoles.contains(model.roleName(item.role)):
         return item.value.isEmpty ? nil : pickerValue(item.value, role: model.roleName(item.role))
+      case .link where model.headingLevel(id) != nil:
+        return model.headingLevel(id).map { String($0) }
+      case .none where isSeparator || model.roleName(item.role) == "scrollbar":
+        guard let number = item.numeric else { return nil }
+        return number.rounded() == number ? String(Int(number)) : String(number)
       default:
         if item.toggled != 0, kind == .button { return ["0", "0", "1", "2"][Int(min(item.toggled, 3))] }
         return item.value.isEmpty ? nil : item.value
@@ -367,10 +382,13 @@ final class AXElement: UIAccessibilityElement {
         case .adjustable: .adjustable
         case .progress: []
         case .none:
-          model.stitched[id] != nil ? .staticText : isSeparator && model.roleNames[Int(item.role)] == "separator" ? .notEnabled : model.isPopupList(item) ? traitPopUp : []
+          model.stitched[id] != nil ? .staticText : isSeparator && item.flags & flagAriaRole == 0 ? .notEnabled : model.isPopupList(item) ? traitPopUp : []
         case .embedded: []
         }
       if kind == .button, item.toggled != 0 { traits.insert(.toggleButton) }
+      if item.flags & flagEditable != 0 { traits = [traitTextEntry, traitTextArea] }
+      if model.editedLinks.contains(id) { traits.insert(.link) }
+      if kind != .heading, model.headingLevel(id) != nil { traits.insert(.header) }
       if item.selected == 2 || (accessibilityContainer as? AXList)?.accessibilityTraits.contains(.selected) == true {
         traits.insert(.selected)
       }
@@ -549,6 +567,7 @@ final class Accessibility {
   private var valueTexts: Dictionary<UInt32, AXValueText> = [:]
   private var listContainers: Dictionary<UInt32, AXList> = [:]
   fileprivate var linkedImages: Set<UInt32> = []
+  fileprivate var editedLinks: Set<UInt32> = []
   fileprivate var stitched: Dictionary<UInt32, String> = [:]
   private var members: Dictionary<UInt32, Array<UInt32>> = [:]
   private var run: (leader: UInt32?, block: UInt32, breaker: UInt32, parts: Array<String>, ids: Array<UInt32>)?
@@ -592,6 +611,7 @@ final class Accessibility {
     parents = [:]
     lists = [:]
     linkedImages = []
+    editedLinks = []
     _ = apply(sn_core_a11y_tree(core()), full: true)
   }
 
@@ -607,6 +627,7 @@ final class Accessibility {
     parentOf = [:]
     lists = [:]
     linkedImages = []
+    editedLinks = []
     surfaces = []
   }
 
@@ -646,6 +667,7 @@ final class Accessibility {
     guard changed.structure || focus != previousFocus else { return }
     lists = [:]
     linkedImages = []
+    editedLinks = []
     let opened = surfaces.subtracting(previousSurfaces)
     if let surface = opened.first, let first = list(surface).first {
       UIAccessibility.post(notification: .screenChanged, argument: first)
@@ -822,8 +844,14 @@ final class Accessibility {
       return
     }
     closeRun()
-    if item.kind == Kind.none.rawValue, roleName(item.role) == "separator" && item.children.isEmpty {
+    if item.kind == Kind.none.rawValue, ["separator", "scrollbar"].contains(roleName(item.role)) && item.children.isEmpty {
       out.append(element(id, in: container))
+      return
+    }
+    if item.flags & flagEditable != 0 {
+      out.append(element(id, in: container))
+      for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
+      closeRun()
       return
     }
     if item.kind == Kind.none.rawValue, roleName(item.role) == "math" && !item.label.isEmpty {
@@ -870,10 +898,25 @@ final class Accessibility {
           for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
           closeRun()
         }
+        if kind == .menuItem || kind == .heading {
+          collectInner(id, start: start, container: container, owner: owner, into: &out)
+        }
+        if roleName(item.role) == "treeitem" {
+          for child in item.children where items[child]?.kind != Kind.text.rawValue {
+            collect(child, start: start, container: container, owner: owner, into: &out)
+          }
+          closeRun()
+        }
         if kind == .link {
           for image in descendants(id) where items[image]?.kind == Kind.image.rawValue {
             linkedImages.insert(image)
             out.append(element(image, in: container))
+          }
+          if isEdited(id) {
+            for text in item.children where items[text]?.kind == Kind.text.rawValue {
+              editedLinks.insert(text)
+              out.append(element(text, in: container))
+            }
           }
         }
       }
@@ -882,7 +925,10 @@ final class Accessibility {
     if id != start, containerType(item) != nil {
       let list = listContainer(id, in: container)
       var inner: Array<Any> = []
-      for child in item.children { collect(child, start: start, container: list, owner: owner, into: &inner) }
+      let isAriaTable = tableRoles.contains(roleName(item.role)) && item.flags & flagAriaRole != 0
+      for child in item.children where !isAriaTable || items[child].map({ roleName($0.role) != "caption" }) ?? true {
+        collect(child, start: start, container: list, owner: owner, into: &inner)
+      }
       closeRun()
       guard !inner.isEmpty else { return }
       list.elements = inner
@@ -965,6 +1011,60 @@ final class Accessibility {
     for child in item.children { visit(child) }
     let text = collapse(parts.joined(separator: " "))
     return text.isEmpty ? nil : text
+  }
+
+  private func collectInner(
+    _ id: UInt32, start: UInt32, container: AnyObject, owner: UInt32, into out: inout Array<Any>
+  ) {
+    var stack = Array((items[id]?.children ?? []).reversed())
+    while let next = stack.popLast() {
+      guard let child = items[next] else { continue }
+      if child.kind == Kind.image.rawValue {
+        out.append(element(next, in: container))
+      } else if child.actions & actionFocus != 0 {
+        collect(next, start: start, container: container, owner: owner, into: &out)
+        closeRun()
+      } else {
+        stack.append(contentsOf: child.children.reversed())
+      }
+    }
+  }
+
+  fileprivate func ownText(_ item: AXItem) -> String? {
+    var parts: Array<String> = []
+    var skipped = false
+    var stack = Array(item.children.reversed())
+    while let next = stack.popLast() {
+      guard let child = items[next] else { continue }
+      if child.actions & actionFocus != 0 {
+        skipped = true
+      } else if child.kind == Kind.text.rawValue {
+        parts.append(child.raw)
+      } else if child.kind == Kind.image.rawValue {
+        parts.append(" \(child.label) ")
+      } else {
+        stack.append(contentsOf: child.children.reversed())
+      }
+    }
+    return skipped ? collapse(parts.joined()) : nil
+  }
+
+  private func isEdited(_ id: UInt32) -> Bool {
+    var current = parents[id]
+    while let node = current, let item = items[node] {
+      if item.flags & flagEditable != 0 { return true }
+      current = parents[node]
+    }
+    return false
+  }
+
+  fileprivate func headingLevel(_ id: UInt32) -> UInt32? {
+    var current = parents[id]
+    while let node = current, let item = items[node] {
+      if item.kind == Kind.heading.rawValue { return item.level }
+      current = parents[node]
+    }
+    return nil
   }
 
   fileprivate func labelText(_ item: AXItem) -> String? {
