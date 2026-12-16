@@ -3,6 +3,13 @@ import { expect, it } from "vitest";
 import { trackRealmRejection, trackRejection } from "#dom/window-target";
 import Counter from "./fixtures/Counter.svelte";
 
+function isKept(promise: unknown): boolean {
+  return (
+    new PromiseRejectionEvent("x", { promise: promise as Promise<unknown> })
+      .promise === promise
+  );
+}
+
 async function nextTask(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -80,6 +87,25 @@ it("fires a frame realm's rejections on the frame's window, as Chromium does", a
   expect(promises).toContain(mainPromise);
   removeEventListener("unhandledrejection", onMain);
   removeEventListener("rejectionhandled", onMain);
+  frame.remove();
+  await app.destroy();
+});
+
+it("keeps a promise of any realm in a PromiseRejectionEvent and wraps anything else, as Chromium does", async () => {
+  const app = render(Counter);
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const view = frame.contentWindow as Window & typeof globalThis;
+  class Sub extends Promise<unknown> {}
+  const framePromise = view.Promise.resolve(1);
+  const sub = Sub.resolve(2);
+  const thenable = { then: 1 };
+  expect([
+    isKept(framePromise),
+    isKept(sub),
+    isKept(thenable),
+    isKept(3),
+  ]).toEqual([true, true, false, false]);
   frame.remove();
   await app.destroy();
 });

@@ -295,18 +295,26 @@ impl WasmContext {
 
     #[napi]
     pub fn memory_resizable(&self, env: Env, memory: u32) -> Result<Unknown<'static>> {
-        #[cfg(not(windows))]
-        if let Some(region) = self.inner(&env).memory_region(memory)
-            && region.backing != 0
+        #[cfg(windows)]
         {
-            let backing = unsafe { &*(region.backing as *const V8Backing) };
-            let value = unsafe { backing.value() };
-            return Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) });
+            let _ = (env, memory);
+            Err(napi::Error::from_reason(
+                "WebAssembly.Memory.prototype.toResizableBuffer isn't supported on the Windows headless host",
+            ))
         }
-        let _ = memory;
-        let mut null = ptr::null_mut();
-        unsafe { sys::napi_get_null(env.raw(), &mut null) };
-        Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), null) })
+        #[cfg(not(windows))]
+        {
+            if let Some(region) = self.inner(&env).memory_region(memory)
+                && region.backing != 0
+            {
+                let backing = unsafe { &*(region.backing as *const V8Backing) };
+                let value = unsafe { backing.value() };
+                return Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) });
+            }
+            let mut null = ptr::null_mut();
+            unsafe { sys::napi_get_null(env.raw(), &mut null) };
+            Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), null) })
+        }
     }
 
     #[napi]

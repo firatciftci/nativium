@@ -1,5 +1,4 @@
-import type { PromiseRejectionEvent } from "./events.ts";
-import { trackedRejectionEvent } from "./events.ts";
+import { PromiseRejectionEvent } from "./events.ts";
 
 type Rejection = { promise: Promise<unknown>; reason: unknown };
 export type Tracker = (
@@ -25,7 +24,11 @@ export function rejectionTracker(
     type: string,
     { promise, reason }: Rejection,
   ): PromiseRejectionEvent => {
-    const event = trackedRejectionEvent(type, promise, reason);
+    const event = new PromiseRejectionEvent(type, {
+      cancelable: type === "unhandledrejection",
+      promise,
+      reason,
+    });
     deliver(event);
     return event;
   };
