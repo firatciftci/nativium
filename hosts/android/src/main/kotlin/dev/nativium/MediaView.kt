@@ -66,13 +66,15 @@ internal class SnMediaView(
   private val events: SnMediaEvents,
 ) : FrameLayout(context), Player.Listener, TextureView.SurfaceTextureListener, SnMediaViewSpec {
   private val failedDecoders = HashSet<String>()
+  private val tap = AudioTap()
+  private var tapSource = 0
   private var hasRenderedFrame = false
 
   @Suppress("DEPRECATION")
   private val player =
     ExoPlayer.Builder(
       context,
-      ChromiumRenderers(context, failedDecoders),
+      ChromiumRenderers(context, failedDecoders, tap),
       DefaultMediaSourceFactory(
         DataSource.Factory { BlobDataSource(DefaultDataSource.Factory(context).createDataSource()) },
         ExtractorsFactory {
@@ -155,6 +157,7 @@ internal class SnMediaView(
     set(value) {
       field = value
       player.volume = if (value) 0f else volume
+      updateTaps()
       sourcePlayer?.setVolume(player.volume)
     }
 
@@ -162,6 +165,7 @@ internal class SnMediaView(
     set(value) {
       field = value
       player.volume = if (isMuted) 0f else value
+      updateTaps()
       sourcePlayer?.setVolume(player.volume)
     }
 
@@ -218,6 +222,10 @@ internal class SnMediaView(
     if (changed.fit) fit = props.fit
     if (changed.position) position = props.position
     if (changed.cues) cueOverlay.cues = props.cues
+    if (changed.tap) {
+      tapSource = props.tap
+      updateTaps()
+    }
     if (changed.src) load(props.src)
     if (changed.source) attachSource(props.source)
     sourcePlayer?.let { source ->
@@ -227,6 +235,13 @@ internal class SnMediaView(
     }
     if (changed.track) stream.track = props.track
     if (changed.playing) wantsPlaying = props.playing
+  }
+
+  private fun updateTaps() {
+    for (each in listOfNotNull(tap, sourcePlayer?.tap)) {
+      each.source = tapSource
+      each.gain = player.volume
+    }
   }
 
   private fun attachSource(id: Int) {
@@ -247,6 +262,7 @@ internal class SnMediaView(
     source.setVolume(if (isMuted) 0f else volume)
     source.setRate(rate)
     sourcePlayer = source
+    updateTaps()
     controls.player = source.exo
     apply()
   }

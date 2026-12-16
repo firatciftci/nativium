@@ -5,6 +5,14 @@ export const trackBinding = binding as {
   tracksTable: () => number;
   trackSource: (kind: number, width?: number, height?: number) => number;
   trackSourcePush: (source: number, width: number, height: number) => void;
+  trackAudioSource: (sampleRate: number, channels: number) => [number, number];
+  trackSourcePushAudio: (
+    source: number,
+    samples: Int16Array,
+    channels: number,
+    sampleRate: number,
+    timestampUs: number,
+  ) => void;
   trackSourceMuted: (source: number, isMuted: boolean) => void;
   trackSourceEnd: (source: number) => void;
   trackCreate: (source: number) => number;
@@ -44,6 +52,7 @@ export const headlessTracks: TrackHost = {
   unobserve: trackBinding.trackUnobserve,
   captureCanvas: trackBinding.trackCaptureCanvas,
   pushCanvas: trackBinding.trackPushCanvas,
+  audioSource: trackBinding.trackAudioSource,
   isFakeCapture: true,
   fakeCapture: trackBinding.trackFakeCapture,
 };

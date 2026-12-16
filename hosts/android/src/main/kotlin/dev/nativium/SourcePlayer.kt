@@ -292,6 +292,7 @@ private class AppendedSource(private val store: SourceStore, private val item: M
 
 @OptIn(UnstableApi::class)
 internal class SourcePlayer(context: Context, texture: TextureView) : Player.Listener {
+  val tap = AudioTap()
   private val store = SourceStore()
   private val source = AppendedSource(store, MediaItem.Builder().setMediaId("source").build())
   private val main = Handler(Looper.getMainLooper())
@@ -299,7 +300,7 @@ internal class SourcePlayer(context: Context, texture: TextureView) : Player.Lis
   private var hasRenderedFrame = false
   private val failedDecoders = HashSet<String>()
   val exo: ExoPlayer =
-    ExoPlayer.Builder(context, ChromiumRenderers(context, failedDecoders))
+    ExoPlayer.Builder(context, ChromiumRenderers(context, failedDecoders, tap))
       .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(200, 50_000, 100, 100).build())
       .build()
   var onTime: (Double) -> Unit = {}
