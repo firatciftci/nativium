@@ -495,6 +495,32 @@ async function startRemote(out: string): Promise<void> {
   });
 }
 
+function buildAndroid(out: string): void {
+  const published = "/tmp/maven-local/com/facebook/hermes";
+  rmSync(published, { recursive: true, force: true });
+  execFileSync(
+    "./gradlew",
+    [
+      "--no-daemon",
+      "--quiet",
+      `-PVERSION_NAME=${VERSION}`,
+      `-PndkVersion=${NDK}`,
+      ":publishAllPublicationsToMavenTempLocalRepository",
+    ],
+    {
+      cwd: path.join(source, "android"),
+      stdio: "inherit",
+      env: { ...process.env, HERMES_WS_DIR: source, CMAKE_VERSION: CMAKE },
+    },
+  );
+  const maven = path.join(out, "android", "maven");
+  rmSync(maven, { recursive: true, force: true });
+  cpSync(published, path.join(maven, "com", "facebook", "hermes"), {
+    recursive: true,
+  });
+  rmSync(published, { recursive: true, force: true });
+}
+
 function collectRemote(out: string): void {
   const android = path.join(out, "android", "maven");
   rmSync(android, { recursive: true, force: true });
@@ -544,7 +570,11 @@ if (import.meta.main) {
     case "compilers": {
       prepareSource();
       buildCompilers(artifacts());
-
+      break;
+    }
+    case "android": {
+      prepareSource();
+      buildAndroid(artifacts());
       break;
     }
     case "install": {
@@ -558,7 +588,7 @@ if (import.meta.main) {
         process.stdout.write(`Hermes ${hermesKey()}: ${artifacts()}\n`);
       } else
         throw new Error(
-          `unknown command ${command}; run scripts/hermes.ts to build, or scripts/hermes.ts install, compilers, or check <hermesc>`,
+          `unknown command ${command}; run scripts/hermes.ts to build, or scripts/hermes.ts install, compilers, android, or check <hermesc>`,
         );
     }
   }

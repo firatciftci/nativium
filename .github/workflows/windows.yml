@@ -33,9 +33,36 @@ jobs:
           path: hermesc
           if-no-files-found: error
 
+  hermes-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ndk;30.0.16248370 cmake;4.1.2
+      - name: Install Ninja
+        run: sudo apt-get install --yes ninja-build
+      - name: Build Hermes for Android
+        run: node scripts/hermes.ts android
+      - name: Collect the Maven repository
+        run: cp -R ~/.cache/nativium/hermes/*/android/maven hermes-android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hermes-android
+          path: hermes-android
+          if-no-files-found: error
+
   windows:
     name: ${{ matrix.binding }}
-    needs: hermesc
+    needs: [hermesc, hermes-android]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -74,6 +101,10 @@ jobs:
         with:
           name: hermesc
           path: packages/cli/hermesc
+      - uses: actions/download-artifact@v8
+        with:
+          name: hermes-android
+          path: hosts/android/hermes
       - name: Check hermesc against the Mac's bytecode
         run: node scripts/hermes.ts check packages/cli/hermesc/${{ matrix.hermesc }}
       - name: Build the binding

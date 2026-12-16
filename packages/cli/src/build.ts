@@ -99,11 +99,7 @@ export function hermesc(): string {
   const bin = HERMESC[platform];
   if (bin == null) throw new Error(`hermesc has no build for ${platform}`);
   const { checkout } = host("android");
-  if (
-    checkout != null &&
-    process.platform !== "win32" &&
-    !hermesCheckouts.has(checkout)
-  ) {
+  if (checkout != null && !hermesCheckouts.has(checkout)) {
     installHermes(checkout);
     hermesCheckouts.add(checkout);
   }
