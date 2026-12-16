@@ -52,9 +52,9 @@ const DEPENDENCIES = new Set([
   "dependencies",
   "peerDependencies",
   "optionalDependencies",
-  "devDependencies",
 ]);
 const DROPPED = new Set([
+  "devDependencies",
   "publishConfig",
   "scripts",
   "imports",
