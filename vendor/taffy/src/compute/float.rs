@@ -631,6 +631,16 @@ impl FloatContext {
         }
     }
 
+    /// The bottoms that `clear` clears past, left in slot 0 and right in slot 1
+    pub fn clear_bottoms(&self) -> [Option<f32>; 2] {
+        self.clear_bottoms
+    }
+
+    /// Replace the bottoms that `clear` clears past, so that a float placed in between doesn't affect clearance
+    pub fn set_clear_bottoms(&mut self, bottoms: [Option<f32>; 2]) {
+        self.clear_bottoms = bottoms;
+    }
+
     /// Get the bottom of lowest relevant float for the specific clear property
     pub fn cleared_threshold(&self, clear: Clear) -> Option<f32> {
         match clear {
