@@ -10948,7 +10948,12 @@ function accessibilityClick(target: SNElement): void {
 }
 
 function setControlValue(element: SNElement, value: string): void {
-  element.value = value;
+  Reflect.set(
+    Object.getPrototypeOf(element) as object,
+    "value",
+    value,
+    element,
+  );
   slots(element).isUserEdited = true;
   fire(element, "input", { bubbles: true });
   fireChange(element);
