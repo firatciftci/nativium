@@ -20,6 +20,7 @@ export type AXState = {
   ariaRole?: true;
   listItem?: true;
   editable?: true;
+  defaultAction?: true;
   current?: string;
   haspopup?: string;
   roledescription?: string;
@@ -110,6 +111,7 @@ const SURFACE = 1 << 8;
 const ARIA_ROLE = 1 << 9;
 const LIST_ITEM = 1 << 13;
 const EDITABLE = 1 << 14;
+const DEFAULT_ACTION = 1 << 15;
 const TABLE_PARTS = new Set([
   "table",
   "cell",
@@ -408,6 +410,7 @@ function record(reader: Reader, roles: ReadonlyArray<string>): AXRecord {
   if ((mask & ARIA_ROLE) !== 0) out.ariaRole = true;
   if ((mask & LIST_ITEM) !== 0) out.listItem = true;
   if ((mask & EDITABLE) !== 0) out.editable = true;
+  if ((mask & DEFAULT_ACTION) !== 0) out.defaultAction = true;
   if (!Number.isNaN(x)) out.bounds = { x, y, width, height };
   tags(reader, out);
   if (role === "StaticText") {

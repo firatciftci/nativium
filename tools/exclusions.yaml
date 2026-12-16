@@ -18,6 +18,11 @@
   kind: skip
   reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
   track: frameworks
+- file: packages/cli/test/imported-css.test.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: frameworks
 - file: packages/core/test/reference-error.test.ts
   match: reports an unresolvable reference in Hermes
   kind: environment guard
@@ -767,42 +772,6 @@
   match: 'app counter: - click on "Reset": ok focus=page input=page'
   kind: tolerance
   reason: When a button with input focus becomes disabled, Chrome 145 moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}, refined by 20365438c1fd423b70f5cae4cd1e746efc013861) keeps it on the node, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'leaves: + View "" text="Pick details"'
-  kind: tolerance
-  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'leaves: - View "" text="Pick details" [clickable]'
-  kind: tolerance
-  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'leaves: + View "Lime" [focusable]'
-  kind: tolerance
-  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'leaves: - View "Lime" [clickable focusable]'
-  kind: tolerance
-  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'leaves: + View "" text="Star Starred" [selected]'
-  kind: tolerance
-  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'leaves: - View "" text="Star Starred" [clickable selected]'
-  kind: tolerance
-  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
   track: a11y
 
 - file: scripts/corpus.ts

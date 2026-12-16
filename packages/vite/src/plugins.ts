@@ -92,6 +92,8 @@ const UNDECLARED_RESPONSE_POLICIES =
   "const RESPONSE_POLICIES = [] as Array<DeclaredPolicy>;";
 const DOM = modulePath("dom/index");
 const STYLESHEET = modulePath("dom/stylesheet");
+const IMPORTED_STYLES = modulePath("dom/imported-styles");
+const SHEET_HREF = "__NATIVIUM_SHEET_HREF__";
 const HEAD_STYLE = /[?&]nativium-head-style=(\d+)&inline&lang\.css$/;
 const EXTERNAL_URL = /^(?:[a-z][\w+.-]*:|\/\/|#)/i;
 const ELEMENT_BASE = modulePath("dom/html-element");
@@ -111,6 +113,14 @@ function inlineRequest(id: string): string | null {
   if (!CSS_FILE.test(lang) || params.some((param) => CSS_MODIFIERS.has(param)))
     return null;
   return `${file}?${[...params.slice(0, -1), "inline", lang].join("&")}`;
+}
+
+function withoutInline(request: string): string {
+  const [file = request, query = ""] = request.split("?", 2);
+  const params = query
+    .split("&")
+    .filter((param) => param !== "inline" && param !== "");
+  return params.length === 0 ? file : `${file}?${params.join("&")}`;
 }
 
 function isInlineCss(id: string): boolean {
@@ -160,12 +170,30 @@ export function lowerCss(code: string, filename: string): string {
     : lowered.replaceAll(FONT_ORDER_PRINTED, "");
 }
 
-export function sheetSource(css: string): string {
-  return [
-    `import { addStyle as __sn_add, removeStyle as __sn_remove } from ${JSON.stringify(RENDERER)};`,
-    `const __sn_sheet = __sn_add(${css});`,
-    "if (import.meta.hot) { const previous = import.meta.hot.data.sheet; if (previous != null && previous !== __sn_sheet) __sn_remove(previous); import.meta.hot.data.sheet = __sn_sheet; import.meta.hot.prune(() => __sn_remove(__sn_sheet)); }",
-  ].join(" ");
+function sheetSource(css: string, id: string, isBuilt: boolean): string {
+  const styles = JSON.stringify(IMPORTED_STYLES);
+  if (isBuilt)
+    return `import { addBuiltStyle as __sn_style } from ${styles}; __sn_style(${css}, ${JSON.stringify(SHEET_HREF)});`;
+  const key = JSON.stringify(id);
+  return `import { removeStyle as __sn_remove, updateStyle as __sn_update } from ${styles}; __sn_update(${key}, ${css}); if (import.meta.hot) import.meta.hot.prune(() => __sn_remove(${key}));`;
+}
+
+export function nativeSheet(
+  css: string,
+  id: string,
+  isBuilt: boolean,
+): { code: string; meta: { nativium: { sheet: string } } } {
+  return {
+    code: sheetSource(JSON.stringify(css), id, isBuilt),
+    meta: { nativium: { sheet: css } },
+  };
+}
+
+function builtSheet(meta: Record<string, unknown> | undefined): string | null {
+  const own: unknown = meta?.nativium;
+  if (typeof own !== "object" || own == null) return null;
+  const sheet: unknown = Reflect.get(own, "sheet");
+  return typeof sheet === "string" ? sheet : null;
 }
 
 type Applies = ReturnType<NonNullable<Plugin["applyToEnvironment"]>>;
@@ -600,7 +628,7 @@ function nativeModules(): Plugin {
       if (request == null) return null;
       return `\0nativium-css:${encodeURIComponent(request)}.js`;
     },
-    load(id) {
+    async load(id) {
       if (id.endsWith("/vite/dist/client/client.mjs")) {
         const defines = Object.entries(this.environment.config.define ?? {})
           .filter(([key]) => !key.startsWith("import.meta.env."))
@@ -619,11 +647,37 @@ function nativeModules(): Plugin {
       const request = decodeURIComponent(
         id.slice("\0nativium-css:".length, -".js".length),
       );
-      return [
-        `import css from ${JSON.stringify(request)};`,
-        "if (import.meta.hot) import.meta.hot.accept();",
-        sheetSource("css"),
-      ].join("\n");
+      const key = withoutInline(request);
+      if (this.environment.config.command !== "build")
+        return [
+          `import css from ${JSON.stringify(request)};`,
+          "if (import.meta.hot) import.meta.hot.accept();",
+          sheetSource("css", key, false),
+        ].join("\n");
+      const { code } = await this.load({ id: request });
+      const literal = INLINE_CSS.exec(code ?? "")?.[1];
+      if (literal == null) this.error(`${request} did not load as CSS text`);
+      return nativeSheet(JSON.parse(literal) as string, key, true);
+    },
+    renderChunk(code, chunk) {
+      if (!code.includes(SHEET_HREF)) return null;
+      const { base, build } = this.environment.config;
+      const fileName = path.posix.join(
+        build.assetsDir,
+        `${path.posix.basename(chunk.fileName, ".js")}.css`,
+      );
+      const sheets: Array<string> = [];
+      for (const id of chunk.moduleIds) {
+        const sheet = builtSheet(this.getModuleInfo(id)?.meta);
+        if (sheet != null) sheets.push(sheet);
+      }
+      this.emitFile({ type: "asset", fileName, source: sheets.join("\n") });
+      const edited = new MagicString(code);
+      edited.replaceAll(SHEET_HREF, `${base}${fileName}`);
+      return {
+        code: edited.toString(),
+        map: edited.generateMap({ hires: true }),
+      };
     },
     generateBundle(_, bundle) {
       for (const chunk of Object.values(bundle)) {

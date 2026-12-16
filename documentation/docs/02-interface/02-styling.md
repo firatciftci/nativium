@@ -19,6 +19,8 @@ You style an app with CSS by importing a stylesheet, adding a `class`, or settin
 }
 ```
 
+A stylesheet that your code imports goes into `document.head`, as it does on the web: a `<style>` element in development and a `<link rel="stylesheet">` in a release build, so that `document.styleSheets`, CSSOM edits, and the inspector can see it.
+
 There are no style objects and no properties of our own. The core parses your stylesheets, matches the selectors, and runs the cascade in the order you already know: layers, specificity, and source order. `getComputedStyle()` returns what the core computed, written the way Chrome writes it.
 
 ## What's supported

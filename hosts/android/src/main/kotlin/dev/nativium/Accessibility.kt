@@ -52,6 +52,7 @@ private const val SURFACE = 1 shl 8
 private const val ARIA_ROLE = 1 shl 9
 private const val TITLE_DESCRIPTION = 1 shl 10
 private const val EDITABLE = 1 shl 14
+private const val DEFAULT_ACTION = 1 shl 15
 private const val CLICK = 1 shl 0
 private const val FOCUS = 1 shl 1
 private const val COLLAPSE = 1 shl 3
@@ -82,7 +83,6 @@ private val NAMED_FROM_CONTENT_ROLES = setOf(
 private val CONTROL_ROLES = setOf("listbox", "treegrid", "treeitem", "scrollbar")
 private val OPEN_LEAVES = setOf(CHECKBOX, RADIO, SWITCH, TAB, OPTION, MENU_ITEM)
 private val RANGES = setOf("scrollbar", "separator")
-private val CONTENT_EDITS = setOf("deletion", "insertion")
 private const val CUSTOM_ACTION_BASE = 0x00f0_0000
 private const val THROTTLE_MILLIS = 100L
 private const val OFFSCREEN = "AccessibilityNodeInfo.offscreen"
@@ -537,7 +537,6 @@ internal class Accessibility(
       val heading = parent?.let { items[it] }
       return if (parent != null && heading != null && headingLink(parent, heading)) headingRole(parent, heading) else "link"
     }
-    if (role in CONTENT_EDITS && item.flags and ARIA_ROLE != 0) return ""
     if (role == "button" || role == "combobox") {
       when (item.hasPopup) {
         1 -> return "menu pop up button"
@@ -1203,7 +1202,7 @@ internal class Accessibility(
       info.isSelected = item.selected == 2
       if (item.actions and FOCUS != 0) info.isFocusable = true
       if (focus == id) info.isFocused = true
-      if (item.actions and CLICK != 0 && (item.kind != OPTION || item.flags and ARIA_ROLE == 0) && (item.kind != 0 || roleOf(item) !in PLAIN_ROLES) || !enabled && item.kind == BUTTON || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD || item.flags and EDITABLE != 0 || roleName(item.role) in CONTROL_ROLES) info.isClickable = true
+      if (item.flags and DEFAULT_ACTION != 0 || item.actions and CLICK != 0 && item.kind != OPTION && (item.kind != 0 || roleOf(item) !in PLAIN_ROLES) || !enabled && item.kind == BUTTON || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD || item.flags and EDITABLE != 0 || roleName(item.role) in CONTROL_ROLES) info.isClickable = true
       if (enabled && item.actions and CLICK != 0) info.addAction(AccessibilityAction.ACTION_CLICK)
       val owner = items[layout(surface).owners[id] ?: id] ?: item
       if (enabled && owner.flags and DISABLED == 0 && owner.actions and SHOW_CONTEXT_MENU != 0) {
