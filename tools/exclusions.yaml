@@ -215,11 +215,6 @@
   kind: tolerance
   reason: "On iOS, probe 25 compares against Chromium with Safari's font metrics forced through @font-face overrides. At 15px, Chromium's 15% ascent adjustment lets the override reach an ascent of 44 or 46 device pixels but not Safari's 45, so the markers of the two 15px vertical lists may sit 1 device pixel off in either direction. Only those marker areas get the shift; everything else in the probe compares exactly."
   track: css
-- file: scripts/device-paint.ts
-  match: .imaged
-  kind: tolerance
-  reason: "On Android emulators whose Chrome draws through SwiftShader, probe 38 allows up to 20 wrong pixels. Chrome there draws border-image space and round tiles at fractional positions with antialiased edges, while Chrome on a GPU (real phones and the host-GPU emulators) draws them on whole pixels, as the Android host does. Other renderers compare exactly."
-  track: css
 
 - file: packages/core/test/fixtures/webrtc-wpt-subset.json
   match: webrtc-encoded-transform/sframe-transform.html
