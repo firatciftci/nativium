@@ -1,9 +1,11 @@
 import type { Event } from "#web/events";
+import type { Tracker } from "#web/rejections";
 import {
   dispatch,
   EVENT_OWNER,
   EventTarget,
   handlerTarget,
+  handlerTargetOf,
   hasListeners,
   LISTENER_CHANGED,
   trust,
@@ -38,3 +40,28 @@ export function watchWindowListeners(
 }
 
 export const trackRejection = rejectionTracker(fireOnWindow);
+
+const realmTrackers = new WeakMap<object, Tracker>();
+
+export const trackRealmRejection: Tracker = (
+  promise,
+  operation,
+  reason,
+  global,
+) => {
+  if (global == null || global === globalThis) {
+    trackRejection(promise, operation, reason);
+    return;
+  }
+  let tracker = realmTrackers.get(global);
+  if (tracker == null) {
+    const target = handlerTargetOf(global);
+    if (target == null) return;
+    tracker = rejectionTracker((event) => {
+      trust(event);
+      dispatch(target, event);
+    });
+    realmTrackers.set(global, tracker);
+  }
+  tracker(promise, operation, reason);
+};
