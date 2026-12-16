@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -83,7 +83,7 @@ it("exposes Screen's members and fires change when the screen size changes, as C
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(async () => new Promise(requestAnimationFrame));
   expected.push(await page.evaluate(logged));
-  const app = render(Counter, { url: ORIGIN });
+  const app = launch(Counter, { url: ORIGIN });
   try {
     const actual = [shape()];
     listen();
