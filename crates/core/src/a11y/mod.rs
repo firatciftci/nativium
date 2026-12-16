@@ -45,6 +45,8 @@ struct Ctx {
     list_section: Option<Role>,
     label_text: bool,
     layout_table: bool,
+    grid: bool,
+    grid_table: bool,
     in_svg: bool,
     unrendered: Unrendered,
 }
@@ -123,7 +125,8 @@ pub fn range_of(element: &Element, role: Role) -> Option<Range> {
             .aria("role")
             .is_some_and(|_| role::explicit(element).is_some())
     {
-        if !role::is_range(role) {
+        if !role::is_range(role) && !(role == Role::Splitter && element.attr("tabindex").is_some())
+        {
             return None;
         }
         let min = number(element, "aria-valuemin");
@@ -131,12 +134,12 @@ pub fn range_of(element: &Element, role: Role) -> Option<Range> {
         let now = number(element, "aria-valuenow");
         let defaults = matches!(
             role,
-            Role::Slider | Role::ScrollBar | Role::ProgressIndicator
+            Role::Slider | Role::ScrollBar | Role::ProgressIndicator | Role::Splitter
         );
         let min = min.or(defaults.then_some(0.0)).unwrap_or(0.0);
         let max = max.or(defaults.then_some(100.0)).unwrap_or(0.0);
-        let midpoint =
-            matches!(role, Role::Slider | Role::ScrollBar).then(|| min + (max - min) / 2.0);
+        let midpoint = matches!(role, Role::Slider | Role::ScrollBar | Role::Splitter)
+            .then(|| min + (max - min) / 2.0);
         return Some(Range {
             min,
             max,
@@ -291,6 +294,7 @@ pub struct Side {
     pub inline: bool,
     pub stitch_break: bool,
     pub list_item: bool,
+    pub editable: bool,
     pub block: NodeId,
 }
 
@@ -530,7 +534,7 @@ fn svg_exposes_children(tree: &Tree, id: NodeId) -> bool {
 fn natively_focusable(tree: &Tree, id: NodeId, element: &Element) -> bool {
     match element.tag.as_str() {
         "a" if element.svg => svg_link(element),
-        "a" | "area" => element.attr("href").is_some(),
+        "a" | "area" => element.attr("href").is_some() && !in_editable(tree, id),
         "button" | "select" | "textarea" | "iframe" => true,
         "input" => role::input_type(element) != "hidden",
         "summary" => is_first_summary(tree, id),
@@ -539,6 +543,20 @@ fn natively_focusable(tree: &Tree, id: NodeId, element: &Element) -> bool {
             .attr("contenteditable")
             .is_some_and(|value| !value.eq_ignore_ascii_case("false")),
     }
+}
+
+fn in_editable(tree: &Tree, id: NodeId) -> bool {
+    let mut current = Some(id);
+    while let Some(node) = current {
+        if let Some(value) = tree
+            .element(node)
+            .and_then(|element| element.attr("contenteditable"))
+        {
+            return !value.eq_ignore_ascii_case("false");
+        }
+        current = tree.node(node).parent;
+    }
+    false
 }
 
 fn is_editable(element: &Element) -> bool {
@@ -1808,6 +1826,9 @@ impl Accessibility {
                 role => role,
             };
         }
+        if role == Some(Role::Cell) && ctx.grid_table {
+            role = Some(Role::GridCell);
+        }
         if role == Some(Role::ListItem) {
             role = match ctx.list_section {
                 Some(Role::DocBibliography) => Some(Role::DocBiblioEntry),
@@ -1836,7 +1857,7 @@ impl Accessibility {
             } else {
                 Role::Complementary
             };
-            let (name, source) = names.name(id, candidate);
+            let (name, source) = names.name(id, candidate, true);
             if !name.is_empty() {
                 role = Some(candidate);
                 named = Some((name, source));
@@ -1857,6 +1878,7 @@ impl Accessibility {
                     || role::is_table_like(role) && tag != "tbody"
                     || focusable
                     || explicit
+                    || role::is_link(role)
                     || role::is_always_included(role)
                         && !(tag == "svg" && tree.element_children(id).next().is_none())
                     || role::is_control(role)
@@ -1969,6 +1991,18 @@ impl Accessibility {
                 None
             },
             label_text: !included && (tag == "label" || ctx.label_text),
+            grid: match role {
+                _ if !included => ctx.grid,
+                Some(Role::Grid | Role::TreeGrid) => true,
+                Some(Role::GenericContainer | Role::Group | Role::RowGroup) => ctx.grid,
+                _ => false,
+            },
+            grid_table: match role {
+                _ if !included => ctx.grid_table,
+                Some(Role::Grid | Role::TreeGrid) => true,
+                Some(Role::Table | Role::LayoutTable) => false,
+                _ => ctx.grid_table,
+            },
         };
         let legend_ctx = (tag == "fieldset" && element.attr("disabled").is_some()).then(|| {
             let legend = child_ctx;
@@ -2151,7 +2185,7 @@ impl Accessibility {
                 }
                 (text, NameSource::Contents)
             } else {
-                names.name(id, role)
+                names.name(id, role, role != Role::Row || ctx.grid)
             }
         });
         if role == Role::LineBreak {
@@ -2478,6 +2512,7 @@ impl Accessibility {
                     .core
                     .style(id)
                     .is_some_and(|style| style.generated.list_item),
+                editable: is_editable_root(tree, id),
                 block: 0,
             },
         );

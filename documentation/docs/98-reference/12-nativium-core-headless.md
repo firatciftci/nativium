@@ -272,6 +272,7 @@ export type HeadlessAXNode = {
     | "caption";
   ariaRole?: true;
   listItem?: true;
+  editable?: true;
   current?: string;
   haspopup?: string;
   roledescription?: string;

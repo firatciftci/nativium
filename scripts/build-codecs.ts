@@ -12,6 +12,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { lockDirectory } from "#cli/hosts";
 
 const LIBVPX = "1.17.0";
 const OPUS = "1.6.1";
@@ -281,52 +282,58 @@ function cmakeEnvironment(): NodeJS.ProcessEnv {
 }
 
 export async function buildCodecs(names: ReadonlyArray<string>): Promise<void> {
-  const libvpx = await unpack(
-    `libvpx-${LIBVPX}`,
-    `https://github.com/webmproject/libvpx/archive/refs/tags/v${LIBVPX}.tar.gz`,
-    "1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a",
-  );
-  const opus = await unpack(
-    `opus-${OPUS}`,
-    `https://downloads.xiph.org/releases/opus/opus-${OPUS}.tar.gz`,
-    "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1",
-  );
-  const aom = await unpack(
-    `libaom-${AOM}`,
-    `https://storage.googleapis.com/aom-releases/libaom-${AOM}.tar.gz`,
-    "12c01dc731ed7b5a999e28120b45bf58a002ba3435a4ba2cfbc1e084a27c9c04",
-  );
-  for (const name of names) {
-    const slice = SLICES[name];
-    if (slice == null) throw new Error(`unknown codec slice ${name}`);
-    buildVpx(libvpx, name, slice);
-    if (slice.opus)
-      cmake(opus, name, slice, "libopus.a", [
-        "-DOPUS_BUILD_PROGRAMS=OFF",
-        "-DOPUS_BUILD_TESTING=OFF",
-        "-DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF",
-        "-DOPUS_INSTALL_CMAKE_CONFIG_MODULE=OFF",
+  mkdirSync(CODECS, { recursive: true });
+  const release = lockDirectory(CODECS);
+  try {
+    const libvpx = await unpack(
+      `libvpx-${LIBVPX}`,
+      `https://github.com/webmproject/libvpx/archive/refs/tags/v${LIBVPX}.tar.gz`,
+      "1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a",
+    );
+    const opus = await unpack(
+      `opus-${OPUS}`,
+      `https://downloads.xiph.org/releases/opus/opus-${OPUS}.tar.gz`,
+      "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1",
+    );
+    const aom = await unpack(
+      `libaom-${AOM}`,
+      `https://storage.googleapis.com/aom-releases/libaom-${AOM}.tar.gz`,
+      "12c01dc731ed7b5a999e28120b45bf58a002ba3435a4ba2cfbc1e084a27c9c04",
+    );
+    for (const name of names) {
+      const slice = SLICES[name];
+      if (slice == null) throw new Error(`unknown codec slice ${name}`);
+      buildVpx(libvpx, name, slice);
+      if (slice.opus)
+        cmake(opus, name, slice, "libopus.a", [
+          "-DOPUS_BUILD_PROGRAMS=OFF",
+          "-DOPUS_BUILD_TESTING=OFF",
+          "-DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF",
+          "-DOPUS_INSTALL_CMAKE_CONFIG_MODULE=OFF",
+        ]);
+      cmake(aom, name, slice, "libaom.a", [
+        "-DCONFIG_AV1_DECODER=0",
+        "-DCONFIG_REALTIME_ONLY=1",
+        "-DCONFIG_AV1_HIGHBITDEPTH=0",
+        "-DCONFIG_WEBM_IO=0",
+        "-DENABLE_DOCS=0",
+        "-DENABLE_EXAMPLES=0",
+        "-DENABLE_TESTS=0",
+        "-DENABLE_TESTDATA=0",
+        "-DENABLE_TOOLS=0",
+        ...(slice.aom ?? []),
       ]);
-    cmake(aom, name, slice, "libaom.a", [
-      "-DCONFIG_AV1_DECODER=0",
-      "-DCONFIG_REALTIME_ONLY=1",
-      "-DCONFIG_AV1_HIGHBITDEPTH=0",
-      "-DCONFIG_WEBM_IO=0",
-      "-DENABLE_DOCS=0",
-      "-DENABLE_EXAMPLES=0",
-      "-DENABLE_TESTS=0",
-      "-DENABLE_TESTDATA=0",
-      "-DENABLE_TOOLS=0",
-      ...(slice.aom ?? []),
-    ]);
-    for (const [file, from] of [
-      ["LICENSE-libvpx", path.join(libvpx, "LICENSE")],
-      ["PATENTS-libvpx", path.join(libvpx, "PATENTS")],
-      ["COPYING-opus", path.join(opus, "COPYING")],
-      ["LICENSE-libaom", path.join(aom, "LICENSE")],
-      ["PATENTS-libaom", path.join(aom, "PATENTS")],
-    ] as const)
-      cpSync(from, path.join(codecsDir(name), file));
+      for (const [file, from] of [
+        ["LICENSE-libvpx", path.join(libvpx, "LICENSE")],
+        ["PATENTS-libvpx", path.join(libvpx, "PATENTS")],
+        ["COPYING-opus", path.join(opus, "COPYING")],
+        ["LICENSE-libaom", path.join(aom, "LICENSE")],
+        ["PATENTS-libaom", path.join(aom, "PATENTS")],
+      ] as const)
+        cpSync(from, path.join(codecsDir(name), file));
+    }
+  } finally {
+    release();
   }
 }
 

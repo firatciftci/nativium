@@ -247,10 +247,12 @@ fn can_ignore_next_to(core: &Core, id: NodeId, is_after: bool, depth: u32) -> bo
     let tree = core.tree();
     match &tree.node(id).kind {
         Kind::Text(text) => {
-            let trimmed = if is_after {
-                text.chars().next()
-            } else {
+            let trimmed = if !is_after {
                 text.chars().last()
+            } else if white_space(core, id).collapses() {
+                first_char(core, id)
+            } else {
+                text.chars().next()
             };
             is_blank(text) || trimmed.is_some_and(|char| char.is_ascii_whitespace())
         }

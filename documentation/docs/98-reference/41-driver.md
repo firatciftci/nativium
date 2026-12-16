@@ -212,6 +212,14 @@ Completes a date, time, color, or contact picker that is already open with this 
 nativium drive choose <value>
 ```
 
+## answer
+
+Answers the open alert, confirm, or prompt dialog the same way a user would. When it accepts a prompt, the prompt returns the text if one is given, or else what its field holds.
+
+```sh
+nativium drive answer <accept|dismiss> [text]
+```
+
 ## goto
 
 Navigates to a URL, through the SvelteKit router when the app uses it.

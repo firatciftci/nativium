@@ -381,6 +381,11 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
 
   var isUsable: Bool { config?.isDisabled != true }
 
+  override var automationElements: Array<Any>? {
+    get { [] }
+    set {}
+  }
+
   override func paste(_ sender: Any?) {
     guard owner?.textControlShouldPaste(self) ?? true, let text = UIPasteboard.general.string else { return }
     insertText(text)
