@@ -1,4 +1,5 @@
 import { nativium } from "@nativium/vite";
+import process from "node:process";
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -8,8 +9,7 @@ export default defineConfig({
         origin: "https://app.example.com",
         updates: {
           url: "http://localhost:8765/",
-          publicKey:
-            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGw7bIwmZqJPQj9+BC0jLgW9+55kZVraWcb0XSETc46LPFYoRxrhELCk0k5vsOT8rfMNski7M2L5X+32FlkyULQ==",
+          publicKey: process.env.NATIVIUM_UPDATE_PUBLIC_KEY ?? "",
         },
       },
     }),
