@@ -14,6 +14,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { adb, adbPath, avdSerial, devices } from "./adb.ts";
+import { heavyCapacity } from "./budget.ts";
 import {
   cloneSimulator,
   discardSimulator,
@@ -60,9 +61,7 @@ const leases = path.join(cache, "devices");
 const admission = path.join(holders, ".admit");
 const queue = path.join(holders, "queue");
 const remote = readRemote();
-const capacity = Number(
-  process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
-);
+const capacity = heavyCapacity();
 
 const owned: Array<string> = [];
 process.on("exit", () => {
