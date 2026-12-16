@@ -64,6 +64,7 @@ import {
   screenOrientation,
 } from "#web/device";
 import { dialogs, installDialogHost } from "#web/dialogs";
+import { DOMStringList } from "#web/dom-string-list";
 import {
   CompositionEvent,
   ContentVisibilityAutoStateChangeEvent,
@@ -204,12 +205,19 @@ import { installStorageEvents } from "./storage-events.ts";
 import { DOMStringMap } from "./string-map.ts";
 import { installStyleMaps } from "./style-map.ts";
 import { computedStyle } from "./style.ts";
-import "./inline-handlers.ts";
 import { installStyleSheets } from "./stylesheet.ts";
+import "./inline-handlers.ts";
 import { installSvg } from "./svg-dom.ts";
 import { DOMTokenList } from "./token-list.ts";
 import { installTraversal } from "./traversal.ts";
 import { ValidityState } from "./validity-state.ts";
+import {
+  BarProp,
+  CrashReportContext,
+  External,
+  installAliases,
+  installWindowMembers,
+} from "./window-members.ts";
 import {
   fireOnWindow,
   watchWindowListeners,
@@ -648,19 +656,6 @@ export function keyboardChanged(inset: number): void {
   dispatch(visualViewport, event);
 }
 
-export function viewportResized(): void {
-  if (didOrientationChange()) orientationChanged();
-  const angle = orientation();
-  if (angle !== lastOrientation.angle) {
-    lastOrientation.angle = angle;
-    fireOnWindow(new Event("orientationchange"));
-  }
-  fireOnWindow(new Event("resize"));
-  const event = new Event("resize");
-  trust(event);
-  dispatch(visualViewport, event);
-}
-
 function windowScroll(
   x: number | { left?: number; top?: number; behavior?: string } = {},
   y = 0,
@@ -782,26 +777,85 @@ class Navigator {
 
 idl(Navigator);
 
+function screenSize(): [number, number] {
+  const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
+  return [width, height];
+}
+
 class Screen extends EventTarget {
+  declare onchange: ((event: Event) => void) | null;
+
   constructor(token?: symbol) {
     super();
     if (token !== INTERNAL) throw illegalConstructor("Screen");
   }
 
+  get availWidth(): number {
+    return screenSize()[0];
+  }
+
+  get availHeight(): number {
+    return screenSize()[1];
+  }
+
   get width(): number {
-    return nativeHost()?.viewport?.()[0] ?? 0;
+    return screenSize()[0];
   }
 
   get height(): number {
-    return nativeHost()?.viewport?.()[1] ?? 0;
+    return screenSize()[1];
+  }
+
+  get colorDepth(): number {
+    return 24;
+  }
+
+  get pixelDepth(): number {
+    return 24;
+  }
+
+  get availLeft(): number {
+    return 0;
+  }
+
+  get availTop(): number {
+    return 0;
   }
 
   get orientation(): ScreenOrientation {
     return screenOrientation();
   }
+
+  get isExtended(): boolean {
+    return false;
+  }
 }
 
+withEventHandlers(Screen, ["change"]);
 idl(Screen);
+
+const screen = new Screen(INTERNAL);
+const lastScreen = { size: [0, 0] };
+
+export function viewportResized(): void {
+  const size = screenSize();
+  if (size.some((value, index) => value !== lastScreen.size[index])) {
+    lastScreen.size = size;
+    const event = new Event("change");
+    trust(event);
+    dispatch(screen, event);
+  }
+  if (didOrientationChange()) orientationChanged();
+  const angle = orientation();
+  if (angle !== lastOrientation.angle) {
+    lastOrientation.angle = angle;
+    fireOnWindow(new Event("orientationchange"));
+  }
+  fireOnWindow(new Event("resize"));
+  const event = new Event("resize");
+  trust(event);
+  dispatch(visualViewport, event);
+}
 
 export function windowInterface(
   documentOf: () => SNDocument,
@@ -1014,6 +1068,7 @@ export function installWindow(): void {
   });
   didOrientationChange();
   lastOrientation.angle = orientation();
+  lastScreen.size = screenSize();
   getter("orientation", orientation);
   define("document", document);
   define("location", location);
@@ -1080,13 +1135,17 @@ export function installWindow(): void {
     }),
   });
   define("navigator", new Navigator(INTERNAL, fields));
+  installWindowMembers({
+    origin: () => location.origin,
+    navigator: () => Reflect.get(globalThis, "navigator"),
+  });
   Object.defineProperties(
     globalThis,
     Object.getOwnPropertyDescriptors(installSpeech()),
   );
   installWebAssembly();
   installUpdates();
-  define("screen", new Screen(INTERNAL));
+  define("screen", screen);
   readScale();
   Object.defineProperty(globalThis, "devicePixelRatio", {
     get: () => readScale() ?? 1,
@@ -1178,6 +1237,10 @@ export function installWindow(): void {
     makePassiveByDefault(root);
   const globals = {
     Window,
+    BarProp,
+    CrashReportContext,
+    DOMStringList,
+    External,
     ...interfaceGlobals(),
     Event,
     CustomEvent,
@@ -1240,6 +1303,7 @@ export function installWindow(): void {
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
   speechAliases();
+  installAliases();
   if (host == null) return;
   installPrerender(host, () => relativeTime(rawTime()), {
     visible: () => {

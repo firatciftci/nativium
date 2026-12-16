@@ -16,6 +16,7 @@ import type { DataStore, Entry, StoreOp } from "./data-store.ts";
 import type { Key } from "./keys.ts";
 import { deserialize, serialize } from "./clone.ts";
 import { successor } from "./data-store.ts";
+import { domStringList } from "./dom-string-list.ts";
 import { idbError } from "./idb-errors.ts";
 import { failures, translateErrors } from "./indexeddb-errors.ts";
 import { encodeKey, fromCodeUnits, KeyBuilder, KeyReader } from "./keys.ts";
@@ -1605,6 +1606,20 @@ export type IndexedDBGlobals = {
   IDBTransaction: typeof IDBTransaction;
   IDBVersionChangeEvent: typeof IDBVersionChangeEvent;
 };
+
+for (const [type, name] of [
+  [IDBDatabase, "objectStoreNames"],
+  [IDBTransaction, "objectStoreNames"],
+  [IDBObjectStore, "indexNames"],
+] as const) {
+  const descriptor = Object.getOwnPropertyDescriptor(type.prototype, name);
+  Object.defineProperty(type.prototype, name, {
+    ...descriptor,
+    get(this: object) {
+      return domStringList(Reflect.get(this, `_${name}`) as Iterable<string>);
+    },
+  });
+}
 
 export function createIndexedDB(
   store: DataStore,
