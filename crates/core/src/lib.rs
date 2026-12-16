@@ -24,6 +24,7 @@ mod initial;
 mod invalidation;
 pub mod layout;
 mod letter;
+mod line;
 mod markup;
 pub mod mask;
 pub mod motion;
@@ -445,6 +446,8 @@ pub struct Core {
     autos: rustc_hash::FxHashSet<NodeId>,
     letter_blocks: rustc_hash::FxHashSet<NodeId>,
     letters: rustc_hash::FxHashMap<NodeId, letter::Letter>,
+    line_blocks: rustc_hash::FxHashMap<NodeId, ComputedStyle>,
+    lines_stale: bool,
     relevant: rustc_hash::FxHashSet<NodeId>,
     determined: rustc_hash::FxHashSet<NodeId>,
     skips: Vec<(NodeId, bool)>,
@@ -551,6 +554,8 @@ impl Core {
             anchored: Vec::new(),
             autos: rustc_hash::FxHashSet::default(),
             letter_blocks: rustc_hash::FxHashSet::default(),
+            line_blocks: rustc_hash::FxHashMap::default(),
+            lines_stale: false,
             letters: rustc_hash::FxHashMap::default(),
             relevant: rustc_hash::FxHashSet::default(),
             determined: rustc_hash::FxHashSet::default(),
@@ -2629,6 +2634,7 @@ impl Core {
                 if self.tree.element(id).is_some() {
                     self.generate(id, rem, &initial);
                     self.track_letter(id, rem, &initial);
+                    self.track_line(id, rem, &initial);
                 }
             }
             let hidden = parent_hidden
@@ -2672,6 +2678,7 @@ impl Core {
         }
         self.number();
         self.sync_letters(main_rem, &initial);
+        self.sync_lines(main_rem, &initial);
     }
 
     fn inherit_independent(
@@ -6478,7 +6485,7 @@ impl Core {
         if !self.layout.has_collapsed() {
             return false;
         }
-        let mut current = Some(node.style_of);
+        let mut current = Some(self.tree.unproxied(node.style_of));
         while let Some(id) = current {
             if self.layout.is_collapsed(id) {
                 return node.id != id;
@@ -6978,17 +6985,18 @@ impl Core {
                                 | Display::TableColumnGroup
                         ))
             })
-            && !self.is_blocked(node.style_of)
+            && !self.is_blocked(self.tree.unproxied(node.style_of))
         {
+            let styled = self.tree.unproxied(node.style_of);
             let slotted = node.node != node.style_of
                 && self
                     .tree
                     .get(node.node)
                     .is_some_and(|text| text.slot.is_some());
             let hit = if slotted {
-                self.tree.dom_parent(node.node).unwrap_or(node.style_of)
+                self.tree.dom_parent(node.node).unwrap_or(styled)
             } else {
-                node.style_of
+                styled
             };
             if let Some(hit) = Self::report(sink, hit) {
                 return Some(hit);

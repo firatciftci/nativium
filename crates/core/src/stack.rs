@@ -353,7 +353,7 @@ impl Core {
         let mut current = if primary || node.paint == Paint::Box {
             tree.get(node.node).and_then(|item| item.parent)
         } else {
-            Some(node.style_of)
+            Some(tree.unproxied(node.style_of))
         };
         while let Some(id) = current.filter(|&id| id != owner) {
             if let Some(style) = self.style(id)

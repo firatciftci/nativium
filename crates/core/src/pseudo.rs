@@ -285,6 +285,7 @@ impl Core {
             "::marker" => PseudoElement::Marker,
             "::backdrop" => PseudoElement::Backdrop,
             "::first-letter" => PseudoElement::FirstLetter,
+            "::first-line" => PseudoElement::FirstLine,
             _ => return None,
         };
         let initial = ComputedStyle::initial(&self.env);

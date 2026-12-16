@@ -178,7 +178,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
 ];
 
 const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
-    "first-line",
     "grammar-error",
     "spelling-error",
     "target-text",
@@ -283,6 +282,7 @@ pub enum PseudoElement {
     Selection,
     Highlight(u32),
     FirstLetter,
+    FirstLine,
     ScrollMarkerGroup,
     ScrollButton(ButtonArg),
     ScrollMarker,
@@ -593,6 +593,7 @@ impl ToCss for PseudoElement {
                 return dest.write_str(")");
             }
             Self::FirstLetter => "::first-letter",
+            Self::FirstLine => "::first-line",
             Self::ScrollMarkerGroup => "::scroll-marker-group",
             Self::ScrollButton(arg) => return write!(dest, "::scroll-button({})", arg.name()),
             Self::ScrollMarker => "::scroll-marker",
@@ -869,6 +870,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "backdrop" => PseudoElement::Backdrop,
             "selection" => PseudoElement::Selection,
             "first-letter" => PseudoElement::FirstLetter,
+            "first-line" => PseudoElement::FirstLine,
             "file-selector-button" => PseudoElement::FileSelectorButton(false),
             "-webkit-file-upload-button" => PseudoElement::FileSelectorButton(true),
             "permission-icon" => PseudoElement::PermissionIcon,

@@ -201,6 +201,9 @@ details.marks[open] { anchor-name: --opened; }
 .g > .zm { position: absolute; top: 216px; left: 360px; width: 24px; height: 32px; padding: 0; border: 0; background: none; }
 .zm i { display: block; zoom: 2; width: 10px; height: 6px; border: 1px solid rgb(30 60 200); background: rgb(200 30 30); }
 .zm b { display: block; zoom: 1.5; width: 8px; height: 4px; margin: 1px; background: rgb(30 200 60); box-shadow: 1px 1px rgb(30 60 200); }
+.g > .fl { position: absolute; top: 256px; left: 356px; width: 32px; height: 40px; padding: 0; border: 0; background: none; font: 10px/14px sans-serif; color: transparent; }
+.fl p { margin: 0; }
+.fl p::first-line { font-size: 14px; background: rgb(40 40 40); }
 .cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
 <div class="g">
@@ -255,6 +258,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe ior"><img src="${TURNED}" alt=""><img class="n" src="${TURNED}" alt=""><i></i><s></s></div>
 <div class="probe gio"><b></b><b class="n"></b><u></u></div>
 <div class="probe zm"><i></i><b></b></div>
+<div class="probe fl"><p>ab cd ef gh</p></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
@@ -350,6 +354,7 @@ const SAFARI_METRICS = new Map<number, string>([
   [25, "text metrics: Safari on iOS"],
   [26, "text metrics: Safari on iOS"],
   [46, "text metrics: Safari on iOS"],
+  [51, "text metrics: Safari on iOS"],
 ]);
 
 const withSafariMetrics = (dpr: number): string => String.raw`(() => {
