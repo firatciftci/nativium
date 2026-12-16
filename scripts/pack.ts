@@ -52,9 +52,9 @@ const DEPENDENCIES = new Set([
   "dependencies",
   "peerDependencies",
   "optionalDependencies",
+  "devDependencies",
 ]);
 const DROPPED = new Set([
-  "devDependencies",
   "publishConfig",
   "scripts",
   "imports",
@@ -85,15 +85,15 @@ function compiled(value: unknown): unknown {
 
 function resolved(
   dependencies: Record<string, string>,
+  isDev: boolean,
 ): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(dependencies).map(([name, range]) => {
-      if (!range.startsWith("workspace:")) return [name, range];
-      const version = versions.get(name);
-      if (version == null) throw new Error(`${name} is not a packed package`);
-      return [name, version];
-    }),
-  );
+  const entries: Array<[string, string]> = [];
+  for (const [name, range] of Object.entries(dependencies)) {
+    const version = range.startsWith("workspace:") ? versions.get(name) : range;
+    if (version != null) entries.push([name, version]);
+    else if (!isDev) throw new Error(`${name} is not a packed package`);
+  }
+  return Object.fromEntries(entries);
 }
 
 function publishable(source: Manifest): Manifest {
@@ -101,7 +101,7 @@ function publishable(source: Manifest): Manifest {
   for (const [field, value] of Object.entries(source)) {
     if (DROPPED.has(field)) continue;
     manifest[field] = DEPENDENCIES.has(field)
-      ? resolved(value as Record<string, string>)
+      ? resolved(value as Record<string, string>, field === "devDependencies")
       : value;
   }
   for (const field of ["exports", "imports", "bin"])
