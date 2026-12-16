@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 05:18:36 -0500
+Subject: [PATCH] Add HermesInternal.isPromise for a host's promise conversion
+
+Summary:
+A host that implements a Web IDL Promise<T> conversion, such as the
+promise member of PromiseRejectionEventInit, keeps a value that is
+already a promise and resolves anything else. V8 hosts check
+Value::IsPromise, which is true for a promise of any realm and reads
+nothing from the value. Script has no such check: Promise.resolve
+reads the value's constructor and wraps a promise of another realm or
+of a subclass, and then marks a rejected promise as handled.
+
+HermesInternal.isPromise(value) returns whether the value has
+[[PromiseState]], through the promiseState builtin.
+
+Test Plan:
+New lit test test/hermes/hermes-internal-is-promise.js covers promises
+of this realm, another realm, and a subclass, non-promises that look
+like promises, a proxy whose traps count reads, and the length.
+---
+ lib/VM/JSLib/HermesInternal.cpp           | 17 +++++++++
+ test/hermes/hermes-internal-is-promise.js | 45 +++++++++++++++++++++++
+ 2 files changed, 62 insertions(+)
+ create mode 100644 test/hermes/hermes-internal-is-promise.js
+
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index 8db1415b..7c0b2076 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -724,6 +724,22 @@ CallResult<HermesValue> hermesInternalHasPromise(void *, Runtime &runtime) {
+   return HermesValue::encodeBoolValue(true);
+ }
+ 
++/// \code
++///   HermesInternal.isPromise = function (value) {}
++/// \endcode
++/// Whether \p value is a promise of any realm (ECMA-262 IsPromise), without
++/// reading any of its properties, as a host's Promise<T> conversion needs.
++CallResult<HermesValue> hermesInternalIsPromise(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto state = runtime.makeHandle(
++      runtime.getBuiltinCallable(BuiltinMethod::HermesBuiltin_promiseState));
++  auto result = Callable::executeCall1(
++      state, runtime, Runtime::getUndefinedValue(), args.getArg(0));
++  if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return HermesValue::encodeBoolValue(!(*result)->isUndefined());
++}
++
+ CallResult<HermesValue> hermesInternalUseEngineQueue(void *, Runtime &runtime) {
+   return HermesValue::encodeBoolValue(runtime.hasMicrotaskQueue());
+ }
+@@ -1173,6 +1189,7 @@ HermesValue createHermesInternalObject(
+       P::enablePromiseRejectionTracker,
+       hermesInternalEnablePromiseRejectionTracker);
+   defineInternMethod(P::useEngineQueue, hermesInternalUseEngineQueue);
++  defineInternMethodAndSymbol("isPromise", hermesInternalIsPromise, 1);
+ 
+ #ifdef HERMES_ENABLE_FUZZILLI
+   defineInternMethod(P::fuzzilli, hermesInternalFuzzilli);
+diff --git a/test/hermes/hermes-internal-is-promise.js b/test/hermes/hermes-internal-is-promise.js
+new file mode 100644
+index 00000000..0975b543
+--- /dev/null
++++ b/test/hermes/hermes-internal-is-promise.js
+@@ -0,0 +1,45 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 -test262 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -test262 %s | %FileCheck --match-full-lines %s
++
++// HermesInternal.isPromise is IsPromise for a promise of any realm, and reads
++// nothing from the value.
++
++var isPromise = HermesInternal.isPromise;
++var other = $262.createRealm().global;
++var reads = 0;
++var watched = new Proxy({}, {
++  get: function () { reads++; },
++  getPrototypeOf: function () { reads++; return null; },
++  has: function () { reads++; return false; },
++});
++var rejected = other.Promise.reject(1);
++rejected.catch(function () {});
++class Sub extends Promise {}
++
++print(isPromise(Promise.resolve()));
++// CHECK: true
++print(isPromise(other.Promise.resolve()));
++// CHECK-NEXT: true
++print(isPromise(rejected));
++// CHECK-NEXT: true
++print(isPromise(Sub.resolve()));
++// CHECK-NEXT: true
++print(isPromise(Object.create(Promise.prototype)));
++// CHECK-NEXT: false
++print(isPromise({then: function () {}}));
++// CHECK-NEXT: false
++print(isPromise(watched), reads);
++// CHECK-NEXT: false 0
++print(isPromise(new Proxy(Promise.resolve(), {})));
++// CHECK-NEXT: false
++print(isPromise(), isPromise(null), isPromise(1));
++// CHECK-NEXT: false false false
++print(isPromise.length);
++// CHECK-NEXT: 1

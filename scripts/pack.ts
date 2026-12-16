@@ -166,7 +166,12 @@ for (const name of PREBUILT)
     throw new Error(
       `crates/node/npm/${name}/nativium.node is missing; download it from the windows workflow artifacts`,
     );
-await prepareFrameworks(["NativiumAudio", "NativiumGPU", "NativiumWasm"]);
+await prepareFrameworks([
+  "NativiumAudio",
+  "NativiumGPU",
+  "NativiumRecorder",
+  "NativiumWasm",
+]);
 const android = path.join(root, "hosts", "android");
 rmSync(path.join(android, "maven"), { recursive: true, force: true });
 forgetMovedBuild(android);
