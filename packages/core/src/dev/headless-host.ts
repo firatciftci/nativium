@@ -536,7 +536,7 @@ export class HeadlessHost {
     const context = vm.createContext(
       Object.assign(
         globals,
-        hermesGlobals(report, () => false, run.timers),
+        hermesGlobals(report, () => !run.isAlive, run.timers),
       ),
     );
     const ContextPromise = vm.runInContext(
