@@ -40,6 +40,36 @@ export const native = (globalThis as typeof globalThis & { __nativium: Host })
   .__nativium;
 export const settings = JSON.parse(native.worker ?? "{}") as WorkerSettings;
 
+export function deliverResponse(
+  op: unknown,
+  target: number,
+  rest: Array<unknown>,
+): void {
+  switch (op) {
+    case "responded": {
+      const [status, statusText, url, headers] = rest;
+      native.responded?.(
+        target,
+        Number(status),
+        String(statusText),
+        String(url),
+        headers as Array<[string, string]>,
+      );
+
+      break;
+    }
+    case "received": {
+      native.received?.(target, rest[0] as ArrayBuffer);
+      break;
+    }
+    case "completed": {
+      native.completed?.(target, rest[0] == null ? null : String(rest[0]));
+      break;
+    }
+    // No default
+  }
+}
+
 function send(event: Array<unknown>): void {
   post(settings.port, NETWORK, event, "");
 }

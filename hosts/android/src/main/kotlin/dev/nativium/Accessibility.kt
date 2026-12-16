@@ -92,6 +92,20 @@ private val COLLECTIONS = setOf("list", "listbox", "grid", "table", "treegrid", 
 private val ITEMS = setOf("listitem", "row", "treeitem")
 private val PLAIN_ROLES = setOf("generic", "paragraph", "LabelText", "StaticText", "RootWebArea", "LayoutTable", "LayoutTableRow", "LayoutTableCell", "Unknown", "none")
 private val LANDMARK_ROLES = setOf("banner", "navigation", "main", "complementary", "contentinfo", "region", "form", "search")
+private const val ROLE_DESCRIPTION = "AccessibilityNodeInfo.roleDescription"
+private val ROLE_DESCRIPTIONS =
+  mapOf(
+    "alert" to "alert", "application" to "application", "article" to "article", "banner" to "banner",
+    "blockquote" to "blockquote", "caption" to "caption", "comment" to "comment", "complementary" to "complementary",
+    "contentinfo" to "footer", "definition" to "definition", "deletion" to "deletion", "DisclosureTriangle" to "disclosure triangle",
+    "document" to "document", "feed" to "feed", "figure" to "graphic", "insertion" to "insertion", "log" to "log", "main" to "main",
+    "mark" to "highlight", "marquee" to "marquee", "math" to "math", "menu" to "menu", "menubar" to "menu bar",
+    "menuitem" to "menu item", "menuitemcheckbox" to "checkbox", "menuitemradio" to "radio button", "meter" to "meter",
+    "navigation" to "navigation", "note" to "note", "radiogroup" to "radio group", "region" to "region", "search" to "search",
+    "searchbox" to "search text field", "spinbutton" to "spin button", "status" to "status", "tab" to "tab", "tablist" to "tab list",
+    "tabpanel" to "tab panel", "term" to "term", "timer" to "timer", "toolbar" to "toolbar", "tooltip" to "tooltip", "tree" to "tree",
+    "treegrid" to "tree grid", "treeitem" to "tree item",
+  )
 private val UNCOLLAPSED_ROLES = setOf("tabpanel", "tablist", "listbox")
 private val ROLE_CLASSES = mapOf(
   "list" to "android.widget.ListView",
@@ -101,6 +115,7 @@ private val ROLE_CLASSES = mapOf(
   "table" to "android.widget.GridView",
   "treegrid" to "android.widget.GridView",
   "tablist" to "android.view.ViewGroup",
+  "radiogroup" to "android.widget.RadioGroup",
   "navigation" to "com.google.android.material.navigation.NavigationView",
   "search" to "android.widget.SearchView",
   "dialog" to "android.app.AlertDialog",
@@ -133,6 +148,9 @@ private class Item {
   var offset = 0
   var relevant = 0
   var source = 0
+  var roleDescription = ""
+  var level = 0
+  var hasPopup = 0
   var customActions: List<Pair<Int, String>> = emptyList()
 
   fun changes(previous: Item): Int {
@@ -151,6 +169,7 @@ private class Item {
     role == other.role && toggled == other.toggled && expanded == other.expanded && selected == other.selected &&
       flags == other.flags && kind == other.kind && source == other.source && label == other.label && value == other.value &&
       description == other.description && numeric == other.numeric && children.contentEquals(other.children) &&
+      roleDescription == other.roleDescription && level == other.level && hasPopup == other.hasPopup &&
       customActions == other.customActions && actions and SHOW_CONTEXT_MENU == other.actions and SHOW_CONTEXT_MENU
 
   fun samePlace(other: Item): Boolean = bounds == other.bounds && translateX == other.translateX && translateY == other.translateY
@@ -355,11 +374,12 @@ internal class Accessibility(
         7 -> item.min = buffer.double
         8 -> item.max = buffer.double
         9 -> buffer.double
-        10 -> buffer.int
+        10 -> item.level = buffer.int
         11 -> item.posinset = buffer.int
         12 -> item.setsize = buffer.int
         13 -> item.live = buffer.get().toInt()
-        14, 15, 16, 17 -> buffer.get()
+        15 -> item.hasPopup = buffer.get().toInt()
+        14, 16, 17 -> buffer.get()
         18 -> buffer.position(buffer.position() + 4 * buffer.int)
         19 -> {
           repeat(4) { buffer.float }
@@ -372,6 +392,8 @@ internal class Accessibility(
         23 -> item.offset = buffer.get().toInt()
         24 -> item.customActions = List(buffer.int) { buffer.int to text(buffer) }
         25 -> item.source = buffer.get().toInt()
+        26 -> item.roleDescription = text(buffer)
+        27 -> buffer.int
         else -> break
       }
     }
@@ -438,6 +460,33 @@ internal class Accessibility(
       2 -> "superscript"
       else -> roleName(item.role).let { if (it == "StaticText" && item.kind == 0 && item.children.isNotEmpty()) "LabelText" else it }
     }
+
+  private fun headingLink(id: Int, item: Item): Boolean =
+    roleName(item.role) == "heading" &&
+      (parents[id]?.let { items[it] }?.let { roleName(it.role) == "link" } == true ||
+        item.children.singleOrNull()?.let { items[it] }?.let { roleName(it.role) == "link" } == true)
+
+  private fun headingRole(id: Int, item: Item): String =
+    (if (item.level in 1..6) "heading ${item.level}" else "heading") + if (headingLink(id, item)) " link" else ""
+
+  private fun roleDescription(id: Int, item: Item): String {
+    if (item.roleDescription.isNotEmpty()) return item.roleDescription
+    val role = roleName(item.role)
+    if (role == "heading") return headingRole(id, item)
+    if (role == "link") {
+      val parent = parents[id]
+      val heading = parent?.let { items[it] }
+      return if (parent != null && heading != null && headingLink(parent, heading)) headingRole(parent, heading) else "link"
+    }
+    if (role == "button" || role == "combobox") {
+      when (item.hasPopup) {
+        1 -> return "menu pop up button"
+        5 -> return "dialog pop up button"
+        2, 3, 4 -> if (role == "button") return "pop up button"
+      }
+    }
+    return ROLE_DESCRIPTIONS[role] ?: ""
+  }
 
   private fun isDescribed(item: Item): Boolean =
     item.source == NAME_FROM_ATTRIBUTE && (item.kind == IMAGE || roleName(item.role) in NAMED_FROM_CONTENT_ROLES)
@@ -641,6 +690,7 @@ internal class Accessibility(
         PICKER_CLASSES[roleName(item.role)]?.let { info.className = it }
       }
       if (item.description.isNotEmpty() && item.flags and TITLE_DESCRIPTION != 0) info.tooltipText = item.description
+      roleDescription(id, item).takeIf { it.isNotEmpty() }?.let { info.extras.putCharSequence(ROLE_DESCRIPTION, it) }
       info.addAction(AccessibilityAction.ACTION_NEXT_HTML_ELEMENT)
       info.addAction(AccessibilityAction.ACTION_PREVIOUS_HTML_ELEMENT)
     }
@@ -856,19 +906,24 @@ internal class Accessibility(
       arguments?.getString(AccessibilityNodeInfo.ACTION_ARGUMENT_HTML_ELEMENT_STRING)?.let { jump(start, it, forwards) } ?: false
 
     private fun jump(start: Int, key: String, forwards: Boolean): Boolean {
-      val presented = layout(surface).parents
+      val layout = layout(surface)
+      if (key.isEmpty()) {
+        val target = (if (start in layout.parents) step(layout, start, forwards) else edge(layout, HOST, forwards)) ?: return false
+        return focus(target)
+      }
       var from = start
       while (true) {
         val found = find(from, key, forwards)
         if (found == 0 || items[found] == null) return false
-        val target = presentedAround(found, presented) ?: return false
-        if (target != start && target != accessibilityFocus) {
-          return field(target)?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-            ?: performAction(target, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-        }
+        val target = presentedAround(found, layout.parents) ?: return false
+        if (target != start && target != accessibilityFocus) return focus(target)
         from = found
       }
     }
+
+    private fun focus(target: Int): Boolean =
+      field(target)?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        ?: performAction(target, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
 
     private fun isModal(): Boolean {
       val item = items[surface] ?: return false
@@ -917,7 +972,7 @@ internal class Accessibility(
         ADJUSTABLE -> if (roleOf(item) == "spinbutton") "android.widget.EditText" else "android.widget.SeekBar"
         PROGRESS -> "android.widget.ProgressBar"
         POPUP_BUTTON -> if (item.flags and ARIA_ROLE != 0) "android.widget.Spinner" else "android.view.View"
-        TAB -> "android.app.ActionBar\$Tab"
+        TAB -> "android.view.View"
         else -> {
           val role = roleOf(item)
           when {
@@ -974,6 +1029,7 @@ internal class Accessibility(
       }
       if (item.description.isNotEmpty() && item.kind != TEXT_FIELD && item.kind != SEARCH_FIELD && !isValueShown(item)) info.hintText = item.description
       if (item.kind == HEADING) info.isHeading = true
+      roleDescription(id, item).takeIf { it.isNotEmpty() }?.let { info.extras.putCharSequence(ROLE_DESCRIPTION, it) }
       if ((item.kind != 0 || collapsedText(item) != null) && id !in layout(surface).quiet) info.isScreenReaderFocusable = true
       info.isImportantForAccessibility = true
       if (isCheckable(item)) {

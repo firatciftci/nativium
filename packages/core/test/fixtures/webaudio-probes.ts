@@ -552,3 +552,198 @@ export function autoplayPolicy(): {
   };
   return { log, tapped };
 }
+
+export async function scripting(): Promise<unknown> {
+  const log: Array<unknown> = [];
+  const attempt = (run: () => unknown): unknown => {
+    try {
+      return run();
+    } catch (error) {
+      return `${(error as Error).name}: ${(error as Error).message}`;
+    }
+  };
+  const context = new OfflineAudioContext(2, 4096, 44_100);
+  for (const args of [
+    [],
+    [0],
+    [256, 1, 1],
+    [100],
+    [16_384, 2, 0],
+    [32_768],
+    [512, 0, 0],
+    [512, 33, 1],
+    [512, 1, 33],
+    [512, 0, 2],
+  ])
+    log.push(
+      attempt(() => {
+        const node = Reflect.apply(
+          context.createScriptProcessor,
+          context,
+          args,
+        ) as ScriptProcessorNode;
+        return [
+          node.bufferSize,
+          node.numberOfInputs,
+          node.numberOfOutputs,
+          node.channelCount,
+          node.channelCountMode,
+          node.channelInterpretation,
+          node.onaudioprocess,
+        ];
+      }),
+    );
+  const node = context.createScriptProcessor(256, 2, 1);
+  log.push(
+    attempt(() => {
+      node.channelCount = 1;
+    }),
+    attempt(() => {
+      node.channelCount = 2;
+      return node.channelCount;
+    }),
+    attempt(() => {
+      node.channelCountMode = "max";
+    }),
+    attempt(() => {
+      node.channelInterpretation = "discrete";
+      return node.channelInterpretation;
+    }),
+    attempt(() => Reflect.construct(ScriptProcessorNode, [])),
+    attempt(() => Reflect.construct(AudioProcessingEvent, ["x"])),
+    attempt(() => Reflect.construct(AudioProcessingEvent, ["x", {}])),
+    attempt(() => {
+      const buffer = new AudioBuffer({ length: 4, sampleRate: 8000 });
+      const event = new AudioProcessingEvent("x", {
+        playbackTime: 2,
+        inputBuffer: buffer,
+        outputBuffer: buffer,
+      });
+      return [
+        event.type,
+        event.playbackTime,
+        event.inputBuffer === buffer,
+        event.bubbles,
+        event.isTrusted,
+      ];
+    }),
+  );
+  const source = new OscillatorNode(context, { frequency: 440 });
+  const script = context.createScriptProcessor(512, 1, 2);
+  const events: Array<unknown> = [];
+  script.addEventListener("audioprocess", (event) => {
+    const { inputBuffer, outputBuffer, playbackTime } = event;
+    const input = inputBuffer.getChannelData(0);
+    events.push([
+      Math.round(playbackTime * 1e6) / 1e6,
+      Math.round(context.currentTime * 1e6) / 1e6,
+      inputBuffer.length,
+      inputBuffer.numberOfChannels,
+      outputBuffer.numberOfChannels,
+      Math.round((input[100] ?? 0) * 1e4) / 1e4,
+      event.isTrusted,
+      event.target === script,
+    ]);
+    for (
+      let channel = 0;
+      channel < outputBuffer.numberOfChannels;
+      channel += 1
+    ) {
+      const output = outputBuffer.getChannelData(channel);
+      for (const [index, value] of input.entries())
+        output[index] = value * (channel + 1) * 0.5;
+    }
+  });
+  source.connect(script).connect(context.destination);
+  source.start();
+  const rendered = await context.startRendering();
+  const samples = (channel: number): Array<number> =>
+    [...rendered.getChannelData(channel)]
+      .filter((_, index) => index % 64 === 0)
+      .map((value) => Math.round(value * 1e3) / 1e3);
+  log.push(events, samples(0), samples(1));
+  return log;
+}
+
+export async function streaming(): Promise<unknown> {
+  const log: Array<unknown> = [];
+  const attempt = (run: () => unknown): unknown => {
+    try {
+      return run();
+    } catch (error) {
+      return `${(error as Error).name}: ${(error as Error).message}`;
+    }
+  };
+  const offline = new OfflineAudioContext(1, 128, 8000);
+  const context = new AudioContext();
+  await context.resume();
+  log.push(
+    attempt(() => Reflect.construct(MediaStreamAudioDestinationNode, [])),
+    attempt(() =>
+      Reflect.construct(MediaStreamAudioDestinationNode, [offline]),
+    ),
+    attempt(() => Reflect.construct(MediaStreamAudioSourceNode, [context])),
+    attempt(() => Reflect.construct(MediaStreamAudioSourceNode, [context, {}])),
+    attempt(
+      () =>
+        new MediaStreamAudioSourceNode(context, {
+          mediaStream: new MediaStream(),
+        }),
+    ),
+    attempt(() => Reflect.apply(context.createMediaStreamSource, context, [])),
+    attempt(() =>
+      Reflect.apply(context.createMediaStreamSource, context, [{}]),
+    ),
+  );
+  const destination = context.createMediaStreamDestination();
+  const { stream } = destination;
+  const [track] = stream.getTracks();
+  log.push(
+    [
+      destination.numberOfInputs,
+      destination.numberOfOutputs,
+      destination.channelCount,
+      destination.channelCountMode,
+      destination.channelInterpretation,
+      stream === destination.stream,
+      destination.stream.getTracks().length,
+      track?.kind,
+      track?.readyState,
+      track?.enabled,
+      track?.muted,
+    ],
+    attempt(() => {
+      destination.channelCount = 1;
+      return destination.channelCount;
+    }),
+  );
+  destination.channelCount = 2;
+  const oscillator = new OscillatorNode(context, { frequency: 440 });
+  oscillator.connect(destination);
+  oscillator.start();
+  const source = context.createMediaStreamSource(destination.stream);
+  const analyser = new AnalyserNode(context, { fftSize: 2048 });
+  source.connect(analyser);
+  log.push([
+    source.numberOfInputs,
+    source.numberOfOutputs,
+    source.channelCount,
+    source.channelCountMode,
+    source.channelInterpretation,
+    source.mediaStream === destination.stream,
+  ]);
+  let level = 0;
+  const started = performance.now();
+  while (level < 0.1 && performance.now() - started < 5000) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const samples = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(samples);
+    let sum = 0;
+    for (const sample of samples) sum += sample * sample;
+    level = Math.sqrt(sum / samples.length);
+  }
+  log.push(level > 0.1);
+  oscillator.stop();
+  await context.close();
+  return log;
+}
