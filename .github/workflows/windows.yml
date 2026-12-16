@@ -171,7 +171,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.binding }}
-          path: crates/node/npm/${{ matrix.binding }}/nativium.node
+          path: |
+            crates/node/npm/${{ matrix.binding }}/nativium.node
+            crates/node/npm/${{ matrix.binding }}/nativium-gpu.node
           if-no-files-found: error
       - name: Install Chromium
         run: pnpm exec playwright-core install chromium
@@ -215,3 +217,97 @@ jobs:
       - name: Android host
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm compile-hosts android
+
+  pack:
+    needs: [hermesc, hermes-android, android-decoders, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Enable pnpm
+        run: |
+          npm install --global --force corepack@0.37.0
+          corepack enable pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platforms;android-37.0 ndk;30.0.16248370 cmake;4.1.2
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: hermesc
+          path: packages/cli/hermesc
+      - uses: actions/download-artifact@v8
+        with:
+          name: hermes-android
+          path: hosts/android/hermes
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-decoders
+          path: ~/.cache/nativium/decoders
+      - uses: actions/download-artifact@v8
+        with:
+          name: win32-x64-msvc
+          path: crates/node/npm/win32-x64-msvc
+      - uses: actions/download-artifact@v8
+        with:
+          name: win32-arm64-msvc
+          path: crates/node/npm/win32-arm64-msvc
+      - name: Pack what Windows users install
+        run: pnpm run pack packed --for=windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: packed
+          if-no-files-found: error
+
+  user-path:
+    name: user path on ${{ matrix.runner }}
+    needs: pack
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, windows-11-arm]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Enable pnpm
+        run: |
+          npm install --global --force corepack@0.37.0
+          corepack enable pnpm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-37.0
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+      - name: Create a project from the packages
+        run: node scripts/try-packages.ts "$RUNNER_TEMP/packages" "$RUNNER_TEMP/app"
+      - name: Install
+        working-directory: ${{ runner.temp }}/app
+        run: pnpm install
+      - name: Web build
+        working-directory: ${{ runner.temp }}/app
+        run: pnpm build
+      - name: Android release build
+        working-directory: ${{ runner.temp }}/app
+        run: pnpm build:android
