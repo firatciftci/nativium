@@ -7,6 +7,9 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
@@ -29,7 +32,11 @@ private fun isSoftwareCodec(info: MediaCodecInfo): Boolean {
 }
 
 @OptIn(UnstableApi::class)
-internal class ChromiumRenderers(context: Context, failed: Set<String>) : DefaultRenderersFactory(context) {
+internal class ChromiumRenderers(
+  context: Context,
+  failed: Set<String>,
+  private val tap: AudioTap,
+) : DefaultRenderersFactory(context) {
   init {
     setEnableDecoderFallback(true)
     setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
@@ -38,6 +45,35 @@ internal class ChromiumRenderers(context: Context, failed: Set<String>) : Defaul
       infos.filter { !isBundled || !isSoftwareCodec(it) }.sortedBy { if (isSoftwareCodec(it)) 1 else 0 }
     }
   }
+
+  override fun buildAudioSink(
+    context: Context,
+    enableFloatOutput: Boolean,
+    enableAudioOutputPlaybackParams: Boolean,
+  ): AudioSink =
+    DefaultAudioSink.Builder(context)
+      .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+      .setAudioProcessors(arrayOf(tap))
+      .setAudioOutputProvider(
+        AudioTrackAudioOutputProvider.Builder(context)
+          .setAudioTrackBufferSizeProvider { minimum, encoding, mode, frameSize, rate, bitrate, speed ->
+            if (tap.source != 0) {
+              minimum * 2
+            } else {
+              DefaultAudioSink.AudioTrackBufferSizeProvider.DEFAULT.getBufferSizeInBytes(
+                minimum,
+                encoding,
+                mode,
+                frameSize,
+                rate,
+                bitrate,
+                speed,
+              )
+            }
+          }
+          .build(),
+      )
+      .build()
 
   override fun buildVideoRenderers(
     context: Context,

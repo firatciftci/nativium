@@ -6,13 +6,17 @@ The audio and video APIs work as they do in Chrome on Android. Each platform's o
 
 ## Web Audio
 
-`AudioContext`, `OfflineAudioContext`, `decodeAudioData()`, and every node that Chrome has work, apart from `MediaElementAudioSourceNode`. Among them are `AudioWorkletNode`, `ScriptProcessorNode`, and the media stream nodes. Libraries built on Web Audio, such as Howler.js, run unmodified.
+Nativium has `AudioContext`, `OfflineAudioContext`, `decodeAudioData()`, and every node that Chrome has. Among them are `AudioWorkletNode`, `ScriptProcessorNode`, and the media stream and media element nodes. Libraries built on Web Audio, such as Howler.js, run unmodified.
 
 An `AudioContext` follows Chrome on Android's autoplay policy. A context that you create before the user has tapped the page starts suspended. After a tap, `resume()` or starting a source node starts it.
 
 `audioContext.audioWorklet.addModule()` loads your processors into a worklet scope of their own, which runs on its own thread. Because the audio thread waits for your `process()` method to return for each block of 128 frames, as it does in Chrome, keep `process()` short and allocation-free. A realtime context outputs silence until its processor is ready.
 
 `createMediaStreamSource()` plays a stream's audio track, from the microphone or a WebRTC peer, into the graph. `createMediaStreamDestination()` gives you a stream, which you can record with `MediaRecorder` or send to a peer.
+
+`createMediaElementSource()` sends an `<audio>` or `<video>` element's sound into the graph instead of the speaker, after the element's `volume` and `muted` apply. On iOS it doesn't yet carry the sound of an element that plays through Media Source Extensions, and on both platforms it doesn't yet carry an element's `srcObject` stream.
+
+`setSinkId("")` keeps the speaker, and `setSinkId({ type: "none" })` runs the graph without any output, as Chrome on Android does. `playbackStats` reports underruns and output latency.
 
 ## Media Source Extensions
 

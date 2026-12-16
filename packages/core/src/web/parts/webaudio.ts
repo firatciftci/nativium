@@ -1,6 +1,8 @@
 export { AudioBuffer } from "./webaudio/buffer.ts";
 export {
   AudioContext,
+  AudioPlaybackStats,
+  AudioSinkInfo,
   BaseAudioContext,
   OfflineAudioCompletionEvent,
   OfflineAudioContext,
@@ -34,6 +36,7 @@ export {
   ScriptProcessorNode,
 } from "./webaudio/script.ts";
 export {
+  MediaElementAudioSourceNode,
   MediaStreamAudioDestinationNode,
   MediaStreamAudioSourceNode,
 } from "./webaudio/streams.ts";

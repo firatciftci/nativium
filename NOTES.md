@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: MediaElementAudioSourceNode, the AudioContext sink, and playback stats
+
+- `createMediaElementSource()` and `new MediaElementAudioSourceNode()` follow Chromium's checks and messages. The element gets an audio tap, a new audio track in the media tracks table, which the node reads the way a `MediaStreamAudioSourceNode` reads a stream's track. Each host feeds the tap from its own player: On iOS, an `MTAudioProcessingTap` sits in the `AVPlayerItem`'s audio mix. On Android, an `AudioProcessor` sits in each ExoPlayer's `DefaultAudioSink`, which asks for an `AudioTrack` buffer of twice the minimum size while the element is tapped, because the processor runs as far ahead of playback as that buffer reaches. With a default buffer, volume changes and pauses reach the graph about half a second late. The headless host decodes the source with `crates/audio` and pushes its samples as the clock advances. Every tap applies the element's `volume` and `muted` (as Chromium does) and silences the element's own output, so that the audio plays only through the graph.
+- The tap does not yet cover three cases: Media Source Extensions playback on iOS (`AVSampleBufferAudioRenderer` takes compressed samples), Media Source Extensions playback in the headless host, and an element that plays a `srcObject` stream.
+- `setSinkId()` takes `""` and `{ type: "none" }`. Any other ID rejects with `NotFoundError`, which is what Chrome on Android does with a device it doesn't list. The `none` sink switches web-audio-api-rs to its null backend, which the headless host always stays on. `sinkchange` fires after every call that succeeds, even when the sink stays the same, as in Chromium. In headless Chromium, `currentTime` stops on the `none` sink, so the `audio-sink` corpus route doesn't check rendering there.
+- `playbackStats` returns an `AudioPlaybackStats` backed by web-audio-api-rs's own, which updates its values at most once a second while the context runs.
+- The `media-element-audio` and `audio-sink` corpus routes match Chromium in the headless host, on sn-ios, and on sn-android-2.
+- Prior art checked: Chromium's `MediaElementAudioSourceHandler` (it applies the element's volume and routes the audio away from the element's own output) and web-audio-api-rs 1.8.0's `set_sink_id_sync` and `AudioPlaybackStats`.
+
 ### 2026-12-16: AudioWorklet, ScriptProcessorNode, and the media stream audio nodes
 
 - `AudioWorklet`, `AudioWorkletNode`, `AudioParamMap`, and `Worklet` follow Chromium's checks and messages. When the settings carry a worklet, `worker-runtime.ts` loads `worklet-scope.ts` into the context's own worker runtime. The main thread starts it as an internal `Worker` with the `WORKLET` option, so that module fetches and messages take the same paths as a worker's. The scope has `registerProcessor()`, `currentFrame`, `currentTime`, `sampleRate`, `port`, and `AudioWorkletProcessor`, with a `port` per processor.
@@ -12,7 +21,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `ScriptProcessorNode` and `AudioProcessingEvent` buffer the way Chromium does: two buffers, with a default size of 256 frames in an `OfflineAudioContext`, and a `playbackTime` one buffer ahead. In an offline context the render thread waits for each `audioprocess` handler; in a realtime one it plays the previous buffer and never waits.
 - `MediaStreamAudioSourceNode` reads the stream's first audio track from the media tracks table (picked by id, as in Chromium), resampling it linearly to the context's rate. `MediaStreamAudioDestinationNode` publishes a new audio track into the table, so that `MediaRecorder` and WebRTC can take it. The audio unit, which worker runtimes now install too, gets the tracks table through `sn_unit_set_tracks`.
 - `packages/core/test/audio-worklet-chromium.test.ts` and `webaudio-chromium.test.ts` compare renders and messages with Chromium. The `web-audio-nodes` corpus route renders through a script processor, a worklet, and a stream round trip. `pnpm webaudio:wpt` runs WPT's `webaudio` tests against Chromium. Of the script processor, worklet, and media stream tests, 15 match and are in `packages/core/test/fixtures/webaudio-wpt-subset.json`.
-- Not yet: `MediaElementAudioSourceNode`, render size hints, transferring a `WebAssembly.Module` or a `SharedArrayBuffer` to a processor, and the worklet tests that still time out in the headless host.
+- Not yet: render size hints, transferring a `WebAssembly.Module` or a `SharedArrayBuffer` to a processor, and the worklet tests that still time out in the headless host.
 - Prior art checked: Chromium's `AudioWorkletHandler` and `ScriptProcessorHandler`, and node-web-audio-api 2.3.0, which runs worklets on a Node worker thread over the same crate.
 
 ### 2026-12-16: zoom

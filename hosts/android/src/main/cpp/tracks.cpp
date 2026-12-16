@@ -197,6 +197,19 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nativium_TrackBridge_frame(JNIEnv* en
                                                surface.pixels.data(), static_cast<size_t>(surface.width) * 4));
 }
 
+extern "C" JNIEXPORT void JNICALL Java_dev_nativium_TrackBridge_pushAudio(JNIEnv* env, jclass, jint source,
+                                                                          jshortArray samples, jint frames,
+                                                                          jint channels, jint rate) {
+  const SnMediaTracks* table = sn_media_tracks();
+  if (table == nullptr || frames <= 0 || channels <= 0) return;
+  jshort* data = env->GetShortArrayElements(samples, nullptr);
+  if (data == nullptr) return;
+  SnAudioFrame frame{reinterpret_cast<const int16_t*>(data), static_cast<uint32_t>(frames),
+                     static_cast<uint32_t>(channels), static_cast<uint32_t>(rate), 0};
+  table->source_push_audio(static_cast<uint32_t>(source), &frame);
+  env->ReleaseShortArrayElements(samples, data, JNI_ABORT);
+}
+
 extern "C" JNIEXPORT void JNICALL Java_dev_nativium_TrackBridge_detach(JNIEnv*, jclass, jlong value) {
   Handle* handle = handleOf(value);
   const SnMediaTracks* table = sn_media_tracks();
