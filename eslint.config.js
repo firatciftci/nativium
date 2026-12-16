@@ -11,6 +11,8 @@ export default antfu(
       "**/dist/**",
       "**/.cxx/**",
       "target/**",
+      "hermes/bytecode/**",
+      "hermes/bytecode.json",
       ".oracle/**",
       "tools/oracle/*-support.json",
       "apps/corpus/public/fixtures/hls/**",
