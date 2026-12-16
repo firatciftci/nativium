@@ -83,6 +83,12 @@ private let nameFromPlaceholder: UInt8 = 6
 private let noFile = "No file chosen"
 private let pickerRoles: Set<String> = ["Date", "DateTime", "InputTime"]
 
+private func colorName(_ value: String) -> String? {
+  guard value.count == 7, value.hasPrefix("#"), let rgb = UInt32(value.dropFirst(), radix: 16) else { return nil }
+  let channel = { (shift: UInt32) in CGFloat(rgb >> shift & 0xFF) / 255 }
+  return UIColor(red: channel(16), green: channel(8), blue: channel(0), alpha: 1).accessibilityName
+}
+
 private func pickerValue(_ value: String, role: String) -> String {
   let parse = DateFormatter()
   parse.locale = Locale(identifier: "en_US_POSIX")
@@ -288,6 +294,8 @@ final class AXElement: UIAccessibilityElement {
         return number.rounded() == number ? String(Int(number)) : String(number)
       case .none where model.isPopupList(item):
         return model.firstSelected(item)
+      case .button where model.roleName(item.role) == "ColorWell":
+        return colorName(item.value) ?? item.value
       case .button where item.value == noFile:
         return webKitString("no file selected")
       case .textField where pickerRoles.contains(model.roleName(item.role)):
@@ -312,7 +320,7 @@ final class AXElement: UIAccessibilityElement {
       var traits: UIAccessibilityTraits =
         switch kind {
         case .text: .staticText
-        case .button: item.hasPopup != 0 ? traitPopUp : .button
+        case .button: item.hasPopup != 0 || model.roleName(item.role) == "ColorWell" ? traitPopUp : .button
         case .popupButton: item.flags & flagAriaRole != 0 ? [] : traitPopUp
         case .menuItem: traitMenuItem
         case .option: []

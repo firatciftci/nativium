@@ -1,6 +1,6 @@
 import type { Buffer } from "node:buffer";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { NativePlatform } from "./hosts.ts";
 
@@ -63,7 +63,24 @@ async function simulators(run: Run): Promise<Array<NativeDevice>> {
     }));
 }
 
+function leasedNames(): Map<string, string> {
+  try {
+    const { ports } = JSON.parse(
+      readFileSync(
+        path.join(homedir(), ".config", "nativium", "emulators.json"),
+        "utf8",
+      ),
+    ) as { ports: Record<string, number> };
+    return new Map(
+      Object.entries(ports).map(([name, port]) => [`emulator-${port}`, name]),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
 async function emulators(run: Run): Promise<Array<NativeDevice>> {
+  const leased = leasedNames();
   const list = await attempt(run, "adb", ["devices"]);
   const serials = list
     .split(/\r?\n/)
@@ -73,6 +90,11 @@ async function emulators(run: Run): Promise<Array<NativeDevice>> {
     .map(([serial = ""]) => serial);
   const devices: Array<NativeDevice> = [];
   for (const serial of serials) {
+    const name = leased.get(serial);
+    if (name != null) {
+      devices.push({ platform: "android", name, id: serial, running: true });
+      continue;
+    }
     const output = await attempt(run, "adb", [
       "-s",
       serial,

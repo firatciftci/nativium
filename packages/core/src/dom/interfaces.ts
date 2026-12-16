@@ -152,7 +152,7 @@ const MEMBERS: Record<string, string> = {
   HTMLTrackElement: "label src",
   HTMLUListElement: "type",
   HTMLVideoElement:
-    "cancelVideoFrameCallback playsInline poster requestVideoFrameCallback videoHeight videoWidth",
+    "cancelVideoFrameCallback getVideoPlaybackQuality playsInline poster requestPictureInPicture requestVideoFrameCallback videoHeight videoWidth webkitDecodedFrameCount webkitDroppedFrameCount",
   SVGAElement: "download href referrerPolicy rel relList type",
   SVGFEImageElement: "href",
   SVGFilterElement: "href",

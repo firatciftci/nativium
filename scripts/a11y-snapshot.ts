@@ -356,15 +356,18 @@ export async function dump(
   serial: string,
   content: (top: Snapshot) => Snapshot | null,
 ): Promise<Snapshot> {
-  let last = -1;
+  let last = "";
+  let repeats = 0;
   const seen: Array<number> = [];
-  for (let attempt = 0; attempt < 15; attempt++) {
+  for (let attempt = 0; attempt < 20; attempt++) {
     const top = dumpOnce(serial);
     const found = content(top);
     const count = found == null ? 0 : size(found);
     seen.push(count);
-    if (count === last && count > 1) return top;
-    last = count;
+    const key = found == null ? "" : androidEntries(found).join("\n");
+    repeats = key === last ? repeats + 1 : 1;
+    if (repeats === 3 && count > 1) return top;
+    last = key;
     await delay(1000);
   }
   throw new Error(

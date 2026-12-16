@@ -41,6 +41,10 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   private var level = 0
   private weak var presented: FullscreenPlayer?
   private var sourcePlayer: SourcePlayer?
+  private let picture = PictureInPictureSession()
+  private var pictureLayer: AVPlayerLayer?
+  private var sourceDuration = 0.0
+  private var metrics = (total: 0, dropped: 0)
 
   var kind = "video" {
     didSet { layoutKind() }
@@ -65,6 +69,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
 
   var wantsPlaying = false {
     didSet {
+      picture.invalidate()
       sourcePlayer?.wantsPlaying = wantsPlaying
       guard wantsPlaying != oldValue else { return }
       apply()
@@ -103,6 +108,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     sourcePlayer?.layer.frame = fitted
+    pictureLayer?.frame = fitted
     CATransaction.commit()
   }
 
@@ -155,6 +161,18 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     addSubview(cueOverlay)
     buildBar()
     observePlayer()
+    picture.onChange = { [weak self] active, size in
+      self?.events.picture(MediaPicture(active: active, width: Double(size.width), height: Double(size.height)))
+    }
+    picture.onPlay = { [weak self] playing in
+      self?.events.user(MediaAction(action: playing ? "play" : "pause"))
+    }
+    picture.isPaused = { [weak self] in !(self?.wantsPlaying ?? false) }
+    picture.range = { [weak self] in
+      let duration = self?.sourceDuration ?? 0
+      guard duration.isFinite, duration > 0 else { return CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity) }
+      return CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 600))
+    }
   }
 
   @available(*, unavailable)
@@ -256,7 +274,15 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     if changed.contains(.controls) { showsControls = props.controls }
     if changed.contains(.poster) { poster = props.poster }
     if changed.contains(.showPoster) { showsPoster = props.showPoster }
-    if changed.contains(.source) { attachSource(props.source) }
+    if changed.contains(.source) {
+      picture.stop()
+      picture.reset()
+      attachSource(props.source)
+    }
+    if changed.contains(.sourceDuration) {
+      sourceDuration = props.sourceDuration
+      picture.invalidate()
+    }
     if changed.contains(.muted) {
       player.isMuted = props.muted
       sourcePlayer?.isMuted = props.muted
@@ -288,6 +314,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     source.isMuted = player.isMuted
     source.volume = player.volume
     source.rate = rate
+    metrics = (total: 0, dropped: 0)
     source.onTime = { [weak self] time in self?.events.time(MediaTime(time: time)) }
     source.onSeeked = { [weak self] time in self?.events.seeked(MediaTime(time: time)) }
     source.onEnded = { [weak self] in self?.events.ended() }
@@ -600,7 +627,63 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     }
   }
 
+  func pictureInPicture(isActive: Bool) throws {
+    guard isActive else {
+      picture.stop()
+      return
+    }
+    if let sourcePlayer {
+      picture.start(playerLayer: nil, sampleLayer: sourcePlayer.layer, videoSize: sourcePlayer.size, screen: window?.windowScene?.screen)
+    } else if stream.isAttached {
+      picture.start(playerLayer: nil, sampleLayer: stream.layer, videoSize: streamSize, screen: window?.windowScene?.screen)
+    } else {
+      picture.start(playerLayer: playerLayer(), sampleLayer: nil, videoSize: player.currentItem?.presentationSize ?? .zero, screen: window?.windowScene?.screen)
+    }
+  }
+
+  private func playerLayer() -> AVPlayerLayer {
+    if let pictureLayer { return pictureLayer }
+    let made = AVPlayerLayer(player: player)
+    made.videoGravity = .resizeAspect
+    made.frame = fittedVideo()
+    layer.insertSublayer(made, below: screen.view.layer)
+    pictureLayer = made
+    return made
+  }
+
+  private var renderer: AVSampleBufferVideoRenderer? {
+    sourcePlayer?.layer.sampleBufferRenderer ?? (stream.isAttached ? stream.layer.sampleBufferRenderer : nil)
+  }
+
+  private func refreshMetrics() {
+    renderer?.loadVideoPerformanceMetrics { [weak self] found in
+      guard let found else { return }
+      let counts = (total: found.totalNumberOfFrames, dropped: found.numberOfDroppedFrames)
+      Task { @MainActor in self?.metrics = counts }
+    }
+  }
+
+  func quality() throws -> MediaQuality {
+    if renderer != nil {
+      refreshMetrics()
+      let total = max(sourcePlayer?.decodedFrames ?? 0, metrics.total)
+      return MediaQuality(total: total, dropped: min(metrics.dropped, total))
+    }
+    guard let item = player.currentItem else { return MediaQuality(total: 0, dropped: 0) }
+    let rate = item.tracks.first { $0.assetTrack?.mediaType == .video }?.currentVideoFrameRate ?? 0
+    let shown = Int((item.currentTime().seconds * Double(rate)).rounded(.down))
+    var dropped = 0
+    for event in item.accessLog()?.events ?? [] where event.numberOfDroppedVideoFrames > 0 {
+      dropped += event.numberOfDroppedVideoFrames
+    }
+    return MediaQuality(total: max(0, shown) + dropped, dropped: dropped)
+  }
+
   func close() {
+    picture.stop()
+    picture.reset()
+    pictureLayer?.removeFromSuperlayer()
+    pictureLayer = nil
     sourcePlayer?.close()
     sourcePlayer = nil
     stream.detach()

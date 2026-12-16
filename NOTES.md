@@ -4,6 +4,32 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: A typed array handles numeric keys for the objects that inherit from it
+
+- A typed array handles every numeric key itself, even when it is the prototype of the object that code reads or writes, or when `Reflect.set` passes another receiver. Reading `o["-1"]` or `o[10]` from `Object.create(new Int8Array(2))` gives `undefined` without looking further up the chain, `in` gives `false`, and a write stores nothing on `o`. Writing an index that a receiver typed array lacks fails in both modes. In strict code, the error is V8's `TypeError: Cannot redefine property: 1`. Hermes looked past the typed array and stored the value on the receiver, because patch `0047` checked only the receiver.
+- Hermes patch `0053` stops the prototype walk at the first typed array when the key is a number or a canonical numeric string. The check runs only after the own lookup misses, so a property that the lookup finds costs nothing extra.
+- 18 test262 tests come off Hermes's skiplist and pass, including the 9 that patch `0047` left skipped. `test/hermes/typedarray-prototype-chain.js` compares 31 cases against Chromium.
+
+### 2026-12-16: Hermes builds on the Mac and on Karger
+
+- `pnpm hermes` builds the Apple slices and the Linux `hermesc` on the Mac that runs it, and the Android artifacts on Karger. muktedir no longer builds Hermes.
+- The Linux `hermesc` is cross-compiled with zig for `x86_64-linux-musl` and linked statically. The build has to define `_LARGEFILE64_SOURCE` because musl 1.2.4 hides the `lseek64` family that LLVM's support library calls. Because there is no ICU to link, the build sets `HERMES_UNICODE_LITE`, which only changes the runtime.
+- We checked the zig `hermesc` on muktedir against the 524 files of Hermes's own tests that compile. Its bytecode is byte-identical to that of the glibc `hermesc` muktedir built before. Against the Mac's `hermesc`, 522 files match, and two differ in the same way the glibc build did: a constant-folded NaN keeps its sign bit, and the register choice changes.
+- The Android build uses the NDK (30.0.16248370) and CMake (4.1.2) that Karger already has for the Android host, instead of the NDK 27.1 and CMake 3.31.6 that Hermes asks for. Because Hermes's Gradle build pins a Java 17 toolchain, Karger has Temurin 17.0.21.1+2 in `~/.local/share/nativium/jdk17`, with a SHA-256 that matches Adoptium's published SHA-256.
+- The NDK, CMake, and JDK versions are part of the Hermes key, so changing any one of them builds a new key.
+
+### 2026-12-16: Promise finally and RegExp split follow the spec's lookups
+
+- Because `Promise.prototype.finally` resolved the value that `onFinally` returns with `C.resolve`, a page that replaced `Promise.resolve` saw a call from every `finally`, and a subclass whose static `resolve` throws also rejected the result. V8 uses the spec's PromiseResolve, which never reads `resolve`. Once Hermes patch `0052` gives `finally` and `Promise.try` an internal PromiseResolve, the 29 `finally` tests that Hermes's runner skipped as an unsupported feature now run in test262 and pass.
+- `RegExp.prototype[Symbol.split]` searched the string itself whenever the species constructor was `RegExp`, which meant it never called a replaced `RegExp.prototype.exec`. V8 calls `exec` at each position, as the spec says. Patch `0052` takes the spec's path when `RegExp.prototype.exec` isn't the built-in and keeps the fast search otherwise.
+- `test/hermes/promise-finally-resolve.js` and `test/hermes/regexp-split-exec.js` compare 15 cases with Chromium.
+
+### 2026-12-16: Assigning to a const throws when it runs
+
+- Hermes rejected code that assigns to a `const`, a class's own name, an import, or (in strict mode) a function expression's own name at compile time with `SyntaxError: invalid assignment left-hand side`, so the whole script or module failed to load. V8 compiles such code and throws `TypeError: Assignment to constant variable.` only when the assignment runs. The Hermes patch `0051` drops the compile-time check (Hermes already skipped it for test262) and gives the run-time error V8's message.
+- In sloppy mode, an assignment to a function expression's own name now does nothing, as the spec says, whereas Hermes used to store the value. When the compiler can prove that the assignment comes before the declaration, the temporal dead zone check throws a `ReferenceError` first, as in V8.
+- `test/hermes/const-assignment.js` compares 13 cases with Chromium.
+
 ### 2026-12-16: layout units at the device scale
 
 - Taffy now resolves percentages and distributes free space in Blink's `LayoutUnit` (1/64 of a device pixel). Before this, results carried f32 noise at 2.625x: Floating UI read 158.00003052 from `getBoundingClientRect` where Chrome reads 158.
@@ -13,6 +39,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `getBoundingClientRect`, `getClientRects`, `clientWidth`, and `clientHeight` convert device layout units to CSS pixels the way Blink does. Under a transform that only translates, the result is exact. `getClientRects` converts each edge of a quad on its own, so a width is the difference of two converted edges. Elements under other transforms keep the f32 result of the transform math, which can differ from Chrome by less than 0.0001 px.
 - `clientWidth`, `clientHeight`, `scrollWidth`, and `scrollHeight` are 0 for inline boxes that aren't replaced, the same as in Chrome. An element's own scroll size no longer includes its own transform.
 - `tools/oracle/test/layout-units.test.ts` compares fractional geometry with Chromium at 2.625x and 3x and requires exact matches.
+
+### 2026-12-16: Picture in picture, video playback quality, and controlslist
+
+- `requestPictureInPicture()`, `exitPictureInPicture()`, the enter and leave events, and `PictureInPictureWindow` follow Chromium. The checks run in Chromium's order and throw its messages, a request needs a user activation unless an element is already in picture in picture, and each element gets a new window. Setting `disablePictureInPicture` closes the window, but removing the element or clearing its source doesn't.
+- On iOS, `AVPictureInPictureController` plays from the element's player layer, or from its sample buffer layer for Media Source Extensions and streams. iOS doesn't tell an app how big the window is until it reports a rendered size, so until then the window's size is an estimate (60 percent of the screen's short side, at the video's aspect ratio).
+- On Android, a separate activity holds the video in picture in picture, as in Chrome, and the app's own activity stays as it is. Because Chrome on Android offers picture in picture only from Android 11 (API 30), `pictureInPictureEnabled` is false before that. On Android 13 and later, the activity launches straight into picture in picture; on 11 and 12, it enters after it starts.
+- `getVideoPlaybackQuality()` reads the decoder's counters: ExoPlayer's rendered, skipped, and dropped buffers on Android, and the sample buffer layer's performance metrics on iOS. When AVPlayer plays the video, iOS counts frames from the current time and the frame rate, and adds the dropped frames from the access log. `corruptedVideoFrames` is always 0, as in Chromium.
+- `controlsList` takes Chromium's four tokens. On Android, `nofullscreen` takes the fullscreen button out of the controls, while iOS ignores the attribute, as Safari does.
+- `packages/core/test/picture-in-picture-chromium.test.ts` runs the same steps in Chromium and in the headless host and compares the event logs. The `picture-in-picture` corpus route checks playback quality, a request from a tap, and an exit on devices.
+- The corpus runs dash.js 5.3.0 (https://www.npmjs.com/package/dashjs, BSD-3-Clause).
+- Prior art checked: Chrome's `PictureInPictureActivity` (a separate activity, launched into picture in picture with `makeLaunchIntoPip` on Android 13 and later), WebKit's picture in picture on iOS (`AVPictureInPictureController` with a sample buffer content source for Media Source Extensions), and react-native-video and expo-video (they put the app's own activity in picture in picture on Android).
 
 ### 2026-12-14: Change array by copy
 
@@ -2868,8 +2905,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ## Deferred bugs
 
 - On Karger, `packages/core/test/file-system-chromium.test.ts` sometimes ends with an unhandled `InvalidStateError: the file was already closed` after its worker probe passes, which fails `pnpm fast` even though every test passed. It happened in two of three runs on 2026-12-14.
-- An object whose prototype is a typed array gets its own property when a canonical numeric key such as `"-1"` is written to it, where V8 stops at the typed array's [[Set]] and stores nothing, because Hermes patch `0047` checks only the receiver. Two test262 tests stay skipped.
-- `Reflect.set` with an out-of-bounds integer key on a typed array and a different receiver doesn't follow the spec's TypedArraySetElement steps in Hermes. Seven test262 tests stay skipped.
 - Stack traces of an async function that has resumed after an `await` lack V8's `at async` lines for the functions awaiting it. Adding them takes two parts: a walk of the Promise reactions from C++ when the error is created (the walk reads the Promise class's private fields through Hermes's own private-field accessors), and a debug-info table from generator states to `await` locations (bytecode 105). The coordinator put it last in the Hermes track order, with the design in the track handoff.
 - On native, `document.querySelectorAll("style")` and `document.styleSheets` don't list CSS that a module imports, because that CSS reaches the core through `addStyle` without a DOM node. On the web, Vite adds a `<style>` or `<link>` element for the same import.
 - On the headless host, a WebAssembly GC object still accepts private fields, because it is a Node V8 proxy, and V8 has no way to mark a proxy as opaque. The `exported-object` WPT file differs from Chromium there.
