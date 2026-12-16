@@ -19,6 +19,7 @@ import { Blob, File, FormData } from "./form-data.ts";
 import { registerLazyHostType } from "./host-types.ts";
 import { Lock, LockManager } from "./locks.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
+import { part } from "./parts.ts";
 import { installPerformance } from "./performance.ts";
 import { installScheduler, Scheduler } from "./scheduling.ts";
 import {
@@ -65,6 +66,7 @@ installObjectURLs(URL);
 if (globalThis.URL !== URL) installObjectURLs(globalThis.URL);
 define("URLSearchParams", URLSearchParams);
 defineFrom("urlpattern", ["URLPattern"]);
+registerLazyHostType("MediaSourceHandle", () => part("mse"));
 define("structuredClone", structuredClone);
 define("Headers", Headers);
 define("Request", Request);

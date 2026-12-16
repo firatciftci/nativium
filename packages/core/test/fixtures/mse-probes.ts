@@ -243,6 +243,13 @@ export async function msePlayback(
     video.videoHeight,
   ]);
   await append(sound, bytes(audioInit));
+  try {
+    source.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+    log.push(["third buffer"]);
+  } catch (error) {
+    const failure = error as { name: string; message: string };
+    log.push(["third buffer", failure.name, failure.message]);
+  }
   await fired(video, "loadedmetadata");
   log.push([
     "audio init",
