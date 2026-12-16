@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use crate::motion_path::{self, OffsetPath, OffsetPosition};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -306,6 +307,11 @@ pub struct Paint {
     pub animated: bool,
     pub preserve_3d: bool,
     pub backface_hidden: bool,
+    pub offset_path: Option<OffsetPath>,
+    pub offset_distance: Len,
+    pub offset_position: OffsetPosition,
+    pub offset_anchor: Option<[Len; 2]>,
+    pub offset_rotate: (bool, f32),
 }
 
 impl Default for Paint {
@@ -348,6 +354,11 @@ impl Default for Paint {
             animated: false,
             preserve_3d: false,
             backface_hidden: false,
+            offset_path: None,
+            offset_distance: Len::ZERO,
+            offset_position: OffsetPosition::Normal,
+            offset_anchor: None,
+            offset_rotate: (true, 0.0),
         }
     }
 }
@@ -657,6 +668,7 @@ impl Paint {
                             | "transform-style"
                             | "filter"
                             | "backdrop-filter"
+                            | "offset-path"
                     )
                 })
     }
@@ -666,6 +678,7 @@ impl Paint {
             || self.translate.is_some()
             || self.scale.is_some()
             || self.rotate.is_some()
+            || self.offset_path.is_some()
     }
 
     pub fn places_like(&self, other: &Self) -> bool {
@@ -1398,6 +1411,11 @@ pub fn is_longhand(name: &str) -> bool {
             | "isolation"
             | "transform-style"
             | "backface-visibility"
+            | "offset-path"
+            | "offset-distance"
+            | "offset-position"
+            | "offset-anchor"
+            | "offset-rotate"
     )
 }
 
@@ -1649,6 +1667,29 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             };
             true
         }
+        "offset-path" => motion_path::parse_path(value, units)
+            .map(|path| paint.offset_path = path)
+            .is_some(),
+        "offset-distance" => values::length(value, units)
+            .map(|len| paint.offset_distance = len)
+            .is_some(),
+        "offset-position" => motion_path::parse_position(value, units, false)
+            .map(|at| paint.offset_position = at)
+            .is_some(),
+        "offset-anchor" => match motion_path::parse_position(value, units, true) {
+            Some(OffsetPosition::At(at)) => {
+                paint.offset_anchor = Some(at);
+                true
+            }
+            Some(_) => {
+                paint.offset_anchor = None;
+                true
+            }
+            None => false,
+        },
+        "offset-rotate" => motion_path::parse_rotate(value)
+            .map(|rotate| paint.offset_rotate = rotate)
+            .is_some(),
         _ => false,
     }
 }
@@ -1666,6 +1707,11 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "translate" => paint.translate = from.translate,
         "scale" => paint.scale = from.scale,
         "rotate" => paint.rotate = from.rotate,
+        "offset-path" => paint.offset_path = from.offset_path.clone(),
+        "offset-distance" => paint.offset_distance = from.offset_distance,
+        "offset-position" => paint.offset_position = from.offset_position,
+        "offset-anchor" => paint.offset_anchor = from.offset_anchor,
+        "offset-rotate" => paint.offset_rotate = from.offset_rotate,
         "transform-origin" => paint.origin = from.origin,
         "perspective" => paint.perspective = from.perspective,
         "perspective-origin" => paint.perspective_origin = from.perspective_origin,
@@ -1994,7 +2040,7 @@ pub fn transform_matrix(paint: &Paint, size: [f32; 2]) -> Matrix {
     out
 }
 
-pub fn full_matrix(paint: &Paint, size: [f32; 2]) -> Matrix {
+pub fn full_matrix(paint: &Paint, size: [f32; 2], motion: Option<&Matrix>) -> Matrix {
     let ([ox, oy], oz) = paint.origin;
     let (ox, oy, oz) = (
         f64::from(ox.resolve(size[0])),
@@ -2017,6 +2063,9 @@ pub fn full_matrix(paint: &Paint, size: [f32; 2]) -> Matrix {
     }
     if let Some([x, y, z]) = paint.scale {
         out = multiply(&out, &scaling(f64::from(x), f64::from(y), f64::from(z)));
+    }
+    if let Some(motion) = motion {
+        out = multiply(&out, motion);
     }
     out = multiply(&out, &transform_matrix(paint, size));
     multiply(&out, &translation(-ox, -oy, -oz))
@@ -2104,6 +2153,13 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
             ),
             Some(scale) => scale.map(values::serialize_number).join(" "),
         },
+        "offset-path" => motion_path::path_css(paint.offset_path.as_ref()),
+        "offset-distance" => paint.offset_distance.css(),
+        "offset-position" => motion_path::position_value_css(paint.offset_position),
+        "offset-anchor" => paint
+            .offset_anchor
+            .map_or_else(|| "auto".to_owned(), position_css),
+        "offset-rotate" => motion_path::rotate_css(paint.offset_rotate),
         "rotate" => match paint.rotate {
             None => "none".to_owned(),
             Some((axis, degrees)) => {

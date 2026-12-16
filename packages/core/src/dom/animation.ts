@@ -1339,6 +1339,34 @@ function list(scope: SNElement | null, isSubtree: boolean): Array<SNAnimation> {
   return states.map((state) => adopt(state));
 }
 
+export function timelineTime(): number {
+  return (call({ op: "time", raw: rawTime() }) as { now: number }).now;
+}
+
+export function smilAnimate(
+  target: SNElement,
+  keyframes: Array<Record<string, string | number>>,
+  options: Record<string, unknown>,
+): number | null {
+  if (nativeHost()?.animations == null) return null;
+  try {
+    const effect = new KeyframeEffect(target, keyframes, options);
+    const state = call({
+      op: "animate",
+      play: false,
+      smil: true,
+      ...effectWire(effect),
+    }) as State;
+    return state.id;
+  } catch {
+    return null;
+  }
+}
+
+export function smilControl(id: number, op: string, value?: number): void {
+  call({ op, id, value: encode(value) });
+}
+
 export function installAnimations(): Record<string, unknown> {
   setAnimator({ animate, list });
   Object.defineProperty(SNDocument.prototype, "timeline", {

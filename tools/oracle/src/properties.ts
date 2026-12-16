@@ -396,7 +396,12 @@ export function isSameStyle(
   );
 }
 
-export const SEEK_FIXTURES = ["Seek", "Interpolation", "FontAxes"];
+export const SEEK_FIXTURES = [
+  "Seek",
+  "Interpolation",
+  "FontAxes",
+  "MotionPathSeek",
+];
 export const SCROLL_FIXTURES = ["Timelines"];
 export const SCROLL_OFFSETS = [0, 60, 150, 320, 2000];
 export const PAINT_FIXTURES = [
@@ -455,4 +460,9 @@ export const SEEK_PROPERTIES = [
   "font-variation-settings",
   "font-stretch",
   "baseline-shift",
+  "offset-path",
+  "offset-distance",
+  "offset-position",
+  "offset-anchor",
+  "offset-rotate",
 ];

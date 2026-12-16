@@ -12,6 +12,7 @@ import {
   unsupportedDeclarations,
   unsupportedElement,
   unsupportedRules,
+  unsupportedTiming,
 } from "@nativium/vite/integration";
 import { parse } from "svelte/compiler";
 
@@ -43,14 +44,29 @@ function* attributeFeatures(
     const parts = Array.isArray(attribute.value) ? attribute.value : [];
     const texts = parts.filter((part) => part.type === "Text");
     for (const text of texts) yield* textFeatures(name, text, scope);
-    if (namespace === "html")
-      yield* unsupportedAttribute(
-        element.name,
-        name,
-        parts.length === 1 ? (texts[0]?.data ?? null) : null,
-        attribute.start,
-      );
+    const value = parts.length === 1 ? (texts[0]?.data ?? null) : null;
+    yield* namespacedFeatures(
+      namespace,
+      element.name,
+      name,
+      value,
+      attribute.start,
+    );
   }
+}
+
+function namespacedFeatures(
+  namespace: Namespace,
+  element: string,
+  name: string,
+  value: string | null,
+  start: number,
+): Array<Unsupported> {
+  if (namespace === "html")
+    return unsupportedAttribute(element, name, value, start);
+  if (namespace === "svg")
+    return unsupportedTiming(element, name, value, start);
+  return [];
 }
 
 function* templateFeatures(

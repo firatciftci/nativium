@@ -784,7 +784,7 @@ impl Contour {
         Some(contour)
     }
 
-    pub fn position(&self, distance: f32) -> P {
+    fn locate(&self, distance: f32) -> (&Segment, f32) {
         let distance = distance.clamp(0.0, self.length);
         let found = self
             .segments
@@ -801,6 +801,11 @@ impl Contour {
         }
         let t = start_t
             + (scalar_t(segment.t) - start_t) * (distance - start_d) / (segment.distance - start_d);
+        (segment, t)
+    }
+
+    pub fn position(&self, distance: f32) -> P {
+        let (segment, t) = self.locate(distance);
         let p = &self.points[segment.index..];
         match segment.kind {
             Kind::Line => lerp(p[0], p[1], t),
@@ -808,6 +813,40 @@ impl Contour {
             Kind::Cubic => cubic_at([p[0], p[1], p[2], p[3]], t),
         }
     }
+
+    pub fn tangent(&self, distance: f32) -> P {
+        let (segment, t) = self.locate(distance);
+        let p = &self.points[segment.index..];
+        match segment.kind {
+            Kind::Line => [p[1][0] - p[0][0], p[1][1] - p[0][1]],
+            Kind::Conic => conic_tangent([p[0], p[2], p[3]], p[1][0], t),
+            Kind::Cubic => cubic_tangent([p[0], p[1], p[2], p[3]], t),
+        }
+    }
+}
+
+pub fn length(verbs: &[Verb]) -> f32 {
+    contours(verbs).iter().map(|contour| contour.length).sum()
+}
+
+pub fn pos_tan(verbs: &[Verb], distance: f32) -> Option<(P, P)> {
+    let contours = contours(verbs);
+    let mut start = 0.0f32;
+    for contour in &contours {
+        let end = start + contour.length;
+        if distance <= end {
+            let at = distance - start;
+            return Some((contour.position(at), contour.tangent(at)));
+        }
+        start = end;
+    }
+    if let Some(last) = contours.last() {
+        return Some((last.position(last.length), last.tangent(last.length)));
+    }
+    verbs.iter().find_map(|verb| match verb {
+        Verb::Move(point) => Some((*point, [1.0, 0.0])),
+        _ => None,
+    })
 }
 
 pub fn contours(verbs: &[Verb]) -> Vec<Contour> {

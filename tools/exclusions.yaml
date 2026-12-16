@@ -220,6 +220,16 @@
   kind: tolerance
   reason: "On Android emulators whose Chrome draws through SwiftShader, probe 38 allows up to 20 wrong pixels. Chrome there draws border-image space and round tiles at fractional positions with antialiased edges, while Chrome on a GPU (real phones and the host-GPU emulators) draws them on whole pixels, as the Android host does. Other renderers compare exactly."
   track: css
+- file: scripts/device-paint.ts
+  match: .mp
+  kind: tolerance
+  reason: "On Android emulators whose Chrome draws through SwiftShader, the motion path probe allows up to 30 wrong pixels. Chrome there draws the box that offset-rotate turns by 90 degrees at a fractional device position with antialiased edges, while the Android host draws it on whole pixels. The translated box in the same probe, and every other renderer, compare exactly."
+  track: css
+- file: tools/oracle/test/smil.test.ts
+  match: getBoundingClientRect()
+  kind: tolerance
+  reason: "Chromium samples SMIL animations in single precision, so boxes that an animation moves or transforms can sit up to 0.0001px away from the core's double-precision sample. Computed values and every other box compare exactly."
+  track: css
 
 - file: packages/core/test/fixtures/webrtc-wpt-subset.json
   match: webrtc-encoded-transform/sframe-transform.html
@@ -551,6 +561,72 @@
   match: 'live: + TextView "" text="Popover text"'
   kind: tolerance
   reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + other "Vertical scroll bar, 1 page" value="0%" [adjustable]'
+  kind: known difference
+  reason: The XCUITest dump lists the scroll indicators of the UITextView behind a textarea, which Safari's textarea doesn't have. VoiceOver presents the text view as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + other "Horizontal scroll bar, 1 page" value="0%" [adjustable]'
+  kind: known difference
+  reason: The XCUITest dump lists the scroll indicators of the UITextView behind a textarea, which Safari's textarea doesn't have. VoiceOver presents the text view as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - staticText "Two\nlines" [staticText]'
+  kind: known difference
+  reason: Safari's dump repeats a textarea's text as static text inside the text area. VoiceOver presents the text area as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: + other "Volume" value="4" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: + other "ARIA slider" value="thirty percent" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: + other "Spinner" value="3" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: - slider "Volume" value="4" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: - slider "ARIA slider" value="thirty percent" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: - slider "Spinner" value="3" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + other "Color" value="dark red" [bit40]'
+  kind: known difference
+  reason: XCUITest types Safari's color input as colorWell from a private attribute and the host's as other. Both have the pop-up button trait that WebKit gives a color well and the same label and color name (UIColor.accessibilityName), so VoiceOver announces them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - colorWell "Color" value="dark red"'
+  kind: known difference
+  reason: XCUITest types Safari's color input as colorWell from a private attribute and the host's as other. Both have the pop-up button trait that WebKit gives a color well and the same label and color name (UIColor.accessibilityName), so VoiceOver announces them the same way (coordinator decision, 2026-12-16).
   track: a11y
 
 - file: packages/core/test/webaudio-chromium.test.ts

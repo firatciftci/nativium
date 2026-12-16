@@ -10,6 +10,8 @@ type Span = { id: number; start: number; end: number };
 
 const SPEED = 8;
 const TICK = 30;
+const FRAME_RATE = 30;
+const PICTURE_WIDTH = 160;
 const MP3_RATES = [
   0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
 ];
@@ -314,6 +316,12 @@ export class HeadlessMedia {
     this.timer = null;
   }
 
+  private frameSize(): [number, number] {
+    if (this.probe != null && this.probe.width > 0)
+      return [this.probe.width, this.probe.height];
+    return this.source === 0 ? [0, 0] : [16, 9];
+  }
+
   update(_changed: number, props: Props): { width: number; height: number } {
     if (typeof props.rate === "number") this.rate = props.rate;
     if (typeof props.playing === "boolean") this.isPlaying = props.playing;
@@ -370,6 +378,25 @@ export class HeadlessMedia {
       track,
       (this.spans.get(track) ?? []).filter((span) => !removed.has(span.id)),
     );
+  }
+
+  pictureInPicture(isActive: boolean): void {
+    const [width, height] = this.frameSize();
+    setTimeout(() => {
+      this.send("picture", {
+        active: isActive && width > 0,
+        width: isActive ? PICTURE_WIDTH : 0,
+        height:
+          isActive && width > 0
+            ? Math.round((PICTURE_WIDTH * height) / width)
+            : 0,
+      });
+    }, 0);
+  }
+
+  quality(): { total: number; dropped: number } {
+    const rate = this.frameSize()[0] === 0 ? 0 : FRAME_RATE;
+    return { total: Math.floor(this.time * rate), dropped: 0 };
   }
 
   fullscreen(isActive: boolean): void {
