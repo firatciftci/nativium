@@ -126,6 +126,11 @@ export const OPERATIONS = {
     summary:
       "Completes a date, time, color, or contact picker that is already open with this value, the same way the host handles the user's own choice. For a contact picker, the value is a JSON array of contacts, each with an optional `name` string and optional `email` and `tel` arrays. `[]` cancels the picker.",
   },
+  answer: {
+    args: "<accept|dismiss> [text]",
+    summary:
+      "Answers the open alert, confirm, or prompt dialog the same way a user would. When it accepts a prompt, the prompt returns the text if one is given, or else what its field holds.",
+  },
   goto: {
     args: "<url>",
     summary:

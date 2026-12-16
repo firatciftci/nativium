@@ -47,6 +47,7 @@ import {
 } from "./headless-fonts.ts";
 import { headlessGL, headlessWebGPU, headlessWebRTC } from "./headless-gl.ts";
 import {
+  dialogAnswers,
   dom,
   expose,
   isElement,
@@ -521,6 +522,12 @@ class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
+      dialog: (kind, message, value) =>
+        dialogAnswers.answer?.(
+          (["alert", "confirm", "prompt"] as const)[kind] ?? "alert",
+          message,
+          value,
+        ) ?? null,
       beginPrint: (scope, title) => {
         const { width, height, margins } = printing.paper;
         printing.title = title;
