@@ -772,3 +772,18 @@
   kind: environment guard
   reason: The Windows headless host has no V8 buffer helper for resizable, growable, or non-detachable buffers (NOTES, 2026-12-16).
   track: hermes
+- file: scripts/adb.test.ts
+  match: describe.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The test stands in for adb with a shell script, which Windows can't run, and scripts/adb.ts serves the Macs and the Linux machine that drive emulators.
+  track: perf
+- file: scripts/simctl.test.ts
+  match: it.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The test stands in for xcrun with a shell script, which Windows can't run, and simctl exists only on macOS.
+  track: perf
+- file: scripts/heavy.test.ts
+  match: it.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: These tests send POSIX signals to heavy.ts and its child and read the lease's process group, which Windows doesn't have; heavy.ts runs on the Macs and the Linux machine.
+  track: perf

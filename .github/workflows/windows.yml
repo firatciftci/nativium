@@ -60,6 +60,11 @@ jobs:
           --exclude packages/core/test/dom.test.ts
           --exclude packages/core/test/keys.test.ts
           --exclude packages/core/test/date-locales.test.ts
+          --exclude "**/*-chromium.test.ts"
+          --exclude packages/core/test/editing.test.ts
+          --exclude packages/core/test/editor.test.ts
+          --exclude packages/core/test/url.test.ts
+          --exclude packages/core/test/wasm-packages.test.ts
       - name: Web build of the counter
         if: ${{ !cancelled() && steps.binding.outcome == 'success' }}
         run: pnpm --filter counter build

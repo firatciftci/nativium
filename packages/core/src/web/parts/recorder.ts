@@ -486,10 +486,7 @@ function stopRecording(
     slot.level = host.level(id);
     host.release(id);
     released.unregister(recorder);
-    if (bytes.length > 0) {
-      slot.native = 0;
-      handlerWrite(recorder, slot, bytes);
-    }
+    if (bytes.length > 0) writeData(recorder, slot, bytes, false, null);
   }
   writeData(recorder, slot, null, true, error);
   scheduleEvent(recorder, slot, new Event("stop"));
