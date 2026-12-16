@@ -7950,7 +7950,7 @@ impl Styler {
             None => El::new(tree, id),
         };
         let family = wanted.map(PseudoElement::family);
-        let is_wanted = |candidate: &PseudoElement| Some(*candidate) == wanted;
+        let is_wanted = |candidate: &PseudoElement| crate::select::wants(wanted, Some(*candidate));
         let mut caches = SelectorCaches::default();
         let quirks = lookup.tree.mode_of(id) == Mode::Quirks;
         let mut context = matching_context(wanted.is_some() && virt.is_none(), quirks, &mut caches);
@@ -7973,7 +7973,7 @@ impl Styler {
                     let pseudo = selector.pseudo_element().copied();
                     let is_other = match virt {
                         Some(_) => pseudo.map(PseudoElement::family) != family,
-                        None => pseudo != wanted,
+                        None => !crate::select::wants(wanted, pseudo),
                     };
                     if keyed && data.is_some_and(|data| !admits(key, data)) || is_other {
                         continue;
