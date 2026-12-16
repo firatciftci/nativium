@@ -741,57 +741,15 @@
   track: a11y
 
 - file: scripts/device-a11y.ts
-  match: 'flow roles: +   > TextView "Linked heading" role="heading 3 link"'
-  kind: tolerance
-  reason: Chrome exposes article, figure, and tab panel containers, and a heading apart from the link inside it, as nodes of their own; the Android host folds them into their content or leaves them out (open item in the a11y track).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'flow roles: -   > View "Linked heading" role="heading 3 link"'
-  kind: tolerance
-  reason: Chrome exposes article, figure, and tab panel containers, and a heading apart from the link inside it, as nodes of their own; the Android host folds them into their content or leaves them out (open item in the a11y track).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'flow roles: -   > View "" role="article"'
-  kind: tolerance
-  reason: Chrome exposes article, figure, and tab panel containers, and a heading apart from the link inside it, as nodes of their own; the Android host folds them into their content or leaves them out (open item in the a11y track).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'flow roles: -   > View "" role="graphic"'
-  kind: tolerance
-  reason: Chrome exposes article, figure, and tab panel containers, and a heading apart from the link inside it, as nodes of their own; the Android host folds them into their content or leaves them out (open item in the a11y track).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'flow roles: -   > View "Panel" role="tab panel"'
-  kind: tolerance
-  reason: Chrome exposes article, figure, and tab panel containers, and a heading apart from the link inside it, as nodes of their own; the Android host folds them into their content or leaves them out (open item in the a11y track).
-  track: a11y
-
-- file: scripts/device-a11y.ts
   match: 'app counter: + click on "Reset": ok focus=Button "Reset" input=page'
   kind: tolerance
-  reason: When a button with input focus becomes disabled, Chrome 145 moves accessibility focus to the page; Chromium's current WebContentsAccessibilityImpl keeps it on the node so TalkBack does not jump to the top, and the Android host already does that.
+  reason: When a button with input focus becomes disabled, Chrome 145 moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}, refined by 20365438c1fd423b70f5cae4cd1e746efc013861) keeps it on the node, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app counter: - click on "Reset": ok focus=page input=page'
   kind: tolerance
-  reason: When a button with input focus becomes disabled, Chrome 145 moves accessibility focus to the page; Chromium's current WebContentsAccessibilityImpl keeps it on the node so TalkBack does not jump to the top, and the Android host already does that.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'app feed: -   > other "Pia Park @piapar · # In the hallway our team shipped the release today after a long sprint thanks. Next week with views across the valley i finally finished the bookshelf after three weekends of sanding and staining it looks great in the hallway our team. Trail opens next week with views across the valley i finally finished the bookshelf after three weekends of sanding and staining it looks great in the hallway our team shipped the release today after a. 0 replies"'
-  kind: tolerance
-  reason: Safari labels a list item that holds an article with the text under it; the iOS host labels only list items whose children are all text, so the feed's post container differs (open item in the a11y track).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'app feed: +   > other "article"'
-  kind: tolerance
-  reason: Safari labels a list item that holds an article with the text under it; the iOS host labels only list items whose children are all text, so the feed's post container differs (open item in the a11y track).
+  reason: When a button with input focus becomes disabled, Chrome 145 moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}, refined by 20365438c1fd423b70f5cae4cd1e746efc013861) keeps it on the node, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
   track: a11y
 
 - file: scripts/corpus.ts

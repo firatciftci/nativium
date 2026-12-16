@@ -271,6 +271,7 @@ export type HeadlessAXNode = {
     | "placeholder"
     | "caption";
   ariaRole?: true;
+  listItem?: true;
   current?: string;
   haspopup?: string;
   roledescription?: string;

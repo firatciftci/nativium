@@ -288,6 +288,26 @@
       "button \"Blank\" [button]",
       "switch \"Starred\" value=\"0\" [toggle]"
     ],
+    "dpub": [
+      "other \"Chapter one, region\"",
+      "other \"Subtitle\" value=\"0\" [header]",
+      "staticText \"Chapter text\" [staticText]",
+      "link \"1\" [link]",
+      "other \"Page 7\"",
+      "image \"Cover\" [image]",
+      "staticText \"Footnote text\" [staticText]",
+      "link \"Back\" [link]",
+      "other \"region\"",
+      "other \"Bibliography item\"",
+      "staticText \"• Bibliography item\" [staticText]",
+      "other \"region\"",
+      "other \"Endnote\"",
+      "staticText \"1. Endnote\" [staticText]",
+      "other \"Contents, navigation\"",
+      "link \"Chapter\" [link]",
+      "other \"note\"",
+      "staticText \"Tip text\" [staticText]"
+    ],
     "dialog": [
       "other \"Dialog title, web dialog\"",
       "other \"Dialog title\" value=\"2\" [header]",

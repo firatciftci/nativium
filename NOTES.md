@@ -15,6 +15,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 ### 2026-12-16: ::cue and ::cue()
 
 - `::cue` and `::cue()` style cue text the way Chromium does. The core parses the argument of `::cue()` as a list of compound selectors and rejects combinators. `displayCues()` sends the core the chain of WebVTT nodes above each text run. The core cascades the `::cue` rules on the video into a root style, then applies the `::cue()` rules whose argument matches each node. The root starts at 5% of the smaller side of the video's content box. The default style sheet (`ua.css`) gives it white text on rgba(0, 0, 0, 0.8), so the video's own color and font don't reach the cue. Each run gets its color, background, font size, weight, style, underline, and line-through, with the node opacity applied. `:past` and `:future` never match.
+### 2026-12-16: VoiceOver table navigation on the public protocol for data tables
+
+- The core sends each table cell's `rowspan` and `colspan` (or `aria-rowspan` and `aria-colspan` on ARIA cells) to the hosts. On iOS, a table, grid, or treegrid is a container of type `.dataTable` that implements `UIAccessibilityContainerDataTable`, with cells that implement `UIAccessibilityContainerDataTableCell`. Because the host lays out the grid from its own tree, the answers stay current after any change to the table. Spanning cells fill every slot they cover, as in the HTML table model.
+- XCUITest can't query the protocol or drive VoiceOver's table rotor, so `pnpm device-a11y` asks the app through `nativium drive reader` and compares its answers (counts, the cell at each position, each cell's ranges, and the header cells of each row and column) with `tools/oracle/platform/a11y-tables-ios.json`. We derived those expected answers from WebKit's implementation, for the `table` page and for a table with spanning cells.
+- Prior art checked: WebKit's `WebAccessibilityObjectWrapperIOS.mm` on main (`accessibilityElementForRow:andColumn:`, `accessibilityRowRange`, `accessibilityColumnRange`, and `accessibilityHeaderElements`), and Apple's documentation for `UIAccessibilityContainerDataTable`.
+
+### 2026-12-16: aria-roledescription reaches TalkBack but not VoiceOver
+
+- The core sends `aria-roledescription` to every host, and on Android it goes in the `AccessibilityNodeInfo.roleDescription` extra, where Chrome puts it. UIKit has no public property for a role description; only AppKit's `NSAccessibility` has `accessibilityRoleDescription`. Safari gives VoiceOver the role description through an informal `accessibilityRoleDescription` selector. The iOS host leaves that selector out, because an app that implemented it would depend on an undocumented method, which puts App Review at risk for every app. VoiceOver then speaks the element's own role. Known differences has no line for this, because we can't observe what VoiceOver says in Safari.
+- Prior art checked: Apple's UIKit, SwiftUI, and Accessibility documentation, and WebKit's `WebAccessibilityObjectWrapperIOS.mm` on main.
 
 ### 2026-12-16: MediaElementAudioSourceNode, the AudioContext sink, and playback stats
 
