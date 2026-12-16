@@ -53,7 +53,7 @@ jobs:
           java-version: 17
       - uses: android-actions/setup-android@v4
         with:
-          packages: ndk;30.0.16248370 cmake;4.1.2
+          packages: ndk;30.0.16248370 ndk;27.1.12297006 cmake;4.1.2
       - name: Install Ninja
         run: sudo apt-get install --yes ninja-build
       - id: cache
