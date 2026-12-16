@@ -2924,8 +2924,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - In an initial `about:blank` frame, a fragment navigation loads a new document and adds a navigation entry, while Chromium keeps the initial document and its empty list of entries.
 - The core sizes `font-family: monospace` from the 16px default, while Chromium and Safari use 13px for the generic `monospace` family when the size comes from `medium`.
 - `getClientRects()` on a collapsed range in text with preserved newlines returns the end of the first line for every offset after the first newline, while Chromium returns the caret's own line and x.
-- Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
-- V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
 
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
 
@@ -2978,6 +2976,5 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Selected text in a rotated, skewed, or scaled element draws its highlight as each piece's axis-aligned bounding box, and draws its `::selection` text without the transform.
 - A long press that opens a Tier 2 context menu fires no `contextmenu` event, because the host claims the press and the renderer skips the event.
 - SVG `<text>` takes only solid colors for `fill` and `stroke` (its stroke ignores dashes, caps, and joins).
-- Because Hermes reports an error thrown by a call or a `new` expression at the call's opening parenthesis, while V8 reports it at the function's name or at `new`, `colno` and `error.stack` differ from Chromium for those errors.
 - On Hermes, `Object.isSealed` returns `false` for a proxy whose target is sealed, so a module namespace object doesn't report itself as sealed.
 - On Android, in a release build, a Compose native view that the first render creates throws `Cannot locate windowRecomposer`, because `onCreate` runs the app before the root view is attached (the Slider in `apps/native`).
