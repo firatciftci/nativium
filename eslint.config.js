@@ -40,6 +40,7 @@ export default antfu(
       "packages/core/test/fixtures/window-members/**",
       "packages/core/test/fixtures/animation-effect/**",
       "packages/core/test/fixtures/dom-string-list/**",
+      "packages/core/test/fixtures/legacy-interfaces/**",
       "packages/svelte/test/fixtures/golden/**",
       "frameworks/**",
       "packages/create/template/next/**",

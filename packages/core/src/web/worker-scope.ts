@@ -25,6 +25,7 @@ import {
   Event,
   EVENT_OWNER,
   EventTarget,
+  exposeSecureMembers,
   handlerTarget,
   hasListeners,
   MessageEvent,
@@ -650,7 +651,9 @@ export function installWorkerScope(): void {
   define("WorkerLocation", WorkerLocation);
   define("CustomEvent", CustomEvent);
   define("PromiseRejectionEvent", PromiseRejectionEvent);
+  define("MessageEvent", MessageEvent);
   define("FileList", FileList);
+  exposeSecureMembers(isSecure());
   shapeWorkerScope(
     WorkerGlobalScope.prototype,
     { self: globalThis, origin: href.origin, isSecureContext: isSecure() },

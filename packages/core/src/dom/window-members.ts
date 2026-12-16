@@ -1,3 +1,4 @@
+import { exposeSecureMembers } from "#web/events";
 import { isTrustworthy } from "#web/fetch";
 import { idl, replaceable, slotted } from "#web/idl";
 
@@ -216,14 +217,16 @@ export function installWindowMembers({
       configurable: true,
     };
   };
+  const isSecure = (): boolean => {
+    const url = URL.parse(origin());
+    return url == null || isTrustworthy(url);
+  };
+  exposeSecureMembers(isSecure());
   Object.defineProperties(globalThis, {
     name: text("name"),
     status: text("status"),
     closed: reader("closed", () => false),
-    isSecureContext: reader("isSecureContext", () => {
-      const url = URL.parse(origin());
-      return url == null || isTrustworthy(url);
-    }),
+    isSecureContext: reader("isSecureContext", isSecure),
     originAgentCluster: reader("originAgentCluster", () => true),
     crashReport: reader("crashReport", () => crashReport),
     opener: replaceable(globalThis, "opener", () => null),

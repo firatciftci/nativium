@@ -66,6 +66,7 @@ import {
 import { dialogs, installDialogHost } from "#web/dialogs";
 import { DOMStringList } from "#web/dom-string-list";
 import {
+  BeforeUnloadEvent,
   CompositionEvent,
   ContentVisibilityAutoStateChangeEvent,
   currentEvent,
@@ -81,6 +82,7 @@ import {
   KeyboardEvent,
   makePassiveByDefault,
   MediaQueryListEvent,
+  MessageEvent,
   MouseEvent,
   PageTransitionEvent,
   PointerEvent,
@@ -88,6 +90,7 @@ import {
   PromiseRejectionEvent,
   SnapEvent,
   SubmitEvent,
+  TextEvent,
   ToggleEvent,
   Touch,
   TouchEvent,
@@ -1252,6 +1255,8 @@ export function installWindow(): void {
     WheelEvent,
     DragEvent,
     CompositionEvent,
+    TextEvent,
+    BeforeUnloadEvent,
     PromiseRejectionEvent,
     StorageEvent,
     PointerEvent,
@@ -1272,6 +1277,7 @@ export function installWindow(): void {
     ...navigationGlobals,
     ErrorEvent,
     EventTarget,
+    MessageEvent,
     ToggleEvent,
     ContentVisibilityAutoStateChangeEvent,
     UserActivation,

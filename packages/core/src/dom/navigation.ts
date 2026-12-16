@@ -23,6 +23,7 @@ import { domStringList } from "#web/dom-string-list";
 import {
   AbortController,
   AbortSignal,
+  beforeUnloadEvent,
   dispatch,
   DOMException,
   ErrorEvent,
@@ -1827,7 +1828,7 @@ function commitTraverse(
 }
 
 function beforeUnload(owner: SessionHistory): void {
-  owner.host.fire(new Event("beforeunload", { cancelable: true }));
+  owner.host.fire(beforeUnloadEvent());
 }
 
 function startDocument(
