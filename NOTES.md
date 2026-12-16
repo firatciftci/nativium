@@ -13,6 +13,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
   - knip never reports an `@nativium/*` dependency as unused. `nativium()` finds integrations in the app's `package.json`, and the Vite plugin loads `@nativium/core` from the app.
   - knip ignores peer dependencies that a package installs for development (`vue` in `@nativium/nuxt` and `@react-router/dev` in `@nativium/react-router`) and the packages that the create templates install.
   - The TanStack Start app's router plugin generates `./routeTree.gen`, and `./gradlew` in `scripts/hermes.ts` is a program, not an import.
+  - knip ignores `computed-lib` and `styled-export` in `packages/cli`. The computed-worker and css-export tests link these packages into their fixtures' `node_modules` when they run, so a clean checkout doesn't have them.
 - knip's other findings were fixed: the test fixtures, `scripts/gpu`, and `scripts/webrtc` are entries now, and the dead exports in `packages/core`, the root `acorn` dependency, push-check's `nativium` dependency, and `@nativium/react-router`'s unused `imports` field are gone.
 
 ### 2026-12-16: Speech synthesis and recognition

@@ -59,7 +59,7 @@ export default {
     "tools/push-check": { entry: ["public/sw.js"] },
     "packages/cli": {
       entry: ["test/fixtures/**/*.{js,ts}"],
-      ignoreDependencies: ["computed-lib"],
+      ignoreDependencies: ["computed-lib", "styled-export"],
     },
     "packages/core": {
       entry: [
