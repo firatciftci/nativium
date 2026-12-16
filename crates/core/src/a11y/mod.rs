@@ -47,6 +47,7 @@ struct Ctx {
     layout_table: bool,
     grid: bool,
     grid_table: bool,
+    clicked: bool,
     in_svg: bool,
     unrendered: Unrendered,
 }
@@ -295,6 +296,7 @@ pub struct Side {
     pub stitch_break: bool,
     pub list_item: bool,
     pub editable: bool,
+    pub default_action: bool,
     pub block: NodeId,
 }
 
@@ -543,6 +545,43 @@ fn natively_focusable(tree: &Tree, id: NodeId, element: &Element) -> bool {
             .attr("contenteditable")
             .is_some_and(|value| !value.eq_ignore_ascii_case("false")),
     }
+}
+
+fn clicks(element: &Element, disabled: bool, ctx: &Ctx) -> bool {
+    !(disabled || ctx.aria_disabled || is_true(element, "aria-disabled"))
+        && (element.state.has(State::CLICK_LISTENER)
+            || is_editable(element)
+            || natively_clickable(element))
+}
+
+fn natively_clickable(element: &Element) -> bool {
+    match element.tag.as_str() {
+        "a" => element.attr("href").is_some() || element.state.has(State::CLICK_LISTENER),
+        "area" => element.attr("href").is_some(),
+        "button" | "summary" | "select" | "option" | "textarea" => true,
+        "input" => !matches!(role::input_type(element).as_str(), "hidden" | "range"),
+        _ => false,
+    }
+}
+
+fn has_default_action(role: Role, element: &Element, disabled: bool, ctx: &Ctx) -> bool {
+    let own = clicks(element, disabled, ctx);
+    (own || ctx.clicked)
+        && (own
+            || role::is_text_field(role)
+            || role::supports_checked(role)
+            || matches!(
+                role,
+                Role::Button
+                    | Role::DefaultButton
+                    | Role::DisclosureTriangle
+                    | Role::ListBoxOption
+                    | Role::MenuItem
+                    | Role::MenuItemRadio
+                    | Role::MenuListOption
+                    | Role::Link
+                    | Role::ComboBox
+            ))
 }
 
 fn in_editable(tree: &Tree, id: NodeId) -> bool {
@@ -1603,7 +1642,15 @@ impl Accessibility {
     }
 
     fn visit_root(&mut self, names: &Names, forced: bool) -> Exposure {
-        let children = self.visit_children(names, HTML, &Ctx::default(), None, forced);
+        let clicked = names
+            .tree
+            .element(HTML)
+            .is_some_and(|element| element.state.has(State::CLICK_LISTENER));
+        let ctx = Ctx {
+            clicked,
+            ..Ctx::default()
+        };
+        let children = self.visit_children(names, HTML, &ctx, None, forced);
         let mut node = Node::new(Role::RootWebArea);
         if !names.core.title().is_empty() {
             node.set_label(names.core.title());
@@ -1736,7 +1783,7 @@ impl Accessibility {
         } else if ctx.presentational_parent
             && matches!(tag, "li" | "thead" | "tbody" | "tfoot" | "tr")
             || tag == "img" && element.attr("alt") == Some("") && !conflict
-            || tag == "body"
+            || tag == "body" && !element.state.has(State::CLICK_LISTENER)
         {
             None
         } else if element.svg && ctx.unrendered != Unrendered::No {
@@ -1860,8 +1907,9 @@ impl Accessibility {
         if blocked {
             role = None;
         }
+        let listened = element.state.has(State::CLICK_LISTENER);
         let included = visible
-            && tag != "body"
+            && (tag != "body" || listened)
             && role.is_some_and(|role| {
                 surface
                     || embedded
@@ -1870,6 +1918,7 @@ impl Accessibility {
                     || role::is_table_like(role) && tag != "tbody"
                     || focusable
                     || explicit
+                    || listened
                     || role::is_link(role)
                     || role::is_always_included(role)
                         && !(tag == "svg" && tree.element_children(id).next().is_none())
@@ -1995,6 +2044,7 @@ impl Accessibility {
                 Some(Role::Table | Role::LayoutTable) => false,
                 _ => ctx.grid_table,
             },
+            clicked: ctx.clicked || clicks(element, disabled, ctx),
         };
         let legend_ctx = (tag == "fieldset" && element.attr("disabled").is_some()).then(|| {
             let legend = child_ctx;
@@ -2495,6 +2545,7 @@ impl Accessibility {
                     .style(id)
                     .is_some_and(|style| style.generated.list_item),
                 editable: is_editable_root(tree, id),
+                default_action: has_default_action(role, element, disabled, ctx),
                 block: 0,
             },
         );

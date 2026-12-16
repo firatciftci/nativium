@@ -273,6 +273,7 @@ export type HeadlessAXNode = {
   ariaRole?: true;
   listItem?: true;
   editable?: true;
+  defaultAction?: true;
   current?: string;
   haspopup?: string;
   roledescription?: string;

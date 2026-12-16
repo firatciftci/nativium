@@ -40,7 +40,7 @@ import {
   stopRunner,
 } from "./a11y-snapshot.ts";
 
-const app = path.join(root, "apps/counter");
+const app = path.join(root, "frameworks/lit");
 const platform = process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
 const device = platform === "ios" ? simulator() : emulator();
 const only = process.argv.slice(2);
@@ -129,12 +129,6 @@ const CHROME_TOLERATED = new Set([
   "flow closing: -   close dialog",
   'app counter: + click on "Reset": ok focus=Button "Reset" input=page',
   'app counter: - click on "Reset": ok focus=page input=page',
-  'leaves: + View "" text="Pick details"',
-  'leaves: - View "" text="Pick details" [clickable]',
-  'leaves: + View "Lime" [focusable]',
-  'leaves: - View "Lime" [clickable focusable]',
-  'leaves: + View "" text="Star Starred" [selected]',
-  'leaves: - View "" text="Star Starred" [clickable selected]',
 ]);
 const SAFARI_TOLERATED = new Set<string>();
 const accepted = new Set<string>(
@@ -350,7 +344,14 @@ try {
   await waitForDrive(port, app);
   let previous = "";
   for (const name of names) {
-    drive(show(name));
+    drive(
+      show(
+        name,
+        a11yFlows[name] == null
+          ? ""
+          : 'document.addEventListener("click", () => {}, true);',
+      ),
+    );
     let actual: Array<string>;
     try {
       actual = await capture(name, previous);
