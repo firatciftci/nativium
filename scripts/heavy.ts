@@ -14,7 +14,13 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { adb, adbPath, avdSerial, devices } from "./adb.ts";
-import { simctl } from "./simctl.ts";
+import {
+  cloneSimulator,
+  discardSimulator,
+  holdClone,
+  simctl,
+  sweepClones,
+} from "./simctl.ts";
 
 type Holder = { pid: number; budget: number; protocol: number };
 type Device = { platform: "android" | "ios"; env: Record<string, string> };
@@ -295,14 +301,26 @@ function bootSimulator(udid: string): void {
     );
 }
 
-function readRemote(): { host: string; ports: Record<string, number> } | null {
+function readRemote(): {
+  host: string;
+  start: string;
+  stop: string;
+  wait?: string;
+  ports: Record<string, number>;
+} | null {
   try {
     return JSON.parse(
       readFileSync(
         path.join(os.homedir(), ".config", "nativium", "emulators.json"),
         "utf8",
       ),
-    ) as { host: string; ports: Record<string, number> };
+    ) as {
+      host: string;
+      start: string;
+      stop: string;
+      wait?: string;
+      ports: Record<string, number>;
+    };
   } catch {
     return null;
   }
@@ -363,18 +381,47 @@ function isBooted(serial: string): boolean {
   );
 }
 
-function stopStaleApps(serial: string): void {
+function prepareAndroid(serial: string): void {
   const listed = adb(serial, ["shell", "pm", "list", "packages"]);
   for (const [, id = ""] of listed.matchAll(STALE_APP))
     adb(serial, ["shell", "am", "force-stop", id]);
+  try {
+    adb(serial, [
+      "shell",
+      "pm",
+      "grant",
+      "com.android.chrome",
+      "android.permission.POST_NOTIFICATIONS",
+    ]);
+  } catch {}
+}
+
+function isBusy(command: string): boolean {
+  try {
+    execFileSync("sh", ["-c", command], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function bootRemote(name: string, serial: string): Promise<void> {
-  if (remote == null || isBooted(serial)) return;
-  output("ssh", [
-    remote.host,
-    `launchctl kickstart gui/$(id -u)/dev.nativium.emu.${name}`,
-  ]);
+  if (remote == null) return;
+  const { host, start, stop, wait } = remote;
+  if (wait != null) {
+    let isSaid = false;
+    while (isBusy(wait)) {
+      if (!isSaid)
+        console.warn(`heavy: ${host} is busy, waiting to boot ${name}`);
+      isSaid = true;
+      await delay(10_000);
+    }
+  }
+  process.on("exit", () => {
+    output("ssh", [host, stop.split("{name}").join(name)]);
+  });
+  if (isBooted(serial)) return;
+  output("ssh", [host, start.split("{name}").join(name)]);
   const deadline = Date.now() + 300_000;
   while (!isBooted(serial)) {
     if (Date.now() > deadline)
@@ -383,13 +430,13 @@ async function bootRemote(name: string, serial: string): Promise<void> {
   }
 }
 
-async function stopStaleAppsOnBoot(
+async function prepareAndroidOnBoot(
   serial: string,
   isRunning: () => boolean,
 ): Promise<void> {
   while (isRunning()) {
     if (isBooted(serial)) {
-      stopStaleApps(serial);
+      prepareAndroid(serial);
       return;
     }
     await delay(500);
@@ -416,10 +463,45 @@ function hold(child: ChildProcess, leased: string | undefined): void {
   }
 }
 
+function freshSimulator(golden: string): string {
+  const all = listSimulators();
+  sweepClones(all);
+  if (
+    all.some((device) => device.udid === golden && device.state !== "Shutdown")
+  )
+    throw new Error(
+      `heavy: ${deviceName ?? golden} is a golden simulator and must stay shut down; each run gets its own clone`,
+    );
+  const udid = cloneSimulator(golden, `sn-run-${process.pid}`);
+  process.on("exit", () => discardSimulator(udid));
+  return udid;
+}
+
+async function prepare(
+  device: Device | undefined,
+): Promise<{
+  udid: string | undefined;
+  serial: string | undefined;
+  isBootedFirst: boolean;
+}> {
+  const golden = device?.env.SN_SIMULATOR_UDID;
+  const udid = golden == null ? undefined : freshSimulator(golden);
+  if (udid != null) bootSimulator(udid);
+  const serial = device?.env.ANDROID_SERIAL;
+  if (serial != null && deviceName != null)
+    await bootRemote(deviceName, serial);
+  const isBootedFirst = serial != null && isBooted(serial);
+  if (serial != null && isBootedFirst) prepareAndroid(serial);
+  return { udid, serial, isBootedFirst };
+}
+
 async function run(): Promise<void> {
-  const leased = deviceName == null ? undefined : await lease(deviceName);
-  if (leased != null) owned.push(leased);
   const device = deviceName == null ? undefined : resolveDevice(deviceName);
+  const leased =
+    deviceName == null || device?.platform === "ios"
+      ? undefined
+      : await lease(deviceName);
+  if (leased != null) owned.push(leased);
   const budget = Number(options.get("mem") ?? defaultBudget(device));
   if (!Number.isSafeInteger(budget))
     throw new TypeError("heavy: --mem takes a whole number of megabytes");
@@ -427,33 +509,31 @@ async function run(): Promise<void> {
     const holder = await acquire(budget);
     owned.push(holder, `${holder}.protocol`);
   }
-  const udid = device?.env.SN_SIMULATOR_UDID;
-  if (udid != null) bootSimulator(udid);
-  const serial = device?.env.ANDROID_SERIAL;
-  if (serial != null && deviceName != null)
-    await bootRemote(deviceName, serial);
-  const isBootedFirst = serial != null && isBooted(serial);
-  if (serial != null && isBootedFirst) stopStaleApps(serial);
+  const { udid, serial, isBootedFirst } = await prepare(device);
   const child = spawn(command ?? "", args, {
     stdio: "inherit",
     detached: true,
     env: {
       ...process.env,
       ...device?.env,
-      ...(deviceName != null && { SN_DEVICE: deviceName }),
+      ...(udid != null && { SN_SIMULATOR_UDID: udid }),
+      ...(deviceName != null && {
+        SN_DEVICE: udid == null ? deviceName : `sn-run-${process.pid}`,
+      }),
       SN_HEAVY_LOCK: "held",
       NODE_OPTIONS:
         `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
     },
   });
   hold(child, leased);
+  if (udid != null && child.pid != null) holdClone(udid, child.pid);
   let isRunning = true;
   child.on("exit", (code, signal) => {
     isRunning = false;
     process.exitCode = code ?? (signal == null ? 1 : 128);
   });
   if (serial != null && !isBootedFirst)
-    await stopStaleAppsOnBoot(serial, () => isRunning);
+    await prepareAndroidOnBoot(serial, () => isRunning);
 }
 
 try {

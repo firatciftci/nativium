@@ -37,7 +37,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "Nativium";
-constexpr int STRIDE = 94;
+constexpr int STRIDE = 106;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -288,32 +288,36 @@ void encodeFilters(std::vector<float>& out, const SnFilter* filters, size_t coun
   }
 }
 
+void encodeLayer(std::vector<float>& out, const SnLayer& layer) {
+  out.push_back(layer.kind);
+  out.insert(out.end(), layer.tile, layer.tile + 4);
+  out.insert(out.end(), {static_cast<float>(layer.repeat[0]), static_cast<float>(layer.repeat[1]),
+                         static_cast<float>(layer.clip)});
+  out.insert(out.end(), {layer.start[0], layer.start[1], layer.end[0], layer.end[1], layer.center[0],
+                         layer.center[1], layer.radius[0], layer.radius[1], layer.angle});
+  out.push_back(static_cast<float>(layer.stop_count));
+  for (size_t stop = 0; stop < layer.stop_count; ++stop) {
+    encodeColor(out, layer.stops[stop].color);
+    out.push_back(layer.stops[stop].offset);
+  }
+  out.insert(out.end(), layer.step, layer.step + 2);
+  out.insert(out.end(), layer.origin, layer.origin + 4);
+  out.insert(out.end(), layer.position, layer.position + 4);
+  out.push_back(layer.size_mode);
+  out.insert(out.end(), layer.size, layer.size + 2);
+  out.push_back(layer.resolution);
+  out.push_back(layer.blend);
+  out.push_back(layer.pixelated ? 1.0f : 0.0f);
+  out.push_back(layer.unoriented ? 1.0f : 0.0f);
+  out.push_back(static_cast<float>(layer.url.len));
+  for (size_t byte = 0; byte < layer.url.len; ++byte) out.push_back(layer.url.ptr[byte]);
+}
+
 std::vector<float> encodePaint(const SnPaint& paint) {
   std::vector<float> out{static_cast<float>(paint.shadow_count)};
   for (size_t i = 0; i < paint.shadow_count; ++i) encodeShadow(out, paint.shadows[i]);
   out.push_back(static_cast<float>(paint.layer_count));
-  for (size_t i = 0; i < paint.layer_count; ++i) {
-    const SnLayer& layer = paint.layers[i];
-    out.push_back(layer.kind);
-    out.insert(out.end(), layer.tile, layer.tile + 4);
-    out.insert(out.end(), {static_cast<float>(layer.repeat[0]), static_cast<float>(layer.repeat[1]),
-                           static_cast<float>(layer.clip)});
-    out.insert(out.end(), {layer.start[0], layer.start[1], layer.end[0], layer.end[1], layer.center[0],
-                           layer.center[1], layer.radius[0], layer.radius[1], layer.angle});
-    out.push_back(static_cast<float>(layer.stop_count));
-    for (size_t stop = 0; stop < layer.stop_count; ++stop) {
-      encodeColor(out, layer.stops[stop].color);
-      out.push_back(layer.stops[stop].offset);
-    }
-    out.insert(out.end(), layer.step, layer.step + 2);
-    out.insert(out.end(), layer.origin, layer.origin + 4);
-    out.insert(out.end(), layer.position, layer.position + 4);
-    out.push_back(layer.size_mode);
-    out.insert(out.end(), layer.size, layer.size + 2);
-    out.push_back(layer.resolution);
-    out.push_back(static_cast<float>(layer.url.len));
-    for (size_t byte = 0; byte < layer.url.len; ++byte) out.push_back(layer.url.ptr[byte]);
-  }
+  for (size_t i = 0; i < paint.layer_count; ++i) encodeLayer(out, paint.layers[i]);
   encodeFilters(out, paint.filters, paint.filter_count);
   encodeFilters(out, paint.backdrop, paint.backdrop_count);
   out.insert(out.end(), paint.area, paint.area + 4);
@@ -330,6 +334,14 @@ std::vector<float> encodePaint(const SnPaint& paint) {
   for (size_t i = 0; i < paint.hole_count; ++i) out.insert(out.end(), paint.holes[i], paint.holes[i] + 4);
   out.push_back(static_cast<float>(paint.clip_count));
   for (size_t i = 0; i < paint.clip_count; ++i) out.insert(out.end(), paint.clips[i], paint.clips[i] + 4);
+  const SnBorderImage& border = paint.border_image;
+  encodeLayer(out, border.layer);
+  out.insert(out.end(), border.area, border.area + 4);
+  out.insert(out.end(), border.slice, border.slice + 4);
+  for (uint8_t percent : border.percent) out.push_back(percent);
+  out.push_back(border.fill ? 1.0f : 0.0f);
+  out.insert(out.end(), border.widths, border.widths + 4);
+  out.insert(out.end(), {static_cast<float>(border.repeat[0]), static_cast<float>(border.repeat[1]), border.scale});
   return out;
 }
 
@@ -413,7 +425,7 @@ std::vector<float> encodeSvg(const SnSvg& svg) {
       out.insert(out.end(), command.rect, command.rect + 4);
       out.insert(out.end(), command.path.transform, command.path.transform + 6);
       out.push_back(command.align);
-      out.push_back(command.slice ? 1.0f : 0.0f);
+      out.push_back(static_cast<float>((command.slice ? 1 : 0) | (command.path.rule & 2)));
       std::u16string href = utf16(command.text, command.text_len);
       out.push_back(static_cast<float>(href.size()));
       for (char16_t unit : href) out.push_back(static_cast<float>(unit));
@@ -983,7 +995,9 @@ class BlockingFetch {
 std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared_ptr<BlockingFetch>& scripts) {
   auto platform = std::make_shared<nativium::WorkerPlatform>();
   platform->name = "android";
-  platform->units = {{"webgpu", "libnativium_gpu.so"}, {"wasm", "libnativium_wasm.so"}};
+  platform->units = {{"webgpu", "libnativium_gpu.so"},
+                     {"wasm", "libnativium_wasm.so"},
+                     {"audio", "libnativium_audio.so"}};
   platform->fetch = [scripts](const std::string& url) -> std::shared_ptr<const facebook::jsi::Buffer> {
     std::optional<std::vector<uint8_t>> bytes = scripts->fetch(url);
     return bytes ? std::make_shared<nativium::detail::Bytes>(std::move(*bytes)) : nullptr;
@@ -1614,7 +1628,9 @@ struct Host {
       out[40] = node.clip == 0 ? 0 : static_cast<int32_t>(node.clip ^ (node.clip >> 32)) | 1;
       out[89] = node.mask == 0 ? 0 : static_cast<int32_t>(node.mask ^ (node.mask >> 32)) | 1;
       out[90] = node.resizer;
-      out[93] = node.text_orientation;
+      out[93] = node.text_orientation | (node.pixelated ? 1 << 8 : 0) | (node.image_orientation << 9);
+      for (int k = 0; k < 4; ++k) out[94 + k] = bits(node.clip_inset[k]);
+      for (int k = 0; k < 8; ++k) out[98 + k] = bits(node.clip_radii[k]);
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       if (node.id == transitionRoot) put(i * SLOTS + 2, "::view-transition");
@@ -2409,6 +2425,8 @@ struct Host {
     nativium::installTracks(rt, bridge, units);
     nativium::installUnit(rt, bridge, "webrtc", "libnativium_webrtc.so", units, sn_media_tracks());
     nativium::installUnit(rt, bridge, "wasm", "libnativium_wasm.so", units);
+    nativium::installUnit(rt, bridge, "audio", "libnativium_audio.so", units, sn_media_tracks());
+    nativium::installUnit(rt, bridge, "recorder", "libnativium_recorder.so", units, sn_media_tracks());
     global.setProperty(rt, "__nativium", bridge);
 
     jsi::Object console(rt);
@@ -2725,14 +2743,12 @@ struct Host {
     enter([&] { callBridge("scrollEnded", static_cast<double>(id)); });
   }
 
-  void loaded(uint32_t id, int32_t width, int32_t height, float intrinsicWidth, float intrinsicHeight, float ratio) {
+  void loaded(uint32_t id, int32_t width, int32_t height, float intrinsicWidth, float intrinsicHeight, float ratio,
+              int32_t orientation) {
     enter([&] {
-      if (ratio < 0) {
-        callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height));
-      } else {
-        callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height),
-                   static_cast<double>(intrinsicWidth), static_cast<double>(intrinsicHeight), static_cast<double>(ratio));
-      }
+      callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height),
+                 static_cast<double>(intrinsicWidth), static_cast<double>(intrinsicHeight), static_cast<double>(ratio),
+                 static_cast<double>(orientation));
     });
   }
 
@@ -2853,6 +2869,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
                                                                       jstring languages) {
   auto* host = new Host();
   env->GetJavaVM(&host->vm);
+  nativium::unitJavaVM() = host->vm;
   const char* chars = env->GetStringUTFChars(name, nullptr);
   host->name = chars;
   env->ReleaseStringUTFChars(name, chars);
@@ -3022,6 +3039,20 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeA11y(JNIEnv* env
   return out;
 }
 
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeA11yFind(JNIEnv* env, jobject, jlong handle, jint start,
+                                                                   jstring key, jboolean forwards) {
+  const char* chars = env->GetStringUTFChars(key, nullptr);
+  std::string name = chars;
+  env->ReleaseStringUTFChars(key, chars);
+  SnStr text{reinterpret_cast<const uint8_t*>(name.data()), name.size()};
+  return static_cast<jint>(sn_core_a11y_find(from(handle)->core, static_cast<uint32_t>(start), text, forwards));
+}
+
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeA11yFindKeys(JNIEnv* env, jobject) {
+  SnStr keys = sn_core_a11y_find_keys();
+  return javaString(env, keys.ptr, keys.len);
+}
+
 JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeRoleName(JNIEnv* env, jobject, jint code) {
   SnStr name = sn_core_a11y_role_name(static_cast<uint8_t>(code));
   return javaString(env, name.ptr, name.len);
@@ -3126,8 +3157,9 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSync(JNIEnv*, jobject,
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeLoaded(JNIEnv*, jobject, jlong handle, jint id, jint width,
                                                                      jint height, jfloat intrinsicWidth,
-                                                                     jfloat intrinsicHeight, jfloat ratio) {
-  from(handle)->loaded(static_cast<uint32_t>(id), width, height, intrinsicWidth, intrinsicHeight, ratio);
+                                                                     jfloat intrinsicHeight, jfloat ratio,
+                                                                     jint orientation) {
+  from(handle)->loaded(static_cast<uint32_t>(id), width, height, intrinsicWidth, intrinsicHeight, ratio, orientation);
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFailed(JNIEnv*, jobject, jlong handle, jint id) {
@@ -3296,6 +3328,26 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeLayerTile(JNIEn
   sn_layer_tile(&layer, width, height, ratio, tile);
   jfloatArray out = env->NewFloatArray(6);
   env->SetFloatArrayRegion(out, 0, 6, tile);
+  return out;
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeBorderImagePieces(JNIEnv* env, jobject, jfloatArray raw,
+                                                                                       jfloat width, jfloat height) {
+  float values[20];
+  env->GetFloatArrayRegion(raw, 0, 20, values);
+  SnBorderImage border{};
+  std::copy(values, values + 4, border.area);
+  std::copy(values + 4, values + 8, border.slice);
+  for (int side = 0; side < 4; ++side) border.percent[side] = static_cast<uint8_t>(values[8 + side]);
+  border.fill = values[12] != 0.0f;
+  std::copy(values + 13, values + 17, border.widths);
+  border.repeat[0] = static_cast<uint8_t>(values[17]);
+  border.repeat[1] = static_cast<uint8_t>(values[18]);
+  border.scale = values[19];
+  float pieces[9 * 14];
+  size_t count = sn_border_image_pieces(&border, width, height, pieces);
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(count * 14));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(count * 14), pieces);
   return out;
 }
 

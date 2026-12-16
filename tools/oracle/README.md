@@ -60,16 +60,24 @@ Because Safari on the simulator can't take hardware keys from a script, the iOS 
 Screen readers read what each platform's browser exposes, so the accessibility tree is compared with Safari on iOS and Chrome on Android too. The pages in `src/a11y-pages.ts` cover HTML elements and ARIA roles, states, and properties. This command opens each page in the browser on a device and writes the tree that the platform presents to `platform/a11y-ios.json` or `platform/a11y-android.json`:
 
 ```sh
-node scripts/heavy.ts --device=sn-intl pnpm capture-a11y
+node scripts/heavy.ts --device=sn-ios pnpm capture-a11y
 node scripts/heavy.ts --device=sn-android pnpm capture-a11y
 ```
 
 On iOS, a UI test bundle in `ax-snapshot/` reads Safari's tree through XCUITest, including the traits that VoiceOver uses. On Android, `uiautomator dump` reads Chrome's tree. Both trees go through the same normalization in `scripts/a11y-snapshot.ts`, which keeps what a screen reader announces and drops layout containers. To capture only some pages, name them (`pnpm capture-a11y table fields`).
 
-This command shows the same pages in the lab app on the device and prints each difference from the capture:
+Chrome sometimes leaves rows out of a dump of the same page. For each page, the capture takes the largest dump that stays the same for 30 seconds and saves it in `ax-snapshot/build/chrome-runs/`. The reference keeps the rows that at least two of the last three captures have, and the command prints each row that only one capture had. Thirteen pages take about eight minutes, so run it three times.
+
+The capture starts Chrome with `--force-renderer-accessibility=complete`, which is the mode Chrome turns on for TalkBack. Without the flag, Chrome gives `uiautomator` a smaller tree that leaves out range values and checked states. Slider actions fail.
+
+The flows in `src/a11y-pages.ts` script what a TalkBack user does on a page: they move focus, close dialogs, adjust sliders, jump between headings and links, and read by word. On Android, a small instrumentation app in `ax-actions/` performs each step through `UiAutomation` and records where accessibility focus lands, and the page logs the DOM events that follow. The capture writes them to `platform/a11y-flows-android.json`.
+
+The app flows in the same file run the ladder apps the way a screen reader user does: read the screen from the top, tap controls by name, and type into fields. The capture starts each app's dev server, opens it in Safari or Chrome, and writes down what the screen reader reaches and where focus lands in `platform/a11y-apps-ios.json` or `platform/a11y-apps-android.json`. `pnpm device-a11y` runs the same flows in the app on the device. On Android, a read step moves the way TalkBack moves through web content. TalkBack asks Chrome, or the host, for the next element. On iOS, a read step lists the elements in the order VoiceOver visits them.
+
+This command shows the same pages and flows in the lab app on the device and prints each difference from the capture:
 
 ```sh
-node scripts/heavy.ts --device=sn-intl pnpm device-a11y
+node scripts/heavy.ts --device=sn-ios pnpm device-a11y
 ```
 
 Raw trees from both runs go to `ax-snapshot/build/raw/`.

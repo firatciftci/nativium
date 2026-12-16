@@ -100,8 +100,26 @@ impl Core {
 
     fn part(&self, run: &Run, from: f32, to: f32) -> Option<Frame> {
         let matrix = self.matrix(run.index, true)?;
-        let (left, right) = (from.min(to), from.max(to));
-        let height = self.render[run.index].frame.height;
+        let frame = &self.render[run.index].frame;
+        let height = frame.height;
+        let (left, right) = if from.min(to) <= 0.0 && from.max(to) >= run.width {
+            (0.0, frame.width)
+        } else {
+            (
+                crate::device::floor_unit(from.min(to)),
+                crate::device::ceil_unit(f64::from(from.max(to))),
+            )
+        };
+        if paint::is_translation(&matrix) {
+            let x = crate::device::client(matrix[6] + left);
+            let y = crate::device::client(matrix[7]);
+            return Some(Frame {
+                x,
+                y,
+                width: crate::device::client(matrix[6] + right) - x,
+                height: crate::device::client(matrix[7] + height) - y,
+            });
+        }
         let moved = paint::project(&matrix, &paint::shift(left, 0.0));
         let [x, y, width, height] = paint::extent(&moved, right - left, height);
         Some(Frame {
@@ -833,6 +851,12 @@ impl Core {
     }
 
     pub fn text_request(&mut self, request: &str) -> String {
+        let text_of = |node: &Value, key: &str| {
+            node.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
         let parsed: Value = serde_json::from_str(request).unwrap_or_default();
         let number = |key: &str| parsed.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let result = match parsed.get("op").and_then(Value::as_str) {
@@ -873,16 +897,71 @@ impl Core {
                 }
                 json!(out)
             }
-            Some("offset") => match self.offset(number("id") as NodeId) {
-                Some(offset) => json!([
-                    offset.parent.map_or(-1.0, f64::from),
-                    offset.border_box.x - offset.reference[0],
-                    offset.border_box.y - offset.reference[1],
-                    offset.border_box.width,
-                    offset.border_box.height
-                ]),
-                None => Value::Null,
-            },
+            Some("client") => {
+                let id = number("id") as NodeId;
+                let size = self.client_box(id);
+                let zoom = self.effective_zoom(id);
+                size.map_or(Value::Null, |size| json!(size.map(|side| side / zoom)))
+            }
+            Some("offset") => {
+                let id = number("id") as NodeId;
+                let offset = self.offset(id);
+                let zoom = self.effective_zoom(id);
+                match offset {
+                    Some(offset) => json!([
+                        offset.parent.map_or(-1.0, f64::from),
+                        (offset.border_box.x - offset.reference[0]) / zoom,
+                        (offset.border_box.y - offset.reference[1]) / zoom,
+                        offset.border_box.width / zoom,
+                        offset.border_box.height / zoom
+                    ]),
+                    None => Value::Null,
+                }
+            }
+            Some("cue") => {
+                let runs: Vec<Vec<crate::select::CueNode>> = parsed
+                    .get("runs")
+                    .and_then(Value::as_array)
+                    .map(|runs| {
+                        runs.iter()
+                            .map(|path| {
+                                path.as_array()
+                                    .map(|nodes| {
+                                        nodes
+                                            .iter()
+                                            .map(|node| crate::select::CueNode {
+                                                tag: text_of(node, "tag"),
+                                                classes: node
+                                                    .get("classes")
+                                                    .and_then(Value::as_array)
+                                                    .map(|classes| {
+                                                        classes
+                                                            .iter()
+                                                            .filter_map(Value::as_str)
+                                                            .map(str::to_owned)
+                                                            .collect()
+                                                    })
+                                                    .unwrap_or_default(),
+                                                voice: node
+                                                    .get("voice")
+                                                    .and_then(Value::as_str)
+                                                    .map(str::to_owned),
+                                                lang: text_of(node, "lang"),
+                                            })
+                                            .collect()
+                                    })
+                                    .unwrap_or_default()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.cue_styles(number("id") as NodeId, &runs)
+                    .unwrap_or(Value::Null)
+            }
+            Some("zoom") => {
+                self.update();
+                json!(self.effective_zoom(number("id") as NodeId))
+            }
             Some("pieces") => {
                 let mut out = Vec::new();
                 for part in parts_of(&parsed) {

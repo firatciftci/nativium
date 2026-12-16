@@ -6,6 +6,7 @@ import vm from "node:vm";
 import type { NativeCore } from "#headless-internals";
 import type { Host, HostEnv, HostStorage } from "#host";
 import { binding } from "#binding";
+import { headlessAudio } from "#headless-audio";
 import { canvasRun } from "#headless-canvas";
 import { codec, codecPush } from "#headless-codec";
 import { HeadlessData } from "#headless-data";
@@ -14,6 +15,7 @@ import { headlessGL, headlessWebGPU, headlessWebRTC } from "#headless-gl";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
 import { HeadlessPermissions } from "#headless-permissions";
+import { headlessRecorder } from "#headless-recorder";
 import { randomBuffer, subtle } from "#headless-subtle";
 import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
 import { headlessTracks } from "#headless-tracks";
@@ -87,6 +89,7 @@ type Run = {
   onRejection: ((reason: unknown, promise: unknown) => void) | null;
   ticker: ReturnType<typeof setInterval> | null;
   timers: Set<ReturnType<typeof setTimeout>>;
+  requests: Map<number, AbortController>;
   web: HeadlessWeb | null;
   host: Host | null;
 };
@@ -102,6 +105,7 @@ function newRun(page: string | null, isPrerender = false): Run {
     onRejection: null,
     ticker: null,
     timers: new Set(),
+    requests: new Map(),
     web: null,
     host: null,
   };
@@ -198,6 +202,8 @@ export class HeadlessHost {
     run.ticker = null;
     for (const timer of run.timers) clearTimeout(timer);
     run.timers.clear();
+    for (const controller of run.requests.values()) controller.abort();
+    run.requests.clear();
     run.socket?.close();
     run.socket = null;
     run.workers?.close();
@@ -268,9 +274,11 @@ export class HeadlessHost {
     }
     run.socket = socket;
     const isCurrent = (): boolean => run.isAlive;
-    const requests = new Map<number, AbortController>();
+    const { requests } = run;
     const images = new Map<number, string>();
-    const sizeOf = async (src: string): Promise<[number, number] | null> => {
+    const sizeOf = async (
+      src: string,
+    ): Promise<[number, number, number] | null> => {
       try {
         const response = await nodeFetch(new URL(src, this.url));
         return response.ok
@@ -281,16 +289,20 @@ export class HeadlessHost {
       }
     };
     const loadImages = (target: Host): void => {
-      const ids = core.query(0, "img[src]") ?? [];
-      for (const id of ids) {
-        const src = core.attribute(id, "src") ?? "";
+      const sources: Array<[number, string]> = Array.from(
+        core.query(0, "img[src]") ?? [],
+        (id) => [id, core.attribute(id, "src") ?? ""],
+      );
+      for (const { node, url } of core.replacedImages())
+        sources.push([node, url]);
+      for (const [id, src] of sources) {
         if (images.get(id) === src) continue;
         images.set(id, src);
         void (async () => {
           const size = await sizeOf(src);
           if (images.get(id) !== src) return;
           if (size == null) target.failed?.(id);
-          else target.loaded?.(id, size[0], size[1]);
+          else target.loaded?.(id, size[0], size[1], -1, -1, -1, size[2]);
         })();
       }
     };
@@ -332,6 +344,8 @@ export class HeadlessHost {
       webgpu: headlessWebGPU,
       webrtc: headlessWebRTC,
       tracks: headlessTracks,
+      audio: headlessAudio,
+      recorder: headlessRecorder,
       name: this.name,
       baseURL: new URL("/", this.url).href,
       ...(run.page != null && { url: run.page }),
@@ -532,7 +546,7 @@ export class HeadlessHost {
     const context = vm.createContext(
       Object.assign(
         globals,
-        hermesGlobals(report, () => false, run.timers),
+        hermesGlobals(report, () => !run.isAlive, run.timers),
       ),
     );
     const ContextPromise = vm.runInContext(
@@ -555,6 +569,10 @@ export class HeadlessHost {
     run.host = host;
     run.context = context;
     runScript(source, context, this.script ?? "nativium-client.js");
+  }
+
+  get pendingRequests(): number {
+    return this.run.requests.size;
   }
 
   get web(): HeadlessWeb | null {

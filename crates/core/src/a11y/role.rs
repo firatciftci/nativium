@@ -23,6 +23,47 @@ pub fn aria(token: &str) -> Option<Role> {
         "deletion" => Role::ContentDeletion,
         "dialog" => Role::Dialog,
         "document" => Role::Document,
+        "doc-abstract" => Role::DocAbstract,
+        "doc-acknowledgments" => Role::DocAcknowledgements,
+        "doc-afterword" => Role::DocAfterword,
+        "doc-appendix" => Role::DocAppendix,
+        "doc-backlink" => Role::DocBackLink,
+        "doc-biblioentry" => Role::DocBiblioEntry,
+        "doc-bibliography" => Role::DocBibliography,
+        "doc-biblioref" => Role::DocBiblioRef,
+        "doc-chapter" => Role::DocChapter,
+        "doc-colophon" => Role::DocColophon,
+        "doc-conclusion" => Role::DocConclusion,
+        "doc-cover" => Role::DocCover,
+        "doc-credit" => Role::DocCredit,
+        "doc-credits" => Role::DocCredits,
+        "doc-dedication" => Role::DocDedication,
+        "doc-endnote" => Role::DocEndnote,
+        "doc-endnotes" => Role::DocEndnotes,
+        "doc-epigraph" => Role::DocEpigraph,
+        "doc-epilogue" => Role::DocEpilogue,
+        "doc-errata" => Role::DocErrata,
+        "doc-example" => Role::DocExample,
+        "doc-footnote" => Role::DocFootnote,
+        "doc-foreword" => Role::DocForeword,
+        "doc-glossary" => Role::DocGlossary,
+        "doc-glossref" => Role::DocGlossRef,
+        "doc-index" => Role::DocIndex,
+        "doc-introduction" => Role::DocIntroduction,
+        "doc-noteref" => Role::DocNoteRef,
+        "doc-notice" => Role::DocNotice,
+        "doc-pagebreak" => Role::DocPageBreak,
+        "doc-pagefooter" => Role::DocPageFooter,
+        "doc-pageheader" => Role::DocPageHeader,
+        "doc-pagelist" => Role::DocPageList,
+        "doc-part" => Role::DocPart,
+        "doc-preface" => Role::DocPreface,
+        "doc-prologue" => Role::DocPrologue,
+        "doc-pullquote" => Role::DocPullquote,
+        "doc-qna" => Role::DocQna,
+        "doc-subtitle" => Role::DocSubtitle,
+        "doc-tip" => Role::DocTip,
+        "doc-toc" => Role::DocToc,
         "emphasis" => Role::Emphasis,
         "feed" => Role::Feed,
         "figure" => Role::Figure,
@@ -215,6 +256,7 @@ pub fn implicit(element: &Element, scope: &Scope) -> Option<Role> {
         "legend" => Role::Legend,
         "li" if scope.list_parent => Role::ListItem,
         "::marker" => Role::ListMarker,
+        crate::tree::GENERATED_IMAGE => Role::Image,
         "main" => Role::Main,
         "mark" => Role::Mark,
         "math" => Role::Math,
@@ -371,6 +413,11 @@ pub fn allows_name_from_content(role: Role) -> bool {
             | Role::GridCell
             | Role::Heading
             | Role::Link
+            | Role::DocBackLink
+            | Role::DocBiblioRef
+            | Role::DocGlossRef
+            | Role::DocNoteRef
+            | Role::DocSubtitle
             | Role::MenuItem
             | Role::MenuItemCheckBox
             | Role::MenuItemRadio
@@ -445,6 +492,13 @@ pub fn prohibits_name(role: Role) -> bool {
             | Role::Strong
             | Role::Caption
             | Role::Label
+    )
+}
+
+pub fn is_link(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Link | Role::DocBackLink | Role::DocBiblioRef | Role::DocGlossRef | Role::DocNoteRef
     )
 }
 
@@ -633,6 +687,47 @@ pub fn name(role: Role, has_children: bool) -> &'static str {
         Role::Tree => "tree",
         Role::TreeGrid => "treegrid",
         Role::Video => "Video",
+        Role::DocAbstract => "doc-abstract",
+        Role::DocAcknowledgements => "doc-acknowledgments",
+        Role::DocAfterword => "doc-afterword",
+        Role::DocAppendix => "doc-appendix",
+        Role::DocBackLink => "doc-backlink",
+        Role::DocBiblioEntry => "doc-biblioentry",
+        Role::DocBibliography => "doc-bibliography",
+        Role::DocBiblioRef => "doc-biblioref",
+        Role::DocChapter => "doc-chapter",
+        Role::DocColophon => "doc-colophon",
+        Role::DocConclusion => "doc-conclusion",
+        Role::DocCover => "doc-cover",
+        Role::DocCredit => "doc-credit",
+        Role::DocCredits => "doc-credits",
+        Role::DocDedication => "doc-dedication",
+        Role::DocEndnote => "doc-endnote",
+        Role::DocEndnotes => "doc-endnotes",
+        Role::DocEpigraph => "doc-epigraph",
+        Role::DocEpilogue => "doc-epilogue",
+        Role::DocErrata => "doc-errata",
+        Role::DocExample => "doc-example",
+        Role::DocFootnote => "doc-footnote",
+        Role::DocForeword => "doc-foreword",
+        Role::DocGlossary => "doc-glossary",
+        Role::DocGlossRef => "doc-glossref",
+        Role::DocIndex => "doc-index",
+        Role::DocIntroduction => "doc-introduction",
+        Role::DocNoteRef => "doc-noteref",
+        Role::DocNotice => "doc-notice",
+        Role::DocPageBreak => "doc-pagebreak",
+        Role::DocPageFooter => "doc-pagefooter",
+        Role::DocPageHeader => "doc-pageheader",
+        Role::DocPageList => "doc-pagelist",
+        Role::DocPart => "doc-part",
+        Role::DocPreface => "doc-preface",
+        Role::DocPrologue => "doc-prologue",
+        Role::DocPullquote => "doc-pullquote",
+        Role::DocQna => "doc-qna",
+        Role::DocSubtitle => "doc-subtitle",
+        Role::DocTip => "doc-tip",
+        Role::DocToc => "doc-toc",
         _ => "Unknown",
     }
 }

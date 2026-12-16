@@ -37,14 +37,14 @@ export function webrtcCases(): Array<string> {
   return names.toSorted((first, second) => first.localeCompare(second));
 }
 
-function resolve(from: string, target: string): string {
+function resolve(root: string, from: string, target: string): string {
   return target.startsWith("/")
-    ? path.join(WEBRTC_WPT_ROOT, target)
+    ? path.join(root, target)
     : path.resolve(path.dirname(from), target);
 }
 
-export function webrtcBundle(name: string): string {
-  const file = path.join(WEBRTC_WPT_ROOT, name);
+export function webrtcBundle(name: string, root = WEBRTC_WPT_ROOT): string {
+  const file = path.join(root, name);
   const html = readFileSync(file, "utf8");
   const scripts: Array<string> = [];
   const tags = html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi);
@@ -52,7 +52,7 @@ export function webrtcBundle(name: string): string {
     const source = /src=["']?([^"'\s>]+)/i.exec(attributes)?.[1];
     if (source == null) scripts.push(inline);
     else if (!source.endsWith("testharnessreport.js"))
-      scripts.push(readFileSync(resolve(file, source), "utf8"));
+      scripts.push(readFileSync(resolve(root, file, source), "utf8"));
   }
   const [harness = "", ...rest] = scripts;
   const markup = html

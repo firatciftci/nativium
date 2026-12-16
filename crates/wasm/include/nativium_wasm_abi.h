@@ -29,8 +29,6 @@ bool sn_wasm_describe(SnWasmContext *context, uint32_t module);
 bool sn_wasm_instantiate(SnWasmContext *context, uint32_t module, uint32_t base);
 bool sn_wasm_func_type(SnWasmContext *context, uint32_t func);
 uint32_t sn_wasm_invoke(SnWasmContext *context, uint32_t func, uint32_t base);
-uint32_t sn_wasm_invoke_suspendable(SnWasmContext *context, uint32_t func, uint32_t base);
-uint32_t sn_wasm_resume(SnWasmContext *context, uint32_t call, uint32_t status, uint32_t base, uint32_t width);
 void sn_wasm_release(SnWasmContext *context, uint32_t handle);
 size_t sn_wasm_released(SnWasmContext *context, uint32_t *out, size_t capacity);
 uint32_t sn_wasm_memory_new(SnWasmContext *context, double initial, double maximum, bool index64, bool shared);

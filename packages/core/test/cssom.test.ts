@@ -160,16 +160,18 @@ it("fetches @import rules relative to their sheet, applies them in order, and fi
   );
   const broken = document.createElement("style");
   const events: Array<string> = [];
-  broken.addEventListener("load", () => {
-    events.push("load");
-  });
-  broken.addEventListener("error", () => {
-    events.push("error");
+  const fired = new Promise((resolve) => {
+    for (const type of ["load", "error"])
+      broken.addEventListener(type, () => {
+        events.push(type);
+        resolve(type);
+      });
   });
   broken.textContent =
     '@import "/missing.css"; .import-fetch { color: rgb(1, 1, 1); }';
   document.head.append(broken);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await fired;
+  await new Promise((resolve) => setTimeout(resolve, 0));
   flush();
   expect(events).toEqual(["error"]);
   expect(getComputedStyle(element).color).toBe("rgb(1, 1, 1)");
@@ -497,4 +499,17 @@ it("registers custom properties with CSS.registerProperty as Chromium does", () 
   const element = document.createElement("p");
   document.body.append(element);
   expect(getComputedStyle(element).getPropertyValue("--rp-b")).toBe("10px");
+});
+
+it("serializes the offset shorthand on element.style as Chromium does", () => {
+  const { style } = document.createElement("div");
+  style.offset = "10px 20px path('M0 0') 30% auto 20deg / left top";
+  expect(style.offset).toBe(
+    '10px 20px path("M 0 0") 30% auto 20deg / left top',
+  );
+  expect(style.offsetPath).toBe('path("M 0 0")');
+  expect(style.offsetRotate).toBe("auto 20deg");
+  style.offset = "none / center";
+  expect(style.offset).toBe("normal / center center");
+  expect(style.cssText).toBe("offset: normal / center center;");
 });

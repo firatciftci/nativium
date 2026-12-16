@@ -3,7 +3,9 @@ import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
 import type { TrackHost } from "./web/parts/mediastream.ts";
+import type { RecorderHost } from "./web/parts/recorder.ts";
 import type { WasmFactory } from "./web/parts/wasm/host.ts";
+import type { AudioHost } from "./web/parts/webaudio/host.ts";
 import type { GLHost } from "./web/parts/webgl/context.ts";
 import type { WebGPUHost } from "./web/parts/webgpu/wire.ts";
 import type { WebRTCHost } from "./web/parts/webrtc/wire.ts";
@@ -86,6 +88,8 @@ export type Host = Backend & {
   webrtc?: () => WebRTCHost | null;
   tracks?: TrackHost;
   wasm?: () => WasmFactory | null;
+  audio?: () => AudioHost | null;
+  recorder?: () => RecorderHost | null;
   canvas?: (
     commands: ArrayBuffer,
     count: number,
@@ -122,6 +126,7 @@ export type Host = Backend & {
     intrinsicWidth?: number,
     intrinsicHeight?: number,
     ratio?: number,
+    orientation?: number,
   ) => void;
   failed?: (id: number) => void;
   baseURL?: string;

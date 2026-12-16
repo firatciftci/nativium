@@ -101,6 +101,8 @@ struct FlexItem {
 
     /// The position of the bottom edge of this item
     baseline: f32,
+    /// The item's last baseline, in the same coordinates as `baseline`
+    last_baseline: f32,
 
     /// A temporary value for the main offset
     ///
@@ -570,6 +572,13 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
         }
     });
 
+    let last_line = if constants.is_wrap_reverse { flex_lines.first() } else { flex_lines.last() };
+    let last_vertical_baseline = last_line.and_then(|line| {
+        let item =
+            if constants.is_column && constants.dir.is_reverse() { line.items.first() } else { line.items.last() };
+        item.map(|child| child.last_baseline)
+    });
+
     let mut output = LayoutOutput::from_sizes_and_baselines(
         constants.container_size,
         {
@@ -590,7 +599,7 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
                 crate::tree::ScrollableOverflow::ZERO
             }
         },
-        Baselines::from_first(first_vertical_baseline),
+        Baselines { first: first_vertical_baseline, last: last_vertical_baseline },
     );
     output.oof_candidates = candidates;
     output.oof_positioning_area =
@@ -916,6 +925,7 @@ fn generate_anonymous_flex_items(
                 outer_target_size: Size::zero(),
 
                 baseline: 0.0,
+                last_baseline: 0.0,
 
                 offset_main: 0.0,
                 offset_cross: 0.0,
@@ -1050,6 +1060,7 @@ fn determine_flex_base_size(
                 ckd.cross(dir).maybe_clamp(transferred_min_size.cross(dir), transferred_max_size.cross(dir)),
             );
             if child.align_self == AlignSelf::STRETCH
+                && !constants.is_wrap
                 && !child.margin_is_auto.cross_start(constants.dir)
                 && !child.margin_is_auto.cross_end(constants.dir)
                 && ckd.cross(dir).is_none()
@@ -1057,8 +1068,7 @@ fn determine_flex_base_size(
                 ckd.set_cross(dir, cross_axis_available_space.into_option());
                 // The cross size of a stretched item is definite if the container has a definite
                 // cross size (https://www.w3.org/TR/css-flexbox-1/#definite-sizes)
-                child_cross_size_is_definite =
-                    !constants.is_wrap && constants.has_definite_cross_size && cross_axis_parent_size.is_some();
+                child_cross_size_is_definite = constants.has_definite_cross_size && cross_axis_parent_size.is_some();
             }
             ckd
         };
@@ -1239,6 +1249,12 @@ fn determine_flex_base_size(
                     dir.main_axis(),
                     Line::FALSE,
                 )
+            };
+            let min_content_main_size = match (child.aspect_ratio, child_known_dimensions.cross(dir)) {
+                (Some(ratio), Some(cross)) if child_cross_size_is_definite => {
+                    min_content_main_size.max(if dir.is_row() { cross * ratio } else { cross / ratio })
+                }
+                _ => min_content_main_size,
             };
 
             // 4.5. Automatic Minimum Size of Flex Items
@@ -1804,30 +1820,33 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
         //    - Otherwise
         //        Do Nothing
 
-        if free_space.is_normal() {
-            if growing && sum_flex_grow > 0.0 {
-                for child in line.items.iter_mut().filter(|child| !child.frozen) {
-                    child
-                        .target_size
-                        .set_main(constants.dir, child.flex_basis + free_space * (child.flex_grow / sum_flex_grow));
-                }
-            } else if shrinking && sum_flex_shrink > 0.0 {
-                let sum_scaled_shrink_factor: f32 = line
-                    .items
-                    .iter()
-                    .filter(|child| !child.frozen)
-                    .map(|child| child.inner_flex_basis * child.flex_shrink)
-                    .sum();
-
-                if sum_scaled_shrink_factor > 0.0 {
-                    for child in line.items.iter_mut().filter(|child| !child.frozen) {
-                        let scaled_shrink_factor = child.inner_flex_basis * child.flex_shrink;
-                        child.target_size.set_main(
-                            constants.dir,
-                            child.flex_basis + free_space * (scaled_shrink_factor / sum_scaled_shrink_factor),
-                        )
-                    }
-                }
+        if free_space.is_normal() && ((growing && sum_flex_grow > 0.0) || (shrinking && sum_flex_shrink > 0.0)) {
+            let units = crate::util::layout_units();
+            let fractional = if growing { sum_flex_grow < 1.0 } else { sum_flex_shrink < 1.0 };
+            let mut remaining =
+                if fractional { (free_space * units).trunc() as f64 } else { (free_space * units).round() as f64 };
+            let mut total = 0.0f64;
+            let mut fractions: Vec<f64> = Vec::new();
+            for child in line.items.iter().filter(|child| !child.frozen) {
+                let factor = if growing {
+                    f64::from(child.flex_grow)
+                } else {
+                    f64::from(child.flex_shrink) * f64::from(child.inner_flex_basis)
+                };
+                total += factor;
+                fractions.push(if total > 0.0 { factor / total } else { 0.0 });
+            }
+            for (child, fraction) in
+                line.items.iter_mut().filter(|child| !child.frozen).rev().zip(fractions.into_iter().rev())
+            {
+                let extra = if fraction == 1.0 {
+                    remaining
+                } else {
+                    let extra = remaining * fraction;
+                    if extra.is_finite() { extra.round() } else { 0.0 }
+                };
+                remaining -= extra;
+                child.target_size.set_main(constants.dir, child.flex_basis + (extra / f64::from(units)) as f32);
             }
         }
 
@@ -2559,14 +2578,19 @@ fn calculate_flex_item(
 
     let inner_baseline =
         child_first_baseline(layout_output.baselines.first, size.height, item.overflow.y).unwrap_or(size.height);
-    if direction.is_row() {
-        let baseline_offset_cross =
-            total_offset_cross + item.offset_cross + effective_line_offset_cross + item.margin.cross_start(direction);
-        item.baseline = baseline_offset_cross + inner_baseline;
+    let inner_last_baseline = child_first_baseline(
+        layout_output.baselines.last.or(layout_output.baselines.first),
+        size.height,
+        item.overflow.y,
+    )
+    .unwrap_or(size.height);
+    let baseline_offset = if direction.is_row() {
+        total_offset_cross + item.offset_cross + effective_line_offset_cross + item.margin.cross_start(direction)
     } else {
-        let baseline_offset_main = *total_offset_main + item.offset_main + item.margin.main_start(direction);
-        item.baseline = baseline_offset_main + inner_baseline;
-    }
+        *total_offset_main + item.offset_main + item.margin.main_start(direction)
+    };
+    item.baseline = baseline_offset + inner_baseline;
+    item.last_baseline = baseline_offset + inner_last_baseline;
 
     let location = if direction.is_row() {
         Point { x: offset_main, y: offset_cross }
@@ -2932,7 +2956,7 @@ fn collect_oof_candidates(
 ///   - The number of items (children or flex-lines) between which there are gaps
 #[inline(always)]
 fn layout_units(length: f32) -> f32 {
-    (length * 64.0).trunc()
+    (length * crate::util::layout_units()).trunc()
 }
 
 fn sum_axis_gaps(gap: f32, num_items: usize) -> f32 {

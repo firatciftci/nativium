@@ -12,7 +12,9 @@ import type { DateFacts } from "#intl-data";
 
 export type Tree = Record<string, unknown>;
 
-const require = createRequire(import.meta.url);
+const require = createRequire(
+  new URL("../../vite/package.json", import.meta.url),
+);
 
 export const APIS = [
   "NumberFormat",

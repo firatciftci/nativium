@@ -25,6 +25,7 @@ export interface DeviceHost {
   vibrate(pattern: Array<number>): void;
   keepAwake(isAwake: boolean): void;
   fullscreen(isActive: boolean, hasNavigation: boolean): void;
+  pictureInPicture(): boolean;
   orientation(): OrientationReading;
   lockOrientation(type: string): Promise<void>;
   unlockOrientation(): void;

@@ -50,6 +50,10 @@ final class DeviceHost: SnDeviceSpec {
     }
   }
 
+  func pictureInPicture() throws -> Bool {
+    PictureInPictureSession.isSupported
+  }
+
   func setBadge(count: Double?) throws {
     UNUserNotificationCenter.current().setBadgeCount(Int(count ?? 0)) { _ in }
   }

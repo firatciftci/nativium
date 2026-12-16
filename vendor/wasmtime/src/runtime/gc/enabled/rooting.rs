@@ -459,10 +459,6 @@ pub(crate) struct RootSet {
     /// Generation counter for entries to prevent ABA bugs with `RootScope` and
     /// `Rooted<T>`.
     lifo_generation: u32,
-
-    /// LIFO roots below this index belong to the code that resumed a
-    /// suspended call, so scopes that the call exits never pop them.
-    lifo_floor: usize,
 }
 
 #[derive(Debug)]
@@ -509,22 +505,12 @@ impl RootSet {
     /// Calls to `{enter,exit}_lifo_scope` must happen in a strict LIFO order.
     #[inline]
     pub(crate) fn exit_lifo_scope(&mut self, gc_store: Option<&mut GcStore>, scope: usize) {
-        let scope = scope.max(self.lifo_floor);
+        debug_assert!(self.lifo_roots.len() >= scope);
 
         // If we actually have roots to unroot, call an out-of-line slow path.
         if self.lifo_roots.len() > scope {
             self.exit_lifo_scope_slow(gc_store, scope);
         }
-    }
-
-    /// Keeps the current LIFO roots from being popped until
-    /// `restore_lifo_floor` is called with the returned floor.
-    pub(crate) fn raise_lifo_floor(&mut self) -> usize {
-        core::mem::replace(&mut self.lifo_floor, self.lifo_roots.len())
-    }
-
-    pub(crate) fn restore_lifo_floor(&mut self, floor: usize) {
-        self.lifo_floor = floor;
     }
 
     #[inline(never)]

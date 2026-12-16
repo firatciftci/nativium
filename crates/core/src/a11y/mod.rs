@@ -1,6 +1,7 @@
 pub mod name;
 mod reading;
 pub mod role;
+pub mod search;
 mod space;
 pub mod wire;
 
@@ -40,6 +41,8 @@ struct Ctx {
     fieldset_disabled: bool,
     aria_disabled: bool,
     list_depth: u32,
+    dpub_section: Option<Role>,
+    list_section: Option<Role>,
     label_text: bool,
     layout_table: bool,
     in_svg: bool,
@@ -61,7 +64,7 @@ pub struct Accessibility {
     pending: bool,
     built: bool,
     nodes: HashMap<NodeId, Node>,
-    relevant: HashMap<NodeId, u8>,
+    sides: HashMap<NodeId, Side>,
     changed: HashSet<NodeId>,
     removed: HashSet<NodeId>,
     related: HashMap<NodeId, Vec<NodeId>>,
@@ -278,6 +281,39 @@ pub const RELEVANT_ADDITIONS: u8 = 1;
 pub const RELEVANT_REMOVALS: u8 = 2;
 pub const RELEVANT_TEXT: u8 = 4;
 pub const RELEVANT_ALL: u8 = 8;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Side {
+    pub relevant: u8,
+    pub source: NameSource,
+    pub aria_role: bool,
+    pub title_description: bool,
+    pub inline: bool,
+    pub stitch_break: bool,
+    pub list_item: bool,
+    pub block: NodeId,
+}
+
+fn breaks_stitching(element: &Element) -> bool {
+    let tag = element.tag.as_str();
+    matches!(tag, "td" | "th" | "label" | "ins" | "del")
+        || matches!(tag, "a" | "area") && element.attr("href").is_some()
+        || element
+            .aria("role")
+            .and_then(|roles| roles.split_ascii_whitespace().next())
+            .is_some_and(|token| {
+                matches!(
+                    token.to_ascii_lowercase().as_str(),
+                    "gridcell"
+                        | "cell"
+                        | "columnheader"
+                        | "rowheader"
+                        | "suggestion"
+                        | "insertion"
+                        | "deletion"
+                )
+            })
+}
 
 fn relevant(element: &Element) -> u8 {
     let mut bits = 0;
@@ -722,6 +758,19 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
     inline_children(core, id) == Some(true)
 }
 
+fn stitch_block(core: &Core, id: NodeId) -> NodeId {
+    let tree = core.tree();
+    let mut current = tree.flat_parent(id);
+    while let Some(parent) = current {
+        match core.style(parent).map(|style| style.display) {
+            Some(Display::Inline | Display::Contents) => current = tree.flat_parent(parent),
+            _ if inline_children(core, parent) == Some(true) => return parent,
+            _ => return 0,
+        }
+    }
+    0
+}
+
 fn inline_children(core: &Core, id: NodeId) -> Option<bool> {
     let tree = core.tree();
     let mut found = false;
@@ -1092,7 +1141,7 @@ impl Accessibility {
     }
 
     fn drop_node(&mut self, id: NodeId) {
-        self.relevant.remove(&id);
+        self.sides.remove(&id);
         for key in [id, id | POPUP] {
             self.parents.remove(&key);
             if self.nodes.remove(&key).is_some() {
@@ -1115,17 +1164,17 @@ impl Accessibility {
         self.nodes.get(&id)
     }
 
-    pub fn relevant(&self, id: NodeId) -> u8 {
-        self.relevant.get(&id).copied().unwrap_or(0)
+    pub fn side(&self, id: NodeId) -> Side {
+        self.sides.get(&id).copied().unwrap_or_default()
     }
 
-    fn set_relevant(&mut self, id: NodeId, bits: u8) {
-        let previous = if bits == 0 {
-            self.relevant.remove(&id)
+    fn set_side(&mut self, id: NodeId, side: Side) {
+        let previous = if side == Side::default() {
+            self.sides.remove(&id)
         } else {
-            self.relevant.insert(id, bits)
+            self.sides.insert(id, side)
         };
-        if previous.unwrap_or(0) != bits {
+        if previous.unwrap_or_default() != side {
             self.changed.insert(id);
         }
     }
@@ -1502,7 +1551,9 @@ impl Accessibility {
                 let header = children.remove(index);
                 let at = children
                     .iter()
-                    .position(|&child| display(child) != Some(Display::TableCaption))
+                    .position(|&child| {
+                        display(child).is_some_and(|display| display != Display::TableCaption)
+                    })
                     .unwrap_or(children.len());
                 children.insert(at, header);
             }
@@ -1588,6 +1639,13 @@ impl Accessibility {
         let mut node = Node::new(Role::Label);
         node.set_value(text);
         self.carry(id, &mut node);
+        self.set_side(
+            id,
+            Side {
+                block: stitch_block(names.core, id),
+                ..Side::default()
+            },
+        );
         self.put(id, node);
         Exposure::Included
     }
@@ -1604,6 +1662,9 @@ impl Accessibility {
         let element = tree.element(id).expect("element");
         let tag = element.tag.as_str();
         let style = core.style(id);
+        let replaced = !is_pseudo(id)
+            && crate::tree::shows_generated_image(element)
+            && style.is_some_and(|style| style.generated.image().is_some());
         let option_like = ctx.in_select.is_some() && matches!(tag, "option" | "optgroup");
         let blocked = core.is_blocked(id);
         if ctx.leaf
@@ -1684,6 +1745,8 @@ impl Accessibility {
                 (false, true) => Role::TabList,
                 (false, false) => Role::Navigation,
             })
+        } else if replaced {
+            Some(Role::Image)
         } else {
             role::implicit(element, &scope)
         };
@@ -1707,6 +1770,15 @@ impl Accessibility {
                 {
                     Some(Role::LayoutTable)
                 }
+                Some(Role::GenericContainer)
+                    if tag != "li"
+                        && !is_pseudo(id)
+                        && core
+                            .style(id)
+                            .is_some_and(|style| style.generated.list_item) =>
+                {
+                    Some(Role::ListItem)
+                }
                 Some(Role::GenericContainer) if ctx.layout_table && css_table_part(core, id) => {
                     match core.style(id).map(|style| style.display) {
                         Some(Display::TableRow) => Some(Role::LayoutTableRow),
@@ -1717,7 +1789,22 @@ impl Accessibility {
                 Some(Role::Cell | Role::ColumnHeader | Role::RowHeader) if ctx.layout_table => {
                     Some(Role::LayoutTableCell)
                 }
+                Some(Role::GenericContainer)
+                    if element.aria("role").is_none()
+                        && ["popover", "autofocus", "draggable"]
+                            .iter()
+                            .any(|attr| element.attr(attr).is_some()) =>
+                {
+                    Some(Role::Group)
+                }
                 role => role,
+            };
+        }
+        if role == Some(Role::ListItem) {
+            role = match ctx.list_section {
+                Some(Role::DocBibliography) => Some(Role::DocBiblioEntry),
+                Some(Role::DocEndnotes) => Some(Role::DocEndnote),
+                _ => role,
             };
         }
         let exposes = tag == "svg" && svg_exposes_children(tree, id);
@@ -1844,17 +1931,15 @@ impl Accessibility {
             leaf: ctx.leaf
                 || matches!(
                     tag,
-                    "img"
-                        | "hr"
-                        | "progress"
-                        | "meter"
-                        | "option"
-                        | "input"
-                        | "textarea"
-                        | "map"
-                        | "::marker"
+                    "img" | "hr" | "progress" | "meter" | "option" | "input" | "textarea" | "map"
                 )
-                || tag == "svg" && !exposes,
+                || tag == "::marker"
+                    && !tree.children(id).any(|child| {
+                        tree.element(child)
+                            .is_some_and(|child| child.tag == crate::tree::GENERATED_IMAGE)
+                    })
+                || tag == "svg" && !exposes
+                || replaced,
             in_svg: (ctx.in_svg || tag == "svg") && !(element.svg && tag == "foreignObject"),
             unrendered: match tag {
                 _ if !element.svg || ctx.unrendered == Unrendered::Symbol => ctx.unrendered,
@@ -1865,6 +1950,16 @@ impl Accessibility {
             fieldset_disabled: ctx.fieldset_disabled,
             aria_disabled: ctx.aria_disabled || is_true(element, "aria-disabled"),
             list_depth: ctx.list_depth + u32::from(role == Some(Role::List)),
+            dpub_section: match role {
+                Some(section @ (Role::DocBibliography | Role::DocEndnotes)) => Some(section),
+                Some(Role::List) => None,
+                _ => ctx.dpub_section,
+            },
+            list_section: if role == Some(Role::List) {
+                ctx.dpub_section
+            } else {
+                None
+            },
             label_text: !included && (tag == "label" || ctx.label_text),
         };
         let legend_ctx = (tag == "fieldset" && element.attr("disabled").is_some()).then(|| {
@@ -2028,6 +2123,14 @@ impl Accessibility {
                 if is_inside && ends_block {
                     text.truncate(text.trim_end().len());
                 }
+                if !is_custom
+                    && names
+                        .core
+                        .style(id)
+                        .is_some_and(|style| style.generated.marker_image.is_some())
+                {
+                    text = "  ".to_owned();
+                }
                 (text, NameSource::Contents)
             } else {
                 names.name(id, role)
@@ -2056,8 +2159,19 @@ impl Accessibility {
             self.related.insert(id, targets);
         }
         let description = Self::description(names, id, element, source);
+        let title_description = !description.is_empty()
+            && source != NameSource::Title
+            && element
+                .attr("title")
+                .is_some_and(|title| name::normalize(title) == description);
         if !description.is_empty() {
             node.set_description(description);
+        }
+        if let Some(text) = element
+            .aria("aria-roledescription")
+            .filter(|text| role != Role::GenericContainer && !text.is_empty())
+        {
+            node.set_role_description(text);
         }
         let input = (tag == "input").then(|| role::input_type(element));
         if role::is_text_field(role) {
@@ -2070,6 +2184,8 @@ impl Accessibility {
                     .map(|&option| name::option_text(tree, option))
                     .unwrap_or_default(),
             );
+        } else if role == Role::ComboBox {
+            node.set_value(name::normalize(&name::text_content(tree, id)));
         } else if input.as_deref() == Some("file") {
             node.set_value(element.file_status());
         } else if input.as_deref() == Some("color") {
@@ -2103,10 +2219,15 @@ impl Accessibility {
         {
             node.set_placeholder(placeholder);
         }
-        if role == Role::Link
-            && let Some(href) = element.attr("href")
-        {
-            node.set_url(href);
+        if let Some(url) = match (role, tag) {
+            (role, _) if role::is_link(role) => element.attr("href"),
+            (Role::Image | Role::DocCover, "img") => element.attr("src"),
+            _ => None,
+        } {
+            match names.core.base_url().and_then(|base| base.join(url).ok()) {
+                Some(resolved) => node.set_url(String::from(resolved)),
+                None => node.set_url(url),
+            }
         }
         if let Some(range) = range_of(element, role) {
             if range.has_now {
@@ -2240,6 +2361,29 @@ impl Accessibility {
         if let Some(level) = level {
             node.set_level(level);
         }
+        if matches!(
+            role,
+            Role::Cell | Role::GridCell | Role::ColumnHeader | Role::RowHeader
+        ) {
+            let html = matches!(tag, "td" | "th");
+            let span = |attr: &str, aria: &str, max: usize| {
+                let value = if html {
+                    element.attr(attr)
+                } else {
+                    element.aria(aria)
+                };
+                value
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+                    .filter(|span| *span > 0)
+                    .map(|span| span.min(max))
+            };
+            if let Some(rows) = span("rowspan", "aria-rowspan", 65534) {
+                node.set_row_span(rows);
+            }
+            if let Some(columns) = span("colspan", "aria-colspan", 1000) {
+                node.set_column_span(columns);
+            }
+        }
         for (attr, set) in [
             (
                 "aria-posinset",
@@ -2300,7 +2444,25 @@ impl Accessibility {
         if let Some(live) = live {
             node.set_live(live);
         }
-        self.set_relevant(id, if live.is_some() { relevant(element) } else { 0 });
+        self.set_side(
+            id,
+            Side {
+                relevant: if live.is_some() { relevant(element) } else { 0 },
+                source,
+                aria_role: matches!(role::explicit(element), Some(role::Explicit::Role(_))),
+                title_description,
+                inline: names
+                    .core
+                    .style(id)
+                    .is_some_and(|style| style.display == Display::Inline),
+                stitch_break: breaks_stitching(element),
+                list_item: names
+                    .core
+                    .style(id)
+                    .is_some_and(|style| style.generated.list_item),
+                block: 0,
+            },
+        );
         let atomic = element
             .aria("aria-atomic")
             .map_or(implicit_atomic, |value| {
@@ -2333,30 +2495,35 @@ impl Accessibility {
             node.add_action(Action::Focus);
         }
         if !is_disabled {
-            let clickable = matches!(
-                role,
-                Role::Button
-                    | Role::DefaultButton
-                    | Role::Link
-                    | Role::CheckBox
-                    | Role::RadioButton
-                    | Role::Switch
-                    | Role::ListBoxOption
-                    | Role::MenuListOption
-                    | Role::MenuItem
-                    | Role::MenuItemCheckBox
-                    | Role::MenuItemRadio
-                    | Role::Tab
-                    | Role::TreeItem
-                    | Role::DisclosureTriangle
-                    | Role::ComboBox
-                    | Role::ColorWell
-                    | Role::DateInput
-                    | Role::DateTimeInput
-                    | Role::MonthInput
-                    | Role::WeekInput
-                    | Role::TimeInput
-            ) || focusable && !text_like;
+            let clickable =
+                matches!(
+                    role,
+                    Role::Button
+                        | Role::DefaultButton
+                        | Role::Link
+                        | Role::DocBackLink
+                        | Role::DocBiblioRef
+                        | Role::DocGlossRef
+                        | Role::DocNoteRef
+                        | Role::CheckBox
+                        | Role::RadioButton
+                        | Role::Switch
+                        | Role::ListBoxOption
+                        | Role::MenuListOption
+                        | Role::MenuItem
+                        | Role::MenuItemCheckBox
+                        | Role::MenuItemRadio
+                        | Role::Tab
+                        | Role::TreeItem
+                        | Role::DisclosureTriangle
+                        | Role::ComboBox
+                        | Role::ColorWell
+                        | Role::DateInput
+                        | Role::DateTimeInput
+                        | Role::MonthInput
+                        | Role::WeekInput
+                        | Role::TimeInput
+                ) || focusable && !text_like && !matches!(role, Role::Dialog | Role::AlertDialog);
             if clickable {
                 node.add_action(Action::Click);
             }

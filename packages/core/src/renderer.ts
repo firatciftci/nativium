@@ -84,6 +84,7 @@ import {
   Selection,
   selectionHooks,
 } from "./dom/selection.ts";
+import { SMIL_TAGS } from "./dom/smil-timing.ts";
 import { createStringMap } from "./dom/string-map.ts";
 import { inlineStyle } from "./dom/style.ts";
 import { installTextSelection } from "./dom/text-selection.ts";
@@ -238,6 +239,7 @@ const OP = {
   setIntrinsicSize: 25,
   attachFrame: 26,
   setAriaElements: 27,
+  setOrientation: 28,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -283,6 +285,11 @@ export function setDocumentMode(owner: SNDocument, mode: DocumentMode): void {
 }
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
+type FlushListener = (
+  flushed: Flushed,
+  words: Uint32Array,
+  strings: ReadonlyArray<string>,
+) => void;
 export type DOMRectLike = {
   x: number;
   y: number;
@@ -662,7 +669,7 @@ class Bridge {
     { css: string; scope: number | undefined }
   >();
   private readonly elements = new ElementSet();
-  readonly flushListeners = new Set<(flushed: Flushed) => void>();
+  readonly flushListeners = new Set<FlushListener>();
 
   private emitSheet(id: number, css: string, scope: number | undefined): void {
     if (scope == null) this.emit(OP.addSheet, id, this.string(css));
@@ -776,7 +783,8 @@ class Bridge {
         strings: strings.length,
         milliseconds: performance.now() - start,
       };
-      for (const listener of this.flushListeners) listener(flushed);
+      for (const listener of this.flushListeners)
+        listener(flushed, words, strings);
       for (const listener of layoutListeners) listener();
       this.isUnsettled = true;
     }
@@ -843,7 +851,7 @@ export function setNaturalSize(
   bridge.emit(OP.setNaturalSize, id, Math.ceil(width), Math.ceil(height));
 }
 
-export function onFlush(listener: (flushed: Flushed) => void): () => void {
+export function onFlush(listener: FlushListener): () => void {
   bridge.flushListeners.add(listener);
   return () => bridge.flushListeners.delete(listener);
 }
@@ -3183,7 +3191,7 @@ export class SNElement extends SNNode {
   }
 
   get currentCSSZoom(): number {
-    return 1;
+    return cssZoom(this);
   }
 
   getBoundingClientRect(): DOMRect {
@@ -3252,19 +3260,19 @@ export class SNElement extends SNNode {
   get scrollWidth(): number {
     return Math.max(
       this.clientWidth,
-      zoomedInt(scrollSize(this)[0], this === roots().html),
+      zoomedInt(scrollSize(this)[0] / cssZoom(this), this === roots().html),
     );
   }
 
   get scrollHeight(): number {
     return Math.max(
       this.clientHeight,
-      zoomedInt(scrollSize(this)[1], this === roots().html),
+      zoomedInt(scrollSize(this)[1] / cssZoom(this), this === roots().html),
     );
   }
 
   get scrollTop(): number {
-    return scrollPositionOf(this).y;
+    return scrollPositionOf(this).y / cssZoom(this);
   }
 
   set scrollTop(y: number) {
@@ -3272,13 +3280,13 @@ export class SNElement extends SNNode {
     if (scroller == null) return;
     scrollWith(
       scroller,
-      { x: slots(scroller).scrollPosition.x, y },
+      { x: slots(scroller).scrollPosition.x, y: y * cssZoom(this) },
       { kind: "end", x: false, y: true },
     );
   }
 
   get scrollLeft(): number {
-    return scrollPositionOf(this).x;
+    return scrollPositionOf(this).x / cssZoom(this);
   }
 
   set scrollLeft(x: number) {
@@ -3286,7 +3294,7 @@ export class SNElement extends SNNode {
     if (scroller == null) return;
     scrollWith(
       scroller,
-      { x, y: slots(scroller).scrollPosition.y },
+      { x: x * cssZoom(this), y: slots(scroller).scrollPosition.y },
       { kind: "end", x: true, y: false },
     );
   }
@@ -3297,15 +3305,20 @@ export class SNElement extends SNNode {
   ): void {
     const scroller = scrollerOf(this);
     if (scroller == null) return;
+    const zoom = cssZoom(this);
     if (typeof x === "number") {
-      scrollWith(scroller, { x, y }, { kind: "end", x: true, y: true });
+      scrollWith(
+        scroller,
+        { x: x * zoom, y: y * zoom },
+        { kind: "end", x: true, y: true },
+      );
       return;
     }
     scrollWith(
       scroller,
       {
-        x: x.left ?? slots(scroller).scrollPosition.x,
-        y: x.top ?? slots(scroller).scrollPosition.y,
+        x: x.left == null ? slots(scroller).scrollPosition.x : x.left * zoom,
+        y: x.top == null ? slots(scroller).scrollPosition.y : x.top * zoom,
       },
       { kind: "end", x: x.left != null, y: x.top != null },
       x.behavior,
@@ -3326,8 +3339,9 @@ export class SNElement extends SNNode {
     const delta = typeof x === "number" ? { left: x, top: y } : x;
     const scroller = scrollerOf(this);
     if (scroller == null) return;
-    const dx = delta.left ?? 0;
-    const dy = delta.top ?? 0;
+    const zoom = cssZoom(this);
+    const dx = (delta.left ?? 0) * zoom;
+    const dy = (delta.top ?? 0) * zoom;
     const { x: left, y: top } = slots(scroller).scrollPosition;
     scrollWith(
       scroller,
@@ -4457,11 +4471,15 @@ for (const name of ["HTMLElement", "SVGElement", "MathMLElement"])
     handlerDescriptors(GLOBAL_EVENTS, name),
   );
 
+export const smilPresence = { isPresent: false };
+
 function newElement(
   nodeId: number,
   tag: string,
   namespace: string | null = HTML_NAMESPACE,
 ): SNElement {
+  if (namespace === SVG_NAMESPACE && SMIL_TAGS.has(tag))
+    smilPresence.isPresent = true;
   return Reflect.construct(
     SNElement,
     [nodeId, tag, namespace],
@@ -4510,6 +4528,11 @@ function nodeAt(id: number, parentId: number | null): SNNode | null {
   for (const child of nodesOf(parent))
     if (slots(child).nodeId === id) return child;
   return null;
+}
+
+function cssZoom(element: SNElement): number {
+  if (!element.isConnected) return 1;
+  return textQuery<number>({ op: "zoom", id: slots(element).nodeId }) ?? 1;
 }
 
 function offsetOf(
@@ -6217,11 +6240,14 @@ function clientSize(element: SNElement): [width: number, height: number] {
     const [width = 0, height = 0] = frameViewport(owner).slice(2);
     return [width, height];
   }
-  const { width, height } = element.getBoundingClientRect();
-  return [
-    width - borderOf(element, "left") - borderOf(element, "right"),
-    height - borderOf(element, "top") - borderOf(element, "bottom"),
-  ];
+  if (!element.isConnected) return [0, 0];
+  layoutRead();
+  return (
+    textQuery<[number, number]>({
+      op: "client",
+      id: slots(element).nodeId,
+    }) ?? [0, 0]
+  );
 }
 
 type Smooth = {
@@ -10804,13 +10830,20 @@ function accessibilityClick(target: SNElement): void {
     buttons: 1,
   });
   const isMouseSuppressed = down.defaultPrevented;
-  if (!isMouseSuppressed)
-    fire(target, "mousedown", {
-      ...at,
-      bubbles: true,
-      cancelable: true,
-      buttons: 1,
-    });
+  const mousedown = isMouseSuppressed
+    ? null
+    : fire(target, "mousedown", {
+        ...at,
+        bubbles: true,
+        cancelable: true,
+        buttons: 1,
+      });
+  if (
+    mousedown != null &&
+    !mousedown.defaultPrevented &&
+    profile() === "android"
+  )
+    moveFocus(target);
   fire(target, "pointerup", {
     ...at,
     bubbles: true,
@@ -10841,6 +10874,7 @@ function attributeNumber(
 }
 
 function didStepAria(element: SNElement, direction: number): boolean {
+  if (profile() === "android") return false;
   const isVertical =
     slots(element).attributes.get("aria-orientation") === "vertical" ||
     slots(element).attributes.get("role") === "spinbutton";
@@ -10875,19 +10909,29 @@ function didStepRange(element: SNElement, direction: number): boolean {
   return true;
 }
 
-function didScrollPage(element: SNElement, dx: number, dy: number): boolean {
+function didScrollPage(
+  element: SNElement,
+  dx: number,
+  dy: number,
+  share: string,
+): boolean {
   const scroller = element === body ? html : element;
   const [width = 0, height = 0] =
     scroller === html
       ? (nativeHost()?.viewport?.() ?? [0, 0])
       : [scroller.clientWidth, scroller.clientHeight];
+  const fraction = share === "" ? 1 : Number(share);
   const { x, y } = slots(scroller).scrollPosition;
   scrollWith(
     scroller,
-    { x: x + dx * width, y: y + dy * height },
+    {
+      x: x + dx * Math.max(Math.trunc(width * fraction), 1),
+      y: y + dy * Math.max(Math.trunc(height * fraction), 1),
+    },
     { kind: "page", dx, dy },
   );
-  return true;
+  const after = slots(scroller).scrollPosition;
+  return after.x !== x || after.y !== y;
 }
 
 function didFocus(element: SNElement): boolean {
@@ -10902,12 +10946,8 @@ function didClick(element: SNElement): boolean {
   return true;
 }
 
-function didToggle(element: SNElement, isExpand: boolean): boolean {
-  const isOpen =
-    slots(element).tag === "summary"
-      ? (slots(detailsOf(element))?.attributes.has("open") ?? false)
-      : slots(element).attributes.get("aria-expanded") === "true";
-  if (isOpen === isExpand || hasDisabledFlag(element)) return false;
+function didToggle(element: SNElement): boolean {
+  if (hasDisabledFlag(element)) return false;
   accessibilityClick(element);
   return true;
 }
@@ -10938,15 +10978,15 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     },
     increment: (element) => didStepRange(element, 1),
     decrement: (element) => didStepRange(element, -1),
-    expand: (element) => didToggle(element, true),
-    collapse: (element) => didToggle(element, false),
+    expand: didToggle,
+    collapse: didToggle,
     setValue: didSetValue,
     paste: didPaste,
     history: didChangeHistory,
-    scrollUp: (element) => didScrollPage(element, 0, -1),
-    scrollDown: (element) => didScrollPage(element, 0, 1),
-    scrollLeft: (element) => didScrollPage(element, -1, 0),
-    scrollRight: (element) => didScrollPage(element, 1, 0),
+    scrollUp: (element, share) => didScrollPage(element, 0, -1, share),
+    scrollDown: (element, share) => didScrollPage(element, 0, 1, share),
+    scrollLeft: (element, share) => didScrollPage(element, -1, 0, share),
+    scrollRight: (element, share) => didScrollPage(element, 1, 0, share),
     scrollIntoView: (element) => {
       element.scrollIntoView();
       return true;
@@ -11607,19 +11647,37 @@ function sourceOf(element: SNElement): string {
   return src === "" ? "" : resolveURL(src, element);
 }
 
+function isReadable(url: string, element: SNElement): boolean {
+  try {
+    const resolved = new URL(url, element.baseURI);
+    return (
+      resolved.protocol === "data:" ||
+      resolved.protocol === "blob:" ||
+      resolved.origin === new URL(element.baseURI).origin ||
+      slots(element).attributes.has("crossorigin")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function hostLoaded(
   id: number,
   width: number,
   height: number,
   intrinsic?: [width: number, height: number, ratio: number],
+  orientation = 1,
 ): void {
   const element = bridge.element(id);
   if (element == null) return;
   if (!isImageSource(element)) {
     bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
     const url = /^url\("(.*)"\)$/.exec(computedOf(element, "content"))?.[1];
-    if (url != null)
+    if (url != null) {
+      if (orientation > 1 && isReadable(url, element))
+        bridge.emit(OP.setOrientation, id, orientation);
       imageLoaded(element, id, resolveURL(url, element), width, height, "css");
+    }
     return;
   }
   slots(element).imageWidth = width;
@@ -11630,6 +11688,8 @@ export function hostLoaded(
   imageLoads.delete(element);
   if (record != null) finishImage(record);
   bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
+  if (orientation > 1 && isReadable(slots(element).sourceURL, element))
+    bridge.emit(OP.setOrientation, id, orientation);
   imageLoaded(element, id, slots(element).sourceURL, width, height);
   if (intrinsic != null) {
     const floats = Float32Array.from(intrinsic);

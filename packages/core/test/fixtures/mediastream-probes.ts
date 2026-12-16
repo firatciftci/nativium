@@ -155,7 +155,11 @@ export async function playback(): Promise<unknown> {
     video.videoWidth,
     video.videoHeight,
   ];
+  const deadline = performance.now() + 5000;
   await new Promise((resolve) => setTimeout(resolve, 300));
+  const isWaiting = (): boolean =>
+    (updates === 0 || video.currentTime === 0) && performance.now() < deadline;
+  while (isWaiting()) await new Promise((resolve) => setTimeout(resolve, 50));
   const playing = [
     video.paused,
     video.readyState,

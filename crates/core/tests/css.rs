@@ -918,6 +918,20 @@ fn placeholder_rules_style_only_the_placeholder_of_text_fields() {
 }
 
 #[test]
+fn webkit_input_placeholder_styles_the_placeholder() {
+    let mut b = Builder::new();
+    b.sheet(".field::-webkit-input-placeholder { color: rgb(0 0 255); }");
+    let field = b.element(BODY, "input", &[("class", "field"), ("placeholder", "x")]);
+    let mut core = b.core();
+    core.update();
+    let placeholder = core
+        .style(field)
+        .and_then(|style| style.placeholder.clone())
+        .expect("field placeholder");
+    assert!(close(placeholder.color.b, 1.0) && close(placeholder.color.r, 0.0));
+}
+
+#[test]
 fn computed_values_cover_every_supported_property() {
     let mut b = Builder::new();
     b.sheet(
@@ -2693,6 +2707,131 @@ fn scrollbar_width_none_hides_scroll_indicators() {
             Some(0)
         );
         assert_ne!(scroll(shown), Some(0));
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn border_image_pieces_follow_the_repeat_rules() {
+    use nativium_core::paint::border_image_pieces;
+    let area = [0.0, 0.0, 80.0, 60.0];
+    let stretch = border_image_pieces([30.0, 30.0], [10.0; 4], false, [10.0; 4], area, [0, 0]);
+    assert_eq!(stretch.len(), 8);
+    assert_eq!(stretch[4].source, [10.0, 0.0, 10.0, 10.0]);
+    assert_eq!(stretch[4].dest, [10.0, 0.0, 60.0, 10.0]);
+    assert_eq!(stretch[4].tile, [60.0, 10.0]);
+    let repeat = border_image_pieces([30.0, 30.0], [10.0; 4], true, [5.0; 4], area, [1, 1]);
+    assert_eq!(repeat.len(), 9);
+    assert_eq!(repeat[4].tile, [5.0, 5.0]);
+    assert_eq!(repeat[4].start, [2.5, 0.0]);
+    assert_eq!(repeat[8].tile, [5.0, 5.0]);
+    let round = border_image_pieces([30.0, 30.0], [10.0; 4], false, [8.0; 4], area, [2, 2]);
+    assert_eq!(round[4].tile, [64.0 / 8.0, 8.0]);
+    assert_eq!(round[6].tile, [8.0, 44.0 / 6.0]);
+    let space = border_image_pieces([30.0, 30.0], [10.0; 4], false, [7.0; 4], area, [3, 3]);
+    assert_eq!(space[4].tile, [7.0, 7.0]);
+    assert_eq!(space[4].start[0], 7.0 + (66.0 - 63.0) / 10.0);
+    assert_eq!(space[4].step[0], 7.0 + 0.3);
+    let crowded = border_image_pieces([30.0, 30.0], [10.0; 4], false, [50.0; 4], area, [0, 0]);
+    assert!(
+        crowded[0].dest[2..]
+            .iter()
+            .all(|side| (side - 30.0).abs() < 1e-4)
+    );
+}
+
+#[test]
+fn border_image_edge_widths_snap_like_blink() {
+    use nativium_core::paint::snap_edge_widths;
+    assert_eq!(
+        snap_edge_widths([10.5; 4], [0.0, 0.0, 42.0, 42.0]),
+        [10.0; 4]
+    );
+    assert_eq!(
+        snap_edge_widths([10.5, 21.0, 10.5, 21.0], [0.0, 0.0, 42.0, 21.0]),
+        [11.0, 21.0, 10.0, 21.0]
+    );
+}
+
+#[test]
+fn background_attachment_places_layers_against_the_viewport_and_the_scrolled_content() {
+    use nativium_core::ffi::{
+        sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
+        sn_core_set_scroll, sn_core_tick_scrolled,
+    };
+    let css = "body { margin: 0; }
+               .fixed { margin: 50px 0 0 20px; width: 100px; height: 100px;
+                 background: linear-gradient(red, blue) fixed; }
+               .local { width: 100px; height: 100px; border: 5px solid; padding: 10px;
+                 overflow: auto; background: linear-gradient(red, blue) local content-box; }
+               .tall { height: 300px; }";
+    let strings = [
+        str_of(css),
+        str_of("div"),
+        str_of("class"),
+        str_of("fixed"),
+        str_of("local"),
+        str_of("tall"),
+    ];
+    let (fixed, local, tall) = (2, 3, 4);
+    let mut words = vec![op::ADD_SHEET, 1, 0];
+    for (id, class) in [(fixed, 3), (local, 4), (tall, 5)] {
+        words.extend([op::CREATE_ELEMENT, id, 1, op::SET_ATTR, id, 2, class]);
+    }
+    words.extend([
+        op::INSERT,
+        BODY,
+        fixed,
+        op::NONE,
+        op::INSERT,
+        BODY,
+        local,
+        op::NONE,
+        op::INSERT,
+        local,
+        tall,
+        op::NONE,
+    ]);
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        sn_core_changes(core);
+        let paint = sn_core_paint(core, fixed);
+        let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
+        assert_eq!(layer.origin[..2], [-20.0, -50.0]);
+        let paint = sn_core_paint(core, local);
+        let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
+        assert_eq!((layer.origin, layer.clip), ([15.0, 15.0, 100.0, 300.0], 2));
+        assert!(sn_core_set_scroll(core, local, 0.0, 30.0));
+        sn_core_tick_scrolled(core, 0.0);
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        assert!(nodes.iter().any(|node| node.id == local));
+        let paint = sn_core_paint(core, local);
+        let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
+        assert_eq!(layer.origin, [15.0, -15.0, 100.0, 300.0]);
+        let paint = sn_core_paint(core, fixed);
+        let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
+        assert_eq!(layer.origin[..2], [-20.0, -50.0]);
+        assert!(sn_core_set_scroll(
+            core,
+            nativium_core::tree::HTML,
+            0.0,
+            40.0
+        ));
+        sn_core_tick_scrolled(core, 0.0);
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        assert!(nodes.iter().any(|node| node.id == fixed));
+        let paint = sn_core_paint(core, fixed);
+        let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
+        assert_eq!(layer.origin[..2], [-20.0, -10.0]);
         sn_core_free(core);
     }
 }

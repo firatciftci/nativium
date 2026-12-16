@@ -1,3 +1,5 @@
+pub mod audio;
+pub mod recorder;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
@@ -20,6 +22,12 @@ pub struct RenderNode {
     pub width: f64,
     pub height: f64,
     pub text: Option<String>,
+}
+
+#[napi(object)]
+pub struct ReplacedImage {
+    pub node: u32,
+    pub url: String,
 }
 
 #[napi(object)]
@@ -378,6 +386,18 @@ impl Core {
     }
 
     #[napi]
+    pub fn replaced_images(&self) -> Vec<ReplacedImage> {
+        self.inner
+            .replaced_images()
+            .into_iter()
+            .map(|(node, url)| ReplacedImage {
+                node,
+                url: url.to_string(),
+            })
+            .collect()
+    }
+
+    #[napi]
     pub fn set_image_data(&mut self, url: String, data: Option<Buffer>) {
         let picture = data.and_then(|data| nativium_core::mask::Picture::decode(&data));
         self.inner.set_picture(&url, picture);
@@ -560,7 +580,7 @@ impl Core {
 
     #[napi]
     pub fn svg(&mut self, id: u32) -> Option<Svg> {
-        let list = self.inner.drawing(id)?.clone();
+        let list = self.inner.svg_geometry(id)?.clone();
         Some(Svg {
             key: self.inner.drawing_key(id).to_string(),
             commands: list
@@ -1104,6 +1124,50 @@ pub mod tracks {
             PHASE.fetch_add(7, Ordering::Relaxed),
             0,
         );
+    }
+
+    #[napi]
+    pub fn track_audio_source(sample_rate: u32, channels: u32) -> Vec<u32> {
+        let source = core::sn_source_create(
+            core::KIND_AUDIO,
+            core::SnTrackSource {
+                context: std::ptr::null_mut(),
+                stop: None,
+                release: None,
+            },
+        );
+        core::sn_source_set_settings(
+            source,
+            core::SnTrackSettings {
+                width: 0,
+                height: 0,
+                frame_rate: 0.0,
+                sample_rate,
+                channel_count: channels,
+            },
+        );
+        vec![source, core::sn_track_create(source)]
+    }
+
+    #[napi]
+    pub fn track_source_push_audio(
+        source: u32,
+        samples: napi::bindgen_prelude::Int16Array,
+        channels: u32,
+        sample_rate: u32,
+        timestamp_us: f64,
+    ) {
+        if channels == 0 {
+            return;
+        }
+        let frame = core::SnAudioFrame {
+            samples: samples.as_ptr(),
+            frames: samples.len() as u32 / channels,
+            channels,
+            sample_rate,
+            timestamp_us: timestamp_us as i64,
+        };
+        unsafe { core::sn_source_push_audio(source, &frame) };
     }
 
     #[napi]

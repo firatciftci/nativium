@@ -52,6 +52,7 @@
     "@nativium/push": "workspace:*",
     "@nativium/svelte": "workspace:*",
     "@nativium/vite": "workspace:*",
+    "@sinonjs/fake-timers": "15.5.0",
     "@tanstack/query-async-storage-persister": "5.108.7",
     "@tanstack/query-core": "5.108.7",
     "@tanstack/query-persist-client-core": "5.108.7",

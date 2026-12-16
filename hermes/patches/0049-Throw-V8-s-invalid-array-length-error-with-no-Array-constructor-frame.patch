@@ -1,0 +1,147 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 09:46:27 -0500
+Subject: [PATCH] Throw V8's invalid array length error with no Array
+ constructor frame
+
+---
+ lib/VM/JSError.cpp                  |  3 ++-
+ lib/VM/JSLib/Array.cpp              | 16 ++++++++--------
+ test/hermes/array-length-error.js   | 27 +++++++++++++++++++++++++++
+ test/hermes/stack-builtin-frames.js |  2 +-
+ 4 files changed, 38 insertions(+), 10 deletions(-)
+ create mode 100644 test/hermes/array-length-error.js
+
+diff --git a/lib/VM/JSError.cpp b/lib/VM/JSError.cpp
+index 69520a9e..7f23bdbc 100644
+--- a/lib/VM/JSError.cpp
++++ b/lib/VM/JSError.cpp
+@@ -557,7 +557,8 @@ static bool isOmittedNative(HermesValue callee) {
+     return false;
+   NativeFunctionPtr ptr = native->getFunctionPtr();
+   return ptr == functionPrototypeCall || ptr == functionPrototypeApply ||
+-      ptr == reflectApply || ptr == reflectConstruct;
++      ptr == reflectApply || ptr == reflectConstruct ||
++      ptr == arrayConstructor;
+ }
+ 
+ /// \return whether \p name is an IdentifierName. Every non-ASCII character
+diff --git a/lib/VM/JSLib/Array.cpp b/lib/VM/JSLib/Array.cpp
+index 33ae7347..11b1bee0 100644
+--- a/lib/VM/JSLib/Array.cpp
++++ b/lib/VM/JSLib/Array.cpp
+@@ -603,7 +603,7 @@ CallResult<HermesValue> arrayConstructor(void *, Runtime &runtime) {
+     double number = args.getArg(0).getNumber();
+     uint32_t len = truncateToUInt32(number);
+     if (len != number) {
+-      return runtime.raiseRangeError("invalid array length");
++      return runtime.raiseRangeError("Invalid array length");
+     }
+ 
+     auto st = JSArray::setLengthProperty(lv.self, runtime, len);
+@@ -722,7 +722,7 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
+   // We use a JSArray to store intermediate strings, which is limited to
+   // uint32_t elements.
+   if (len > UINT32_MAX) {
+-    return runtime.raiseRangeError("invalid array length");
++    return runtime.raiseRangeError("Invalid array length");
+   }
+   uint32_t len32 = static_cast<uint32_t>(len);
+ 
+@@ -993,7 +993,7 @@ static CallResult<HermesValue> arraySpeciesCreate(
+     return constructArraySpecies(runtime, runtime.makeHandle(*ctorRes), length);
+   }
+   if (LLVM_UNLIKELY(length > std::numeric_limits<uint32_t>::max())) {
+-    return runtime.raiseRangeError("invalid array length");
++    return runtime.raiseRangeError("Invalid array length");
+   }
+   auto arrRes = JSArray::create(runtime, length, length);
+   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+@@ -1329,7 +1329,7 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
+   // Update the array's length. We never expect this to fail since we just
+   // created the array.
+   if (n > UINT32_MAX) {
+-    return runtime.raiseRangeError("invalid array length");
++    return runtime.raiseRangeError("Invalid array length");
+   }
+   auto res =
+       JSArray::setLengthProperty(lv.A, runtime, static_cast<uint32_t>(n));
+@@ -4734,7 +4734,7 @@ CallResult<HermesValue> arrayPrototypeToReversed(void *, Runtime &runtime) {
+   // 3. Let A be ArrayCreate(len).
+   uint32_t len32 = truncateToUInt32(len);
+   if (LLVM_UNLIKELY(len32 != len)) {
+-    return runtime.raiseRangeError("invalid array length");
++    return runtime.raiseRangeError("Invalid array length");
+   }
+   auto ARes = JSArray::create(runtime, 0, 0);
+   if (LLVM_UNLIKELY(ARes == ExecutionStatus::EXCEPTION)) {
+@@ -4950,7 +4950,7 @@ CallResult<HermesValue> arrayPrototypeToSpliced(void *, Runtime &runtime) {
+   // 13. Let A be ArrayCreate(len).
+   uint32_t lenAfterInsert32 = truncateToUInt32(lenAfterInsert);
+   if (LLVM_UNLIKELY(lenAfterInsert32 != lenAfterInsert)) {
+-    return runtime.raiseRangeError("invalid array length");
++    return runtime.raiseRangeError("Invalid array length");
+   }
+   auto ARes = JSArray::create(runtime, lenAfterInsert32, lenAfterInsert32);
+   if (LLVM_UNLIKELY(ARes == ExecutionStatus::EXCEPTION)) {
+@@ -5067,7 +5067,7 @@ CallResult<HermesValue> arrayPrototypeWith(void *, Runtime &runtime) {
+   // 7. Let A be ArrayCreate(len).
+   uint32_t len32 = truncateToUInt32(len);
+   if (LLVM_UNLIKELY(len32 != len)) {
+-    return runtime.raiseRangeError("invalid array length");
++    return runtime.raiseRangeError("Invalid array length");
+   }
+   auto ARes = JSArray::create(runtime, len32, len32);
+   if (LLVM_UNLIKELY(ARes == ExecutionStatus::EXCEPTION)) {
+@@ -5380,7 +5380,7 @@ CallResult<HermesValue> arrayFrom(void *, Runtime &runtime) {
+     //  a. Let A be ArrayCreate(len).
+     uint32_t len32 = truncateToUInt32(len);
+     if (LLVM_UNLIKELY(len32 != len)) {
+-      return runtime.raiseRangeError("invalid array length");
++      return runtime.raiseRangeError("Invalid array length");
+     }
+     auto arrRes = JSArray::create(runtime, len, len);
+     if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+diff --git a/test/hermes/array-length-error.js b/test/hermes/array-length-error.js
+new file mode 100644
+index 00000000..261e3c15
+--- /dev/null
++++ b/test/hermes/array-length-error.js
+@@ -0,0 +1,27 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O -fno-inline %s 2>/dev/null | %FileCheck --match-full-lines %s
++
++// An invalid array length throws V8's RangeError, and the Array constructor
++// leaves no frame of its own. The expected output is Chromium's, with the
++// script's own location as F.
++var __out = [];
++function __s(st) { return st.split("\n").slice(0, 3).map(function (l) { return l.trim().replace(/[^ (]*\/[^ :)]*/g, "F"); }).join(" | "); }
++function t(label, f) { try { f(); __out.push(label + ": no throw"); } catch (e) { __out.push(label + ": " + __s(e.stack)); } }
++t("new Array(-1)", function () { new Array(-1); });
++t("Array(1.5)", function () { Array(1.5); });
++t("new Array(2 ** 32)", function () { new Array(2 ** 32); });
++t("length = -1", function () { [].length = -1; });
++t("Array.of", function () { return Array.of(1); });
++if (typeof print === "function") for (var line of __out) print(line);
++
++// CHECK: new Array(-1): RangeError: Invalid array length | at F:16:34 | at t (F:15:30)
++// CHECK-NEXT: Array(1.5): RangeError: Invalid array length | at F:17:31 | at t (F:15:30)
++// CHECK-NEXT: new Array(2 ** 32): RangeError: Invalid array length | at F:18:39 | at t (F:15:30)
++// CHECK-NEXT: length = -1: RangeError: Invalid array length | at F:19:42 | at t (F:15:30)
++// CHECK-NEXT: Array.of: no throw
+diff --git a/test/hermes/stack-builtin-frames.js b/test/hermes/stack-builtin-frames.js
+index 9c5469fe..e2daf6e5 100644
+--- a/test/hermes/stack-builtin-frames.js
++++ b/test/hermes/stack-builtin-frames.js
+@@ -86,4 +86,4 @@ print(
+ // CHECK-NEXT: staticThrow: at JSON.parse (<anonymous>) | at staticThrow
+ // CHECK-NEXT: nullCall: at nullCall
+ // CHECK-NEXT: builtinThrow: at Array.reduceRight (<anonymous>) | at builtinThrow
+-// CHECK-NEXT: newArray: at new Array (<anonymous>) | at newArray
++// CHECK-NEXT: newArray: at newArray

@@ -53,6 +53,7 @@ export const PROPERTIES = [
   "background-repeat",
   "background-clip",
   "background-origin",
+  "background-attachment",
   "transform",
   "translate",
   "scale",
@@ -69,6 +70,13 @@ export const PROPERTIES = [
   "clip",
   "scrollbar-width",
   "scroll-behavior",
+  "border-image",
+  "-webkit-border-image",
+  "border-image-source",
+  "border-image-slice",
+  "border-image-width",
+  "border-image-outset",
+  "border-image-repeat",
   "clip-path",
   "clip-rule",
   "text-anchor",
@@ -169,6 +177,7 @@ export const PROPERTIES = [
   "column-gap",
   "overflow-x",
   "overflow-y",
+  "overflow-clip-margin",
   "aspect-ratio",
   "text-align",
   "white-space",
@@ -214,6 +223,7 @@ export const PROPERTIES = [
   "-webkit-box-align",
   "-webkit-box-direction",
   "object-fit",
+  "image-orientation",
   "object-position",
   "inset-inline-start",
   "margin-block-end",
@@ -389,8 +399,13 @@ export function isSameStyle(
   );
 }
 
-export const SEEK_FIXTURES = ["Seek", "Interpolation", "FontAxes"];
-export const SCROLL_FIXTURES = ["Timelines"];
+export const SEEK_FIXTURES = [
+  "Seek",
+  "Interpolation",
+  "FontAxes",
+  "MotionPathSeek",
+];
+export const SCROLL_FIXTURES = ["Timelines", "TimelineScope"];
 export const SCROLL_OFFSETS = [0, 60, 150, 320, 2000];
 export const PAINT_FIXTURES = [
   "Stacking",
@@ -404,6 +419,7 @@ export const PAINT_FIXTURES = [
   "ClipProxies",
   "IntersectingPlanes",
   "SvgForeignOrder",
+  "SvgEmptyViewport",
   "SvgPointerEvents",
   "SvgTextHits",
   "SvgTextOrientation",
@@ -448,4 +464,9 @@ export const SEEK_PROPERTIES = [
   "font-variation-settings",
   "font-stretch",
   "baseline-shift",
+  "offset-path",
+  "offset-distance",
+  "offset-position",
+  "offset-anchor",
+  "offset-rotate",
 ];

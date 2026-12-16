@@ -9,12 +9,20 @@ struct MediaCueRun: Sendable, Equatable {
   var bold: Bool
   var italic: Bool
   var underline: Bool
+  var through: Bool
+  var color: [Double]
+  var background: [Double]
+  var size: Double
 
-  init(text: String, bold: Bool, italic: Bool, underline: Bool) {
+  init(text: String, bold: Bool, italic: Bool, underline: Bool, through: Bool, color: [Double], background: [Double], size: Double) {
     self.text = text
     self.bold = bold
     self.italic = italic
     self.underline = underline
+    self.through = through
+    self.color = color
+    self.background = background
+    self.size = size
   }
 }
 
@@ -24,6 +32,10 @@ extension MediaCueRun: NativeRecord {
     self.bold = try r.bool()
     self.italic = try r.bool()
     self.underline = try r.bool()
+    self.through = try r.bool()
+    self.color = try r.array { (r: inout NativeReader) throws in try r.f64() }
+    self.background = try r.array { (r: inout NativeReader) throws in try r.f64() }
+    self.size = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
@@ -31,6 +43,10 @@ extension MediaCueRun: NativeRecord {
     w.bool(self.bold)
     w.bool(self.italic)
     w.bool(self.underline)
+    w.bool(self.through)
+    try w.array(self.color) { (w: inout NativeWriter, x) throws in w.f64(x) }
+    try w.array(self.background) { (w: inout NativeWriter, x) throws in w.f64(x) }
+    w.f64(self.size)
   }
 }
 
@@ -270,6 +286,32 @@ extension MediaPoster: NativeRecord {
   }
 }
 
+struct MediaPicture: Sendable, Equatable {
+  var active: Bool
+  var width: Double
+  var height: Double
+
+  init(active: Bool, width: Double, height: Double) {
+    self.active = active
+    self.width = width
+    self.height = height
+  }
+}
+
+extension MediaPicture: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    self.active = try r.bool()
+    self.width = try r.f64()
+    self.height = try r.f64()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.bool(self.active)
+    w.f64(self.width)
+    w.f64(self.height)
+  }
+}
+
 struct MediaFrame: Sendable, Equatable {
   var id: Int
   var width: Int
@@ -296,11 +338,76 @@ extension MediaFrame: NativeRecord {
   }
 }
 
+struct MediaQuality: Sendable, Equatable {
+  var total: Int
+  var dropped: Int
+
+  init(total: Int, dropped: Int) {
+    self.total = total
+    self.dropped = dropped
+  }
+}
+
+extension MediaQuality: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    self.total = try r.int()
+    self.dropped = try r.int()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    try w.int(self.total)
+    try w.int(self.dropped)
+  }
+}
+
+struct MediaSourceFormat: Sendable, Equatable {
+  var kind: String
+  var codec: String
+  var config: Data
+  var width: Double
+  var height: Double
+  var channels: Double
+  var rate: Double
+
+  init(kind: String, codec: String, config: Data, width: Double, height: Double, channels: Double, rate: Double) {
+    self.kind = kind
+    self.codec = codec
+    self.config = config
+    self.width = width
+    self.height = height
+    self.channels = channels
+    self.rate = rate
+  }
+}
+
+extension MediaSourceFormat: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    self.kind = try r.string()
+    self.codec = try r.string()
+    self.config = try r.buffer()
+    self.width = try r.f64()
+    self.height = try r.f64()
+    self.channels = try r.f64()
+    self.rate = try r.f64()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.string(self.kind)
+    w.string(self.codec)
+    w.buffer(self.config)
+    w.f64(self.width)
+    w.f64(self.height)
+    w.f64(self.channels)
+    w.f64(self.rate)
+  }
+}
+
 struct SnMediaProps: Sendable, Equatable {
   var kind: String
   var src: String
   var track: Int
   var controls: Bool
+  var controlsList: String
   var poster: String
   var showPoster: Bool
   var playing: Bool
@@ -312,12 +419,18 @@ struct SnMediaProps: Sendable, Equatable {
   var position: [Double]
   var rendering: String
   var cues: [MediaCue]
+  var source: Int
+  var tap: Int
+  var sourceDuration: Double
+  var sourceEnded: Bool
+  var sourceTracks: Int
 
-  init(kind: String, src: String, track: Int, controls: Bool, poster: String, showPoster: Bool, playing: Bool, muted: Bool, volume: Double, rate: Double, preload: String, fit: String, position: [Double], rendering: String, cues: [MediaCue]) {
+  init(kind: String, src: String, track: Int, controls: Bool, controlsList: String, poster: String, showPoster: Bool, playing: Bool, muted: Bool, volume: Double, rate: Double, preload: String, fit: String, position: [Double], rendering: String, cues: [MediaCue], source: Int, tap: Int, sourceDuration: Double, sourceEnded: Bool, sourceTracks: Int) {
     self.kind = kind
     self.src = src
     self.track = track
     self.controls = controls
+    self.controlsList = controlsList
     self.poster = poster
     self.showPoster = showPoster
     self.playing = playing
@@ -329,6 +442,11 @@ struct SnMediaProps: Sendable, Equatable {
     self.position = position
     self.rendering = rendering
     self.cues = cues
+    self.source = source
+    self.tap = tap
+    self.sourceDuration = sourceDuration
+    self.sourceEnded = sourceEnded
+    self.sourceTracks = sourceTracks
   }
 }
 
@@ -338,6 +456,7 @@ extension SnMediaProps: NativeRecord {
     self.src = try r.string()
     self.track = try r.int()
     self.controls = try r.bool()
+    self.controlsList = try r.string()
     self.poster = try r.string()
     self.showPoster = try r.bool()
     self.playing = try r.bool()
@@ -349,6 +468,11 @@ extension SnMediaProps: NativeRecord {
     self.position = try r.array { (r: inout NativeReader) throws in try r.f64() }
     self.rendering = try r.string()
     self.cues = try r.array { (r: inout NativeReader) throws in try MediaCue(reading: &r) }
+    self.source = try r.int()
+    self.tap = try r.int()
+    self.sourceDuration = try r.f64()
+    self.sourceEnded = try r.bool()
+    self.sourceTracks = try r.int()
   }
 
   func write(to w: inout NativeWriter) throws {
@@ -356,6 +480,7 @@ extension SnMediaProps: NativeRecord {
     w.string(self.src)
     try w.int(self.track)
     w.bool(self.controls)
+    w.string(self.controlsList)
     w.string(self.poster)
     w.bool(self.showPoster)
     w.bool(self.playing)
@@ -367,6 +492,11 @@ extension SnMediaProps: NativeRecord {
     try w.array(self.position) { (w: inout NativeWriter, x) throws in w.f64(x) }
     w.string(self.rendering)
     try w.array(self.cues) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
+    try w.int(self.source)
+    try w.int(self.tap)
+    w.f64(self.sourceDuration)
+    w.bool(self.sourceEnded)
+    try w.int(self.sourceTracks)
   }
 }
 
@@ -400,7 +530,7 @@ protocol SnMediaSpec: NativeModule {
 extension SnMediaSpec {
   static var nativeName: String { "sn.media" }
 
-  static var nativeHash: String { "4a2dccca0b3c967b" }
+  static var nativeHash: String { "a76b04e8adddcfd1" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -446,6 +576,40 @@ extension SnMediaSpec {
       try w.optional(value) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
       return .bytes(w.bytes)
     },
+    .sync { a in
+      let o: any SnMediaInstanceSpec = try a.object(0, SnMediaInstance.self)
+      let p0 = try a.bool(1)
+      try o.pictureInPicture(isActive: p0)
+      return .void
+    },
+    .sync { a in
+      let o: any SnMediaInstanceSpec = try a.object(0, SnMediaInstance.self)
+      let value = try o.quality()
+      var w = self.nativeWriter()
+      try value.write(to: &w)
+      return .bytes(w.bytes)
+    },
+    .sync { a in
+      let o: any SnMediaInstanceSpec = try a.object(0, SnMediaInstance.self)
+      var r = a.reader
+      let p0 = try a.int(1)
+      let p1 = try a.int(2)
+      let p2 = try MediaSourceFormat(reading: &r)
+      try o.sourceFormat(track: p0, format: p1, described: p2)
+      return .void
+    },
+    .sync { a in
+      let o: any SnMediaInstanceSpec = try a.object(0, SnMediaInstance.self)
+      let p0 = try a.int(1)
+      try a.withSpan(2) { p1 in try o.sourceFrames(track: p0, packed: p1) }
+      return .void
+    },
+    .sync { a in
+      let o: any SnMediaInstanceSpec = try a.object(0, SnMediaInstance.self)
+      let p0 = try a.int(1)
+      try a.withSpan(2) { p1 in try o.sourceRemove(track: p0, ids: p1) }
+      return .void
+    },
     .event { active, o in (o as? SnMediaInstance)?.observe(.metadata, active: active) },
     .event { active, o in (o as? SnMediaInstance)?.observe(.ready, active: active) },
     .event { active, o in (o as? SnMediaInstance)?.observe(.buffered, active: active) },
@@ -458,6 +622,7 @@ extension SnMediaSpec {
     .event { active, o in (o as? SnMediaInstance)?.observe(.seek, active: active) },
     .event { active, o in (o as? SnMediaInstance)?.observe(.fullscreen, active: active) },
     .event { active, o in (o as? SnMediaInstance)?.observe(.poster, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.picture, active: active) },
     .event { active, o in (o as? SnMediaInstance)?.observe(.resize, active: active) },
     ]
   }
@@ -476,6 +641,7 @@ enum SnMediaInstanceObservable: Sendable {
   case seek
   case fullscreen
   case poster
+  case picture
   case resize
 }
 
@@ -487,6 +653,11 @@ protocol SnMediaInstanceSpec: NativeObject, NativeClass {
   func seek(time: Double) throws
   func fullscreen(isActive: Bool) throws
   func frame(previous: Int) throws -> MediaFrame?
+  func pictureInPicture(isActive: Bool) throws
+  func quality() throws -> MediaQuality
+  func sourceFormat(track: Int, format: Int, described: MediaSourceFormat) throws
+  func sourceFrames(track: Int, packed: RawSpan) throws
+  func sourceRemove(track: Int, ids: RawSpan) throws
   func observe(_ member: SnMediaInstanceObservable, active: Bool)
 }
 
@@ -503,7 +674,7 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(6, w)
+    nativeEmit(11, w)
   }
 
   func emitReady(_ detail: MediaLevel) {
@@ -514,7 +685,7 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(7, w)
+    nativeEmit(12, w)
   }
 
   func emitBuffered(_ detail: MediaBuffered) {
@@ -525,7 +696,7 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(8, w)
+    nativeEmit(13, w)
   }
 
   func emitTime(_ detail: MediaTime) {
@@ -536,7 +707,7 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(9, w)
+    nativeEmit(14, w)
   }
 
   func emitSeeked(_ detail: MediaTime) {
@@ -547,11 +718,11 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(10, w)
+    nativeEmit(15, w)
   }
 
   func emitEnded() {
-    nativeEmit(11, nil)
+    nativeEmit(16, nil)
   }
 
   func emitError(_ detail: MediaFailure) {
@@ -562,7 +733,7 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(12, w)
+    nativeEmit(17, w)
   }
 
   func emitUser(_ detail: MediaAction) {
@@ -573,7 +744,7 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(13, w)
+    nativeEmit(18, w)
   }
 
   func emitVolume(_ detail: MediaVolume) {
@@ -584,7 +755,7 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(14, w)
+    nativeEmit(19, w)
   }
 
   func emitSeek(_ detail: MediaTime) {
@@ -595,7 +766,7 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(15, w)
+    nativeEmit(20, w)
   }
 
   func emitFullscreen(_ detail: MediaFullscreen) {
@@ -606,7 +777,7 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(16, w)
+    nativeEmit(21, w)
   }
 
   func emitPoster(_ detail: MediaPoster) {
@@ -617,7 +788,18 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(17, w)
+    nativeEmit(22, w)
+  }
+
+  func emitPicture(_ detail: MediaPicture) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(23, w)
   }
 
   func emitResize(_ detail: SnMediaSize) {
@@ -628,7 +810,7 @@ extension SnMediaInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(18, w)
+    nativeEmit(24, w)
   }
 }
 
@@ -640,18 +822,24 @@ extension SnMediaProps {
     static let src = Changed(rawValue: 2)
     static let track = Changed(rawValue: 4)
     static let controls = Changed(rawValue: 8)
-    static let poster = Changed(rawValue: 16)
-    static let showPoster = Changed(rawValue: 32)
-    static let playing = Changed(rawValue: 64)
-    static let muted = Changed(rawValue: 128)
-    static let volume = Changed(rawValue: 256)
-    static let rate = Changed(rawValue: 512)
-    static let preload = Changed(rawValue: 1024)
-    static let fit = Changed(rawValue: 2048)
-    static let position = Changed(rawValue: 4096)
-    static let rendering = Changed(rawValue: 8192)
-    static let cues = Changed(rawValue: 16384)
-    static let all = Changed(rawValue: 32767)
+    static let controlsList = Changed(rawValue: 16)
+    static let poster = Changed(rawValue: 32)
+    static let showPoster = Changed(rawValue: 64)
+    static let playing = Changed(rawValue: 128)
+    static let muted = Changed(rawValue: 256)
+    static let volume = Changed(rawValue: 512)
+    static let rate = Changed(rawValue: 1024)
+    static let preload = Changed(rawValue: 2048)
+    static let fit = Changed(rawValue: 4096)
+    static let position = Changed(rawValue: 8192)
+    static let rendering = Changed(rawValue: 16384)
+    static let cues = Changed(rawValue: 32768)
+    static let source = Changed(rawValue: 65536)
+    static let tap = Changed(rawValue: 131072)
+    static let sourceDuration = Changed(rawValue: 262144)
+    static let sourceEnded = Changed(rawValue: 524288)
+    static let sourceTracks = Changed(rawValue: 1048576)
+    static let all = Changed(rawValue: 2097151)
   }
 }
 
@@ -662,6 +850,7 @@ final class SnMediaObservableProps {
   var src: String
   var track: Int
   var controls: Bool
+  var controlsList: String
   var poster: String
   var showPoster: Bool
   var playing: Bool
@@ -673,12 +862,18 @@ final class SnMediaObservableProps {
   var position: [Double]
   var rendering: String
   var cues: [MediaCue]
+  var source: Int
+  var tap: Int
+  var sourceDuration: Double
+  var sourceEnded: Bool
+  var sourceTracks: Int
 
   init(_ props: SnMediaProps) {
     kind = props.kind
     src = props.src
     track = props.track
     controls = props.controls
+    controlsList = props.controlsList
     poster = props.poster
     showPoster = props.showPoster
     playing = props.playing
@@ -690,6 +885,11 @@ final class SnMediaObservableProps {
     position = props.position
     rendering = props.rendering
     cues = props.cues
+    source = props.source
+    tap = props.tap
+    sourceDuration = props.sourceDuration
+    sourceEnded = props.sourceEnded
+    sourceTracks = props.sourceTracks
   }
 
   func update(_ props: SnMediaProps, changed: SnMediaProps.Changed) {
@@ -697,6 +897,7 @@ final class SnMediaObservableProps {
     if changed.contains(.src) { src = props.src }
     if changed.contains(.track) { track = props.track }
     if changed.contains(.controls) { controls = props.controls }
+    if changed.contains(.controlsList) { controlsList = props.controlsList }
     if changed.contains(.poster) { poster = props.poster }
     if changed.contains(.showPoster) { showPoster = props.showPoster }
     if changed.contains(.playing) { playing = props.playing }
@@ -708,6 +909,11 @@ final class SnMediaObservableProps {
     if changed.contains(.position) { position = props.position }
     if changed.contains(.rendering) { rendering = props.rendering }
     if changed.contains(.cues) { cues = props.cues }
+    if changed.contains(.source) { source = props.source }
+    if changed.contains(.tap) { tap = props.tap }
+    if changed.contains(.sourceDuration) { sourceDuration = props.sourceDuration }
+    if changed.contains(.sourceEnded) { sourceEnded = props.sourceEnded }
+    if changed.contains(.sourceTracks) { sourceTracks = props.sourceTracks }
   }
 }
 
@@ -767,6 +973,10 @@ final class SnMediaEvents {
     instance?.emitPoster(detail)
   }
 
+  func picture(_ detail: MediaPicture) {
+    instance?.emitPicture(detail)
+  }
+
   func invalidateSize() {
     instance?.invalidateSize()
   }
@@ -780,6 +990,11 @@ protocol SnMediaViewSpec: UIView {
   func seek(time: Double) throws
   func fullscreen(isActive: Bool) throws
   func frame(previous: Int) throws -> MediaFrame?
+  func pictureInPicture(isActive: Bool) throws
+  func quality() throws -> MediaQuality
+  func sourceFormat(track: Int, format: Int, described: MediaSourceFormat) throws
+  func sourceFrames(track: Int, packed: RawSpan) throws
+  func sourceRemove(track: Int, ids: RawSpan) throws
 }
 
 extension SnMediaViewSpec {
@@ -792,6 +1007,11 @@ protocol SnMediaContentSpec: View {
   static func seek(props: SnMediaObservableProps, events: SnMediaEvents, time: Double) throws
   static func fullscreen(props: SnMediaObservableProps, events: SnMediaEvents, isActive: Bool) throws
   static func frame(props: SnMediaObservableProps, events: SnMediaEvents, previous: Int) throws -> MediaFrame?
+  static func pictureInPicture(props: SnMediaObservableProps, events: SnMediaEvents, isActive: Bool) throws
+  static func quality(props: SnMediaObservableProps, events: SnMediaEvents) throws -> MediaQuality
+  static func sourceFormat(props: SnMediaObservableProps, events: SnMediaEvents, track: Int, format: Int, described: MediaSourceFormat) throws
+  static func sourceFrames(props: SnMediaObservableProps, events: SnMediaEvents, track: Int, packed: Data) throws
+  static func sourceRemove(props: SnMediaObservableProps, events: SnMediaEvents, track: Int, ids: Data) throws
 }
 
 final class SnMediaViewModule: SnMediaSpec {
@@ -850,5 +1070,25 @@ final class SnMediaInstance: NativeObject, SnMediaInstanceSpec {
 
   func frame(previous: Int) throws -> MediaFrame? {
     try mounted().frame(previous: previous)
+  }
+
+  func pictureInPicture(isActive: Bool) throws {
+    try mounted().pictureInPicture(isActive: isActive)
+  }
+
+  func quality() throws -> MediaQuality {
+    try mounted().quality()
+  }
+
+  func sourceFormat(track: Int, format: Int, described: MediaSourceFormat) throws {
+    try mounted().sourceFormat(track: track, format: format, described: described)
+  }
+
+  func sourceFrames(track: Int, packed: RawSpan) throws {
+    try mounted().sourceFrames(track: track, packed: packed)
+  }
+
+  func sourceRemove(track: Int, ids: RawSpan) throws {
+    try mounted().sourceRemove(track: track, ids: ids)
   }
 }

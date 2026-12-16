@@ -8,7 +8,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -18,6 +17,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { inject } from "vitest";
+import { isStaleLock } from "nativium/internal/hosts";
 
 export const root = fileURLToPath(new URL("../../../../", import.meta.url));
 export const cache = path.join(root, ".nativium/release");
@@ -42,7 +42,7 @@ function git(args: Array<string>): string {
   });
 }
 
-function filesOf(paths: Array<string>): string {
+export function filesOf(paths: Array<string>): string {
   const hash = createHash("sha256");
   hash.update(git(["ls-files", "-s", "--", ...paths]));
   const changed = git([
@@ -67,12 +67,15 @@ declare module "vitest" {
   }
 }
 
-export function setup(project: TestProject): void {
-  project.provide(
-    "releaseTooling",
+export function releaseTooling(): string {
+  return (
     filesOf(["packages", "pnpm-lock.yaml", ":!packages/*/test/**"]) +
-      filesOf(["packages/cli/test/fixtures/vm/bundle.ts"]),
+    filesOf(["packages/cli/test/fixtures/vm/bundle.ts"])
   );
+}
+
+export function setup(project: TestProject): void {
+  project.provide("releaseTooling", releaseTooling());
 }
 
 export function inputHash(app: string): string {
@@ -98,14 +101,10 @@ export async function withLock<T>(
   for (;;) {
     try {
       mkdirSync(lock);
+      writeFileSync(path.join(lock, "pid"), String(process.pid));
       break;
     } catch {
-      if (
-        Date.now() -
-          (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) >
-        900_000
-      )
-        rmSync(lock, { recursive: true, force: true });
+      if (isStaleLock(lock)) rmSync(lock, { recursive: true, force: true });
       await delay(250);
     }
   }
@@ -152,10 +151,17 @@ const GENERATED = new Set([
   ".nativium",
 ]);
 
+export function holdWatchdog(timeout: number): void {
+  (
+    globalThis as { holdTestWatchdog?: (timeout: number) => void }
+  ).holdTestWatchdog?.(timeout);
+}
+
 export async function releaseBuild(app: string): Promise<string> {
   const entry = entryOf(app);
   const done = path.join(entry, "done");
   if (existsSync(done)) return entry;
+  holdWatchdog(900_000);
   return withLock(entry, async () => {
     if (existsSync(done)) return entry;
     rmSync(entry, { recursive: true, force: true });

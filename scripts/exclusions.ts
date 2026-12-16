@@ -56,7 +56,7 @@ const MARKER =
 const LISTED =
   /\bconst ((?:[A-Z][A-Z\d_]*_)?(?:SKIPPED|DIFFERENT|KNOWN|DROPPED|OMITTED|IGNORED|EXCLUDED|TOLERATED)[A-Z\d_]*)\b[^=\n]*=/g;
 const STRING = /(["'`])(.*?)\1/g;
-const OBJECT_KEY = /^\s*(["'`])(.+?)\1\s*:/gm;
+const OBJECT_KEY = /(?:^|[{,])\s*(["'`])(.+?)\1\s*:/gm;
 const UNTESTED = new Set(["scripts/exclusions.ts", "scripts/pack.ts"]);
 
 function markerKind(name: string | undefined): Kind {

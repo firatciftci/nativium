@@ -22,7 +22,8 @@ export const a11yPages: Record<string, A11yPage> = {
 <div role="img" aria-label="ARIA image">🙂</div>
 <svg width="40" height="40" role="img"><title>SVG image</title><rect width="40" height="40"/></svg>
 <p lang="fr">Bonjour le monde.</p>
-<p dir="rtl" lang="ar">مرحبا</p>`,
+<p dir="rtl" lang="ar">مرحبا</p>
+<p style="display: flex; gap: 4px"><span>Flex name</span><span>@flex · <time datetime="2026-12-14">5m</time></span></p>`,
   },
   lists: {
     html: `<ul><li>Bullet one</li><li>Bullet two</li></ul>
@@ -30,6 +31,8 @@ export const a11yPages: Record<string, A11yPage> = {
 <dl><dt>Term</dt><dd>Definition</dd></dl>
 <ul role="list" style="list-style: none"><li>Styled one</li><li>Styled two</li></ul>
 <div role="list"><div role="listitem">ARIA item one</div><div role="listitem">ARIA item two</div></div>
+<ul style="list-style: none"><li>Plain one</li><li>Plain two</li></ul>
+<nav aria-label="Menu"><ul style="list-style: none"><li>Nav one</li><li>Nav two</li></ul></nav>
 <details><summary>Closed details</summary><p>Hidden details text</p></details>
 <details open><summary>Open details</summary><p>Shown details text</p></details>`,
   },
@@ -39,7 +42,7 @@ export const a11yPages: Record<string, A11yPage> = {
 <main><p>Main text</p>
 <section aria-label="Named section"><p>Section text</p></section>
 <section><p>Unnamed section text</p></section>
-<article><p>Article text</p></article>
+<article><header>Article header</header><p>Article text</p><footer>Article footer</footer></article>
 <aside><p>Aside text</p></aside>
 <form aria-label="Named form"><p>Form text</p></form>
 <search><p>Search landmark text</p></search>
@@ -91,6 +94,7 @@ export const a11yPages: Record<string, A11yPage> = {
   fields: {
     html: `<label>Text <input type="text" value="Typed"></label>
 <input type="text" placeholder="Placeholder only">
+<input type="text" aria-label="Labeled hint" placeholder="Type here">
 <input type="text" aria-label="ARIA labeled" title="Title tip">
 <label>Email <input type="email"></label>
 <label>Password <input type="password" value="secret"></label>
@@ -185,6 +189,29 @@ lines</textarea></label>
 <div aria-label="Generic label">Generic content</div>
 <p><span>Split </span><span>across </span><span>spans</span></p>`,
   },
+  roledescription: {
+    html: `<button aria-roledescription="attachment">Report.pdf</button>
+<div role="region" aria-label="Slides" aria-roledescription="carousel"><div role="group" aria-label="1 of 3" aria-roledescription="slide">Slide one</div></div>
+<nav aria-label="Site" aria-roledescription="menu bar"><a href="#a">Home</a></nav>
+<div aria-roledescription="ignored">Generic text</div>
+<section aria-roledescription="unnamed section"><p>Section text</p></section>
+<a href="#file" aria-roledescription="download">File</a>
+<h2 aria-roledescription="chapter">Chapter</h2>
+<p aria-roledescription="note">Paragraph</p>
+<img alt="Photo" aria-roledescription="portrait" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20">
+<div role="button" tabindex="0" aria-roledescription="  ">Blank</div>
+<input type="checkbox" aria-label="Starred" aria-roledescription="star">`,
+  },
+  dpub: {
+    html: `<section role="doc-chapter" aria-label="Chapter one"><p role="doc-subtitle">Subtitle</p><p>Chapter text<a href="#n1" role="doc-noteref">1</a></p></section>
+<div role="doc-pagebreak" aria-label="Page 7"></div>
+<img role="doc-cover" alt="Cover" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20">
+<aside role="doc-footnote" id="n1"><p>Footnote text</p><a href="#back" role="doc-backlink">Back</a></aside>
+<div role="doc-bibliography"><ul><li>Bibliography item</li></ul></div>
+<div role="doc-endnotes"><ol><li>Endnote</li></ol></div>
+<nav role="doc-toc" aria-label="Contents"><a href="#c1">Chapter</a></nav>
+<div role="doc-tip">Tip text</div>`,
+  },
   dialog: {
     html: `<p>Behind the dialog</p>
 <button>Behind button</button>
@@ -198,5 +225,276 @@ lines</textarea></label>
 <button popovertarget="pop">Popover button</button>
 <div id="pop" popover>Popover text</div>`,
     setup: `document.getElementById("pop").showPopover();`,
+  },
+};
+
+export type A11yStep = {
+  action: string;
+  find?: string;
+  arg?: string | number;
+  repeat?: number;
+};
+
+export type A11yFlow = A11yPage & { steps: Array<A11yStep> };
+
+export function flowLogger(url: string): string {
+  return `{
+  const post = (entry) => fetch(${JSON.stringify(url)}, { method: "POST", body: entry, mode: "no-cors" });
+  const named = (target) => target instanceof Element ? target.id || target.getAttribute("aria-label") || target.localName : "document";
+  for (const type of ["click", "focusin", "input", "change", "toggle", "close", "cancel", "keydown", "scroll"])
+    document.addEventListener(type, (event) => {
+      const target = event.target;
+      const detail = type === "scroll" && target instanceof Element ? " " + Math.round(target.scrollTop) : type === "keydown" ? " " + event.key : (type === "input" || type === "change") && "value" in target ? " " + target.value : "";
+      post(type + " " + named(target) + detail);
+    }, true);
+}`;
+}
+
+const TALL = Array.from(
+  { length: 30 },
+  (_, index) => `<p>Line ${index + 1}</p>`,
+).join("");
+
+export const a11yFlows: Record<string, A11yFlow> = {
+  focus: {
+    html: `<button id="first">First</button>
+<input id="field" aria-label="Field">
+<button id="last">Last</button>
+<div id="custom" role="button" tabindex="0">Custom</div>`,
+    setup: `document.getElementById("field").focus();`,
+    steps: [
+      { action: "observe" },
+      { action: "focus", find: "Last" },
+      { action: "a11yFocus", find: "First" },
+      { action: "click", find: "First" },
+      { action: "click", find: "Custom" },
+      { action: "setText", find: "Field", arg: "typed" },
+    ],
+  },
+  modal: {
+    html: `<p>Behind the dialog</p>
+<button id="behind">Behind button</button>
+<dialog id="dialog" aria-label="Modal"><p>Dialog body</p><button id="close" onclick="this.closest('dialog').close()">Close</button></dialog>`,
+    setup: `document.getElementById("dialog").showModal();`,
+    steps: [
+      { action: "observe" },
+      { action: "a11yFocus", find: "Behind button" },
+      { action: "back" },
+      { action: "observe" },
+    ],
+  },
+  closing: {
+    html: `<button id="opener">Opener</button>
+<dialog id="dialog" aria-label="Modal"><p>Dialog body</p><button id="close" onclick="this.closest('dialog').close()">Close</button></dialog>`,
+    setup: `document.getElementById("dialog").showModal();`,
+    steps: [{ action: "click", find: "Close" }, { action: "observe" }],
+  },
+  popover: {
+    html: `<button id="toggle" popovertarget="pop">Toggle</button>
+<div id="pop" popover>Popover text</div>`,
+    setup: `document.getElementById("pop").showPopover();`,
+    steps: [
+      { action: "observe" },
+      { action: "back" },
+      { action: "click", find: "Toggle" },
+      { action: "click", find: "Toggle" },
+    ],
+  },
+  inert: {
+    html: `<div inert><button id="inert">Inert button</button></div>
+<button id="live">Live button</button>`,
+    steps: [
+      { action: "click", find: "Inert button" },
+      { action: "click", find: "Live button" },
+    ],
+  },
+  adjust: {
+    html: `<input id="volume" type="range" aria-label="Volume" min="0" max="10" value="4">
+<div id="slider" role="slider" aria-label="ARIA slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="30" tabindex="0"></div>`,
+    steps: [
+      { action: "a11yFocus", find: "Volume" },
+      { action: "scrollForward" },
+      { action: "scrollBackward", repeat: 2 },
+      { action: "setProgress", arg: 8 },
+      { action: "a11yFocus", find: "ARIA slider" },
+      { action: "scrollForward" },
+      { action: "scrollBackward" },
+    ],
+  },
+  scroll: {
+    html: `<div id="scroller" tabindex="0" aria-label="Scroller" style="height: 120px; overflow: auto">${TALL}</div>`,
+    steps: [
+      { action: "a11yFocus", find: "Scroller" },
+      { action: "scrollForward", repeat: 2 },
+      { action: "scrollBackward" },
+    ],
+  },
+  disclosure: {
+    html: `<details id="details"><summary id="summary">More</summary><p>Hidden text</p></details>
+<button id="menu" aria-expanded="false">Menu</button>`,
+    steps: [
+      { action: "expand", find: "More" },
+      { action: "click", find: "More" },
+      { action: "collapse", find: "More" },
+      { action: "expand", find: "Menu" },
+    ],
+  },
+  headings: {
+    html: `<h1>Title</h1>
+<p>Intro with <a href="#one">first link</a>.</p>
+<nav aria-label="Site"><a href="#two">second link</a></nav>
+<h2>Section</h2>
+<main><h3>Deep</h3><ul><li>Item</li></ul><button>Press</button><input aria-label="Entry"></main>
+<table><tr><td>Cell</td></tr></table>
+<footer>Footer text</footer>`,
+    steps: [
+      { action: "next", arg: "HEADING", repeat: 4 },
+      { action: "previous", arg: "HEADING", repeat: 3 },
+      { action: "next", arg: "LINK", repeat: 3 },
+      { action: "next", arg: "LANDMARK", repeat: 4 },
+      { action: "previous", arg: "CONTROL", repeat: 4 },
+      { action: "next", arg: "LIST", repeat: 2 },
+      { action: "next", arg: "TABLE", repeat: 2 },
+      { action: "next", arg: "H2", repeat: 2 },
+    ],
+  },
+  roles: {
+    html: `<header><p>Banner</p></header>
+<nav aria-label="Primary"><a href="#a">Nav link</a></nav>
+<main>
+<h1>Heading one</h1>
+<h3><a href="#h">Linked heading</a></h3>
+<div role="heading" aria-level="8">Deep heading</div>
+<section aria-label="Named section"><p>Section</p></section>
+<form aria-label="Named form"><p>Form</p></form>
+<search><p>Search</p></search>
+<article><p>Article</p></article>
+<aside><p>Aside</p></aside>
+<blockquote>Quote</blockquote>
+<figure><figcaption>Caption</figcaption></figure>
+<p><mark>Marked</mark> <code>code</code> <em>emphasis</em> <strong>strong</strong> <time>noon</time> <del>gone</del> <ins>added</ins> <dfn>term</dfn> x<sub>1</sub> y<sup>2</sup></p>
+<div role="note">Note</div>
+<dl><dt>Term</dt><dd>Details</dd></dl>
+<button aria-haspopup="menu">Menu button</button>
+<button aria-haspopup="listbox">List button</button>
+<button aria-haspopup="dialog">Dialog button</button>
+<button aria-pressed="false">Toggle</button>
+<button aria-roledescription="attachment">Report.pdf</button>
+<a href="#b" aria-roledescription="download">File</a>
+<div role="region" aria-label="Slides" aria-roledescription="carousel"><div role="group" aria-label="1 of 3" aria-roledescription="slide">Slide one</div></div>
+<input type="email" aria-label="Email">
+<input type="tel" aria-label="Phone">
+<input type="url" aria-label="Address">
+<input type="search" aria-label="Find">
+<input type="checkbox" aria-label="Check">
+<div role="radiogroup" aria-label="Choices"><input type="radio" aria-label="Radio"></div>
+<div role="switch" aria-checked="false" tabindex="0">Switch</div>
+<progress value="3" max="10" aria-label="Progress"></progress>
+<meter value="0.5" aria-label="Meter"></meter>
+<div role="spinbutton" aria-valuenow="2" aria-label="Spinner" tabindex="0"></div>
+<div role="tablist"><div role="tab" aria-selected="true">Tab</div></div><div role="tabpanel">Panel</div>
+<div role="menu"><div role="menuitem">Item</div><div role="menuitemcheckbox" aria-checked="true">Checked item</div></div>
+<div role="tree"><div role="treeitem">Leaf</div></div>
+<div role="toolbar" aria-label="Tools"><button>Tool</button></div>
+<div role="alert">Alert</div>
+<div role="status">Status</div>
+<div role="log">Log</div>
+<div role="timer">Timer</div>
+<div role="tooltip">Tip</div>
+<div role="math" aria-label="Formula">x</div>
+<img alt="Picture" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20">
+<table><tr><th>Head</th></tr><tr><td>Cell</td></tr></table>
+<details><summary>Summary</summary><p>Inside</p></details>
+<select aria-label="Select"><option>One</option></select>
+</main>
+<footer><p>Footer</p></footer>`,
+    steps: [{ action: "roles" }],
+  },
+  dpub: { html: a11yPages.dpub?.html ?? "", steps: [{ action: "roles" }] },
+  collections: {
+    html: `<ul><li>One</li><li>Two</li></ul>
+<ol><li>First</li><li>Second</li><li>Third</li></ol>
+<ul><li>Outer<ul><li>Inner one</li><li>Inner two</li></ul></li></ul>
+<dl><dt>Term</dt><dd>Definition</dd><dt>Other term</dt><dd>Other definition</dd></dl>
+<div role="listbox" aria-label="Choices"><div role="option" aria-selected="true">Yes</div><div role="option">No</div></div>
+<div role="listbox" aria-label="Many" aria-multiselectable="true"><div role="option">Red</div><div role="option">Blue</div></div>
+<div role="tablist"><div role="tab" aria-selected="true">Tab one</div><div role="tab">Tab two</div></div>
+<div role="menu"><div role="menuitem">Item</div><div role="menuitemcheckbox" aria-checked="true">Checked</div></div>
+<div role="tree"><div role="treeitem" aria-expanded="true">Parent<div role="group"><div role="treeitem">Child</div></div></div><div role="treeitem">Sibling</div></div>
+<div role="radiogroup" aria-label="Radios"><input type="radio" aria-label="A"><input type="radio" aria-label="B"></div>
+<div role="list"><div role="listitem" aria-posinset="3" aria-setsize="9">Third of nine</div></div>
+${a11yPages.table?.html ?? ""}
+<table>
+<caption>Spans</caption>
+<tr><th>Region</th><th colspan="2">Sales</th></tr>
+<tr><th scope="row" rowspan="2">North</th><td>1</td><td>2</td></tr>
+<tr><td>3</td><td>4</td></tr>
+</table>`,
+    steps: [{ action: "collections" }],
+  },
+  granularity: {
+    html: `<p id="text">Alpha beta gamma.</p>
+<p>Second paragraph.</p>`,
+    steps: [
+      { action: "a11yFocus", find: "Alpha beta gamma." },
+      { action: "nextGranularity", arg: 2, repeat: 4 },
+      { action: "previousGranularity", arg: 2, repeat: 2 },
+      { action: "nextGranularity", arg: 1, repeat: 3 },
+      { action: "nextGranularity", arg: 8, repeat: 2 },
+    ],
+  },
+};
+
+export const a11yTables: Record<string, A11yPage> = {
+  table: { html: a11yPages.table?.html ?? "" },
+  spans: {
+    html: `<table>
+<caption>Spans</caption>
+<tr><th>Region</th><th colspan="2">Sales</th></tr>
+<tr><th scope="row" rowspan="2">North</th><td>1</td><td>2</td></tr>
+<tr><td>3</td><td>4</td></tr>
+</table>`,
+  },
+};
+
+export type AppFlow = { app: string; mask?: RegExp; steps: Array<A11yStep> };
+
+export const appFlows: Record<string, AppFlow> = {
+  counter: {
+    app: "counter",
+    steps: [
+      { action: "read" },
+      { action: "click", find: "+", repeat: 2 },
+      { action: "click", find: "−" },
+      { action: "read" },
+      { action: "click", find: "Reset" },
+      { action: "read" },
+    ],
+  },
+  todo: {
+    app: "todo",
+    steps: [
+      { action: "read" },
+      { action: "setText", find: "New todo", arg: "Buy milk" },
+      { action: "click", find: "Add" },
+      { action: "read" },
+      { action: "click", find: "Buy milk" },
+      { action: "read" },
+      { action: "click", find: "Active" },
+      { action: "read" },
+      { action: "click", find: "All" },
+      { action: "click", find: "Delete Buy milk" },
+      { action: "read" },
+    ],
+  },
+  feed: {
+    app: "feed",
+    mask: /\b\d+[mhdwy]\b/g,
+    steps: [
+      { action: "read", arg: 12 },
+      { action: "click", find: "Like" },
+      { action: "read", arg: 12 },
+      { action: "click", find: "Liked" },
+    ],
   },
 };

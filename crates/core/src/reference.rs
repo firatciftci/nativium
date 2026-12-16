@@ -1,4 +1,5 @@
 use rustc_hash::FxHashMap as HashMap;
+use rustc_hash::FxHashSet as HashSet;
 use tiny_skia::{
     Color, FillRule, FilterQuality, GradientStop, IntRect, IntSize, LineCap, LineJoin,
     LinearGradient, Mask, MaskType, Paint, Path, PathBuilder, Pattern, Pixmap, PixmapPaint, Point,
@@ -88,6 +89,20 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
             Some((node.id, decoration::text_paint(core, position)?))
         })
         .collect();
+    let imaged: HashSet<u32> = nodes
+        .iter()
+        .filter(|node| {
+            core.render_node(node.id)
+                .and_then(|render| core.style(render.style_of))
+                .is_some_and(|style| {
+                    matches!(
+                        style.paint.border_image.source,
+                        crate::paint::Image::Gradient(_)
+                    )
+                })
+        })
+        .map(|node| node.id)
+        .collect();
     let by_id: HashMap<u32, &SnNode> = nodes.iter().map(|node| (node.id, node)).collect();
     let mut children: HashMap<u32, Vec<&SnNode>> = HashMap::default();
     for node in &nodes {
@@ -123,6 +138,7 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         masks,
         filters,
         texts,
+        imaged,
         children,
         by_id: by_id.clone(),
         base,
@@ -159,6 +175,7 @@ fn clip(groups: &[Group]) -> Option<&Mask> {
 
 struct Painter<'a> {
     core: &'a Core,
+    imaged: HashSet<u32>,
     size: IntSize,
     scale: f32,
     root: [f32; 2],
@@ -299,14 +316,7 @@ impl Painter<'_> {
                 (None, turn.upright),
             );
         }
-        let clip = (node.clips && node.svg == 0).then(|| {
-            let area = if node.clip_content {
-                content_box(node)
-            } else {
-                padding_box(node)
-            };
-            self.mask(&rect(snapped(area, matrix, self.scale, self.root), matrix))
-        });
+        let clip = (node.clips && node.svg == 0).then(|| self.overflow_mask(node, matrix));
         self.push(1.0, clip.flatten());
         for child in self.children.get(&node.id).cloned().unwrap_or_default() {
             self.node(child, matrix.pre_translate(child.x, child.y));
@@ -347,12 +357,7 @@ impl Painter<'_> {
             };
             let matrix = self.placement(clipper);
             if clipper.clips {
-                let area = if clipper.clip_content {
-                    content_box(clipper)
-                } else {
-                    padding_box(clipper)
-                };
-                let mask = self.mask(&rect(snapped(area, matrix, self.scale, self.root), matrix));
+                let mask = self.overflow_mask(clipper, matrix);
                 self.push(1.0, mask);
                 pushed += 1;
             }
@@ -460,6 +465,9 @@ impl Painter<'_> {
             && let Some(path) = rounded(fill, fill_radii)
         {
             self.fill(&path, &solid(node.background), FillRule::Winding, matrix);
+        }
+        if self.imaged.contains(&node.id) {
+            return;
         }
         let sides: Vec<usize> = (0..4).filter(|&side| w[side] > 0.0).collect();
         let Some(&first) = sides.first() else {
@@ -770,7 +778,7 @@ impl Painter<'_> {
         let transform = matrix.pre_concat(affine(command.path.transform));
         let paint = Paint {
             shader,
-            anti_alias: true,
+            anti_alias: command.path.rule & crate::vector::ALIASED == 0,
             ..Paint::default()
         };
         if command.kind == SN_SVG_FILL {
@@ -828,11 +836,16 @@ impl Painter<'_> {
         if let Some(bitmap) =
             IntSize::from_wh(width, height).and_then(|size| Pixmap::from_vec(pixels.to_vec(), size))
         {
-            self.bitmap(&bitmap, command.rect, matrix);
+            self.bitmap(&bitmap, command.rect, matrix, FilterQuality::Bilinear);
         }
     }
 
     fn picture(&mut self, command: &SnSvgCommand, matrix: Transform) {
+        let quality = if command.path.rule & crate::vector::ALIASED == 0 {
+            FilterQuality::Bilinear
+        } else {
+            FilterQuality::Nearest
+        };
         let href = String::from_utf8_lossy(unsafe { slice(command.text, command.text_len) });
         let data = crate::canvas::image::data_url(&href);
         if let Some(data) = &data
@@ -850,7 +863,7 @@ impl Painter<'_> {
             };
             let pixels = [side(w, matrix.sx, matrix.ky), side(h, matrix.kx, matrix.sy)];
             if let Some(bitmap) = crate::svg_image::render(data, viewport, pixels) {
-                self.bitmap(&bitmap, command.rect, matrix);
+                self.bitmap(&bitmap, command.rect, matrix, quality);
             }
             return;
         }
@@ -866,7 +879,7 @@ impl Painter<'_> {
         let matrix = matrix.pre_concat(affine(command.path.transform));
         let [x, y, w, h] = command.rect;
         if command.align == 0 {
-            self.bitmap(&bitmap, command.rect, matrix);
+            self.bitmap(&bitmap, command.rect, matrix, quality);
             return;
         }
         let (width, height) = (bitmap.width() as f32, bitmap.height() as f32);
@@ -886,7 +899,7 @@ impl Painter<'_> {
             height * scale,
         ];
         if !command.slice {
-            self.bitmap(&bitmap, target, matrix);
+            self.bitmap(&bitmap, target, matrix, quality);
             return;
         }
         let source = [
@@ -915,11 +928,17 @@ impl Painter<'_> {
         ];
         let clip = self.mask(&rect(command.rect, matrix));
         self.push(1.0, clip);
-        self.bitmap(&visible, placed, matrix);
+        self.bitmap(&visible, placed, matrix, quality);
         self.pop();
     }
 
-    fn bitmap(&mut self, bitmap: &Pixmap, [x, y, w, h]: [f32; 4], matrix: Transform) {
+    fn bitmap(
+        &mut self,
+        bitmap: &Pixmap,
+        [x, y, w, h]: [f32; 4],
+        matrix: Transform,
+        quality: FilterQuality,
+    ) {
         let (width, height) = (bitmap.width(), bitmap.height());
         let Some(rect) = Rect::from_xywh(x, y, w, h) else {
             return;
@@ -931,13 +950,7 @@ impl Painter<'_> {
             placement = placement.pre_scale(1.0 + f32::EPSILON, 1.0);
         }
         let paint = Paint {
-            shader: Pattern::new(
-                bitmap.as_ref(),
-                SpreadMode::Pad,
-                FilterQuality::Bilinear,
-                1.0,
-                placement,
-            ),
+            shader: Pattern::new(bitmap.as_ref(), SpreadMode::Pad, quality, 1.0, placement),
             anti_alias: true,
             ..Paint::default()
         };
@@ -1453,6 +1466,22 @@ impl Painter<'_> {
         }
     }
 
+    fn overflow_mask(&self, node: &SnNode, matrix: Transform) -> Option<Mask> {
+        let [top, right, bottom, left] = node.clip_inset;
+        let area = [
+            left,
+            top,
+            node.width - left - right,
+            node.height - top - bottom,
+        ];
+        let area = snapped(area, matrix, self.scale, self.root);
+        let shapes: Vec<_> = rounded(area, node.clip_radii)
+            .map(|path| (path, FillRule::Winding, matrix))
+            .into_iter()
+            .collect();
+        self.mask(&shapes)
+    }
+
     fn mask(&self, shapes: &[(Path, FillRule, Transform)]) -> Option<Mask> {
         self.mask_with(shapes, true)
     }
@@ -1651,7 +1680,7 @@ fn affine(values: [f32; 6]) -> Transform {
 }
 
 fn rule(rule: u8) -> FillRule {
-    if rule == 1 {
+    if rule & 1 == 1 {
         FillRule::EvenOdd
     } else {
         FillRule::Winding
@@ -1690,16 +1719,6 @@ fn snapped(
 fn content_box(node: &SnNode) -> [f32; 4] {
     let [top, right, bottom, left] =
         std::array::from_fn(|side| node.border_width[side] + node.padding[side]);
-    [
-        left,
-        top,
-        node.width - left - right,
-        node.height - top - bottom,
-    ]
-}
-
-fn padding_box(node: &SnNode) -> [f32; 4] {
-    let [top, right, bottom, left] = node.border_width;
     [
         left,
         top,

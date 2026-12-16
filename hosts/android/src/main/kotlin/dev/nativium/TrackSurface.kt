@@ -16,6 +16,8 @@ internal object TrackBridge {
   @JvmStatic external fun frame(handle: Long, id: Int, size: IntArray): Int
 
   @JvmStatic external fun detach(handle: Long)
+
+  @JvmStatic external fun pushAudio(source: Int, samples: ShortArray, frames: Int, channels: Int, rate: Int)
 }
 
 internal class TrackSurface(context: Context, private val onSize: () -> Unit) :

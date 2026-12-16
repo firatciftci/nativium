@@ -169,7 +169,7 @@ async function chromes(listing: Listing): Promise<Record<string, Status>> {
       `import("/@cts-runner").then((module) => module.run(${JSON.stringify(listing)}, ${JSON.stringify(QUERIES)}))`,
     );
   } finally {
-    await chromiumServer.kill();
+    await chromiumServer.close();
     await server.close();
   }
 }

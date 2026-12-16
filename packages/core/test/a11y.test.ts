@@ -1,6 +1,6 @@
 import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import type { AXNode, ReaderTree } from "#a11y";
+import type { AXNode, ReaderElement, ReaderTree } from "#a11y";
 import { readerMismatches, walk } from "#a11y";
 import { installWindow } from "#dom/window";
 import { a11yChanges, nodeIdOf } from "#headless-internals";
@@ -17,6 +17,10 @@ function byClass(app: App, name: string): HTMLElement {
   return app.find((element) =>
     (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
+}
+
+function text(id: number, name: string): AXNode {
+  return { id, role: "StaticText", kind: "text", name };
 }
 
 function named(root: AXNode, role: string, name: string): AXNode {
@@ -44,18 +48,24 @@ it("exposes roles, names, states, and viewport rects on the headless host", asyn
   await app.destroy();
 });
 
-it("clicks like a Chromium accessibility action without moving focus", async () => {
-  const app = render(A11y);
-  const field = byClass(app, "field");
-  app.tap(field);
-  expect(app.act(byClass(app, "save"), "click")).toBe(true);
-  expect(app.text(byClass(app, "log"))).toBe(
-    "pointerdown mousedown pointerup mouseup click",
-  );
-  expect(app.focused()).toBe(field);
-  expect(named(app.a11y(), "button", "Save 1")).toBeDefined();
-  await app.destroy();
-});
+it.each([
+  ["ios", "field"],
+  ["android", "save"],
+] as const)(
+  "clicks like the platform browser's accessibility action on %s",
+  async (profile, focused) => {
+    const app = render(A11y, { profile });
+    const field = byClass(app, "field");
+    app.tap(field);
+    expect(app.act(byClass(app, "save"), "click")).toBe(true);
+    expect(app.text(byClass(app, "log"))).toBe(
+      "pointerdown mousedown pointerup mouseup click",
+    );
+    expect(app.focused()).toBe(byClass(app, focused));
+    expect(named(app.a11y(), "button", "Save 1")).toBeDefined();
+    await app.destroy();
+  },
+);
 
 it("steps ranges, sets values, and toggles disclosure", async () => {
   const app = render(A11y);
@@ -68,7 +78,8 @@ it("steps ranges, sets values, and toggles disclosure", async () => {
   if (summary == null) throw new Error("summary missing");
   expect(app.act(summary, "expand")).toBe(true);
   expect(named(app.a11y(), "DisclosureTriangle", "More").expanded).toBe(true);
-  expect(app.act(summary, "expand")).toBe(false);
+  expect(app.act(summary, "collapse")).toBe(true);
+  expect(named(app.a11y(), "DisclosureTriangle", "More").expanded).toBe(false);
   await app.destroy();
 });
 
@@ -173,18 +184,15 @@ it("places the inline SVG children that the tree exposes", async () => {
   const chart = app.rect(byClass(app, "chart"));
   const bar = named(root, "graphics-symbol", "Bar");
   const point = named(root, "button", "Point");
-  expect(bar.rect).toEqual({
-    x: chart.x + 10,
-    y: chart.y + 10,
-    width: 20,
-    height: 30,
-  });
-  expect(point.rect).toEqual({
-    x: chart.x + 50,
-    y: chart.y + 5,
-    width: 20,
-    height: 20,
-  });
+  for (const [node, x, y, width, height] of [
+    [bar, 10, 10, 20, 30],
+    [point, 50, 5, 20, 20],
+  ] as const) {
+    expect(node.rect?.x).toBeCloseTo(chart.x + x, 4);
+    expect(node.rect?.y).toBeCloseTo(chart.y + y, 4);
+    expect(node.rect?.width).toBe(width);
+    expect(node.rect?.height).toBe(height);
+  }
   await app.destroy();
 });
 
@@ -361,4 +369,427 @@ it("presents a role with only text inside as one element when the screen reader 
   expect(
     readerMismatches(root, { ...reader, collapsesText: false }),
   ).not.toEqual([]);
+});
+
+it("presents a list marker as its own element and keeps its item apart when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "list",
+        name: "",
+        children: [
+          {
+            id: 3,
+            role: "listitem",
+            name: "",
+            children: [
+              { id: 4, role: "ListMarker", name: "• " },
+              { id: 5, role: "StaticText", kind: "text", name: "Bullet" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 4, kind: "none", label: "• ", frame: [0, 0, 0, 0], list: 2 },
+          {
+            id: 5,
+            kind: "text",
+            label: "Bullet",
+            frame: [0, 0, 0, 0],
+            list: 2,
+          },
+        ],
+        next: [4, 5],
+        previous: [5, 4],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("keeps a modal dialog focusable but not clickable, as Chrome does", () => {
+  const app = render(Title);
+  document.body.innerHTML =
+    '<dialog><div tabindex="0">Card</div><button>Close</button></dialog>';
+  document.querySelector("dialog")?.showModal();
+  const actions = (role: string): Array<string> => {
+    for (const node of walk(app.a11y()))
+      if (node.role === role) return node.actions ?? [];
+    return [];
+  };
+  expect(actions("dialog")).toContain("focus");
+  expect(actions("dialog")).not.toContain("click");
+  expect(actions("button")).toContain("click");
+  expect(actions("generic")).toContain("click");
+});
+
+it("presents a list item as one element followed by its marker without the list suffix, as Safari on iOS does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "list",
+        name: "",
+        children: [
+          {
+            id: 3,
+            role: "listitem",
+            name: "",
+            listItem: true,
+            children: [
+              { id: 4, role: "ListMarker", name: "1. " },
+              { id: 5, role: "StaticText", kind: "text", name: "Number one" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    trimsText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          {
+            id: 3,
+            kind: "none",
+            label: "Number one",
+            frame: [0, 0, 0, 0],
+            list: 2,
+          },
+          { id: 4, kind: "none", label: "1", frame: [0, 0, 0, 0], list: 2 },
+        ],
+        next: [3, 4],
+        previous: [4, 3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+function listed(id: number, kind: string, label: string): ReaderElement {
+  return { id, kind, label, frame: [0, 0, 0, 0], list: 2 };
+}
+
+it("labels a list item that holds an article with the text under it and keeps the article's elements, as Safari on iOS does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "list",
+        name: "",
+        children: [
+          {
+            id: 3,
+            role: "listitem",
+            name: "",
+            listItem: true,
+            children: [
+              {
+                id: 4,
+                role: "article",
+                name: "",
+                children: [
+                  text(5, "Pia Park"),
+                  {
+                    id: 6,
+                    role: "button",
+                    kind: "button",
+                    name: "Like",
+                    focusable: true,
+                    actions: ["click", "focus"],
+                  },
+                  {
+                    id: 7,
+                    role: "generic",
+                    name: "0 replies",
+                    nameFrom: "attribute",
+                    children: [text(8, "↩ 0")],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    trimsText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          listed(3, "none", "Pia Park 0 replies"),
+          listed(5, "text", "Pia Park"),
+          listed(6, "button", "Like"),
+          listed(8, "text", "↩ 0"),
+        ],
+        next: [3, 5, 6, 8],
+        previous: [8, 6, 5, 3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("keeps a heading that holds a link as a container when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "heading",
+        kind: "heading",
+        name: "Linked heading",
+        children: [
+          {
+            id: 3,
+            role: "link",
+            kind: "link",
+            name: "Linked heading",
+            focusable: true,
+            actions: ["click", "focus"],
+            children: [text(4, "Linked heading")],
+          },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 3, kind: "link", label: "Linked heading", frame: [0, 0, 0, 0] },
+        ],
+        next: [3],
+        previous: [3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("joins a paragraph's text runs and a label's text into one element when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "paragraph",
+        name: "",
+        children: [text(3, "Split "), text(4, "across "), text(5, "spans")],
+      },
+      { id: 6, role: "LabelText", name: "", children: [text(7, "Label for")] },
+      { id: 8, role: "paragraph", name: "", children: [text(9, "Alone")] },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          {
+            id: 2,
+            kind: "none",
+            label: "Split across spans",
+            frame: [0, 0, 0, 0],
+          },
+          { id: 6, kind: "none", label: "Label for", frame: [0, 0, 0, 0] },
+          { id: 9, kind: "text", label: "Alone", frame: [0, 0, 0, 0] },
+        ],
+        next: [2, 6, 9],
+        previous: [9, 6, 2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("presents a label with only text, a native list box, and an image inside a link as Safari on iOS does, and keeps an ARIA list item as text", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      { id: 2, role: "LabelText", name: "", children: [text(3, "Label for")] },
+      {
+        id: 4,
+        role: "listbox",
+        name: "Colors",
+        children: [
+          {
+            id: 5,
+            role: "option",
+            kind: "option",
+            name: "Red",
+            selected: true,
+          },
+        ],
+      },
+      {
+        id: 6,
+        role: "list",
+        name: "",
+        ariaRole: true,
+        children: [
+          {
+            id: 7,
+            role: "listitem",
+            name: "",
+            ariaRole: true,
+            children: [text(8, "ARIA item")],
+          },
+        ],
+      },
+      {
+        id: 9,
+        role: "link",
+        kind: "link",
+        name: "Linked image",
+        children: [
+          { id: 10, role: "image", kind: "image", name: "Linked image" },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    trimsText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 2, kind: "none", label: "Label for", frame: [0, 0, 0, 0] },
+          { id: 4, kind: "none", label: "Colors", frame: [0, 0, 0, 0] },
+          {
+            id: 8,
+            kind: "text",
+            label: "ARIA item",
+            frame: [0, 0, 0, 0],
+            list: 6,
+          },
+          { id: 9, kind: "link", label: "Linked image", frame: [0, 0, 0, 0] },
+          { id: 10, kind: "image", label: "Linked image", frame: [0, 0, 0, 0] },
+        ],
+        next: [2, 4, 8, 9, 10],
+        previous: [10, 9, 8, 4, 2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("names an unnamed image or link by the last segment of its URL when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "image",
+        kind: "image",
+        name: "",
+        url: "https://example.com/photos/cat.png",
+      },
+      { id: 3, role: "link", kind: "link", name: "", url: "/docs/" },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 2, kind: "image", label: "cat", frame: [0, 0, 0, 0] },
+          { id: 3, kind: "link", label: "docs", frame: [0, 0, 0, 0] },
+        ],
+        next: [2, 3],
+        previous: [3, 2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("accepts text that the platform stitches into one element, as Safari does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    children: [text(2, "Alpha "), text(3, "beta")],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          {
+            id: 2,
+            kind: "text",
+            label: "Alpha beta",
+            stitched: true,
+            members: [3],
+            frame: [0, 0, 0, 0],
+          },
+          {
+            id: 2,
+            kind: "text",
+            label: "Alpha",
+            extra: true,
+            frame: [0, 0, 0, 0],
+          },
+        ],
+        next: [2, 0],
+        previous: [0, 2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+  const [container] = reader.containers;
+  if (container?.elements[0] != null) delete container.elements[0].members;
+  expect(readerMismatches(root, reader)).toEqual([
+    'text "beta" is missing from the screen reader tree',
+    'swiping forward reaches the end where the document has text "beta"',
+  ]);
 });

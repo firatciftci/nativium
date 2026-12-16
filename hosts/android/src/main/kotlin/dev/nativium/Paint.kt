@@ -48,6 +48,9 @@ internal class Layer(reader: SvgDrawing.Reader) {
   val step: FloatArray
   private val raw: FloatArray
   val url: String?
+  val blend: Int
+  val pixelated: Boolean
+  val unoriented: Boolean
   var bitmap: Bitmap? = null
     private set
 
@@ -62,6 +65,9 @@ internal class Layer(reader: SvgDrawing.Reader) {
     raw[11] = repeat[0].toFloat()
     raw[12] = repeat[1].toFloat()
     raw[13] = reader.float()
+    blend = reader.int()
+    pixelated = reader.int() == 1
+    unoriented = reader.int() == 1
     val length = reader.int()
     val bytes = ByteArray(length) { reader.int().toByte() }
     url = if (kind == URL && length > 0) String(bytes, Charsets.UTF_8) else null
@@ -113,6 +119,68 @@ internal class Layer(reader: SvgDrawing.Reader) {
   }
 }
 
+internal class BorderImage(val layer: Layer, val spec: FloatArray) {
+  var natural: FloatArray? = null
+
+  val isReady: Boolean get() = layer.kind >= 2 || layer.bitmap != null
+}
+
+internal fun Canvas.drawBorderImage(border: BorderImage, density: Float, pieces: (FloatArray, Float, Float) -> FloatArray) {
+  val gradient = if (border.layer.kind >= 2) Paint().apply { shader = border.layer.shader(1f) ?: return } else null
+  val bitmap = if (gradient == null) border.layer.bitmap ?: return else null
+  pieceFill.isFilterBitmap = !border.layer.pixelated
+  val natural =
+    when {
+      bitmap == null -> floatArrayOf(border.spec[2], border.spec[3])
+      else -> border.natural ?: floatArrayOf(bitmap.width.toFloat(), bitmap.height.toFloat())
+    }
+  if (natural[0] <= 0f || natural[1] <= 0f) return
+  val out = pieces(border.spec, natural[0], natural[1])
+  val target = RectF()
+  fun snap(value: Float): Float = (value * density).roundToInt().toFloat()
+  for (at in 0 until out.size / 14) {
+    val piece = out.copyOfRange(at * 14, at * 14 + 14)
+    val part =
+      bitmap?.let {
+        val ratioX = it.width / natural[0]
+        val ratioY = it.height / natural[1]
+        val left = (piece[0] * ratioX).roundToInt().coerceIn(0, it.width)
+        val top = (piece[1] * ratioY).roundToInt().coerceIn(0, it.height)
+        val right = ((piece[0] + piece[2]) * ratioX).roundToInt().coerceIn(left, it.width)
+        val bottom = ((piece[1] + piece[3]) * ratioY).roundToInt().coerceIn(top, it.height)
+        if (right <= left || bottom <= top) null else Bitmap.createBitmap(it, left, top, right - left, bottom - top)
+      }
+    if (part == null && gradient == null) continue
+    save()
+    clipRect(snap(piece[4]), snap(piece[5]), snap(piece[4] + piece[6]), snap(piece[5] + piece[7]))
+    var count = 0
+    var y = piece[11]
+    while (y < piece[5] + piece[7] && count < MAX_TILES) {
+      var x = piece[10]
+      while (x < piece[4] + piece[6] && count < MAX_TILES) {
+        target.set(snap(x), snap(y), snap(x + piece[8]), snap(y + piece[9]))
+        if (part != null) {
+          drawBitmap(part, null, target, pieceFill)
+        } else if (gradient != null) {
+          save()
+          clipRect(target)
+          translate(target.left, target.top)
+          scale(target.width() / piece[2], target.height() / piece[3])
+          translate(-piece[0], -piece[1])
+          drawRect(piece[0], piece[1], piece[0] + piece[2], piece[1] + piece[3], gradient)
+          restore()
+        }
+        count += 1
+        x += piece[12]
+      }
+      y += piece[13]
+    }
+    restore()
+  }
+}
+
+private val pieceFill = Paint(Paint.FILTER_BITMAP_FLAG)
+
 internal class Filter(reader: SvgDrawing.Reader) {
   val kind = reader.int()
   val amount = reader.float()
@@ -146,6 +214,7 @@ internal class Effects(val key: Long, values: FloatArray) {
   val edges: List<TableEdge>
   val holes: List<FloatArray>
   val clips: List<FloatArray>
+  val borderImage: BorderImage?
 
   init {
     val reader = SvgDrawing.Reader(values)
@@ -157,6 +226,9 @@ internal class Effects(val key: Long, values: FloatArray) {
     edges = List(reader.int()) { TableEdge(reader) }
     holes = List(reader.int()) { FloatArray(4) { reader.float() } }
     clips = List(reader.int()) { FloatArray(4) { reader.float() } }
+    val layer = Layer(reader)
+    val spec = FloatArray(20) { reader.float() }
+    borderImage = if (layer.kind != 0) BorderImage(layer, spec) else null
   }
 
   val hasArea: Boolean get() = area[2] > 0f || area[3] > 0f
@@ -417,6 +489,7 @@ internal fun Canvas.drawInsetShadows(shadows: List<Shadow>, padding: RectF, radi
 }
 
 private val tiles = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+private val pixelTiles = Paint().apply { isFilterBitmap = false }
 
 internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Float, paint: Paint) {
   val image = layer.bitmap
@@ -432,14 +505,20 @@ internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Fl
     val count = min(MAX_TILES, floor((high - first) / step).toInt() + 1)
     return List(max(0, count)) { first + it * step }
   }
-  save()
+  val count = save()
   clipPath(clip)
+  if (layer.blend != 0) saveLayer(null, blendPaint(layer.blend))
   paint.shader = shader
   paint.color = Color.BLACK
   val bounds = RectF()
   for (y in starts(tileY, layer.step[1] * density, area.top, area.bottom)) {
     for (x in starts(tileX, layer.step[0] * density, area.left, area.right)) {
       if (image != null) {
+        if (layer.pixelated) {
+          bounds.set(x, y, x + tileW, y + tileH)
+          drawBitmap(image, null, bounds, pixelTiles)
+          continue
+        }
         bounds.set(x.roundToInt().toFloat(), y.roundToInt().toFloat(), (x + tileW).roundToInt().toFloat(), (y + tileH).roundToInt().toFloat())
         drawBitmap(image, null, bounds, tiles)
         continue
@@ -451,7 +530,7 @@ internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Fl
     }
   }
   paint.shader = null
-  restore()
+  restoreToCount(count)
 }
 
 internal external fun roundedDashes(dotted: Boolean, thickness: Float, rect: FloatArray, radii: FloatArray): FloatArray

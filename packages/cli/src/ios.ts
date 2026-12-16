@@ -12,12 +12,22 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
-import { escapeXml, host, lockHost, run, stage, write } from "./hosts.ts";
+import {
+  escapeXml,
+  host,
+  lockHost,
+  run,
+  stage,
+  write,
+  xcodeCache,
+} from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
 import { embedNativeWasm, precompileWasm } from "./wasm.ts";
 
 const OPTIONAL_UNITS = new Set([
+  "NativiumAudio",
   "NativiumGPU",
+  "NativiumRecorder",
   "NativiumWasm",
   "NativiumWebRTC",
 ]);
@@ -617,6 +627,7 @@ function xcodebuild(
   configuration: string,
   args: Array<string>,
 ): void {
+  const ios = host("ios");
   run(
     "xcodebuild",
     [
@@ -630,6 +641,7 @@ function xcodebuild(
       path.join(project, "build"),
       "-quiet",
       "ARCHS=arm64",
+      ...xcodeCache([ios.checkout ?? ios.directory, shell.root]),
       ...args,
     ],
     project,

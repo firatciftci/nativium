@@ -542,6 +542,7 @@ impl Len {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Units {
+    pub zoom: f32,
     pub medium: f32,
     pub em: f32,
     pub rem: f32,
@@ -556,6 +557,7 @@ pub struct Units {
 impl Units {
     pub fn viewport(viewport: [f32; 2], font_size: f32) -> Self {
         Self {
+            zoom: 1.0,
             medium: font_size,
             em: font_size,
             rem: font_size,
@@ -675,28 +677,29 @@ fn fail() -> Fail {
 }
 
 fn unit_to_px(value: f32, unit: &str, units: &Units) -> Option<f32> {
+    let zoomed = |px: f32| px * units.zoom;
     Some(match &*unit.to_ascii_lowercase() {
-        "px" => value,
+        "px" => zoomed(value),
         "rem" => value * units.rem,
         "em" => value * units.em,
         "lh" => value * units.lh,
         "rlh" => value * units.rlh,
         "ex" => value * units.em * 0.5,
         "ch" => value * units.em * 0.5,
-        "vw" | "svw" | "lvw" | "dvw" => value * units.vw / 100.0,
-        "vh" | "svh" | "lvh" | "dvh" => value * units.vh / 100.0,
-        "vmin" => value * units.vw.min(units.vh) / 100.0,
-        "vmax" => value * units.vw.max(units.vh) / 100.0,
+        "vw" | "svw" | "lvw" | "dvw" => zoomed(value * units.vw / 100.0),
+        "vh" | "svh" | "lvh" | "dvh" => zoomed(value * units.vh / 100.0),
+        "vmin" => zoomed(value * units.vw.min(units.vh) / 100.0),
+        "vmax" => zoomed(value * units.vw.max(units.vh) / 100.0),
         "cqw" | "cqi" => value * units.cqw / 100.0,
         "cqh" | "cqb" => value * units.cqh / 100.0,
         "cqmin" => value * units.cqw.min(units.cqh) / 100.0,
         "cqmax" => value * units.cqw.max(units.cqh) / 100.0,
-        "pt" => value * 4.0 / 3.0,
-        "pc" => value * 16.0,
-        "in" => value * 96.0,
-        "cm" => value * 96.0 / 2.54,
-        "mm" => value * 96.0 / 25.4,
-        "q" => value * 96.0 / 101.6,
+        "pt" => zoomed(value * 4.0 / 3.0),
+        "pc" => zoomed(value * 16.0),
+        "in" => zoomed(value * 96.0),
+        "cm" => zoomed(value * 96.0 / 2.54),
+        "mm" => zoomed(value * 96.0 / 25.4),
+        "q" => zoomed(value * 96.0 / 101.6),
         _ => return None,
     })
 }
@@ -1283,9 +1286,105 @@ pub struct Rgba {
     pub modern: Option<Modern>,
 }
 
+pub fn unzoom(value: &str, zoom: f32) -> String {
+    let translation = if value.starts_with("matrix(") {
+        4..6
+    } else if value.starts_with("matrix3d(") {
+        12..15
+    } else {
+        0..0
+    };
+    let bytes = value.as_bytes();
+    let mut out = String::with_capacity(value.len());
+    let mut quote = None;
+    let mut index = 0;
+    let mut number = 0;
+    let mut copied = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(open) = quote {
+            if byte == b'\\' {
+                index += 1;
+            } else if byte == open {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        if matches!(byte, b'"' | b'\'') {
+            quote = Some(byte);
+            index += 1;
+            continue;
+        }
+        let starts = byte.is_ascii_digit()
+            || matches!(byte, b'-' | b'+' | b'.')
+                && bytes.get(index + 1).is_some_and(u8::is_ascii_digit);
+        let boundary = index == 0
+            || !(bytes[index - 1].is_ascii_alphanumeric()
+                || matches!(bytes[index - 1], b'-' | b'_' | b'#' | b'.'));
+        if !starts || !boundary {
+            index += 1;
+            continue;
+        }
+        let begin = index;
+        index += 1;
+        while index < bytes.len() {
+            let at = bytes[index];
+            let exponent = matches!(at, b'e' | b'E')
+                && bytes.get(index + 1).is_some_and(|next| {
+                    next.is_ascii_digit()
+                        || matches!(next, b'-' | b'+')
+                            && bytes.get(index + 2).is_some_and(u8::is_ascii_digit)
+                });
+            if exponent {
+                index += 2;
+            } else if at.is_ascii_digit() || at == b'.' {
+                index += 1;
+            } else {
+                break;
+            }
+        }
+        let text = &value[begin..index];
+        let is_px = value[index..].starts_with("px")
+            && bytes
+                .get(index + 2)
+                .is_none_or(|next| !next.is_ascii_alphanumeric());
+        let divides = is_px || translation.contains(&number);
+        number += 1;
+        let Ok(parsed) = text.parse::<f32>() else {
+            continue;
+        };
+        if divides || text.contains(['.', 'e', 'E']) {
+            out.push_str(&value[copied..begin]);
+            out.push_str(&serialize_number(if divides {
+                parsed / zoom
+            } else {
+                parsed
+            }));
+            copied = index;
+        }
+    }
+    out.push_str(&value[copied..]);
+    out
+}
+
+thread_local! {
+    static PRECISE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn precisely<T>(run: impl FnOnce() -> T) -> T {
+    let was = PRECISE.replace(true);
+    let out = run();
+    PRECISE.set(was);
+    out
+}
+
 pub fn serialize_number(value: f32) -> String {
     if value == 0.0 || !value.is_finite() {
         return "0".to_owned();
+    }
+    if PRECISE.get() {
+        return value.to_string();
     }
     let magnitude = f64::from(value).abs().log10().floor() as i32;
     if magnitude >= 6 {
@@ -1321,6 +1420,14 @@ impl Rgba {
         r: 0.0,
         g: 0.0,
         b: 0.0,
+        a: 1.0,
+        modern: None,
+    };
+
+    pub const WHITE: Self = Self {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
         a: 1.0,
         modern: None,
     };

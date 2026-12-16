@@ -16,8 +16,12 @@ export type AXState = {
   invalid?: "true" | "grammar" | "spelling";
   live?: "off" | "polite" | "assertive";
   relevant?: string;
+  nameFrom?: (typeof NAME_SOURCES)[number];
+  ariaRole?: true;
+  listItem?: true;
   current?: string;
   haspopup?: string;
+  roledescription?: string;
   orientation?: "horizontal" | "vertical";
   level?: number;
   posinset?: number;
@@ -102,6 +106,27 @@ const FLAGS = [
   "atomic",
 ] as const;
 const SURFACE = 1 << 8;
+const ARIA_ROLE = 1 << 9;
+const LIST_ITEM = 1 << 13;
+const TABLE_PARTS = new Set([
+  "table",
+  "cell",
+  "gridcell",
+  "row",
+  "LayoutTable",
+  "LayoutTableCell",
+  "LayoutTableRow",
+]);
+const NAME_SOURCES = [
+  "none",
+  "related",
+  "attribute",
+  "value",
+  "contents",
+  "title",
+  "placeholder",
+  "caption",
+] as const;
 export const KINDS = [
   "none",
   "text",
@@ -286,6 +311,23 @@ function tags(reader: Reader, record: AXRecord): void {
         record.relevant = relevantTokens(reader.u8());
         break;
       }
+      case 25: {
+        record.nameFrom = pick(NAME_SOURCES, reader.u8());
+        break;
+      }
+      case 26: {
+        record.roledescription = reader.text();
+        break;
+      }
+      case 27: {
+        reader.u32();
+        break;
+      }
+      case 28: {
+        reader.u32();
+        reader.u32();
+        break;
+      }
       case 23: {
         record.role = reader.u8() === 1 ? "subscript" : "superscript";
         break;
@@ -361,6 +403,8 @@ function record(reader: Reader, roles: ReadonlyArray<string>): AXRecord {
   if (actions.includes("focus")) out.focusable = true;
   for (const flag of bits(mask, FLAGS)) out[flag] = true;
   if ((mask & SURFACE) !== 0) out.surface = true;
+  if ((mask & ARIA_ROLE) !== 0) out.ariaRole = true;
+  if ((mask & LIST_ITEM) !== 0) out.listItem = true;
   if (!Number.isNaN(x)) out.bounds = { x, y, width, height };
   tags(reader, out);
   if (role === "StaticText") {
@@ -481,6 +525,9 @@ export type ReaderElement = {
   disabled?: boolean;
   list?: number;
   actions?: Array<string>;
+  stitched?: true;
+  members?: Array<number>;
+  extra?: true;
   frame: [number, number, number, number];
 };
 
@@ -530,14 +577,23 @@ const PLAIN_ROLES = new Set([
 ]);
 const UNCOLLAPSED_ROLES = new Set(["tabpanel", "tablist", "listbox"]);
 
+function doesJoinText(node: AXNode): boolean {
+  return (
+    node.role === "LabelText" ||
+    (node.role === "paragraph" && (node.children ?? []).length > 1)
+  );
+}
+
 export function collapsedText(node: AXNode): string | undefined {
   const children = node.children ?? [];
   const name = node.name ?? "";
+  if (node.role === "ListMarker" && (node.kind ?? "none") === "none")
+    return name === "" ? undefined : name;
   if (
     (node.kind ?? "none") !== "none" ||
     children.length === 0 ||
     UNCOLLAPSED_ROLES.has(node.role) ||
-    (name === "" && PLAIN_ROLES.has(node.role)) ||
+    (name === "" && PLAIN_ROLES.has(node.role) && !doesJoinText(node)) ||
     children.some((child) => child.kind !== "text")
   )
     return undefined;
@@ -546,13 +602,154 @@ export function collapsedText(node: AXNode): string | undefined {
     : name;
 }
 
+function isListItem(node: AXNode): boolean {
+  return (
+    node.role === "listitem" &&
+    node.ariaRole !== true &&
+    node.listItem === true &&
+    (node.kind ?? "none") === "none"
+  );
+}
+
+function itemText(node: AXNode): string | undefined {
+  if (!isListItem(node)) return undefined;
+  const texts = (node.children ?? []).filter(
+    (child) => child.role !== "ListMarker",
+  );
+  if (texts.length === 0 || texts.some((child) => child.kind !== "text"))
+    return undefined;
+  return texts
+    .map((child) => (child.name ?? "").trim())
+    .filter((text) => text !== "")
+    .join(" ");
+}
+
+function textUnder(node: AXNode, parts: Array<string>): void {
+  const children = node.children ?? [];
+  for (const child of children) {
+    if (child.role === "ListMarker" || child.focusable === true) continue;
+    const name = child.name ?? "";
+    if (child.kind === "text" || (name !== "" && child.nameFrom !== "contents"))
+      parts.push(name);
+    else textUnder(child, parts);
+  }
+}
+
+function listItemText(node: AXNode): string | undefined {
+  const text = itemText(node);
+  if (text != null || !isListItem(node)) return text;
+  const parts: Array<string> = [];
+  textUnder(node, parts);
+  const joined = parts.join(" ").split(/\s+/).filter(Boolean).join(" ");
+  return joined === "" ? undefined : joined;
+}
+
+function isOpen(node: AXNode): boolean {
+  if (node.kind === "heading") return hasExposedChild(node);
+  return (
+    node.role === "treeitem" &&
+    node.focusable !== true &&
+    (node.children ?? []).some((child) => child.kind !== "text")
+  );
+}
+
+function hasExposedChild(node: AXNode): boolean {
+  return (node.children ?? []).some(
+    (child) =>
+      child.focusable === true ||
+      TABLE_PARTS.has(child.role) ||
+      hasExposedChild(child),
+  );
+}
+
+function labelText(node: AXNode): string | undefined {
+  const children = node.children ?? [];
+  if (
+    node.role !== "LabelText" ||
+    (node.kind ?? "none") !== "none" ||
+    children.length === 0 ||
+    children.some((child) => child.kind !== "text")
+  )
+    return undefined;
+  return children
+    .map((child) => (child.name ?? "").trim())
+    .filter((text) => text !== "")
+    .join(" ");
+}
+
+function isPopupList(node: AXNode): boolean {
+  return (
+    node.role === "listbox" &&
+    node.ariaRole !== true &&
+    (node.kind ?? "none") === "none"
+  );
+}
+
+function images(node: AXNode): Array<AXNode> {
+  return (node.children ?? []).flatMap((child) =>
+    child.kind === "image" ? [child, ...images(child)] : images(child),
+  );
+}
+
+function markerText(name: string): string {
+  const trimmed = name.trim();
+  return trimmed.length > 1 && trimmed.endsWith(".")
+    ? trimmed.slice(0, -1)
+    : trimmed;
+}
+
+function withMarkers(item: AXNode): Array<AXNode> {
+  const markers = (item.children ?? []).filter(
+    (child) =>
+      child.role === "ListMarker" && markerText(child.name ?? "") !== "",
+  );
+  return [item, ...markers];
+}
+
 type Presentation = { isTrimmed: boolean; isCollapsed: boolean };
+
+function urlBase(url: string): string {
+  const trimmed = url.replace(/\/+$/, "");
+  const segment = trimmed.slice(trimmed.lastIndexOf("/") + 1);
+  const dot = segment.lastIndexOf(".");
+  return dot === -1 ? segment : segment.slice(0, dot);
+}
 
 function presentedName(node: AXNode, how: Presentation): string {
   const name = node.name ?? "";
   if (how.isCollapsed && (node.kind ?? "none") === "none")
     return collapsedText(node) ?? name;
+  if (
+    name === "" &&
+    how.isCollapsed &&
+    (node.kind === "image" || node.kind === "link")
+  )
+    return urlBase(node.url ?? "");
+  if (how.isTrimmed && (node.kind ?? "none") === "none") {
+    if (node.role === "ListMarker") return markerText(name);
+    return listItemText(node) ?? labelText(node) ?? name;
+  }
   return how.isTrimmed && node.kind === "text" ? name.trim() : name;
+}
+
+function shownAt(node: AXNode, how: Presentation): Array<AXNode> | undefined {
+  if (how.isTrimmed && itemText(node) != null) return withMarkers(node);
+  const isLeaf =
+    (node.kind != null &&
+      node.kind !== "none" &&
+      node.kind !== "embedded" &&
+      !(how.isCollapsed && isOpen(node))) ||
+    (how.isCollapsed && collapsedText(node) != null) ||
+    (how.isCollapsed &&
+      (node.kind ?? "none") === "none" &&
+      (node.children ?? []).length === 0 &&
+      (node.name ?? "") !== "") ||
+    (how.isTrimmed && (labelText(node) != null || isPopupList(node)));
+  if (!isLeaf) return undefined;
+  if (node.kind === "text" && presentedName(node, how) === "") return [];
+  return how.isTrimmed && node.kind === "link"
+    ? [node, ...images(node)]
+    : [node];
 }
 
 function presented(
@@ -563,17 +760,19 @@ function presented(
 ): void {
   const own = node.surface === true ? node.id : surface;
   const actions = actionCount(node) || context.actions;
-  const isLeaf =
-    (node.kind != null && node.kind !== "none" && node.kind !== "embedded") ||
-    (context.how.isCollapsed && collapsedText(node) != null);
-  if (isLeaf) {
-    if (node.kind !== "text" || presentedName(node, context.how) !== "") {
-      const entries = out.get(own) ?? [];
-      entries.push({ node, list: context.list, actions });
-      out.set(own, entries);
-    }
+  const shown = shownAt(node, context.how);
+  if (shown != null) {
+    out.set(own, [
+      ...(out.get(own) ?? []),
+      ...shown.map((entry) => ({ node: entry, list: context.list, actions })),
+    ]);
     return;
   }
+  if (context.how.isTrimmed && listItemText(node) != null)
+    out.set(own, [
+      ...(out.get(own) ?? []),
+      { node, list: context.list, actions },
+    ]);
   const list =
     node.surface === true
       ? undefined
@@ -621,6 +820,14 @@ function titleMismatches(root: AXNode, reader: ReaderTree): Array<string> {
       ];
 }
 
+function expectedLabel(
+  element: ReaderElement,
+  node: AXNode,
+  how: Presentation,
+): string {
+  return element.stitched === true ? element.label : presentedName(node, how);
+}
+
 export function readerMismatches(
   root: AXNode,
   reader: ReaderTree,
@@ -633,10 +840,17 @@ export function readerMismatches(
   presented(root, 0, { list: undefined, actions: 0, how }, expected);
   const problems = titleMismatches(root, reader);
   for (const container of reader.containers) {
-    const wanted = expected.get(container.surface) ?? [];
+    const stitched = new Set(
+      container.elements.flatMap((element) => element.members ?? []),
+    );
+    const wanted = (expected.get(container.surface) ?? []).filter(
+      ({ node }) => !stitched.has(node.id),
+    );
     const found = new Map(
       container.elements
-        .filter((element) => element.kind !== "embedded")
+        .filter(
+          (element) => element.kind !== "embedded" && element.extra !== true,
+        )
         .map((element) => [element.id, element]),
     );
     for (const { node, list, actions } of wanted) {
@@ -650,7 +864,7 @@ export function readerMismatches(
       const checked = node.checked ?? node.pressed;
       for (const [field, want, have] of [
         ["kind", node.kind ?? "none", element.kind],
-        ["label", presentedName(node, how), element.label],
+        ["label", expectedLabel(element, node, how), element.label],
         ["checked", checked, element.checked],
         ["selected", node.selected === true, element.selected === true],
         ["disabled", node.disabled === true, element.disabled === true],

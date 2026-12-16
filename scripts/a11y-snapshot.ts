@@ -6,7 +6,8 @@ import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { a11yPages } from "#oracle/a11y-pages";
+import { xcodeCache } from "#cli/hosts";
+import { a11yFlows, a11yPages, flowLogger } from "#oracle/a11y-pages";
 import { adb as run } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
@@ -55,7 +56,8 @@ export function adb(serial: string, ...args: Array<string>): string {
 }
 
 function pageDocument(name: string): string {
-  const page = a11yPages[name];
+  const flow = a11yFlows[name];
+  const page = a11yPages[name] ?? flow;
   if (page == null) throw new Error(`unknown page ${name}`);
   return `<!doctype html>
 <html lang="en">
@@ -63,6 +65,7 @@ function pageDocument(name: string): string {
 <body>
 ${page.html}
 <script type="module">
+${flow == null ? "" : flowLogger(`/log/${name}`)}
 ${page.setup ?? ""}
 await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 await fetch("/ready/${name}");
@@ -73,6 +76,13 @@ await fetch("/ready/${name}");
 
 type Waiter = { resolve: (body: string) => void };
 
+export type IosAction = {
+  op: string;
+  find: string;
+  text?: string;
+  web: boolean;
+};
+
 export class SnapshotServer {
   private readonly server = createServer((request, response) => {
     this.handle(request, response);
@@ -80,6 +90,7 @@ export class SnapshotServer {
 
   private readonly waiting = new Map<string, Waiter>();
   private readonly early = new Map<string, string>();
+  private readonly logs = new Map<string, Array<string>>();
   private pendingNext: ServerResponse | null = null;
   private nextWaiter: (() => void) | null = null;
 
@@ -123,6 +134,11 @@ export class SnapshotServer {
     });
     request.on("end", () => {
       response.end("ok");
+      if (key.startsWith("/log/")) {
+        const name = key.slice("/log/".length);
+        this.logs.set(name, [...(this.logs.get(name) ?? []), body]);
+        return;
+      }
       const waiter = this.waiting.get(key);
       this.waiting.delete(key);
       if (waiter == null) this.early.set(key, body);
@@ -144,6 +160,16 @@ export class SnapshotServer {
     this.server.close();
   }
 
+  takeLog(name: string): Array<string> {
+    const entries = this.logs.get(name) ?? [];
+    this.logs.delete(name);
+    return entries;
+  }
+
+  logUrl(name: string): string {
+    return `http://127.0.0.1:${this.port}/log/${name}`;
+  }
+
   url(name: string): string {
     return `http://127.0.0.1:${this.port}/page/${name}`;
   }
@@ -162,11 +188,18 @@ export class SnapshotServer {
     });
   }
 
-  async snapshot(bundle: string, key: string): Promise<Snapshot> {
+  async snapshot(
+    bundle: string,
+    key: string,
+    action?: IosAction,
+  ): Promise<Snapshot & { result?: string }> {
     const response = await this.next();
     const body = this.wait(`/snapshot/${key}`, `the snapshot of ${key}`);
-    response.end(JSON.stringify({ bundle, key }));
-    const parsed = JSON.parse(await body) as Snapshot & { error?: string };
+    response.end(JSON.stringify({ bundle, key, action }));
+    const parsed = JSON.parse(await body) as Snapshot & {
+      error?: string;
+      result?: string;
+    };
     if (parsed.error != null) throw new Error(parsed.error);
     return parsed;
   }
@@ -197,6 +230,7 @@ function xctestrun(): string {
     "-derivedDataPath",
     path.join(build, "derived"),
     "-quiet",
+    ...xcodeCache([root]),
     "build-for-testing",
   ]);
   const products = path.join(build, "derived/Build/Products");
@@ -353,21 +387,52 @@ function size({ children = [] }: Snapshot): number {
 export async function dump(
   serial: string,
   content: (top: Snapshot) => Snapshot | null,
+  settle = 0,
 ): Promise<Snapshot> {
-  let last = -1;
+  let last = "";
+  let repeats = 0;
+  let best: { top: Snapshot; rows: number } | null = null;
+  const deadline = Date.now() + settle;
   const seen: Array<number> = [];
-  for (let attempt = 0; attempt < 15; attempt++) {
+  for (let attempt = 0; attempt < 20 || Date.now() < deadline; attempt++) {
     const top = dumpOnce(serial);
     const found = content(top);
     const count = found == null ? 0 : size(found);
     seen.push(count);
-    if (count === last && count > 1) return top;
-    last = count;
+    const entries = found == null ? [] : androidEntries(found);
+    const key = entries.join("\n");
+    repeats = key === last ? repeats + 1 : 1;
+    if (repeats >= 3 && count > 1 && entries.length >= (best?.rows ?? 0))
+      best = { top, rows: entries.length };
+    if (best != null && Date.now() >= deadline) return best.top;
+    last = key;
     await delay(1000);
   }
   throw new Error(
     `the accessibility tree never settled (node counts ${seen.join(", ")})`,
   );
+}
+
+export function idleEvents(serial: string, seconds: number): string {
+  const counts = new Map<string, number>();
+  const log = adb(
+    serial,
+    "shell",
+    `timeout ${seconds} uiautomator events 2>&1; true`,
+  );
+  for (const match of log.matchAll(
+    /EventType: (\w+);.*?ClassName: ([\w.$]+)/g,
+  )) {
+    const key = `${match[1] ?? ""} ${match[2] ?? ""}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  let total = 0;
+  const kinds: Array<string> = [];
+  for (const [key, count] of counts) {
+    total += count;
+    kinds.push(`${count} ${key}`);
+  }
+  return `${total} events in ${seconds} s${kinds.length === 0 ? "" : ` (${kinds.join(", ")})`}`;
 }
 
 export function findNode(
@@ -544,6 +609,20 @@ export type Reference = {
   os: string;
   pages: Record<string, Array<string>>;
 };
+
+export type FlowReference = {
+  browser: string;
+  os: string;
+  flows: Record<string, Array<string>>;
+};
+
+export function flowFile(platform: Platform): string {
+  return path.join(
+    root,
+    "tools/oracle/platform",
+    `a11y-flows-${platform}.json`,
+  );
+}
 
 export function referenceFile(platform: Platform): string {
   return path.join(root, "tools/oracle/platform", `a11y-${platform}.json`);
