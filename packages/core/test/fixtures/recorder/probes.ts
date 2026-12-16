@@ -266,8 +266,11 @@ export async function controls(): Promise<unknown> {
   for (const track of stream.getTracks()) track.stop();
   stream = await make(true, true);
   result = await record(stream, undefined, async (recorder) => {
+    const started = new Promise((resolve) => {
+      recorder.addEventListener("start", resolve, { once: true });
+    });
     recorder.start();
-    await wait(200);
+    await Promise.all([started, wait(200)]);
     const track = stream.getAudioTracks()[0];
     if (track != null) stream.removeTrack(track);
   });

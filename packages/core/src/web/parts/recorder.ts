@@ -339,6 +339,7 @@ type Slot = {
   timeslice: number;
   sliceOrigin: number;
   emittedStart: boolean;
+  recorded: { video: boolean; audio: boolean };
   parts: Array<Uint8Array> | null;
   partsType: string;
   firstChunk: number | null;
@@ -402,8 +403,7 @@ function actualContainer(slot: Slot, hasVideo: boolean): string {
 }
 
 function actualMimeType(slot: Slot): string {
-  const hasVideo = slot.stream.getVideoTracks().length > 0;
-  const hasAudio = slot.stream.getAudioTracks().length > 0;
+  const { video: hasVideo, audio: hasAudio } = slot.recorded;
   if (!hasVideo && !hasAudio) return "";
   const names: Array<string> = [];
   if (hasVideo) names.push(videoName(slot));
@@ -535,6 +535,10 @@ function startTracks(slot: Slot): Tracks {
   )
     throw startError();
   slot.state = "recording";
+  slot.recorded = {
+    video: videoTracks.length > 0,
+    audio: audioTracks.length > 0,
+  };
   return tracks;
 }
 
@@ -651,6 +655,7 @@ export class MediaRecorder extends EventTarget {
       timeslice: Infinity,
       sliceOrigin: 0,
       emittedStart: false,
+      recorded: { video: false, audio: false },
       parts: null,
       partsType: "",
       firstChunk: null,
