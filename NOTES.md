@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: aria-roledescription reaches TalkBack but not VoiceOver
+
+- The core sends `aria-roledescription` to every host, and on Android it goes in the `AccessibilityNodeInfo.roleDescription` extra, where Chrome puts it. UIKit has no public property for a role description; only AppKit's `NSAccessibility` has `accessibilityRoleDescription`. Safari gives VoiceOver the role description through an informal `accessibilityRoleDescription` selector. The iOS host leaves that selector out, because an app that implemented it would depend on an undocumented method, which puts App Review at risk for every app. VoiceOver then speaks the element's own role. Known differences has no line for this, because we can't observe what VoiceOver says in Safari.
+- Prior art checked: Apple's UIKit, SwiftUI, and Accessibility documentation, and WebKit's `WebAccessibilityObjectWrapperIOS.mm` on main.
+
 ### 2026-12-16: MediaRecorder and BlobEvent
 
 - `MediaRecorder` and `BlobEvent` follow Chromium: the constructor's options and errors, the bitrate clamps, `isTypeSupported()`, the states and their errors, the event order (`start` with the first data, then `dataavailable` and `stop`), timeslices and timecodes, and the error when a track is added to or removed from the stream. `packages/core/test/recorder-chromium.test.ts` runs the same probes in Chromium and in the headless host, and Chromium plays back each recording that the headless host makes.
