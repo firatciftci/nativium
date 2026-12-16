@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Template whitespace, resnapping, and interpolated percentages
+
+- The oracle fixtures are plain HTML now, so their whitespace reaches the engine as written. The engine now follows Blink in the four differences that showed up. In the accessibility tree, an outside `::marker` doesn't count as text before a list item's first text, so that text's leading space is dropped at the start of the line. A `select` leaves whitespace-only text out of its popup, while a whitespace-only text node keeps its text when `white-space` preserves spaces. `-webkit-text-security` masks every character of the text, including spaces that would otherwise collapse.
+- In `pre-wrap` and `break-spaces` text, the preserved spaces at the start of a paragraph, or right after a forced break, form their own fragment, the way Blink's `InsertBreakOpportunityAfterLeadingPreservedSpaces` does.
+- Chromium anchors a scroll container first and snaps it after (`LocalFrameView`). When anchoring moves a snap container whose snap data changed, Chromium fires `scroll` and `scrollend` after the container's snap events, even if the snap itself doesn't move it. The renderer now does the same.
+- Because Chromium visits snap containers in hash set order (`ExecutePendingSnapUpdates`), the order of events across containers within a frame says nothing about the engine. `snap.test.ts` compares each container's events in order and sorts containers by index within a frame.
+- When two length-percentages are interpolated and either one has a percentage, the result keeps a percentage, even a zero one. `offset-distance` at the start of an animation from `10px` to `70%` is `calc(0% + 10px)`, and from `0px` to `100%` it is `0%`. A zero percentage is a `Len` with `pct` set to `-0.0`.
+- Prior art checked: Blink's `inline_items_builder.cc`, `layout_text.cc` (`SecureText`), `local_frame_view.cc`, `scroll_anchor.cc`, `scrollable_area.cc`, and `InterpolableLength`.
+
 ### 2026-12-16: pnpm lint and knip run on a clean checkout
 
 - `pnpm lint`, `pnpm lint:fix`, `pnpm knip`, and `pnpm test` start with `pnpm prep`, which builds the Node binding and runs `svelte-kit sync` in `apps/kit` and `frameworks/sveltekit`. Before that, ESLint crashed on kit's missing generated tsconfig, and knip couldn't load the Vite configs that import the binding.
@@ -22,6 +31,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The counter, todo, feed, native, and lab apps export `app(body)` from `src/app.ts` and return a cleanup function. Their tests call `launch(app)` from `@nativium/core/headless`. The lab keeps its markup in `lab.html` and `draw.html`, which keeps Tailwind classes on HTML elements. It clones `<template>` elements for its lists.
 - Tests of Svelte behavior moved to `packages/svelte/test`: hot swaps of components, Svelte custom elements, native views as components, transitions, `flip`, foreign content, and observed native properties. Because only a framework's subscriber can observe a native property, the native app reads its tap count again after each tap instead.
 - Svelte's compiler trimmed template whitespace and dropped selectors that only match elements at run time. Plain markup keeps both, which exposed engine differences that the probe track now owns: list item and whitespace-only text in the accessibility tree, line boxes, the dot count of `-webkit-text-security`, scroll snap not snapping again after a layout or style change, and `offset-distance` at 0 ms serializing as `0px`. Until those are fixed, eight oracle fixtures keep Svelte's whitespace. The snap and motion path cases these differences affect run as expected failures.
+
 ### 2026-12-16: Settled support data, Android features in the oracle, and effect probes
 
 - When the Chromium that the oracle runs disagrees with BCD, `tools/oracle/settled.json` holds the answer, with the reason for each item read from Chromium's source. The report uses that answer in place of both. A test in `web-gaps.test.ts` fails when an entry no longer settles a real disagreement: when Chromium and BCD already agree with it, or when the item has left the report.
@@ -30,6 +40,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - HTML items with no reflected property to test are probed by their effect. The same function runs in Chromium and in the headless host. Each one returns an observation, such as computed styles, `document.characterSet`, or the hit target in an image map. The core supports the item when its observation matches the one stored from Chromium. A short table in `html.ts` gives the answer for the few items that neither side can observe, such as `meta http-equiv=refresh` and `meta name=theme-color`.
 - These probes led to fixes in the core: the legacy `align`, `valign`, `leftmargin`, `marginwidth`, `topmargin`, and `marginheight` hints on tables, cells, and `body`, and the `wrap` hints on `textarea` now follow Blink's presentation attribute styles. `hidden="until-found"` now reflects and renders as in Chromium, and `focusGroup.supports("nowrap")` returns true.
 - Prior art checked: Blink's `html_table_element.cc`, `html_table_part_element.cc`, `html_body_element.cc`, `html_text_area_element.cc`, `html_element.cc` (`hidden`), `css_font_face_rule` parsing, `focusgroup_flags.cc`, `runtime_enabled_features.json5`, and `permissions_policy_features.json5`.
+
 ### 2026-12-16: WebOTP
 
 - `OTPCredential` and `navigator.credentials.get({ otp })` follow Chromium (`packages/core/src/web/credentials.ts`), including the interface, the illegal constructor, the conversion errors for `otp` and `transport`, and the `NotSupportedError` when `transport` lacks `"sms"`. A new request cancels the pending one with an `AbortError`. An aborted signal rejects with its reason. After 4 minutes the request rejects with Chromium's `InvalidStateError`, and a host without an SMS backend rejects with `OTP backend unavailable.`. `packages/core/test/otp-chromium.test.ts` runs the same probe in Chromium and in the headless host.
