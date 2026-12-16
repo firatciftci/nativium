@@ -306,6 +306,8 @@ void encodeLayer(std::vector<float>& out, const SnLayer& layer) {
   out.push_back(layer.size_mode);
   out.insert(out.end(), layer.size, layer.size + 2);
   out.push_back(layer.resolution);
+  out.push_back(layer.blend);
+  out.push_back(layer.pixelated ? 1.0f : 0.0f);
   out.push_back(static_cast<float>(layer.url.len));
   for (size_t byte = 0; byte < layer.url.len; ++byte) out.push_back(layer.url.ptr[byte]);
 }
@@ -422,7 +424,7 @@ std::vector<float> encodeSvg(const SnSvg& svg) {
       out.insert(out.end(), command.rect, command.rect + 4);
       out.insert(out.end(), command.path.transform, command.path.transform + 6);
       out.push_back(command.align);
-      out.push_back(command.slice ? 1.0f : 0.0f);
+      out.push_back(static_cast<float>((command.slice ? 1 : 0) | (command.path.rule & 2)));
       std::u16string href = utf16(command.text, command.text_len);
       out.push_back(static_cast<float>(href.size()));
       for (char16_t unit : href) out.push_back(static_cast<float>(unit));
@@ -1623,7 +1625,7 @@ struct Host {
       out[40] = node.clip == 0 ? 0 : static_cast<int32_t>(node.clip ^ (node.clip >> 32)) | 1;
       out[89] = node.mask == 0 ? 0 : static_cast<int32_t>(node.mask ^ (node.mask >> 32)) | 1;
       out[90] = node.resizer;
-      out[93] = node.text_orientation;
+      out[93] = node.text_orientation | (node.pixelated ? 1 << 8 : 0);
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       if (node.id == transitionRoot) put(i * SLOTS + 2, "::view-transition");

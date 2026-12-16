@@ -62,6 +62,8 @@ struct Background: Equatable {
   var tile: CGRect
   var step: CGSize
   var clip: UInt8
+  var blend: UInt8
+  var pixelated: Bool
   var start: CGPoint
   var end: CGPoint
   var center: CGPoint
@@ -81,6 +83,8 @@ struct Background: Equatable {
       x: CGFloat(layer.tile.0), y: CGFloat(layer.tile.1), width: CGFloat(layer.tile.2), height: CGFloat(layer.tile.3))
     step = CGSize(width: CGFloat(layer.step.0), height: CGFloat(layer.step.1))
     clip = layer.clip
+    blend = layer.blend
+    pixelated = layer.pixelated
     start = CGPoint(x: CGFloat(layer.start.0), y: CGFloat(layer.start.1))
     end = CGPoint(x: CGFloat(layer.end.0), y: CGFloat(layer.end.1))
     center = CGPoint(x: CGFloat(layer.center.0), y: CGFloat(layer.center.1))
@@ -93,7 +97,8 @@ struct Background: Equatable {
 
   static func == (lhs: Background, rhs: Background) -> Bool {
     lhs.kind == rhs.kind && lhs.url == rhs.url && lhs.image === rhs.image && lhs.tile == rhs.tile
-      && lhs.step == rhs.step && lhs.clip == rhs.clip && lhs.start == rhs.start && lhs.end == rhs.end
+      && lhs.step == rhs.step && lhs.clip == rhs.clip && lhs.blend == rhs.blend && lhs.pixelated == rhs.pixelated
+      && lhs.start == rhs.start && lhs.end == rhs.end
       && lhs.center == rhs.center && lhs.radius == rhs.radius && lhs.angle == rhs.angle && lhs.colors == rhs.colors
       && lhs.locations == rhs.locations
   }
@@ -184,6 +189,9 @@ func drawBorderImage(_ context: CGContext, _ border: BorderImage, scale: CGFloat
   defer {
     UIGraphicsPopContext()
     context.restoreGState()
+  }
+  if border.layer.pixelated {
+    context.interpolationQuality = .none
   }
   context.translateBy(x: -border.area.minX, y: -border.area.minY)
   for piece in border.pieces(natural) {
@@ -673,6 +681,11 @@ func tileOrigins(_ start: CGFloat, _ step: CGFloat, _ low: CGFloat, _ high: CGFl
   return out
 }
 
+private let backgroundBlends: Array<CGBlendMode> = [
+  .normal, .multiply, .screen, .overlay, .darken, .lighten, .colorDodge, .colorBurn, .hardLight, .softLight,
+  .difference, .exclusion, .hue, .saturation, .color, .luminosity,
+]
+
 func drawBackground(_ context: CGContext, _ background: Background, clip: CGPath, area: CGRect) {
   let tile = background.tile
   guard tile.width > 0, tile.height > 0 else { return }
@@ -684,6 +697,11 @@ func drawBackground(_ context: CGContext, _ background: Background, clip: CGPath
   context.saveGState()
   context.addPath(clip)
   context.clip()
+  let blend = backgroundBlends[Int(min(background.blend, 15))]
+  context.setBlendMode(blend)
+  if background.pixelated {
+    context.interpolationQuality = .none
+  }
   UIGraphicsPushContext(context)
   defer {
     UIGraphicsPopContext()
@@ -706,7 +724,8 @@ func drawBackground(_ context: CGContext, _ background: Background, clip: CGPath
         let top = device.minY.rounded()
         image.draw(
           in: context.convertToUserSpace(
-            CGRect(x: left, y: top, width: device.maxX.rounded() - left, height: device.maxY.rounded() - top)))
+            CGRect(x: left, y: top, width: device.maxX.rounded() - left, height: device.maxY.rounded() - top)),
+          blendMode: blend, alpha: 1)
         continue
       }
       guard let gradient else { continue }

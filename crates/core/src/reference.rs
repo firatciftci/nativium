@@ -848,11 +848,16 @@ impl Painter<'_> {
         if let Some(bitmap) =
             IntSize::from_wh(width, height).and_then(|size| Pixmap::from_vec(pixels.to_vec(), size))
         {
-            self.bitmap(&bitmap, command.rect, matrix);
+            self.bitmap(&bitmap, command.rect, matrix, FilterQuality::Bilinear);
         }
     }
 
     fn picture(&mut self, command: &SnSvgCommand, matrix: Transform) {
+        let quality = if command.path.rule & crate::vector::ALIASED == 0 {
+            FilterQuality::Bilinear
+        } else {
+            FilterQuality::Nearest
+        };
         let href = String::from_utf8_lossy(unsafe { slice(command.text, command.text_len) });
         let data = crate::canvas::image::data_url(&href);
         if let Some(data) = &data
@@ -870,7 +875,7 @@ impl Painter<'_> {
             };
             let pixels = [side(w, matrix.sx, matrix.ky), side(h, matrix.kx, matrix.sy)];
             if let Some(bitmap) = crate::svg_image::render(data, viewport, pixels) {
-                self.bitmap(&bitmap, command.rect, matrix);
+                self.bitmap(&bitmap, command.rect, matrix, quality);
             }
             return;
         }
@@ -886,7 +891,7 @@ impl Painter<'_> {
         let matrix = matrix.pre_concat(affine(command.path.transform));
         let [x, y, w, h] = command.rect;
         if command.align == 0 {
-            self.bitmap(&bitmap, command.rect, matrix);
+            self.bitmap(&bitmap, command.rect, matrix, quality);
             return;
         }
         let (width, height) = (bitmap.width() as f32, bitmap.height() as f32);
@@ -906,7 +911,7 @@ impl Painter<'_> {
             height * scale,
         ];
         if !command.slice {
-            self.bitmap(&bitmap, target, matrix);
+            self.bitmap(&bitmap, target, matrix, quality);
             return;
         }
         let source = [
@@ -935,11 +940,17 @@ impl Painter<'_> {
         ];
         let clip = self.mask(&rect(command.rect, matrix));
         self.push(1.0, clip);
-        self.bitmap(&visible, placed, matrix);
+        self.bitmap(&visible, placed, matrix, quality);
         self.pop();
     }
 
-    fn bitmap(&mut self, bitmap: &Pixmap, [x, y, w, h]: [f32; 4], matrix: Transform) {
+    fn bitmap(
+        &mut self,
+        bitmap: &Pixmap,
+        [x, y, w, h]: [f32; 4],
+        matrix: Transform,
+        quality: FilterQuality,
+    ) {
         let (width, height) = (bitmap.width(), bitmap.height());
         let Some(rect) = Rect::from_xywh(x, y, w, h) else {
             return;
@@ -951,13 +962,7 @@ impl Painter<'_> {
             placement = placement.pre_scale(1.0 + f32::EPSILON, 1.0);
         }
         let paint = Paint {
-            shader: Pattern::new(
-                bitmap.as_ref(),
-                SpreadMode::Pad,
-                FilterQuality::Bilinear,
-                1.0,
-                placement,
-            ),
+            shader: Pattern::new(bitmap.as_ref(), SpreadMode::Pad, quality, 1.0, placement),
             anti_alias: true,
             ..Paint::default()
         };

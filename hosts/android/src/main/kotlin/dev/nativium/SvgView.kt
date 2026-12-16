@@ -34,7 +34,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
 
   private class Picture(val bitmap: Bitmap, val rect: RectF) : Command
 
-  private class Href(val href: String, val rect: RectF, val transform: Matrix, val align: Int, val slice: Boolean) :
+  private class Href(val href: String, val rect: RectF, val transform: Matrix, val align: Int, val slice: Boolean, val pixelated: Boolean) :
     Command
 
   private class Text(
@@ -62,6 +62,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
   val hrefs get() = commands.filterIsInstance<Href>().map { it.href }.toSet()
 
   private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+  private val pixelPaint = Paint()
 
   private val commands = ArrayList<Command>()
 
@@ -109,9 +110,9 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
           val rect = RectF(x, y, x + reader.float(), y + reader.float())
           val transform = reader.matrix()
           val align = reader.int()
-          val slice = reader.int() == 1
+          val flags = reader.int()
           val href = reader.string()
-          commands.add(Href(href, rect, transform, align, slice))
+          commands.add(Href(href, rect, transform, align, (flags and 1) == 1, (flags and 2) == 2))
         }
         TEXT -> {
           val x = reader.float()
@@ -209,7 +210,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
   private fun drawVector(canvas: Canvas, command: Href, bitmap: Bitmap) {
     val count = canvas.save()
     canvas.concat(command.transform)
-    canvas.drawBitmap(bitmap, null, command.rect, bitmapPaint)
+    canvas.drawBitmap(bitmap, null, command.rect, if (command.pixelated) pixelPaint else bitmapPaint)
     canvas.restoreToCount(count)
   }
 
@@ -231,7 +232,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
       target = RectF(left, top, left + width * scale, top + height * scale)
       if (command.slice) canvas.clipRect(rect)
     }
-    canvas.drawBitmap(bitmap, null, target, bitmapPaint)
+    canvas.drawBitmap(bitmap, null, target, if (command.pixelated) pixelPaint else bitmapPaint)
     canvas.restoreToCount(count)
   }
 

@@ -67,7 +67,7 @@ enum SvgCommand {
   case push(opacity: CGFloat, clip: CGPath?)
   case pop
   case image(CGImage?, CGRect)
-  case picture(String, CGRect, CGAffineTransform, align: UInt8, slice: Bool)
+  case picture(String, CGRect, CGAffineTransform, align: UInt8, slice: Bool, pixelated: Bool)
   case text(String, TextStyle, CGPoint, CGAffineTransform, fill: SvgPaint, stroke: SvgPaint, width: CGFloat)
 }
 
@@ -169,7 +169,7 @@ struct SvgDrawing {
       let bytes = UnsafeBufferPointer(start: command.text, count: command.text_len)
       return .picture(
         String(decoding: bytes, as: UTF8.self), rect, affine(command.path.transform), align: command.align,
-        slice: command.slice)
+        slice: command.slice, pixelated: command.path.rule & 2 == 2)
     case 4:
       let rect = CGRect(
         x: CGFloat(command.rect.0), y: CGFloat(command.rect.1), width: CGFloat(command.rect.2),
@@ -360,7 +360,7 @@ extension SvgDrawing {
           context.restoreGState()
         }
         context.restoreGState()
-      case .picture(_, let rect, let transform, let align, let slice):
+      case .picture(_, let rect, let transform, let align, let slice, let pixelated):
         guard let picture = pictures[index], picture.image.width > 0, picture.image.height > 0,
           align != 0 || picture.image !== Images.broken
         else { continue }
@@ -381,7 +381,7 @@ extension SvgDrawing {
             y: rect.minY + (rect.height - size.height) * row / 2, width: size.width, height: size.height)
           if slice { context.clip(to: rect) }
         }
-        Self.drawImage(image, in: target, context)
+        Self.drawImage(image, in: target, context, quality: pixelated ? .none : .high)
         context.restoreGState()
       }
     }
@@ -393,10 +393,12 @@ extension SvgDrawing {
     return image.withRenderingMode(.alwaysTemplate)
   }
 
-  private static func drawImage(_ image: CGImage, in rect: CGRect, _ context: CGContext) {
+  private static func drawImage(
+    _ image: CGImage, in rect: CGRect, _ context: CGContext, quality: CGInterpolationQuality = .high
+  ) {
     context.translateBy(x: rect.minX, y: rect.maxY)
     context.scaleBy(x: 1, y: -1)
-    context.interpolationQuality = .high
+    context.interpolationQuality = quality
     context.draw(image, in: CGRect(origin: .zero, size: rect.size))
   }
 
@@ -501,7 +503,7 @@ extension NodeView {
     if drawn.drawing?.key != node.svg { drawn.drawing = load() }
     var found: Dictionary<Int, SvgPicture> = [:]
     for (index, command) in (drawn.drawing?.commands ?? []).enumerated() {
-      guard case .picture(let href, let rect, let transform, let align, _) = command else { continue }
+      guard case .picture(let href, let rect, let transform, let align, _, _) = command else { continue }
       if let image = picture(href, rect, transform, align) { found[index] = image }
     }
     if found.count != drawn.pictures.count

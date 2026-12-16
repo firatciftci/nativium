@@ -283,6 +283,7 @@ pub struct Paint {
     pub repeats: Vec<[u8; 2]>,
     pub clips: Vec<u8>,
     pub origins: Vec<u8>,
+    pub blends: Vec<u8>,
     pub transform: Vec<Transform>,
     pub translate: Option<(Len, Len, f32)>,
     pub scale: Option<[f32; 3]>,
@@ -331,6 +332,7 @@ impl Default for Paint {
             repeats: vec![[0, 0]],
             clips: vec![0],
             origins: vec![1],
+            blends: vec![0],
             transform: Vec::new(),
             translate: None,
             scale: None,
@@ -1385,6 +1387,7 @@ pub fn is_longhand(name: &str) -> bool {
             | "background-position-y"
             | "background-repeat"
             | "background-clip"
+            | "background-blend-mode"
             | "background-origin"
             | "transform"
             | "translate"
@@ -1464,6 +1467,9 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             .is_some(),
         "background-clip" => list(value, |item| keyword(&BOXES, item))
             .map(|clips| paint.clips = clips)
+            .is_some(),
+        "background-blend-mode" => list(value, |item| keyword(&BLEND_MODES[..16], item))
+            .map(|blends| paint.blends = blends)
             .is_some(),
         "background-origin" => list(value, |item| keyword(&BOXES[..3], item))
             .map(|origins| paint.origins = origins)
@@ -1735,6 +1741,7 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         }
         "background-repeat" => paint.repeats = from.repeats.clone(),
         "background-clip" => paint.clips = from.clips.clone(),
+        "background-blend-mode" => paint.blends = from.blends.clone(),
         "background-origin" => paint.origins = from.origins.clone(),
         "transform" => paint.transform = from.transform.clone(),
         "translate" => paint.translate = from.translate,
@@ -2217,6 +2224,9 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         }
         "background-repeat" => joined(&paint.repeats, |repeat| repeat_css(*repeat)),
         "background-clip" => joined(&paint.clips, |clip| BOXES[usize::from(*clip)].to_owned()),
+        "background-blend-mode" => joined(&paint.blends, |blend| {
+            BLEND_MODES[usize::from(*blend)].to_owned()
+        }),
         "background-origin" => joined(&paint.origins, |origin| {
             BOXES[usize::from(*origin)].to_owned()
         }),

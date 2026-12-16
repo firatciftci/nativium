@@ -212,6 +212,7 @@ pub struct Picture {
     pub href: String,
     pub align: u8,
     pub slice: bool,
+    pub pixelated: bool,
 }
 
 fn picture(element: &crate::tree::Element) -> Picture {
@@ -239,6 +240,7 @@ fn picture(element: &crate::tree::Element) -> Picture {
             svgtypes::Align::XMaxYMax => 9,
         },
         slice: aspect.slice,
+        pixelated: false,
     }
 }
 
@@ -592,7 +594,13 @@ impl Writer<'_> {
         }
         let is_image = element.tag == "image";
         if is_image {
-            self.markup.images.insert(id, picture(element));
+            self.markup.images.insert(
+                id,
+                Picture {
+                    pixelated: style.svg.image_rendering >= 2,
+                    ..picture(element)
+                },
+            );
         }
         let is_text = element.tag == "text";
         let is_foreign = element.tag == "foreignObject";
@@ -2908,6 +2916,7 @@ mod tests {
                 href: "cat.png".to_owned(),
                 align: 5,
                 slice: true,
+                pixelated: false,
             },
         );
         let list = build(&markup, [0.0, 0.0], 1.0);

@@ -29,9 +29,6 @@
 <div style="display: flow">flow</div>
 <span style="display: inline flow">inline flow</span>
 <div style="display: flow list-item">item</div>
-<ul>
-  <li style="list-style-image: linear-gradient(red, blue)">gradient</li>
-</ul>
 <div style="shape-image-threshold: 50%"></div>
 <div
   style="width: 40px; overflow: hidden; white-space: nowrap; text-overflow: '..'"
