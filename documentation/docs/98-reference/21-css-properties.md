@@ -676,9 +676,9 @@ These properties are not supported:
 
 ## CSS Viewport
 
-These properties are not supported:
-
-`zoom`
+| Property | Values                     | Not supported |
+| -------- | -------------------------- | ------------- |
+| `zoom`   | `<number>`, `<percentage>` |               |
 
 ## CSS Will Change
 

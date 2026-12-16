@@ -111,6 +111,7 @@ impl Core {
             if contains_absolute(outer)
                 || self.is_body(ancestor)
                 || (!positioned && matches!(tag, "table" | "td" | "th"))
+                || outer.effective_zoom != style.effective_zoom
             {
                 return Some(ancestor);
             }

@@ -531,7 +531,7 @@ final class ShadowLayer: CALayer {
   nonisolated(unsafe) private static let patches = NSCache<NSString, CGImage>()
 
   func show(_ shadows: Array<Shadow>, area: CGRect, radii: Array<CGSize>) {
-    let reach = shadows.map(\.reach).max() ?? 0
+    let reach = ceil((shadows.map(\.reach).max() ?? 0) * contentsScale - 0.001) / contentsScale
     frame = area.insetBy(dx: -reach, dy: -reach)
     let runs = Self.runs(shadows, full: contentsScale)
     if runs.allSatisfy({ $0.scale >= contentsScale }) {
