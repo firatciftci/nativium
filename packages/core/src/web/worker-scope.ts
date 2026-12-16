@@ -9,7 +9,7 @@ import type {
 } from "./service-worker-objects.ts";
 import type { ServiceScope } from "./service-worker-scope.ts";
 import { runClassicScript, setParserURL } from "./classic-script.ts";
-import { transferList } from "./clone.ts";
+import { setCloneScope, transferList } from "./clone.ts";
 import {
   declaredPolicies,
   isAllowedURL,
@@ -17,7 +17,7 @@ import {
   SecurityPolicyViolationEvent,
 } from "./csp.ts";
 import { createStorageManager, StorageManager } from "./data-store.ts";
-import { define } from "./define.ts";
+import { define, defineFrom } from "./define.ts";
 import {
   CustomEvent,
   dispatch,
@@ -432,6 +432,7 @@ const workerNavigatorReaders: Record<string, () => unknown> = {
   hardwareConcurrency: () =>
     settings.hardwareConcurrency ?? native.hardwareConcurrency ?? 1,
   locks: () => lockManager,
+  mediaCapabilities: () => part("mse").mediaCapabilities(),
 };
 const { permissions } = installPermissions();
 relayPermissions((id, descriptor) => {
@@ -492,6 +493,18 @@ idl(WorkerNavigator);
 if (identity != null) setIdentitySource(() => identity);
 if (identity?.hints != null) define("NavigatorUAData", NavigatorUAData);
 define("WorkerNavigator", WorkerNavigator);
+defineFrom(
+  "mse",
+  isShared || service != null
+    ? ["MediaCapabilities"]
+    : [
+        "MediaCapabilities",
+        "MediaSource",
+        "MediaSourceHandle",
+        "SourceBuffer",
+        "SourceBufferList",
+      ],
+);
 define("navigator", new WorkerNavigator(WORKER_NAVIGATOR));
 
 function changed(kind: unknown, value: unknown): void {
@@ -632,6 +645,7 @@ function receive(data: ArrayBuffer | null, ports: Array<number>): void {
   deliver(scope, data, ports);
 }
 
+setCloneScope("WorkerGlobalScope");
 define("WorkerLocation", WorkerLocation);
 define("CustomEvent", CustomEvent);
 define("PromiseRejectionEvent", PromiseRejectionEvent);

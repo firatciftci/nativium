@@ -1,5 +1,7 @@
 import { nativeHost } from "#connection";
+import { DOMException } from "#web/events";
 import { idl, illegal } from "#web/idl";
+import { playability } from "#web/playability";
 import { isSupportedType } from "./source.ts";
 
 type Info = { supported: boolean; smooth: boolean; powerEfficient: boolean };
@@ -208,14 +210,18 @@ function codecsOf(contentType: string): {
   return { mime, codecs: implied == null ? [] : [implied] };
 }
 
-const cached: {
-  probe: HTMLMediaElement | null;
-  instance: MediaCapabilities | null;
-} = { probe: null, instance: null };
+const cached: { instance: MediaCapabilities | null } = { instance: null };
 
-function canPlay(contentType: string): boolean {
-  cached.probe ??= document.createElement("audio");
-  return cached.probe.canPlayType(contentType) !== "";
+function workerSettings(): { webrtc?: boolean } | null {
+  const worker = nativeHost()?.worker;
+  return worker == null ? null : (JSON.parse(worker) as { webrtc?: boolean });
+}
+
+function hasWebRTC(): boolean {
+  return (
+    typeof Reflect.get(globalThis, "RTCPeerConnection") === "function" ||
+    workerSettings()?.webrtc === true
+  );
 }
 
 function isTrackSupported(type: string, track: Track): boolean {
@@ -223,10 +229,7 @@ function isTrackSupported(type: string, track: Track): boolean {
   if (type === "webrtc") {
     const mime = track.contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
     const known = track.kind === "video" ? RTC_VIDEO : RTC_AUDIO;
-    return (
-      typeof Reflect.get(globalThis, "RTCPeerConnection") === "function" &&
-      known.has(mime)
-    );
+    return hasWebRTC() && known.has(mime);
   }
   const { mime, codecs } = codecsOf(track.contentType);
   const [codec] = codecs;
@@ -238,7 +241,7 @@ function isTrackSupported(type: string, track: Track): boolean {
   )
     return false;
   if (type === "media-source") return isSupportedType(track.contentType);
-  return canPlay(IMPLIED.has(mime) ? mime : track.contentType);
+  return playability(IMPLIED.has(mime) ? mime : track.contentType) !== "";
 }
 
 function isHardware(track: Track): boolean {
@@ -282,6 +285,11 @@ export class MediaCapabilities {
       DECODING,
       "MediaDecodingType",
     );
+    if (read.isProtected && workerSettings() != null)
+      throw new DOMException(
+        `${failing("decodingInfo")}Encrypted Media decoding info not available in Worker context.`,
+        "InvalidStateError",
+      );
     return { ...answer(read), keySystemAccess: null };
   }
 

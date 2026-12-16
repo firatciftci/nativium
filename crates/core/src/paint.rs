@@ -2236,6 +2236,10 @@ pub fn is_affine(m: &Projective) -> bool {
     m[2] == 0.0 && m[5] == 0.0 && m[8] == 1.0
 }
 
+pub fn is_translation(m: &Projective) -> bool {
+    m[..6] == [1.0, 0.0, 0.0, 0.0, 1.0, 0.0] && m[8] == 1.0
+}
+
 pub fn affine_part(m: &Projective) -> Affine {
     [m[0], m[1], m[3], m[4], m[6], m[7]]
 }

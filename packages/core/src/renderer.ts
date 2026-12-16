@@ -6223,11 +6223,14 @@ function clientSize(element: SNElement): [width: number, height: number] {
     const [width = 0, height = 0] = frameViewport(owner).slice(2);
     return [width, height];
   }
-  const { width, height } = element.getBoundingClientRect();
-  return [
-    width - borderOf(element, "left") - borderOf(element, "right"),
-    height - borderOf(element, "top") - borderOf(element, "bottom"),
-  ];
+  if (!element.isConnected) return [0, 0];
+  layoutRead();
+  return (
+    textQuery<[number, number]>({
+      op: "client",
+      id: slots(element).nodeId,
+    }) ?? [0, 0]
+  );
 }
 
 type Smooth = {

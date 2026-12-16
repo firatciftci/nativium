@@ -7295,11 +7295,12 @@ impl Core {
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
             .filter_map(|index| self.client(id, index))
-            .reduce(Frame::bounding)
+            .reduce(|(a, exact), (b, also)| (Frame::bounding(a, b), exact && also))
+            .map(|(frame, exact)| if exact { client_frame(frame) } else { frame })
     }
 
-    fn client(&self, id: NodeId, index: usize) -> Option<Frame> {
-        let frame = self.absolute(index, true)?;
+    fn client(&self, id: NodeId, index: usize) -> Option<(Frame, bool)> {
+        let (frame, exact) = self.absolute_exact(index, true)?;
         let column = self
             .styles
             .get(id)
@@ -7310,18 +7311,37 @@ impl Core {
                     style::Display::TableColumn | style::Display::TableColumnGroup
                 )
             });
-        Some(if column && frame.width == 0.0 {
-            Frame {
-                height: 0.0,
-                ..frame
-            }
-        } else {
-            frame
-        })
+        Some((
+            if column && frame.width == 0.0 {
+                Frame {
+                    height: 0.0,
+                    ..frame
+                }
+            } else {
+                frame
+            },
+            exact,
+        ))
+    }
+
+    fn is_inline_box(&self, id: NodeId) -> bool {
+        self.style(id)
+            .is_some_and(|style| style.display == Display::Inline && !self.is_atomic_inline(id))
+    }
+
+    pub fn client_box(&mut self, id: NodeId) -> Option<[f32; 2]> {
+        self.update();
+        if self.is_inline_box(id) {
+            return None;
+        }
+        Some(self.client_size(self.fragments(id).first()?))
     }
 
     pub fn scroll_size(&mut self, id: NodeId) -> Option<[f32; 4]> {
         self.update();
+        if self.is_inline_box(id) {
+            return None;
+        }
         self.fragments(id).first().map(|node| {
             let [width, height] = node.content;
             let [x, y] = node.origin;
@@ -7617,6 +7637,7 @@ impl Core {
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
             .filter_map(|index| self.client(id, index))
+            .map(|(frame, exact)| if exact { client_quad(frame) } else { frame })
             .collect()
     }
 
@@ -7638,15 +7659,23 @@ impl Core {
     }
 
     fn absolute(&self, index: usize, scrolled: bool) -> Option<Frame> {
+        let (frame, exact) = self.absolute_exact(index, scrolled)?;
+        Some(if exact { client_frame(frame) } else { frame })
+    }
+
+    fn absolute_exact(&self, index: usize, scrolled: bool) -> Option<(Frame, bool)> {
         let frame = &self.render[index].frame;
-        let [x, y, width, height] =
-            paint::extent(&self.matrix(index, scrolled)?, frame.width, frame.height);
-        Some(Frame {
-            x,
-            y,
-            width,
-            height,
-        })
+        let matrix = self.matrix(index, scrolled)?;
+        let [x, y, width, height] = paint::extent(&matrix, frame.width, frame.height);
+        Some((
+            Frame {
+                x,
+                y,
+                width,
+                height,
+            },
+            paint::is_translation(&matrix),
+        ))
     }
 
     pub fn media_matches(&self, query: &str, scope: NodeId) -> bool {
@@ -7655,6 +7684,26 @@ impl Core {
         } else {
             style::media_matches(query, &self.frame_env(scope))
         }
+    }
+}
+
+fn client_frame(frame: Frame) -> Frame {
+    Frame {
+        x: device::client(frame.x),
+        y: device::client(frame.y),
+        width: device::client(frame.width),
+        height: device::client(frame.height),
+    }
+}
+
+fn client_quad(frame: Frame) -> Frame {
+    let x = device::client(frame.x);
+    let y = device::client(frame.y);
+    Frame {
+        x,
+        y,
+        width: device::client(frame.x + frame.width) - x,
+        height: device::client(frame.y + frame.height) - y,
     }
 }
 
