@@ -401,11 +401,6 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
     if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
   }
 
-  override var accessibilityElements: Array<Any>? {
-    get { [] }
-    set {}
-  }
-
   override func layoutSubviews() {
     super.layoutSubviews()
     let size = placeholderLabel.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude))

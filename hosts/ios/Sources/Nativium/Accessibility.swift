@@ -319,7 +319,7 @@ final class AXElement: UIAccessibilityElement {
       case .checkbox, .toggle, .radio:
         return ["0", "0", "1", "2"][Int(min(item.toggled, 3))]
       case .heading:
-        return item.level > 0 ? String(item.level) : nil
+        return String(item.level)
       case .adjustable, .progress:
         if !item.value.isEmpty { return item.value }
         guard let number = item.numeric else { return kind == .progress ? "0" : nil }
@@ -367,7 +367,7 @@ final class AXElement: UIAccessibilityElement {
         case .adjustable: .adjustable
         case .progress: []
         case .none:
-          model.stitched[id] != nil ? .staticText : isSeparator ? .notEnabled : model.isPopupList(item) ? traitPopUp : []
+          model.stitched[id] != nil ? .staticText : isSeparator && model.roleNames[Int(item.role)] == "separator" ? .notEnabled : model.isPopupList(item) ? traitPopUp : []
         case .embedded: []
         }
       if kind == .button, item.toggled != 0 { traits.insert(.toggleButton) }
@@ -554,7 +554,7 @@ final class Accessibility {
   private var run: (leader: UInt32?, block: UInt32, breaker: UInt32, parts: Array<String>, ids: Array<UInt32>)?
   private var parentOf: Dictionary<ObjectIdentifier, AnyObject> = [:]
   fileprivate var actionOwners: Dictionary<UInt32, UInt32> = [:]
-  private lazy var roleNames: Array<String> = (0...255).map { String(sn_core_a11y_role_name(UInt8($0))) }
+  fileprivate lazy var roleNames: Array<String> = (0...255).map { String(sn_core_a11y_role_name(UInt8($0))) }
   private var lists: Dictionary<UInt32, Array<Any>> = [:]
   private var root: UInt32 = 0
   private var focus: UInt32 = 0
