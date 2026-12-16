@@ -71,10 +71,29 @@ export interface MediaCueRun {
   color: Array<number>;
   background: Array<number>;
   size: number;
+  family: string;
+  shadows: Array<MediaCueShadow>;
+}
+
+export interface MediaCueShadow {
+  x: number;
+  y: number;
+  blur: number;
+  color: Array<number>;
+}
+
+export interface MediaCueOutline {
+  start: number;
+  end: number;
+  width: number;
+  offset: number;
+  style: string;
+  color: Array<number>;
 }
 
 export interface MediaCue {
   runs: Array<MediaCueRun>;
+  outlines: Array<MediaCueOutline>;
   left: number;
   width: number;
   textAlign: string;

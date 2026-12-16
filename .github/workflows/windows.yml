@@ -20,7 +20,13 @@ jobs:
           version: 0.17.1
       - name: Install Ninja
         run: sudo apt-get install --yes ninja-build
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/nativium/hermes/*/windows-*
+          key: hermesc-${{ hashFiles('scripts/hermes.ts', 'hermes/patches/**', 'hermes/windows/**') }}
       - name: Cross-compile hermesc for Windows
+        if: steps.cache.outputs.cache-hit != 'true'
         run: node scripts/hermes.ts compilers
       - name: Collect the compilers
         run: |
@@ -47,10 +53,16 @@ jobs:
           java-version: 17
       - uses: android-actions/setup-android@v4
         with:
-          packages: ndk;30.0.16248370 cmake;4.1.2
+          packages: ndk;30.0.16248370 ndk;27.1.12297006 cmake;4.1.2
       - name: Install Ninja
         run: sudo apt-get install --yes ninja-build
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/nativium/hermes/*/android
+          key: hermes-android-${{ hashFiles('scripts/hermes.ts', 'hermes/patches/**') }}
       - name: Build Hermes for Android
+        if: steps.cache.outputs.cache-hit != 'true'
         run: node scripts/hermes.ts android
       - name: Collect the Maven repository
         run: cp -R ~/.cache/nativium/hermes/*/android/maven hermes-android

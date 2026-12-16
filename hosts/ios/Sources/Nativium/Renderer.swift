@@ -616,7 +616,8 @@ final class Renderer {
     var border = border
     guard let url = cssImageURL(border.layer.url) else { return border }
     switch images.background(url) {
-    case .bitmap(let image):
+    case .bitmap(let upright):
+      let image = border.layer.raw.unoriented ? images.unoriented(url) ?? upright : upright
       border.image = image
       border.natural = CGSize(width: image.width, height: image.height)
     case .vector(let vector):

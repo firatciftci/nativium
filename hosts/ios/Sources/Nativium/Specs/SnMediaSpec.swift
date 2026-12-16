@@ -4,6 +4,36 @@ import Foundation
 import SwiftUI
 import UIKit
 
+struct MediaCueShadow: Sendable, Equatable {
+  var x: Double
+  var y: Double
+  var blur: Double
+  var color: [Double]
+
+  init(x: Double, y: Double, blur: Double, color: [Double]) {
+    self.x = x
+    self.y = y
+    self.blur = blur
+    self.color = color
+  }
+}
+
+extension MediaCueShadow: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    self.x = try r.f64()
+    self.y = try r.f64()
+    self.blur = try r.f64()
+    self.color = try r.array { (r: inout NativeReader) throws in try r.f64() }
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.f64(self.x)
+    w.f64(self.y)
+    w.f64(self.blur)
+    try w.array(self.color) { (w: inout NativeWriter, x) throws in w.f64(x) }
+  }
+}
+
 struct MediaCueRun: Sendable, Equatable {
   var text: String
   var bold: Bool
@@ -13,8 +43,10 @@ struct MediaCueRun: Sendable, Equatable {
   var color: [Double]
   var background: [Double]
   var size: Double
+  var family: String
+  var shadows: [MediaCueShadow]
 
-  init(text: String, bold: Bool, italic: Bool, underline: Bool, through: Bool, color: [Double], background: [Double], size: Double) {
+  init(text: String, bold: Bool, italic: Bool, underline: Bool, through: Bool, color: [Double], background: [Double], size: Double, family: String, shadows: [MediaCueShadow]) {
     self.text = text
     self.bold = bold
     self.italic = italic
@@ -23,6 +55,8 @@ struct MediaCueRun: Sendable, Equatable {
     self.color = color
     self.background = background
     self.size = size
+    self.family = family
+    self.shadows = shadows
   }
 }
 
@@ -36,6 +70,8 @@ extension MediaCueRun: NativeRecord {
     self.color = try r.array { (r: inout NativeReader) throws in try r.f64() }
     self.background = try r.array { (r: inout NativeReader) throws in try r.f64() }
     self.size = try r.f64()
+    self.family = try r.string()
+    self.shadows = try r.array { (r: inout NativeReader) throws in try MediaCueShadow(reading: &r) }
   }
 
   func write(to w: inout NativeWriter) throws {
@@ -47,11 +83,52 @@ extension MediaCueRun: NativeRecord {
     try w.array(self.color) { (w: inout NativeWriter, x) throws in w.f64(x) }
     try w.array(self.background) { (w: inout NativeWriter, x) throws in w.f64(x) }
     w.f64(self.size)
+    w.string(self.family)
+    try w.array(self.shadows) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
+  }
+}
+
+struct MediaCueOutline: Sendable, Equatable {
+  var start: Double
+  var end: Double
+  var width: Double
+  var offset: Double
+  var style: String
+  var color: [Double]
+
+  init(start: Double, end: Double, width: Double, offset: Double, style: String, color: [Double]) {
+    self.start = start
+    self.end = end
+    self.width = width
+    self.offset = offset
+    self.style = style
+    self.color = color
+  }
+}
+
+extension MediaCueOutline: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    self.start = try r.f64()
+    self.end = try r.f64()
+    self.width = try r.f64()
+    self.offset = try r.f64()
+    self.style = try r.string()
+    self.color = try r.array { (r: inout NativeReader) throws in try r.f64() }
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.f64(self.start)
+    w.f64(self.end)
+    w.f64(self.width)
+    w.f64(self.offset)
+    w.string(self.style)
+    try w.array(self.color) { (w: inout NativeWriter, x) throws in w.f64(x) }
   }
 }
 
 struct MediaCue: Sendable, Equatable {
   var runs: [MediaCueRun]
+  var outlines: [MediaCueOutline]
   var left: Double
   var width: Double
   var textAlign: String
@@ -59,8 +136,9 @@ struct MediaCue: Sendable, Equatable {
   var snapToLines: Bool
   var lineAlign: String
 
-  init(runs: [MediaCueRun], left: Double, width: Double, textAlign: String, line: Double, snapToLines: Bool, lineAlign: String) {
+  init(runs: [MediaCueRun], outlines: [MediaCueOutline], left: Double, width: Double, textAlign: String, line: Double, snapToLines: Bool, lineAlign: String) {
     self.runs = runs
+    self.outlines = outlines
     self.left = left
     self.width = width
     self.textAlign = textAlign
@@ -73,6 +151,7 @@ struct MediaCue: Sendable, Equatable {
 extension MediaCue: NativeRecord {
   init(reading r: inout NativeReader) throws {
     self.runs = try r.array { (r: inout NativeReader) throws in try MediaCueRun(reading: &r) }
+    self.outlines = try r.array { (r: inout NativeReader) throws in try MediaCueOutline(reading: &r) }
     self.left = try r.f64()
     self.width = try r.f64()
     self.textAlign = try r.string()
@@ -83,6 +162,7 @@ extension MediaCue: NativeRecord {
 
   func write(to w: inout NativeWriter) throws {
     try w.array(self.runs) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
+    try w.array(self.outlines) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
     w.f64(self.left)
     w.f64(self.width)
     w.string(self.textAlign)
@@ -530,7 +610,7 @@ protocol SnMediaSpec: NativeModule {
 extension SnMediaSpec {
   static var nativeName: String { "sn.media" }
 
-  static var nativeHash: String { "a76b04e8adddcfd1" }
+  static var nativeHash: String { "7354f1d152af64d6" }
 
   func nativeSlots() -> [NativeSlot] {
     [
