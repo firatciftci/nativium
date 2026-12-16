@@ -35,6 +35,21 @@ const PROBE = String.raw`JSON.stringify({
   edited: globalThis.edited,
 })`;
 
+const REMOVAL = `JSON.stringify((() => {
+  const color = (selector) => getComputedStyle(document.querySelector(selector)).color;
+  const out = [];
+  const last = [...document.styleSheets].at(-1);
+  last.disabled = true;
+  out.push(color(".first"), color(".second"), document.styleSheets.length);
+  last.disabled = false;
+  out.push(color(".first"), color(".second"));
+  last.ownerNode.remove();
+  out.push(color(".first"), color(".second"), document.styleSheets.length);
+  for (const element of document.head.querySelectorAll("style, link")) element.remove();
+  out.push(color(".first"), color(".second"), document.styleSheets.length);
+  return out;
+})())`;
+
 const server = await createServer({
   root,
   configFile: false,
@@ -86,12 +101,15 @@ function origin(files: Server): string {
   return `http://localhost:${port}/`;
 }
 
-async function inChromium(page: string): Promise<unknown> {
+async function inChromium(page: string): Promise<[unknown, unknown]> {
   const tab = await browser.newPage();
   try {
     await tab.goto(page);
     await tab.waitForFunction("globalThis.ready === true");
-    return JSON.parse(String(await tab.evaluate(PROBE)));
+    return [
+      JSON.parse(String(await tab.evaluate(PROBE))),
+      JSON.parse(String(await tab.evaluate(REMOVAL))),
+    ];
   } finally {
     await tab.close();
   }
@@ -106,7 +124,8 @@ async function inHost(host: HeadlessHost): Promise<unknown> {
       },
       { timeout: 60_000, interval: 25 },
     );
-    return JSON.parse(String(host.evaluate(PROBE)));
+    const probed: unknown = JSON.parse(String(host.evaluate(PROBE)));
+    return [probed, JSON.parse(String(host.evaluate(REMOVAL)))];
   } finally {
     host.close();
   }
@@ -114,7 +133,7 @@ async function inHost(host: HeadlessHost): Promise<unknown> {
 
 it("puts CSS that the app's JS imports into the head as style elements, in development", async () => {
   const chromiumResult = await inChromium(url);
-  expect(chromiumResult).toMatchObject({
+  expect(chromiumResult[0]).toMatchObject({
     head: [
       ["style"],
       ["style", "type=text/css", `data-vite-dev-id=${root}/first.css`],
@@ -124,6 +143,19 @@ it("puts CSS that the app's JS imports into the head as style elements, in devel
     second: "rgb(101, 67, 33)",
     edited: ["3px", "7px"],
   });
+  expect(chromiumResult[1]).toEqual([
+    "rgb(18, 52, 86)",
+    "rgb(0, 0, 0)",
+    3,
+    "rgb(18, 52, 86)",
+    "rgb(101, 67, 33)",
+    "rgb(18, 52, 86)",
+    "rgb(0, 0, 0)",
+    2,
+    "rgb(0, 0, 0)",
+    "rgb(0, 0, 0)",
+    0,
+  ]);
   expect(await inHost(new HeadlessHost(url))).toEqual(chromiumResult);
 }, 120_000);
 
@@ -133,7 +165,7 @@ it("links the CSS that the app's JS imports from the head of a release build", a
   const native = await serve(bundle);
   try {
     const chromiumResult = await inChromium(origin(web));
-    expect(chromiumResult).toMatchObject({
+    expect(chromiumResult[0]).toMatchObject({
       head: [
         ["style"],
         ["link", "rel=stylesheet", "crossorigin=", "href=/assets/*.css"],
@@ -144,6 +176,19 @@ it("links the CSS that the app's JS imports from the head of a release build", a
       ],
       edited: ["3px", "7px"],
     });
+    expect(chromiumResult[1]).toEqual([
+      "rgb(17, 17, 17)",
+      "rgb(0, 0, 0)",
+      2,
+      "rgb(18, 52, 86)",
+      "rgb(101, 67, 33)",
+      "rgb(17, 17, 17)",
+      "rgb(0, 0, 0)",
+      1,
+      "rgb(0, 0, 0)",
+      "rgb(0, 0, 0)",
+      0,
+    ]);
     expect(
       await inHost(
         new HeadlessHost(origin(native), {
