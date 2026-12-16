@@ -634,8 +634,10 @@ impl<'a> Names<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
 pub enum NameSource {
+    #[default]
     None,
     Related,
     Attribute,

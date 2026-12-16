@@ -2,7 +2,7 @@ use accesskit::{
     Action, AriaCurrent, HasPopup, Invalid, Live, Node, Orientation, Role, Toggled, VerticalOffset,
 };
 
-use super::{Accessibility, Diff};
+use super::{Accessibility, Diff, Side};
 use crate::tree::{HTML, NodeId};
 
 pub const VERSION: u32 = 1;
@@ -16,6 +16,8 @@ pub const FLAG_MULTISELECTABLE: u32 = 1 << 5;
 pub const FLAG_LIVE_ATOMIC: u32 = 1 << 6;
 pub const FLAG_CLIPS_CHILDREN: u32 = 1 << 7;
 pub const FLAG_SURFACE: u32 = 1 << 8;
+pub const FLAG_ARIA_ROLE: u32 = 1 << 9;
+pub const FLAG_TITLE_DESCRIPTION: u32 = 1 << 10;
 
 pub const TAG_END: u8 = 0;
 pub const TAG_LABEL: u8 = 1;
@@ -42,6 +44,7 @@ pub const TAG_KIND: u8 = 21;
 pub const TAG_RELEVANT: u8 = 22;
 pub const TAG_VERTICAL_OFFSET: u8 = 23;
 pub const TAG_CUSTOM_ACTIONS: u8 = 24;
+pub const TAG_NAME_SOURCE: u8 = 25;
 
 pub const KIND_TEXT: u8 = 1;
 pub const KIND_BUTTON: u8 = 2;
@@ -162,9 +165,11 @@ fn state(value: Option<bool>) -> u8 {
     }
 }
 
-fn flags(node: &Node, surface: bool) -> u32 {
+fn flags(node: &Node, surface: bool, side: Side) -> u32 {
     [
         (surface, FLAG_SURFACE),
+        (side.aria_role, FLAG_ARIA_ROLE),
+        (side.title_description, FLAG_TITLE_DESCRIPTION),
         (node.is_disabled(), FLAG_DISABLED),
         (node.is_read_only(), FLAG_READ_ONLY),
         (node.is_required(), FLAG_REQUIRED),
@@ -212,7 +217,7 @@ fn actions(node: &Node) -> u32 {
     bits
 }
 
-fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool, relevant: u8) {
+fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool, side: Side) {
     out.u32(id);
     out.u8(node.role() as u8);
     out.u8(match node.toggled() {
@@ -224,7 +229,7 @@ fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool, relevant: u8) 
     out.u8(state(node.is_expanded()));
     out.u8(state(node.is_selected()));
     out.u32(actions(node));
-    out.u32(flags(node, surface));
+    out.u32(flags(node, surface, side));
     let bounds = node.bounds();
     for value in bounds.map_or([f32::NAN; 4], |rect| {
         [rect.x0, rect.y0, rect.width(), rect.height()].map(|value| value as f32)
@@ -321,7 +326,11 @@ fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool, relevant: u8) 
         }
     }
     out.code(TAG_KIND, platform_kind(node));
-    out.code(TAG_RELEVANT, (relevant != 0).then_some(relevant));
+    out.code(TAG_RELEVANT, (side.relevant != 0).then_some(side.relevant));
+    out.code(
+        TAG_NAME_SOURCE,
+        (side.source != super::NameSource::None).then_some(side.source as u8),
+    );
     out.code(
         TAG_VERTICAL_OFFSET,
         node.vertical_offset().map(|offset| match offset {
@@ -361,13 +370,7 @@ pub fn tree(a11y: &Accessibility, out: &mut Vec<u8>) {
     header(&mut writer, true, a11y.focus(), order.len(), &[]);
     for id in order {
         if let Some(found) = a11y.node(id) {
-            node(
-                &mut writer,
-                id,
-                found,
-                a11y.is_surface(id),
-                a11y.relevant(id),
-            );
+            node(&mut writer, id, found, a11y.is_surface(id), a11y.side(id));
         }
     }
 }
@@ -384,13 +387,7 @@ pub fn diff(a11y: &Accessibility, diff: &Diff, out: &mut Vec<u8>) {
     );
     for &id in &diff.nodes {
         if let Some(found) = a11y.node(id) {
-            node(
-                &mut writer,
-                id,
-                found,
-                a11y.is_surface(id),
-                a11y.relevant(id),
-            );
+            node(&mut writer, id, found, a11y.is_surface(id), a11y.side(id));
         }
     }
 }
