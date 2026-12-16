@@ -334,7 +334,7 @@ impl Picture {
 
 pub enum Source<'a> {
     None,
-    Image(&'a Picture),
+    Image(&'a Picture, bool),
     Content(Pixmap, MaskType),
 }
 
@@ -396,8 +396,21 @@ pub fn render(
         let blank = || Pixmap::new(width, height);
         let (layer, default) = match (source, image) {
             (Source::Content(content, default), _) => (Layer::Pixels(content), default),
-            (Source::Image(picture), _) => {
+            (Source::Image(picture, turned), _) => {
                 let mut layer = blank()?;
+                let stored = match picture {
+                    Picture::Raster(pixmap, orientation) if turned && *orientation >= 2 => {
+                        let back = match orientation {
+                            6 => 8,
+                            8 => 6,
+                            other => *other,
+                        };
+                        crate::canvas::image::orient(pixmap.clone(), back)
+                            .map(|pixmap| Picture::Raster(pixmap, 1))
+                    }
+                    _ => None,
+                };
+                let picture = stored.as_ref().unwrap_or(picture);
                 draw_picture(&mut layer, picture, mask, at, areas, &grid, placement);
                 (Layer::Pixels(layer), MaskType::Alpha)
             }

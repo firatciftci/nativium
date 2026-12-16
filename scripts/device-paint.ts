@@ -204,6 +204,9 @@ details.marks[open] { anchor-name: --opened; }
 .g > .fl { position: absolute; top: 256px; left: 356px; width: 32px; height: 40px; padding: 0; border: 0; background: none; font: 10px/14px sans-serif; color: transparent; }
 .fl p { margin: 0; }
 .fl p::first-line { font-size: 14px; background: rgb(40 40 40); }
+.g > .bio { position: absolute; top: 34px; left: 360px; width: 24px; height: 40px; padding: 0; border: 0; background: none; image-rendering: pixelated; image-orientation: none; }
+.bio i { display: block; width: 8px; height: 0; border: 4px solid; border-image: url("${TURNED}") 4 fill / 4px stretch; }
+.bio u { display: block; margin-top: 2px; width: 16px; height: 8px; background: rgb(30 60 200); mask: url("${TURNED}") 0 0 / 100% 100% no-repeat luminance; }
 .cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
 <div class="g">
@@ -259,6 +262,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe gio"><b></b><b class="n"></b><u></u></div>
 <div class="probe zm"><i></i><b></b></div>
 <div class="probe fl"><p>ab cd ef gh</p></div>
+<div class="probe bio"><i></i><u></u></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
@@ -266,7 +270,7 @@ details.marks[open] { anchor-name: --opened; }
 const CUE = `(() => {
   document.body.replaceChildren();
   const style = document.createElement("style");
-  style.textContent = "#sn-cue::cue { color: rgb(255 0 128); background: rgb(0 128 128); font-size: 24px }";
+  style.textContent = "#sn-cue::cue { color: rgb(255 0 128); background: rgb(0 128 128); font-size: 24px; font-family: monospace; text-shadow: 0 6px rgb(20 90 40); outline: 3px solid rgb(90 40 10) }";
   document.head.append(style);
   const video = document.createElement("video");
   video.id = "sn-cue";
@@ -329,7 +333,7 @@ const CHROME_TOLERATED = {
     "before 159 marks the last column scroll marker current after the :target probe's fragment navigation, though scrollLeft stays 0",
 };
 
-const EMULATOR_TOLERATED = { ".imaged": 20, ".mp": 30 };
+const EMULATOR_TOLERATED = { ".imaged": 20, ".mp": 30, ".bio": 16 };
 
 const TOLERATED_SHIFT = {
   "#sn-paint .vmarks .lr li":
@@ -923,7 +927,7 @@ try {
     `field-sizing: content grew from ${empty} to ${grown} for typed text ${text} wide\n`,
   );
   const isSized = Math.abs(grown - (empty - 1 + text)) <= 1;
-  const cued: [number, number] = [0, 0];
+  const cued: [number, number, number, number] = [0, 0, 0, 0];
   if (actual.cue != null) {
     const shot = await decode(page, actual.cue);
     const isNear = (at: number, [r, g, b]: [number, number, number]): boolean =>
@@ -933,12 +937,15 @@ try {
     for (let at = 0; at < shot.data.length; at += 4) {
       if (isNear(at, [255, 0, 128])) cued[0] += 1;
       if (isNear(at, [0, 128, 128])) cued[1] += 1;
+      if (isNear(at, [20, 90, 40])) cued[2] += 1;
+      if (isNear(at, [90, 40, 10])) cued[3] += 1;
     }
   }
   process.stdout.write(
-    `::cue: ${cued[0]} text pixels in rgb(255 0 128) on ${cued[1]} background pixels in rgb(0 128 128)\n`,
+    `::cue: ${cued[0]} text pixels in rgb(255 0 128) on ${cued[1]} background pixels in rgb(0 128 128), ${cued[2]} shadow pixels in rgb(20 90 40), and ${cued[3]} outline pixels in rgb(90 40 10)\n`,
   );
-  const isCued = cued[0] > 100 && cued[1] > 1000;
+  const isCued =
+    cued[0] > 100 && cued[1] > 1000 && cued[2] > 100 && cued[3] > 300;
   if (
     !isGated ||
     !isSized ||

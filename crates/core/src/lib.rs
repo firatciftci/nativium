@@ -4028,6 +4028,7 @@ impl Core {
             });
             let ([dx, dy], snapped) = frames.get(&id).copied().unwrap_or(([0.0; 2], size));
             let bounds = [-dx, -dy, snapped[0], snapped[1]];
+            let unoriented = style.svg.image_orientation == 1;
             let mut signature = format!("{mask:?}{areas:?}{bounds:?}{}", self.env.scale);
             let mut decoded = Vec::new();
             for image in &mask.images {
@@ -4048,8 +4049,13 @@ impl Core {
                     }
                     paint::Image::Url(url) => {
                         let image = self.image(url);
-                        signature.push(if image.is_some() { '1' } else { '0' });
-                        Ok(image)
+                        let turned = unoriented && self.is_readable(url);
+                        signature.push(match (image.is_some(), turned) {
+                            (false, _) => '0',
+                            (true, false) => '1',
+                            (true, true) => '2',
+                        });
+                        Ok(image.map(|image| (image, turned)))
                     }
                     _ => Ok(None),
                 });
@@ -4066,7 +4072,7 @@ impl Core {
             let sources = decoded
                 .iter()
                 .map(|source| match source {
-                    Ok(Some(image)) => mask::Source::Image(image),
+                    Ok(Some((image, turned))) => mask::Source::Image(image, *turned),
                     Err(Some(markup)) => vector::mask_content(markup, width, height, placement)
                         .map_or(mask::Source::None, |(content, kind)| {
                             mask::Source::Content(content, kind)
