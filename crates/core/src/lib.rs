@@ -1803,6 +1803,9 @@ impl Core {
                             self.focused.push(args[0]);
                         }
                     }
+                    if changed & State::CLICK_LISTENER != 0 {
+                        self.a11y.mark(&self.tree, args[0], true);
+                    }
                     self.states_changed(args[0], changed);
                     self.theme_changed(args[0]);
                 }

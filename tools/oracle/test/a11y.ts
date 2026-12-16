@@ -1,6 +1,7 @@
 import "#window";
 import type { HeadlessAXNode } from "@nativium/core/headless";
 import type { CDPSession } from "playwright-core";
+import { nodeIdOf } from "@nativium/core/internal/headless";
 import { installWindow, render } from "@nativium/svelte/headless";
 import { afterAll, expect } from "vitest";
 import { fixtureNames } from "#fixtures";
@@ -250,6 +251,11 @@ function coreLines(
   depth: number,
   out: Array<string>,
 ): void {
+  const children = node.children ?? [];
+  if (node.id === nodeIdOf(document.body)) {
+    for (const child of children) coreLines(child, depth, out);
+    return;
+  }
   const states = new Map<string, unknown>();
   for (const key of STATES) states.set(key, node[key]);
   if (!RANGES.has(node.role)) {
@@ -267,7 +273,6 @@ function coreLines(
       states,
     ),
   );
-  const children = node.children ?? [];
   for (const child of children) coreLines(child, depth + 1, out);
 }
 

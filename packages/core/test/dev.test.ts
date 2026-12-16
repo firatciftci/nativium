@@ -150,7 +150,9 @@ it("drives the app over the hub", async () => {
   await expect(drive("screenshot")).rejects.toThrow("cannot take screenshots");
   const a11y = JSON.stringify(await drive("a11y"));
   expect(a11y).toContain('"role":"heading","name":"Counter","level":1');
-  expect(a11y).toContain('"role":"button","focusable":true,"name":"+"');
+  expect(a11y).toContain(
+    '"role":"button","focusable":true,"defaultAction":true,"name":"+"',
+  );
 });
 
 it("delivers CSS images to the core", async () => {

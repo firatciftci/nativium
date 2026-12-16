@@ -287,6 +287,8 @@
       "  > View \"Embedded doc\" role=\"document\"",
       "  > View \"Ticker\" role=\"marquee\"",
       "  > View \"Role quote\" role=\"blockquote\"",
+      "  > View \"del\" role=\"deletion\"",
+      "  > View \"ins\" role=\"insertion\"",
       "  > View \"Score caption\" role=\"caption\"",
       "  > View \"Main menu\" role=\"menu bar\"",
       "  > MenuItem \"File\" role=\"menu item\"",
