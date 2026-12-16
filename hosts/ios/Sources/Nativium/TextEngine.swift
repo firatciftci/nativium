@@ -18,6 +18,23 @@ struct TextStyle: Hashable {
   var synthesis: UInt8
   var shaping: String
 
+  init(family: String, size: CGFloat, weight: UInt16, italic: Bool) {
+    self.family = family
+    self.size = size
+    self.weight = weight
+    self.italic = italic
+    letterSpacing = 0
+    numeric = 0
+    features = ""
+    language = ""
+    presentation = ""
+    caps = 0
+    capsSynthesis = true
+    adjust = ""
+    synthesis = 0
+    shaping = ""
+  }
+
   init(_ font: SnFont) {
     family = String(font.family)
     size = CGFloat(font.size)
