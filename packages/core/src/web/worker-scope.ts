@@ -286,6 +286,9 @@ export function installWorkerScope(): void {
       close: () => {},
     });
     const {
+      BackgroundFetchManager,
+      BackgroundFetchRecord,
+      BackgroundFetchRegistration,
       NavigationPreloadManager,
       PeriodicSyncManager,
       ServiceWorkerRegistration,
@@ -296,6 +299,9 @@ export function installWorkerScope(): void {
       "cookies",
     );
     const exposed = {
+      BackgroundFetchManager,
+      BackgroundFetchRecord,
+      BackgroundFetchRegistration,
       Notification,
       PushManager,
       PushSubscription,

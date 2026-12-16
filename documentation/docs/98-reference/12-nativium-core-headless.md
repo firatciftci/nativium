@@ -415,13 +415,17 @@ export interface HeadlessContacts {
 
 ### HeadlessCredentials
 
-`app.credentials` stands in for the passkey provider in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`.
+`app.credentials` stands in for the passkey provider and the SMS inbox in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`. For one-time codes, `isWaitingForSms` is `true` while a `get()` with `otp` waits for a message. `sms(message)` hands it an SMS that the user agreed to share, and `declineSms()` declines one. Setting `hasSmsBackend` to `false` makes those requests fail the way they do on a phone without Google Play services.
 
 <!-- generated: headless-HeadlessCredentials -->
 
 ```ts
 export interface HeadlessCredentials {
   isAvailable;
+  hasSmsBackend;
+  readonly isWaitingForSms: boolean;
+  sms(message: string): void;
+  declineSms(): void;
   readonly passkeys: Array<{
     id: string;
     rpId: string;

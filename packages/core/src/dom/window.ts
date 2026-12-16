@@ -1042,7 +1042,10 @@ export function installWindow(): void {
   });
   const kind = profile();
   if (kind === "android") define("NavigatorUAData", NavigatorUAData);
-  else Reflect.deleteProperty(globalThis, "NavigatorUAData");
+  else {
+    Reflect.deleteProperty(globalThis, "NavigatorUAData");
+    Reflect.deleteProperty(globalThis, "OTPCredential");
+  }
   const fields = Object.assign(navigatorFields(kind), {
     ...hardwareFields(host),
     onLine: !System.supported || System.isOnline(),
