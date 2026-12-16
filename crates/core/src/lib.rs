@@ -4340,6 +4340,14 @@ impl Core {
 
     pub fn drawing(&mut self, id: NodeId) -> Option<&vector::DisplayList> {
         self.update();
+        self.drawings
+            .get(&id)
+            .is_some_and(|drawing| !vector::empty_viewport(drawing.size))
+            .then(|| self.drawn(id))?
+    }
+
+    pub fn svg_geometry(&mut self, id: NodeId) -> Option<&vector::DisplayList> {
+        self.update();
         self.drawn(id)
     }
 

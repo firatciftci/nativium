@@ -619,11 +619,14 @@ impl Writer<'_> {
         self.markup.ids.insert(name.clone(), id);
         if let Some([width, height]) = size {
             attribute(out, "xmlns", "http://www.w3.org/2000/svg");
-            attribute(out, "width", &width.to_string());
-            attribute(out, "height", &height.to_string());
+            attribute(out, "width", &width.max(EMPTY_EXTENT).to_string());
+            attribute(out, "height", &height.max(EMPTY_EXTENT).to_string());
         }
+        let empty = size.is_some_and(empty_viewport);
         for (key, value) in &element.attrs {
-            let is_root_size = size.is_some() && matches!(key.as_str(), "width" | "height");
+            let is_root_size = size.is_some()
+                && (matches!(key.as_str(), "width" | "height")
+                    || empty && matches!(key.as_str(), "viewBox" | "preserveAspectRatio"));
             if is_root_size
                 || !PASSTHROUGH.contains(&key.as_str())
                 || crate::svg::maps(&element.tag, key)
@@ -912,6 +915,12 @@ fn links(attribute: &str, tag: &str) -> bool {
     }
 }
 
+const EMPTY_EXTENT: f32 = 1e-3;
+
+pub fn empty_viewport([width, height]: [f32; 2]) -> bool {
+    width <= 0.0 || height <= 0.0
+}
+
 pub fn markup(
     tree: &Tree,
     styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
@@ -923,6 +932,7 @@ pub fn markup(
         .element(root)
         .and_then(|element| element.attr("viewBox"))
         .and_then(crate::svg::view_box)
+        .filter(|_| !empty_viewport(size))
         .map_or(size, |[_, _, width, height]| [width, height]);
     let mut writer = Writer {
         tree,

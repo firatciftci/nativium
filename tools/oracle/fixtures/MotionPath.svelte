@@ -124,7 +124,7 @@
     style="offset-path: url(#motion-ring); offset-distance: 30%"
   ></div>
 </div>
-<svg width="1" height="1"
+<svg width="0" height="0"
   ><path id="motion-line" d="M0 0 L100 0" /><circle
     id="motion-ring"
     cx="50"

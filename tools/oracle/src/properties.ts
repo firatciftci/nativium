@@ -416,6 +416,7 @@ export const PAINT_FIXTURES = [
   "ClipProxies",
   "IntersectingPlanes",
   "SvgForeignOrder",
+  "SvgEmptyViewport",
   "SvgPointerEvents",
   "SvgTextHits",
   "SvgTextOrientation",
