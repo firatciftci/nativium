@@ -407,6 +407,11 @@ fn audio_encoder(
     }
 }
 
+fn shifted(mut packet: Packet, shift: i64) -> Packet {
+    packet.timestamp_us = (packet.timestamp_us - shift).max(0);
+    packet
+}
+
 struct Worker {
     config: Config,
     shared: Arc<Shared>,
@@ -419,6 +424,8 @@ struct Worker {
     last_key_frame: u64,
     last_key_us: i64,
     first_us: Option<i64>,
+    held: Vec<(VideoFormat, Packet)>,
+    shift_us: Option<i64>,
     failed: bool,
     announced: bool,
 }
@@ -486,7 +493,7 @@ impl Worker {
                                 .store(u32::from(format.private[3]), Ordering::Release);
                         }
                     }
-                    self.muxer.video(&format, packet);
+                    self.write_video(format, packet);
                 }
             }
             Err(message) => self.fail(message),
@@ -533,10 +540,45 @@ impl Worker {
                         return;
                     };
                     let format = encoder.format();
-                    self.muxer.audio(&format, packet);
+                    self.write_audio(&format, packet);
                 }
             }
             Err(message) => self.fail(message),
+        }
+    }
+
+    fn write_video(&mut self, format: VideoFormat, packet: Packet) {
+        if self.config.audio.is_some() && self.shift_us.is_none() {
+            if packet.key {
+                self.held.clear();
+            }
+            self.held.push((format, packet));
+            return;
+        }
+        let shift = *self.shift_us.get_or_insert(packet.timestamp_us);
+        self.muxer.video(&format, shifted(packet, shift));
+    }
+
+    fn write_audio(&mut self, format: &AudioFormat, packet: Packet) {
+        if self.shift_us.is_none() {
+            let first = self
+                .held
+                .first()
+                .map_or(packet.timestamp_us, |(_, held)| held.timestamp_us);
+            self.shift_us = Some(first.min(packet.timestamp_us));
+            self.release_held();
+        }
+        let shift = self.shift_us.unwrap_or(0);
+        self.muxer.audio(format, shifted(packet, shift));
+    }
+
+    fn release_held(&mut self) {
+        let Some((_, first)) = self.held.first() else {
+            return;
+        };
+        let shift = *self.shift_us.get_or_insert(first.timestamp_us);
+        for (format, packet) in std::mem::take(&mut self.held) {
+            self.muxer.video(&format, shifted(packet, shift));
         }
     }
 
@@ -564,8 +606,9 @@ impl Worker {
             let result = encoder.flush();
             self.deliver_audio(result);
         }
-        let origin = self.first_us.unwrap_or(end_us);
-        self.muxer.finish(end_us - origin);
+        self.release_held();
+        let origin = self.first_us.unwrap_or(end_us) + self.shift_us.unwrap_or(0);
+        self.muxer.finish((end_us - origin).max(0));
         let bytes = self.muxer.take();
         lock(&self.shared.bytes).extend_from_slice(&bytes);
     }
@@ -646,6 +689,8 @@ pub fn create(config_json: &str, events: Events) -> Result<u32, String> {
         last_key_frame: 0,
         last_key_us: 0,
         first_us: None,
+        held: Vec::new(),
+        shift_us: None,
         failed: false,
         announced: false,
     };
@@ -829,6 +874,8 @@ mod tests {
             last_key_frame: 0,
             last_key_us: 0,
             first_us: None,
+            held: Vec::new(),
+            shift_us: None,
             failed: false,
             announced: false,
         };

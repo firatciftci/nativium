@@ -231,6 +231,11 @@ export async function sessions(): Promise<unknown> {
         recorder.videoBitsPerSecond,
         recorder.audioBitsPerSecond,
       );
+      await new Promise((resolve) => {
+        recorder.addEventListener("start", resolve, { once: true });
+        recorder.addEventListener("error", resolve, { once: true });
+        setTimeout(resolve, 5000);
+      });
       await wait(400);
       recorder.stop();
       states.push(recorder.state);
