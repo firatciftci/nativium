@@ -18,6 +18,11 @@
   kind: skip
   reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
   track: frameworks
+- file: packages/cli/test/imported-css.test.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: frameworks
 - file: packages/core/test/reference-error.test.ts
   match: reports an unresolvable reference in Hermes
   kind: environment guard

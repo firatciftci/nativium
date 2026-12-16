@@ -8,6 +8,12 @@ import type { Profile } from "./profile.ts";
 import { decode } from "./a11y.ts";
 import { activate, slots, SNElement } from "./renderer.ts";
 
+export {
+  importedStyles,
+  removeStyle as removeImportedStyle,
+  updateStyle as updateImportedStyle,
+} from "./dom/imported-styles.ts";
+
 export type SvgCommand = {
   kind:
     | "fill"

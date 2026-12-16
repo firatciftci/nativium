@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Imported stylesheets are elements in the head
+
+- Before this change, a stylesheet that the app's JavaScript imports (`import "./app.css"`, a package's CSS, or a Svelte component's styles) went straight to the core as a sheet that no element owned. Since no element owned it, `document.styleSheets` didn't list it, and CSSOM edits couldn't reach it. It also sat before the `<style>` elements of `index.html` in the cascade instead of after them. Now it becomes an element in `document.head`, as Vite does on the web. In development, `updateStyle` in `@nativium/core`'s `dom/imported-styles.ts` adds a `<style type="text/css" data-vite-dev-id="...">` for each module, placed the way Vite's client places it, and HMR replaces its text. The Vite client stubs on native now call the same functions.
+- In a release build, each chunk's imported CSS is linked from one `<link rel="stylesheet" crossorigin href="/assets/<chunk>.css">`. The build writes that file into the native bundle's `assets` folder. The bundle provides its text to the link through `provideSheet` so that the first frame doesn't wait on a fetch. `packages/cli/test/imported-css.test.ts` compares the head, the sheets, and a CSSOM edit with Chromium in development and with Chromium on the web build in release. It checks the release bundle on the Hermes VM.
+
 ### 2026-12-16: Cross-axis auto margins stay clamped
 
 - The vendored Taffy keeps its own fix for cross-axis auto margins instead of the version in DioxusLabs/taffy#1467. That version follows step 13 of CSS Flexbox: when an item overflows its line, the start margin is zero and the opposite margin takes the overflow, so it becomes negative. Chromium reports 0px for both margins in `getComputedStyle`, because `FlexLayoutAlgorithm` clamps the space at zero first. The `TaffyFlexIntrinsic` fixture now covers start-only, end-only, and both auto margins in rows and columns. The upstream version fails it.
@@ -19,6 +24,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 ### 2026-12-16: ::cue and ::cue()
 
 - `::cue` and `::cue()` style cue text the way Chromium does. The core parses the argument of `::cue()` as a list of compound selectors and rejects combinators. `displayCues()` sends the core the chain of WebVTT nodes above each text run. The core cascades the `::cue` rules on the video into a root style, then applies the `::cue()` rules whose argument matches each node. The root starts at 5% of the smaller side of the video's content box. The default style sheet (`ua.css`) gives it white text on rgba(0, 0, 0, 0.8), so the video's own color and font don't reach the cue. Each run gets its color, background, font size, weight, style, underline, and line-through, with the node opacity applied. `:past` and `:future` never match.
+
 ### 2026-12-16: VoiceOver table navigation on the public protocol for data tables
 
 - The core sends each table cell's `rowspan` and `colspan` (or `aria-rowspan` and `aria-colspan` on ARIA cells) to the hosts. On iOS, a table, grid, or treegrid is a container of type `.dataTable` that implements `UIAccessibilityContainerDataTable`, with cells that implement `UIAccessibilityContainerDataTableCell`. Because the host lays out the grid from its own tree, the answers stay current after any change to the table. Spanning cells fill every slot they cover, as in the HTML table model.

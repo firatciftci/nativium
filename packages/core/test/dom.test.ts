@@ -37,12 +37,15 @@ const ORIGIN = "http://app.test/";
 host.url = ORIGIN;
 installWindow();
 Object.assign(globalThis, { FormData, WebSocket, XMLHttpRequest });
+const imported = [...document.styleSheets]
+  .map((sheet) => (sheet.ownerNode as Element).outerHTML)
+  .join("");
 
 const browser = await chromium.connect(inject("chromium"));
 const page = await browser.newPage(PHONE);
 await page.route(`${ORIGIN}**`, async (route) =>
   route.fulfill({
-    body: `<!doctype html><html><head>${PHONE_META}</head><body></body></html>`,
+    body: `<!doctype html><html><head>${PHONE_META}${imported}</head><body></body></html>`,
     contentType: "text/html; charset=utf-8",
   }),
 );
