@@ -16,6 +16,20 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The `media-recorder` corpus route records a canvas to WebM and MP4 and plays the recordings back.
 - Prior art checked: Chromium's `media_recorder.cc`, `media_recorder_handler.cc`, `video_track_recorder.cc`, and `audio_track_recorder.cc`. expo-camera and react-native-vision-camera record MP4 or MOV through AVFoundation and CameraX or MediaCodec. Flutter's camera plugin records MP4 on devices and uses the browser's MediaRecorder only on the web. None of them records WebM natively.
 
+### 2026-12-16: One rejection tracker covers every realm
+
+- Hermes kept the host's promise rejection tracker in one runtime-wide slot, but each realm's `Promise` code registered its own hook in that slot when the realm started. Because a frame created after `enablePromiseRejectionTracker` replaced the main realm's hook, rejections in frames never reached the host. V8 tracks rejections per isolate. Blink fires `unhandledrejection` on the global of the promise's realm, which means a frame's promise goes to the frame's window, even when the main window's code rejects it.
+- The Hermes patch `0054` keeps one hook per realm and calls every realm's hook when the host enables tracking. A realm created later enables itself with the same options, and the tracker now gets the realm's global object as a fourth argument.
+- `trackRealmRejection` in `packages/core/src/dom/window-target.ts` sends a frame realm's rejections to that frame's window, with its own list of rejections waiting to be notified.
+- `PromiseRejectionEvent`s that the tracker fires carry the rejected promise itself. Before, the constructor passed it through the main realm's `Promise.resolve`, which wrapped a frame's promise in a new main-realm promise. That new promise was rejected without a handler, so the main window also got `unhandledrejection` for every rejection in a frame.
+- `test/hermes/promise-rejection-tracker-realms.js` covers realms created before and after tracking starts, a second enable, and a promise from the main realm's constructor rejected in frame code. A device probe compares frame and window events with Chromium.
+
+### 2026-12-16: A typed array handles numeric keys for the objects that inherit from it
+
+- A typed array handles every numeric key itself, even when it is the prototype of the object that code reads or writes, or when `Reflect.set` passes another receiver. Reading `o["-1"]` or `o[10]` from `Object.create(new Int8Array(2))` gives `undefined` without looking further up the chain, `in` gives `false`, and a write stores nothing on `o`. Writing an index that a receiver typed array lacks fails in both modes. In strict code, the error is V8's `TypeError: Cannot redefine property: 1`. Hermes looked past the typed array and stored the value on the receiver, because patch `0047` checked only the receiver.
+- Hermes patch `0053` stops the prototype walk at the first typed array when the key is a number or a canonical numeric string. The check runs only after the own lookup misses, so a property that the lookup finds costs nothing extra.
+- 18 test262 tests come off Hermes's skiplist and pass, including the 9 that patch `0047` left skipped. `test/hermes/typedarray-prototype-chain.js` compares 31 cases against Chromium.
+
 ### 2026-12-16: Hermes builds on the Mac and on Karger
 
 - `pnpm hermes` builds the Apple slices and the Linux `hermesc` on the Mac that runs it, and the Android artifacts on Karger. muktedir no longer builds Hermes.
@@ -2911,8 +2925,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ## Deferred bugs
 
 - On Karger, `packages/core/test/file-system-chromium.test.ts` sometimes ends with an unhandled `InvalidStateError: the file was already closed` after its worker probe passes, which fails `pnpm fast` even though every test passed. It happened in two of three runs on 2026-12-14.
-- An object whose prototype is a typed array gets its own property when a canonical numeric key such as `"-1"` is written to it, where V8 stops at the typed array's [[Set]] and stores nothing, because Hermes patch `0047` checks only the receiver. Two test262 tests stay skipped.
-- `Reflect.set` with an out-of-bounds integer key on a typed array and a different receiver doesn't follow the spec's TypedArraySetElement steps in Hermes. Seven test262 tests stay skipped.
 - Stack traces of an async function that has resumed after an `await` lack V8's `at async` lines for the functions awaiting it. Adding them takes two parts: a walk of the Promise reactions from C++ when the error is created (the walk reads the Promise class's private fields through Hermes's own private-field accessors), and a debug-info table from generator states to `await` locations (bytecode 105). The coordinator put it last in the Hermes track order, with the design in the track handoff.
 - On native, `document.querySelectorAll("style")` and `document.styleSheets` don't list CSS that a module imports, because that CSS reaches the core through `addStyle` without a DOM node. On the web, Vite adds a `<style>` or `<link>` element for the same import.
 - On the headless host, a WebAssembly GC object still accepts private fields, because it is a Node V8 proxy, and V8 has no way to mark a proxy as opaque. The `exported-object` WPT file differs from Chromium there.

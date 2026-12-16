@@ -1,0 +1,266 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 01:56:01 -0500
+Subject: [PATCH] Track promise rejections in every realm with one host
+ tracker, as V8 does per isolate
+
+---
+ include/hermes/VM/Runtime.h                   | 13 ++++
+ .../hermes/VM/RuntimeHermesValueFields.def    |  3 +-
+ lib/InternalJavaScript/01-Promise.js          |  7 +-
+ lib/VM/JSLib/HermesInternal.cpp               | 25 ++++---
+ lib/VM/Runtime.cpp                            | 39 +++++++++++
+ .../promise-rejection-tracker-realms.js       | 66 +++++++++++++++++++
+ 6 files changed, 137 insertions(+), 16 deletions(-)
+ create mode 100644 test/hermes/promise-rejection-tracker-realms.js
+
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index d7cc5695..1ec14755 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -779,6 +779,15 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// realm does not change.
+   Realm *createRealm();
+ 
++  /// Make \p hook the promise rejection tracking hook of the current realm,
++  /// and call it with the options of an earlier
++  /// enablePromiseRejectionTracking.
++  ExecutionStatus setPromiseRejectionTrackingHook(Handle<> hook);
++
++  /// Call the promise rejection tracking hook of every realm with \p options,
++  /// and remember them for the realms created later.
++  ExecutionStatus enablePromiseRejectionTracking(Handle<> options);
++
+   /// \return the realm whose global object is \p global, or nullptr.
+   Realm *realmOfGlobal(JSObject *global);
+ 
+@@ -1540,6 +1549,10 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// The realm that code is currently running in.
+   Realm *currentRealm_{nullptr};
+ 
++  /// Whether enablePromiseRejectionTracking has run, so that
++  /// promiseRejectionTrackingOptions_ holds its options.
++  bool promiseRejectionTrackingEnabled_{false};
++
+   /// The slots of a realm's value storage: one for each per-realm field of the
+   /// runtime, then the global object, the global lexical record, and the
+   /// builtins.
+diff --git a/include/hermes/VM/RuntimeHermesValueFields.def b/include/hermes/VM/RuntimeHermesValueFields.def
+index a8191244..716a5b88 100644
+--- a/include/hermes/VM/RuntimeHermesValueFields.def
++++ b/include/hermes/VM/RuntimeHermesValueFields.def
+@@ -134,7 +134,8 @@ RUNTIME_HV_FIELD(intlNumberFormat, NativeConstructor)
+ RUNTIME_HV_FIELD(intlNumberFormatPrototype, JSObject)
+ #endif
+ 
+-RUNTIME_SHARED_HV_FIELD(promiseRejectionTrackingHook_, HermesValue)
++RUNTIME_HV_FIELD(promiseRejectionTrackingHook_, HermesValue)
++RUNTIME_SHARED_HV_FIELD(promiseRejectionTrackingOptions_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(promiseJobBefore_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(promiseJobAfter_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(promiseJobHooks_, HermesValue)
+diff --git a/lib/InternalJavaScript/01-Promise.js b/lib/InternalJavaScript/01-Promise.js
+index 385c830e..884dcde6 100644
+--- a/lib/InternalJavaScript/01-Promise.js
++++ b/lib/InternalJavaScript/01-Promise.js
+@@ -28,6 +28,9 @@
+   // for a rejected promise, set by enable().
+   var onHandle = null;
+   var onReject = null;
++  // The global object of this realm, which the host's tracker gets with each
++  // promise.
++  var realmGlobal = globalThis;
+   // Per spec §27.2.1.6 IsPromise: whether a value has [[PromiseState]], which
+   // only objects that the Promise constructor created have. Defined in the
+   // class body, where its private name is in scope.
+@@ -248,13 +251,13 @@
+           onHandle = function (promise) {
+             if (promise.#y === 2 && promise.#E === true) {
+               promise.#E = false;
+-              host(promise, 'handle', promise.#z);
++              host(promise, 'handle', promise.#z, realmGlobal);
+             }
+           };
+           onReject = function (promise, err) {
+             if (promise.#x === 0) {
+               promise.#E = true;
+-              host(promise, 'reject', err);
++              host(promise, 'reject', err, realmGlobal);
+             }
+           };
+           return;
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index 78797e55..8db1415b 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -962,29 +962,28 @@ CallResult<HermesValue> hermesInternalSetPromiseRejectionTrackingHook(
+     void *,
+     Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+-  runtime.promiseRejectionTrackingHook_ = args.getArg(0);
++  if (LLVM_UNLIKELY(
++          runtime.setPromiseRejectionTrackingHook(args.getArgHandle(0)) ==
++          ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
+   return HermesValue::encodeUndefinedValue();
+ }
+ 
+ /// \code
+ ///   HermesInternal.enablePromiseRejectionTracker = function (opts) {}
+ /// \endcode
+-/// Enable promise rejection tracking with the given opts.
++/// Enable promise rejection tracking with the given opts in every realm of the
++/// runtime, including the realms created later, as V8 tracks rejections per
++/// isolate.
+ CallResult<HermesValue> hermesInternalEnablePromiseRejectionTracker(
+     void *,
+     Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+-  auto opts = args.getArgHandle(0);
+-  if (!vmisa<Callable>(*runtime.promiseRejectionTrackingHook_)) {
+-    return runtime.raiseTypeError(
+-        "Promise rejection tracking hook was not registered");
+-  }
+-  return Callable::executeCall1(
+-             Handle<Callable>::vmcast(&runtime.promiseRejectionTrackingHook_),
+-             runtime,
+-             Runtime::getUndefinedValue(),
+-             opts.getHermesValue())
+-      .toCallResultHermesValue();
++  if (LLVM_UNLIKELY(
++          runtime.enablePromiseRejectionTracking(args.getArgHandle(0)) ==
++          ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return HermesValue::encodeUndefinedValue();
+ }
+ 
+ #ifdef HERMES_ENABLE_FUZZILLI
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index e0bdf48a..ddf73cc8 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -1552,6 +1552,7 @@ Realm *Runtime::createRealm() {
+   builtinsFrozen_ = false;
+   globalLexicalRecord = HermesValue::encodeUndefinedValue();
+   globalThisValue = HermesValue::encodeUndefinedValue();
++  promiseRejectionTrackingHook_ = HermesValue::encodeUndefinedValue();
+ 
+   objectPrototype = JSObject::create(*this, Runtime::makeNullHandle<JSObject>());
+   objectPrototypeRawPtr = *objectPrototype;
+@@ -1578,6 +1579,44 @@ Realm *Runtime::createRealm() {
+   return realm;
+ }
+ 
++ExecutionStatus Runtime::setPromiseRejectionTrackingHook(Handle<> hook) {
++  promiseRejectionTrackingHook_ = *hook;
++  if (!promiseRejectionTrackingEnabled_ || !vmisa<Callable>(*hook))
++    return ExecutionStatus::RETURNED;
++  return Callable::executeCall1(
++             Handle<Callable>::vmcast(hook),
++             *this,
++             getUndefinedValue(),
++             *promiseRejectionTrackingOptions_)
++      .getStatus();
++}
++
++ExecutionStatus Runtime::enablePromiseRejectionTracking(Handle<> options) {
++  GCScope gcScope(*this);
++  llvh::SmallVector<Handle<Callable>, 4> hooks;
++  for (auto &realm : realms_) {
++    HermesValue hook = realm.get() == currentRealm_
++        ? *promiseRejectionTrackingHook_
++        : fromRealmSlotValue(realmValues(*realm)->at(
++              RealmSlot_promiseRejectionTrackingHook_));
++    if (vmisa<Callable>(hook))
++      hooks.push_back(makeHandle(vmcast<Callable>(hook)));
++  }
++  if (hooks.empty())
++    return raiseTypeError(
++        "Promise rejection tracking hook was not registered");
++  promiseRejectionTrackingOptions_ = *options;
++  promiseRejectionTrackingEnabled_ = true;
++  for (Handle<Callable> hook : hooks) {
++    if (LLVM_UNLIKELY(
++            Callable::executeCall1(
++                hook, *this, getUndefinedValue(), *options)
++                .getStatus() == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++  }
++  return ExecutionStatus::RETURNED;
++}
++
+ Realm *Runtime::realmOfGlobal(JSObject *global) {
+   for (auto &realm : realms_) {
+     if (vmcast<JSObject>(getRealmGlobal(realm.get())) == global)
+diff --git a/test/hermes/promise-rejection-tracker-realms.js b/test/hermes/promise-rejection-tracker-realms.js
+new file mode 100644
+index 00000000..e93c51f0
+--- /dev/null
++++ b/test/hermes/promise-rejection-tracker-realms.js
+@@ -0,0 +1,66 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 -test262 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -test262 %s | %FileCheck --match-full-lines %s
++
++// The host's rejection tracker covers every realm of the runtime, also the
++// realms created after it was enabled, as V8 tracks rejections per isolate.
++// The tracker gets the global object of the promise's realm.
++
++var events = [];
++var other, third;
++function realmName(global) {
++  if (global === globalThis) return 'main';
++  if (other && global === other.global) return 'other';
++  if (third && global === third.global) return 'third';
++  return 'unknown';
++}
++function track(label) {
++  return function (promise, operation, reason, global) {
++    events.push(label + ' ' + operation + ' ' + reason + ' in ' + realmName(global));
++  };
++}
++function flush() {
++  for (var i = 0; i < events.length; i++) print(events[i]);
++  events = [];
++}
++
++HermesInternal.enablePromiseRejectionTracker({
++  hostPromiseRejectionTracker: track('first'),
++});
++Promise.reject('a');
++other = $262.createRealm();
++Promise.reject('b');
++other.global.Promise.reject('c');
++other.evalScript("Promise.reject('d')");
++other.global.MainPromise = Promise;
++other.evalScript("new MainPromise(function (_, reject) { reject('e'); })");
++flush();
++// CHECK: first reject a in main
++// CHECK-NEXT: first reject b in main
++// CHECK-NEXT: first reject c in other
++// CHECK-NEXT: first reject d in other
++// CHECK-NEXT: first reject e in main
++
++third = $262.createRealm();
++var late = third.global.Promise.reject('f');
++late.catch(function () {});
++flush();
++// CHECK-NEXT: first reject f in third
++// CHECK-NEXT: first handle f in third
++
++other.global.HermesInternal.enablePromiseRejectionTracker({
++  hostPromiseRejectionTracker: track('second'),
++});
++Promise.reject('g');
++other.global.Promise.reject('h');
++third.global.Promise.reject('i');
++flush();
++// CHECK-NEXT: second reject g in main
++// CHECK-NEXT: second reject h in other
++// CHECK-NEXT: second reject i in third
