@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Hermes builds on the Mac and on Karger
+
+- `pnpm hermes` builds the Apple slices and the Linux `hermesc` on the Mac that runs it, and the Android artifacts on Karger. muktedir no longer builds Hermes.
+- The Linux `hermesc` is cross-compiled with zig for `x86_64-linux-musl` and linked statically. The build has to define `_LARGEFILE64_SOURCE` because musl 1.2.4 hides the `lseek64` family that LLVM's support library calls. Because there is no ICU to link, the build sets `HERMES_UNICODE_LITE`, which only changes the runtime.
+- We checked the zig `hermesc` on muktedir against the 524 files of Hermes's own tests that compile. Its bytecode is byte-identical to that of the glibc `hermesc` muktedir built before. Against the Mac's `hermesc`, 522 files match, and two differ in the same way the glibc build did: a constant-folded NaN keeps its sign bit, and the register choice changes.
+- The Android build uses the NDK (30.0.16248370) and CMake (4.1.2) that Karger already has for the Android host, instead of the NDK 27.1 and CMake 3.31.6 that Hermes asks for. Because Hermes's Gradle build pins a Java 17 toolchain, Karger has Temurin 17.0.21.1+2 in `~/.local/share/nativium/jdk17`, with a SHA-256 that matches Adoptium's published SHA-256.
+- The NDK, CMake, and JDK versions are part of the Hermes key, so changing any one of them builds a new key.
+
 ### 2026-12-16: Promise finally and RegExp split follow the spec's lookups
 
 - Because `Promise.prototype.finally` resolved the value that `onFinally` returns with `C.resolve`, a page that replaced `Promise.resolve` saw a call from every `finally`, and a subclass whose static `resolve` throws also rejected the result. V8 uses the spec's PromiseResolve, which never reads `resolve`. Once Hermes patch `0052` gives `finally` and `Promise.try` an internal PromiseResolve, the 29 `finally` tests that Hermes's runner skipped as an unsupported feature now run in test262 and pass.

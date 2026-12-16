@@ -18,8 +18,11 @@ import process from "node:process";
 const VERSION = "260318099.0.9";
 const TAG = `hermes-v${VERSION}`;
 const REPOSITORY = "https://github.com/meta/hermes.git";
-const REMOTE = "muktedir";
-const REMOTE_ROOT = "sn-hermes-track";
+const REMOTE = "karger";
+const REMOTE_ROOT = ".cache/nativium/hermes-android";
+const NDK = "30.0.16248370";
+const CMAKE = "4.1.2";
+const JDK = "17.0.21.1+2";
 const JOBS = "8";
 const SLICES = [
   { platform: "iphoneos", archs: "arm64", target: "15.1" },
@@ -54,31 +57,18 @@ const INSTALLS: Array<{ stamp: string; files: Array<[string, string]> }> = [
   },
 ];
 
-const REMOTE_SCRIPT = String.raw`
+const ANDROID_SCRIPT = `
 set -euo pipefail
+source ~/.local/share/nativium/env.sh
 root=~/${REMOTE_ROOT}
-export JAVA_HOME=$root/jdk17 ANDROID_HOME=$root/sdk ANDROID_SDK_ROOT=$root/sdk
 src=$root/src
-export HERMES_WS_DIR=$src
+export HERMES_WS_DIR=$src CMAKE_VERSION=${CMAKE}
 [ -d "$src" ] || git clone -q "$root/hermes.git" "$src"
 git -C "$src" fetch -q origin build
 git -C "$src" checkout -q -f FETCH_HEAD
-podman image exists sn-hermes-ubuntu || podman build --quiet -t sn-hermes-ubuntu -f - "$root" <<'IMAGE'
-FROM docker.io/library/ubuntu:24.04
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential clang-17 cmake ninja-build libicu-dev libreadline-dev python3 git zip ca-certificates && rm -rf /var/lib/apt/lists/*
-IMAGE
-mkdir -p "$root/build-linux"
-podman run --rm --userns=keep-id -v "$src:/work/src:z" -v "$root/build-linux:/work/build-linux:z" -w /work sn-hermes-ubuntu bash -c '
-  set -e
-  cmake -S src -B build-linux -G Ninja -DHERMES_STATIC_LINK=ON -DCMAKE_BUILD_TYPE=Release \
-    -DHERMES_ENABLE_TEST_SUITE=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=True \
-    -DCMAKE_CXX_FLAGS=-s -DCMAKE_C_FLAGS=-s \
-    "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--whole-archive -lpthread -Wl,--no-whole-archive" > /dev/null
-  cmake --build build-linux --target hermesc'
 rm -rf /tmp/maven-local/com/facebook/hermes "$root/out"
-(cd "$src/android" && ./gradlew --no-daemon --quiet -PVERSION_NAME=${VERSION} :publishAllPublicationsToMavenTempLocalRepository)
+(cd "$src/android" && nice -n 10 ./gradlew --no-daemon --quiet -PVERSION_NAME=${VERSION} -PndkVersion=${NDK} -Porg.gradle.java.installations.paths=$HOME/.local/share/nativium/jdk17/Contents/Home :publishAllPublicationsToMavenTempLocalRepository)
 mkdir -p "$root/out"
-cp "$root/build-linux/bin/hermesc" "$root/out/hermesc"
 tar -C /tmp/maven-local -cf "$root/out/maven.tar" com/facebook/hermes
 rm -rf /tmp/maven-local/com/facebook/hermes
 `;
@@ -98,6 +88,7 @@ function patches(checkout: string): Array<string> {
 
 export function hermesKey(checkout = root): string {
   const hash = createHash("sha256");
+  hash.update(`ndk ${NDK}\0cmake ${CMAKE}\0jdk ${JDK}\0`);
   for (const file of patches(checkout)) {
     hash.update(path.basename(file));
     hash.update("\0");
@@ -229,6 +220,44 @@ function cmake(build: string, options: Record<string, string>): void {
   ]);
 }
 
+function buildLinux(out: string): void {
+  const build = path.join(builds, "linux");
+  const tools = path.join(builds, "linux-tools");
+  mkdirSync(tools, { recursive: true });
+  for (const [name, command] of [
+    ["cc", "cc -target x86_64-linux-musl -D_LARGEFILE64_SOURCE"],
+    ["c++", "c++ -target x86_64-linux-musl -D_LARGEFILE64_SOURCE"],
+    ["ar", "ar"],
+    ["ranlib", "ranlib"],
+  ] as const)
+    writeFileSync(
+      path.join(tools, name),
+      `#!/bin/sh\nexec zig ${command} "$@"\n`,
+      { mode: 0o755 },
+    );
+  cmake(build, {
+    CMAKE_SYSTEM_NAME: "Linux",
+    CMAKE_SYSTEM_PROCESSOR: "x86_64",
+    CMAKE_C_COMPILER: path.join(tools, "cc"),
+    CMAKE_CXX_COMPILER: path.join(tools, "c++"),
+    CMAKE_AR: path.join(tools, "ar"),
+    CMAKE_RANLIB: path.join(tools, "ranlib"),
+    CMAKE_BUILD_TYPE: "Release",
+    CMAKE_EXE_LINKER_FLAGS: "-static -s",
+    HERMES_STATIC_LINK: "ON",
+    HERMES_UNICODE_LITE: "ON",
+    HERMES_ENABLE_INTL: "OFF",
+    HERMES_ENABLE_TEST_SUITE: "OFF",
+  });
+  run("cmake", ["--build", build, "--target", "hermesc", "-j", JOBS]);
+  rmSync(path.join(out, "linux"), { recursive: true, force: true });
+  mkdirSync(path.join(out, "linux"), { recursive: true });
+  cpSync(
+    path.join(build, "bin", "hermesc"),
+    path.join(out, "linux", "hermesc"),
+  );
+}
+
 function buildApple(out: string): void {
   const host = path.join(builds, "host");
   cmake(host, {
@@ -324,9 +353,9 @@ function ssh(args: Array<string>, input?: string): void {
 async function startRemote(out: string): Promise<void> {
   ssh(
     [
-      `git init --quiet --bare ~/${REMOTE_ROOT}/hermes.git && git -C ~/${REMOTE_ROOT}/hermes.git config receive.shallowUpdate true && cat > ~/${REMOTE_ROOT}/build.sh`,
+      `mkdir -p ~/${REMOTE_ROOT} && git init --quiet --bare ~/${REMOTE_ROOT}/hermes.git && git -C ~/${REMOTE_ROOT}/hermes.git config receive.shallowUpdate true && cat > ~/${REMOTE_ROOT}/build.sh`,
     ],
-    REMOTE_SCRIPT,
+    ANDROID_SCRIPT,
   );
   run(
     "git",
@@ -355,20 +384,11 @@ async function startRemote(out: string): Promise<void> {
 
 function collectRemote(out: string): void {
   const android = path.join(out, "android", "maven");
-  const linux = path.join(out, "linux");
   rmSync(android, { recursive: true, force: true });
   mkdirSync(android, { recursive: true });
-  mkdirSync(linux, { recursive: true });
-  run("scp", [
-    "-q",
-    `${REMOTE}:${REMOTE_ROOT}/out/maven.tar`,
-    `${REMOTE}:${REMOTE_ROOT}/out/hermesc`,
-    out,
-  ]);
+  run("scp", ["-q", `${REMOTE}:${REMOTE_ROOT}/out/maven.tar`, out]);
   run("tar", ["-xf", path.join(out, "maven.tar"), "-C", android]);
   rmSync(path.join(out, "maven.tar"));
-  cpSync(path.join(out, "hermesc"), path.join(linux, "hermesc"));
-  rmSync(path.join(out, "hermesc"));
   ssh([`rm -rf ~/${REMOTE_ROOT}/out`]);
 }
 
@@ -376,11 +396,12 @@ async function build(): Promise<void> {
   const out = artifacts();
   if (existsSync(path.join(out, "DONE"))) return;
   prepareSource();
-  const remote = startRemote(out);
+  const android = startRemote(out);
   try {
     buildApple(out);
+    buildLinux(out);
   } finally {
-    await remote;
+    await android;
   }
   collectRemote(out);
   cpSync(path.join(source, "LICENSE"), path.join(out, "LICENSE"));
