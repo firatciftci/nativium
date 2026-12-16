@@ -16,6 +16,8 @@ export type AXState = {
   invalid?: "true" | "grammar" | "spelling";
   live?: "off" | "polite" | "assertive";
   relevant?: string;
+  nameFrom?: (typeof NAME_SOURCES)[number];
+  ariaRole?: true;
   current?: string;
   haspopup?: string;
   orientation?: "horizontal" | "vertical";
@@ -102,6 +104,17 @@ const FLAGS = [
   "atomic",
 ] as const;
 const SURFACE = 1 << 8;
+const ARIA_ROLE = 1 << 9;
+const NAME_SOURCES = [
+  "none",
+  "related",
+  "attribute",
+  "value",
+  "contents",
+  "title",
+  "placeholder",
+  "caption",
+] as const;
 export const KINDS = [
   "none",
   "text",
@@ -286,6 +299,10 @@ function tags(reader: Reader, record: AXRecord): void {
         record.relevant = relevantTokens(reader.u8());
         break;
       }
+      case 25: {
+        record.nameFrom = pick(NAME_SOURCES, reader.u8());
+        break;
+      }
       case 23: {
         record.role = reader.u8() === 1 ? "subscript" : "superscript";
         break;
@@ -361,6 +378,7 @@ function record(reader: Reader, roles: ReadonlyArray<string>): AXRecord {
   if (actions.includes("focus")) out.focusable = true;
   for (const flag of bits(mask, FLAGS)) out[flag] = true;
   if ((mask & SURFACE) !== 0) out.surface = true;
+  if ((mask & ARIA_ROLE) !== 0) out.ariaRole = true;
   if (!Number.isNaN(x)) out.bounds = { x, y, width, height };
   tags(reader, out);
   if (role === "StaticText") {
@@ -556,7 +574,11 @@ export function collapsedText(node: AXNode): string | undefined {
 }
 
 function listItemText(node: AXNode): string | undefined {
-  if (node.role !== "listitem" || (node.kind ?? "none") !== "none")
+  if (
+    node.role !== "listitem" ||
+    node.ariaRole === true ||
+    (node.kind ?? "none") !== "none"
+  )
     return undefined;
   const texts = (node.children ?? []).filter(
     (child) => child.role !== "ListMarker",
@@ -567,6 +589,35 @@ function listItemText(node: AXNode): string | undefined {
     .map((child) => (child.name ?? "").trim())
     .filter((text) => text !== "")
     .join(" ");
+}
+
+function labelText(node: AXNode): string | undefined {
+  const children = node.children ?? [];
+  if (
+    node.role !== "LabelText" ||
+    (node.kind ?? "none") !== "none" ||
+    children.length === 0 ||
+    children.some((child) => child.kind !== "text")
+  )
+    return undefined;
+  return children
+    .map((child) => (child.name ?? "").trim())
+    .filter((text) => text !== "")
+    .join(" ");
+}
+
+function isPopupList(node: AXNode): boolean {
+  return (
+    node.role === "listbox" &&
+    node.ariaRole !== true &&
+    (node.kind ?? "none") === "none"
+  );
+}
+
+function images(node: AXNode): Array<AXNode> {
+  return (node.children ?? []).flatMap((child) =>
+    child.kind === "image" ? [child, ...images(child)] : images(child),
+  );
 }
 
 function markerText(name: string): string {
@@ -586,15 +637,41 @@ function withMarkers(item: AXNode): Array<AXNode> {
 
 type Presentation = { isTrimmed: boolean; isCollapsed: boolean };
 
+function urlBase(url: string): string {
+  const trimmed = url.replace(/\/+$/, "");
+  const segment = trimmed.slice(trimmed.lastIndexOf("/") + 1);
+  const dot = segment.lastIndexOf(".");
+  return dot === -1 ? segment : segment.slice(0, dot);
+}
+
 function presentedName(node: AXNode, how: Presentation): string {
   const name = node.name ?? "";
   if (how.isCollapsed && (node.kind ?? "none") === "none")
     return collapsedText(node) ?? name;
+  if (
+    name === "" &&
+    how.isCollapsed &&
+    (node.kind === "image" || node.kind === "link")
+  )
+    return urlBase(node.url ?? "");
   if (how.isTrimmed && (node.kind ?? "none") === "none") {
     if (node.role === "ListMarker") return markerText(name);
-    return listItemText(node) ?? name;
+    return listItemText(node) ?? labelText(node) ?? name;
   }
   return how.isTrimmed && node.kind === "text" ? name.trim() : name;
+}
+
+function shownAt(node: AXNode, how: Presentation): Array<AXNode> | undefined {
+  if (how.isTrimmed && listItemText(node) != null) return withMarkers(node);
+  const isLeaf =
+    (node.kind != null && node.kind !== "none" && node.kind !== "embedded") ||
+    (how.isCollapsed && collapsedText(node) != null) ||
+    (how.isTrimmed && (labelText(node) != null || isPopupList(node)));
+  if (!isLeaf) return undefined;
+  if (node.kind === "text" && presentedName(node, how) === "") return [];
+  return how.isTrimmed && node.kind === "link"
+    ? [node, ...images(node)]
+    : [node];
 }
 
 function presented(
@@ -605,26 +682,12 @@ function presented(
 ): void {
   const own = node.surface === true ? node.id : surface;
   const actions = actionCount(node) || context.actions;
-  if (context.how.isTrimmed && listItemText(node) != null) {
+  const shown = shownAt(node, context.how);
+  if (shown != null) {
     out.set(own, [
       ...(out.get(own) ?? []),
-      ...withMarkers(node).map((shown) => ({
-        node: shown,
-        list: context.list,
-        actions,
-      })),
+      ...shown.map((entry) => ({ node: entry, list: context.list, actions })),
     ]);
-    return;
-  }
-  const isLeaf =
-    (node.kind != null && node.kind !== "none" && node.kind !== "embedded") ||
-    (context.how.isCollapsed && collapsedText(node) != null);
-  if (isLeaf) {
-    if (node.kind !== "text" || presentedName(node, context.how) !== "") {
-      const entries = out.get(own) ?? [];
-      entries.push({ node, list: context.list, actions });
-      out.set(own, entries);
-    }
     return;
   }
   const list =
