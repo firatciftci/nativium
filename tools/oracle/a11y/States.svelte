@@ -70,6 +70,9 @@
   <div role="treeitem" aria-expanded="false" aria-level="1">Docs</div>
 </div>
 <div role="combobox" aria-expanded="false" aria-label="City" tabindex="0"></div>
+<div role="combobox" aria-expanded="false" aria-label="Fruit" tabindex="0">
+  Pear
+</div>
 <input type="text" list="dl" aria-label="With list" />
 <datalist id="dl"><option value="A"></option></datalist>
 <details open><summary>More</summary>Inner</details>
