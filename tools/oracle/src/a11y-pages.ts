@@ -131,6 +131,58 @@ lines</textarea></label>
 <div role="listbox" aria-label="ARIA listbox"><div role="option" aria-selected="true">Option one</div><div role="option" aria-selected="false">Option two</div></div>
 <div role="combobox" aria-expanded="false" aria-label="ARIA combobox" tabindex="0">Choice</div>`,
   },
+  values: {
+    html: `<label>Meeting <input type="datetime-local" value="2026-12-14T09:30"></label>
+<label>Month <input type="month" value="2026-12"></label>
+<label>Week <input type="week" value="2026-W51"></label>
+<label>Empty date <input type="date"></label>
+<label>Seconds <input type="time" value="09:30:15"></label>
+<label>Afternoon <input type="time" value="17:05"></label>
+<label>None <select multiple size="3"><option>Red</option><option>Green</option><option>Blue</option></select></label>
+<label>Two <select multiple size="3"><option>Red</option><option selected>Green</option><option selected>Blue</option></select></label>
+<label>Grouped <select><optgroup label="Fruit"><option>Apple</option><option selected>Pear</option></optgroup></select></label>`,
+  },
+  leaves: {
+    html: `<div role="tablist" aria-label="Documents"><div role="tab" tabindex="0" aria-selected="true">Report <button>Close report</button></div><div role="tab" tabindex="-1" aria-selected="false" aria-label="Summary">Summary <img alt="draft" src="/draft.png"></div></div>
+<div role="checkbox" aria-checked="true" aria-label="Agree" tabindex="0">I accept the <a href="#terms">terms</a></div>
+<div role="switch" aria-checked="false" tabindex="0">Wi-Fi <a href="#more">more</a></div>
+<div role="radio" aria-checked="false" tabindex="0"><b>Bold</b> choice</div>
+<div role="listbox" aria-label="Picks"><div role="option" aria-selected="false">Pick <a href="#details">details</a></div><div role="option" aria-selected="false" aria-label="Lime" tabindex="-1"><span>Green</span> <img alt="" src="/swatch.png"></div><div role="option" aria-selected="true"><img alt="Star" src="/star.png"> Starred</div></div>
+<div role="menu" aria-label="Actions"><div role="menuitem" tabindex="-1"><img alt="Pin" src="/pin.png"> Pin</div><div role="menuitem" tabindex="-1">Share <a href="#share">options</a></div></div>
+<div role="tree" aria-label="Folders"><div role="treeitem" tabindex="0" aria-expanded="true">Inbox<div role="group"><div role="treeitem" tabindex="-1">Unread</div></div></div><div role="treeitem" tabindex="-1" aria-expanded="true">Archive<div role="group"><div role="treeitem">Old</div></div></div></div>
+<div tabindex="0">Focusable <a href="#inner">inner link</a> text</div>
+<div tabindex="0" aria-label="Card"><p>First line</p><p>Second line</p></div>
+<div contenteditable aria-label="Note">Some <a href="#note">noted</a> text</div>
+<h2 aria-label="Labeled heading">Shown <a href="#heading">link</a></h2>
+<button>Outer <span tabindex="0">inner</span></button>`,
+  },
+  aria: {
+    html: `<div role="banner"><p>Role banner</p></div>
+<div role="navigation" aria-label="Role nav"><a href="#nav">Nav</a></div>
+<div role="main">
+<div role="complementary" aria-label="Role aside"><p>Aside</p></div>
+<div role="form" aria-label="Role form"><p>Form</p></div>
+<div role="search" aria-label="Role search"><p>Search</p></div>
+<div role="application" aria-label="Canvas app"><p>App</p></div>
+<div role="document" aria-label="Embedded doc"><p>Doc</p></div>
+<div role="alertdialog" aria-label="Confirm"><p>Sure?</p><button>OK</button></div>
+<div role="marquee" aria-label="Ticker">News</div>
+<div role="directory" aria-label="Contacts"><div role="listitem">Ana</div><div role="listitem">Bo</div></div>
+<div role="paragraph">Role paragraph</div>
+<div role="blockquote">Role quote</div>
+<div role="generic">Generic text</div>
+<div role="none"><p>None role</p></div>
+<p><span role="code">x()</span> <span role="emphasis">em</span> <span role="strong">st</span> <span role="deletion">del</span> <span role="insertion">ins</span> <span role="time">noon</span> H<span role="subscript">2</span>O x<span role="superscript">2</span></p>
+<div role="table" aria-label="Scores"><div role="caption">Score caption</div><div role="rowgroup"><div role="row"><span role="columnheader">Name</span><span role="columnheader">Score</span></div></div><div role="rowgroup"><div role="row"><span role="rowheader">Ana</span><span role="cell">9</span></div></div></div>
+<div role="treegrid" aria-label="Files"><div role="row" aria-level="1" aria-expanded="true"><span role="gridcell">src</span></div><div role="row" aria-level="2"><span role="gridcell">main.ts</span></div></div>
+<div role="menubar" aria-label="Main menu"><div role="menuitem" tabindex="0">File</div><div role="menuitem" tabindex="-1">Edit</div></div>
+<div role="meter" aria-label="Disk" aria-valuenow="40" aria-valuemin="0" aria-valuemax="100"></div>
+<div role="scrollbar" aria-label="Scroller" aria-controls="log" aria-valuenow="20" aria-orientation="vertical" tabindex="0"></div>
+<div role="searchbox" aria-label="Role search box" tabindex="0"></div>
+<div role="separator" aria-label="Divider"></div>
+<div role="separator" aria-label="Resizer" tabindex="0" aria-valuenow="50"></div>
+</div>`,
+  },
   widgets: {
     html: `<div role="tablist" aria-label="Tabs">
 <div role="tab" aria-selected="true" tabindex="0">First tab</div>
@@ -411,6 +463,8 @@ export const a11yFlows: Record<string, A11yFlow> = {
     steps: [{ action: "roles" }],
   },
   dpub: { html: a11yPages.dpub?.html ?? "", steps: [{ action: "roles" }] },
+  aria: { html: a11yPages.aria?.html ?? "", steps: [{ action: "roles" }] },
+  leaves: { html: a11yPages.leaves?.html ?? "", steps: [{ action: "roles" }] },
   collections: {
     html: `<ul><li>One</li><li>Two</li></ul>
 <ol><li>First</li><li>Second</li><li>Third</li></ol>

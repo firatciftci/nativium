@@ -21,6 +21,7 @@ pub const FLAG_TITLE_DESCRIPTION: u32 = 1 << 10;
 pub const FLAG_INLINE: u32 = 1 << 11;
 pub const FLAG_STITCH_BREAK: u32 = 1 << 12;
 pub const FLAG_LIST_ITEM: u32 = 1 << 13;
+pub const FLAG_EDITABLE: u32 = 1 << 14;
 
 pub const TAG_END: u8 = 0;
 pub const TAG_LABEL: u8 = 1;
@@ -179,6 +180,7 @@ fn flags(node: &Node, surface: bool, side: Side) -> u32 {
         (side.inline, FLAG_INLINE),
         (side.stitch_break, FLAG_STITCH_BREAK),
         (side.list_item, FLAG_LIST_ITEM),
+        (side.editable, FLAG_EDITABLE),
         (node.is_disabled(), FLAG_DISABLED),
         (node.is_read_only(), FLAG_READ_ONLY),
         (node.is_required(), FLAG_REQUIRED),
