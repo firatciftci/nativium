@@ -23,7 +23,9 @@ The log holds two things: decisions, each with the facts behind it, and deferred
   - knip ignores peer dependencies that a package installs for development (`vue` in `@nativium/nuxt` and `@react-router/dev` in `@nativium/react-router`) and the packages that the create templates install.
   - The TanStack Start app's router plugin generates `./routeTree.gen`, and `./gradlew` in `scripts/hermes.ts` is a program, not an import.
   - knip ignores `computed-lib` and `styled-export` in `packages/cli`. The computed-worker and css-export tests link these packages into their fixtures' `node_modules` when they run, so a clean checkout doesn't have them.
+  - knip ignores the packages that the oracle reads by path from `node_modules` rather than through imports: `@webref/*`, `@mdn/browser-compat-data`, and `svelte` (for its `elements.d.ts`).
 - knip's other findings were fixed: the test fixtures, `scripts/gpu`, and `scripts/webrtc` are entries now, and the dead exports in `packages/core`, the root `acorn` dependency, push-check's `nativium` dependency, and `@nativium/react-router`'s unused `imports` field are gone.
+
 ### 2026-12-16: Svelte files only in the Svelte integrations
 
 - Svelte files stay only where the Svelte integration is the subject: `packages/svelte`, `frameworks/svelte`, `frameworks/sveltekit`, `apps/kit`, and the starter's `template/svelte` folder. The engine, its tests, the oracle, the CLI fixtures, and the ladder apps use plain HTML and TypeScript, so a failure there points at the engine, not at a framework.
