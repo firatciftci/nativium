@@ -12,7 +12,14 @@ fn failed(message: String) -> Error {
     Error::new(Status::GenericFailure, message)
 }
 
+fn connect_tracks() {
+    nativium_audio::set_tracks(
+        nativium_core::tracks::sn_media_tracks().cast::<nativium_audio::SnMediaTracks>(),
+    );
+}
+
 fn events(callback: Function<Args, ()>) -> Result<Events> {
+    connect_tracks();
     let tsfn = callback
         .build_threadsafe_function::<Args>()
         .callee_handled::<false>()
@@ -79,4 +86,10 @@ pub fn audio_decode(context: u32, request: u32, bytes: Uint8Array) -> Result<()>
 #[napi]
 pub fn audio_release(id: u32) {
     nativium_audio::release(id);
+}
+
+#[napi]
+pub fn audio_attach(id: u32, callback: Option<Function<Args, ()>>) -> Result<()> {
+    let events = callback.map(events).transpose()?;
+    nativium_audio::attach(id, events).map_err(failed)
 }

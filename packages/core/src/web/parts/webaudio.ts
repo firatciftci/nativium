@@ -29,3 +29,17 @@ export {
   WaveShaperNode,
 } from "./webaudio/nodes.ts";
 export { AudioParam } from "./webaudio/param.ts";
+export {
+  AudioProcessingEvent,
+  ScriptProcessorNode,
+} from "./webaudio/script.ts";
+export {
+  MediaStreamAudioDestinationNode,
+  MediaStreamAudioSourceNode,
+} from "./webaudio/streams.ts";
+export {
+  AudioParamMap,
+  AudioWorklet,
+  AudioWorkletNode,
+  Worklet,
+} from "./webaudio/worklet.ts";

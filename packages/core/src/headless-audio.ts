@@ -25,6 +25,7 @@ type Binding = {
   ) => void;
   audioReadBytes: (id: number, method: string, out: Uint8Array) => void;
   audioDecode: (context: number, request: number, bytes: Uint8Array) => void;
+  audioAttach: (id: number, events: AudioEvents | null) => void;
   audioRelease: (id: number) => void;
 };
 
@@ -42,6 +43,7 @@ export function headlessAudio(): AudioHost | null {
     readFloats: native.audioReadFloats,
     readBytes: native.audioReadBytes,
     decode: native.audioDecode,
+    attach: native.audioAttach,
     release: native.audioRelease,
   };
 }

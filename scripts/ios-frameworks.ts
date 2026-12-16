@@ -496,7 +496,7 @@ const UNITS: Array<Unit> = [
     directory: "audio",
     features: ["--features", "device"],
     frameworks: ["AudioToolbox", "AVFAudio", "CoreAudio", "Foundation"],
-    exports: ["sn_unit_install", "sn_unit_set_post"],
+    exports: ["sn_unit_install", "sn_unit_set_post", "sn_unit_set_tracks"],
   },
   {
     name: "NativiumRecorder",

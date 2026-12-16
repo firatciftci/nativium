@@ -4,13 +4,16 @@ import {
   Event,
   EventTarget,
   isAutoplayAllowed,
+  missingArguments,
   trust,
   withEventHandlers,
 } from "#web/events";
 import { idl, illegal } from "#web/idl";
+import { MediaStream } from "#web/parts/mediastream";
 import type { AudioEvents } from "./host.ts";
 import type { AudioParam } from "./param.ts";
 import type { ContextSlot, ContextState } from "./slots.ts";
+import type { AudioWorklet } from "./worklet.ts";
 import {
   adoptBuffer,
   AudioBuffer,
@@ -69,7 +72,17 @@ import {
   WaveShaperNode,
 } from "./nodes.ts";
 import { createParam } from "./param.ts";
+import {
+  checkScript,
+  chooseBufferSize,
+  ScriptProcessorNode,
+} from "./script.ts";
 import { contextSlot, registerContext, TOKEN } from "./slots.ts";
+import {
+  MediaStreamAudioDestinationNode,
+  MediaStreamAudioSourceNode,
+} from "./streams.ts";
+import { audioWorkletOf } from "./worklet.ts";
 
 type Pending = { resolve: () => void; reject: (error: unknown) => void };
 
@@ -82,6 +95,7 @@ type Decode = {
 
 type ContextExtra = {
   destination: AudioDestinationNode | null;
+  worklet?: AudioWorklet;
   listener: AudioListener | null;
   channels: number;
   length: number;
@@ -243,6 +257,12 @@ export class BaseAudioContext extends EventTarget {
     });
   }
 
+  get audioWorklet(): AudioWorklet {
+    const more = extra(this);
+    more.worklet ??= audioWorkletOf(this);
+    return more.worklet;
+  }
+
   get destination(): AudioDestinationNode {
     const more = extra(this);
     more.destination ??= new AudioDestinationNode(
@@ -259,7 +279,8 @@ export class BaseAudioContext extends EventTarget {
   }
 
   get currentTime(): number {
-    return audioHost().call(slot(this).id, "currentTime", []);
+    const self = slot(this);
+    return self.renderTime ?? audioHost().call(self.id, "currentTime", []);
   }
 
   get listener(): AudioListener {
@@ -362,6 +383,29 @@ export class BaseAudioContext extends EventTarget {
 
   createGain(): GainNode {
     return new GainNode(this);
+  }
+
+  createScriptProcessor(
+    bufferSize: unknown = 0,
+    numberOfInputChannels: unknown = 2,
+    numberOfOutputChannels: unknown = 2,
+  ): ScriptProcessorNode {
+    const self = slot(this);
+    const size = unsignedLong(bufferSize);
+    const inputs = unsignedLong(numberOfInputChannels);
+    const outputs = unsignedLong(numberOfOutputChannels);
+    checkScript(
+      size,
+      inputs,
+      outputs,
+      executing("createScriptProcessor", "BaseAudioContext"),
+    );
+    return new ScriptProcessorNode(TOKEN, {
+      context: this,
+      size: size === 0 ? chooseBufferSize(this, self.isOffline) : size,
+      inputs,
+      outputs,
+    });
   }
 
   createIIRFilter(feedforward: unknown, feedback: unknown): IIRFilterNode {
@@ -532,6 +576,20 @@ export class AudioContext extends BaseAudioContext {
 
   get outputLatency(): number {
     return audioHost().call(slot(this).id, "outputLatency", []);
+  }
+
+  createMediaStreamDestination(): MediaStreamAudioDestinationNode {
+    return new MediaStreamAudioDestinationNode(this);
+  }
+
+  createMediaStreamSource(mediaStream: unknown): MediaStreamAudioSourceNode {
+    if (arguments.length === 0)
+      throw missingArguments("AudioContext", 1, 0, "createMediaStreamSource");
+    if (!(mediaStream instanceof MediaStream))
+      throw new TypeError(
+        "Failed to execute 'createMediaStreamSource' on 'AudioContext': parameter 1 is not of type 'MediaStream'.",
+      );
+    return new MediaStreamAudioSourceNode(this, { mediaStream });
   }
 
   getOutputTimestamp(): { contextTime: number; performanceTime: number } {
