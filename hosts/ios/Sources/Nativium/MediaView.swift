@@ -297,6 +297,8 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
       let wasTapped = tapSource != 0
       tapSource = UInt32(truncatingIfNeeded: props.tap)
       tap.set(source: tapSource, gain: props.muted ? 0 : Float(props.volume))
+      sourcePlayer?.tapSource = tapSource
+      sourcePlayer?.tapGain = props.muted ? 0 : Float(props.volume)
       if !wasTapped, tapSource != 0, let item = player.currentItem { tap.attach(to: item) }
     }
     if changed.contains(.source) || changed.contains(.sourceEnded) { sourcePlayer?.isEnded = props.sourceEnded }
@@ -322,6 +324,8 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     source.isMuted = player.isMuted
     source.volume = player.volume
     source.rate = rate
+    source.tapSource = tapSource
+    source.tapGain = player.isMuted ? 0 : player.volume
     metrics = (total: 0, dropped: 0)
     source.onTime = { [weak self] time in self?.events.time(MediaTime(time: time)) }
     source.onSeeked = { [weak self] time in self?.events.seeked(MediaTime(time: time)) }

@@ -14,7 +14,7 @@ An `AudioContext` follows Chrome on Android's autoplay policy. A context that yo
 
 `createMediaStreamSource()` plays a stream's audio track, from the microphone or a WebRTC peer, into the graph. `createMediaStreamDestination()` gives you a stream, which you can record with `MediaRecorder` or send to a peer.
 
-`createMediaElementSource()` sends an `<audio>` or `<video>` element's sound into the graph instead of the speaker, after the element's `volume` and `muted` apply. On iOS it doesn't yet carry the sound of an element that plays through Media Source Extensions, and on both platforms it doesn't yet carry an element's `srcObject` stream.
+`createMediaElementSource()` sends the sound of an `<audio>` or `<video>` element into the graph instead of the speaker, after the element's `volume` and `muted` apply. It works with players built on Media Source Extensions (such as hls.js). As in Chrome, an element that plays a `srcObject` stream gives the node silence, so use `createMediaStreamSource()` for a stream.
 
 `setSinkId("")` keeps the speaker, and `setSinkId({ type: "none" })` runs the graph without any output, as Chrome on Android does. `playbackStats` reports underruns and output latency.
 

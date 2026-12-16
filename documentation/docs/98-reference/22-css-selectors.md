@@ -28,11 +28,11 @@ These pseudo-classes are not supported:
 
 These pseudo-elements are supported:
 
-`::-webkit-input-placeholder`, `::after`, `::backdrop`, `::before`, `::column`, `::file-selector-button`, `::first-letter`, `::highlight()`, `::marker`, `::part()`, `::placeholder`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::selection`, `::slotted()`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:after`, `:before`, `:first-letter`
+`::-webkit-input-placeholder`, `::after`, `::backdrop`, `::before`, `::column`, `::cue`, `::cue()`, `::file-selector-button`, `::first-letter`, `::highlight()`, `::marker`, `::part()`, `::placeholder`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::selection`, `::slotted()`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:after`, `:before`, `:first-letter`
 
 These pseudo-elements are not supported:
 
-`::checkmark`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::target-text`, `:first-line`
+`::checkmark`, `::details-content`, `::first-line`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::target-text`, `:first-line`
 
 ## Left out on purpose
 

@@ -7,6 +7,9 @@ import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
 import android.util.TypedValue
@@ -16,6 +19,7 @@ import android.widget.TextView
 import dev.nativium.specs.MediaCue
 import kotlin.math.ceil
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 internal class CueOverlay(context: Context) : ViewGroup(context) {
   var cues: List<MediaCue> = emptyList()
@@ -33,13 +37,24 @@ internal class CueOverlay(context: Context) : ViewGroup(context) {
     setWillNotDraw(true)
   }
 
+  private fun color(channels: List<Double>): Int {
+    val channel = { index: Int -> ((channels.getOrNull(index) ?: 0.0).coerceIn(0.0, 1.0) * 255).roundToInt() }
+    return Color.argb(channel(3), channel(0), channel(1), channel(2))
+  }
+
   private fun label(cue: MediaCue): TextView {
     val text = SpannableStringBuilder()
+    val base = cue.runs.firstOrNull()?.size ?: 0.0
     for (run in cue.runs) {
       val start = text.length
       text.append(run.text)
       val end = text.length
-      text.setSpan(BackgroundColorSpan(Color.argb(204, 0, 0, 0)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      text.setSpan(BackgroundColorSpan(color(run.background)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      text.setSpan(ForegroundColorSpan(color(run.color)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      if (base > 0 && run.size != base) {
+        text.setSpan(RelativeSizeSpan((run.size / base).toFloat()), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
+      if (run.through) text.setSpan(StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
       val style = when {
         run.bold && run.italic -> Typeface.BOLD_ITALIC
         run.bold -> Typeface.BOLD
@@ -51,7 +66,6 @@ internal class CueOverlay(context: Context) : ViewGroup(context) {
     }
     return TextView(context).apply {
       setText(text)
-      setTextColor(Color.WHITE)
       typeface = Typeface.SANS_SERIF
       includeFontPadding = false
       gravity = when (cue.textAlign) {
@@ -69,12 +83,13 @@ internal class CueOverlay(context: Context) : ViewGroup(context) {
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     val width = right - left
     val height = bottom - top
-    val size = min(width, height) * 0.05f
-    if (size <= 0f) return
+    val fallback = min(width, height) * 0.05f
+    if (fallback <= 0f) return
     val placed = mutableListOf<Rect>()
     for ((index, cue) in cues.withIndex()) {
       val label = getChildAt(index) as? TextView ?: continue
-      label.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+      val base = cue.runs.firstOrNull()?.size ?: 0.0
+      label.setTextSize(TypedValue.COMPLEX_UNIT_PX, if (base > 0) (base * resources.displayMetrics.density).toFloat() else fallback)
       val lineHeight = label.paint.fontSpacing
       val boxWidth = (width * cue.width / 100).toInt()
       label.measure(MeasureSpec.makeMeasureSpec(boxWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))

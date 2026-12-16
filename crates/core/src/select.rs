@@ -179,7 +179,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
 
 const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
     "first-line",
-    "cue",
     "grammar-error",
     "spelling-error",
     "target-text",
@@ -289,6 +288,7 @@ pub enum PseudoElement {
     ScrollMarker,
     Column,
     Transition(Part, u32),
+    Cue(u32),
     Unrendered(&'static str),
 }
 
@@ -299,6 +299,7 @@ impl PartialEq for PseudoElement {
             (Self::ScrollButton(a), Self::ScrollButton(b)) => a == b,
             (Self::Transition(a, b), Self::Transition(c, d)) => a == c && b == d,
             (Self::Unrendered(a), Self::Unrendered(b)) => a == b,
+            (Self::Cue(a), Self::Cue(b)) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
@@ -445,6 +446,117 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+pub const CUE_NODE: u32 = u32::MAX;
+
+#[derive(Debug, Clone, Default)]
+pub struct CueNode {
+    pub tag: String,
+    pub classes: Vec<String>,
+    pub voice: Option<String>,
+    pub lang: String,
+}
+
+#[derive(Default)]
+struct Cues {
+    lists: Vec<SelectorList<Impl>>,
+    node: Option<CueNode>,
+}
+
+thread_local! {
+    static CUES: std::cell::RefCell<Cues> = std::cell::RefCell::new(Cues::default());
+}
+
+fn intern_cue(list: SelectorList<Impl>) -> u32 {
+    let text = list.to_css_string();
+    CUES.with_borrow_mut(|cues| {
+        let index = match cues
+            .lists
+            .iter()
+            .position(|known| known.to_css_string() == text)
+        {
+            Some(index) => index,
+            None => {
+                cues.lists.push(list);
+                cues.lists.len() - 1
+            }
+        };
+        u32::try_from(index + 1).unwrap_or(u32::MAX - 1)
+    })
+}
+
+pub fn with_cue_node<T>(node: &CueNode, run: impl FnOnce() -> T) -> T {
+    CUES.with_borrow_mut(|cues| cues.node = Some(node.clone()));
+    let result = run();
+    CUES.with_borrow_mut(|cues| cues.node = None);
+    result
+}
+
+pub fn wants(wanted: Option<PseudoElement>, candidate: Option<PseudoElement>) -> bool {
+    match (wanted, candidate) {
+        (Some(PseudoElement::Cue(CUE_NODE)), Some(PseudoElement::Cue(arg))) => {
+            arg != 0
+                && CUES.with_borrow(|cues| {
+                    cues.node.as_ref().is_some_and(|node| {
+                        cues.lists[arg as usize - 1]
+                            .slice()
+                            .iter()
+                            .any(|selector| cue_selector(selector, node))
+                    })
+                })
+        }
+        _ => candidate == wanted,
+    }
+}
+
+fn cue_selector(selector: &selectors::parser::Selector<Impl>, node: &CueNode) -> bool {
+    use selectors::attr::ParsedCaseSensitivity;
+    use selectors::parser::Component;
+    selector
+        .iter_raw_match_order()
+        .all(|component| match component {
+            Component::LocalName(local) => local.name.0 == node.tag,
+            Component::ExplicitUniversalType
+            | Component::ExplicitAnyNamespace
+            | Component::ExplicitNoNamespace
+            | Component::DefaultNamespace(_) => true,
+            Component::Class(class) => node.classes.contains(&class.0),
+            Component::AttributeInNoNamespaceExists { local_name, .. } => {
+                local_name.0 == "voice" && node.voice.is_some()
+            }
+            Component::AttributeInNoNamespace {
+                local_name,
+                operator,
+                value,
+                case_sensitivity,
+            } => {
+                local_name.0 == "voice"
+                    && node.voice.as_deref().is_some_and(|voice| {
+                        operator.eval_str(
+                            voice,
+                            &value.0,
+                            if *case_sensitivity == ParsedCaseSensitivity::AsciiCaseInsensitive {
+                                CaseSensitivity::AsciiCaseInsensitive
+                            } else {
+                                CaseSensitivity::CaseSensitive
+                            },
+                        )
+                    })
+            }
+            Component::NonTSPseudoClass(PseudoClass::Lang(range)) => {
+                node.lang.len() >= range.len()
+                    && node.lang[..range.len()].eq_ignore_ascii_case(range)
+                    && matches!(node.lang.as_bytes().get(range.len()), None | Some(b'-'))
+            }
+            Component::Is(list) | Component::Where(list) => {
+                list.slice().iter().any(|inner| cue_selector(inner, node))
+            }
+            Component::Negation(list) => {
+                !list.slice().iter().any(|inner| cue_selector(inner, node))
+            }
+            _ => false,
+        })
+}
+
 pub fn highlight_name(index: u32) -> std::rc::Rc<str> {
     HIGHLIGHT_NAMES.with_borrow(|names| names.get(index as usize).cloned().unwrap_or_default())
 }
@@ -501,6 +613,12 @@ impl ToCss for PseudoElement {
                     dest.write_str(".")?;
                     cssparser::serialize_identifier(class, dest)?;
                 }
+                return dest.write_str(")");
+            }
+            Self::Cue(0) => "::cue",
+            Self::Cue(arg) => {
+                dest.write_str("::cue(")?;
+                CUES.with_borrow(|cues| cues.lists[*arg as usize - 1].to_css(dest))?;
                 return dest.write_str(")");
             }
             Self::Unrendered(name) => return write!(dest, "::{name}"),
@@ -758,6 +876,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "scroll-marker" => PseudoElement::ScrollMarker,
             "column" => PseudoElement::Column,
             "view-transition" => PseudoElement::Transition(Part::Root, ANY_TRANSITION),
+            "cue" => PseudoElement::Cue(0),
             other => {
                 if let Some(name) = UNRENDERED_PSEUDO_ELEMENTS
                     .iter()
@@ -780,6 +899,21 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         name: &str,
         arguments: &mut Parser<'i>,
     ) -> Result<PseudoElement, ParseError<Self::Error>> {
+        if name.eq_ignore_ascii_case("cue") {
+            let list = SelectorList::parse(self, arguments, ParseRelative::No)?;
+            let is_compound = list.slice().iter().all(|selector| {
+                selector.pseudo_element().is_none()
+                    && selector.iter_raw_match_order().all(|component| {
+                        !matches!(component, selectors::parser::Component::Combinator(_))
+                    })
+            });
+            if !is_compound {
+                return Err(ParseError::custom(
+                    SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+                ));
+            }
+            return Ok(PseudoElement::Cue(intern_cue(list)));
+        }
         if name.eq_ignore_ascii_case("highlight") {
             let ident = arguments.expect_ident()?;
             return Ok(PseudoElement::Highlight(intern_highlight(ident)));
