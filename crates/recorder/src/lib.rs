@@ -27,7 +27,7 @@ mod opus;
 #[cfg(has_vpx)]
 mod vpx;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -41,6 +41,8 @@ pub use tracks::{SnAudioFrame, SnMediaTracks, SnTrackSink, SnVideoFrame};
 
 pub const OPUS_PRE_SKIP: u16 = 312;
 pub const OPUS_PRE_SKIP_NS: u64 = 6_500_000;
+
+const QUEUE_SPAN_US: i64 = 1_000_000;
 
 pub const DATA: u32 = 1;
 pub const STARTED: u32 = 2;
@@ -426,6 +428,8 @@ struct Worker {
     first_us: Option<i64>,
     held: Vec<(VideoFormat, Packet)>,
     shift_us: Option<i64>,
+    video_queue: VecDeque<(VideoFormat, Packet)>,
+    audio_queue: VecDeque<(AudioFormat, Packet)>,
     failed: bool,
     announced: bool,
 }
@@ -556,7 +560,8 @@ impl Worker {
             return;
         }
         let shift = *self.shift_us.get_or_insert(packet.timestamp_us);
-        self.muxer.video(&format, shifted(packet, shift));
+        self.video_queue.push_back((format, shifted(packet, shift)));
+        self.interleave(false);
     }
 
     fn write_audio(&mut self, format: &AudioFormat, packet: Packet) {
@@ -569,7 +574,9 @@ impl Worker {
             self.release_held();
         }
         let shift = self.shift_us.unwrap_or(0);
-        self.muxer.audio(format, shifted(packet, shift));
+        self.audio_queue
+            .push_back((format.clone(), shifted(packet, shift)));
+        self.interleave(false);
     }
 
     fn release_held(&mut self) {
@@ -578,7 +585,54 @@ impl Worker {
         };
         let shift = *self.shift_us.get_or_insert(first.timestamp_us);
         for (format, packet) in std::mem::take(&mut self.held) {
-            self.muxer.video(&format, shifted(packet, shift));
+            self.video_queue.push_back((format, shifted(packet, shift)));
+        }
+    }
+
+    fn interleave(&mut self, is_final: bool) {
+        let span = |front: Option<i64>, back: Option<i64>| match (front, back) {
+            (Some(front), Some(back)) => back - front,
+            _ => 0,
+        };
+        loop {
+            let video = self
+                .video_queue
+                .front()
+                .map(|(_, packet)| packet.timestamp_us);
+            let audio = self
+                .audio_queue
+                .front()
+                .map(|(_, packet)| packet.timestamp_us);
+            let is_video_blocking = self.config.video.is_some() && video.is_none();
+            let is_audio_blocking = self.config.audio.is_some() && audio.is_none();
+            let is_stalled = span(
+                video,
+                self.video_queue
+                    .back()
+                    .map(|(_, packet)| packet.timestamp_us),
+            ) > QUEUE_SPAN_US
+                || span(
+                    audio,
+                    self.audio_queue
+                        .back()
+                        .map(|(_, packet)| packet.timestamp_us),
+                ) > QUEUE_SPAN_US;
+            if video.is_none() && audio.is_none()
+                || !is_final && !is_stalled && (is_video_blocking || is_audio_blocking)
+            {
+                return;
+            }
+            let is_video_next = match (video, audio) {
+                (Some(video), Some(audio)) => video <= audio,
+                (video, _) => video.is_some(),
+            };
+            if is_video_next {
+                if let Some((format, packet)) = self.video_queue.pop_front() {
+                    self.muxer.video(&format, packet);
+                }
+            } else if let Some((format, packet)) = self.audio_queue.pop_front() {
+                self.muxer.audio(&format, packet);
+            }
         }
     }
 
@@ -607,6 +661,7 @@ impl Worker {
             self.deliver_audio(result);
         }
         self.release_held();
+        self.interleave(true);
         let origin = self.first_us.unwrap_or(end_us) + self.shift_us.unwrap_or(0);
         self.muxer.finish((end_us - origin).max(0));
         let bytes = self.muxer.take();
@@ -691,6 +746,8 @@ pub fn create(config_json: &str, events: Events) -> Result<u32, String> {
         first_us: None,
         held: Vec::new(),
         shift_us: None,
+        video_queue: VecDeque::new(),
+        audio_queue: VecDeque::new(),
         failed: false,
         announced: false,
     };
@@ -876,6 +933,8 @@ mod tests {
             first_us: None,
             held: Vec::new(),
             shift_us: None,
+            video_queue: VecDeque::new(),
+            audio_queue: VecDeque::new(),
             failed: false,
             announced: false,
         };

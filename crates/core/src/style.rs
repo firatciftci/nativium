@@ -659,6 +659,8 @@ pub struct ComputedStyle {
     pub clip: Option<[Option<f32>; 4]>,
     pub shape_image_threshold: f32,
     pub opacity: f32,
+    pub zoom: f32,
+    pub effective_zoom: f32,
     pub background_color: ColorValue,
     pub color: Rgba,
     pub font_keyword: Option<(u8, f32)>,
@@ -1158,6 +1160,8 @@ impl ComputedStyle {
             clip: None,
             shape_image_threshold: 0.0,
             opacity: 1.0,
+            zoom: 1.0,
+            effective_zoom: 1.0,
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
             color: Rgba::BLACK,
             font_size: env.medium(),
@@ -1268,10 +1272,30 @@ impl ComputedStyle {
         }
     }
 
+    fn rezoom(&mut self, ratio: f32) {
+        let zoom = self.effective_zoom;
+        let medium = crate::device::line_width(3.0 * zoom);
+        self.border_width = [medium; 4];
+        Rc::make_mut(&mut self.paint).outline_width = medium;
+        Rc::make_mut(&mut self.multicol).rule_width = medium;
+        if ratio == 1.0 {
+            return;
+        }
+        self.font_size *= ratio;
+        if let LineHeight::Px(px) = &mut self.line_height {
+            *px *= ratio;
+        }
+        self.letter_spacing *= ratio;
+        self.word_spacing *= ratio;
+        self.border_spacing = self.border_spacing.map(|side| side * ratio);
+        self.text_indent.px *= ratio;
+    }
+
     pub(crate) fn inheriting(parent: &Self, env: &Self) -> Self {
         let mut style = Self {
             color: parent.color,
             font_size: parent.font_size,
+            effective_zoom: parent.effective_zoom,
             font_keyword: parent.font_keyword,
             font_weight: parent.font_weight,
             italic: parent.italic,
@@ -2662,6 +2686,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
 }
 
 pub(crate) const NO_UNITS: Units = Units {
+    zoom: 1.0,
     medium: 16.0,
     em: 16.0,
     rem: 16.0,
@@ -3202,6 +3227,7 @@ impl ComputedStyle {
             "clip" => self.clip = from.clip,
             "shape-image-threshold" => self.shape_image_threshold = from.shape_image_threshold,
             "opacity" => self.opacity = from.opacity,
+            "zoom" => self.zoom = from.zoom,
             "background-color" => self.background_color = from.background_color,
             "color" => self.color = from.color,
             "font-size" => {
@@ -3390,7 +3416,13 @@ impl ComputedStyle {
             return paint::set(Rc::make_mut(&mut self.paint), name, value, units, self.dark);
         }
         if generated::is_longhand(name) {
-            return generated::set(Rc::make_mut(&mut self.generated), name, value);
+            return generated::set(
+                Rc::make_mut(&mut self.generated),
+                name,
+                value,
+                units,
+                self.dark,
+            );
         }
         if svg::is_longhand(name) {
             return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
@@ -3765,6 +3797,17 @@ impl ComputedStyle {
                     .map(|v| self.z_index = Some(v))
                     .is_some(),
             },
+            "zoom" => match value {
+                "normal" => Some(1.0),
+                _ => values::number_or_length(value, units).and_then(|v| match v {
+                    Ok(number) => Some(number),
+                    Err(len) if len.px == 0.0 && len.expr == 0 => Some(len.pct / 100.0),
+                    Err(_) => None,
+                }),
+            }
+            .filter(|zoom| *zoom >= 0.0)
+            .map(|zoom| self.zoom = if zoom == 0.0 { 1.0 } else { zoom })
+            .is_some(),
             "opacity" => values::number_or_length(value, units)
                 .map(|v| {
                     self.opacity = match v {
@@ -3813,7 +3856,7 @@ impl ComputedStyle {
                 .map(|v| self.color = v.resolve(parent.color))
                 .is_some(),
             "font-size" => {
-                let parent_size = parent.font_size;
+                let parent_size = parent.font_size * self.effective_zoom / parent.effective_zoom;
                 let keyword = FONT_KEYWORDS.iter().position(|&keyword| keyword == value);
                 let size = keyword
                     .map(|index| KEYWORD_SIZES[index] / 16.0 * units.medium)
@@ -4661,6 +4704,7 @@ impl ComputedStyle {
                 LineHeight::Px(v) => px(v),
             },
             "opacity" => trim_float(self.opacity),
+            "zoom" => trim_float(self.zoom),
             "flex-grow" => trim_float(self.flex_grow),
             "-webkit-box-flex" => trim_float(self.box_flex),
             "-webkit-box-ordinal-group" => self.box_ordinal_group.to_string(),
@@ -4857,7 +4901,9 @@ impl ComputedStyle {
                 typography::css_value(&self.text, name, self.color)?
             }
             _ if variant::is_longhand(name) => variant::css_value(&self.variant, name, None)?,
-            _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
+            _ if generated::is_longhand(name) => {
+                generated::css_value(&self.generated, name, self.color)?
+            }
             _ => {
                 return paint::css_value(&self.paint, name, self.color)
                     .or_else(|| computed::value(self, name));
@@ -8278,6 +8324,7 @@ impl Styler {
                 .any(|pair| pair.eq_ignore_ascii_case(b"lh"))
         });
         let mut units = Units {
+            zoom: 1.0,
             medium: env.medium(),
             em: parent.font_size,
             rem,
@@ -8323,6 +8370,29 @@ impl Styler {
                 return;
             }
         };
+        if let Some((_, value)) = declared.iter().find(|(k, _)| k == "zoom") {
+            apply(&mut style, "zoom", value, &units);
+        }
+        style.effective_zoom = parent.effective_zoom * style.zoom;
+        let ratio = style.effective_zoom / parent.effective_zoom;
+        let root_zoom = if is_root {
+            1.0
+        } else {
+            lookup
+                .styles
+                .get(crate::tree::HTML)
+                .and_then(Option::as_ref)
+                .map_or(1.0, |root| root.effective_zoom)
+        };
+        if style.effective_zoom != 1.0 || ratio != 1.0 || root_zoom != 1.0 {
+            style.rezoom(ratio);
+            units.zoom = style.effective_zoom;
+            units.medium *= style.effective_zoom;
+            units.em *= ratio;
+            units.lh *= ratio;
+            units.rem *= style.effective_zoom / root_zoom;
+            units.rlh *= style.effective_zoom / root_zoom;
+        }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color-scheme") {
             apply(&mut style, "color-scheme", value, &units);
             style.dark = style.color_scheme & 2 != 0 && (env.dark || style.color_scheme & 1 == 0);
@@ -8367,8 +8437,13 @@ impl Styler {
                     | "color"
                     | "color-scheme"
                     | "math-depth"
+                    | "zoom"
             ) {
-                apply(&mut style, name, value, &units);
+                if svg::is_longhand(name) {
+                    apply(&mut style, name, value, &Units { zoom: 1.0, ..units });
+                } else {
+                    apply(&mut style, name, value, &units);
+                }
             }
         }
         style.rtl = rtl;

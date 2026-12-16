@@ -37,6 +37,7 @@
     "schema": "node scripts/schema.ts",
     "web-gaps": "pnpm run build:node && node scripts/heavy.ts node scripts/web-gaps.ts && pnpm run docs",
     "wasm:wpt": "pnpm run build:node && node scripts/wasm-wpt.ts",
+    "webaudio:wpt": "pnpm run build:node && node scripts/webaudio-wpt.ts",
     "webrtc:wpt": "pnpm run build:node && node scripts/webrtc/wpt.ts",
     "webrtc:size": "node scripts/heavy.ts node scripts/webrtc/size.ts",
     "capture-a11y": "node scripts/capture-a11y.ts",

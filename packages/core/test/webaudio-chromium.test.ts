@@ -2,6 +2,7 @@ import { chromium } from "playwright-core";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { headlessAudio } from "#headless-audio";
+import { headlessTracks } from "#headless-tracks";
 import {
   allowAutoplay,
   ConstructedDOMException,
@@ -9,16 +10,24 @@ import {
   resetActivation,
 } from "#web/events";
 import { exposeInterfaces } from "#web/idl";
+import * as mediastream from "#web/parts/mediastream";
 import * as webaudio from "#web/parts/webaudio";
 import {
   autoplayPolicy,
   decoding,
   renders,
+  scripting,
+  streaming,
   surface,
 } from "./fixtures/webaudio-probes.ts";
 
 installWindow();
-Reflect.set(globalThis, "__nativium", { audio: headlessAudio });
+Reflect.set(globalThis, "__nativium", {
+  audio: headlessAudio,
+  tracks: headlessTracks,
+});
+for (const name of ["MediaStream", "MediaStreamTrack"] as const)
+  Reflect.set(globalThis, name, mediastream[name]);
 for (const [name, value] of Object.entries(webaudio))
   Reflect.set(globalThis, name, value);
 Reflect.set(globalThis, "DOMException", ConstructedDOMException);
@@ -42,7 +51,7 @@ await page.route("http://localhost/audio", async (route) =>
 await page.goto("http://localhost/audio");
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 function largestDifference(
@@ -95,6 +104,14 @@ describe("web Audio against Chromium", () => {
           ];
       }
     expect(failing).toEqual({});
+  });
+
+  it("runs script processors as Chromium does", async () => {
+    expect(await scripting()).toEqual(await page.evaluate(scripting));
+  });
+
+  it("streams through media stream nodes as Chromium does", async () => {
+    expect(await streaming()).toEqual(await page.evaluate(streaming));
   });
 
   it("decodes audio data as Chromium does", async () => {

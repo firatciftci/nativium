@@ -89,7 +89,10 @@ if (requested.length === 0) {
   )?.[1];
   const isCross = host !== target.triple;
   if (isCross) run("rustup", ["target", "add", target.triple]);
-  else await buildCodecs([hostSlice()]);
+  else {
+    const slice = hostSlice();
+    if (slice != null) await buildCodecs([slice]);
+  }
   const profile = isRelease ? "release" : "debug";
   run(
     "cargo",

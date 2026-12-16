@@ -12,6 +12,7 @@ import {
   workerData,
 } from "node:worker_threads";
 import type { Host } from "./host.ts";
+import { headlessAudio } from "./headless-audio.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { codec, codecPush } from "./headless-codec.ts";
 import { fileSystemStub, workerOwner } from "./headless-file-system.ts";
@@ -95,6 +96,7 @@ const host: Host = {
   canvas: canvasRun,
   webgpu: headlessWebGPU,
   wasm: headlessWasm,
+  audio: headlessAudio,
   requestSync,
   natives: webNatives({ "sn.fs": fileSystemStub(workerOwner(threadId)) }),
   scriptTools: {

@@ -1060,6 +1060,7 @@ fn determine_flex_base_size(
                 ckd.cross(dir).maybe_clamp(transferred_min_size.cross(dir), transferred_max_size.cross(dir)),
             );
             if child.align_self == AlignSelf::STRETCH
+                && !constants.is_wrap
                 && !child.margin_is_auto.cross_start(constants.dir)
                 && !child.margin_is_auto.cross_end(constants.dir)
                 && ckd.cross(dir).is_none()
@@ -1067,8 +1068,7 @@ fn determine_flex_base_size(
                 ckd.set_cross(dir, cross_axis_available_space.into_option());
                 // The cross size of a stretched item is definite if the container has a definite
                 // cross size (https://www.w3.org/TR/css-flexbox-1/#definite-sizes)
-                child_cross_size_is_definite =
-                    !constants.is_wrap && constants.has_definite_cross_size && cross_axis_parent_size.is_some();
+                child_cross_size_is_definite = constants.has_definite_cross_size && cross_axis_parent_size.is_some();
             }
             ckd
         };
@@ -1249,6 +1249,12 @@ fn determine_flex_base_size(
                     dir.main_axis(),
                     Line::FALSE,
                 )
+            };
+            let min_content_main_size = match (child.aspect_ratio, child_known_dimensions.cross(dir)) {
+                (Some(ratio), Some(cross)) if child_cross_size_is_definite => {
+                    min_content_main_size.max(if dir.is_row() { cross * ratio } else { cross / ratio })
+                }
+                _ => min_content_main_size,
             };
 
             // 4.5. Automatic Minimum Size of Flex Items

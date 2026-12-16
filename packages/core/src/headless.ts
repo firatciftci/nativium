@@ -307,6 +307,7 @@ type LoadedImage =
       intrinsicWidth?: number,
       intrinsicHeight?: number,
       ratio?: number,
+      orientation?: number,
     ]
   | null;
 
@@ -401,7 +402,10 @@ function dataImage(src: string): LoadedImage {
   const bytes = dataBytes(src);
   if (bytes == null) return null;
   const svg = native.svgSize(bytes);
-  if (svg == null) return imageSize(bytes);
+  if (svg == null) {
+    const size = imageSize(bytes);
+    return size == null ? null : [size[0], size[1], -1, -1, -1, size[2]];
+  }
   const [
     width = 0,
     height = 0,
@@ -433,6 +437,7 @@ class Headless {
     | undefined;
   private readonly pendingImages = new Set<string>();
   private readonly loaded = new WeakMap<SNElement, string>();
+  private readonly replaced = new Map<number, string>();
   private readonly requests = new Map<number, AbortController>();
   private viewport: HeadlessViewport;
   private time: number;
@@ -764,26 +769,41 @@ class Headless {
       const src = isImage ? slots(element).attributes.get("src") : null;
       if (src == null || this.loaded.get(element) === src) continue;
       this.loaded.set(element, src);
-      const size = isBlockedImage(element) ? null : this.images(src);
-      if (size == null) hostFailed(slots(element).nodeId);
-      else {
-        const [
-          width,
-          height,
-          intrinsicWidth = -1,
-          intrinsicHeight = -1,
-          ratio,
-        ] = size;
-        hostLoaded(
-          slots(element).nodeId,
-          width,
-          height,
-          ratio == null ? undefined : [intrinsicWidth, intrinsicHeight, ratio],
-        );
-      }
+      this.report(
+        slots(element).nodeId,
+        isBlockedImage(element) ? null : this.images(src),
+      );
+      hasLoaded = true;
+    }
+    for (const { node, url } of this.core.replacedImages()) {
+      if (this.replaced.get(node) === url) continue;
+      this.replaced.set(node, url);
+      this.report(node, this.allowsImage(url) ? this.images(url) : null);
       hasLoaded = true;
     }
     return hasLoaded;
+  }
+
+  private report(id: number, size: LoadedImage): void {
+    if (size == null) {
+      hostFailed(id);
+      return;
+    }
+    const [
+      width,
+      height,
+      intrinsicWidth = -1,
+      intrinsicHeight = -1,
+      ratio = -1,
+      orientation,
+    ] = size;
+    hostLoaded(
+      id,
+      width,
+      height,
+      ratio < 0 ? undefined : [intrinsicWidth, intrinsicHeight, ratio],
+      orientation,
+    );
   }
 
   private fragments(id: number): Array<Rect> {

@@ -51,54 +51,55 @@ These properties are not supported:
 
 ## CSS Backgrounds and Borders
 
-| Property                     | Values                                                                                                                                                      | Not supported |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `background`                 | Shorthand for `background-image`, `background-position`, `background-size`, `background-repeat`, `background-origin`, `background-clip`, `background-color` |               |
-| `background-clip`            | `<visual-box>`, `text`                                                                                                                                      | `border-area` |
-| `background-color`           | `<color>`                                                                                                                                                   |               |
-| `background-image`           | `<image>`, `none`                                                                                                                                           |               |
-| `background-origin`          | `<visual-box>`                                                                                                                                              |               |
-| `background-position`        | Shorthand for `background-position-x`, `background-position-y`                                                                                              |               |
-| `background-position-x`      | `<length-percentage>`, `center`, `left`, `right`                                                                                                            |               |
-| `background-position-y`      | `<length-percentage>`, `bottom`, `center`, `top`                                                                                                            |               |
-| `background-repeat`          | `<repeat-style>`                                                                                                                                            |               |
-| `background-size`            | `<bg-size>`                                                                                                                                                 |               |
-| `border`                     | Shorthand for `border-width`, `border-style`, `border-color`                                                                                                |               |
-| `border-bottom`              | Shorthand for `border-bottom-width`, `border-bottom-style`, `border-bottom-color`                                                                           |               |
-| `border-bottom-color`        | `<color>`                                                                                                                                                   |               |
-| `border-bottom-left-radius`  | `<border-radius>`                                                                                                                                           |               |
-| `border-bottom-right-radius` | `<border-radius>`                                                                                                                                           |               |
-| `border-bottom-style`        | `<line-style>`                                                                                                                                              |               |
-| `border-bottom-width`        | `<line-width>`                                                                                                                                              |               |
-| `border-color`               | Shorthand for `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color`                                                          |               |
-| `border-image`               | Shorthand for `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat`                               |               |
-| `border-image-outset`        | `<length>`, `<number>`                                                                                                                                      |               |
-| `border-image-repeat`        | `repeat`, `round`, `space`, `stretch`                                                                                                                       |               |
-| `border-image-slice`         | `<number>`, `<percentage>`, `fill`                                                                                                                          |               |
-| `border-image-source`        | `<image>`, `none`                                                                                                                                           |               |
-| `border-image-width`         | `<length-percentage>`, `<number>`, `auto`                                                                                                                   |               |
-| `border-left`                | Shorthand for `border-left-width`, `border-left-style`, `border-left-color`                                                                                 |               |
-| `border-left-color`          | `<color>`                                                                                                                                                   |               |
-| `border-left-style`          | `<line-style>`                                                                                                                                              |               |
-| `border-left-width`          | `<line-width>`                                                                                                                                              |               |
-| `border-radius`              | Shorthand for `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius`                                |               |
-| `border-right`               | Shorthand for `border-right-width`, `border-right-style`, `border-right-color`                                                                              |               |
-| `border-right-color`         | `<color>`                                                                                                                                                   |               |
-| `border-right-style`         | `<line-style>`                                                                                                                                              |               |
-| `border-right-width`         | `<line-width>`                                                                                                                                              |               |
-| `border-style`               | Shorthand for `border-top-style`, `border-right-style`, `border-bottom-style`, `border-left-style`                                                          |               |
-| `border-top`                 | Shorthand for `border-top-width`, `border-top-style`, `border-top-color`                                                                                    |               |
-| `border-top-color`           | `<color>`                                                                                                                                                   |               |
-| `border-top-left-radius`     | `<border-radius>`                                                                                                                                           |               |
-| `border-top-right-radius`    | `<border-radius>`                                                                                                                                           |               |
-| `border-top-style`           | `<line-style>`                                                                                                                                              |               |
-| `border-top-width`           | `<line-width>`                                                                                                                                              |               |
-| `border-width`               | Shorthand for `border-top-width`, `border-right-width`, `border-bottom-width`, `border-left-width`                                                          |               |
-| `box-shadow`                 | `1px 1px`                                                                                                                                                   |               |
+| Property                     | Values                                                                                                                                                                               | Not supported |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| `background`                 | Shorthand for `background-image`, `background-position`, `background-size`, `background-repeat`, `background-attachment`, `background-origin`, `background-clip`, `background-color` |               |
+| `background-attachment`      | `fixed`, `local`, `scroll`                                                                                                                                                           |               |
+| `background-clip`            | `<visual-box>`, `text`                                                                                                                                                               | `border-area` |
+| `background-color`           | `<color>`                                                                                                                                                                            |               |
+| `background-image`           | `<image>`, `none`                                                                                                                                                                    |               |
+| `background-origin`          | `<visual-box>`                                                                                                                                                                       |               |
+| `background-position`        | Shorthand for `background-position-x`, `background-position-y`                                                                                                                       |               |
+| `background-position-x`      | `<length-percentage>`, `center`, `left`, `right`                                                                                                                                     |               |
+| `background-position-y`      | `<length-percentage>`, `bottom`, `center`, `top`                                                                                                                                     |               |
+| `background-repeat`          | `<repeat-style>`                                                                                                                                                                     |               |
+| `background-size`            | `<bg-size>`                                                                                                                                                                          |               |
+| `border`                     | Shorthand for `border-width`, `border-style`, `border-color`                                                                                                                         |               |
+| `border-bottom`              | Shorthand for `border-bottom-width`, `border-bottom-style`, `border-bottom-color`                                                                                                    |               |
+| `border-bottom-color`        | `<color>`                                                                                                                                                                            |               |
+| `border-bottom-left-radius`  | `<border-radius>`                                                                                                                                                                    |               |
+| `border-bottom-right-radius` | `<border-radius>`                                                                                                                                                                    |               |
+| `border-bottom-style`        | `<line-style>`                                                                                                                                                                       |               |
+| `border-bottom-width`        | `<line-width>`                                                                                                                                                                       |               |
+| `border-color`               | Shorthand for `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color`                                                                                   |               |
+| `border-image`               | Shorthand for `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat`                                                        |               |
+| `border-image-outset`        | `<length>`, `<number>`                                                                                                                                                               |               |
+| `border-image-repeat`        | `repeat`, `round`, `space`, `stretch`                                                                                                                                                |               |
+| `border-image-slice`         | `<number>`, `<percentage>`, `fill`                                                                                                                                                   |               |
+| `border-image-source`        | `<image>`, `none`                                                                                                                                                                    |               |
+| `border-image-width`         | `<length-percentage>`, `<number>`, `auto`                                                                                                                                            |               |
+| `border-left`                | Shorthand for `border-left-width`, `border-left-style`, `border-left-color`                                                                                                          |               |
+| `border-left-color`          | `<color>`                                                                                                                                                                            |               |
+| `border-left-style`          | `<line-style>`                                                                                                                                                                       |               |
+| `border-left-width`          | `<line-width>`                                                                                                                                                                       |               |
+| `border-radius`              | Shorthand for `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius`                                                         |               |
+| `border-right`               | Shorthand for `border-right-width`, `border-right-style`, `border-right-color`                                                                                                       |               |
+| `border-right-color`         | `<color>`                                                                                                                                                                            |               |
+| `border-right-style`         | `<line-style>`                                                                                                                                                                       |               |
+| `border-right-width`         | `<line-width>`                                                                                                                                                                       |               |
+| `border-style`               | Shorthand for `border-top-style`, `border-right-style`, `border-bottom-style`, `border-left-style`                                                                                   |               |
+| `border-top`                 | Shorthand for `border-top-width`, `border-top-style`, `border-top-color`                                                                                                             |               |
+| `border-top-color`           | `<color>`                                                                                                                                                                            |               |
+| `border-top-left-radius`     | `<border-radius>`                                                                                                                                                                    |               |
+| `border-top-right-radius`    | `<border-radius>`                                                                                                                                                                    |               |
+| `border-top-style`           | `<line-style>`                                                                                                                                                                       |               |
+| `border-top-width`           | `<line-width>`                                                                                                                                                                       |               |
+| `border-width`               | Shorthand for `border-top-width`, `border-right-width`, `border-bottom-width`, `border-left-width`                                                                                   |               |
+| `box-shadow`                 | `1px 1px`                                                                                                                                                                            |               |
 
 These properties are not supported:
 
-`background-attachment`, `border-shape`, `corner-block-end-shape`, `corner-block-start-shape`, `corner-bottom-left-shape`, `corner-bottom-right-shape`, `corner-bottom-shape`, `corner-end-end-shape`, `corner-end-start-shape`, `corner-inline-end-shape`, `corner-inline-start-shape`, `corner-left-shape`, `corner-right-shape`, `corner-shape`, `corner-start-end-shape`, `corner-start-start-shape`, `corner-top-left-shape`, `corner-top-right-shape`, `corner-top-shape`
+`border-shape`, `corner-block-end-shape`, `corner-block-start-shape`, `corner-bottom-left-shape`, `corner-bottom-right-shape`, `corner-bottom-shape`, `corner-end-end-shape`, `corner-end-start-shape`, `corner-inline-end-shape`, `corner-inline-start-shape`, `corner-left-shape`, `corner-right-shape`, `corner-shape`, `corner-start-end-shape`, `corner-start-start-shape`, `corner-top-left-shape`, `corner-top-right-shape`, `corner-top-shape`
 
 ## CSS Basic User Interface
 
@@ -313,15 +314,16 @@ These properties are not supported:
 
 ## CSS Images
 
-| Property          | Values                                           | Not supported |
-| ----------------- | ------------------------------------------------ | ------------- |
-| `image-rendering` | `auto`, `crisp-edges`, `pixelated`               |               |
-| `object-fit`      | `contain`, `cover`, `fill`, `none`, `scale-down` |               |
-| `object-position` | `<position>`                                     |               |
+| Property            | Values                                           | Not supported |
+| ------------------- | ------------------------------------------------ | ------------- |
+| `image-orientation` | `from-image`, `none`                             |               |
+| `image-rendering`   | `auto`, `crisp-edges`, `pixelated`               |               |
+| `object-fit`        | `contain`, `cover`, `fill`, `none`, `scale-down` |               |
+| `object-position`   | `<position>`                                     |               |
 
 These properties are not supported:
 
-`image-orientation`, `object-view-box`
+`object-view-box`
 
 ## CSS Inline
 
@@ -348,7 +350,7 @@ These properties are not supported:
 | `counter-reset`       | `<counter-name>`, `<integer>`, `none`                                      |                                            |
 | `counter-set`         | `<counter-name>`, `<integer>`, `none`                                      |                                            |
 | `list-style`          | Shorthand for `list-style-type`, `list-style-position`, `list-style-image` |                                            |
-| `list-style-image`    | `none`                                                                     | `<image>`                                  |
+| `list-style-image`    | `<image>`, `none`                                                          |                                            |
 | `list-style-position` | `inside`, `outside`                                                        |                                            |
 | `list-style-type`     | `<custom-ident>`, `<string>`, `none`                                       | `cyclic`, `fixed`, `symbolic`, `symbols()` |
 
@@ -450,23 +452,24 @@ These properties are not supported:
 
 ## CSS Overflow
 
-| Property              | Values                                        | Not supported |
-| --------------------- | --------------------------------------------- | ------------- |
-| `-webkit-line-clamp`  | `none`                                        |               |
-| `overflow`            | Shorthand for `overflow-x`, `overflow-y`      |               |
-| `overflow-block`      | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
-| `overflow-inline`     | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
-| `overflow-x`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
-| `overflow-y`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
-| `scroll-behavior`     | `auto`, `smooth`                              |               |
-| `scroll-marker-group` | `after`, `before`, `none`                     |               |
-| `scroll-target-group` | `auto`, `none`                                |               |
-| `scrollbar-gutter`    | `auto`, `both-edges`, `stable`                |               |
-| `text-overflow`       | `<string>`, `clip`, `ellipsis`                |               |
+| Property               | Values                                        | Not supported |
+| ---------------------- | --------------------------------------------- | ------------- |
+| `-webkit-line-clamp`   | `none`                                        |               |
+| `overflow`             | Shorthand for `overflow-x`, `overflow-y`      |               |
+| `overflow-block`       | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
+| `overflow-clip-margin` | `content-box`                                 |               |
+| `overflow-inline`      | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
+| `overflow-x`           | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
+| `overflow-y`           | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
+| `scroll-behavior`      | `auto`, `smooth`                              |               |
+| `scroll-marker-group`  | `after`, `before`, `none`                     |               |
+| `scroll-target-group`  | `auto`, `none`                                |               |
+| `scrollbar-gutter`     | `auto`, `both-edges`, `stable`                |               |
+| `text-overflow`        | `<string>`, `clip`, `ellipsis`                |               |
 
 These properties are not supported:
 
-`overflow-clip-margin`, `scroll-axis-lock`
+`scroll-axis-lock`
 
 ## CSS Overscroll Behavior
 
@@ -673,9 +676,9 @@ These properties are not supported:
 
 ## CSS Viewport
 
-These properties are not supported:
-
-`zoom`
+| Property | Values                     | Not supported |
+| -------- | -------------------------- | ------------- |
+| `zoom`   | `<number>`, `<percentage>` |               |
 
 ## CSS Will Change
 

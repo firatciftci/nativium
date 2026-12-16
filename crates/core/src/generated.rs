@@ -36,6 +36,19 @@ pub enum ListStyle {
     Text(Rc<str>),
 }
 
+pub const IMAGE_GAP: f32 = 7.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListImage(pub crate::paint::Image);
+
+impl Eq for ListImage {}
+
+impl Default for ListImage {
+    fn default() -> Self {
+        Self(crate::paint::Image::None)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Counter {
     pub name: Rc<str>,
@@ -59,6 +72,8 @@ pub struct Generated {
     pub counter_set: Vec<Counter>,
     pub list_style_type: ListStyle,
     pub list_style_inside: bool,
+    pub list_style_image: ListImage,
+    pub marker_image: Option<ListImage>,
     pub list_item: bool,
     pub marker: Option<Marker>,
 }
@@ -73,6 +88,8 @@ impl Default for Generated {
             counter_set: Vec::new(),
             list_style_type: ListStyle::Named(Rc::from("disc")),
             list_style_inside: false,
+            list_style_image: ListImage::default(),
+            marker_image: None,
             list_item: false,
             marker: None,
         }
@@ -107,6 +124,7 @@ impl Generated {
             quotes: parent.quotes.clone(),
             list_style_type: parent.list_style_type.clone(),
             list_style_inside: parent.list_style_inside,
+            list_style_image: parent.list_style_image.clone(),
             ..Self::default()
         }
     }
@@ -143,7 +161,7 @@ pub fn expand(value: &str) -> Option<Vec<(String, String)>> {
         match lower.as_str() {
             "none" => nones += 1,
             "inside" | "outside" if position.is_none() => position = Some(lower),
-            _ if lower.starts_with("url(") && image.is_none() => image = Some(part.to_owned()),
+            _ if is_image(&lower) && image.is_none() => image = Some(part.to_owned()),
             _ if kind.is_none() => kind = Some(part.to_owned()),
             _ => return None,
         }
@@ -173,6 +191,20 @@ pub fn expand(value: &str) -> Option<Vec<(String, String)>> {
             image.unwrap_or_else(|| "none".to_owned()),
         ),
     ])
+}
+
+fn is_image(value: &str) -> bool {
+    value.ends_with(')')
+        && [
+            "url(",
+            "image-set(",
+            "-webkit-image-set(",
+            "cross-fade(",
+            "-webkit-cross-fade(",
+        ]
+        .iter()
+        .any(|prefix| value.starts_with(prefix))
+        || value.contains("gradient(")
 }
 
 type Fail = ParseError<()>;
@@ -350,7 +382,13 @@ fn parse_list_style_type(value: &str) -> Option<ListStyle> {
     }
 }
 
-pub fn set(generated: &mut Generated, name: &str, value: &str) -> bool {
+pub fn set(
+    generated: &mut Generated,
+    name: &str,
+    value: &str,
+    units: &crate::values::Units,
+    dark: bool,
+) -> bool {
     match name {
         "content" => parse_content(value).map(|content| generated.content = content),
         "quotes" => parse_quotes(value).map(|quotes| generated.quotes = quotes),
@@ -370,7 +408,8 @@ pub fn set(generated: &mut Generated, name: &str, value: &str) -> bool {
             _ => None,
         }
         .map(|is_inside| generated.list_style_inside = is_inside),
-        "list-style-image" => value.eq_ignore_ascii_case("none").then_some(()),
+        "list-style-image" => crate::paint::image(value, units, dark)
+            .map(|image| generated.list_style_image = ListImage(image)),
         _ => None,
     }
     .is_some()
@@ -385,6 +424,7 @@ pub fn copy(generated: &mut Generated, name: &str, from: &Generated) {
         "counter-set" => generated.counter_set = from.counter_set.clone(),
         "list-style-type" => generated.list_style_type = from.list_style_type.clone(),
         "list-style-position" => generated.list_style_inside = from.list_style_inside,
+        "list-style-image" => generated.list_style_image = from.list_style_image.clone(),
         _ => {}
     }
 }
@@ -437,7 +477,11 @@ fn counters_css(counters: &[Counter]) -> String {
     parts.join(" ")
 }
 
-pub fn css_value(generated: &Generated, name: &str) -> Option<String> {
+pub fn css_value(
+    generated: &Generated,
+    name: &str,
+    current: crate::values::Rgba,
+) -> Option<String> {
     Some(match name {
         "content" => match &generated.content {
             Content::Normal => "normal".to_owned(),
@@ -478,7 +522,7 @@ pub fn css_value(generated: &Generated, name: &str) -> Option<String> {
             "outside"
         }
         .to_owned(),
-        "list-style-image" => "none".to_owned(),
+        "list-style-image" => crate::paint::image_css(&generated.list_style_image.0, current),
         _ => return None,
     })
 }
@@ -587,7 +631,11 @@ pub fn symbol_offset(style: &str, font_size: f32, ascent: f32) -> f32 {
 impl Generated {
     pub fn symbol(&self) -> Option<&str> {
         match (&self.content, &self.list_style_type) {
-            (Content::Normal, ListStyle::Named(name)) if is_symbol(name) => Some(name),
+            (Content::Normal, ListStyle::Named(name))
+                if is_symbol(name) && self.marker_image.is_none() =>
+            {
+                Some(name)
+            }
             _ => None,
         }
     }

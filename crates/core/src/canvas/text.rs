@@ -143,6 +143,7 @@ pub fn parse_font(value: &str, base: f32) -> Option<FontSpec> {
         .split_once('/')
         .map_or(size_word.as_str(), |(size, _)| size);
     let units = Units {
+        zoom: 1.0,
         medium: 16.0,
         em: base,
         rem: 16.0,

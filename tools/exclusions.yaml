@@ -126,6 +126,11 @@
   kind: environment guard
   reason: Needs the libwebrtc build and the WebRTC WPT checkout (pnpm webrtc:wpt).
   track: webrtc
+- file: packages/core/test/webaudio-wpt.test.ts
+  match: it.skipIf(!isReady)
+  kind: environment guard
+  reason: Needs the WPT webaudio checkout (pnpm webaudio:wpt).
+  track: media
 
 - file: packages/ui/test/dialog.test.ts
   match: names the dialog from the host's aria-labelledby

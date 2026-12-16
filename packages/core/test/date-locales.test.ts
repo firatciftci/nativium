@@ -127,8 +127,8 @@ async function launch(
   return {
     browser,
     close: async () => {
-      await browser.close();
-      child.kill("SIGKILL");
+      const session = await browser.newBrowserCDPSession();
+      await session.send("Browser.close");
       await exited;
       rmSync(profile, {
         recursive: true,

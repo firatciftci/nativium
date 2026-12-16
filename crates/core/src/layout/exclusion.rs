@@ -358,7 +358,7 @@ pub(super) fn rows(
     let mut pixmap = Pixmap::new(width, height)?;
     let size = [width as f32, height as f32];
     match source {
-        Source::Picture(Picture::Raster(raster)) => {
+        Source::Picture(Picture::Raster(raster, _)) => {
             let natural = [raster.width() as f32, raster.height() as f32];
             let fit = Transform::from_scale(size[0] / natural[0], size[1] / natural[1]);
             let paint = Paint {

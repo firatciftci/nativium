@@ -10,7 +10,7 @@ crate-type = ["rlib", "staticlib"]
 [dependencies]
 futures = { version = "0.3.31", default-features = false, features = ["executor", "std"] }
 serde_json = "1.0.140"
-web-audio-api = { version = "1.8.0", default-features = false }
+web-audio-api = { version = "1.8.0", default-features = false, features = ["spec-compliant-worklet-inputs"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 ndk-context = "0.1.1"

@@ -1,12 +1,17 @@
 mod ffi;
+mod script;
+mod stream;
 
-use std::collections::HashMap;
+pub use stream::{SnMediaTracks, set_tracks};
+
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::task::{Context as TaskContext, Poll, Waker};
+use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
 use serde_json::Value;
@@ -25,6 +30,7 @@ use web_audio_api::node::{
     OscillatorType, OverSampleType, PannerNode, PannerOptions, PanningModelType, StereoPannerNode,
     StereoPannerOptions, WaveShaperNode, WaveShaperOptions,
 };
+use web_audio_api::worklet::{AudioWorkletNode, AudioWorkletNodeOptions};
 use web_audio_api::{
     AudioBuffer, AudioBufferOptions, AudioParam, AutomationRate, PeriodicWave, PeriodicWaveOptions,
 };
@@ -35,6 +41,7 @@ pub const DONE: u32 = 3;
 pub const COMPLETE: u32 = 4;
 pub const DECODED: u32 = 5;
 pub const FAILED: u32 = 6;
+pub use script::{AUDIOPROCESS, PROCESS, PROCESSORERROR};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Event {
@@ -132,6 +139,8 @@ enum Node {
     Splitter(ChannelSplitterNode),
     StereoPanner(StereoPannerNode),
     WaveShaper(Shaper),
+    Worklet(AudioWorkletNode, Arc<script::Exchange>),
+    Track(AudioWorkletNode, #[allow(dead_code)] stream::Link, u32),
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -148,6 +157,7 @@ enum Object {
 struct Registry {
     next: u32,
     objects: HashMap<u32, Object>,
+    suspended: HashSet<u32>,
 }
 
 impl Registry {
@@ -305,6 +315,8 @@ impl Node {
             Node::Splitter(node) => node,
             Node::StereoPanner(node) => node,
             Node::WaveShaper(node) => &node.shaper,
+            Node::Worklet(node, _) => node,
+            Node::Track(node, _, _) => node,
         }
     }
 
@@ -374,6 +386,7 @@ impl Node {
             (Node::Panner(node), "orientationY") => node.orientation_y(),
             (Node::Panner(node), "orientationZ") => node.orientation_z(),
             (Node::StereoPanner(node), "pan") => node.pan(),
+            (Node::Worklet(node, _), name) => return node.parameters().get(name).cloned(),
             _ => return None,
         };
         Some(param.clone())
@@ -409,9 +422,115 @@ fn build<C: BaseAudioContext>(
     kind: &str,
     options: &Value,
     objects: &HashMap<u32, Object>,
+    id: u32,
+    events: &Events,
 ) -> Result<Object, String> {
     let channels = node_options(options);
     let node = match kind {
+        "script" => {
+            let inputs = number(options, "numberOfInputChannels", 2.) as usize;
+            let exchange = script::Exchange::new(id, Some(Arc::clone(events)), None);
+            let node = AudioWorkletNode::new::<script::Script>(
+                context,
+                AudioWorkletNodeOptions {
+                    number_of_inputs: 1,
+                    number_of_outputs: 1,
+                    output_channel_count: vec![
+                        number(options, "numberOfOutputChannels", 2.).max(1.) as usize,
+                    ],
+                    parameter_data: HashMap::new(),
+                    processor_options: script::ScriptOptions {
+                        exchange: Arc::clone(&exchange),
+                        size: number(options, "bufferSize", 1024.) as usize,
+                        offline: matches!(shared, Context::Offline(_)),
+                        input_channels: inputs,
+                        output_channels: number(options, "numberOfOutputChannels", 2.) as usize,
+                    },
+                    audio_node_options: AudioNodeOptions {
+                        channel_count: inputs.max(1),
+                        channel_count_mode: ChannelCountMode::Explicit,
+                        channel_interpretation: ChannelInterpretation::Speakers,
+                    },
+                },
+            );
+            Node::Worklet(node, exchange)
+        }
+        "streamSource" => {
+            let track = number(options, "track", 0.) as u32;
+            let count = stream::track_channels(track)?;
+            let (feed, link) = stream::listen(track, count, context.sample_rate())?;
+            let node = AudioWorkletNode::new::<stream::TrackSource>(
+                context,
+                AudioWorkletNodeOptions {
+                    number_of_inputs: 0,
+                    number_of_outputs: 1,
+                    output_channel_count: vec![count],
+                    parameter_data: HashMap::new(),
+                    processor_options: feed,
+                    audio_node_options: channels,
+                },
+            );
+            Node::Track(node, link, track)
+        }
+        "streamDestination" => {
+            let count = channels.channel_count;
+            let (source, track, link) = stream::publish(count, context.sample_rate())?;
+            let node = AudioWorkletNode::new::<stream::TrackDestination>(
+                context,
+                AudioWorkletNodeOptions {
+                    number_of_inputs: 1,
+                    number_of_outputs: 0,
+                    output_channel_count: Vec::new(),
+                    parameter_data: HashMap::new(),
+                    processor_options: source,
+                    audio_node_options: channels,
+                },
+            );
+            Node::Track(node, link, track)
+        }
+        "worklet" => {
+            let descriptors = worklet_descriptors(options);
+            let names = descriptors
+                .iter()
+                .map(|descriptor| descriptor.name.clone())
+                .collect();
+            let exchange = script::Exchange::new(id, None, Some(Arc::clone(events)));
+            let data = options
+                .get("parameterData")
+                .and_then(Value::as_object)
+                .map(|data| {
+                    data.iter()
+                        .filter_map(|(name, value)| Some((name.clone(), value.as_f64()?)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let node_options = AudioWorkletNodeOptions {
+                number_of_inputs: number(options, "numberOfInputs", 1.) as usize,
+                number_of_outputs: number(options, "numberOfOutputs", 1.) as usize,
+                output_channel_count: options
+                    .get("outputChannelCount")
+                    .and_then(Value::as_array)
+                    .map(|counts| {
+                        counts
+                            .iter()
+                            .filter_map(Value::as_u64)
+                            .map(|count| count as usize)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                parameter_data: data,
+                processor_options: (
+                    Arc::clone(&exchange),
+                    names,
+                    matches!(shared, Context::Offline(_)),
+                ),
+                audio_node_options: channels,
+            };
+            let node = script::with_descriptors(descriptors, || {
+                AudioWorkletNode::new::<script::Worklet>(context, node_options)
+            });
+            Node::Worklet(node, exchange)
+        }
         "analyser" => Node::Analyser(AnalyserNode::new(
             context,
             AnalyserOptions {
@@ -593,6 +712,30 @@ fn build<C: BaseAudioContext>(
     Ok(Object::Node(node))
 }
 
+fn worklet_descriptors(options: &Value) -> Vec<web_audio_api::AudioParamDescriptor> {
+    let Some(list) = options.get("parameters").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .map(|item| web_audio_api::AudioParamDescriptor {
+            name: item
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            automation_rate: if item.get("automationRate").and_then(Value::as_str) == Some("k-rate")
+            {
+                AutomationRate::K
+            } else {
+                AutomationRate::A
+            },
+            default_value: number(item, "defaultValue", 0.) as f32,
+            min_value: number(item, "minValue", f64::from(f32::MIN)) as f32,
+            max_value: number(item, "maxValue", f64::from(f32::MAX)) as f32,
+        })
+        .collect()
+}
+
 fn apply_channels(node: &dyn AudioNode, options: &Value) {
     if let Some(count) = options.get("channelCount").and_then(Value::as_f64)
         && count as usize != node.channel_count()
@@ -661,11 +804,15 @@ pub fn context(options: &str, events: Events) -> Result<u32, String> {
             ..AudioContextOptions::default()
         })
         .map_err(|error| error.to_string())?;
-        if options.get("suspended").and_then(Value::as_bool) == Some(true) {
+        let is_suspended = options.get("suspended").and_then(Value::as_bool) == Some(true);
+        if is_suspended {
             context.suspend_sync();
         }
         let mut registry = registry();
         let id = registry.next + 1;
+        if is_suspended {
+            registry.suspended.insert(id);
+        }
         watch_state(&context, id, &events);
         Ok(registry.insert(Object::Context(Context::Online(Arc::new(context)), events)))
     })
@@ -712,15 +859,27 @@ pub fn create(context: u32, kind: &str, options: &str) -> Result<u32, String> {
             return Err(missing(context));
         };
         let events = Arc::clone(events);
-        let object = match found {
-            Context::Online(online) => {
-                build(online.as_ref(), found, kind, &options, &registry.objects)
-            }
-            Context::Offline(offline) => {
-                build(offline.as_ref(), found, kind, &options, &registry.objects)
-            }
-        }?;
         let id = registry.next + 1;
+        let object = match found {
+            Context::Online(online) => build(
+                online.as_ref(),
+                found,
+                kind,
+                &options,
+                &registry.objects,
+                id,
+                &events,
+            ),
+            Context::Offline(offline) => build(
+                offline.as_ref(),
+                found,
+                kind,
+                &options,
+                &registry.objects,
+                id,
+                &events,
+            ),
+        }?;
         let object = match object {
             Object::Node(node) => {
                 post_ended(&node, id, &events);
@@ -791,8 +950,19 @@ fn context_call(
             let method = method.to_owned();
             std::thread::spawn(move || {
                 match method.as_str() {
-                    "resume" => context.resume_sync(),
-                    "suspend" => context.suspend_sync(),
+                    "resume" => {
+                        let mut registry = registry();
+                        if registry.suspended.remove(&id) {
+                            context.resume_sync();
+                        } else {
+                            drop(registry);
+                            await_start(&context);
+                        }
+                    }
+                    "suspend" => {
+                        registry().suspended.insert(id);
+                        context.suspend_sync();
+                    }
                     _ => context.close_sync(),
                 }
                 finish();
@@ -818,6 +988,13 @@ fn context_call(
             Ok(0.)
         }
         _ => Err(format!("unknown audio context method {method}")),
+    }
+}
+
+fn await_start(context: &AudioContext) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while context.state() == AudioContextState::Suspended && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -878,6 +1055,12 @@ fn node_call(
 ) -> Result<f64, String> {
     let output = whole(args, 1) as usize;
     match method {
+        "track" => {
+            return match objects.get(&id) {
+                Some(Object::Node(Node::Track(_, _, track))) => Ok(f64::from(*track)),
+                _ => Err(missing(id)),
+            };
+        }
         "connect" => {
             let source = match objects.get(&id) {
                 Some(Object::Node(node)) => node.source(),
@@ -1033,6 +1216,9 @@ pub fn call(id: u32, method: &str, args: &[f64]) -> Result<f64, String> {
 }
 
 pub fn write(id: u32, method: &str, args: &[f64], data: &[f32]) -> Result<(), String> {
+    if method == "block" {
+        return write_block(id, arg(args, 0) != 0., arg(args, 1) != 0., data);
+    }
     guard(|| {
         let mut registry = registry();
         match (registry.objects.get_mut(&id), method) {
@@ -1056,6 +1242,9 @@ pub fn write(id: u32, method: &str, args: &[f64], data: &[f32]) -> Result<(), St
 }
 
 pub fn read_floats(id: u32, method: &str, args: &[f64], out: &mut [f32]) -> Result<(), String> {
+    if method == "shape" || method == "block" {
+        return read_block(id, method, out);
+    }
     guard(|| {
         let mut registry = registry();
         match (registry.objects.get_mut(&id), method) {
@@ -1150,5 +1339,88 @@ pub fn decode(context: u32, request: u32, bytes: Vec<u8>) -> Result<(), String> 
 
 pub fn release(id: u32) {
     let removed = registry().objects.remove(&id);
+    if let Some(Object::Node(Node::Worklet(_, exchange))) = &removed {
+        exchange.close();
+    }
     drop(removed);
+}
+
+fn exchange_of(id: u32) -> Result<Arc<script::Exchange>, String> {
+    match registry().objects.get(&id) {
+        Some(Object::Node(Node::Worklet(_, exchange))) => Ok(Arc::clone(exchange)),
+        _ => Err(missing(id)),
+    }
+}
+
+pub fn attach(id: u32, events: Option<Events>) -> Result<(), String> {
+    guard(|| {
+        exchange_of(id)?.attach(events);
+        Ok(())
+    })
+}
+
+fn block_shape(block: &script::Block) -> Vec<f32> {
+    let mut shape = vec![block.inputs.len() as f32];
+    shape.extend(block.inputs.iter().map(|input| input.len() as f32));
+    shape.push(block.outputs.len() as f32);
+    shape.extend(block.outputs.iter().map(|output| output.len() as f32));
+    shape.push(block.params.len() as f32);
+    shape.extend(block.params.iter().map(|param| param.len() as f32));
+    shape.push(
+        block
+            .inputs
+            .iter()
+            .flatten()
+            .map(Vec::len)
+            .max()
+            .unwrap_or(0) as f32,
+    );
+    shape.push(
+        block
+            .outputs
+            .iter()
+            .flatten()
+            .map(Vec::len)
+            .max()
+            .unwrap_or(0) as f32,
+    );
+    shape
+}
+
+pub fn read_block(id: u32, method: &str, out: &mut [f32]) -> Result<(), String> {
+    guard(|| {
+        let exchange = exchange_of(id)?;
+        let block = exchange.lock();
+        let values: Vec<f32> = match method {
+            "shape" => block_shape(&block),
+            _ => block
+                .inputs
+                .iter()
+                .flatten()
+                .chain(&block.params)
+                .flatten()
+                .copied()
+                .collect(),
+        };
+        let length = out.len().min(values.len());
+        out[..length].copy_from_slice(&values[..length]);
+        Ok(())
+    })
+}
+
+pub fn write_block(id: u32, keep: bool, failed: bool, data: &[f32]) -> Result<(), String> {
+    guard(|| {
+        let exchange = exchange_of(id)?;
+        let mut block = exchange.lock();
+        let mut offset = 0;
+        for channel in block.outputs.iter_mut().flatten() {
+            let length = channel.len().min(data.len().saturating_sub(offset));
+            channel[..length].copy_from_slice(&data[offset..offset + length]);
+            offset += channel.len();
+        }
+        block.failed = failed;
+        drop(block);
+        exchange.finish(keep);
+        Ok(())
+    })
 }

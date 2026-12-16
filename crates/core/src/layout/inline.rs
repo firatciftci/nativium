@@ -514,7 +514,15 @@ impl Inline {
     fn is_atomic_tag(tag: &str) -> bool {
         matches!(
             tag,
-            "img" | "input" | "textarea" | "button" | "select" | "video" | "canvas" | "iframe"
+            "img"
+                | "input"
+                | "textarea"
+                | "button"
+                | "select"
+                | "video"
+                | "canvas"
+                | "iframe"
+                | crate::tree::GENERATED_IMAGE
         )
     }
 }
@@ -752,6 +760,8 @@ impl Layout<'_> {
                 }
                 let atomic = Inline::is_atomic_tag(&element.tag)
                     || (element.svg && element.tag == "svg")
+                    || crate::tree::shows_generated_image(element)
+                        && style.generated.image().is_some()
                     || Control::of(self.tree, node).is_some();
                 match style.display {
                     Display::Contents => {

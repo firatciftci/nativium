@@ -40,6 +40,9 @@ if (serial == null && udid == null)
   );
 const platform = serial == null ? "ios" : "android";
 const CHROME = "com.android.chrome";
+const TURNED =
+  "data:image/jpeg;base64,/9j/4QC8RXhpZgAASUkqAAgAAAAGABIBAwABAAAABgAAABoBBQABAAAAVgAAABsBBQABAAAAXgAAACgBAwABAAAAAgAAABMCAwABAAAAAQAAAGmHBAABAAAAZgAAAAAAAAA4YwAA6AMAADhjAADoAwAABgAAkAcABAAAADAyMTABkQcABAAAAAECAwAAoAcABAAAADAxMDABoAMAAQAAAP//AAACoAQAAQAAABAAAAADoAQAAQAAAAgAAAAAAAAA/+IB8ElDQ19QUk9GSUxFAAEBAAAB4GxjbXMEIAAAbW50clJHQiBYWVogB+IAAwAUAAkADgAdYWNzcE1TRlQAAAAAc2F3c2N0cmwAAAAAAAAAAAAAAAAAAPbWAAEAAAAA0y1oYW5keem/Vlo+AbaDI4VVRvdPqgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKZGVzYwAAAPwAAAAkY3BydAAAASAAAAAid3RwdAAAAUQAAAAUY2hhZAAAAVgAAAAsclhZWgAAAYQAAAAUZ1hZWgAAAZgAAAAUYlhZWgAAAawAAAAUclRSQwAAAcAAAAAgZ1RSQwAAAcAAAAAgYlRSQwAAAcAAAAAgbWx1YwAAAAAAAAABAAAADGVuVVMAAAAIAAAAHABzAFIARwBCbWx1YwAAAAAAAAABAAAADGVuVVMAAAAGAAAAHABDAEMAMAAAWFlaIAAAAAAAAPbWAAEAAAAA0y1zZjMyAAAAAAABDD8AAAXd///zJgAAB5AAAP2S///7of///aIAAAPcAADAcVhZWiAAAAAAAABvoAAAOPIAAAOPWFlaIAAAAAAAAGKWAAC3iQAAGNpYWVogAAAAAAAAJKAAAA+FAAC2xHBhcmEAAAAAAAMAAAACZmkAAPKnAAANWQAAE9AAAApb/9sAQwABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB/9sAQwEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB/8AAEQgACAAQAwERAAIRAQMRAf/EABQAAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAACwkK/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AF9Kdv4EOVQGvv//Z";
+
 const PROBES = `<style>
 #sn-paint * { box-sizing: content-box; }
 .g { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; align-items: flex-start; }
@@ -172,6 +175,31 @@ details.marks[open] { anchor-name: --opened; }
 .pix img { position: absolute; left: 0; top: 0; width: 16px; height: 16px; }
 .pix i { position: absolute; left: 0; top: 16px; width: 16px; height: 16px; background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=") 0 0 / 16px 16px; }
 .pix b { position: absolute; left: 16px; top: 0; width: 8px; height: 32px; margin: 0; background: linear-gradient(rgb(200 30 30), rgb(30 60 200)), rgb(30 200 60); background-blend-mode: multiply; }
+.g > .ocm { position: absolute; top: 600px; left: 360px; width: 30px; height: 44px; padding: 0; border: 0; background: none; }
+.ocm i { position: absolute; left: 8px; top: 8px; width: 8px; height: 8px; overflow: clip; overflow-clip-margin: 8px; border-radius: 6px; background: rgb(30 60 200); }
+.ocm i b { width: 28px; height: 28px; margin: -10px; background: rgb(200 30 30); }
+.ocm u { position: absolute; left: 7px; top: 30px; width: 16px; height: 8px; overflow-x: clip; background: rgb(30 60 200); }
+.ocm u b { width: 28px; height: 12px; margin: -2px -6px; background: rgb(30 200 60); }
+.g > .lsi { position: absolute; top: 652px; left: 360px; width: 30px; height: 40px; padding: 0; border: 0; background: none; }
+.lsi ul { margin: 0; padding: 0 0 0 8px; font: 16px/18px sans-serif; list-style: inside url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAGCAIAAAB1kpiRAAAAEUlEQVR4nGM4ISeHBzEMXmkATQw88XC6frEAAAAASUVORK5CYII="); }
+.lsi li { height: 18px; }
+.g > .bga { position: absolute; top: 100px; left: 360px; width: 30px; height: 24px; padding: 0; border: 0; background: none; display: flex; gap: 2px; }
+.bga i { width: 12px; height: 24px; background: linear-gradient(90deg, rgb(200 30 30) 0 364px, rgb(30 60 200) 364px 368px, rgb(30 200 60) 368px) fixed; }
+.bga u { width: 12px; height: 20px; border: 2px solid rgb(40 40 40); overflow: auto; scrollbar-width: none; background: linear-gradient(rgb(200 30 30) 0 16px, rgb(30 60 200) 16px 30px, rgb(30 200 60) 30px) local; }
+.bga u b { height: 60px; margin: 0; background: none; }
+.g > .ior { position: absolute; top: 128px; left: 360px; width: 24px; height: 32px; padding: 0; border: 0; background: none; display: flex; flex-wrap: wrap; align-content: flex-start; image-rendering: pixelated; }
+.ior img { display: block; }
+.ior .n { image-orientation: none; }
+.ior i, .ior s { background: url("${TURNED}") no-repeat; }
+.ior i { width: 8px; height: 16px; }
+.ior s { width: 16px; height: 8px; image-orientation: none; }
+.g > .gio { position: absolute; top: 168px; left: 360px; width: 24px; height: 40px; padding: 0; border: 0; background: none; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; font-size: 0; line-height: 0; image-rendering: pixelated; }
+.gio b::before { content: url("${TURNED}"); }
+.gio .n { image-orientation: none; }
+.gio u { content: url("${TURNED}"); }
+.g > .zm { position: absolute; top: 216px; left: 360px; width: 24px; height: 32px; padding: 0; border: 0; background: none; }
+.zm i { display: block; zoom: 2; width: 10px; height: 6px; border: 1px solid rgb(30 60 200); background: rgb(200 30 30); }
+.zm b { display: block; zoom: 1.5; width: 8px; height: 4px; margin: 1px; background: rgb(30 200 60); box-shadow: 1px 1px rgb(30 60 200); }
 .cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
 <div class="g">
@@ -220,6 +248,12 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe mp"><i></i><b></b></div>
 <div class="probe pix"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=" alt=""><i></i><b></b></div>
 <div class="probe crisp"><svg width="24" height="24"><defs><marker id="sn-dot" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse"><rect width="4" height="4" fill="rgb(200 30 30)" /></marker></defs><rect x="1.3" y="1.6" width="9.4" height="9.2" fill="rgb(40 40 40)" shape-rendering="crispEdges" /><polyline points="13 4 21 4 21 12" fill="none" stroke="rgb(30 60 200)" stroke-width="2" marker-mid="url(#sn-dot)" /><rect x="3" y="14" width="18" height="7" fill="rgb(30 200 60)" stroke="rgb(40 40 40)" stroke-width="3" style="paint-order: stroke" /></svg></div>
+<div class="probe ocm"><i><b></b></i><u><b></b></u></div>
+<div class="probe lsi"><ul><li></li></ul></div>
+<div class="probe bga"><i></i><u id="sn-local"><b></b></u></div>
+<div class="probe ior"><img src="${TURNED}" alt=""><img class="n" src="${TURNED}" alt=""><i></i><s></s></div>
+<div class="probe gio"><b></b><b class="n"></b><u></u></div>
+<div class="probe zm"><i></i><b></b></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
@@ -244,6 +278,7 @@ const SETUP = `(() => {
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
       location.hash = "#sn-target";
       document.getElementById("sn-smoothed").scrollTop = 12;
+      document.getElementById("sn-local").scrollTop = 12;
       const shut = document.getElementById("sn-hidden");
       shut.scrollTop = 12;
       shut.addEventListener("pointerdown", (event) => { globalThis.snHit = event.target === shut.lastElementChild ? "the second child" : event.target === shut.firstElementChild ? "the first child" : "the box"; });
@@ -297,6 +332,7 @@ const SAFARI_METRICS = new Map<number, string>([
   [13, "text metrics: Safari on iOS"],
   [25, "text metrics: Safari on iOS"],
   [26, "text metrics: Safari on iOS"],
+  [46, "text metrics: Safari on iOS"],
 ]);
 
 const withSafariMetrics = (dpr: number): string => String.raw`(() => {

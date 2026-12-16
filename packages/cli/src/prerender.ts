@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 
 const BINARY = /^(?:image|audio|video|font)\/|octet-stream/;
 const HOP = new Set([
@@ -20,6 +21,7 @@ const HOP = new Set([
 ]);
 const IDLE = 500;
 const LIMIT = 30_000;
+const TICK = 25;
 
 async function bodyOf(
   request: IncomingMessage,
@@ -42,7 +44,7 @@ export async function prerender(
   const responses: Routes["responses"] = {};
   const origin = await start(build);
   const target = new URL(origin.url).origin;
-  const traffic = { pending: 0, last: Date.now(), own: "" };
+  const traffic = { pending: 0, last: 0, own: "" };
   const proxy = createServer((request, response) => {
     traffic.pending += 1;
     void (async () => {
@@ -99,12 +101,17 @@ export async function prerender(
   try {
     await host.start();
     const begun = Date.now();
-    traffic.last = Math.max(traffic.last, begun);
-    while (
-      Date.now() - begun < LIMIT &&
-      (traffic.pending > 0 || Date.now() - traffic.last < IDLE)
-    )
-      await new Promise((resolve) => setTimeout(resolve, 25));
+    let usage = performance.eventLoopUtilization();
+    let quiet = 0;
+    while (Date.now() - begun < LIMIT && quiet < IDLE) {
+      const tick = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, TICK));
+      const next = performance.eventLoopUtilization();
+      const isBusy =
+        traffic.pending > 0 || traffic.last >= tick || host.pendingRequests > 0;
+      quiet = isBusy ? 0 : quiet + next.idle - usage.idle;
+      usage = next;
+    }
   } finally {
     host.close();
     proxy.closeAllConnections();

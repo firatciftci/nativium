@@ -50,6 +50,7 @@ internal class Layer(reader: SvgDrawing.Reader) {
   val url: String?
   val blend: Int
   val pixelated: Boolean
+  val unoriented: Boolean
   var bitmap: Bitmap? = null
     private set
 
@@ -66,6 +67,7 @@ internal class Layer(reader: SvgDrawing.Reader) {
     raw[13] = reader.float()
     blend = reader.int()
     pixelated = reader.int() == 1
+    unoriented = reader.int() == 1
     val length = reader.int()
     val bytes = ByteArray(length) { reader.int().toByte() }
     url = if (kind == URL && length > 0) String(bytes, Charsets.UTF_8) else null

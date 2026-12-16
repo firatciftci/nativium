@@ -262,7 +262,8 @@ std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *baseURL
   platform->subtle = subtleThroughSwift;
   platform->native = swiftWorkerNative;
   platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"},
-                    {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"}};
+                    {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"},
+                    {"audio", "@rpath/NativiumAudio.framework/NativiumAudio"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -1051,7 +1052,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     nativium::unitCacheDirectory() = [caches stringByAppendingPathComponent:@"nativium-units"].UTF8String;
   }
   nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm", _units);
-  nativium::installUnit(rt, host, "audio", "@rpath/NativiumAudio.framework/NativiumAudio", _units);
+  nativium::installUnit(rt, host, "audio", "@rpath/NativiumAudio.framework/NativiumAudio", _units, sn_media_tracks());
   nativium::installUnit(rt, host, "recorder", "@rpath/NativiumRecorder.framework/NativiumRecorder", _units, sn_media_tracks());
   global.setProperty(rt, "__nativium", host);
 
@@ -1448,14 +1449,14 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 - (void)images:(NSArray<NSNumber *> *)results {
   _batching = true;
   enter(self, [&](jsi::Runtime &rt) {
-    for (NSUInteger i = 0; i + 5 < results.count; i += 6) {
+    for (NSUInteger i = 0; i + 6 < results.count; i += 7) {
       double id = results[i].doubleValue;
       double width = results[i + 1].doubleValue;
       double height = results[i + 2].doubleValue;
-      double ratio = results[i + 5].doubleValue;
       if (width < 0) callHost(rt, "failed", id);
-      else if (ratio < 0) callHost(rt, "loaded", id, width, height);
-      else callHost(rt, "loaded", id, width, height, results[i + 3].doubleValue, results[i + 4].doubleValue, ratio);
+      else
+        callHost(rt, "loaded", id, width, height, results[i + 3].doubleValue, results[i + 4].doubleValue,
+                 results[i + 5].doubleValue, results[i + 6].doubleValue);
     }
   });
   _batching = false;

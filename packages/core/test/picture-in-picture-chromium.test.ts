@@ -38,7 +38,7 @@ await page.goto(ORIGIN);
 const evaluate = Reflect.get(globalThis, "eval") as (source: string) => unknown;
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 async function inChromium(): Promise<unknown> {

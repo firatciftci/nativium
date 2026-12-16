@@ -727,6 +727,7 @@ impl Core {
             element.natural = Some(Box::new(Natural {
                 size: (snapshot.size[0], snapshot.size[1]),
                 intrinsic: None,
+                orientation: 0,
             }));
         }
         let node = self.tree.create_pseudo(Kind::Element(element));
@@ -1029,7 +1030,8 @@ impl Core {
                     .compute_virtual(&lookup, scope, pseudo, virt, &parent, &initial, &env)
                     .unwrap_or_else(|| ComputedStyle::inheriting(&parent, &initial));
                 let units = values::Units {
-                    medium: env.medium(),
+                    zoom: base.effective_zoom,
+                    medium: env.medium() * base.effective_zoom,
                     em: base.font_size,
                     rem,
                     vw: env.width,
