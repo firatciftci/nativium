@@ -101,7 +101,11 @@ async function unpack(
   if (digest !== sha256)
     throw new Error(`${url}: SHA-256 ${digest}, expected ${sha256}`);
   writeFileSync(archive, bytes);
-  execFileSync("tar", ["-xf", archive, "-C", partial, "--strip-components=1"]);
+  execFileSync(
+    "tar",
+    ["-xf", `../${path.basename(archive)}`, "--strip-components=1"],
+    { cwd: partial },
+  );
   rmSync(archive);
   cpSync(partial, directory, { recursive: true });
   rmSync(partial, { recursive: true });
