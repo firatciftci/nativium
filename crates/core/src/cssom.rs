@@ -981,6 +981,20 @@ pub fn longhand_value(name: &str, value: &str) -> Option<String> {
         "box-shadow" | "text-shadow" => shadows(&nodes, style),
         "display" => normalized,
         "transform-origin" | "perspective-origin" | "object-position" => origin(&nodes, style),
+        "offset-anchor" | "offset-position" if !matches!(lower.as_str(), "auto" | "normal") => {
+            origin(&nodes, style)
+        }
+        "offset-path" => offset_path(&nodes, style),
+        "offset-rotate" => {
+            let mut parts: Vec<String> = words(&nodes)
+                .iter()
+                .map(|part| write(part, style))
+                .collect();
+            if parts.len() == 2 && matches!(parts[1].as_str(), "auto" | "reverse") {
+                parts.swap(0, 1);
+            }
+            parts.join(" ")
+        }
         "aspect-ratio" => {
             let parts = words(&nodes);
             match parts.last().map(Vec::as_slice) {
@@ -1001,6 +1015,45 @@ pub fn longhand_value(name: &str, value: &str) -> Option<String> {
         },
         _ => generic(name, &nodes, style),
     })
+}
+
+fn offset_path(nodes: &[Node], style: Style) -> String {
+    let parts = words(nodes);
+    let shaped = parts.len() > 1;
+    parts
+        .iter()
+        .filter(|part| {
+            !(shaped
+                && matches!(part.as_slice(), [Node::Ident(name)] if name.eq_ignore_ascii_case("border-box")))
+        })
+        .map(|part| match part.as_slice() {
+            [Node::Func(name, args)] if name.eq_ignore_ascii_case("ray") => {
+                let kept: Vec<Node> = words(args)
+                    .into_iter()
+                    .filter(|word| {
+                        !matches!(word.as_slice(), [Node::Ident(size)] if size.eq_ignore_ascii_case("closest-side"))
+                    })
+                    .flat_map(|word| std::iter::once(Node::Space).chain(word))
+                    .skip(1)
+                    .collect();
+                write(&[Node::Func(name.clone(), kept)], style)
+            }
+            [Node::Func(name, args)] if name.eq_ignore_ascii_case("path") => {
+                let args: Vec<Node> = args
+                    .iter()
+                    .map(|arg| match arg {
+                        Node::Str(data) => Node::Str(
+                            crate::svg::path_data(data).unwrap_or_else(|| data.clone()),
+                        ),
+                        other => other.clone(),
+                    })
+                    .collect();
+                write(&[Node::Func(name.clone(), args)], style)
+            }
+            _ => write(part, style),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn transition_property(nodes: &[Node]) -> String {
@@ -1065,6 +1118,7 @@ enum Kind {
     PageBreak,
     Variant,
     BorderImage,
+    Offset,
 }
 
 struct Shorthand {
@@ -1167,6 +1221,19 @@ macro_rules! sh {
 }
 
 static SHORTHANDS: &[Shorthand] = &[
+    sh!(
+        "offset",
+        Offset,
+        [
+            "offset-position",
+            "offset-path",
+            "offset-distance",
+            "offset-rotate",
+            "offset-anchor"
+        ],
+        ["normal", "none", "0px", "auto", "auto"],
+        [0, 1, 2, 3, 4]
+    ),
     Shorthand {
         name: "border",
         kind: Kind::Border,
@@ -1965,6 +2032,21 @@ fn expand(shorthand: &Shorthand, value: &str) -> Option<Vec<(String, String)>> {
                 })
                 .collect()
         }
+        Kind::Offset => {
+            let parts = crate::motion_path::expand(
+                value,
+                &crate::values::Units::viewport([0.0; 2], 16.0),
+                false,
+            )?;
+            shorthand
+                .longhands
+                .iter()
+                .map(|longhand| {
+                    let (_, part) = parts.iter().find(|(name, _)| name == longhand)?;
+                    longhand_value(longhand, part)
+                })
+                .collect::<Option<_>>()?
+        }
         Kind::BorderImage => crate::paint::border_image_parts(value)?
             .into_iter()
             .zip(shorthand.longhands.iter().zip(shorthand.defaults))
@@ -2547,6 +2629,31 @@ fn serialize_shorthand(shorthand: &Shorthand, values: &[&str]) -> Option<String>
                 .all(|(value, default)| *value == *default) =>
         {
             Some(values[0].to_owned())
+        }
+        Kind::Offset => {
+            let [position, path, distance, rotate, anchor] = values else {
+                return None;
+            };
+            let mut parts: Vec<&str> = Vec::new();
+            if *position != "normal" {
+                parts.push(position);
+            }
+            if *path != "none" {
+                parts.push(path);
+            }
+            if *distance != "0px" {
+                parts.push(distance);
+            }
+            if !matches!(*rotate, "auto" | "auto 0deg") {
+                parts.push(rotate);
+            }
+            if parts.is_empty() {
+                parts.push("normal");
+            }
+            if *anchor != "auto" {
+                parts.extend(["/", anchor]);
+            }
+            Some(parts.join(" "))
         }
         Kind::BorderImage => Some(format!(
             "{} {} / {} / {} {}",
@@ -3310,6 +3417,97 @@ mod tests {
         );
         assert_eq!(descriptor("font-weight", "1001"), None);
         assert_eq!(descriptor("src", "bogus"), None);
+    }
+
+    #[test]
+    fn offset_serializes_like_chromium() {
+        let cases = [
+            (
+                "path('M0 0 L10 10')",
+                "path(\"M 0 0 L 10 10\")",
+                ["normal", "path(\"M 0 0 L 10 10\")", "0px", "auto", "auto"],
+            ),
+            (
+                "10px 20px path('M0 0') 30% auto 20deg / left top",
+                "10px 20px path(\"M 0 0\") 30% auto 20deg / left top",
+                [
+                    "10px 20px",
+                    "path(\"M 0 0\")",
+                    "30%",
+                    "auto 20deg",
+                    "left top",
+                ],
+            ),
+            ("auto none", "auto", ["auto", "none", "0px", "auto", "auto"]),
+            (
+                "none 0px auto",
+                "normal",
+                ["normal", "none", "0px", "auto", "auto"],
+            ),
+            (
+                "url(#a) 50% reverse",
+                "url(\"#a\") 50% reverse",
+                ["normal", "url(\"#a\")", "50%", "reverse", "auto"],
+            ),
+            (
+                "circle(10px) border-box 10px",
+                "circle(10px) 10px",
+                ["normal", "circle(10px)", "10px", "auto", "auto"],
+            ),
+            (
+                "ray(30deg closest-side contain) 40% / 10px 20px",
+                "ray(30deg contain) 40% / 10px 20px",
+                ["normal", "ray(30deg contain)", "40%", "auto", "10px 20px"],
+            ),
+            (
+                "none / center",
+                "normal / center center",
+                ["normal", "none", "0px", "auto", "center center"],
+            ),
+            (
+                "20vw 30vh ray(10deg)",
+                "20vw 30vh ray(10deg)",
+                ["20vw 30vh", "ray(10deg)", "0px", "auto", "auto"],
+            ),
+            (
+                "path('M0 0') 0px 0deg auto",
+                "path(\"M 0 0\")",
+                ["normal", "path(\"M 0 0\")", "0px", "auto 0deg", "auto"],
+            ),
+        ];
+        let names = [
+            "offset-position",
+            "offset-path",
+            "offset-distance",
+            "offset-rotate",
+            "offset-anchor",
+        ];
+        for (value, expected, longhands) in cases {
+            let mut items = Vec::new();
+            assert!(set(&mut items, "offset", value, false), "{value}");
+            assert_eq!(value_of(&items, "offset"), expected, "{value}");
+            for (name, longhand) in names.iter().zip(longhands) {
+                assert_eq!(value_of(&items, name), longhand, "{value}: {name}");
+            }
+        }
+        let mut items = Vec::new();
+        assert!(!set(&mut items, "offset", "bogus", false));
+        assert!(set(&mut items, "offset-path", "path('M0 0')", false));
+        assert!(set(&mut items, "offset-distance", "10%", false));
+        assert_eq!(value_of(&items, "offset"), "");
+        for (name, value) in [
+            ("offset-rotate", "auto"),
+            ("offset-anchor", "auto"),
+            ("offset-position", "normal"),
+        ] {
+            assert!(set(&mut items, name, value, false));
+        }
+        assert_eq!(value_of(&items, "offset"), "path(\"M 0 0\") 10%");
+        assert!(set(&mut items, "offset-rotate", "reverse 10deg", false));
+        assert_eq!(
+            value_of(&items, "offset"),
+            "path(\"M 0 0\") 10% reverse 10deg"
+        );
     }
 
     #[test]

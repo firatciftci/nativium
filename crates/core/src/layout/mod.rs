@@ -309,6 +309,34 @@ pub(crate) fn calc_handle(len: Len) -> CalcHandle {
     CalcHandle::from_bits(pct | px)
 }
 
+fn map_bounds(matrix: &crate::paint::Matrix, region: Rect<f32>) -> Option<Rect<f32>> {
+    let mut mapped = Rect {
+        left: f32::INFINITY,
+        right: f32::NEG_INFINITY,
+        top: f32::INFINITY,
+        bottom: f32::NEG_INFINITY,
+    };
+    for (x, y) in [
+        (region.left, region.top),
+        (region.right, region.top),
+        (region.left, region.bottom),
+        (region.right, region.bottom),
+    ] {
+        let (x, y) = (f64::from(x), f64::from(y));
+        let w = matrix[3] * x + matrix[7] * y + matrix[15];
+        if w <= 0.0 {
+            return None;
+        }
+        let px = ((matrix[0] * x + matrix[4] * y + matrix[12]) / w) as f32;
+        let py = ((matrix[1] * x + matrix[5] * y + matrix[13]) / w) as f32;
+        mapped.left = mapped.left.min(px);
+        mapped.right = mapped.right.max(px);
+        mapped.top = mapped.top.min(py);
+        mapped.bottom = mapped.bottom.max(py);
+    }
+    Some(mapped)
+}
+
 fn union(a: Rect<f32>, b: Rect<f32>) -> Rect<f32> {
     Rect {
         left: a.left.min(b.left),
@@ -3882,32 +3910,37 @@ impl<'a> Layout<'a> {
                 region.top = region.top.min(rect.top + border[0]);
                 region.bottom = region.bottom.max(rect.bottom + border[0]);
             }
-            let matrix = crate::paint::full_matrix(&style.paint, [width, height], None);
-            let mut mapped = Rect {
-                left: f32::INFINITY,
-                right: f32::NEG_INFINITY,
-                top: f32::INFINITY,
-                bottom: f32::NEG_INFINITY,
+            let motion = style.paint.offset_path.as_ref().and_then(|path| {
+                let url = match path {
+                    crate::motion_path::OffsetPath::Url(target, _) => node
+                        .element
+                        .and_then(|id| crate::motion_path::url_verbs(self.tree, id, target)),
+                    _ => None,
+                };
+                crate::motion_path::matrix(
+                    &style.paint,
+                    &crate::motion_path::Context {
+                        element: [0.0, 0.0],
+                        size: [width, height],
+                        container: [0.0, 0.0],
+                        border: [0.0; 4],
+                        padding: [0.0; 4],
+                        radii: [[0.0; 2]; 4],
+                        url: url.unwrap_or_default(),
+                    },
+                )
+            });
+            let matrix = crate::paint::full_matrix(&style.paint, [width, height], motion.as_ref());
+            let Some(mapped) = map_bounds(&matrix, region) else {
+                output.scrollable_overflow_rect = own;
+                return None;
             };
-            for (x, y) in [
-                (region.left, region.top),
-                (region.right, region.top),
-                (region.left, region.bottom),
-                (region.right, region.bottom),
-            ] {
-                let (x, y) = (f64::from(x), f64::from(y));
-                let w = matrix[3] * x + matrix[7] * y + matrix[15];
-                if w <= 0.0 {
-                    output.scrollable_overflow_rect = own;
-                    return None;
-                }
-                let px = ((matrix[0] * x + matrix[4] * y + matrix[12]) / w) as f32;
-                let py = ((matrix[1] * x + matrix[5] * y + matrix[13]) / w) as f32;
-                mapped.left = mapped.left.min(px - border[3]);
-                mapped.right = mapped.right.max(px - border[3]);
-                mapped.top = mapped.top.min(py - border[0]);
-                mapped.bottom = mapped.bottom.max(py - border[0]);
-            }
+            let mapped = Rect {
+                left: mapped.left - border[3],
+                right: mapped.right - border[3],
+                top: mapped.top - border[0],
+                bottom: mapped.bottom - border[0],
+            };
             rect = union(rect, mapped);
             output.scrollable_overflow_rect = taffy::ScrollableOverflow::new(rect, reversed);
             return Some(own);
