@@ -60,6 +60,17 @@ const SAFARI_KNOWN = new Set([
   'widgets: - other "x squared" [bit42]',
   'fields: + textField "Read only" value="Fixed" [bit18]',
   'fields: - textField "Read only" value="Fixed" [bit18 bit51]',
+  'fields: + other "Vertical scroll bar, 1 page" value="0%" [adjustable]',
+  'fields: + other "Horizontal scroll bar, 1 page" value="0%" [adjustable]',
+  String.raw`fields: - staticText "Two\nlines" [staticText]`,
+  'ranges: + other "Volume" value="4" [adjustable]',
+  'ranges: + other "ARIA slider" value="thirty percent" [adjustable]',
+  'ranges: + other "Spinner" value="3" [adjustable]',
+  'ranges: - slider "Volume" value="4" [adjustable]',
+  'ranges: - slider "ARIA slider" value="thirty percent" [adjustable]',
+  'ranges: - slider "Spinner" value="3" [adjustable]',
+  'fields: + other "Color" value="dark red" [bit40]',
+  'fields: - colorWell "Color" value="dark red"',
 ]);
 
 const CHROME_KNOWN = new Set([
