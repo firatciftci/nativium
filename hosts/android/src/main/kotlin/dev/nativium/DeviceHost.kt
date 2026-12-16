@@ -64,6 +64,10 @@ internal class DeviceHost : SnDeviceSpec() {
     val _ = runCatching { vibrator.vibrate(VibrationEffect.createWaveform(timings, -1)) }
   }
 
+  override fun pictureInPicture(): Boolean =
+    Build.VERSION.SDK_INT >= 30 &&
+      context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
   override fun keepAwake(isAwake: Boolean) {
     val window = activity?.window ?: return
     if (isAwake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
