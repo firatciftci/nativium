@@ -36,9 +36,12 @@ pub fn is_replaced(tag: &str) -> bool {
 fn is_layout_inline(core: &Core, id: NodeId) -> bool {
     core.tree().element(id).is_some_and(|element| {
         !is_replaced(&element.tag)
-            && core
-                .style(id)
-                .is_some_and(|style| style.display == Display::Inline)
+            && core.style(id).is_some_and(|style| {
+                matches!(
+                    style.display,
+                    Display::Inline | Display::Ruby | Display::RubyText
+                )
+            })
     })
 }
 

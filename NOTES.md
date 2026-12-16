@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Ruby
+
+- `display: ruby`, `block ruby`, and `ruby-text` lay out as they do in Blink. Each base and its `rt` become one ruby column, an anonymous atomic in the line (`Part::Ruby`, `layout/ruby.rs`). The column is as wide as the wider of the base and the annotation and shares the base's baseline. Annotations above or below the base grow the line, the way emphasis marks do. A base keeps its leading and trailing spaces, so `A <rt>a</rt> B` gives the bases `A ` and ` B`, as in Chromium.
+- `ruby-align` spreads the narrower side with Blink's `ApplyJustificationInternal`. With `space-around`, each edge gets half of the inset, which is the free space divided by the number of opportunities plus one, capped at 2em for the annotation.
+- `ruby-overhang` follows Blink's `GetOverhang`. With `auto`, the annotation overhangs each neighbor by at most half the annotation's font size and half the neighbor's width, and only when the neighbor's font is no larger than the ruby's. With `spaces`, it overhangs only the spaces next to the ruby, by up to the full inset. `none` parses as `spaces`, which is how Chromium serializes it.
+- In the accessibility tree, `<ruby>` gets the `Ruby` role, with its first `rt` as its description. An `rt` inside a ruby is left out of the tree.
+
 ### 2026-12-16: Cross-axis auto margins stay clamped
 
 - The vendored Taffy keeps its own fix for cross-axis auto margins instead of the version in DioxusLabs/taffy#1467. That version follows step 13 of CSS Flexbox: when an item overflows its line, the start margin is zero and the opposite margin takes the overflow, so it becomes negative. Chromium reports 0px for both margins in `getComputedStyle`, because `FlexLayoutAlgorithm` clamps the space at zero first. The `TaffyFlexIntrinsic` fixture now covers start-only, end-only, and both auto margins in rows and columns. The upstream version fails it.
@@ -19,6 +26,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 ### 2026-12-16: ::cue and ::cue()
 
 - `::cue` and `::cue()` style cue text the way Chromium does. The core parses the argument of `::cue()` as a list of compound selectors and rejects combinators. `displayCues()` sends the core the chain of WebVTT nodes above each text run. The core cascades the `::cue` rules on the video into a root style, then applies the `::cue()` rules whose argument matches each node. The root starts at 5% of the smaller side of the video's content box. The default style sheet (`ua.css`) gives it white text on rgba(0, 0, 0, 0.8), so the video's own color and font don't reach the cue. Each run gets its color, background, font size, weight, style, underline, and line-through, with the node opacity applied. `:past` and `:future` never match.
+
 ### 2026-12-16: VoiceOver table navigation on the public protocol for data tables
 
 - The core sends each table cell's `rowspan` and `colspan` (or `aria-rowspan` and `aria-colspan` on ARIA cells) to the hosts. On iOS, a table, grid, or treegrid is a container of type `.dataTable` that implements `UIAccessibilityContainerDataTable`, with cells that implement `UIAccessibilityContainerDataTableCell`. Because the host lays out the grid from its own tree, the answers stay current after any change to the table. Spanning cells fill every slot they cover, as in the HTML table model.
