@@ -48,18 +48,24 @@ it("exposes roles, names, states, and viewport rects on the headless host", asyn
   await app.destroy();
 });
 
-it("clicks like a Chromium accessibility action without moving focus", async () => {
-  const app = render(A11y);
-  const field = byClass(app, "field");
-  app.tap(field);
-  expect(app.act(byClass(app, "save"), "click")).toBe(true);
-  expect(app.text(byClass(app, "log"))).toBe(
-    "pointerdown mousedown pointerup mouseup click",
-  );
-  expect(app.focused()).toBe(field);
-  expect(named(app.a11y(), "button", "Save 1")).toBeDefined();
-  await app.destroy();
-});
+it.each([
+  ["ios", "field"],
+  ["android", "save"],
+] as const)(
+  "clicks like the platform browser's accessibility action on %s",
+  async (profile, focused) => {
+    const app = render(A11y, { profile });
+    const field = byClass(app, "field");
+    app.tap(field);
+    expect(app.act(byClass(app, "save"), "click")).toBe(true);
+    expect(app.text(byClass(app, "log"))).toBe(
+      "pointerdown mousedown pointerup mouseup click",
+    );
+    expect(app.focused()).toBe(byClass(app, focused));
+    expect(named(app.a11y(), "button", "Save 1")).toBeDefined();
+    await app.destroy();
+  },
+);
 
 it("steps ranges, sets values, and toggles disclosure", async () => {
   const app = render(A11y);
@@ -72,7 +78,8 @@ it("steps ranges, sets values, and toggles disclosure", async () => {
   if (summary == null) throw new Error("summary missing");
   expect(app.act(summary, "expand")).toBe(true);
   expect(named(app.a11y(), "DisclosureTriangle", "More").expanded).toBe(true);
-  expect(app.act(summary, "expand")).toBe(false);
+  expect(app.act(summary, "collapse")).toBe(true);
+  expect(named(app.a11y(), "DisclosureTriangle", "More").expanded).toBe(false);
   await app.destroy();
 });
 
@@ -627,4 +634,47 @@ it("names an unnamed image or link by the last segment of its URL when the scree
     ],
   };
   expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("accepts text that the platform stitches into one element, as Safari does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    children: [text(2, "Alpha "), text(3, "beta")],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          {
+            id: 2,
+            kind: "text",
+            label: "Alpha beta",
+            stitched: true,
+            members: [3],
+            frame: [0, 0, 0, 0],
+          },
+          {
+            id: 2,
+            kind: "text",
+            label: "Alpha",
+            extra: true,
+            frame: [0, 0, 0, 0],
+          },
+        ],
+        next: [2, 0],
+        previous: [0, 2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+  const [container] = reader.containers;
+  if (container?.elements[0] != null) delete container.elements[0].members;
+  expect(readerMismatches(root, reader)).toEqual([
+    'text "beta" is missing from the screen reader tree',
+    'swiping forward reaches the end where the document has text "beta"',
+  ]);
 });

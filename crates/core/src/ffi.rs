@@ -3796,6 +3796,30 @@ pub unsafe extern "C" fn sn_core_a11y_focus_order(core: *mut SnCore) -> SnIds {
     }
 }
 
+/// # Safety
+/// `core` must be live and `key` must point to `len` readable bytes. Returns the ID of the next
+/// (or previous) node in tree order that matches the element type `key` (one of
+/// `sn_core_a11y_find_keys`), or 0 when none does.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_a11y_find(
+    core: *mut SnCore,
+    start: u32,
+    key: SnStr,
+    forwards: bool,
+) -> u32 {
+    let core = unsafe { &mut *core };
+    let key = unsafe { key.to_string() };
+    core.core
+        .accessibility()
+        .find(start, &key.to_ascii_uppercase(), forwards)
+        .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_core_a11y_find_keys() -> SnStr {
+    SnStr::of(crate::a11y::search::KEYS)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn sn_core_a11y_role_name(role: u8) -> SnStr {
     SnStr::of(crate::a11y::wire::role_name(role))

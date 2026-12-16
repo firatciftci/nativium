@@ -755,6 +755,10 @@ SnBytes sn_core_a11y_changes(SnCore *core);
 
 SnIds sn_core_a11y_focus_order(SnCore *core);
 
+uint32_t sn_core_a11y_find(SnCore *core, uint32_t start, SnStr key, bool forwards);
+
+SnStr sn_core_a11y_find_keys(void);
+
 SnStr sn_core_a11y_role_name(uint8_t role);
 
 SnStr sn_broken_image(void);

@@ -108,7 +108,7 @@ public class NativiumView @JvmOverloads public constructor(
       }
       return null
     }
-  internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
+  internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName, host::a11yFind, host::a11yFindKeys)
   private var refreshPosted = false
   internal val network = Network(http) { host }
   private val stores = listOf(Storage.of(context, origin), Storage.of(context, "$origin cache"))

@@ -3036,6 +3036,20 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeA11y(JNIEnv* env
   return out;
 }
 
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeA11yFind(JNIEnv* env, jobject, jlong handle, jint start,
+                                                                   jstring key, jboolean forwards) {
+  const char* chars = env->GetStringUTFChars(key, nullptr);
+  std::string name = chars;
+  env->ReleaseStringUTFChars(key, chars);
+  SnStr text{reinterpret_cast<const uint8_t*>(name.data()), name.size()};
+  return static_cast<jint>(sn_core_a11y_find(from(handle)->core, static_cast<uint32_t>(start), text, forwards));
+}
+
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeA11yFindKeys(JNIEnv* env, jobject) {
+  SnStr keys = sn_core_a11y_find_keys();
+  return javaString(env, keys.ptr, keys.len);
+}
+
 JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeRoleName(JNIEnv* env, jobject, jint code) {
   SnStr name = sn_core_a11y_role_name(static_cast<uint8_t>(code));
   return javaString(env, name.ptr, name.len);
