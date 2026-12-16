@@ -88,30 +88,42 @@ jobs:
         with:
           packages: ndk;30.0.16248370
       - uses: astral-sh/setup-uv@v10.4.2
-      - name: Install Ninja
-        run: sudo apt-get install --yes ninja-build
+      - name: Install Ninja and NASM
+        run: sudo apt-get install --yes ninja-build nasm
       - id: cache
         uses: actions/cache@v6
         with:
           path: |
             ~/.cache/nativium/decoders/vpx*/arm64-v8a
             ~/.cache/nativium/decoders/vpx*/x86_64
-          key: android-decoders-${{ hashFiles('scripts/build-android-decoders.ts') }}
-      - name: Build the decoders
+            ~/.cache/nativium/codecs/*/android-*
+          key: android-decoders-${{ hashFiles('scripts/build-android-decoders.ts', 'scripts/build-codecs.ts') }}
+      - name: Build the decoders and the recorder's codecs
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           pnpm install --frozen-lockfile
-          ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/30.0.16248370 node scripts/build-android-decoders.ts "$RUNNER_TEMP" arm64-v8a x86_64
+          export ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/30.0.16248370
+          node scripts/build-android-decoders.ts "$RUNNER_TEMP" arm64-v8a x86_64
+          node scripts/build-codecs.ts android-arm64-v8a android-x86_64
       - name: Collect the libraries
         run: |
           for dir in ~/.cache/nativium/decoders/vpx*; do
             mkdir -p "android-decoders/$(basename "$dir")"
             cp -R "$dir/arm64-v8a" "$dir/x86_64" "android-decoders/$(basename "$dir")/"
           done
+          for dir in ~/.cache/nativium/codecs/*; do
+            mkdir -p "android-codecs/$(basename "$dir")"
+            cp -R "$dir"/android-* "android-codecs/$(basename "$dir")/"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: android-decoders
           path: android-decoders
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-codecs
+          path: android-codecs
           if-no-files-found: error
 
   windows:
@@ -163,6 +175,10 @@ jobs:
         with:
           name: android-decoders
           path: ~/.cache/nativium/decoders
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-codecs
+          path: ~/.cache/nativium/codecs
       - name: Check hermesc against the Mac's bytecode
         run: node scripts/hermes.ts check packages/cli/hermesc/${{ matrix.hermesc }}
       - name: Build the binding
@@ -252,6 +268,10 @@ jobs:
         with:
           name: android-decoders
           path: ~/.cache/nativium/decoders
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-codecs
+          path: ~/.cache/nativium/codecs
       - uses: actions/download-artifact@v8
         with:
           name: win32-x64-msvc
