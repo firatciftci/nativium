@@ -3481,6 +3481,7 @@ reflect(SNElement.prototype, {
 });
 
 function hiddenAttribute(value: unknown): string | null {
+  if (value == null) return null;
   if (typeof value === "number")
     return value === 0 || Number.isNaN(value) ? null : "";
   if (typeof value === "boolean") return value ? "" : null;

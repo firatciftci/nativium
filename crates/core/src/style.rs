@@ -6542,8 +6542,8 @@ fn body_hints(element: &crate::tree::Element, css: &mut String) {
     let margin = |names: [&str; 2]| {
         names
             .iter()
-            .filter_map(|name| element.attr(name).and_then(pixels))
-            .last()
+            .rev()
+            .find_map(|name| element.attr(name).and_then(pixels))
     };
     if let Some(width) = margin(["leftmargin", "marginwidth"]) {
         css.push_str(&format!("margin-right: {width}px; margin-left: {width}px;"));
