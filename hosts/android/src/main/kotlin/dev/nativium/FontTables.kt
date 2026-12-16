@@ -14,13 +14,89 @@ internal object FontTables {
   private val families: Map<String, List<Entry>> by lazy { parse() }
   private val located: Map<String, File> by lazy { locate() }
   private val widths = HashMap<String, FloatArray?>()
+  private val coverage = HashMap<String, IntArray?>()
 
-  fun system(family: String, weight: Int, italic: Boolean): FloatArray? {
+  private fun entry(family: String, weight: Int, italic: Boolean): Pair<File, Int>? {
     val entries = families[family] ?: return null
     val entry = entries.filter { it.italic == italic }.ifEmpty { entries }.minByOrNull { abs(it.weight - weight) } ?: return null
     val file = located[entry.file] ?: listOf("/system/fonts", "/product/fonts").map { File(it, entry.file) }.firstOrNull { it.exists() } ?: return null
-    return read(file, entry.index)
+    return file to entry.index
   }
+
+  fun system(family: String, weight: Int, italic: Boolean): FloatArray? {
+    val (file, index) = entry(family, weight, italic) ?: return null
+    return read(file, index)
+  }
+
+  fun covers(family: String, weight: Int, italic: Boolean, point: Int): Boolean? {
+    val ranges =
+      coverage.getOrPut("$family/$weight/$italic") {
+        entry(family, weight, italic)?.let { (file, index) -> runCatching { cmap(file, index) }.getOrNull() }
+      } ?: return null
+    var low = 0
+    var high = ranges.size / 2 - 1
+    while (low <= high) {
+      val middle = (low + high) ushr 1
+      when {
+        point < ranges[middle * 2] -> high = middle - 1
+        point > ranges[middle * 2 + 1] -> low = middle + 1
+        else -> return true
+      }
+    }
+    return false
+  }
+
+  private fun cmap(file: File, index: Int): IntArray? =
+    RandomAccessFile(file, "r").use { input ->
+      fun u16(at: Long): Int {
+        input.seek(at)
+        return input.readUnsignedShort()
+      }
+      fun u32(at: Long): Long {
+        input.seek(at)
+        return input.readInt().toLong() and 0xffffffffL
+      }
+      var start = 0L
+      if (u32(0) == 0x74746366L) start = u32(12L + 4L * index)
+      var cmap = -1L
+      for (table in 0 until u16(start + 4)) {
+        val record = start + 12 + 16L * table
+        if (u32(record) == 0x636d6170L) cmap = u32(record + 8)
+      }
+      if (cmap < 0) return@use null
+      var wide = -1L
+      var narrow = -1L
+      for (table in 0 until u16(cmap + 2)) {
+        val record = cmap + 4 + 8L * table
+        val platform = u16(record)
+        val encoding = u16(record + 2)
+        val offset = cmap + u32(record + 4)
+        when (u16(offset)) {
+          12 -> if (platform == 0 || (platform == 3 && encoding == 10)) wide = offset
+          4 -> if (platform == 0 || (platform == 3 && encoding == 1)) narrow = offset
+        }
+      }
+      val ranges = ArrayList<Int>()
+      if (wide >= 0) {
+        for (group in 0 until u32(wide + 12)) {
+          val record = wide + 16 + 12L * group
+          ranges += u32(record).toInt()
+          ranges += u32(record + 4).toInt()
+        }
+      } else if (narrow >= 0) {
+        val segments = u16(narrow + 6) / 2
+        for (segment in 0 until segments) {
+          val end = u16(narrow + 14 + 2L * segment)
+          val first = u16(narrow + 16 + 2L * segments + 2L * segment)
+          if (first == 0xffff) continue
+          ranges += first
+          ranges += end
+        }
+      } else {
+        return@use null
+      }
+      ranges.toIntArray()
+    }
 
   fun has(family: String, bold: Boolean, italic: Boolean): Boolean =
     families[family]?.any { (!bold || it.weight >= 600) && (!italic || it.italic) } ?: true

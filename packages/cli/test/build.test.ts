@@ -1,5 +1,5 @@
 import { HeadlessHost } from "@nativium/core/internal/dev";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -30,6 +30,9 @@ const counter = fileURLToPath(
 );
 const tla = fileURLToPath(new URL("fixtures/tla", import.meta.url));
 const split = fileURLToPath(new URL("fixtures/split", import.meta.url));
+const updates = fileURLToPath(
+  new URL("fixtures/capabilities/updates", import.meta.url),
+);
 const STRICT_PROBE =
   "\nglobalThis.strictProbe = (function () { return this === undefined; })();\n";
 
@@ -336,3 +339,33 @@ it("keeps a default app ID segment valid as a Java package name", () => {
   expect(idSegment("class")).toBe("classapp");
   expect(idSegment("2048")).toBe("app2048");
 });
+
+it("exits after printing its output when the app's build wraps process.stdout", () => {
+  const wrap =
+    "data:text/javascript,const write = process.stdout.write.bind(process.stdout); process.stdout.write = (chunk) => write(chunk);";
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        wrap,
+        fileURLToPath(new URL("../src/cli.ts", import.meta.url)),
+        "update",
+        "--key",
+        "update-key.pem",
+      ],
+      { cwd: updates, encoding: "utf8", timeout: 120_000 },
+    );
+    expect({
+      status: result.status,
+      output: result.stdout.trim().split("\n").at(-1),
+      errors: result.status === 0 ? "" : result.stderr,
+    }).toEqual({
+      status: 0,
+      output: path.join(updates, "dist", "update"),
+      errors: "",
+    });
+  } finally {
+    rmSync(path.join(updates, "dist"), { recursive: true, force: true });
+  }
+}, 180_000);

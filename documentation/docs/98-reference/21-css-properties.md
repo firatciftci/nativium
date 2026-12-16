@@ -332,15 +332,12 @@ These properties are not supported:
 | `alignment-baseline` | `alphabetic`, `baseline`, `central`, `hanging`, `ideographic`, `mathematical`, `middle` |               |
 | `baseline-shift`     | `<length-percentage>`, `sub`, `super`                                                   |               |
 | `baseline-source`    | `auto`, `first`, `last`                                                                 |               |
+| `initial-letter`     | `<integer>`, `<number>`, `drop`, `normal`, `raise`                                      |               |
 | `line-height`        | `<length-percentage>`, `<number>`, `normal`                                             |               |
 | `text-box`           | `<'text-box-edge'>`, `<'text-box-trim'>`, `normal`                                      |               |
 | `text-box-edge`      | `alphabetic`, `auto`, `cap`, `ex`, `text`                                               |               |
 | `text-box-trim`      | `none`, `trim-both`, `trim-end`, `trim-start`                                           |               |
 | `vertical-align`     | Shorthand for `alignment-baseline`, `baseline-shift`, `baseline-source`                 |               |
-
-These properties are not supported:
-
-`initial-letter`
 
 ## CSS Lists and Counters
 
