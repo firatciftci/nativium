@@ -305,6 +305,7 @@ function readRemote(): {
   host: string;
   start: string;
   stop: string;
+  wait?: string;
   ports: Record<string, number>;
 } | null {
   try {
@@ -317,6 +318,7 @@ function readRemote(): {
       host: string;
       start: string;
       stop: string;
+      wait?: string;
       ports: Record<string, number>;
     };
   } catch {
@@ -394,9 +396,27 @@ function prepareAndroid(serial: string): void {
   } catch {}
 }
 
+function isBusy(command: string): boolean {
+  try {
+    execFileSync("sh", ["-c", command], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function bootRemote(name: string, serial: string): Promise<void> {
   if (remote == null) return;
-  const { host, start, stop } = remote;
+  const { host, start, stop, wait } = remote;
+  if (wait != null) {
+    let isSaid = false;
+    while (isBusy(wait)) {
+      if (!isSaid)
+        console.warn(`heavy: ${host} is busy, waiting to boot ${name}`);
+      isSaid = true;
+      await delay(10_000);
+    }
+  }
   process.on("exit", () => {
     output("ssh", [host, stop.split("{name}").join(name)]);
   });

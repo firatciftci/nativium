@@ -4,6 +4,26 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Hermes builds on the Mac and on Karger
+
+- `pnpm hermes` builds the Apple slices and the Linux `hermesc` on the Mac that runs it, and the Android artifacts on Karger. muktedir no longer builds Hermes.
+- The Linux `hermesc` is cross-compiled with zig for `x86_64-linux-musl` and linked statically. The build has to define `_LARGEFILE64_SOURCE` because musl 1.2.4 hides the `lseek64` family that LLVM's support library calls. Because there is no ICU to link, the build sets `HERMES_UNICODE_LITE`, which only changes the runtime.
+- We checked the zig `hermesc` on muktedir against the 524 files of Hermes's own tests that compile. Its bytecode is byte-identical to that of the glibc `hermesc` muktedir built before. Against the Mac's `hermesc`, 522 files match, and two differ in the same way the glibc build did: a constant-folded NaN keeps its sign bit, and the register choice changes.
+- The Android build uses the NDK (30.0.16248370) and CMake (4.1.2) that Karger already has for the Android host, instead of the NDK 27.1 and CMake 3.31.6 that Hermes asks for. Because Hermes's Gradle build pins a Java 17 toolchain, Karger has Temurin 17.0.21.1+2 in `~/.local/share/nativium/jdk17`, with a SHA-256 that matches Adoptium's published SHA-256.
+- The NDK, CMake, and JDK versions are part of the Hermes key, so changing any one of them builds a new key.
+
+### 2026-12-16: Promise finally and RegExp split follow the spec's lookups
+
+- Because `Promise.prototype.finally` resolved the value that `onFinally` returns with `C.resolve`, a page that replaced `Promise.resolve` saw a call from every `finally`, and a subclass whose static `resolve` throws also rejected the result. V8 uses the spec's PromiseResolve, which never reads `resolve`. Once Hermes patch `0052` gives `finally` and `Promise.try` an internal PromiseResolve, the 29 `finally` tests that Hermes's runner skipped as an unsupported feature now run in test262 and pass.
+- `RegExp.prototype[Symbol.split]` searched the string itself whenever the species constructor was `RegExp`, which meant it never called a replaced `RegExp.prototype.exec`. V8 calls `exec` at each position, as the spec says. Patch `0052` takes the spec's path when `RegExp.prototype.exec` isn't the built-in and keeps the fast search otherwise.
+- `test/hermes/promise-finally-resolve.js` and `test/hermes/regexp-split-exec.js` compare 15 cases with Chromium.
+
+### 2026-12-16: Assigning to a const throws when it runs
+
+- Hermes rejected code that assigns to a `const`, a class's own name, an import, or (in strict mode) a function expression's own name at compile time with `SyntaxError: invalid assignment left-hand side`, so the whole script or module failed to load. V8 compiles such code and throws `TypeError: Assignment to constant variable.` only when the assignment runs. The Hermes patch `0051` drops the compile-time check (Hermes already skipped it for test262) and gives the run-time error V8's message.
+- In sloppy mode, an assignment to a function expression's own name now does nothing, as the spec says, whereas Hermes used to store the value. When the compiler can prove that the assignment comes before the declaration, the temporal dead zone check throws a `ReferenceError` first, as in V8.
+- `test/hermes/const-assignment.js` compares 13 cases with Chromium.
+
 ### 2026-12-16: layout units at the device scale
 
 - Taffy now resolves percentages and distributes free space in Blink's `LayoutUnit` (1/64 of a device pixel). Before this, results carried f32 noise at 2.625x: Floating UI read 158.00003052 from `getBoundingClientRect` where Chrome reads 158.

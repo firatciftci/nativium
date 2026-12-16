@@ -115,6 +115,7 @@ pub struct Transition {
 #[derive(Debug, Clone)]
 pub enum Kind {
     Script,
+    Smil,
     Css {
         name: String,
         index: usize,
@@ -415,7 +416,7 @@ impl Animation {
 
     pub fn name(&self) -> &str {
         match &self.kind {
-            Kind::Script => "",
+            Kind::Script | Kind::Smil => "",
             Kind::Css { name, .. } => name,
             Kind::Transition(transition) => &transition.property,
         }
@@ -685,6 +686,7 @@ impl Engine {
             Kind::Transition(_) => (0, a.sequence),
             Kind::Css { index, .. } => (1, a.target.map_or(0, u64::from) << 16 | index as u64),
             Kind::Script => (2, a.sequence),
+            Kind::Smil => return,
         };
         let time = a
             .start_time
@@ -957,7 +959,7 @@ impl Engine {
         let kind = match a.kind {
             Kind::Css { .. } => "animationcancel",
             Kind::Transition(_) => "transitioncancel",
-            Kind::Script => return,
+            Kind::Script | Kind::Smil => return,
         };
         if !matches!(a.last_phase, Some(Phase::Before | Phase::Active)) {
             return;
@@ -1131,8 +1133,9 @@ impl Engine {
             .filter(|(_, a)| a.target == Some(id) && !a.removed)
             .filter(|(_, a)| matches!(a.kind, Kind::Transition(_)) == transitions)
             .map(|(i, a)| match a.kind {
-                Kind::Css { index, .. } => (0, index as u64, i),
-                _ => (1, a.sequence, i),
+                Kind::Smil => (0, a.sequence, i),
+                Kind::Css { index, .. } => (1, index as u64, i),
+                _ => (2, a.sequence, i),
             })
             .collect();
         order.sort_unstable();
@@ -1514,7 +1517,9 @@ impl Engine {
                 .animations
                 .iter()
                 .enumerate()
-                .filter(|(_, a)| a.target == Some(id) && !matches!(a.kind, Kind::Script))
+                .filter(|(_, a)| {
+                    a.target == Some(id) && !matches!(a.kind, Kind::Script | Kind::Smil)
+                })
                 .map(|(i, _)| i)
                 .collect();
             if !doomed.is_empty() {
@@ -1676,7 +1681,7 @@ impl Engine {
         let (start, end, iteration_event) = match a.kind {
             Kind::Css { .. } => ("animationstart", "animationend", Some("animationiteration")),
             Kind::Transition(_) => ("transitionstart", "transitionend", None),
-            Kind::Script => return,
+            Kind::Script | Kind::Smil => return,
         };
         let sample = a.sample(now);
         let phase = sample.map(|sample| sample.phase);

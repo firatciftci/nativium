@@ -479,6 +479,7 @@ pub fn is_shorthand(name: &str) -> bool {
             "text-decoration"
                 | "column-rule"
                 | "columns"
+                | "offset"
                 | "-webkit-column-break-before"
                 | "-webkit-column-break-after"
                 | "-webkit-column-break-inside"
@@ -669,6 +670,9 @@ pub fn shorthand(
                 values.join(" ")
             })
         }
+        "offset" => Some(crate::motion_path::shorthand_css(&read(
+            &crate::motion_path::NAMES,
+        )?)),
         "columns" => {
             let values = read(&["column-width", "column-count", "column-height"])?;
             let main: Vec<&str> = values[..2]

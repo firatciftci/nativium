@@ -720,9 +720,14 @@ These properties are not supported:
 
 ## Motion Path
 
-These properties are not supported:
-
-`offset`, `offset-anchor`, `offset-distance`, `offset-path`, `offset-position`, `offset-rotate`
+| Property          | Values                                                                                                                                     | Not supported |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| `offset`          | Shorthand for `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor`, `offset-position`                                        |               |
+| `offset-anchor`   | `<position>`, `auto`                                                                                                                       |               |
+| `offset-distance` | `<length-percentage>`                                                                                                                      |               |
+| `offset-path`     | `<angle>`, `<basic-shape>`, `<coord-box>`, `<position>`, `<radial-extent>`, `<string>`, `at`, `contain`, `none`, `ray()`, `sides`, `url()` |               |
+| `offset-position` | `<position>`, `auto`, `normal`                                                                                                             |               |
+| `offset-rotate`   | `<angle>`, `auto`, `reverse`                                                                                                               |               |
 
 ## Other
 

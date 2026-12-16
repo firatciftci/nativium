@@ -767,7 +767,7 @@ impl Writer<'_> {
                 let matrix = paint::multiply(
                     &paint::multiply(
                         &paint::translation(x, y, 0.0),
-                        &paint::full_matrix(&style.paint, [width, height]),
+                        &paint::full_matrix(&style.paint, [width, height], None),
                     ),
                     &paint::translation(-x, -y, 0.0),
                 );

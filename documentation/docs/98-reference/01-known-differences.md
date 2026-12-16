@@ -14,6 +14,11 @@ This page doesn't list missing features. Those are in the references for [CSS pr
 
 - `:visited` never matches, so links always get their unvisited styles. Chrome matches it only for links to pages in the browser's history. `getComputedStyle` reports unvisited styles for those pages too
 
+## MathML and SVG animation
+
+- MathML doesn't render, so the text inside `<math>` shows as plain inline text. Render formulas with KaTeX or MathJax set to HTML output (which draws them with HTML and CSS)
+- SVG animation runs `<animate>`, `<animateTransform>`, and `<set>`, with time offsets in `begin` and `end`. The compiler warns about `<animateMotion>` and `<mpath>`, which don't move anything, and about `begin` or `end` values that the app ignores while it waits for an event or for another animation. To move an element along a path, use CSS `offset-path` with a CSS animation. To start an animation on an event, call `beginElement()` or `element.animate()` from the event's listener
+
 ## DOM and web APIs
 
 These are the ones you're most likely to see:

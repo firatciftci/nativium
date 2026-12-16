@@ -20,7 +20,7 @@ vi.mock("../../vite/src/web-support.json", () => ({
       "container-feature:stuck",
       "element:marquee",
       "element:mathml mi",
-      "element:svg animate",
+      "element:svg animateMotion",
       "media-feature:aspect-ratio",
       "media-feature:scripting",
       "selector:::first-line",
@@ -80,11 +80,11 @@ it("warns about elements the core lacks, in every namespace", () => {
   expect(
     html(`
 <marquee>A</marquee>
-<svg><animate /><foreignObject><p>B</p></foreignObject></svg>
+<svg><animateMotion /><foreignObject><p>B</p></foreignObject></svg>
 <math><mi>x</mi></math>
 <p>C</p>
 `),
-  ).toEqual(["<marquee>", "<animate>", "<mi>"]);
+  ).toEqual(["<marquee>", "<animateMotion>", "<mi>"]);
 });
 
 it("warns about attributes and static attribute values the core lacks", () => {
@@ -103,6 +103,22 @@ it("warns about attributes and static attribute values the core lacks", () => {
     "<div inert>",
     '<input type="week">',
     '<div popover="hint">',
+  ]);
+});
+
+it("warns about SMIL timing that waits for an event or another animation", () => {
+  expect(
+    flagged(`
+<svg>
+  <animate begin="0.5s; -1s" end="2s" />
+  <set begin="indefinite" />
+  <animate begin="click" />
+  <animateTransform end="spin.end + 1s" />
+</svg>
+`),
+  ).toEqual([
+    '<animate begin="click">',
+    '<animateTransform end="spin.end + 1s">',
   ]);
 });
 

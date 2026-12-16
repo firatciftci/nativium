@@ -3882,7 +3882,7 @@ impl<'a> Layout<'a> {
                 region.top = region.top.min(rect.top + border[0]);
                 region.bottom = region.bottom.max(rect.bottom + border[0]);
             }
-            let matrix = crate::paint::full_matrix(&style.paint, [width, height]);
+            let matrix = crate::paint::full_matrix(&style.paint, [width, height], None);
             let mut mapped = Rect {
                 left: f32::INFINITY,
                 right: f32::NEG_INFINITY,

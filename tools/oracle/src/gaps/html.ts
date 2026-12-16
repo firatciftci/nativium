@@ -553,6 +553,8 @@ function checkOf(item: Item): Check | null {
   };
 }
 
+const UNANIMATED = new Set(["element:svg animateMotion", "element:svg mpath"]);
+
 function coreResult(
   check: Check,
   observed: string | boolean | null,
@@ -564,9 +566,7 @@ function coreResult(
   const [expected = "", display = ""] = (item?.example ?? "").split("|", 2);
   if (expected === "HTMLUnknownElement") return false;
   const [name = "", ours = ""] = String(observed ?? "").split("|", 2);
-  return (
-    name === expected && ours === display && item?.group !== "svg-animations"
-  );
+  return name === expected && ours === display && !UNANIMATED.has(check.id);
 }
 
 export async function htmlCore(

@@ -245,7 +245,7 @@ impl Layout<'_> {
             return rect;
         }
         let size = self.state.boxes[b].layout.size;
-        let matrix = crate::paint::full_matrix(&style.paint, [size.width, size.height]);
+        let matrix = crate::paint::full_matrix(&style.paint, [size.width, size.height], None);
         let [a, b2, c, d, e, f] = crate::paint::affine(&matrix);
         let corners = [
             (rect[0], rect[1]),

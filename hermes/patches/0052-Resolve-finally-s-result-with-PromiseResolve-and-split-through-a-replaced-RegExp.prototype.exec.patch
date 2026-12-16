@@ -1,0 +1,230 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 10:06:06 -0500
+Subject: [PATCH] Resolve finally's result with PromiseResolve, and split
+ through a replaced RegExp.prototype.exec
+
+---
+ lib/InternalJavaScript/01-Promise.js   | 25 ++++++++------
+ lib/VM/JSLib/RegExp.cpp                | 23 ++++++++++--
+ test/hermes/promise-finally-resolve.js | 48 ++++++++++++++++++++++++++
+ test/hermes/regexp-split-exec.js       | 40 +++++++++++++++++++++
+ utils/testsuite/skiplist.json          |  2 --
+ 5 files changed, 122 insertions(+), 16 deletions(-)
+ create mode 100644 test/hermes/promise-finally-resolve.js
+ create mode 100644 test/hermes/regexp-split-exec.js
+
+diff --git a/lib/InternalJavaScript/01-Promise.js b/lib/InternalJavaScript/01-Promise.js
+index 0eabdf3e..385c830e 100644
+--- a/lib/InternalJavaScript/01-Promise.js
++++ b/lib/InternalJavaScript/01-Promise.js
+@@ -673,12 +673,7 @@
+         capability.reject(e);
+         return capability.promise;
+       }
+-      if (isPromise(ret) && ret.constructor === C) {
+-        return ret;
+-      }
+-      var resolved = newPromiseCapability(C);
+-      resolved.resolve(ret);
+-      return resolved.promise;
++      return promiseResolveWith(C, ret);
+     }
+ 
+     /* Prototype Methods */
+@@ -729,13 +724,11 @@
+         // constructors and are anonymous (array-literal element
+         // position avoids NamedEvaluation per §8.5.5). Per spec
+         // §27.2.5.3.1 step 4, the result of onFinally() is wrapped
+-        // via PromiseResolve(C, result) — delegating to C.resolve
+-        // covers that (it handles same-Promise short-circuit,
+-        // thenable assimilation, and value wrapping).
++        // via PromiseResolve(C, result), which never reads C.resolve.
+         var fns = [(value) => {
+-          return C.resolve(onFinally()).then(() => value);
++          return promiseResolveWith(C, onFinally()).then(() => value);
+         }, (reason) => {
+-          return C.resolve(onFinally()).then(() => { throw reason; });
++          return promiseResolveWith(C, onFinally()).then(() => { throw reason; });
+         }];
+         thenFinally = fns[0];
+         catchFinally = fns[1];
+@@ -761,6 +754,16 @@
+     configurable: true,
+   });
+ 
++  // Per spec §27.2.4.7.1 PromiseResolve(C, x).
++  function promiseResolveWith(C, x) {
++    if (isPromise(x) && x.constructor === C) {
++      return x;
++    }
++    var capability = newPromiseCapability(C);
++    capability.resolve(x);
++    return capability.promise;
++  }
++
+   // Per spec §7.3.22 SpeciesConstructor(O, %Promise%).
+   function speciesConstructor(O) {
+     var C = O.constructor;
+diff --git a/lib/VM/JSLib/RegExp.cpp b/lib/VM/JSLib/RegExp.cpp
+index 6d351452..fcddbc0c 100644
+--- a/lib/VM/JSLib/RegExp.cpp
++++ b/lib/VM/JSLib/RegExp.cpp
+@@ -2513,9 +2513,25 @@ CallResult<HermesValue> regExpPrototypeSymbolReplace(void *, Runtime &runtime) {
+   return StringPrimitive::createEfficient(runtime, accumulatedResult);
+ }
+ 
++/// \return whether RegExp.prototype.exec is still the built-in exec, so that
++/// a splitter that %RegExp% makes runs no JavaScript when it matches.
++static bool regExpPrototypeExecIsBuiltin(Runtime &runtime) {
++  auto proto = Handle<JSObject>::vmcast(&runtime.regExpPrototype);
++  NamedPropertyDescriptor desc;
++  if (!JSObject::getOwnNamedDescriptor(
++          proto, runtime, Predefined::getSymbolID(Predefined::exec), desc) ||
++      desc.flags.accessor)
++    return false;
++  auto *fn = dyn_vmcast<NativeFunction>(
++      JSObject::getNamedSlotValueUnsafe(*proto, runtime, desc)
++          .unboxToHV(runtime));
++  return fn && fn->getFunctionPtr() == regExpPrototypeExec;
++}
++
+ /// ES11.0 21.2.5.13
+-/// Note: with %RegExp% as the species constructor, this implementation searches
+-/// instead of calling exec at each index.
++/// Note: with %RegExp% as the species constructor and the built-in
++/// RegExp.prototype.exec, this implementation searches instead of calling exec
++/// at each index.
+ CallResult<HermesValue> regExpPrototypeSymbolSplit(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   GCScope gcScope{runtime};
+@@ -2567,7 +2583,8 @@ CallResult<HermesValue> regExpPrototypeSymbolSplit(void *, Runtime &runtime) {
+   lv.flags = std::move(flagsStrRes.getValue());
+ 
+   if ((*ctorRes).getHermesValue().getRaw() !=
+-      defaultConstructor.getHermesValue().getRaw()) {
++          defaultConstructor.getHermesValue().getRaw() ||
++      !regExpPrototypeExecIsBuiltin(runtime)) {
+     return regExpSplitWithSpecies(
+         runtime, regexp, lv.S, lv.flags, *ctorRes, args.getArgHandle(1));
+   }
+diff --git a/test/hermes/promise-finally-resolve.js b/test/hermes/promise-finally-resolve.js
+new file mode 100644
+index 00000000..58213706
+--- /dev/null
++++ b/test/hermes/promise-finally-resolve.js
+@@ -0,0 +1,48 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// Promise.prototype.finally and Promise.try resolve through PromiseResolve,
++// which never reads C.resolve, as the spec and V8 do. The expected output is
++// Chromium's.
++var __out = [];
++var origResolve = Promise.resolve;
++var resolveCalls = 0;
++Promise.resolve = function (v) { resolveCalls++; return origResolve.call(this, v); };
++function Sub(executor) { return Reflect.construct(Promise, [executor], Sub); }
++Object.setPrototypeOf(Sub, Promise);
++Sub.prototype = Object.create(Promise.prototype, { constructor: { value: Sub, writable: true, configurable: true } });
++Sub.resolve = function () { throw new Error("Sub.resolve called"); };
++var thenCalls = 0;
++var thenable = { then: function (r) { thenCalls++; r("thenable"); } };
++var p1 = origResolve.call(Promise, 1).finally(function () { return 5; });
++var p2 = Promise.reject(new Error("r")).finally(function () { return 6; });
++var p3 = Promise.try(function () { return 7; });
++var p4 = new Sub(function (r) { r(8); }).finally(function () { return 9; });
++var p5 = origResolve.call(Promise, 10).finally(function () { return thenable; });
++var p6 = origResolve.call(Promise, 11).finally(function () { throw new TypeError("in finally"); });
++var p7 = Promise.try.call(Sub, function () { return 12; });
++function settle(p) { return p.then(function (v) { return "fulfilled " + v; }, function (e) { return "rejected " + e.message; }); }
++var results = [];
++var chain = settle(p1);
++for (var p of [p2, p3, p4, p5, p6, p7]) chain = (function (next) { return chain.then(function (r) { results.push(r); return settle(next); }); })(p);
++chain.then(function (last) {
++  results.push(last);
++  Promise.resolve = origResolve;
++  __out.push("finally results: " + results.join(", "));
++  __out.push("Promise.resolve calls: " + resolveCalls);
++  __out.push("thenable then calls: " + thenCalls);
++  __out.push("p4 is Sub: " + (p4 instanceof Sub) + " p7 is Sub: " + (p7 instanceof Sub));
++  for (var line of __out) print(line);
++});
++
++// CHECK: finally results: fulfilled 1, rejected r, fulfilled 7, fulfilled 8, fulfilled 10, rejected in finally, fulfilled 12
++// CHECK-NEXT: Promise.resolve calls: 0
++// CHECK-NEXT: thenable then calls: 1
++// CHECK-NEXT: p4 is Sub: true p7 is Sub: true
+diff --git a/test/hermes/regexp-split-exec.js b/test/hermes/regexp-split-exec.js
+new file mode 100644
+index 00000000..a2653627
+--- /dev/null
++++ b/test/hermes/regexp-split-exec.js
+@@ -0,0 +1,40 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// RegExp.prototype[Symbol.split] calls a replaced RegExp.prototype.exec at
++// each index, as the spec and V8 do. The expected output is Chromium's.
++var __out = [];
++function show(label, f) { try { __out.push(label + ": " + f()); } catch (e) { __out.push(label + ": " + e.constructor.name + ": " + e.message); } }
++var origExec = RegExp.prototype.exec;
++function withExec(exec, f) { RegExp.prototype.exec = exec; try { return f(); } finally { RegExp.prototype.exec = origExec; } }
++show("split counts exec", function () { var calls = 0; var parts = withExec(function (s) { calls++; return origExec.call(this, s); }, function () { return "a,b,c".split(/,/); }); return calls + " " + JSON.stringify(parts); });
++show("split sees sticky", function () { var seen = []; withExec(function (s) { seen.push(this.sticky + "/" + this.lastIndex); return origExec.call(this, s); }, function () { return "ab-c".split(/-/); }); return seen.join(" "); });
++show("split with limit", function () { var calls = 0; var parts = withExec(function (s) { calls++; return origExec.call(this, s); }, function () { return "a,b,c,d".split(/,/, 2); }); return calls + " " + JSON.stringify(parts); });
++show("split exec null", function () { return JSON.stringify(withExec(function () { return null; }, function () { return "a,b".split(/,/); })); });
++show("split exec fake match", function () { return JSON.stringify(withExec(function (s) { if (this.lastIndex === 1) { this.lastIndex = 2; var m = ["x"]; m.index = 1; return m; } return null; }, function () { return "abc".split(/z/); })); });
++show("split exec throws", function () { return withExec(function () { throw new RangeError("boom"); }, function () { return "a,b".split(/,/); }); });
++show("split exec not callable", function () { return JSON.stringify(withExec(42, function () { return "a,b".split(/,/); })); });
++show("split exec accessor", function () { var calls = 0; Object.defineProperty(RegExp.prototype, "exec", { get: function () { calls++; return origExec; }, configurable: true }); try { "a,b".split(/,/); } finally { Object.defineProperty(RegExp.prototype, "exec", { value: origExec, writable: true, configurable: true }); } return calls; });
++show("split exec restored", function () { var calls = 0; withExec(function (s) { calls++; return origExec.call(this, s); }, function () { return 0; }); "a,b,c".split(/,/); return calls; });
++show("split empty string", function () { var calls = 0; var parts = withExec(function (s) { calls++; return origExec.call(this, s); }, function () { return "".split(/,/); }); return calls + " " + JSON.stringify(parts); });
++show("split own exec ignored", function () { var re = /,/; var calls = 0; re.exec = function (s) { calls++; return origExec.call(this, s); }; return calls + " " + JSON.stringify("a,b".split(re)); });
++for (var line of __out) print(line);
++
++// CHECK: split counts exec: 5 ["a","b","c"]
++// CHECK-NEXT: split sees sticky: true/0 true/1 true/2 true/3
++// CHECK-NEXT: split with limit: 4 ["a","b"]
++// CHECK-NEXT: split exec null: ["a,b"]
++// CHECK-NEXT: split exec fake match: ["a","c"]
++// CHECK-NEXT: split exec throws: RangeError: boom
++// CHECK-NEXT: split exec not callable: ["a","b"]
++// CHECK-NEXT: split exec accessor: 3
++// CHECK-NEXT: split exec restored: 0
++// CHECK-NEXT: split empty string: 1 [""]
++// CHECK-NEXT: split own exec ignored: 0 ["a","b"]
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index ac7f608a..62c02c66 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -438,7 +438,6 @@
+     "mjsunit/regress/regress-347262.js",
+     "mjsunit/regress/regress-3985.js",
+     "mjsunit/regress/regress-crbug-601617.js",
+-    "test262/test/built-ins/RegExp/prototype/Symbol.split/last-index-exceeds-str-size.js",
+     "mjsunit/regexp.js",
+     "mjsunit/regress/regress-396.js",
+     "mjsunit/compiler/debug-catch-prediction.js",
+@@ -4062,7 +4061,6 @@
+     "test262/test/language/statements/class/elements/new-sc-line-gen-rs-field-identifier.js"
+   ],
+   "unsupported_features": [
+-    "Promise.prototype.finally",
+     "caller",
+     "decorators",
+     "dynamic-import",
