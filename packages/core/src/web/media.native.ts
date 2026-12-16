@@ -67,6 +67,10 @@ export interface MediaCueRun {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  through: boolean;
+  color: Array<number>;
+  background: Array<number>;
+  size: number;
 }
 
 export interface MediaCue {

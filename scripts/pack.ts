@@ -166,6 +166,17 @@ for (const name of PREBUILT)
     throw new Error(
       `crates/node/npm/${name}/nativium.node is missing; download it from the windows workflow artifacts`,
     );
+run(process.execPath, ["scripts/hermes.ts", "install"], root);
+for (const compiler of [
+  "osx-bin/hermesc",
+  "linux64-bin/hermesc",
+  "win64-bin/hermesc.exe",
+  "win-arm64-bin/hermesc.exe",
+])
+  if (!existsSync(path.join(root, "packages", "cli", "hermesc", compiler)))
+    throw new Error(
+      `packages/cli/hermesc/${compiler} is missing; run pnpm hermes on a Mac`,
+    );
 await prepareFrameworks([
   "NativiumAudio",
   "NativiumGPU",

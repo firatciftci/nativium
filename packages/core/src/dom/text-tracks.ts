@@ -6,6 +6,7 @@ import {
   interfaces,
   onFlush,
   slots,
+  textQuery,
   watchAttributes,
   watchElements,
 } from "#renderer";
@@ -46,6 +47,27 @@ export type CueRun = {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  through: boolean;
+  color: Array<number>;
+  background: Array<number>;
+  size: number;
+};
+
+type CueNode = {
+  tag: string;
+  classes: Array<string>;
+  voice?: string;
+  lang: string;
+};
+
+type CueStyle = {
+  color: Array<number>;
+  background: Array<number>;
+  size: number;
+  weight: number;
+  italic: boolean;
+  underline: boolean;
+  through: boolean;
 };
 
 export type CueBox = {
@@ -1012,7 +1034,7 @@ function positionAlign(slot: CueState): string {
   return "center";
 }
 
-function cueBox(slot: CueState): CueBox {
+function cueBox(media: SNElement, slot: CueState): CueBox {
   const position = textPosition(slot);
   const align = positionAlign(slot);
   const maximum =
@@ -1026,7 +1048,7 @@ function cueBox(slot: CueState): CueBox {
     align === "line-left" ? 0 : align === "line-right" ? width : width / 2;
   const line = slot.line === "auto" ? (slot.snapToLines ? -1 : 100) : slot.line;
   return {
-    runs: cueRuns(slot.text),
+    runs: cueRuns(media, slot.text),
     left: position - offset,
     width,
     textAlign: slot.align,
@@ -1048,33 +1070,60 @@ export function displayCues(media: SNElement): Array<CueBox> {
       slot.track?.mode === "showing" &&
       (kind === "subtitles" || kind === "captions")
     )
-      boxes.push(cueBox(slot));
+      boxes.push(cueBox(media, slot));
   }
   return boxes;
 }
 
-function cueRuns(text: string): Array<CueRun> {
-  const runs: Array<CueRun> = [];
-  const open: Array<string> = [];
+function cueRuns(media: SNElement, text: string): Array<CueRun> {
+  const texts: Array<string> = [];
+  const paths: Array<Array<CueNode>> = [];
+  const open: Array<CueNode> = [];
   for (const [token, tag] of text.matchAll(CUE_TOKEN)) {
     if (tag === undefined) {
-      runs.push({
-        text: decode(token),
-        bold: open.includes("b"),
-        italic: open.includes("i"),
-        underline: open.includes("u"),
-      });
+      texts.push(decode(token));
+      paths.push([...open]);
       continue;
     }
     if (tag.startsWith("/")) {
-      const at = open.lastIndexOf(tag.slice(1).trim());
+      const name = tag.slice(1).trim();
+      const at = open.findLastIndex((node) => node.tag === name);
       if (at !== -1) open.length = at;
       continue;
     }
-    const [name = ""] = tag.split(/[ \t\n\f.]/u, 1);
-    if (TAGS.has(name)) open.push(name);
+    const [head = "", ...rest] = tag.split(/[ \t\n\f]/u);
+    const [name = "", ...classes] = head.split(".");
+    if (!TAGS.has(name)) continue;
+    const annotation = rest.join(" ").trim();
+    const lang = name === "lang" ? annotation : (open.at(-1)?.lang ?? "");
+    open.push({
+      tag: name,
+      classes: classes.filter((item) => item !== ""),
+      ...(name === "v" && { voice: annotation }),
+      lang,
+    });
   }
-  return runs;
+  const styles = media.isConnected
+    ? textQuery<Array<CueStyle>>({
+        op: "cue",
+        id: slots(media).nodeId,
+        runs: paths,
+      })
+    : null;
+  return texts.map((text, index) => {
+    const style = styles?.[index];
+    const tags = new Set(paths[index]?.map((node) => node.tag));
+    return {
+      text,
+      bold: style == null ? tags.has("b") : style.weight >= 600,
+      italic: style?.italic ?? tags.has("i"),
+      underline: style?.underline ?? tags.has("u"),
+      through: style?.through ?? false,
+      color: style?.color ?? [1, 1, 1, 1],
+      background: style?.background ?? [0, 0, 0, 0.8],
+      size: style?.size ?? 0,
+    };
+  });
 }
 
 const TIMESTAMP = /^(?:(\d{2,}):)?([0-5]\d):([0-5]\d)\.(\d{3})/u;

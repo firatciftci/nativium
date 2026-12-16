@@ -24,16 +24,24 @@ internal data class MediaCueRun(
   val bold: Boolean,
   val italic: Boolean,
   val underline: Boolean,
+  val through: Boolean,
+  val color: List<Double>,
+  val background: List<Double>,
+  val size: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.string(this.text)
     w.bool(this.bold)
     w.bool(this.italic)
     w.bool(this.underline)
+    w.bool(this.through)
+    w.array(this.color) { x1 -> this.f64(x1) }
+    w.array(this.background) { x1 -> this.f64(x1) }
+    w.f64(this.size)
   }
 
   companion object {
-    fun read(r: NativeReader): MediaCueRun = MediaCueRun(text = r.string(), bold = r.bool(), italic = r.bool(), underline = r.bool())
+    fun read(r: NativeReader): MediaCueRun = MediaCueRun(text = r.string(), bold = r.bool(), italic = r.bool(), underline = r.bool(), through = r.bool(), color = r.array { this.f64() }, background = r.array { this.f64() }, size = r.f64())
   }
 }
 
@@ -321,7 +329,7 @@ internal data class SnMediaSize(
   }
 }
 
-internal abstract class SnMediaSpec : NativeModule("sn.media", "0666bcc0343ae4ff") {
+internal abstract class SnMediaSpec : NativeModule("sn.media", "a76b04e8adddcfd1") {
   final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(DD)V", "(DZ)V", "(DI)[B", "(DZ)V", "(D)[B", "(DII)V", "(DILjava/nio/ByteBuffer;)V", "(DILjava/nio/ByteBuffer;)V", "", "", "", "", "", "", "", "", "", "", "", "", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {

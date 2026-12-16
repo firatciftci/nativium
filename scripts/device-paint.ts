@@ -24,6 +24,7 @@ type Shot = {
   hit?: string;
   panned?: [number, number];
   typed?: [number, number, number];
+  cue?: Buffer;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -258,6 +259,22 @@ details.marks[open] { anchor-name: --opened; }
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
 <span id="sn-field-text" style="position: fixed; left: 0; top: 0; opacity: 0; font: 16px sans-serif">hello</span>`;
+const CUE = `(() => {
+  document.body.replaceChildren();
+  const style = document.createElement("style");
+  style.textContent = "#sn-cue::cue { color: rgb(255 0 128); background: rgb(0 128 128); font-size: 24px }";
+  document.head.append(style);
+  const video = document.createElement("video");
+  video.id = "sn-cue";
+  video.muted = true;
+  video.style.cssText = "display: block; margin-top: 100px; width: 320px; height: 180px";
+  const track = video.addTextTrack("subtitles", "", "en");
+  track.mode = "showing";
+  track.addCue(new VTTCue(0, 600, "Nativium cue"));
+  video.addEventListener("loadedmetadata", () => { video.currentTime = 0.5; }, { once: true });
+  video.src = "/media/clip.mp4";
+  document.body.append(video);
+})()`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
   const host = document.createElement("div");
@@ -771,7 +788,19 @@ async function native(): Promise<Shot> {
       width("sn-field"),
       width("sn-field-text"),
     ];
-    return { ...measured, png, hit, panned, typed };
+    drive(devPort, CUE);
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await delay(500);
+      const shown = JSON.parse(
+        drive(
+          devPort,
+          'String(document.getElementById("sn-cue").textTracks[0].activeCues.length)',
+        ),
+      ) as string;
+      if (shown === "1") break;
+    }
+    await delay(1500);
+    return { ...measured, png, hit, panned, typed, cue: screen() };
   } finally {
     try {
       if (dev.pid != null) process.kill(-dev.pid);
@@ -862,6 +891,7 @@ try {
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
   writeFileSync(`${saved}-actual.png`, actual.png);
+  if (actual.cue != null) writeFileSync(`${saved}-cue.png`, actual.cue);
   if (expected.visible != null)
     writeFileSync(`${saved}-visible.png`, expected.visible);
   if (metrics != null) writeFileSync(`${saved}-metrics.png`, metrics.png);
@@ -888,9 +918,26 @@ try {
     `field-sizing: content grew from ${empty} to ${grown} for typed text ${text} wide\n`,
   );
   const isSized = Math.abs(grown - (empty - 1 + text)) <= 1;
+  const cued: [number, number] = [0, 0];
+  if (actual.cue != null) {
+    const shot = await decode(page, actual.cue);
+    const isNear = (at: number, [r, g, b]: [number, number, number]): boolean =>
+      Math.abs((shot.data[at] ?? 0) - r) <= 24 &&
+      Math.abs((shot.data[at + 1] ?? 0) - g) <= 24 &&
+      Math.abs((shot.data[at + 2] ?? 0) - b) <= 24;
+    for (let at = 0; at < shot.data.length; at += 4) {
+      if (isNear(at, [255, 0, 128])) cued[0] += 1;
+      if (isNear(at, [0, 128, 128])) cued[1] += 1;
+    }
+  }
+  process.stdout.write(
+    `::cue: ${cued[0]} text pixels in rgb(255 0 128) on ${cued[1]} background pixels in rgb(0 128 128)\n`,
+  );
+  const isCued = cued[0] > 100 && cued[1] > 1000;
   if (
     !isGated ||
     !isSized ||
+    !isCued ||
     actual.hit !== "the second child" ||
     lines.some((line) => !line.includes(": 0 wrong"))
   )
