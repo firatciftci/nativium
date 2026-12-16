@@ -143,6 +143,8 @@ const STATE_ATTRIBUTES: &[&str] = &[
     "multiple",
     "size",
     "label",
+    "selected",
+    "form",
 ];
 
 fn stale(code: u32, id: NodeId) {
@@ -1310,13 +1312,14 @@ impl Core {
         {
             self.changes.attributes.push(parent);
         }
+        let default_buttons = self.styler.dependencies().default_buttons;
         let mut current = Some(parent);
         while let Some(id) = current {
             if auto_direction(&self.tree, id).is_some()
-                || self
-                    .tree
-                    .element(id)
-                    .is_some_and(|element| element.tag == "select" && !element.svg)
+                || self.tree.element(id).is_some_and(|element| {
+                    !element.svg
+                        && (element.tag == "select" || default_buttons && element.tag == "form")
+                })
             {
                 self.invalidate(id, RESTYLE_SUBTREE);
             }
@@ -2118,6 +2121,9 @@ impl Core {
     fn attribute_changed(&mut self, id: NodeId, name: &str, before: &[String]) {
         if STATE_ATTRIBUTES.contains(&name) {
             self.element_changed(id);
+            if matches!(name, "type" | "form") && self.styler.dependencies().default_buttons {
+                self.content_changed(id);
+            }
             if self
                 .tree
                 .element(id)
@@ -2396,7 +2402,7 @@ impl Core {
                                 &animated,
                                 &initial,
                                 &env,
-                                Some(&select::PseudoElement::Placeholder),
+                                Some(&select::PseudoElement::Placeholder(false)),
                             );
                             animated.placeholder =
                                 Some(std::rc::Rc::new(style::Placeholder::of(&placeholder)));

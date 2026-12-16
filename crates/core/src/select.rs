@@ -63,6 +63,7 @@ pub enum PseudoClass {
     Disabled,
     Enabled,
     Checked,
+    Default,
     Placeholder,
     AnyLink,
     Defined,
@@ -168,7 +169,6 @@ pub fn rewrite_host_context(text: &str) -> std::borrow::Cow<'_, str> {
 const NEVER_PSEUDO_CLASSES: &[&str] = &[
     "visited",
     "target-within",
-    "default",
     "autofill",
     "-webkit-autofill",
     "picture-in-picture",
@@ -198,6 +198,7 @@ impl ToCss for PseudoClass {
             Self::Disabled => ":disabled",
             Self::Enabled => ":enabled",
             Self::Checked => ":checked",
+            Self::Default => ":default",
             Self::Placeholder => ":placeholder-shown",
             Self::AnyLink => ":any-link",
             Self::Defined => ":defined",
@@ -271,13 +272,13 @@ impl selectors::parser::NonTSPseudoClass for PseudoClass {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum PseudoElement {
     Before,
     After,
-    Placeholder,
+    Placeholder(bool),
     Marker,
-    FileSelectorButton,
+    FileSelectorButton(bool),
     PermissionIcon,
     Backdrop,
     Selection,
@@ -290,6 +291,20 @@ pub enum PseudoElement {
     Transition(Part, u32),
     Unrendered(&'static str),
 }
+
+impl PartialEq for PseudoElement {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Highlight(a), Self::Highlight(b)) => a == b,
+            (Self::ScrollButton(a), Self::ScrollButton(b)) => a == b,
+            (Self::Transition(a, b), Self::Transition(c, d)) => a == c && b == d,
+            (Self::Unrendered(a), Self::Unrendered(b)) => a == b,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+}
+
+impl Eq for PseudoElement {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
@@ -452,9 +467,11 @@ impl ToCss for PseudoElement {
         dest.write_str(match self {
             Self::Before => "::before",
             Self::After => "::after",
-            Self::Placeholder => "::placeholder",
+            Self::Placeholder(false) => "::placeholder",
+            Self::Placeholder(true) => "::-webkit-input-placeholder",
             Self::Marker => "::marker",
-            Self::FileSelectorButton => "::file-selector-button",
+            Self::FileSelectorButton(false) => "::file-selector-button",
+            Self::FileSelectorButton(true) => "::-webkit-file-upload-button",
             Self::PermissionIcon => "::permission-icon",
             Self::Backdrop => "::backdrop",
             Self::Selection => "::selection",
@@ -642,6 +659,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "enabled" => PseudoClass::Enabled,
             "checked" => PseudoClass::Checked,
             "placeholder-shown" => PseudoClass::Placeholder,
+            "default" => PseudoClass::Default,
             "any-link" | "link" | "-webkit-any-link" => PseudoClass::AnyLink,
             "defined" => PseudoClass::Defined,
             "read-write" => PseudoClass::ReadWrite,
@@ -727,14 +745,14 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         Ok(match &*name.to_ascii_lowercase() {
             "before" => PseudoElement::Before,
             "after" => PseudoElement::After,
-            "placeholder" => PseudoElement::Placeholder,
+            "placeholder" => PseudoElement::Placeholder(false),
+            "-webkit-input-placeholder" => PseudoElement::Placeholder(true),
             "marker" => PseudoElement::Marker,
             "backdrop" => PseudoElement::Backdrop,
             "selection" => PseudoElement::Selection,
             "first-letter" => PseudoElement::FirstLetter,
-            "file-selector-button" | "-webkit-file-upload-button" => {
-                PseudoElement::FileSelectorButton
-            }
+            "file-selector-button" => PseudoElement::FileSelectorButton(false),
+            "-webkit-file-upload-button" => PseudoElement::FileSelectorButton(true),
             "permission-icon" => PseudoElement::PermissionIcon,
             "scroll-marker-group" => PseudoElement::ScrollMarkerGroup,
             "scroll-marker" => PseudoElement::ScrollMarker,
@@ -925,6 +943,29 @@ impl<'a> El<'a> {
             };
             (name == outer && !inner.is_empty()).then(|| Name(inner.to_owned()))
         })
+    }
+
+    fn is_default(&self) -> bool {
+        let data = self.data();
+        if data.svg {
+            return false;
+        }
+        match &*data.tag {
+            "option" => data.attr("selected").is_some(),
+            "input"
+                if matches!(
+                    data.attr("type").map(str::to_ascii_lowercase).as_deref(),
+                    Some("checkbox" | "radio")
+                ) =>
+            {
+                data.attr("checked").is_some()
+            }
+            _ => {
+                is_submit_button(self.tree, self.id)
+                    && form_owner(self.tree, self.id)
+                        .is_some_and(|form| first_submit(self.tree, form) == Some(self.id))
+            }
+        }
     }
 
     fn is_required_control(&self) -> bool {
@@ -1155,6 +1196,7 @@ impl selectors::Element for El<'_> {
             PseudoClass::Placeholder => {
                 data.attr("placeholder").is_some() && data.attr("value").is_none_or(str::is_empty)
             }
+            PseudoClass::Default => self.is_default(),
             PseudoClass::AnyLink => {
                 matches!(&*data.tag, "a" | "area") && data.attr("href").is_some()
             }
@@ -1427,4 +1469,59 @@ mod tests {
             assert!(parse_list(selector).is_none(), "{selector}");
         }
     }
+}
+
+fn is_submit_button(tree: &crate::tree::Tree, id: NodeId) -> bool {
+    let Some(element) = tree.element(id).filter(|element| !element.svg) else {
+        return false;
+    };
+    let kind = element.attr("type").map(str::to_ascii_lowercase);
+    match element.tag.as_str() {
+        "button" => !matches!(kind.as_deref(), Some("reset" | "button")),
+        "input" => matches!(kind.as_deref(), Some("submit" | "image")),
+        _ => false,
+    }
+}
+
+fn form_owner(tree: &crate::tree::Tree, id: NodeId) -> Option<NodeId> {
+    let is_form = |id: NodeId| {
+        tree.element(id)
+            .is_some_and(|element| !element.svg && element.tag == "form")
+    };
+    if let Some(wanted) = tree.element(id)?.attr("form") {
+        let mut stack = vec![dom_root(tree, id)];
+        while let Some(at) = stack.pop() {
+            stack.extend(tree.dom_element_children(at));
+            if is_form(at) && tree.element(at).and_then(|form| form.attr("id")) == Some(wanted) {
+                return Some(at);
+            }
+        }
+        return None;
+    }
+    std::iter::successors(tree.dom_parent(id), |&at| tree.dom_parent(at)).find(|&at| is_form(at))
+}
+
+fn dom_root(tree: &crate::tree::Tree, id: NodeId) -> NodeId {
+    std::iter::successors(Some(id), |&at| tree.dom_parent(at))
+        .last()
+        .unwrap_or(id)
+}
+
+fn first_submit(tree: &crate::tree::Tree, form: NodeId) -> Option<NodeId> {
+    let scope = if tree.element(form)?.attr("id").is_some() {
+        dom_root(tree, form)
+    } else {
+        form
+    };
+    let mut stack: Vec<NodeId> = tree.dom_element_children(scope).collect();
+    stack.reverse();
+    while let Some(at) = stack.pop() {
+        if is_submit_button(tree, at) && form_owner(tree, at) == Some(form) {
+            return Some(at);
+        }
+        let start = stack.len();
+        stack.extend(tree.dom_element_children(at));
+        stack[start..].reverse();
+    }
+    None
 }

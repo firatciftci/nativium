@@ -864,6 +864,7 @@ pub struct LayoutState {
     pub surfaces: HashSet<NodeId>,
     pub top_layer: Vec<NodeId>,
     anchor_index: anchored::Index,
+    oof_area: Option<(usize, Size<f32>)>,
     pub scrolled: HashMap<NodeId, (f32, f32)>,
     anchored: HashMap<NodeId, anchored::Anchored>,
     implicit_anchors: HashMap<NodeId, NodeId>,

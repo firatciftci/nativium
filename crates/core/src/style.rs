@@ -5592,6 +5592,7 @@ pub struct Dependencies {
     pub relative: bool,
     pub ancestor_states: bool,
     pub focus_within: bool,
+    pub default_buttons: bool,
     pub containers: bool,
     pub query_units: bool,
     pub snaps: bool,
@@ -6728,6 +6729,7 @@ impl Styler {
                     );
                     dependencies.relative |= text.contains(":has(");
                     dependencies.focus_within |= text.contains(":focus-within");
+                    dependencies.default_buttons |= text.contains(":default");
                     dependencies.ancestor_states |= [
                         ":active",
                         ":focus-within",

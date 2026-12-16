@@ -285,9 +285,23 @@ impl Layout<'_> {
         };
         let outer = self.state.boxes.get(parent)?;
         let outer_style = outer.element.and_then(|element| self.style(element))?;
-        let [width, height] = [outer.layout.size.width, outer.layout.size.height];
+        let border: [f32; 4] = std::array::from_fn(|side| outer_style.border(side));
+        let (width, height, padding) = match self.state.oof_area {
+            Some((cb, area)) if cb == parent => (
+                area.width + border[1] + border[3],
+                area.height + border[0] + border[2],
+                std::array::from_fn(|side| super::used(outer_style.padding[side], area.width)),
+            ),
+            _ => {
+                let padding = outer.layout.padding;
+                (
+                    outer.layout.size.width,
+                    outer.layout.size.height,
+                    [padding.top, padding.right, padding.bottom, padding.left],
+                )
+            }
+        };
         let radii = crate::ffi::corner_radii(outer_style, width, height, |_| false);
-        let padding = outer.layout.padding;
         let url = match path {
             crate::motion_path::OffsetPath::Url(target, _) => node
                 .element
@@ -300,8 +314,8 @@ impl Layout<'_> {
                 element: [node.layout.location.x, node.layout.location.y],
                 size: [node.layout.size.width, node.layout.size.height],
                 container: [width, height],
-                border: std::array::from_fn(|side| outer_style.border(side)),
-                padding: [padding.top, padding.right, padding.bottom, padding.left],
+                border,
+                padding,
                 radii: std::array::from_fn(|at| [radii[at * 2], radii[at * 2 + 1]]),
                 url: url.unwrap_or_default(),
             },
@@ -413,6 +427,7 @@ impl Layout<'_> {
     ) -> OofBoxLayout {
         let b = usize::from(candidate.node);
         self.state.boxes[b].laid_in = cb;
+        self.state.oof_area = Some((cb, area_size));
         let mut candidate = candidate;
         if self.state.boxes[b]
             .element
