@@ -8,7 +8,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
-import { adbPath, emulator } from "./adb.ts";
+import { adbPath, emulator, prepareChrome, releaseChrome } from "./adb.ts";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Bitmap = { data: Buffer; width: number; height: number };
@@ -39,7 +39,6 @@ if (serial == null && udid == null)
   );
 const platform = serial == null ? "ios" : "android";
 const CHROME = "com.android.chrome";
-const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
 const PROBES = `<style>
 #sn-paint * { box-sizing: content-box; }
 .g { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; align-items: flex-start; }
@@ -487,10 +486,7 @@ function overlay(
 }
 
 async function chrome(): Promise<Shot> {
-  shell(
-    `echo '_ --disable-fre --no-default-browser-check --no-first-run' > ${CHROME_FLAGS}`,
-  );
-  shell("am", "set-debug-app", "--persistent", CHROME);
+  prepareChrome(serial, CHROME);
   const forward = output(adb, [
     "-s",
     serial ?? "",
@@ -536,8 +532,7 @@ async function chrome(): Promise<Shot> {
     }
   } finally {
     shell("am", "force-stop", CHROME);
-    shell("am", "clear-debug-app");
-    shell("rm", "-f", CHROME_FLAGS);
+    releaseChrome(serial);
     output(adb, ["-s", serial ?? "", "forward", "--remove", `tcp:${forward}`]);
   }
 }
