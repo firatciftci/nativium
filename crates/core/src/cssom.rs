@@ -1119,6 +1119,7 @@ enum Kind {
     Variant,
     BorderImage,
     Offset,
+    Same,
 }
 
 struct Shorthand {
@@ -1221,6 +1222,13 @@ macro_rules! sh {
 }
 
 static SHORTHANDS: &[Shorthand] = &[
+    sh!(
+        "marker",
+        Same,
+        ["marker-start", "marker-mid", "marker-end"],
+        [],
+        [0, 1, 2]
+    ),
     sh!(
         "offset",
         Offset,
@@ -1958,6 +1966,10 @@ fn expand(shorthand: &Shorthand, value: &str) -> Option<Vec<(String, String)>> {
                 .map(|(longhand, part)| longhand_value(longhand, &part).filter(|v| !is_wide(v)))
                 .collect::<Option<_>>()?
         }
+        Kind::Same => {
+            let value = longhand_value(shorthand.longhands[0], value).filter(|v| !is_wide(v))?;
+            vec![value; shorthand.longhands.len()]
+        }
         Kind::Pair => {
             let parts = texts(&nodes);
             let (a, b) = match parts.as_slice() {
@@ -2592,6 +2604,10 @@ fn serialize_shorthand(shorthand: &Shorthand, values: &[&str]) -> Option<String>
         return None;
     }
     match shorthand.kind {
+        Kind::Same => values
+            .iter()
+            .all(|value| *value == values[0])
+            .then(|| values[0].to_owned()),
         Kind::Box => Some(collapse(values)),
         Kind::Pair => {
             if shorthand.name == "contain-intrinsic-size" || values[0] == values[1] {

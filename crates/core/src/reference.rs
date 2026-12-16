@@ -790,7 +790,7 @@ impl Painter<'_> {
         let transform = matrix.pre_concat(affine(command.path.transform));
         let paint = Paint {
             shader,
-            anti_alias: true,
+            anti_alias: command.path.rule & crate::vector::ALIASED == 0,
             ..Paint::default()
         };
         if command.kind == SN_SVG_FILL {
@@ -1671,7 +1671,7 @@ fn affine(values: [f32; 6]) -> Transform {
 }
 
 fn rule(rule: u8) -> FillRule {
-    if rule == 1 {
+    if rule & 1 == 1 {
         FillRule::EvenOdd
     } else {
         FillRule::Winding

@@ -736,6 +736,60 @@ impl Writer<'_> {
             attribute(out, "stroke-dasharray", &dashes.join(" "));
             attribute(out, "stroke-dashoffset", &length(svg.dashoffset));
         }
+        if matches!(
+            element.tag.as_str(),
+            "path" | "line" | "polyline" | "polygon"
+        ) {
+            for (name, target) in crate::svg::MARKERS.iter().zip(&svg.markers) {
+                if let Some(target) = target.as_deref().filter(|target| target.starts_with('#')) {
+                    attribute(out, name, &format!("url({target})"));
+                }
+            }
+        }
+        if let Some(order) = svg.paint_order {
+            let words: Vec<&str> = order
+                .iter()
+                .map(|index| crate::svg::PAINT_ORDER[usize::from(*index)])
+                .collect();
+            attribute(out, "paint-order", &words.join(" "));
+        }
+        if svg.shape_rendering != 0 {
+            attribute(
+                out,
+                "shape-rendering",
+                crate::svg::SHAPE_RENDERINGS[usize::from(svg.shape_rendering)],
+            );
+        }
+        if element.tag == "filter" || element.tag.starts_with("fe") {
+            attribute(
+                out,
+                "color-interpolation-filters",
+                if svg.color_interpolation_filters == 1 {
+                    "sRGB"
+                } else {
+                    "linearRGB"
+                },
+            );
+        }
+        if matches!(element.tag.as_str(), "feFlood" | "feDropShadow") {
+            let color = svg.flood_color.resolve(current);
+            attribute(out, "flood-color", &hex(color));
+            attribute(
+                out,
+                "flood-opacity",
+                &(svg.flood_opacity * color.a).to_string(),
+            );
+        }
+        if matches!(
+            element.tag.as_str(),
+            "feDiffuseLighting" | "feSpecularLighting"
+        ) {
+            attribute(
+                out,
+                "lighting-color",
+                &hex(svg.lighting_color.resolve(current)),
+            );
+        }
         if size.is_none() && style.opacity < 1.0 {
             attribute(out, "opacity", &style.opacity.to_string());
         }
@@ -1182,6 +1236,8 @@ fn object_boxes(text: &str) -> HashMap<String, [[f32; 4]; 2]> {
     }
     out
 }
+
+pub const ALIASED: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shape {
@@ -1870,7 +1926,12 @@ impl Flattener<'_> {
             usvg::FillRule::NonZero => 0,
             usvg::FillRule::EvenOdd => 1,
         });
-        let shape = self.shape(&data, affine(shape_transform), rule);
+        let aliased = if path.rendering_mode().use_shape_antialiasing() {
+            0
+        } else {
+            ALIASED
+        };
+        let shape = self.shape(&data, affine(shape_transform), rule | aliased);
         let fill = |this: &mut Self| {
             let Some(fill) = path.fill() else { return };
             if let Some(paint) = this.paint(
@@ -2554,7 +2615,7 @@ impl DisplayList {
     fn contains(&self, shape: &Shape, x: f32, y: f32) -> bool {
         self.path(shape)
             .and_then(|path| path.transform(skia(&shape.transform)))
-            .is_some_and(|path| crate::canvas::path::contains(&path, x, y, shape.rule == 1))
+            .is_some_and(|path| crate::canvas::path::contains(&path, x, y, shape.rule & 1 == 1))
     }
 
     fn touches(&self, command: &Command, x: f32, y: f32, rule: HitRule) -> bool {

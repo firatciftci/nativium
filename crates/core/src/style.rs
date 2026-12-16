@@ -750,6 +750,7 @@ pub struct ComputedStyle {
     pub field_sizing_content: bool,
     pub user_select: u8,
     pub user_modify: u8,
+    pub user_drag: u8,
     pub snap: Rc<Snap>,
     pub multicol: Rc<Multicol>,
     pub anchoring: Rc<anchored::Anchoring>,
@@ -1245,6 +1246,7 @@ impl ComputedStyle {
             field_sizing_content: false,
             user_select: 0,
             user_modify: 0,
+            user_drag: 0,
             snap: Rc::new(Snap::default()),
             anchoring: Rc::default(),
             multicol: Rc::new(Multicol::default()),
@@ -1471,6 +1473,7 @@ fn touch_action_css(action: u8) -> String {
 }
 
 pub const USER_SELECT: [&str; 4] = ["auto", "none", "text", "all"];
+const USER_DRAG: [&str; 3] = ["auto", "none", "element"];
 const USER_MODIFY: [&str; 3] = ["read-only", "read-write", "read-write-plaintext-only"];
 pub const POINTER_EVENTS: [&str; 11] = [
     "auto",
@@ -2467,6 +2470,10 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         ],
         "position-try" => anchored::expand_try(value).unwrap_or_default(),
         "columns" => multicol::expand(value, keyword),
+        "marker" => crate::svg::MARKERS
+            .iter()
+            .map(|name| ((*name).to_owned(), value.to_owned()))
+            .collect(),
         "offset" => crate::motion_path::expand(value, &Units::viewport([0.0; 2], 16.0), keyword)
             .unwrap_or_default(),
         "outline" => {
@@ -3121,6 +3128,7 @@ impl ComputedStyle {
             "field-sizing" => self.field_sizing_content = from.field_sizing_content,
             "user-select" => self.user_select = from.user_select,
             "-webkit-user-modify" => self.user_modify = from.user_modify,
+            "-webkit-user-drag" => self.user_drag = from.user_drag,
             "-webkit-line-break" => self.line_break = from.line_break,
             "object-position" => self.object_position = from.object_position,
             "z-index" => self.z_index = from.z_index,
@@ -3905,6 +3913,16 @@ impl ComputedStyle {
                 self.pointer_events = index as u8;
                 true
             }
+            "-webkit-user-drag" => {
+                let Some(index) = USER_DRAG
+                    .iter()
+                    .position(|known| known.eq_ignore_ascii_case(value))
+                else {
+                    return false;
+                };
+                self.user_drag = index as u8;
+                true
+            }
             "-webkit-user-modify" => {
                 let Some(index) = USER_MODIFY
                     .iter()
@@ -4549,6 +4567,7 @@ impl ComputedStyle {
             .to_owned(),
             "user-select" => USER_SELECT[usize::from(self.user_select)].to_owned(),
             "-webkit-user-modify" => USER_MODIFY[usize::from(self.user_modify)].to_owned(),
+            "-webkit-user-drag" => USER_DRAG[usize::from(self.user_drag)].to_owned(),
             "-webkit-line-break" => self.line_break.name().to_owned(),
             "object-fit" => ObjectFit::KEYWORDS
                 .iter()

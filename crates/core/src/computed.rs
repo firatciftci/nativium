@@ -480,6 +480,7 @@ pub fn is_shorthand(name: &str) -> bool {
                 | "column-rule"
                 | "columns"
                 | "offset"
+                | "marker"
                 | "-webkit-column-break-before"
                 | "-webkit-column-break-after"
                 | "-webkit-column-break-inside"
@@ -668,6 +669,14 @@ pub fn shorthand(
                 format!("{} {}", values[0], values[2])
             } else {
                 values.join(" ")
+            })
+        }
+        "marker" => {
+            let values = read(&crate::svg::MARKERS)?;
+            Some(if values.iter().all(|value| *value == values[0]) {
+                values[0].clone()
+            } else {
+                String::new()
             })
         }
         "offset" => Some(crate::motion_path::shorthand_css(&read(

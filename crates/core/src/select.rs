@@ -1449,28 +1449,6 @@ pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> 
     Some(found)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::parse_list;
-
-    #[test]
-    fn parses_scroll_pseudos() {
-        for selector in [
-            ".s::scroll-marker-group",
-            ".s::scroll-button(*)",
-            ".s::scroll-button(inline-start):disabled",
-            "div::scroll-marker:target-current",
-            "div::scroll-marker:target-before:hover",
-            ".s::column::scroll-marker",
-        ] {
-            assert!(parse_list(selector).is_some(), "{selector}");
-        }
-        for selector in [".s::scroll-button()", ".s::scroll-button(sideways)"] {
-            assert!(parse_list(selector).is_none(), "{selector}");
-        }
-    }
-}
-
 fn is_submit_button(tree: &crate::tree::Tree, id: NodeId) -> bool {
     let Some(element) = tree.element(id).filter(|element| !element.svg) else {
         return false;
@@ -1524,4 +1502,26 @@ fn first_submit(tree: &crate::tree::Tree, form: NodeId) -> Option<NodeId> {
         stack[start..].reverse();
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_list;
+
+    #[test]
+    fn parses_scroll_pseudos() {
+        for selector in [
+            ".s::scroll-marker-group",
+            ".s::scroll-button(*)",
+            ".s::scroll-button(inline-start):disabled",
+            "div::scroll-marker:target-current",
+            "div::scroll-marker:target-before:hover",
+            ".s::column::scroll-marker",
+        ] {
+            assert!(parse_list(selector).is_some(), "{selector}");
+        }
+        for selector in [".s::scroll-button()", ".s::scroll-button(sideways)"] {
+            assert!(parse_list(selector).is_none(), "{selector}");
+        }
+    }
 }

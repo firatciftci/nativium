@@ -72,8 +72,8 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
     repeat(reader.int()) {
       when (val kind = reader.int()) {
         FILL, STROKE -> {
-          val (path, transform) = reader.path()
-          val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+          val (path, transform, aliased) = reader.path()
+          val paint = Paint(if (aliased) 0 else Paint.ANTI_ALIAS_FLAG)
           reader.paint(paint)
           if (kind == STROKE) {
             paint.style = Paint.Style.STROKE
@@ -268,10 +268,11 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
       return Color.argb(channel(a), channel(r), channel(g), channel(b))
     }
 
-    fun path(): Pair<Path, Matrix> {
+    fun path(): Triple<Path, Matrix, Boolean> {
       val transform = matrix()
       val path = Path()
-      path.fillType = if (int() == 1) Path.FillType.EVEN_ODD else Path.FillType.WINDING
+      val rule = int()
+      path.fillType = if ((rule and 1) == 1) Path.FillType.EVEN_ODD else Path.FillType.WINDING
       val verbs = IntArray(int()) { int() }
       val points = FloatArray(int() * 2) { float() }
       var point = 0
@@ -285,7 +286,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
           else -> path.close()
         }
       }
-      return path to transform
+      return Triple(path, transform, (rule and 2) == 2)
     }
 
     fun textPaint(): Paint? = Paint().also(::paint).takeIf { it.shader != null || Color.alpha(it.color) > 0 }

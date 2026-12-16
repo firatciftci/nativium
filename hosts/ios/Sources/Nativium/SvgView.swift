@@ -62,8 +62,8 @@ enum SvgPaint {
 }
 
 enum SvgCommand {
-  case fill(CGPath, CGAffineTransform, SvgPaint, evenOdd: Bool)
-  case stroke(CGPath, CGAffineTransform, SvgPaint, width: CGFloat, cap: CGLineCap, join: CGLineJoin, miter: CGFloat, dashes: Array<CGFloat>, phase: CGFloat)
+  case fill(CGPath, CGAffineTransform, SvgPaint, evenOdd: Bool, aliased: Bool)
+  case stroke(CGPath, CGAffineTransform, SvgPaint, width: CGFloat, cap: CGLineCap, join: CGLineJoin, miter: CGFloat, dashes: Array<CGFloat>, phase: CGFloat, aliased: Bool)
   case push(opacity: CGFloat, clip: CGPath?)
   case pop
   case image(CGImage?, CGRect)
@@ -148,14 +148,14 @@ struct SvgDrawing {
     case 0:
       return .fill(
         path(command.path, transformed: false), affine(command.path.transform), paint(command.paint),
-        evenOdd: command.path.rule == 1)
+        evenOdd: command.path.rule & 1 == 1, aliased: command.path.rule & 2 == 2)
     case 1:
       let dashes = UnsafeBufferPointer(start: command.dashes, count: command.dash_count).map { CGFloat($0) }
       return .stroke(
         path(command.path, transformed: false), affine(command.path.transform), paint(command.paint),
         width: CGFloat(command.width), cap: [.butt, .round, .square][Int(min(command.cap, 2))],
         join: [.miter, .round, .bevel][Int(min(command.join, 2))], miter: CGFloat(command.miter), dashes: dashes,
-        phase: CGFloat(command.dash_offset))
+        phase: CGFloat(command.dash_offset), aliased: command.path.rule & 2 == 2)
     case 6:
       let bytes = UnsafeBufferPointer(start: command.text, count: command.text_len)
       return .text(
@@ -177,7 +177,7 @@ struct SvgDrawing {
       return .image(bitmap(command), rect)
     case 2:
       let shapes = UnsafeBufferPointer(start: command.clips, count: command.clip_count)
-      let clip = shapes.union { path($0, transformed: true).normalized(using: $0.rule == 1 ? .evenOdd : .winding) }
+      let clip = shapes.union { path($0, transformed: true).normalized(using: $0.rule & 1 == 1 ? .evenOdd : .winding) }
       return .push(opacity: CGFloat(command.opacity), clip: clip)
     default: return .pop
     }
@@ -211,7 +211,7 @@ extension SvgDrawing {
     for count in UnsafeBufferPointer(start: clip.levels, count: clip.level_count) {
       let level = UnsafeBufferPointer(rebasing: paths[start..<min(start + count, paths.count)])
       start += count
-      let union = level.union { path($0, transformed: true).normalized(using: $0.rule == 1 ? .evenOdd : .winding) }
+      let union = level.union { path($0, transformed: true).normalized(using: $0.rule & 1 == 1 ? .evenOdd : .winding) }
       let covered = union ?? CGMutablePath()
       out = out.map { $0.intersection(covered) } ?? covered
     }
@@ -285,14 +285,16 @@ extension SvgDrawing {
     var layers: Array<Bool> = []
     for (index, command) in commands.enumerated() {
       switch command {
-      case .fill(let path, let transform, let paint, let evenOdd):
+      case .fill(let path, let transform, let paint, let evenOdd, let aliased):
         context.saveGState()
+        context.setShouldAntialias(!aliased)
         context.concatenate(transform)
         context.addPath(path)
         Self.fill(context, paint, rule: evenOdd ? .evenOdd : .winding)
         context.restoreGState()
-      case .stroke(let path, let transform, let paint, let width, let cap, let join, let miter, let dashes, let phase):
+      case .stroke(let path, let transform, let paint, let width, let cap, let join, let miter, let dashes, let phase, let aliased):
         context.saveGState()
+        context.setShouldAntialias(!aliased)
         context.concatenate(transform)
         context.addPath(path)
         context.setLineWidth(width)

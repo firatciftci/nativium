@@ -58,6 +58,77 @@ pub struct Svg {
     pub writing_mode: u8,
     pub text_orientation: u8,
     pub text_combine: bool,
+    pub markers: [Option<Rc<str>>; 3],
+    pub paint_order: Option<[u8; 3]>,
+    pub shape_rendering: u8,
+    pub color_interpolation: u8,
+    pub color_interpolation_filters: u8,
+    pub color_rendering: u8,
+    pub buffered_rendering: u8,
+    pub flood_color: ColorValue,
+    pub flood_opacity: f32,
+    pub lighting_color: ColorValue,
+}
+
+pub const MARKERS: [&str; 3] = ["marker-start", "marker-mid", "marker-end"];
+pub const PAINT_ORDER: [&str; 3] = ["fill", "stroke", "markers"];
+pub const SHAPE_RENDERINGS: [&str; 4] =
+    ["auto", "optimizeSpeed", "crispEdges", "geometricPrecision"];
+pub const COLOR_INTERPOLATIONS: [&str; 3] = ["auto", "sRGB", "linearRGB"];
+pub const COLOR_RENDERINGS: [&str; 3] = ["auto", "optimizeSpeed", "optimizeQuality"];
+pub const BUFFERED_RENDERINGS: [&str; 3] = ["auto", "dynamic", "static"];
+
+fn marker(value: &str) -> Option<Option<Rc<str>>> {
+    if value.eq_ignore_ascii_case("none") {
+        return Some(None);
+    }
+    let inner = value.strip_prefix("url(")?.strip_suffix(')')?.trim();
+    let inner = inner
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .or_else(|| {
+            inner
+                .strip_prefix('\'')
+                .and_then(|rest| rest.strip_suffix('\''))
+        })
+        .unwrap_or(inner);
+    Some(Some(Rc::from(inner)))
+}
+
+fn paint_order(value: &str) -> Option<Option<[u8; 3]>> {
+    if value.eq_ignore_ascii_case("normal") {
+        return Some(None);
+    }
+    let mut order: Vec<u8> = Vec::new();
+    for word in value.split_ascii_whitespace() {
+        let index = keyword(&PAINT_ORDER, word)?;
+        if order.contains(&index) {
+            return None;
+        }
+        order.push(index);
+    }
+    if order.is_empty() {
+        return None;
+    }
+    order.extend(
+        (0..3)
+            .filter(|index| !order.contains(index))
+            .collect::<Vec<u8>>(),
+    );
+    Some(Some([order[0], order[1], order[2]]))
+}
+
+fn paint_order_css(order: Option<[u8; 3]>) -> String {
+    let Some([first, second, _]) = order else {
+        return "normal".to_owned();
+    };
+    let implied = (0..3).find(|index| *index != first);
+    let mut out = PAINT_ORDER[usize::from(first)].to_owned();
+    if Some(second) != implied {
+        out.push(' ');
+        out.push_str(PAINT_ORDER[usize::from(second)]);
+    }
+    out
 }
 
 impl Default for Svg {
@@ -76,6 +147,16 @@ impl Default for Svg {
             dashoffset: Len::ZERO,
             non_scaling_stroke: false,
             stop_color: ColorValue::Rgba(Rgba::BLACK),
+            markers: [None, None, None],
+            paint_order: None,
+            shape_rendering: 0,
+            color_interpolation: 1,
+            color_interpolation_filters: 2,
+            color_rendering: 0,
+            buffered_rendering: 0,
+            flood_color: ColorValue::Rgba(Rgba::BLACK),
+            flood_opacity: 1.0,
+            lighting_color: ColorValue::Rgba(Rgba::WHITE),
             stop_opacity: 1.0,
             transform_box: 0,
             cx: Len::ZERO,
@@ -121,6 +202,12 @@ impl Svg {
             writing_mode: parent.writing_mode,
             text_orientation: parent.text_orientation,
             text_combine: parent.text_combine,
+            markers: parent.markers.clone(),
+            paint_order: parent.paint_order,
+            shape_rendering: parent.shape_rendering,
+            color_interpolation: parent.color_interpolation,
+            color_interpolation_filters: parent.color_interpolation_filters,
+            color_rendering: parent.color_rendering,
             ..Self::default()
         };
         if reset == **parent {
@@ -142,7 +229,15 @@ pub const TRANSFORM_BOXES: [&str; 5] = [
     "border-box",
 ];
 
-pub const INHERITED: [&str; 20] = [
+pub const INHERITED: [&str; 28] = [
+    "marker-start",
+    "marker-mid",
+    "marker-end",
+    "paint-order",
+    "shape-rendering",
+    "color-interpolation",
+    "color-interpolation-filters",
+    "color-rendering",
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -206,7 +301,19 @@ pub const ALIGNMENTS: [(&str, u8); 12] = [
 
 pub const GEOMETRY: [&str; 8] = ["cx", "cy", "r", "rx", "ry", "x", "y", "d"];
 
-pub const PRESENTATION: [&str; 34] = [
+pub const PRESENTATION: [&str; 46] = [
+    "marker-start",
+    "marker-mid",
+    "marker-end",
+    "paint-order",
+    "shape-rendering",
+    "color-interpolation",
+    "color-interpolation-filters",
+    "color-rendering",
+    "buffered-rendering",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -262,7 +369,19 @@ pub fn is_longhand(name: &str) -> bool {
     INHERITED.contains(&name)
         || matches!(
             name,
-            "vector-effect"
+            "marker-start"
+                | "marker-mid"
+                | "marker-end"
+                | "paint-order"
+                | "shape-rendering"
+                | "color-interpolation"
+                | "color-interpolation-filters"
+                | "color-rendering"
+                | "buffered-rendering"
+                | "flood-color"
+                | "flood-opacity"
+                | "lighting-color"
+                | "vector-effect"
                 | "stop-color"
                 | "stop-opacity"
                 | "transform-box"
@@ -270,7 +389,7 @@ pub fn is_longhand(name: &str) -> bool {
                 | "baseline-shift"
                 | "alignment-baseline"
         )
-        || crate::mask::LONGHANDS.contains(&name)
+        || crate::mask::handles(name)
         || GEOMETRY.contains(&name)
 }
 
@@ -509,6 +628,34 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
         "stop-color" => values::color(value, Rgba::BLACK, dark)
             .map(|v| svg.stop_color = v)
             .is_some(),
+        "marker-start" | "marker-mid" | "marker-end" => marker(value)
+            .map(|v| svg.markers[MARKERS.iter().position(|known| *known == name).unwrap_or(0)] = v)
+            .is_some(),
+        "paint-order" => paint_order(value).map(|v| svg.paint_order = v).is_some(),
+        "shape-rendering" => keyword(&SHAPE_RENDERINGS, value)
+            .map(|v| svg.shape_rendering = v)
+            .is_some(),
+        "color-interpolation" => keyword(&COLOR_INTERPOLATIONS, value)
+            .map(|v| svg.color_interpolation = v)
+            .is_some(),
+        "color-interpolation-filters" => keyword(&COLOR_INTERPOLATIONS, value)
+            .map(|v| svg.color_interpolation_filters = v)
+            .is_some(),
+        "color-rendering" => keyword(&COLOR_RENDERINGS, value)
+            .map(|v| svg.color_rendering = v)
+            .is_some(),
+        "buffered-rendering" => keyword(&BUFFERED_RENDERINGS, value)
+            .map(|v| svg.buffered_rendering = v)
+            .is_some(),
+        "flood-color" => values::color(value, Rgba::BLACK, dark)
+            .map(|v| svg.flood_color = v)
+            .is_some(),
+        "flood-opacity" => fraction(value, units)
+            .map(|v| svg.flood_opacity = v)
+            .is_some(),
+        "lighting-color" => values::color(value, Rgba::WHITE, dark)
+            .map(|v| svg.lighting_color = v)
+            .is_some(),
         "transform-box" => keyword(&TRANSFORM_BOXES, value)
             .map(|v| svg.transform_box = v)
             .is_some(),
@@ -536,7 +683,7 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
                 false
             }
         }
-        _ if crate::mask::LONGHANDS.contains(&name) => {
+        _ if crate::mask::handles(name) => {
             with_mask(svg, |mask| crate::mask::set(mask, name, value, units, dark))
         }
         "clip-rule" => keyword(&FILL_RULES, value)
@@ -625,6 +772,20 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
         "stroke-dasharray" => svg.dasharray = from.dasharray.clone(),
         "vector-effect" => svg.non_scaling_stroke = from.non_scaling_stroke,
         "stop-color" => svg.stop_color = from.stop_color,
+        "marker-start" => svg.markers[0].clone_from(&from.markers[0]),
+        "marker-mid" => svg.markers[1].clone_from(&from.markers[1]),
+        "marker-end" => svg.markers[2].clone_from(&from.markers[2]),
+        "paint-order" => svg.paint_order = from.paint_order,
+        "shape-rendering" => svg.shape_rendering = from.shape_rendering,
+        "color-interpolation" => svg.color_interpolation = from.color_interpolation,
+        "color-interpolation-filters" => {
+            svg.color_interpolation_filters = from.color_interpolation_filters;
+        }
+        "color-rendering" => svg.color_rendering = from.color_rendering,
+        "buffered-rendering" => svg.buffered_rendering = from.buffered_rendering,
+        "flood-color" => svg.flood_color = from.flood_color,
+        "flood-opacity" => svg.flood_opacity = from.flood_opacity,
+        "lighting-color" => svg.lighting_color = from.lighting_color,
         "transform-box" => svg.transform_box = from.transform_box,
         "cx" => svg.cx = from.cx,
         "cy" => svg.cy = from.cy,
@@ -638,7 +799,7 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
             svg.clip_path.clone_from(&from.clip_path);
             svg.clip_shape.clone_from(&from.clip_shape);
         }
-        _ if crate::mask::LONGHANDS.contains(&name) => {
+        _ if crate::mask::handles(name) => {
             with_mask(svg, |mask| {
                 crate::mask::copy(
                     mask,
@@ -707,6 +868,29 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
         }
         .to_owned(),
         "stop-color" => svg.stop_color.resolve(current).to_css(),
+        "marker-start" | "marker-mid" | "marker-end" => {
+            match &svg.markers[MARKERS.iter().position(|known| *known == name).unwrap_or(0)] {
+                Some(url) => format!("url(\"{url}\")"),
+                None => "none".to_owned(),
+            }
+        }
+        "paint-order" => paint_order_css(svg.paint_order),
+        "shape-rendering" => {
+            SHAPE_RENDERINGS[usize::from(svg.shape_rendering)].to_ascii_lowercase()
+        }
+        "color-interpolation" => {
+            COLOR_INTERPOLATIONS[usize::from(svg.color_interpolation)].to_ascii_lowercase()
+        }
+        "color-interpolation-filters" => {
+            COLOR_INTERPOLATIONS[usize::from(svg.color_interpolation_filters)].to_ascii_lowercase()
+        }
+        "color-rendering" => {
+            COLOR_RENDERINGS[usize::from(svg.color_rendering)].to_ascii_lowercase()
+        }
+        "buffered-rendering" => BUFFERED_RENDERINGS[usize::from(svg.buffered_rendering)].to_owned(),
+        "flood-color" => svg.flood_color.resolve(current).to_css(),
+        "flood-opacity" => number(svg.flood_opacity),
+        "lighting-color" => svg.lighting_color.resolve(current).to_css(),
         "transform-box" => TRANSFORM_BOXES[usize::from(svg.transform_box)].to_owned(),
         "cx" => svg.cx.css(),
         "cy" => svg.cy.css(),
@@ -724,7 +908,7 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
             (None, Some(shape)) => shape.css(),
             (None, None) => "none".to_owned(),
         },
-        _ if crate::mask::LONGHANDS.contains(&name) => crate::mask::css_value(
+        _ if crate::mask::handles(name) => crate::mask::css_value(
             svg.mask.as_deref().unwrap_or(&crate::mask::Mask::default()),
             name,
             current,

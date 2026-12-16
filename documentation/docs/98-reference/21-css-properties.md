@@ -61,7 +61,9 @@ These properties are not supported:
 | `background-color`           | `<color>`                                                                                                                                                   |               |
 | `background-image`           | `<image>`, `none`                                                                                                                                           |               |
 | `background-origin`          | `<visual-box>`                                                                                                                                              |               |
-| `background-position`        | `left`                                                                                                                                                      |               |
+| `background-position`        | Shorthand for `background-position-x`, `background-position-y`                                                                                              |               |
+| `background-position-x`      | `<length-percentage>`, `center`, `left`, `right`                                                                                                            |               |
+| `background-position-y`      | `<length-percentage>`, `bottom`, `center`, `top`                                                                                                            |               |
 | `background-repeat`          | `<repeat-style>`                                                                                                                                            |               |
 | `background-size`            | `<bg-size>`                                                                                                                                                 |               |
 | `border`                     | Shorthand for `border-width`, `border-style`, `border-color`                                                                                                |               |
@@ -99,7 +101,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`background-attachment`, `background-position-x`, `background-position-y`, `border-shape`, `corner-block-end-shape`, `corner-block-start-shape`, `corner-bottom-left-shape`, `corner-bottom-right-shape`, `corner-bottom-shape`, `corner-end-end-shape`, `corner-end-start-shape`, `corner-inline-end-shape`, `corner-inline-start-shape`, `corner-left-shape`, `corner-right-shape`, `corner-shape`, `corner-start-end-shape`, `corner-start-start-shape`, `corner-top-left-shape`, `corner-top-right-shape`, `corner-top-shape`
+`background-attachment`, `border-shape`, `corner-block-end-shape`, `corner-block-start-shape`, `corner-bottom-left-shape`, `corner-bottom-right-shape`, `corner-bottom-shape`, `corner-end-end-shape`, `corner-end-start-shape`, `corner-inline-end-shape`, `corner-inline-start-shape`, `corner-left-shape`, `corner-right-shape`, `corner-shape`, `corner-start-end-shape`, `corner-start-start-shape`, `corner-top-left-shape`, `corner-top-right-shape`, `corner-top-shape`
 
 ## CSS Basic User Interface
 
@@ -700,14 +702,14 @@ These properties are not supported:
 
 ## Filter Effects
 
-| Property          | Values                        | Not supported |
-| ----------------- | ----------------------------- | ------------- |
-| `backdrop-filter` | `<filter-value-list>`, `none` |               |
-| `filter`          | `<filter-value-list>`, `none` |               |
-
-These properties are not supported:
-
-`color-interpolation-filters`, `flood-color`, `flood-opacity`, `lighting-color`
+| Property                      | Values                        | Not supported |
+| ----------------------------- | ----------------------------- | ------------- |
+| `backdrop-filter`             | `<filter-value-list>`, `none` |               |
+| `color-interpolation-filters` | `auto`, `linearRGB`, `sRGB`   |               |
+| `filter`                      | `<filter-value-list>`, `none` |               |
+| `flood-color`                 | `<color>`                     |               |
+| `flood-opacity`               | `<'opacity'>`                 |               |
+| `lighting-color`              | `<color>`                     |               |
 
 ## MathML
 
@@ -741,11 +743,10 @@ These properties are not supported:
 | `-webkit-text-combine`         | `none`                   |               |
 | `-webkit-text-orientation`     | `vertical-right`         |               |
 | `-webkit-text-security`        | `none`                   |               |
+| `-webkit-user-drag`            | `auto`                   |               |
 | `-webkit-writing-mode`         | `horizontal-tb`          |               |
-
-These properties are not supported:
-
-`buffered-rendering`, `color-rendering`
+| `buffered-rendering`           | `auto`                   |               |
+| `color-rendering`              | `auto`                   |               |
 
 ## Pointer Events
 
@@ -755,38 +756,41 @@ These properties are not supported:
 
 ## Scalable Vector Graphics
 
-| Property            | Values                                                                              | Not supported |
-| ------------------- | ----------------------------------------------------------------------------------- | ------------- |
-| `cx`                | `<length-percentage>`                                                               |               |
-| `cy`                | `<length-percentage>`                                                               |               |
-| `d`                 | `none`                                                                              |               |
-| `dominant-baseline` | `alphabetic`, `auto`, `central`, `hanging`, `ideographic`, `mathematical`, `middle` |               |
-| `fill`              | `<paint>`                                                                           |               |
-| `fill-opacity`      | `<'opacity'>`                                                                       |               |
-| `fill-rule`         | `evenodd`, `nonzero`                                                                |               |
-| `r`                 | `<length-percentage>`                                                               |               |
-| `rx`                | `<length-percentage>`, `auto`                                                       |               |
-| `ry`                | `<length-percentage>`, `auto`                                                       |               |
-| `stop-color`        | `<'color'>`                                                                         |               |
-| `stop-opacity`      | `<'opacity'>`                                                                       |               |
-| `stroke`            | `<paint>`                                                                           |               |
-| `stroke-dasharray`  | `<length-percentage>`, `<number>`, `none`                                           |               |
-| `stroke-dashoffset` | `<length-percentage>`, `<number>`                                                   |               |
-| `stroke-linecap`    | `butt`, `round`, `square`                                                           |               |
-| `stroke-linejoin`   | `bevel`, `miter`, `round`                                                           |               |
-| `stroke-miterlimit` | `<number>`                                                                          |               |
-| `stroke-opacity`    | `<'opacity'>`                                                                       |               |
-| `stroke-width`      | `<length-percentage>`, `<line-width>`, `<number>`                                   |               |
-| `text-anchor`       | `end`, `middle`, `start`                                                            |               |
-| `text-rendering`    | Accepted, with no effect                                                            |               |
-| `vector-effect`     | `non-scaling-stroke`, `none`                                                        |               |
-| `visibility`        | `collapse`, `hidden`, `visible`                                                     |               |
-| `x`                 | `<length-percentage>`                                                               |               |
-| `y`                 | `<length-percentage>`                                                               |               |
-
-These properties are not supported:
-
-`color-interpolation`, `marker`, `marker-end`, `marker-mid`, `marker-start`, `paint-order`, `shape-rendering`
+| Property              | Values                                                                              | Not supported |
+| --------------------- | ----------------------------------------------------------------------------------- | ------------- |
+| `color-interpolation` | `auto`, `linearRGB`, `sRGB`                                                         |               |
+| `cx`                  | `<length-percentage>`                                                               |               |
+| `cy`                  | `<length-percentage>`                                                               |               |
+| `d`                   | `none`                                                                              |               |
+| `dominant-baseline`   | `alphabetic`, `auto`, `central`, `hanging`, `ideographic`, `mathematical`, `middle` |               |
+| `fill`                | `<paint>`                                                                           |               |
+| `fill-opacity`        | `<'opacity'>`                                                                       |               |
+| `fill-rule`           | `evenodd`, `nonzero`                                                                |               |
+| `marker`              | Shorthand for `marker-start`, `marker-mid`, `marker-end`                            |               |
+| `marker-end`          | `none`                                                                              |               |
+| `marker-mid`          | `none`                                                                              |               |
+| `marker-start`        | `none`                                                                              |               |
+| `paint-order`         | `fill`, `markers`, `normal`, `stroke`                                               |               |
+| `r`                   | `<length-percentage>`                                                               |               |
+| `rx`                  | `<length-percentage>`, `auto`                                                       |               |
+| `ry`                  | `<length-percentage>`, `auto`                                                       |               |
+| `shape-rendering`     | `auto`, `crispEdges`, `geometricPrecision`, `optimizeSpeed`                         |               |
+| `stop-color`          | `<'color'>`                                                                         |               |
+| `stop-opacity`        | `<'opacity'>`                                                                       |               |
+| `stroke`              | `<paint>`                                                                           |               |
+| `stroke-dasharray`    | `<length-percentage>`, `<number>`, `none`                                           |               |
+| `stroke-dashoffset`   | `<length-percentage>`, `<number>`                                                   |               |
+| `stroke-linecap`      | `butt`, `round`, `square`                                                           |               |
+| `stroke-linejoin`     | `bevel`, `miter`, `round`                                                           |               |
+| `stroke-miterlimit`   | `<number>`                                                                          |               |
+| `stroke-opacity`      | `<'opacity'>`                                                                       |               |
+| `stroke-width`        | `<length-percentage>`, `<line-width>`, `<number>`                                   |               |
+| `text-anchor`         | `end`, `middle`, `start`                                                            |               |
+| `text-rendering`      | Accepted, with no effect                                                            |               |
+| `vector-effect`       | `non-scaling-stroke`, `none`                                                        |               |
+| `visibility`          | `collapse`, `hidden`, `visible`                                                     |               |
+| `x`                   | `<length-percentage>`                                                               |               |
+| `y`                   | `<length-percentage>`                                                               |               |
 
 ## Scroll-driven Animations
 
@@ -855,6 +859,8 @@ These properties are not supported:
 | `-webkit-mask-image`                 | `none`                                                                                                                                                                                                                        |               |
 | `-webkit-mask-origin`                | `content-box`                                                                                                                                                                                                                 |               |
 | `-webkit-mask-position`              | `left`                                                                                                                                                                                                                        |               |
+| `-webkit-mask-position-x`            | `0%`                                                                                                                                                                                                                          |               |
+| `-webkit-mask-position-y`            | `0%`                                                                                                                                                                                                                          |               |
 | `-webkit-mask-repeat`                | `repeat`                                                                                                                                                                                                                      |               |
 | `-webkit-mask-size`                  | `1px`                                                                                                                                                                                                                         |               |
 | `-webkit-order`                      | `1`                                                                                                                                                                                                                           |               |

@@ -4879,8 +4879,39 @@ impl Core {
         if name == "perspective-origin"
             && !matches!(
                 self.tag(id),
-                Some("stop" | "title" | "desc" | "metadata" | "style" | "script" | "foreignObject")
+                Some(
+                    "stop"
+                        | "title"
+                        | "desc"
+                        | "metadata"
+                        | "style"
+                        | "script"
+                        | "foreignObject"
+                        | "animate"
+                        | "animateMotion"
+                        | "animateTransform"
+                        | "set"
+                        | "mpath"
+                        | "view"
+                        | "feDistantLight"
+                        | "fePointLight"
+                        | "feSpotLight"
+                        | "feFuncR"
+                        | "feFuncG"
+                        | "feFuncB"
+                        | "feFuncA"
+                        | "feMergeNode"
+                )
             )
+            && self.tag(id).is_some_and(|tag| {
+                let in_filter = self
+                    .tree
+                    .node(id)
+                    .parent
+                    .and_then(|parent| self.tag(parent))
+                    == Some("filter");
+                tag.starts_with("fe") == in_filter
+            })
             && self.tree.svg_root(id).is_some_and(|root| root != id)
             && std::iter::successors(Some(id), |&node| self.tree.node(node).parent).all(|node| {
                 self.style(node)
