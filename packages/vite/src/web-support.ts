@@ -1,5 +1,10 @@
 import type { ChildNode, Root } from "postcss";
-import { binding, SVG_INTERFACES } from "@nativium/core/internal/build";
+import {
+  binding,
+  SMIL_TAGS,
+  SVG_INTERFACES,
+  timeList,
+} from "@nativium/core/internal/build";
 import { parse } from "postcss";
 import parser from "postcss-selector-parser";
 import support from "./web-support.json" with { type: "json" };
@@ -299,4 +304,20 @@ export function unsupportedAttribute(
           ]),
     ]),
   );
+}
+
+export function unsupportedTiming(
+  element: string,
+  name: string,
+  value: string | null,
+  start: number,
+): Array<Unsupported> {
+  if (
+    value == null ||
+    !SMIL_TAGS.has(element) ||
+    (name !== "begin" && name !== "end") ||
+    timeList(value).isPlain
+  )
+    return [];
+  return [{ kind: "css", feature: `<${element} ${name}="${value}">`, start }];
 }
