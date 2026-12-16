@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: layout units at the device scale
+
+- Taffy now resolves percentages and distributes free space in Blink's `LayoutUnit` (1/64 of a device pixel). Before this, results carried f32 noise at 2.625x: Floating UI read 158.00003052 from `getBoundingClientRect` where Chrome reads 158.
+- A percentage resolves the way Blink's `MinimumValueForLength` does: the basis is rounded to layout units, multiplied by the percentage in float, and truncated. The rule applies to widths, heights, insets, padding, and margins, including margins that resolve through `resolve_to_option`.
+- Flex items share free space the way Blink's `LineFlexer` does: items are visited in reverse order, each takes its factor's share of the running total, rounded to a layout unit, and the last item visited takes what is left. Shrinking uses the scaled shrink factors in the same way.
+- Flexible grid tracks expand the way Blink's `ExpandFlexibleTracks` does: each track takes `fr size * flex + leftover` truncated to a layout unit, with the remainder carried to the next track.
+- `getBoundingClientRect`, `getClientRects`, `clientWidth`, and `clientHeight` convert device layout units to CSS pixels the way Blink does. Under a transform that only translates, the result is exact. `getClientRects` converts each edge of a quad on its own, so a width is the difference of two converted edges. Elements under other transforms keep the f32 result of the transform math, which can differ from Chrome by less than 0.0001 px.
+- `clientWidth`, `clientHeight`, `scrollWidth`, and `scrollHeight` are 0 for inline boxes that aren't replaced, the same as in Chrome. An element's own scroll size no longer includes its own transform.
+- `tools/oracle/test/layout-units.test.ts` compares fractional geometry with Chromium at 2.625x and 3x and requires exact matches.
+
 ### 2026-12-14: Change array by copy
 
 - Hermes patch `0050` adds `Array.prototype.toSorted` and the typed array `toReversed`, `toSorted`, and `with`, so the globals no longer load their core-js modules. The typed array methods make a new array of the same type, without `Symbol.species`, as the spec says. `sort` and `toSorted` throw V8's TypeError when the comparison function is neither a function nor `undefined`.

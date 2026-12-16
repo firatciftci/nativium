@@ -173,18 +173,15 @@ it("places the inline SVG children that the tree exposes", async () => {
   const chart = app.rect(byClass(app, "chart"));
   const bar = named(root, "graphics-symbol", "Bar");
   const point = named(root, "button", "Point");
-  expect(bar.rect).toEqual({
-    x: chart.x + 10,
-    y: chart.y + 10,
-    width: 20,
-    height: 30,
-  });
-  expect(point.rect).toEqual({
-    x: chart.x + 50,
-    y: chart.y + 5,
-    width: 20,
-    height: 20,
-  });
+  for (const [node, x, y, width, height] of [
+    [bar, 10, 10, 20, 30],
+    [point, 50, 5, 20, 20],
+  ] as const) {
+    expect(node.rect?.x).toBeCloseTo(chart.x + x, 4);
+    expect(node.rect?.y).toBeCloseTo(chart.y + y, 4);
+    expect(node.rect?.width).toBe(width);
+    expect(node.rect?.height).toBe(height);
+  }
   await app.destroy();
 });
 

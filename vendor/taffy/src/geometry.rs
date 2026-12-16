@@ -769,5 +769,6 @@ pub struct MinMax<Min, Max> {
 }
 
 fn layout_floor(value: f32) -> f32 {
-    (value * 64.0 + 1e-3).floor() / 64.0
+    let units = crate::util::layout_units();
+    (value * units + 1e-3).floor() / units
 }

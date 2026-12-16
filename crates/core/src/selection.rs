@@ -100,8 +100,26 @@ impl Core {
 
     fn part(&self, run: &Run, from: f32, to: f32) -> Option<Frame> {
         let matrix = self.matrix(run.index, true)?;
-        let (left, right) = (from.min(to), from.max(to));
-        let height = self.render[run.index].frame.height;
+        let frame = &self.render[run.index].frame;
+        let height = frame.height;
+        let (left, right) = if from.min(to) <= 0.0 && from.max(to) >= run.width {
+            (0.0, frame.width)
+        } else {
+            (
+                crate::device::floor_unit(from.min(to)),
+                crate::device::ceil_unit(f64::from(from.max(to))),
+            )
+        };
+        if paint::is_translation(&matrix) {
+            let x = crate::device::client(matrix[6] + left);
+            let y = crate::device::client(matrix[7]);
+            return Some(Frame {
+                x,
+                y,
+                width: crate::device::client(matrix[6] + right) - x,
+                height: crate::device::client(matrix[7] + height) - y,
+            });
+        }
         let moved = paint::project(&matrix, &paint::shift(left, 0.0));
         let [x, y, width, height] = paint::extent(&moved, right - left, height);
         Some(Frame {
@@ -873,6 +891,9 @@ impl Core {
                 }
                 json!(out)
             }
+            Some("client") => self
+                .client_box(number("id") as NodeId)
+                .map_or(Value::Null, |size| json!(size)),
             Some("offset") => match self.offset(number("id") as NodeId) {
                 Some(offset) => json!([
                     offset.parent.map_or(-1.0, f64::from),
