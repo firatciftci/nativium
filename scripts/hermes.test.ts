@@ -11,7 +11,12 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { expect, it } from "vitest";
-import { DEVICE_SYMBOLS, pruneHermes } from "./hermes.ts";
+import {
+  DEVICE_SYMBOLS,
+  hermesKey,
+  installHermes,
+  pruneHermes,
+} from "./hermes.ts";
 
 const NOW = Date.UTC(2026, 11, 13);
 const HOUR = 60 * 60 * 1000;
@@ -74,4 +79,23 @@ it("refuses an unknown command instead of building", () => {
   );
   expect(status).not.toBe(0);
   expect(stderr).toContain("unknown command key");
+});
+
+it("installs from an empty cache when every stamp already has the key", () => {
+  const checkout = mkdtempSync(path.join(os.tmpdir(), "hermes-checkout-"));
+  const empty = mkdtempSync(path.join(os.tmpdir(), "hermes-cache-"));
+  mkdirSync(path.join(checkout, "hermes", "patches"), { recursive: true });
+  writeFileSync(path.join(checkout, "hermes", "patches", "0001-a.patch"), "a");
+  const stamps = [
+    "hosts/ios/Frameworks/hermes/KEY",
+    "hosts/android/hermes/KEY",
+    "packages/cli/hermesc/KEY",
+  ];
+  for (const stamp of stamps) {
+    mkdirSync(path.dirname(path.join(checkout, stamp)), { recursive: true });
+    writeFileSync(path.join(checkout, stamp), hermesKey(checkout));
+  }
+  expect(() => installHermes(checkout, empty)).not.toThrow();
+  writeFileSync(path.join(checkout, stamps[1]!), key(1));
+  expect(() => installHermes(checkout, empty)).toThrow("isn't built yet");
 });

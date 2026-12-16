@@ -101,17 +101,17 @@ function artifacts(): string {
   return path.join(cache, hermesKey());
 }
 
-export function installHermes(): void {
-  const key = hermesKey();
-  const out = artifacts();
-  if (!existsSync(path.join(out, "DONE")))
-    throw new Error(`Hermes ${key} isn't built yet; run pnpm hermes`);
+export function installHermes(checkout = root, directory = cache): void {
+  const key = hermesKey(checkout);
+  const out = path.join(directory, key);
   for (const { stamp, files } of INSTALLS) {
-    const stampPath = path.join(root, stamp);
+    const stampPath = path.join(checkout, stamp);
     if (existsSync(stampPath) && readFileSync(stampPath, "utf8") === key)
       continue;
+    if (!existsSync(path.join(out, "DONE")))
+      throw new Error(`Hermes ${key} isn't built yet; run pnpm hermes`);
     for (const [from, to] of files) {
-      const target = path.join(root, to);
+      const target = path.join(checkout, to);
       rmSync(target, { recursive: true, force: true });
       mkdirSync(path.dirname(target), { recursive: true });
       cpSync(path.join(out, from), target, { recursive: true });
