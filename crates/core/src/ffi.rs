@@ -89,6 +89,7 @@ pub struct SnMeasured {
     pub underline_thickness: f32,
     pub cap_height: f32,
     pub used: [f32; 2],
+    pub typo: [f32; 2],
 }
 
 pub type SnMeasure =
@@ -651,6 +652,7 @@ impl TextMeasurer for Callback {
             underline_thickness: measured.underline_thickness,
             cap_height: measured.cap_height,
             used: measured.used,
+            typo: measured.typo,
         }
     }
 }

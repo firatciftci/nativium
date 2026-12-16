@@ -17,7 +17,7 @@ import java.nio.ByteBuffer
 internal class NativeHost(private val view: NativiumView, baseURL: String, url: String) : NativeSink, NetworkSink {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
-  private val measured = FloatArray(14)
+  private val measured = FloatArray(16)
   private val cookies = Clients.cookies(view.context)
 
   init {

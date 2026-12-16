@@ -19,6 +19,7 @@ pub struct Measured {
     pub underline_thickness: f32,
     pub cap_height: f32,
     pub used: [f32; 2],
+    pub typo: [f32; 2],
 }
 
 pub trait TextMeasurer {
@@ -356,6 +357,7 @@ impl TextMeasurer for Ahem {
             underline_thickness: size * 0.05,
             cap_height: size * 0.8,
             used: [0.0, 0.0],
+            typo: [0.0, 0.0],
         }
     }
 

@@ -135,7 +135,7 @@ pub(super) struct Fragment {
 }
 
 pub(super) struct Inline {
-    text: String,
+    pub(super) text: String,
     source: Vec<u32>,
     items: Vec<Item>,
     boxes: Vec<InlineBox>,
