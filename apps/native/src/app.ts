@@ -3,7 +3,6 @@ import {
   openPermissionSettings,
   permissionDetails,
 } from "@nativium/core/native";
-import "./app.css";
 import type { Meter } from "./meter.native.ts";
 import type { Slider } from "./slider.native.ts";
 import Contacts from "./contacts.native.ts";

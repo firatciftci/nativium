@@ -20,6 +20,11 @@ const apps = import.meta.glob<Setup>(
   { import: "default" },
 );
 
+const styles = import.meta.glob<string>("../../../apps/*/src/app.css", {
+  import: "default",
+  query: "?inline",
+});
+
 function nameOf(file: string): string {
   const stem = file.slice(file.lastIndexOf("/") + 1, file.lastIndexOf("."));
   return file.startsWith("../a11y/") ? `a11y:${stem}` : stem;
@@ -33,11 +38,13 @@ for (const [file, load] of Object.entries(markup)) {
     setup: setup == null ? null : await setup(),
   }));
 }
-for (const [file, load] of Object.entries(apps))
+for (const [file, load] of Object.entries(apps)) {
+  const style = styles[file.replace(/app\.ts$/, "app.css")];
   loaders.set(`app:${file.split("/").at(-3) ?? file}`, async () => ({
-    html: "",
+    html: style == null ? "" : `<style>${await style()}</style>`,
     setup: await load(),
   }));
+}
 
 export const fixtureNames: ReadonlyArray<string> = [...loaders.keys()];
 

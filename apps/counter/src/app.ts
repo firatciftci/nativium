@@ -1,5 +1,3 @@
-import "./app.css";
-
 export default function app(body: HTMLElement): () => void {
   body.innerHTML = `<main><h1>Counter</h1> <p class="count">0</p> <div class="actions"><button class="secondary">−</button> <button class="plus">+</button></div> <button class="reset" disabled>Reset</button></main>`;
   const count = body.querySelector(".count");

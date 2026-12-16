@@ -1,4 +1,3 @@
-import "./app.css";
 import { Feed } from "./feed.ts";
 import { post } from "./post.ts";
 

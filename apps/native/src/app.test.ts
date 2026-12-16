@@ -1,3 +1,4 @@
+import "./app.css";
 import type { Headless, HeadlessViewContext } from "@nativium/core/headless";
 import { launch } from "@nativium/core/headless";
 import { expect, it } from "vitest";

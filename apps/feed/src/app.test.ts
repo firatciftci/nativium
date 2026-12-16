@@ -1,3 +1,4 @@
+import "./app.css";
 import type { Headless } from "@nativium/core/headless";
 import { launch as start } from "@nativium/core/headless";
 import { afterEach, expect, it, vi } from "vitest";

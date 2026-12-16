@@ -1,3 +1,4 @@
+import "./app.css";
 import { launch } from "@nativium/core/headless";
 import { expect, it } from "vitest";
 import start from "./app.ts";

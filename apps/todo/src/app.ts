@@ -1,5 +1,4 @@
 import type { Filter, Todo } from "./todos.ts";
-import "./app.css";
 import { Todos } from "./todos.ts";
 
 const FILTERS: Array<[Filter, string]> = [

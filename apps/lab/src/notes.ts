@@ -5,6 +5,7 @@ export default function notes(root: HTMLElement): void {
   const input = one<HTMLInputElement>(root, ".note-input");
   const list = one(root, ".notes");
   const store = new Notes(() => {
+    if (!list.isConnected) return;
     list.hidden = !store.isLoaded;
     const rows: Array<HTMLElement> = [];
     for (const note of store.items) {
