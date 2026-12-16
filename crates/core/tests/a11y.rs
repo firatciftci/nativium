@@ -163,6 +163,27 @@ fn tables_become_layout_tables_without_data_signals() {
 }
 
 #[test]
+fn a_table_keeps_its_caption_before_the_header_group_across_blank_text() {
+    let mut ops = Ops::new();
+    let table = ops.element(BODY, "table", &[]);
+    ops.text(table, "\n");
+    let caption = ops.element(table, "caption", &[]);
+    ops.text(caption, "Caption");
+    ops.text(table, "\n");
+    let body = ops.element(table, "tbody", &[]);
+    let row = ops.element(body, "tr", &[]);
+    let cell = ops.element(row, "td", &[]);
+    ops.text(cell, "Cell");
+    ops.text(table, "\n");
+    let head = ops.element(table, "thead", &[]);
+    let head_row = ops.element(head, "tr", &[]);
+    let header = ops.element(head_row, "th", &[]);
+    ops.text(header, "Name");
+    let mut core = ops.core();
+    assert_eq!(children(&mut core, table), vec![caption, head, row]);
+}
+
+#[test]
 fn names_follow_accname() {
     let mut ops = Ops::new();
     let hidden = ops.element(BODY, "span", &[("id", "hidden"), ("hidden", "")]);

@@ -5,20 +5,25 @@ import path from "node:path";
 import process from "node:process";
 
 export function simctl(args: Array<string>, seconds = 300): string {
-  try {
-    return execFileSync("xcrun", ["simctl", ...args], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: seconds * 1000,
-      killSignal: "SIGKILL",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-  } catch (error) {
-    if ((error as { signal?: string }).signal === "SIGKILL")
-      throw new Error(
-        `xcrun simctl ${args.join(" ")} ran over ${seconds} s and was stopped`,
-      );
-    throw error;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return execFileSync("xcrun", ["simctl", ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: seconds * 1000,
+        killSignal: "SIGKILL",
+        maxBuffer: 64 * 1024 * 1024,
+      });
+    } catch (error) {
+      const { signal, stderr } = error as { signal?: string; stderr?: string };
+      if (signal === "SIGKILL")
+        throw new Error(
+          `xcrun simctl ${args.join(" ")} ran over ${seconds} s and was stopped`,
+        );
+      if (attempt === 3 || !String(stderr).includes("Connection interrupted"))
+        throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+    }
   }
 }
 

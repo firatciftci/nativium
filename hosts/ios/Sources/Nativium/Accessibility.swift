@@ -49,6 +49,7 @@ private enum Kind: UInt8 {
 private let flagDisabled: UInt32 = 1
 private let flagModal: UInt32 = 1 << 4
 private let flagSurface: UInt32 = 1 << 8
+private let flagAriaRole: UInt32 = 1 << 9
 private let actionScrollDown: UInt32 = 1 << 11
 private let actionScrollUp: UInt32 = 1 << 14
 private let actionShowContextMenu: UInt32 = 1 << 21
@@ -77,6 +78,31 @@ private let traitTextEntry = UIAccessibilityTraits(rawValue: 1 << 18)
 private let traitRadio = UIAccessibilityTraits(rawValue: 1 << 20)
 private let traitPopUp = UIAccessibilityTraits(rawValue: 1 << 40)
 private let traitMenuItem = UIAccessibilityTraits(rawValue: 1 << 52)
+private let traitTextArea = UIAccessibilityTraits(rawValue: 1 << 47)
+private let nameFromPlaceholder: UInt8 = 6
+private let noFile = "No file chosen"
+private let pickerRoles: Set<String> = ["Date", "DateTime", "InputTime"]
+
+private func pickerValue(_ value: String, role: String) -> String {
+  let parse = DateFormatter()
+  parse.locale = Locale(identifier: "en_US_POSIX")
+  parse.timeZone = TimeZone(identifier: "UTC")
+  let show = DateFormatter()
+  show.timeZone = parse.timeZone
+  switch role {
+  case "Date":
+    parse.dateFormat = "yyyy-MM-dd"
+    show.dateStyle = .medium
+  case "InputTime":
+    parse.dateFormat = value.count > 5 ? "HH:mm:ss" : "HH:mm"
+    show.timeStyle = .short
+  default:
+    parse.dateFormat = value.count > 16 ? "yyyy-MM-dd'T'HH:mm:ss" : "yyyy-MM-dd'T'HH:mm"
+    show.dateStyle = .medium
+    show.timeStyle = .short
+  }
+  return parse.date(from: value).map(show.string) ?? value
+}
 private let showMenuName = Bundle(for: UIView.self).localizedString(forKey: "Show Menu", value: "Show Menu", table: nil)
 
 struct AXCustomAction: Equatable {
@@ -102,6 +128,7 @@ struct AXItem: Equatable {
   var scroll: Array<CGFloat>?
   var kind: UInt8 = 0
   var relevant: UInt8 = 0
+  var source: UInt8 = 0
   var level: UInt32 = 0
   var hasPopup: UInt8 = 0
   var customActions: Array<AXCustomAction> = []
@@ -199,6 +226,7 @@ private struct Reader {
       case 21: item.kind = u8()
       case 22: item.relevant = u8()
       case 23: _ = u8()
+      case 25: item.source = u8()
       case 24:
         item.customActions = (0..<u32()).map { _ in
           let target = u32()
@@ -234,7 +262,7 @@ final class AXElement: UIAccessibilityElement {
     get {
       let item = item
       if isSeparator && item.label.isEmpty { return webKitString("separator") }
-      if kind == .none, let text = model.listItemText(item) { return text }
+      if kind == .none, let text = model.listItemText(item) ?? model.labelText(item) { return text }
       if kind == .none, model.roleName(item.role) == "ListMarker" { return markerText(item.label) }
       return item.label
     }
@@ -258,6 +286,12 @@ final class AXElement: UIAccessibilityElement {
         if !item.value.isEmpty { return item.value }
         guard let number = item.numeric else { return kind == .progress ? "0" : nil }
         return number.rounded() == number ? String(Int(number)) : String(number)
+      case .none where model.isPopupList(item):
+        return model.firstSelected(item)
+      case .button where item.value == noFile:
+        return webKitString("no file selected")
+      case .textField where pickerRoles.contains(model.roleName(item.role)):
+        return item.value.isEmpty ? nil : pickerValue(item.value, role: model.roleName(item.role))
       default:
         if item.toggled != 0, kind == .button { return ["0", "0", "1", "2"][Int(min(item.toggled, 3))] }
         return item.value.isEmpty ? nil : item.value
@@ -279,20 +313,20 @@ final class AXElement: UIAccessibilityElement {
         switch kind {
         case .text: .staticText
         case .button: item.hasPopup != 0 ? traitPopUp : .button
-        case .popupButton: traitPopUp
+        case .popupButton: item.flags & flagAriaRole != 0 ? [] : traitPopUp
         case .menuItem: traitMenuItem
         case .option: []
         case .tab: .button
         case .link: .link
         case .heading: .header
-        case .image: .image
+        case .image: model.linkedImages.contains(id) ? [.link, .image] : .image
         case .checkbox, .toggle: isMenuItem ? [.toggleButton, traitMenuItem] : [.button, .toggleButton]
         case .radio: isMenuItem ? [.toggleButton, traitMenuItem] : [.toggleButton, traitRadio]
-        case .textField: traitTextEntry
+        case .textField: pickerRoles.contains(model.roleName(item.role)) ? [] : [traitTextEntry, traitTextArea]
         case .searchField: [.searchField, traitTextEntry]
         case .adjustable: .adjustable
         case .progress: []
-        case .none: isSeparator ? .notEnabled : []
+        case .none: isSeparator ? .notEnabled : model.isPopupList(item) ? traitPopUp : []
         case .embedded: []
         }
       if kind == .button, item.toggled != 0 { traits.insert(.toggleButton) }
@@ -399,6 +433,7 @@ final class Accessibility {
   private var parents: Dictionary<UInt32, UInt32> = [:]
   private var elements: Dictionary<UInt32, AXElement> = [:]
   private var listContainers: Dictionary<UInt32, AXList> = [:]
+  fileprivate var linkedImages: Set<UInt32> = []
   private var parentOf: Dictionary<ObjectIdentifier, AnyObject> = [:]
   fileprivate var actionOwners: Dictionary<UInt32, UInt32> = [:]
   private lazy var roleNames: Array<String> = (0...255).map { String(sn_core_a11y_role_name(UInt8($0))) }
@@ -438,6 +473,7 @@ final class Accessibility {
     items = [:]
     parents = [:]
     lists = [:]
+    linkedImages = []
     _ = apply(sn_core_a11y_tree(core()), full: true)
   }
 
@@ -449,6 +485,7 @@ final class Accessibility {
     listContainers = [:]
     parentOf = [:]
     lists = [:]
+    linkedImages = []
     surfaces = []
   }
 
@@ -487,6 +524,7 @@ final class Accessibility {
     let changed = apply(sn_core_a11y_changes(core()), full: false)
     guard changed.structure || focus != previousFocus else { return }
     lists = [:]
+    linkedImages = []
     let opened = surfaces.subtracting(previousSurfaces)
     if let surface = opened.first, let first = list(surface).first {
       UIAccessibility.post(notification: .screenChanged, argument: first)
@@ -620,6 +658,10 @@ final class Accessibility {
       out.append(element(id, in: container))
       return
     }
+    if labelText(item) != nil || isPopupList(item) {
+      out.append(element(id, in: container))
+      return
+    }
     if listItemText(item) != nil {
       out.append(element(id, in: container))
       for child in item.children {
@@ -632,7 +674,8 @@ final class Accessibility {
     if let kind = Kind(rawValue: item.kind), kind != .none {
       if kind == .text, item.label.isEmpty { return }
       if kind == .textField || kind == .searchField || kind == .adjustable, let field = control(id) {
-        field.accessibilityLabel = item.label
+        field.accessibilityLabel = item.source == nameFromPlaceholder ? nil : item.label
+        (field as? TextField)?.placeholderIsName = item.source == nameFromPlaceholder
         if kind == .searchField, !field.accessibilityTraits.contains(.searchField) {
           field.accessibilityTraits = field.accessibilityTraits.union(.searchField)
         }
@@ -642,6 +685,12 @@ final class Accessibility {
         out.append(field)
       } else {
         out.append(element(id, in: container))
+        if kind == .link {
+          for image in descendants(id) where items[image]?.kind == Kind.image.rawValue {
+            linkedImages.insert(image)
+            out.append(element(image, in: container))
+          }
+        }
       }
       return
     }
@@ -662,11 +711,49 @@ final class Accessibility {
   }
 
   fileprivate func listItemText(_ item: AXItem) -> String? {
-    guard item.kind == Kind.none.rawValue, roleName(item.role) == "listitem" else { return nil }
+    guard item.kind == Kind.none.rawValue, roleName(item.role) == "listitem", item.flags & flagAriaRole == 0 else {
+      return nil
+    }
     let texts = item.children.compactMap { items[$0] }.filter { roleName($0.role) != "ListMarker" }
     guard !texts.isEmpty, texts.allSatisfy({ $0.kind == Kind.text.rawValue }) else { return nil }
     return texts.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
       .joined(separator: " ")
+  }
+
+  fileprivate func labelText(_ item: AXItem) -> String? {
+    guard item.kind == Kind.none.rawValue, roleName(item.role) == "StaticText" else { return nil }
+    return childText(item)
+  }
+
+  private func childText(_ item: AXItem) -> String? {
+    let texts = item.children.compactMap { items[$0] }
+    guard !texts.isEmpty, texts.count == item.children.count, texts.allSatisfy({ $0.kind == Kind.text.rawValue }) else {
+      return nil
+    }
+    return texts.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+      .joined(separator: " ")
+  }
+
+  fileprivate func isPopupList(_ item: AXItem) -> Bool {
+    item.kind == Kind.none.rawValue && roleName(item.role) == "listbox" && item.flags & flagAriaRole == 0
+  }
+
+  fileprivate func firstSelected(_ item: AXItem) -> String? {
+    descendants(item).lazy.compactMap { self.items[$0] }.first { $0.selected == 2 }?.label
+  }
+
+  private func descendants(_ id: UInt32) -> Array<UInt32> {
+    items[id].map(descendants) ?? []
+  }
+
+  private func descendants(_ item: AXItem) -> Array<UInt32> {
+    var out: Array<UInt32> = []
+    var stack = Array(item.children.reversed())
+    while let next = stack.popLast() {
+      out.append(next)
+      stack.append(contentsOf: (items[next]?.children ?? []).reversed())
+    }
+    return out
   }
 
   fileprivate func containerType(_ item: AXItem) -> UIAccessibilityContainerType? {
@@ -683,7 +770,9 @@ final class Accessibility {
   fileprivate func containerLabel(_ id: UInt32) -> String? {
     guard let item = items[id] else { return nil }
     let description = roleDescriptions[roleName(item.role)].map(webKitString)
-    let name = roleName(item.role) == "tooltip" || cellRoles.contains(roleName(item.role)) ? "" : item.label
+    let role = roleName(item.role)
+    let output = role == "status" && item.flags & flagAriaRole == 0 && item.label.isEmpty ? childText(item) : nil
+    let name = role == "tooltip" || cellRoles.contains(role) ? "" : output ?? item.label
     let parts = [name, description ?? ""].filter { !$0.isEmpty }
     return parts.isEmpty ? nil : parts.joined(separator: ", ")
   }

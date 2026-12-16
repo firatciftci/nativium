@@ -278,6 +278,14 @@ pub(crate) fn snap(px: f32) -> f32 {
     crate::device::trunc_unit(px)
 }
 
+pub(crate) fn used(len: Len, basis: f32) -> f32 {
+    if len.expr == 0 && len.px == 0.0 && len.pct != 0.0 {
+        taffy::util::percent(basis, len.pct / 100.0)
+    } else {
+        snap(len.resolve(basis))
+    }
+}
+
 fn ceil64(value: f64) -> f32 {
     crate::device::ceil_unit(value)
 }
@@ -313,16 +321,18 @@ fn union(a: Rect<f32>, b: Rect<f32>) -> Rect<f32> {
 pub(crate) fn resolve_calc(handle: CalcHandle, basis: f32) -> f32 {
     let bits = handle.to_bits();
     if (bits >> 32) as u32 == EXPRESSION {
-        return Len {
-            px: 0.0,
-            pct: f32::MIN_POSITIVE,
-            expr: ((bits as u32) >> 3),
-        }
-        .resolve(basis);
+        return snap(
+            Len {
+                px: 0.0,
+                pct: f32::MIN_POSITIVE,
+                expr: ((bits as u32) >> 3),
+            }
+            .resolve(basis),
+        );
     }
     let pct = f32::from_bits((bits >> 32) as u32);
     let px = f32::from_bits(bits as u32);
-    px + pct / 100.0 * basis
+    snap(px + pct / 100.0 * basis)
 }
 
 fn lpa(value: Option<Len>) -> LengthPercentageAuto {
@@ -579,7 +589,7 @@ fn has_definite_size(style: &ComputedStyle) -> bool {
 
 fn edges(style: &ComputedStyle, basis: f32) -> ([f32; 4], [f32; 4]) {
     (
-        std::array::from_fn(|side| snap(style.padding[side].resolve(basis))),
+        std::array::from_fn(|side| used(style.padding[side], basis)),
         std::array::from_fn(|side| style.border(side)),
     )
 }
@@ -651,6 +661,7 @@ struct BoxNode {
     queued: u32,
     hidden: bool,
     claimed: Vec<usize>,
+    own_overflow: Option<taffy::ScrollableOverflow>,
     floats: bool,
     measured: Size<f32>,
     lend: f32,
@@ -699,6 +710,7 @@ impl BoxNode {
             queued: 0,
             hidden: false,
             claimed: Vec::new(),
+            own_overflow: None,
             floats: false,
             measured: Size::ZERO,
             lend: 0.0,
@@ -1311,6 +1323,7 @@ pub struct Layout<'a> {
     dropped: Vec<NodeId>,
     fit: inline::LineFit,
     trims: Vec<(usize, [bool; 2])>,
+    subgrid: Option<(usize, taffy::SubgridContext)>,
 }
 
 fn is_out_of_flow(style: &ComputedStyle) -> bool {
@@ -1334,6 +1347,7 @@ impl<'a> Layout<'a> {
             dropped: Vec::new(),
             fit: inline::LineFit::NONE,
             trims: Vec::new(),
+            subgrid: None,
         }
     }
 
@@ -1359,7 +1373,7 @@ impl<'a> Layout<'a> {
         let (padding, border) = edges(style, basis);
         (
             mode.logical(std::array::from_fn(|side| {
-                style.margin[side].map_or(0.0, |margin| margin.resolve(basis))
+                style.margin[side].map_or(0.0, |margin| used(margin, basis))
             })),
             mode.logical(padding),
             mode.logical(border),
@@ -2017,8 +2031,8 @@ impl<'a> Layout<'a> {
         let style = self.element_style(b)?;
         let edges = style.border(0)
             + style.border(2)
-            + style.padding[0].resolve(basis)
-            + style.padding[2].resolve(basis);
+            + used(style.padding[0], basis)
+            + used(style.padding[2], basis);
         if let Some(height) = style.height {
             return (height.pct == 0.0 && height.expr == 0).then(|| {
                 if style.box_sizing == taffy::BoxSizing::BorderBox {
@@ -2032,7 +2046,7 @@ impl<'a> Layout<'a> {
             return None;
         }
         let margin = |side: usize, end: bool| {
-            let own = style.margin[side].map_or(0.0, |len| len.resolve(basis));
+            let own = style.margin[side].map_or(0.0, |len| used(len, basis));
             if !collapses || style.border(side) != 0.0 || style.padding[side].resolve(basis) != 0.0
             {
                 return own;
@@ -2175,7 +2189,7 @@ impl<'a> Layout<'a> {
                 continue;
             };
             let side =
-                |len: Option<Len>, basis: f32| len.map_or(0.0, |len| len.resolve(basis).max(0.0));
+                |len: Option<Len>, basis: f32| len.map_or(0.0, |len| used(len, basis).max(0.0));
             let known = Size {
                 width: side(object.width, reference[0]),
                 height: side(object.height, reference[1]),
@@ -3592,7 +3606,19 @@ impl<'a> Layout<'a> {
             Content::Flow if self.is_multicol(b) => self.compute_multicol(b, inputs),
             Content::Flow => match display {
                 TaffyDisplay::Flex => taffy::compute_flexbox_layout(self, node, inputs),
-                TaffyDisplay::Grid => taffy::compute_grid_layout(self, node, inputs),
+                TaffyDisplay::Grid => {
+                    let context = self
+                        .subgrid
+                        .as_ref()
+                        .filter(|(at, _)| *at == b)
+                        .map(|(_, context)| context.clone());
+                    taffy::compute_grid_layout_with_subgrid_context(
+                        self,
+                        node,
+                        inputs,
+                        context.as_ref(),
+                    )
+                }
                 TaffyDisplay::FlowRoot => taffy::compute_block_layout(self, node, inputs, None),
                 _ => taffy::compute_block_layout(self, node, inputs, block),
             },
@@ -3738,7 +3764,7 @@ impl<'a> Layout<'a> {
                 output.baselines.last = None;
             }
             taffy::compute_oof_layout(tree, node, &mut output);
-            tree.extend_overflow(b, inputs, &mut output);
+            tree.state.boxes[b].own_overflow = tree.extend_overflow(b, inputs, &mut output);
             let claimed = std::mem::take(&mut tree.state.boxes[b].claimed);
             if !claimed.is_empty() {
                 let claimed: Vec<taffy::NodeId> =
@@ -3791,14 +3817,17 @@ impl<'a> Layout<'a> {
         output
     }
 
-    fn extend_overflow(&self, b: usize, inputs: LayoutInput, output: &mut LayoutOutput) {
+    fn extend_overflow(
+        &self,
+        b: usize,
+        inputs: LayoutInput,
+        output: &mut LayoutOutput,
+    ) -> Option<taffy::ScrollableOverflow> {
         let node = &self.state.boxes[b];
-        let Some(style) = node.element.and_then(|id| self.style(id)) else {
-            return;
-        };
+        let style = node.element.and_then(|id| self.style(id))?;
         let basis = inputs.parent_size.width.unwrap_or(0.0);
         let border: [f32; 4] = std::array::from_fn(|side| style.border(side));
-        let padding: [f32; 4] = std::array::from_fn(|side| style.padding[side].resolve(basis));
+        let padding: [f32; 4] = std::array::from_fn(|side| used(style.padding[side], basis));
         let overflow = node.style.overflow;
         let is_scroll = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
         let reversed = output.scrollable_overflow_rect.is_reversed();
@@ -3836,6 +3865,7 @@ impl<'a> Layout<'a> {
                 }
             }
         }
+        let own = taffy::ScrollableOverflow::new(rect, reversed);
         if !is_scroll && style.display != Display::Inline && style.paint.has_transform() {
             let [width, height] = [output.size.width, output.size.height];
             let mut region = Rect {
@@ -3868,7 +3898,8 @@ impl<'a> Layout<'a> {
                 let (x, y) = (f64::from(x), f64::from(y));
                 let w = matrix[3] * x + matrix[7] * y + matrix[15];
                 if w <= 0.0 {
-                    return;
+                    output.scrollable_overflow_rect = own;
+                    return None;
                 }
                 let px = ((matrix[0] * x + matrix[4] * y + matrix[12]) / w) as f32;
                 let py = ((matrix[1] * x + matrix[5] * y + matrix[13]) / w) as f32;
@@ -3878,8 +3909,11 @@ impl<'a> Layout<'a> {
                 mapped.bottom = mapped.bottom.max(py - border[0]);
             }
             rect = union(rect, mapped);
+            output.scrollable_overflow_rect = taffy::ScrollableOverflow::new(rect, reversed);
+            return Some(own);
         }
-        output.scrollable_overflow_rect = taffy::ScrollableOverflow::new(rect, reversed);
+        output.scrollable_overflow_rect = own;
+        None
     }
 
     fn end_margin(&self, b: usize) -> f32 {
@@ -4705,6 +4739,10 @@ impl<'a> Layout<'a> {
         y: f32,
         viewport: [f32; 3],
     ) -> RenderNode {
+        let mut used = used;
+        if let Some(own) = self.state.boxes[b].own_overflow {
+            used.scrollable_overflow_rect = own;
+        }
         let sides = |rect: Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
         let (w, h) = (used.size.width, used.size.height);
         let reversed = used.scrollable_overflow_rect.is_reversed();
@@ -5465,10 +5503,16 @@ impl LayoutPartialTree for Layout<'_> {
 
 impl CacheTree for Layout<'_> {
     fn cache_get(&self, node: taffy::NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
+        if self.is_subgrid_layout(usize::from(node)) {
+            return None;
+        }
         self.state.boxes[usize::from(node)].cache.get(input)
     }
 
     fn cache_store(&mut self, node: taffy::NodeId, input: &LayoutInput, output: LayoutOutput) {
+        if self.is_subgrid_layout(usize::from(node)) {
+            return;
+        }
         self.state.boxes[usize::from(node)]
             .cache
             .store(input, output);
@@ -5580,6 +5624,12 @@ impl LayoutFlexboxContainer for Layout<'_> {
     }
 }
 
+impl Layout<'_> {
+    fn is_subgrid_layout(&self, b: usize) -> bool {
+        self.subgrid.as_ref().is_some_and(|(at, _)| *at == b)
+    }
+}
+
 impl LayoutGridContainer for Layout<'_> {
     type GridContainerStyle<'b>
         = &'b Style
@@ -5596,6 +5646,23 @@ impl LayoutGridContainer for Layout<'_> {
 
     fn get_grid_child_style(&self, child: taffy::NodeId) -> Self::GridItemStyle<'_> {
         self.item_style(usize::from(child))
+    }
+
+    fn compute_grid_child_layout(
+        &mut self,
+        node: taffy::NodeId,
+        inputs: LayoutInput,
+        subgrid: Option<&taffy::SubgridContext>,
+    ) -> LayoutOutput {
+        let b = usize::from(node);
+        let Some(subgrid) = subgrid else {
+            return self.compute(b, inputs, None);
+        };
+        let outer = self.subgrid.replace((b, subgrid.clone()));
+        let output = self.compute(b, inputs, None);
+        self.subgrid = outer;
+        self.state.boxes[b].cache.mark_uncached_result();
+        output
     }
 
     fn set_detailed_grid_info(&mut self, node: taffy::NodeId, info: DetailedGridInfo) {

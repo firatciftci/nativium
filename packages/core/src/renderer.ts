@@ -283,6 +283,11 @@ export function setDocumentMode(owner: SNDocument, mode: DocumentMode): void {
 }
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
+type FlushListener = (
+  flushed: Flushed,
+  words: Uint32Array,
+  strings: ReadonlyArray<string>,
+) => void;
 export type DOMRectLike = {
   x: number;
   y: number;
@@ -662,7 +667,7 @@ class Bridge {
     { css: string; scope: number | undefined }
   >();
   private readonly elements = new ElementSet();
-  readonly flushListeners = new Set<(flushed: Flushed) => void>();
+  readonly flushListeners = new Set<FlushListener>();
 
   private emitSheet(id: number, css: string, scope: number | undefined): void {
     if (scope == null) this.emit(OP.addSheet, id, this.string(css));
@@ -776,7 +781,8 @@ class Bridge {
         strings: strings.length,
         milliseconds: performance.now() - start,
       };
-      for (const listener of this.flushListeners) listener(flushed);
+      for (const listener of this.flushListeners)
+        listener(flushed, words, strings);
       for (const listener of layoutListeners) listener();
       this.isUnsettled = true;
     }
@@ -843,7 +849,7 @@ export function setNaturalSize(
   bridge.emit(OP.setNaturalSize, id, Math.ceil(width), Math.ceil(height));
 }
 
-export function onFlush(listener: (flushed: Flushed) => void): () => void {
+export function onFlush(listener: FlushListener): () => void {
   bridge.flushListeners.add(listener);
   return () => bridge.flushListeners.delete(listener);
 }
@@ -6217,11 +6223,14 @@ function clientSize(element: SNElement): [width: number, height: number] {
     const [width = 0, height = 0] = frameViewport(owner).slice(2);
     return [width, height];
   }
-  const { width, height } = element.getBoundingClientRect();
-  return [
-    width - borderOf(element, "left") - borderOf(element, "right"),
-    height - borderOf(element, "top") - borderOf(element, "bottom"),
-  ];
+  if (!element.isConnected) return [0, 0];
+  layoutRead();
+  return (
+    textQuery<[number, number]>({
+      op: "client",
+      id: slots(element).nodeId,
+    }) ?? [0, 0]
+  );
 }
 
 type Smooth = {

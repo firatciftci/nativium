@@ -727,6 +727,8 @@ export class Worker extends EventTarget {
       identity: currentIdentity(),
       platform: native.platform ?? "",
       crossOriginIsolated: isCrossOriginIsolated(),
+      webrtc:
+        typeof Reflect.get(globalThis, "RTCPeerConnection") === "function",
       policies: /^(?:blob|data):/u.test(href)
         ? serializedPolicies(policies)
         : policyState.response,

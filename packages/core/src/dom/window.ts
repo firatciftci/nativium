@@ -937,6 +937,7 @@ export function installWindow(): void {
   defineFrom("mse", [
     "MediaCapabilities",
     "MediaSource",
+    "MediaSourceHandle",
     "SourceBuffer",
     "SourceBufferList",
   ]);

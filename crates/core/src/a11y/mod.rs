@@ -61,7 +61,7 @@ pub struct Accessibility {
     pending: bool,
     built: bool,
     nodes: HashMap<NodeId, Node>,
-    relevant: HashMap<NodeId, u8>,
+    sides: HashMap<NodeId, Side>,
     changed: HashSet<NodeId>,
     removed: HashSet<NodeId>,
     related: HashMap<NodeId, Vec<NodeId>>,
@@ -278,6 +278,14 @@ pub const RELEVANT_ADDITIONS: u8 = 1;
 pub const RELEVANT_REMOVALS: u8 = 2;
 pub const RELEVANT_TEXT: u8 = 4;
 pub const RELEVANT_ALL: u8 = 8;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Side {
+    pub relevant: u8,
+    pub source: NameSource,
+    pub aria_role: bool,
+    pub title_description: bool,
+}
 
 fn relevant(element: &Element) -> u8 {
     let mut bits = 0;
@@ -1092,7 +1100,7 @@ impl Accessibility {
     }
 
     fn drop_node(&mut self, id: NodeId) {
-        self.relevant.remove(&id);
+        self.sides.remove(&id);
         for key in [id, id | POPUP] {
             self.parents.remove(&key);
             if self.nodes.remove(&key).is_some() {
@@ -1115,17 +1123,17 @@ impl Accessibility {
         self.nodes.get(&id)
     }
 
-    pub fn relevant(&self, id: NodeId) -> u8 {
-        self.relevant.get(&id).copied().unwrap_or(0)
+    pub fn side(&self, id: NodeId) -> Side {
+        self.sides.get(&id).copied().unwrap_or_default()
     }
 
-    fn set_relevant(&mut self, id: NodeId, bits: u8) {
-        let previous = if bits == 0 {
-            self.relevant.remove(&id)
+    fn set_side(&mut self, id: NodeId, side: Side) {
+        let previous = if side == Side::default() {
+            self.sides.remove(&id)
         } else {
-            self.relevant.insert(id, bits)
+            self.sides.insert(id, side)
         };
-        if previous.unwrap_or(0) != bits {
+        if previous.unwrap_or_default() != side {
             self.changed.insert(id);
         }
     }
@@ -1502,7 +1510,9 @@ impl Accessibility {
                 let header = children.remove(index);
                 let at = children
                     .iter()
-                    .position(|&child| display(child) != Some(Display::TableCaption))
+                    .position(|&child| {
+                        display(child).is_some_and(|display| display != Display::TableCaption)
+                    })
                     .unwrap_or(children.len());
                 children.insert(at, header);
             }
@@ -1716,6 +1726,14 @@ impl Accessibility {
                 Some(Role::Row) if ctx.layout_table => Some(Role::LayoutTableRow),
                 Some(Role::Cell | Role::ColumnHeader | Role::RowHeader) if ctx.layout_table => {
                     Some(Role::LayoutTableCell)
+                }
+                Some(Role::GenericContainer)
+                    if element.aria("role").is_none()
+                        && ["popover", "autofocus", "draggable"]
+                            .iter()
+                            .any(|attr| element.attr(attr).is_some()) =>
+                {
+                    Some(Role::Group)
                 }
                 role => role,
             };
@@ -2056,6 +2074,11 @@ impl Accessibility {
             self.related.insert(id, targets);
         }
         let description = Self::description(names, id, element, source);
+        let title_description = !description.is_empty()
+            && source != NameSource::Title
+            && element
+                .attr("title")
+                .is_some_and(|title| name::normalize(title) == description);
         if !description.is_empty() {
             node.set_description(description);
         }
@@ -2070,6 +2093,8 @@ impl Accessibility {
                     .map(|&option| name::option_text(tree, option))
                     .unwrap_or_default(),
             );
+        } else if role == Role::ComboBox {
+            node.set_value(name::normalize(&name::text_content(tree, id)));
         } else if input.as_deref() == Some("file") {
             node.set_value(element.file_status());
         } else if input.as_deref() == Some("color") {
@@ -2103,10 +2128,15 @@ impl Accessibility {
         {
             node.set_placeholder(placeholder);
         }
-        if role == Role::Link
-            && let Some(href) = element.attr("href")
-        {
-            node.set_url(href);
+        if let Some(url) = match (role, tag) {
+            (Role::Link, _) => element.attr("href"),
+            (Role::Image, "img") => element.attr("src"),
+            _ => None,
+        } {
+            match names.core.base_url().and_then(|base| base.join(url).ok()) {
+                Some(resolved) => node.set_url(String::from(resolved)),
+                None => node.set_url(url),
+            }
         }
         if let Some(range) = range_of(element, role) {
             if range.has_now {
@@ -2300,7 +2330,15 @@ impl Accessibility {
         if let Some(live) = live {
             node.set_live(live);
         }
-        self.set_relevant(id, if live.is_some() { relevant(element) } else { 0 });
+        self.set_side(
+            id,
+            Side {
+                relevant: if live.is_some() { relevant(element) } else { 0 },
+                source,
+                aria_role: matches!(role::explicit(element), Some(role::Explicit::Role(_))),
+                title_description,
+            },
+        );
         let atomic = element
             .aria("aria-atomic")
             .map_or(implicit_atomic, |value| {

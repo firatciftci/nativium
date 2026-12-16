@@ -1804,30 +1804,33 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
         //    - Otherwise
         //        Do Nothing
 
-        if free_space.is_normal() {
-            if growing && sum_flex_grow > 0.0 {
-                for child in line.items.iter_mut().filter(|child| !child.frozen) {
-                    child
-                        .target_size
-                        .set_main(constants.dir, child.flex_basis + free_space * (child.flex_grow / sum_flex_grow));
-                }
-            } else if shrinking && sum_flex_shrink > 0.0 {
-                let sum_scaled_shrink_factor: f32 = line
-                    .items
-                    .iter()
-                    .filter(|child| !child.frozen)
-                    .map(|child| child.inner_flex_basis * child.flex_shrink)
-                    .sum();
-
-                if sum_scaled_shrink_factor > 0.0 {
-                    for child in line.items.iter_mut().filter(|child| !child.frozen) {
-                        let scaled_shrink_factor = child.inner_flex_basis * child.flex_shrink;
-                        child.target_size.set_main(
-                            constants.dir,
-                            child.flex_basis + free_space * (scaled_shrink_factor / sum_scaled_shrink_factor),
-                        )
-                    }
-                }
+        if free_space.is_normal() && ((growing && sum_flex_grow > 0.0) || (shrinking && sum_flex_shrink > 0.0)) {
+            let units = crate::util::layout_units();
+            let fractional = if growing { sum_flex_grow < 1.0 } else { sum_flex_shrink < 1.0 };
+            let mut remaining =
+                if fractional { (free_space * units).trunc() as f64 } else { (free_space * units).round() as f64 };
+            let mut total = 0.0f64;
+            let mut fractions: Vec<f64> = Vec::new();
+            for child in line.items.iter().filter(|child| !child.frozen) {
+                let factor = if growing {
+                    f64::from(child.flex_grow)
+                } else {
+                    f64::from(child.flex_shrink) * f64::from(child.inner_flex_basis)
+                };
+                total += factor;
+                fractions.push(if total > 0.0 { factor / total } else { 0.0 });
+            }
+            for (child, fraction) in
+                line.items.iter_mut().filter(|child| !child.frozen).rev().zip(fractions.into_iter().rev())
+            {
+                let extra = if fraction == 1.0 {
+                    remaining
+                } else {
+                    let extra = remaining * fraction;
+                    if extra.is_finite() { extra.round() } else { 0.0 }
+                };
+                remaining -= extra;
+                child.target_size.set_main(constants.dir, child.flex_basis + (extra / f64::from(units)) as f32);
             }
         }
 
@@ -2932,7 +2935,7 @@ fn collect_oof_candidates(
 ///   - The number of items (children or flex-lines) between which there are gaps
 #[inline(always)]
 fn layout_units(length: f32) -> f32 {
-    (length * 64.0).trunc()
+    (length * crate::util::layout_units()).trunc()
 }
 
 fn sum_axis_gaps(gap: f32, num_items: usize) -> f32 {

@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use cssparser::{ParseError, Parser, Token};
 use taffy::style::{
-    GridAutoFlow, GridPlacement, GridTemplateArea, GridTemplateAreas, GridTemplateComponent,
-    GridTemplateRepetition, MaxTrackSizingFunction, MinTrackSizingFunction, RepetitionCount, Style,
-    TrackSizingFunction,
+    GridAutoFlow, GridPlacement, GridTemplate, GridTemplateArea, GridTemplateAreas,
+    GridTemplateComponent, GridTemplateRepetition, MaxTrackSizingFunction, MinTrackSizingFunction,
+    RepetitionCount, Style, TrackSizingFunction,
 };
 use taffy::{DetailedGridTracksInfo, Line};
 
@@ -52,6 +52,7 @@ pub enum Component {
 pub struct Template {
     pub names: Vec<Names>,
     pub components: Vec<Component>,
+    pub subgrid: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -189,6 +190,26 @@ fn repeat(input: &mut Parser, units: &Units) -> Result<Component, Fail> {
 fn template(input: &mut Parser, units: &Units) -> Result<Template, Fail> {
     if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
         return Ok(Template::default());
+    }
+    if input
+        .try_parse(|i| i.expect_ident_matching("subgrid"))
+        .is_ok()
+    {
+        let mut out = Template {
+            subgrid: true,
+            ..Template::default()
+        };
+        while !input.is_exhausted() {
+            input.expect_square_bracket_block()?;
+            out.names.push(input.parse_nested_block(|inner| {
+                let mut names = Vec::new();
+                while !inner.is_exhausted() {
+                    names.push(Rc::from(&**inner.expect_ident()?));
+                }
+                Ok::<Names, Fail>(names)
+            })?);
+        }
+        return Ok(out);
     }
     let mut out = Template::default();
     out.names.push(line_names(input));
@@ -689,7 +710,18 @@ fn interleave(names: &[Names], items: Vec<String>) -> String {
     parts.join(" ")
 }
 
+fn subgrid_css(template: &Template) -> String {
+    let mut out = "subgrid".to_owned();
+    for names in &template.names {
+        out.push_str(&format!(" [{}]", names.join(" ")));
+    }
+    out
+}
+
 fn template_css(template: &Template) -> String {
+    if template.subgrid {
+        return subgrid_css(template);
+    }
     if template.components.is_empty() {
         return "none".to_owned();
     }
@@ -713,6 +745,9 @@ fn template_css(template: &Template) -> String {
 }
 
 pub fn merged_template_css(template: &Template) -> String {
+    if template.subgrid {
+        return subgrid_css(template);
+    }
     if template.components.is_empty() {
         return "none".to_owned();
     }
@@ -842,6 +877,21 @@ fn snap(px: f32) -> f32 {
 }
 
 pub fn used_tracks(info: &DetailedGridTracksInfo, grown: &[[f32; 2]]) -> String {
+    if info.is_subgrid {
+        let lines: Vec<Vec<String>> = (0..=info.positions.len())
+            .map(|line| {
+                info.names_for_line(line)
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .collect();
+        let mut out = "subgrid".to_owned();
+        for names in lines {
+            out.push_str(&format!(" [{}]", names.join(" ")));
+        }
+        return out;
+    }
     if info.positions.is_empty() {
         return "none".to_owned();
     }
@@ -915,8 +965,14 @@ fn owned(names: &[Rc<str>]) -> Vec<String> {
     names.iter().map(ToString::to_string).collect()
 }
 
-fn components(template: &Template) -> (Vec<GridTemplateComponent<String>>, Vec<Vec<String>>) {
-    let tracks = template
+fn components(template: &Template) -> (GridTemplate<String>, Vec<Vec<String>>) {
+    if template.subgrid {
+        return (
+            GridTemplate::Subgrid(template.names.iter().map(|names| owned(names)).collect()),
+            Vec::new(),
+        );
+    }
+    let tracks: Vec<GridTemplateComponent<String>> = template
         .components
         .iter()
         .map(|component| match component {
@@ -943,7 +999,7 @@ fn components(template: &Template) -> (Vec<GridTemplateComponent<String>>, Vec<V
     } else {
         template.names.iter().map(|names| owned(names)).collect()
     };
-    (tracks, names)
+    (GridTemplate::Tracks(tracks), names)
 }
 
 fn taffy_placement(placement: &Placement) -> GridPlacement<String> {

@@ -37,6 +37,7 @@ pub(super) fn place_grid_items(
     items: &mut [GridItem],
     placements: &[ItemPlacement],
     grid_auto_flow: GridAutoFlow,
+    subgrid_clamp: InBothAbsAxis<Option<u16>>,
 ) {
     debug_assert_eq!(items.len(), placements.len());
     let primary_axis = grid_auto_flow.primary_axis();
@@ -58,6 +59,7 @@ pub(super) fn place_grid_items(
             row_span,
             col_span,
             CellOccupancyState::DefinitelyPlaced,
+            subgrid_clamp,
         );
     }
 
@@ -79,6 +81,7 @@ pub(super) fn place_grid_items(
             primary_span,
             secondary_span,
             CellOccupancyState::AutoPlaced,
+            subgrid_clamp,
         );
     }
 
@@ -126,6 +129,7 @@ pub(super) fn place_grid_items(
             primary_span,
             secondary_span,
             CellOccupancyState::AutoPlaced,
+            subgrid_clamp,
         );
 
         // If using the "dense" placement algorithm then reset the grid position back to grid_start_position ready for the next item
@@ -307,6 +311,15 @@ fn clamp_span_to_limited_grid(span: Line<OriginZeroLine>) -> Line<OriginZeroLine
     Line { start: OriginZeroLine(start), end: OriginZeroLine(end) }
 }
 
+/// Clamp a placement in a subgridded axis to the explicit grid, covering at least one track.
+/// See <https://www.w3.org/TR/css-grid-2/#subgrid-of-subgrid>
+fn clamp_span_to_explicit_grid(span: Line<OriginZeroLine>, explicit_track_count: u16) -> Line<OriginZeroLine> {
+    let max_line = (explicit_track_count as i16).max(1);
+    let end = span.end.0.clamp(1, max_line);
+    let start = span.start.0.clamp(0, end - 1);
+    Line { start: OriginZeroLine(start), end: OriginZeroLine(end) }
+}
+
 /// Record the grid item's placement in both the CellOccupancyMatrix and the item itself
 /// once a definite placement has been determined
 fn record_grid_placement(
@@ -316,6 +329,7 @@ fn record_grid_placement(
     primary_span: Line<OriginZeroLine>,
     secondary_span: Line<OriginZeroLine>,
     placement_type: CellOccupancyState,
+    subgrid_clamp: InBothAbsAxis<Option<u16>>,
 ) {
     #[cfg(test)]
     println!("BEFORE placement:");
@@ -326,6 +340,14 @@ fn record_grid_placement(
     // implicit grid (https://www.w3.org/TR/css-grid-1/#overlarge-grids)
     let primary_span = clamp_span_to_limited_grid(primary_span);
     let secondary_span = clamp_span_to_limited_grid(secondary_span);
+    let primary_span = match subgrid_clamp.get(primary_axis) {
+        Some(explicit_track_count) => clamp_span_to_explicit_grid(primary_span, explicit_track_count),
+        None => primary_span,
+    };
+    let secondary_span = match subgrid_clamp.get(primary_axis.other_axis()) {
+        Some(explicit_track_count) => clamp_span_to_explicit_grid(secondary_span, explicit_track_count),
+        None => secondary_span,
+    };
 
     // Mark area of grid as occupied
     cell_occupancy_matrix.mark_area_as(primary_axis, primary_span, secondary_span, placement_type);
@@ -358,6 +380,7 @@ mod tests {
         use crate::compute::grid::types::TrackCounts;
         use crate::compute::grid::util::test_helpers::{grid_items, resolve_named_lines};
         use crate::compute::grid::util::*;
+        use crate::geometry::InBothAbsAxis;
         use crate::prelude::*;
         use crate::style::GridAutoFlow;
 
@@ -389,7 +412,13 @@ mod tests {
                 CellOccupancyMatrix::with_track_counts(estimated_sizes.0, estimated_sizes.1);
 
             // Run placement algorithm
-            place_grid_items(&mut cell_occupancy_matrix, &mut items, &placements, flow);
+            place_grid_items(
+                &mut cell_occupancy_matrix,
+                &mut items,
+                &placements,
+                flow,
+                InBothAbsAxis { horizontal: None, vertical: None },
+            );
 
             // Assert that each item has been placed in the right location (items are in the same order as children)
             assert_eq!(items.len(), children.len());
@@ -618,7 +647,13 @@ mod tests {
             let estimated_sizes = compute_grid_size_estimate(explicit_col_count, explicit_row_count, &placements);
             let mut cell_occupancy_matrix =
                 CellOccupancyMatrix::with_track_counts(estimated_sizes.0, estimated_sizes.1);
-            place_grid_items(&mut cell_occupancy_matrix, &mut items, &placements, GridAutoFlow::Row);
+            place_grid_items(
+                &mut cell_occupancy_matrix,
+                &mut items,
+                &placements,
+                GridAutoFlow::Row,
+                InBothAbsAxis { horizontal: None, vertical: None },
+            );
             assert_eq!(items[0].column, Line { start: OriginZeroLine(-10_000), end: OriginZeroLine(-9_999) });
         }
     }

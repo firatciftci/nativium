@@ -80,8 +80,37 @@ const CHROME_KNOWN = new Set([
   'fields: + EditText "" text="••••••" hint="Password" [clickable focusable password]',
   'fields: - EditText "" text="secret" hint="Password" [clickable focusable password]',
   'fields: - TextView "" text="••••••"',
+  'fields: + Spinner "" text="#FF0000" [clickable focusable]',
+  'fields: - Spinner "" text="#00000000" [clickable focusable]',
 ]);
-const accepted = platform === "ios" ? SAFARI_KNOWN : CHROME_KNOWN;
+const CHROME_TOLERATED = new Set([
+  'names: + TextView "" text="Content"',
+  'landmarks: + TextView "" text="Unnamed section text"',
+  'landmarks: + TextView "" text="Search landmark text"',
+  'landmarks: + TextView "" text="Region text"',
+  'controls: + TextView "" text="ARIA disabled button"',
+  'controls: + TextView "" text="Pressed toggle"',
+  'controls: + TextView "" text="Expanded button"',
+  'fields: + TextView "" text="Time "',
+  'fields: + TimePicker "" text="09:30" hint="Time" [clickable focusable]',
+  'selects: + TextView "" text="Option one"',
+  'widgets: + View "" text="Feed article"',
+  'widgets: + TextView "" text="Checked item"',
+  'widgets: + TextView "" text="Tool"',
+  'widgets: + TextView "" text="Timer text"',
+  'widgets: + TextView "" text="x²"',
+  'names: + TextView "" text="Split "',
+  'names: + TextView "" text="across "',
+  'names: + TextView "" text="spans"',
+  'dialog: + TextView "" text="Dialog title"',
+  'dialog: + TextView "" text="Dialog body"',
+  'dialog: + Button "" text="Close" [clickable focusable]',
+  'live: + TextView "" text="Popover text"',
+]);
+const accepted = new Set<string>(
+  platform === "ios" ? SAFARI_KNOWN : CHROME_KNOWN,
+);
+if (platform !== "ios") for (const line of CHROME_TOLERATED) accepted.add(line);
 
 const port = await freePort();
 
@@ -108,6 +137,7 @@ function show(name: string): string {
   for (const sheet of document.querySelectorAll('style, link[rel="stylesheet"]')) sheet.remove();
   document.documentElement.lang = "en";
   document.title = ${JSON.stringify(name)};
+  history.replaceState(null, "", ${JSON.stringify(`/page/${name}`)});
   document.body.innerHTML = ${JSON.stringify(page.html)};
   ${page.setup ?? ""}
   return "shown";

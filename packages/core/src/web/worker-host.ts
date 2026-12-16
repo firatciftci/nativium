@@ -23,6 +23,7 @@ export type WorkerSettings = {
   identity: BrowserIdentity | null;
   platform: string;
   crossOriginIsolated: boolean;
+  webrtc?: boolean;
   policies?: Array<DeclaredPolicy>;
   responsePolicies?: Array<DeclaredPolicy>;
   service?: {
