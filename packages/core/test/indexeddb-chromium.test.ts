@@ -1,8 +1,8 @@
-import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -32,7 +32,7 @@ afterAll(async () => {
 async function compare(source: string): Promise<void> {
   const expected: unknown = await page.evaluate(source);
   expect(String(expected)).not.toContain('"fail"');
-  const app = render(Counter, { url: ORIGIN });
+  const app = launch(Counter, { url: ORIGIN });
   try {
     expect(await evaluate(source)).toEqual(expected);
   } finally {

@@ -1,12 +1,12 @@
 import type { Browser, Page } from "playwright-core";
-import { render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { runInThisContext } from "node:vm";
 import { chromium } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import * as webgl from "#web/parts/webgl";
-import Canvas from "./fixtures/canvas/Canvas.svelte";
+import { launch } from "@nativium/core/headless";
+import Canvas from "./fixtures/Canvas.ts";
 import { khronosCase, khronosPages } from "./khronos.ts";
 
 const ORIGIN = "https://app.test/";
@@ -31,7 +31,7 @@ describe.runIf(ROOT != null)(
       installWindow();
       for (const [name, value] of Object.entries(webgl))
         if (name.startsWith("WebGL")) Reflect.set(globalThis, name, value);
-      render(Canvas);
+      launch(Canvas);
       const browser = await chromium.connect(inject("chromium"));
       const page = await browser.newPage(inject("phone").context);
       await page.route(`${ORIGIN}**`, async (route) =>

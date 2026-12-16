@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { installWindow } from "#dom/window";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 type LayoutShift = PerformanceEntry & {
   value: number;
@@ -33,7 +33,7 @@ async function nextFrame(): Promise<void> {
 }
 
 it("times marks and measures against the time origin, with Chromium's errors", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   expect(String(performance)).toBe("[object Performance]");
   expect(performance.now()).toBeGreaterThanOrEqual(0);
   expect(performance.now()).toBeLessThan(60_000);
@@ -86,7 +86,7 @@ it("times marks and measures against the time origin, with Chromium's errors", a
 });
 
 it("delivers entries to observers, buffered or not, with the dropped count on the first callback", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   expect(PerformanceObserver.supportedEntryTypes).toEqual([
     "element",
     "event",
@@ -131,7 +131,7 @@ it("delivers entries to observers, buffered or not, with the dropped count on th
 });
 
 it("reports layout shifts, the largest contentful paint, and element timing from the core's frames", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const shifts: Array<LayoutShift> = [];
   const contentful: Array<LargestContentfulPaint> = [];
   const elements: Array<PerformanceElementTiming> = [];
@@ -173,7 +173,7 @@ it("reports layout shifts, the largest contentful paint, and element timing from
 });
 
 it("times trusted input as event entries, counts it, and reports the first input and paints", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   await nextFrame();
   const button = app.find((element) => element.tagName === "BUTTON");
   const before = performance.eventCounts.get("click") ?? 0;
@@ -205,7 +205,7 @@ it("times trusted input as event entries, counts it, and reports the first input
 });
 
 it("reports an interaction's contentful paint and a soft navigation when it changes the URL", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   await nextFrame();
   const main = app.find((element) => element.tagName === "MAIN");
   const button = app.find((element) => element.tagName === "BUTTON");

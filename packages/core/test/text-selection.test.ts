@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import { afterEach, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { nativeHost, document as root, wordBreaks } from "#renderer";
+import { launch } from "@nativium/core/headless";
 import { nodeIdOf } from "@nativium/core/internal/headless";
 import { NativeView } from "@nativium/core/internal/native";
-import TextSelection from "./fixtures/TextSelection.svelte";
+import TextSelection from "./fixtures/TextSelection.ts";
 
 function asDocument(value: object): Document {
   return value as Document;
@@ -30,7 +30,7 @@ function icuBreaks(text: string): Array<number> {
 }
 
 function open(): Headless {
-  const app = render(TextSelection);
+  const app = launch(TextSelection);
   apps.push(app);
   return app;
 }

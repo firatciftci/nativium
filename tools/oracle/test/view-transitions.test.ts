@@ -1,6 +1,5 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 const FIXTURE = "ViewTransitions";
 
@@ -135,8 +134,7 @@ async function chromium(at: number): Promise<Probe> {
 }
 
 async function headless(at: number): Promise<Probe> {
-  const component = await isolatedFixture(FIXTURE);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   app.settle();
   const state = { isDone: false };
   const result = probe(at);
@@ -221,8 +219,7 @@ for (const delay of [300, 4500]) {
       const expected = await page.evaluate<Array<string>>(
         `(${held.toString()})(${delay})`,
       );
-      const component = await isolatedFixture(FIXTURE);
-      const app = render(component, { viewport: oracle.viewport });
+      const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
       app.settle();
       const state = { isDone: false };
       const result = held(delay);

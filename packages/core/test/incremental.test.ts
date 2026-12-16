@@ -1,13 +1,13 @@
-import { render } from "@nativium/svelte/headless";
 import { describe, expect, it, vi } from "vitest";
 import { internals, own, stats } from "#headless-internals";
 import { document, slots } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
-import Posts from "./fixtures/Posts.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
+import Posts from "./fixtures/Posts.ts";
 
 describe("incremental updates", () => {
   it("touch a bounded number of nodes however long the list is", async () => {
-    const app = render(Posts, { viewport: { width: 390, height: 844 } });
+    const app = launch(Posts, { viewport: { width: 390, height: 844 } });
     const label = (element: Parameters<typeof app.text>[0]) =>
       app.text(element).replaceAll(/\s+/g, " ").trim();
     const button = (text: string) =>
@@ -43,7 +43,7 @@ describe("incremental updates", () => {
   }, 30_000);
 
   it("queries selectors without running style or layout", async () => {
-    const app = render(Counter);
+    const app = launch(Counter);
     stats(app);
     for (let index = 0; index < 20; index++) {
       const item = document.createElement("p");
@@ -62,7 +62,7 @@ describe("incremental updates", () => {
   });
 
   it("inserts nodes without revisiting the meta elements already inserted", async () => {
-    const app = render(Counter);
+    const app = launch(Counter);
     const list = document.createElement("div");
     for (let index = 0; index < 300; index++) {
       const meta = document.createElement("meta");
@@ -85,7 +85,7 @@ describe("incremental updates", () => {
   });
 
   it("removes list items without walking the items that stay", async () => {
-    const app = render(Counter);
+    const app = launch(Counter);
     const list = document.createElement("ol");
     for (let index = 0; index < 400; index++) {
       const item = document.createElement("li");

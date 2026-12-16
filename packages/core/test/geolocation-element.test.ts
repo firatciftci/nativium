@@ -1,6 +1,6 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it, vi } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const PLACE = { latitude: 41.8919, longitude: -87.6051, accuracy: 15 };
 
@@ -34,7 +34,7 @@ async function mount(
 }
 
 it("asks for permission, then locates once the person allows it", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   app.permissions.set("geolocation", "prompt");
   app.geolocation.position = PLACE;
   const ask = app.permissions.request.bind(app.permissions);
@@ -59,7 +59,7 @@ it("asks for permission, then locates once the person allows it", async () => {
 });
 
 it("sends a denied permission to the app's settings", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   app.permissions.set("geolocation", "denied");
   const { element, events } = await mount("<geolocation></geolocation>");
   app.tap(element);
@@ -70,7 +70,7 @@ it("sends a denied permission to the app's settings", async () => {
 });
 
 it("stops watching when the permission is revoked or watch is removed", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   app.permissions.set("geolocation", "granted");
   app.geolocation.position = PLACE;
   const { element, events } = await mount("<geolocation watch></geolocation>");
@@ -90,7 +90,7 @@ it("stops watching when the permission is revoked or watch is removed", async ()
 });
 
 it("disables the element briefly after its accuracy mode changes", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const { element } = await mount("<geolocation></geolocation>");
   expect(element.isValid).toBe(true);
   element.setAttribute("accuracymode", "PRECISE");

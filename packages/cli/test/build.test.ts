@@ -22,6 +22,7 @@ import {
   idSegment,
 } from "nativium/internal/build";
 import { releaseBuild, releaseCopy } from "./frameworks/release.ts";
+import { updateKey } from "./update-key.ts";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
 const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));
@@ -68,9 +69,7 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
   const map = JSON.parse(
     readFileSync(path.join(bundle, "main.hbc.map"), "utf8"),
   ) as { sources: Array<string> };
-  expect(map.sources.some((source) => source.endsWith("Post.svelte"))).toBe(
-    true,
-  );
+  expect(map.sources.some((source) => source.endsWith("post.ts"))).toBe(true);
   const requests: Array<string> = [];
   const { promise: imageRequested, resolve } = Promise.withResolvers<void>();
   const { server, port } = await serve(bundle, requests, (pathname) => {
@@ -343,6 +342,9 @@ it("keeps a default app ID segment valid as a Java package name", () => {
 it("exits after printing its output when the app's build wraps process.stdout", () => {
   const wrap =
     "data:text/javascript,const write = process.stdout.write.bind(process.stdout); process.stdout.write = (chunk) => write(chunk);";
+  const keys = mkdtempSync(path.join(tmpdir(), "sn-update-key-"));
+  const key = path.join(keys, "update-key.pem");
+  writeFileSync(key, updateKey());
   try {
     const result = spawnSync(
       process.execPath,
@@ -352,7 +354,7 @@ it("exits after printing its output when the app's build wraps process.stdout", 
         fileURLToPath(new URL("../src/cli.ts", import.meta.url)),
         "update",
         "--key",
-        "update-key.pem",
+        key,
       ],
       { cwd: updates, encoding: "utf8", timeout: 120_000 },
     );
@@ -367,5 +369,6 @@ it("exits after printing its output when the app's build wraps process.stdout", 
     });
   } finally {
     rmSync(path.join(updates, "dist"), { recursive: true, force: true });
+    rmSync(keys, { recursive: true, force: true });
   }
 }, 180_000);

@@ -1,6 +1,6 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 type Button = { pressed: boolean; touched: boolean; value: number };
 type Actuator = {
@@ -30,7 +30,7 @@ async function tick(): Promise<void> {
 }
 
 it("hides gamepads until a button press and then exposes Chromium's snapshot objects", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   expect(pads()).toEqual([null, null, null, null, null, null, null, null]);
   const index = app.gamepads.connect({ axes: [0.2, 0, 0, 0] });
   expect(pads()[index]).toBeNull();
@@ -69,7 +69,7 @@ it("hides gamepads until a button press and then exposes Chromium's snapshot obj
 });
 
 it("fires gamepadconnected and gamepaddisconnected while a listener is registered", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const events: Array<PadEvent> = [];
   const record = (event: Event): void => {
     events.push(event as PadEvent);
@@ -108,7 +108,7 @@ it("fires gamepadconnected and gamepaddisconnected while a listener is registere
 });
 
 it("plays, preempts, and resets haptic effects like Chromium's actuator", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const index = app.gamepads.connect();
   const trigger = app.gamepads.connect({ vibration: "trigger-rumble" });
   app.gamepads.press(index, 0);

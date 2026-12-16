@@ -1,7 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import type { HeadlessAXNode as AXNode } from "@nativium/core/headless";
-import Select from "./fixtures/Select.svelte";
+import type {
+  HeadlessAXNode as AXNode,
+  Headless,
+} from "@nativium/core/headless";
+import { launch } from "@nativium/core/headless";
+import Select from "./fixtures/Select.ts";
 
 function findRole(node: AXNode, role: string): AXNode | null {
   if (node.role === role) return node;
@@ -13,7 +16,7 @@ function findRole(node: AXNode, role: string): AXNode | null {
   return null;
 }
 
-function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {
+function byClass(app: Headless, name: string): HTMLElement {
   return app.find(
     (element) =>
       element.getAttribute("class")?.split(" ").includes(name) === true,
@@ -21,7 +24,7 @@ function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {
 }
 
 it("opens a native picker on tap and fires input then change for a pick", async () => {
-  const app = render(Select);
+  const app = launch(Select);
   const one = byClass(app, "one") as HTMLSelectElement;
   app.tap(one);
   const [menu] = app.surfaces();
@@ -68,7 +71,7 @@ it("opens a native picker on tap and fires input then change for a pick", async 
 });
 
 it("toggles tapped options of a listbox in place, as Chrome does on touch", async () => {
-  const app = render(Select);
+  const app = launch(Select);
   const many = byClass(app, "many") as HTMLSelectElement;
   const [a, b] = [...many.options];
   if (a == null || b == null) throw new Error("missing options");
@@ -82,7 +85,7 @@ it("toggles tapped options of a listbox in place, as Chrome does on touch", asyn
 });
 
 it("steps through enabled options with arrow keys and opens on Space", async () => {
-  const app = render(Select);
+  const app = launch(Select);
   const one = byClass(app, "one") as HTMLSelectElement;
   one.focus();
   app.hardwareKey("ArrowDown");
@@ -103,7 +106,7 @@ it("steps through enabled options with arrow keys and opens on Space", async () 
 });
 
 it("ignores taps on a disabled select and fires nothing for script changes", async () => {
-  const app = render(Select);
+  const app = launch(Select);
   app.tap(byClass(app, "off"));
   expect(app.surfaces()).toEqual([]);
   const one = byClass(app, "one") as HTMLSelectElement;

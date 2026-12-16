@@ -1,6 +1,6 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 function leb(value: number): Array<number> {
   const bytes: Array<number> = [];
@@ -41,7 +41,7 @@ function manyFunctions(count: number): Uint8Array<ArrayBuffer> {
 }
 
 it("compiles a large module off the JS thread, so timers keep firing", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   try {
     const bytes = manyFunctions(20_000);
     let ticks = 0;

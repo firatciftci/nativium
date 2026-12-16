@@ -1,11 +1,11 @@
-import { render } from "@nativium/svelte/headless";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { restoreFormState, saveFormState } from "#dom/form-state";
 import { installWindow } from "#dom/window";
 import { deserialize, serialize } from "#web/clone";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 function build(): void {
   if (customElements.get("x-face") == null) {
@@ -103,7 +103,7 @@ function snapshot(): unknown {
   };
 }
 
-const app = render(Counter);
+const app = launch(Counter);
 installWindow();
 
 const server = createServer((_, response) => {

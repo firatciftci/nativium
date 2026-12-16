@@ -168,6 +168,8 @@ export default antfu(
       "packages/core/test/cts.test.ts",
       "packages/core/test/simulate.ts",
       "packages/cli/test/frameworks/release.ts",
+      "packages/cli/test/update-key.ts",
+      "packages/cli/test/fixtures/capabilities/updates/vite.config.ts",
       "vitest.config.ts",
     ],
     rules: { "node/no-process-env": "off" },

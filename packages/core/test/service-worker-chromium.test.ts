@@ -1,9 +1,9 @@
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `const log = [];
 self.addEventListener("install", (event) => {
@@ -353,7 +353,7 @@ it("answers a controlled page's fetches from the service worker as Chromium does
   await page.goto(`${origin}/fetching/`);
   const expected = await page.evaluate(fetches);
   await browser.close();
-  const app = render(Counter, { url: `${origin}/fetching/` });
+  const app = launch(Counter, { url: `${origin}/fetching/` });
   try {
     expect(await fetches()).toEqual(expected);
   } finally {
@@ -369,7 +369,7 @@ it("updates a service worker and activates the new version after skipWaiting as 
   const expected = await page.evaluate(updates);
   await browser.close();
   served.version = 1;
-  const app = render(Counter, { url: `${origin}/updating/` });
+  const app = launch(Counter, { url: `${origin}/updating/` });
   try {
     expect(await updates()).toEqual(expected);
   } finally {
@@ -383,7 +383,7 @@ it("registers, installs, activates, claims, and messages a service worker as Chr
   await page.goto(`${origin}/`);
   const expected = await page.evaluate(probe);
   await browser.close();
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   try {
     expect(await probe()).toEqual(expected);
   } finally {

@@ -1,13 +1,13 @@
-import { render } from "@nativium/svelte/headless";
 import { describe, expect, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { internals, nodeIdOf } from "#headless-internals";
 import { nativeHost } from "#renderer";
-import Icon from "./fixtures/Icon.svelte";
+import { launch } from "@nativium/core/headless";
+import Icon from "./fixtures/Icon.ts";
 
 describe("svg", () => {
   it("draws an icon as one replaced box and redraws when its paint changes", async () => {
-    const app = render(Icon);
+    const app = launch(Icon);
     const svg = app.byTag("svg");
     expect(app.rect(svg)).toMatchObject({ width: 24, height: 24 });
     expect(app.style(app.byTag("path"), "stroke")).toBe("rgb(0, 0, 255)");
@@ -40,7 +40,7 @@ describe("svg", () => {
   });
 
   it("reads text positions from the core once per layout and again after the text changes", async () => {
-    const app = render(Icon);
+    const app = launch(Icon);
     installWindow();
     const host = nativeHost();
     if (host?.text == null)

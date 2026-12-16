@@ -1,7 +1,6 @@
 import "#window";
 import type { SNElement } from "@nativium/core/internal/renderer";
 import { internals, nodeIdOf, own } from "@nativium/core/internal/headless";
-import { render } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
 import path from "node:path";
 import { afterAll, expect } from "vitest";
@@ -9,7 +8,7 @@ import type { Image } from "#pixels";
 import { fixtureNames } from "#fixtures";
 import { exactMismatch, mismatch } from "#pixels";
 import { SVG_PIXEL_DIFFERENCES } from "#properties";
-import { isolatedFixture, sharded, startOracle } from "./harness.ts";
+import { renderFixture, sharded, startOracle } from "./harness.ts";
 
 const SCALE = Number(
   /^svg-(\d+(?:\.\d+)?)\.\d+\.test\.ts$/.exec(
@@ -171,8 +170,7 @@ group("svg pixels against Chromium", () => {
   for (const name of names) {
     const check = SVG_PIXEL_DIFFERENCES[name]?.includes(SCALE) ? fails : test;
     check(name, async () => {
-      const component = await isolatedFixture(name);
-      const app = render(component, { viewport: oracle.viewport });
+      const app = await renderFixture(name, { viewport: oracle.viewport });
       const { core } = internals(app);
       const crops: Array<Crop> = [];
       for (const element of app.elements()) {

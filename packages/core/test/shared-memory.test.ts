@@ -1,8 +1,8 @@
-import { render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 import Shared from "./fixtures/workers/shared.ts?worker";
 
 const session: { app: Headless | null } = { app: null };
@@ -22,7 +22,7 @@ function failure(run: () => unknown): string {
 
 describe.skipIf(process.platform === "win32")("cross-origin isolation", () => {
   it("hides SharedArrayBuffer from a document that isn't isolated", () => {
-    session.app = render(Counter);
+    session.app = launch(Counter);
     expect(typeof Reflect.get(globalThis, "SharedArrayBuffer")).toBe(
       "undefined",
     );
@@ -33,7 +33,7 @@ describe.skipIf(process.platform === "win32")("cross-origin isolation", () => {
   });
 
   it("shares memory with a worker in an isolated document", async () => {
-    session.app = render(Counter, { crossOriginIsolated: true });
+    session.app = launch(Counter, { crossOriginIsolated: true });
     expect(Reflect.get(globalThis, "crossOriginIsolated")).toBe(true);
     const buffer = new SharedArrayBuffer(16);
     const shared = new Int32Array(buffer);
@@ -57,7 +57,7 @@ describe.skipIf(process.platform === "win32")("cross-origin isolation", () => {
   });
 
   it("clones a SharedArrayBuffer only where Chromium shares it", () => {
-    session.app = render(Counter, { crossOriginIsolated: true });
+    session.app = launch(Counter, { crossOriginIsolated: true });
     const buffer = new SharedArrayBuffer(8);
     const clone = structuredClone({ first: buffer, second: buffer });
     expect(clone.first === clone.second).toBe(true);

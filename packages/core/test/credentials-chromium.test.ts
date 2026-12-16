@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, expect, it } from "vitest";
+import { launch } from "@nativium/core/headless";
 import { sharedChromium } from "./fixtures/chromium.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 
 const ORIGIN = "https://app.test";
 
@@ -343,7 +343,7 @@ it("creates and uses passkeys as Chromium does", async () => {
   });
   const expected = await page.evaluate(probe);
   await context.close();
-  const app = render(Counter, { url: `${ORIGIN}/` });
+  const app = launch(Counter, { url: `${ORIGIN}/` });
   try {
     expect(await probe()).toEqual(expected);
     expect(app.credentials.passkeys).toContainEqual(

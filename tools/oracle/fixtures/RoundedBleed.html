@@ -1,0 +1,51 @@
+<div class="grid" data-pixels>
+  <div class="box solid"></div>
+  <div class="box solid round"></div>
+  <div class="box double"></div>
+  <div class="box groove"></div>
+  <div class="box faint"></div>
+  <div class="box open"></div>
+  <div class="box solid uneven"></div>
+</div>
+
+<style>
+  html {
+    background: rgb(255 255 255);
+  }
+  .grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px;
+  }
+  .box {
+    width: 40px;
+    height: 24px;
+    background: rgb(230 30 30);
+    border: 3px solid rgb(30 60 200);
+    border-radius: 10px;
+  }
+  .round {
+    border-radius: 50%;
+  }
+  .double {
+    border-style: double;
+    border-width: 6px;
+  }
+  .groove {
+    border-style: groove;
+  }
+  .faint {
+    border-color: rgb(30 60 200 / 0.5);
+  }
+  .dashed {
+    border-style: dashed;
+  }
+  .open {
+    border-top-width: 0;
+  }
+  .uneven {
+    border-width: 1px 4px 2px 6px;
+    border-radius: 12px 4px;
+  }
+</style>

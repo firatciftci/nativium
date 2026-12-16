@@ -1,11 +1,11 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it, vi } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const PLACE = { latitude: 41.8919, longitude: -87.6051, accuracy: 15 };
 
 it("asks for permission once and stops when nothing listens", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   app.permissions.set("geolocation", "granted");
   app.geolocation.position = PLACE;
   const seen: Array<unknown> = [];
@@ -34,7 +34,7 @@ it("asks for permission once and stops when nothing listens", async () => {
 });
 
 it("keeps a watch through a timeout and an unavailable position", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   app.permissions.set("geolocation", "granted");
   const seen: Array<unknown> = [];
   let id = 0;
@@ -68,7 +68,7 @@ async function current(maximumAge: number): Promise<GeolocationPosition> {
 }
 
 it("answers from the last position within maximumAge", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   app.permissions.set("geolocation", "granted");
   app.geolocation.position = { ...PLACE, timestamp: Date.now() - 10_000 };
   const first = await current(0);
@@ -83,7 +83,7 @@ it("answers from the last position within maximumAge", async () => {
 });
 
 it("pauses timers and updates while the page is hidden", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   app.permissions.set("geolocation", "granted");
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
@@ -116,7 +116,7 @@ it("pauses timers and updates while the page is hidden", async () => {
 });
 
 it("fails every request when the user refuses", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const seen: Array<unknown> = [];
   await new Promise<void>((resolve) => {
     navigator.geolocation.watchPosition(

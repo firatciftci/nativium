@@ -1,5 +1,3 @@
-import type { Attachment } from "svelte/attachments";
-
 export type ShadowTree = {
   html: string;
   css?: string;
@@ -25,7 +23,7 @@ function attach(host: Element, tree: ShadowTree): void {
   }
 }
 
-export function shadow(tree: ShadowTree): Attachment<HTMLElement> {
+export function shadow(tree: ShadowTree): (host: HTMLElement) => void {
   return (host) => {
     attach(host, tree);
   };

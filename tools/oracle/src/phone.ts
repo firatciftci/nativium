@@ -9,7 +9,7 @@ export const PHONE_META =
 export const PHONE_ARGS: Array<string> = [
   "--blink-settings=primaryHoverType=1,availableHoverTypes=1,primaryPointerType=2,availablePointerTypes=2,editingBehavior=3",
   "--touch-selection-strategy=direction",
-  "--enable-blink-features=ContactsManager,ContactsManagerExtraProperties",
+  "--enable-blink-features=ContactsManager,ContactsManagerExtraProperties,NetInfoDownlinkMax,NotificationContentImage,WebShare",
 ];
 
 export function phone(deviceScaleFactor = 1): BrowserContextOptions {

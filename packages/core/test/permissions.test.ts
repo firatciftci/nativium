@@ -1,17 +1,14 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
+import { launch } from "@nativium/core/headless";
 import {
   openPermissionSettings,
   permissionDetails,
   requestPermission,
 } from "@nativium/core/native";
+import Counter from "./fixtures/Counter.ts";
 import Contacts from "./fixtures/native/contacts.native.ts";
-import Native from "./fixtures/native/Native.svelte";
 
-const STUBS = {
-  views: { Dial: {} },
-  modules: { Contacts: { count: async () => 3 } },
-};
+const STUBS = { modules: { Contacts: { count: async () => 3 } } };
 
 async function failure(run: () => Promise<unknown>): Promise<unknown> {
   try {
@@ -23,7 +20,7 @@ async function failure(run: () => Promise<unknown>): Promise<unknown> {
 }
 
 it("answers queries and rejects descriptors the way Chrome does", async () => {
-  const app = render(Native, STUBS);
+  const app = launch(Counter, STUBS);
   const geolocation = await navigator.permissions.query({
     name: "geolocation",
   });
@@ -64,7 +61,7 @@ it("answers queries and rejects descriptors the way Chrome does", async () => {
 });
 
 it("fires change on every live status when a test sets the state", async () => {
-  const app = render(Native, STUBS);
+  const app = launch(Counter, STUBS);
   const status = await navigator.permissions.query({ name: "geolocation" });
   const seen: Array<string> = [];
   status.addEventListener("change", () => {
@@ -82,7 +79,7 @@ it("fires change on every live status when a test sets the state", async () => {
 });
 
 it("answers a worker's queries from the page and fires change there", async () => {
-  const app = render(Native, STUBS);
+  const app = launch(Counter, STUBS);
   app.permissions.set("geolocation", "granted");
   const evaluate = Reflect.get(globalThis, "eval") as (
     source: string,
@@ -122,7 +119,7 @@ it("answers a worker's queries from the page and fires change there", async () =
 });
 
 it("asks for a spec's permission before a member that requires it runs", async () => {
-  const app = render(Native, STUBS);
+  const app = launch(Counter, STUBS);
   const status = await navigator.permissions.query({
     name: "contacts" as PermissionName,
   });
@@ -143,7 +140,7 @@ it("asks for a spec's permission before a member that requires it runs", async (
 });
 
 it("reports details, requests, and opens settings through the native module", async () => {
-  const app = render(Native, STUBS);
+  const app = launch(Counter, STUBS);
   expect(await permissionDetails("contacts")).toEqual({
     state: "prompt",
     canAsk: true,

@@ -1,9 +1,9 @@
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { createServer } from "node:http";
 import { afterAll, expect, it } from "vitest";
+import { launch } from "@nativium/core/headless";
 import { sharedChromium } from "./fixtures/chromium.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 const tell = async (value) => { for (const client of await self.clients.matchAll({ includeUncontrolled: true })) client.postMessage(value); };
@@ -272,7 +272,7 @@ it("fetches in the background and fires the worker events as Chromium does", asy
   await page.goto(`${origin}/`);
   const expected = await page.evaluate(probe);
   await context.close();
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   try {
     expect(await probe()).toEqual(expected);
   } finally {
@@ -281,7 +281,7 @@ it("fetches in the background and fires the worker events as Chromium does", asy
 }, 60_000);
 
 it("shows the fetch's title, takes the worker's new title, and fires backgroundfetchclick", async () => {
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   try {
     const log: Array<Array<unknown>> = [];
     navigator.serviceWorker.addEventListener("message", (event) => {

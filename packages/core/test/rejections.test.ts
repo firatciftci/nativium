@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { trackRealmRejection, trackRejection } from "#dom/window-target";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 function isKept(promise: unknown): boolean {
   return (
@@ -15,7 +15,7 @@ async function nextTask(): Promise<void> {
 }
 
 it("fires unhandledrejection and rejectionhandled as the HTML standard does", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const events: Array<string> = [];
   const promise = Promise.resolve();
   const handledEarly = Promise.resolve();
@@ -49,7 +49,7 @@ it("fires unhandledrejection and rejectionhandled as the HTML standard does", as
 });
 
 it("fires a frame realm's rejections on the frame's window, as Chromium does", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const frame = document.createElement("iframe");
   document.body.append(frame);
   const view = frame.contentWindow as Window & typeof globalThis;
@@ -92,7 +92,7 @@ it("fires a frame realm's rejections on the frame's window, as Chromium does", a
 });
 
 it("keeps a promise of any realm in a PromiseRejectionEvent and wraps anything else, as Chromium does", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const frame = document.createElement("iframe");
   document.body.append(frame);
   const view = frame.contentWindow as Window & typeof globalThis;

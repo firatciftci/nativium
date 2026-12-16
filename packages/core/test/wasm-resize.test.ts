@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { expect, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const PAGE = 65_536;
 
@@ -29,7 +29,7 @@ it.skipIf(process.platform === "win32")(
       "RangeError: ArrayBuffer.prototype.resize: Invalid length parameter",
     ];
     for (let round = 0; round < 2; round++) {
-      const app = render(Counter);
+      const app = launch(Counter);
       try {
         expect(resizes()).toEqual(expected);
       } finally {

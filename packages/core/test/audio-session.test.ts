@@ -1,9 +1,9 @@
-import { render } from "@nativium/svelte/headless";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
-import Media from "./fixtures/media/Media.svelte";
+import { launch } from "@nativium/core/headless";
+import Media from "./fixtures/Media.ts";
 
 const BASE = pathToFileURL(
   `${path.resolve(import.meta.dirname, "../../../apps/lab/public/media")}/`,
@@ -36,7 +36,7 @@ async function task(): Promise<void> {
 }
 
 it("has the audio session interface of the Audio Session spec", async () => {
-  session.app = render(Media, { url: "http://localhost/" });
+  session.app = launch(Media, { url: "http://localhost/" });
   const AudioSession = audioSessionClass();
   const audio = audioSession();
   expect(audioSession()).toBe(audio);
@@ -65,7 +65,7 @@ it("has the audio session interface of the Audio Session spec", async () => {
 });
 
 it("applies only the last type set in a task", async () => {
-  session.app = render(Media, { url: "http://localhost/" });
+  session.app = launch(Media, { url: "http://localhost/" });
   const audio = audioSession();
   audio.type = "playback";
   audio.type = "ambient";
@@ -82,7 +82,7 @@ it("applies only the last type set in a task", async () => {
 });
 
 it("activates while media plays and pauses it through an interruption", async () => {
-  session.app = render(Media, { url: "http://localhost/" });
+  session.app = launch(Media, { url: "http://localhost/" });
   const app = session.app;
   const audio = audioSession();
   const states: Array<string> = [];

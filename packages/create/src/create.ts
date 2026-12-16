@@ -393,7 +393,7 @@ function sharedFiles(name: string, options: Options): Record<string, File> {
 
 function files(name: string, options: Options): Record<string, File> {
   const { template, tailwind, ui } = options;
-  const page = { from: ui ? "page-ui.svelte" : "page.svelte" };
+  const page = { from: ui ? "svelte/page-ui.svelte" : "svelte/page.svelte" };
   const shared = sharedFiles(name, options);
   if (template === "next")
     return {
@@ -450,10 +450,10 @@ function files(name: string, options: Options): Record<string, File> {
         extends: "$app/tsconfig",
         include: ["src", "*.ts"],
       }),
-      "src/app.html": { from: "app.html" },
+      "src/app.html": { from: "svelte/app.html" },
       "src/routes/+page.svelte": page,
       ...(tailwind && {
-        "src/routes/+layout.svelte": { from: "layout.svelte" },
+        "src/routes/+layout.svelte": { from: "svelte/layout.svelte" },
       }),
     };
   if (template === "react-router")
@@ -502,8 +502,8 @@ function files(name: string, options: Options): Record<string, File> {
       }),
       "index.html": indexHtml(name, "/src/main.tsx"),
       "src/main.tsx": `import { render } from "preact";\nimport { App } from "./App.tsx";\nimport "./app.css";\n\nrender(<App />, document.body);\n`,
-      "src/App.tsx": { from: "App.tsx" },
-      "src/app.css": `${tailwind ? `${read("app.css")}\n` : ""}${read("preact.css")}`,
+      "src/App.tsx": { from: "preact/App.tsx" },
+      "src/app.css": `${tailwind ? `${read("app.css")}\n` : ""}${read("preact/app.css")}`,
     };
   const css = tailwind ? 'import "./app.css";\n' : "";
   return {

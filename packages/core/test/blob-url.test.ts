@@ -1,4 +1,3 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import {
   afterAll,
@@ -10,8 +9,9 @@ import {
   it,
 } from "vitest";
 import type { Headless } from "@nativium/core/headless";
+import { launch } from "@nativium/core/headless";
 import { blobProbes } from "./fixtures/blob-probes.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -29,7 +29,7 @@ await page.goto(ORIGIN);
 const session: { app: Headless | null } = { app: null };
 
 beforeEach(() => {
-  session.app = render(Counter);
+  session.app = launch(Counter);
 });
 
 afterEach(async () => {
