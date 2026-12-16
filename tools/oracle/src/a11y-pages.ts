@@ -200,3 +200,146 @@ lines</textarea></label>
     setup: `document.getElementById("pop").showPopover();`,
   },
 };
+
+export type A11yStep = {
+  action: string;
+  find?: string;
+  arg?: string | number;
+  repeat?: number;
+};
+
+export type A11yFlow = A11yPage & { steps: Array<A11yStep> };
+
+export function flowLogger(url: string): string {
+  return `{
+  const post = (entry) => fetch(${JSON.stringify(url)}, { method: "POST", body: entry, mode: "no-cors" });
+  const named = (target) => target instanceof Element ? target.id || target.getAttribute("aria-label") || target.localName : "document";
+  for (const type of ["click", "focusin", "input", "change", "toggle", "close", "cancel", "keydown", "scroll"])
+    document.addEventListener(type, (event) => {
+      const target = event.target;
+      const detail = type === "scroll" && target instanceof Element ? " " + Math.round(target.scrollTop) : type === "keydown" ? " " + event.key : (type === "input" || type === "change") && "value" in target ? " " + target.value : "";
+      post(type + " " + named(target) + detail);
+    }, true);
+}`;
+}
+
+const TALL = Array.from(
+  { length: 30 },
+  (_, index) => `<p>Line ${index + 1}</p>`,
+).join("");
+
+export const a11yFlows: Record<string, A11yFlow> = {
+  focus: {
+    html: `<button id="first">First</button>
+<input id="field" aria-label="Field">
+<button id="last">Last</button>
+<div id="custom" role="button" tabindex="0">Custom</div>`,
+    setup: `document.getElementById("field").focus();`,
+    steps: [
+      { action: "observe" },
+      { action: "focus", find: "Last" },
+      { action: "a11yFocus", find: "First" },
+      { action: "click", find: "First" },
+      { action: "click", find: "Custom" },
+      { action: "setText", find: "Field", arg: "typed" },
+    ],
+  },
+  modal: {
+    html: `<p>Behind the dialog</p>
+<button id="behind">Behind button</button>
+<dialog id="dialog" aria-label="Modal"><p>Dialog body</p><button id="close" onclick="this.closest('dialog').close()">Close</button></dialog>`,
+    setup: `document.getElementById("dialog").showModal();`,
+    steps: [
+      { action: "observe" },
+      { action: "a11yFocus", find: "Behind button" },
+      { action: "back" },
+      { action: "observe" },
+    ],
+  },
+  closing: {
+    html: `<button id="opener">Opener</button>
+<dialog id="dialog" aria-label="Modal"><p>Dialog body</p><button id="close" onclick="this.closest('dialog').close()">Close</button></dialog>`,
+    setup: `document.getElementById("dialog").showModal();`,
+    steps: [{ action: "click", find: "Close" }, { action: "observe" }],
+  },
+  popover: {
+    html: `<button id="toggle" popovertarget="pop">Toggle</button>
+<div id="pop" popover>Popover text</div>`,
+    setup: `document.getElementById("pop").showPopover();`,
+    steps: [
+      { action: "observe" },
+      { action: "back" },
+      { action: "click", find: "Toggle" },
+      { action: "click", find: "Toggle" },
+    ],
+  },
+  inert: {
+    html: `<div inert><button id="inert">Inert button</button></div>
+<button id="live">Live button</button>`,
+    steps: [
+      { action: "click", find: "Inert button" },
+      { action: "click", find: "Live button" },
+    ],
+  },
+  adjust: {
+    html: `<input id="volume" type="range" aria-label="Volume" min="0" max="10" value="4">
+<div id="slider" role="slider" aria-label="ARIA slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="30" tabindex="0"></div>`,
+    steps: [
+      { action: "a11yFocus", find: "Volume" },
+      { action: "scrollForward" },
+      { action: "scrollBackward", repeat: 2 },
+      { action: "setProgress", arg: 8 },
+      { action: "a11yFocus", find: "ARIA slider" },
+      { action: "scrollForward" },
+      { action: "scrollBackward" },
+    ],
+  },
+  scroll: {
+    html: `<div id="scroller" tabindex="0" aria-label="Scroller" style="height: 120px; overflow: auto">${TALL}</div>`,
+    steps: [
+      { action: "a11yFocus", find: "Scroller" },
+      { action: "scrollForward", repeat: 2 },
+      { action: "scrollBackward" },
+    ],
+  },
+  disclosure: {
+    html: `<details id="details"><summary id="summary">More</summary><p>Hidden text</p></details>
+<button id="menu" aria-expanded="false">Menu</button>`,
+    steps: [
+      { action: "expand", find: "More" },
+      { action: "click", find: "More" },
+      { action: "collapse", find: "More" },
+      { action: "expand", find: "Menu" },
+    ],
+  },
+  headings: {
+    html: `<h1>Title</h1>
+<p>Intro with <a href="#one">first link</a>.</p>
+<nav aria-label="Site"><a href="#two">second link</a></nav>
+<h2>Section</h2>
+<main><h3>Deep</h3><ul><li>Item</li></ul><button>Press</button><input aria-label="Entry"></main>
+<table><tr><td>Cell</td></tr></table>
+<footer>Footer text</footer>`,
+    steps: [
+      { action: "next", arg: "HEADING", repeat: 4 },
+      { action: "previous", arg: "HEADING", repeat: 3 },
+      { action: "next", arg: "LINK", repeat: 3 },
+      { action: "next", arg: "LANDMARK", repeat: 4 },
+      { action: "previous", arg: "CONTROL", repeat: 4 },
+      { action: "next", arg: "LIST", repeat: 2 },
+      { action: "next", arg: "TABLE", repeat: 2 },
+      { action: "next", arg: "H2", repeat: 2 },
+    ],
+  },
+  granularity: {
+    html: `<p id="text">Alpha beta gamma.</p>
+<p>Second paragraph.</p>`,
+    steps: [
+      { action: "a11yFocus", find: "Alpha beta gamma." },
+      { action: "nextGranularity", arg: 2, repeat: 4 },
+      { action: "previousGranularity", arg: 2, repeat: 2 },
+      { action: "nextGranularity", arg: 1, repeat: 3 },
+      { action: "nextGranularity", arg: 8, repeat: 2 },
+    ],
+  },
+};

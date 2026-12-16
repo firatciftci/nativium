@@ -53,7 +53,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 async function workerCompute(): Promise<unknown> {
@@ -824,9 +824,7 @@ var<immediate> values: Values;
           canvas.width = 4;
           canvas.height = 4;
           document.body.append(canvas);
-          const context = canvas.getContext(
-            "webgpu",
-          ) as GPUCanvasContext | null;
+          const context = canvas.getContext("webgpu");
           if (context == null) return null;
           context.configure({ device, format, alphaMode });
           const module = device.createShaderModule({

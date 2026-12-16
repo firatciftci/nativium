@@ -25,7 +25,7 @@ await page.goto(ORIGIN);
 const evaluate = Reflect.get(globalThis, "eval") as (source: string) => unknown;
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 function fixture(file: string): string {

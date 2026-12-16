@@ -499,6 +499,9 @@ export type ReaderElement = {
   disabled?: boolean;
   list?: number;
   actions?: Array<string>;
+  stitched?: true;
+  members?: Array<number>;
+  extra?: true;
   frame: [number, number, number, number];
 };
 
@@ -737,6 +740,14 @@ function titleMismatches(root: AXNode, reader: ReaderTree): Array<string> {
       ];
 }
 
+function expectedLabel(
+  element: ReaderElement,
+  node: AXNode,
+  how: Presentation,
+): string {
+  return element.stitched === true ? element.label : presentedName(node, how);
+}
+
 export function readerMismatches(
   root: AXNode,
   reader: ReaderTree,
@@ -749,10 +760,17 @@ export function readerMismatches(
   presented(root, 0, { list: undefined, actions: 0, how }, expected);
   const problems = titleMismatches(root, reader);
   for (const container of reader.containers) {
-    const wanted = expected.get(container.surface) ?? [];
+    const stitched = new Set(
+      container.elements.flatMap((element) => element.members ?? []),
+    );
+    const wanted = (expected.get(container.surface) ?? []).filter(
+      ({ node }) => !stitched.has(node.id),
+    );
     const found = new Map(
       container.elements
-        .filter((element) => element.kind !== "embedded")
+        .filter(
+          (element) => element.kind !== "embedded" && element.extra !== true,
+        )
         .map((element) => [element.id, element]),
     );
     for (const { node, list, actions } of wanted) {
@@ -766,7 +784,7 @@ export function readerMismatches(
       const checked = node.checked ?? node.pressed;
       for (const [field, want, have] of [
         ["kind", node.kind ?? "none", element.kind],
-        ["label", presentedName(node, how), element.label],
+        ["label", expectedLabel(element, node, how), element.label],
         ["checked", checked, element.checked],
         ["selected", node.selected === true, element.selected === true],
         ["disabled", node.disabled === true, element.disabled === true],

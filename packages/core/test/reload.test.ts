@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -7,8 +7,10 @@ import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { HeadlessHost } from "@nativium/core/internal/dev";
 
+const scripts = mkdtempSync(path.join(tmpdir(), "nativium-reload-"));
+
 it("ignores rejections from a context that a reload replaced", async () => {
-  const script = path.join(tmpdir(), "nativium-reload.js");
+  const script = path.join(scripts, "reload.js");
   writeFileSync(script, "globalThis.pending = Promise.resolve();\n");
   const host = new HeadlessHost("http://localhost:1/", { script });
   const before = process.listeners("unhandledRejection").length;
@@ -35,7 +37,7 @@ function rejectOutsideHost(isListening: boolean): {
   const entry = pathToFileURL(
     path.resolve(import.meta.dirname, "../src/dev/index.ts"),
   ).href;
-  const script = path.join(tmpdir(), "nativium-outside-rejection.js");
+  const script = path.join(scripts, "outside-rejection.js");
   writeFileSync(script, "");
   const child = spawnSync(
     process.execPath,

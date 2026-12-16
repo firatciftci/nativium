@@ -10819,13 +10819,20 @@ function accessibilityClick(target: SNElement): void {
     buttons: 1,
   });
   const isMouseSuppressed = down.defaultPrevented;
-  if (!isMouseSuppressed)
-    fire(target, "mousedown", {
-      ...at,
-      bubbles: true,
-      cancelable: true,
-      buttons: 1,
-    });
+  const mousedown = isMouseSuppressed
+    ? null
+    : fire(target, "mousedown", {
+        ...at,
+        bubbles: true,
+        cancelable: true,
+        buttons: 1,
+      });
+  if (
+    mousedown != null &&
+    !mousedown.defaultPrevented &&
+    profile() === "android"
+  )
+    moveFocus(target);
   fire(target, "pointerup", {
     ...at,
     bubbles: true,
@@ -10856,6 +10863,7 @@ function attributeNumber(
 }
 
 function didStepAria(element: SNElement, direction: number): boolean {
+  if (profile() === "android") return false;
   const isVertical =
     slots(element).attributes.get("aria-orientation") === "vertical" ||
     slots(element).attributes.get("role") === "spinbutton";
@@ -10890,19 +10898,29 @@ function didStepRange(element: SNElement, direction: number): boolean {
   return true;
 }
 
-function didScrollPage(element: SNElement, dx: number, dy: number): boolean {
+function didScrollPage(
+  element: SNElement,
+  dx: number,
+  dy: number,
+  share: string,
+): boolean {
   const scroller = element === body ? html : element;
   const [width = 0, height = 0] =
     scroller === html
       ? (nativeHost()?.viewport?.() ?? [0, 0])
       : [scroller.clientWidth, scroller.clientHeight];
+  const fraction = share === "" ? 1 : Number(share);
   const { x, y } = slots(scroller).scrollPosition;
   scrollWith(
     scroller,
-    { x: x + dx * width, y: y + dy * height },
+    {
+      x: x + dx * Math.max(Math.trunc(width * fraction), 1),
+      y: y + dy * Math.max(Math.trunc(height * fraction), 1),
+    },
     { kind: "page", dx, dy },
   );
-  return true;
+  const after = slots(scroller).scrollPosition;
+  return after.x !== x || after.y !== y;
 }
 
 function didFocus(element: SNElement): boolean {
@@ -10917,12 +10935,8 @@ function didClick(element: SNElement): boolean {
   return true;
 }
 
-function didToggle(element: SNElement, isExpand: boolean): boolean {
-  const isOpen =
-    slots(element).tag === "summary"
-      ? (slots(detailsOf(element))?.attributes.has("open") ?? false)
-      : slots(element).attributes.get("aria-expanded") === "true";
-  if (isOpen === isExpand || hasDisabledFlag(element)) return false;
+function didToggle(element: SNElement): boolean {
+  if (hasDisabledFlag(element)) return false;
   accessibilityClick(element);
   return true;
 }
@@ -10953,15 +10967,15 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     },
     increment: (element) => didStepRange(element, 1),
     decrement: (element) => didStepRange(element, -1),
-    expand: (element) => didToggle(element, true),
-    collapse: (element) => didToggle(element, false),
+    expand: didToggle,
+    collapse: didToggle,
     setValue: didSetValue,
     paste: didPaste,
     history: didChangeHistory,
-    scrollUp: (element) => didScrollPage(element, 0, -1),
-    scrollDown: (element) => didScrollPage(element, 0, 1),
-    scrollLeft: (element) => didScrollPage(element, -1, 0),
-    scrollRight: (element) => didScrollPage(element, 1, 0),
+    scrollUp: (element, share) => didScrollPage(element, 0, -1, share),
+    scrollDown: (element, share) => didScrollPage(element, 0, 1, share),
+    scrollLeft: (element, share) => didScrollPage(element, -1, 0, share),
+    scrollRight: (element, share) => didScrollPage(element, 1, 0, share),
     scrollIntoView: (element) => {
       element.scrollIntoView();
       return true;

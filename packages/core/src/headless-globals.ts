@@ -8,7 +8,8 @@ export function hermesGlobals(
   const kept = (
     timer: ReturnType<typeof setTimeout>,
   ): ReturnType<typeof setTimeout> => {
-    timers.add(timer);
+    if (isStopped()) clearTimeout(timer);
+    else timers.add(timer);
     return timer;
   };
   const guarded =

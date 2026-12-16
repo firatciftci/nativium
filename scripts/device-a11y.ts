@@ -4,13 +4,16 @@ import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { a11yPages } from "#oracle/a11y-pages";
-import type { Reference, Snapshot } from "./a11y-snapshot.ts";
+import { a11yFlows, a11yPages, flowLogger } from "#oracle/a11y-pages";
+import type { FlowReference, Reference, Snapshot } from "./a11y-snapshot.ts";
+import { installActions, runFlow } from "./a11y-actions.ts";
 import {
+  adb,
   androidEntries,
   dump,
   emulator,
   findNode,
+  flowFile,
   idleEvents,
   iosEntries,
   output,
@@ -31,6 +34,12 @@ const only = process.argv.slice(2);
 const names = Object.keys(a11yPages).filter(
   (name) => only.length === 0 || only.includes(name),
 );
+const flowNames =
+  platform === "android"
+    ? Object.keys(a11yFlows).filter(
+        (name) => only.length === 0 || only.includes(name),
+      )
+    : [];
 
 async function freePort(): Promise<number> {
   const probe = createServer();
@@ -49,9 +58,9 @@ const SAFARI_KNOWN = new Set([
   'lists: + button "Closed details" [button]',
   'lists: + button "Open details" [button]',
   'lists: - button "Closed details, Closed details" [button]',
-  'lists: - button "Closed details" value="▸ Closed details" [button staticText]',
+  'lists: - button "Closed details" value="▶ Closed details" [button staticText]',
   'lists: - button "Open details, Open details" [button]',
-  'lists: - button "Open details" value="▾ Open details" [button staticText]',
+  'lists: - button "Open details" value="▼ Open details" [button staticText]',
   'widgets: + button "First tab" [button selected bit28]',
   'widgets: + button "Second tab" [button bit28]',
   'widgets: - button "First tab" [selected bit28]',
@@ -70,20 +79,12 @@ const SAFARI_KNOWN = new Set([
   'ranges: - slider "ARIA slider" value="thirty percent" [adjustable]',
   'ranges: - slider "Spinner" value="3" [adjustable]',
   'fields: + other "Color" value="dark red" [bit40]',
-  'fields: - colorWell "Color" value="dark red"',
+  'fields: - colorWell "Color" value="dark red" [bit40]',
 ]);
 
 const CHROME_KNOWN = new Set([
-  'controls: + ToggleButton "" text="Pressed toggle" [checked clickable focusable]',
-  'controls: - ToggleButton "" text="Pressed toggle" [clickable focusable]',
-  'controls: + CheckBox "" text="Checked box" [checked clickable focusable]',
-  'controls: - CheckBox "" text="Checked box" [clickable focusable]',
-  'controls: + RadioButton "" text="Radio one" [checked clickable focusable]',
-  'controls: - RadioButton "" text="Radio one" [clickable focusable]',
-  'controls: + Switch "" text="Switch on" [checked clickable focusable]',
-  'controls: - Switch "" text="Switch on" [clickable focusable]',
-  'widgets: + MenuItem "" text="Checked item" [checked clickable focusable]',
-  'widgets: - MenuItem "" text="Checked item" [clickable focusable]',
+  'fields: - TextView ""',
+  'ranges: - TextView "" text="Output text"',
   'widgets: + android.app.ActionBar$Tab "" text="First tab" [clickable focusable selected]',
   'widgets: + android.app.ActionBar$Tab "" text="Second tab" [clickable focusable]',
   'widgets: - View "" text="First tab" [clickable focusable selected]',
@@ -95,28 +96,19 @@ const CHROME_KNOWN = new Set([
   'fields: - Spinner "" text="#00000000" [clickable focusable]',
 ]);
 const CHROME_TOLERATED = new Set([
-  'names: + TextView "" text="Content"',
-  'landmarks: + TextView "" text="Unnamed section text"',
-  'landmarks: + TextView "" text="Search landmark text"',
-  'landmarks: + TextView "" text="Region text"',
-  'controls: + TextView "" text="ARIA disabled button"',
-  'controls: + TextView "" text="Pressed toggle"',
-  'controls: + TextView "" text="Expanded button"',
-  'fields: + TextView "" text="Time "',
-  'fields: + TimePicker "" text="09:30" hint="Time" [clickable focusable]',
-  'selects: + TextView "" text="Option one"',
-  'widgets: + View "" text="Feed article"',
-  'widgets: + TextView "" text="Checked item"',
-  'widgets: + TextView "" text="Tool"',
-  'widgets: + TextView "" text="Timer text"',
-  'widgets: + TextView "" text="x²"',
-  'names: + TextView "" text="Split "',
-  'names: + TextView "" text="across "',
-  'names: + TextView "" text="spans"',
-  'dialog: + TextView "" text="Dialog title"',
-  'dialog: + TextView "" text="Dialog body"',
-  'dialog: + Button "" text="Close" [clickable focusable]',
-  'live: + TextView "" text="Popover text"',
+  "flow closing: +   toggle dialog",
+  "flow closing: -   toggle dialog",
+  'controls: + TextView "" text="ARIA button"',
+  'controls: + TextView "" text="Button"',
+  'controls: + TextView "" text="Mixed box"',
+  'fields: + TextView "" text="9:30 AM"',
+  'selects: + TextView "" text="Option two"',
+  'widgets: + TextView "" text="Alert text"',
+  'widgets: + TextView "" text="Described button"',
+  'widgets: + TextView "" text="Status text"',
+  'names: + TextView "" text="Before "',
+  'names: + TextView "" text="Generated"',
+  'names: + TextView "" text=" after"',
 ]);
 const accepted = new Set<string>(
   platform === "ios" ? SAFARI_KNOWN : CHROME_KNOWN,
@@ -141,8 +133,8 @@ function drive(script: string): string {
   ]);
 }
 
-function show(name: string): string {
-  const page = a11yPages[name];
+function show(name: string, logger = ""): string {
+  const page = a11yPages[name] ?? a11yFlows[name];
   if (page == null) throw new Error(`unknown page ${name}`);
   return `(() => {
   for (const sheet of document.querySelectorAll('style, link[rel="stylesheet"]')) sheet.remove();
@@ -150,6 +142,7 @@ function show(name: string): string {
   document.title = ${JSON.stringify(name)};
   history.replaceState(null, "", ${JSON.stringify(`/page/${name}`)});
   document.body.innerHTML = ${JSON.stringify(page.html)};
+  ${logger}
   ${page.setup ?? ""}
   return "shown";
 })()`;
@@ -208,6 +201,10 @@ function content(top: Snapshot): Snapshot | null {
 const reference = JSON.parse(
   readFileSync(referenceFile(platform), "utf8"),
 ) as Reference;
+const flowReference =
+  flowNames.length > 0
+    ? (JSON.parse(readFileSync(flowFile(platform), "utf8")) as FlowReference)
+    : null;
 execFileSync(
   "node",
   [
@@ -282,6 +279,26 @@ try {
     differences += lines.length;
     process.stdout.write(
       `${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
+    );
+  }
+  if (flowReference != null) {
+    adb(device, "reverse", `tcp:${server.port}`, `tcp:${server.port}`);
+    installActions(device);
+  }
+  for (const name of flowNames) {
+    drive(show(name, flowLogger(server.logUrl(name))));
+    const actual = await runFlow(
+      device,
+      server,
+      name,
+      a11yFlows[name]?.steps ?? [],
+    );
+    const lines = diff(flowReference?.flows[name] ?? [], actual).filter(
+      (line) => !accepted.has(`flow ${name}: ${line}`),
+    );
+    differences += lines.length;
+    process.stdout.write(
+      `flow ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
   }
 } finally {

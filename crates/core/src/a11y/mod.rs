@@ -1,6 +1,7 @@
 pub mod name;
 mod reading;
 pub mod role;
+pub mod search;
 mod space;
 pub mod wire;
 
@@ -285,6 +286,30 @@ pub struct Side {
     pub source: NameSource,
     pub aria_role: bool,
     pub title_description: bool,
+    pub inline: bool,
+    pub stitch_break: bool,
+    pub inline_flow: bool,
+}
+
+fn breaks_stitching(element: &Element) -> bool {
+    let tag = element.tag.as_str();
+    matches!(tag, "td" | "th" | "label" | "ins" | "del")
+        || matches!(tag, "a" | "area") && element.attr("href").is_some()
+        || element
+            .aria("role")
+            .and_then(|roles| roles.split_ascii_whitespace().next())
+            .is_some_and(|token| {
+                matches!(
+                    token.to_ascii_lowercase().as_str(),
+                    "gridcell"
+                        | "cell"
+                        | "columnheader"
+                        | "rowheader"
+                        | "suggestion"
+                        | "insertion"
+                        | "deletion"
+                )
+            })
 }
 
 fn relevant(element: &Element) -> u8 {
@@ -2351,6 +2376,12 @@ impl Accessibility {
                 source,
                 aria_role: matches!(role::explicit(element), Some(role::Explicit::Role(_))),
                 title_description,
+                inline: names
+                    .core
+                    .style(id)
+                    .is_some_and(|style| style.display == Display::Inline),
+                stitch_break: breaks_stitching(element),
+                inline_flow: inline_children(names.core, id) == Some(true),
             },
         );
         let atomic = element
