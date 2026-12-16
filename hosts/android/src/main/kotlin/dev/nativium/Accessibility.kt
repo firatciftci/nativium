@@ -442,6 +442,9 @@ internal class Accessibility(
     item.kind == POPUP_BUTTON ||
       item.value.isNotEmpty() && item.kind !in setOf(TEXT, TEXT_FIELD, SEARCH_FIELD, ADJUSTABLE, PROGRESS) && roleName(item.role) != "ColorWell"
 
+  private fun fileName(item: Item): String =
+    if (item.kind == BUTTON && item.label.isNotEmpty()) "${item.label}: ${item.value}" else item.label
+
   private fun fieldHint(item: Item): String =
     listOf(
       item.label,
@@ -805,7 +808,7 @@ internal class Accessibility(
         info.text = item.value.uppercase()
       } else if (isValueShown(item)) {
         info.text = item.value
-        listOf(item.label.takeUnless { isDescribed(item) } ?: "", item.description).filter { it.isNotEmpty() }.joinToString(" ")
+        listOf(fileName(item).takeUnless { isDescribed(item) } ?: "", item.description).filter { it.isNotEmpty() }.joinToString(" ")
           .takeIf { it.isNotEmpty() }?.let { info.hintText = it }
       } else when (item.kind) {
         IMAGE -> {

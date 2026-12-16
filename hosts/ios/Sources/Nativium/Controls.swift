@@ -246,6 +246,16 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
 
   var isUsable: Bool { isEnabled }
 
+  var placeholderIsName = false
+
+  override var accessibilityValue: String? {
+    get {
+      guard placeholderIsName, text?.isEmpty ?? true else { return super.accessibilityValue }
+      return placeholder
+    }
+    set { super.accessibilityValue = newValue }
+  }
+
   func configure(_ next: FieldConfig) {
     guard next != config else { return }
     let previous = config
