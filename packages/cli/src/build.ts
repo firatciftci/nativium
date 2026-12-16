@@ -6,7 +6,11 @@ import type {
 } from "@nativium/vite/integration";
 import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
-import { ROUTES } from "@nativium/core/internal/build";
+import {
+  PART_FAMILIES,
+  PARTS_PATH,
+  ROUTES,
+} from "@nativium/core/internal/build";
 import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
 import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
 import { findIntegrations } from "@nativium/vite/internal/integrations";
@@ -341,6 +345,9 @@ export async function bundleApp(
     path.join(bundle, "main.js"),
     '\n;globalThis[Symbol.for("nativium.started")]?.();\n',
   );
+  for (const [name, family] of Object.entries(PART_FAMILIES))
+    if (!linked.families.includes(family))
+      rmSync(path.join(bundle, PARTS_PATH, `${name}.js`), { force: true });
   if (hasBytecode) compile(bundle);
   writeBundleManifest(bundle, runtimeVersion(linked));
   const manifest = JSON.parse(
