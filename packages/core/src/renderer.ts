@@ -385,6 +385,7 @@ export class ElementSet {
 }
 
 const validated = new ElementSet();
+const sheetElements = new ElementSet();
 const validation = { isStale: false };
 
 const watched = new Map<string, ElementSet>();
@@ -4559,11 +4560,13 @@ function newElement(
 ): SNElement {
   if (namespace === SVG_NAMESPACE && SMIL_TAGS.has(tag))
     smilPresence.isPresent = true;
-  return Reflect.construct(
+  const element = Reflect.construct<[number, string, string | null], SNElement>(
     SNElement,
     [nodeId, tag, namespace],
     interfaces.of(tag, namespace),
   );
+  if (tag === "style" || tag === "link") sheetElements.add(element);
+  return element;
 }
 
 export const html = bridge.register(newElement(HTML_ID, "html"));
@@ -7301,10 +7304,19 @@ function renderedText(element: SNElement): string {
 }
 
 export function* descendants(root: SNParent): Generator<SNElement> {
-  for (const child of nodesOf(root)) {
-    if (!(child instanceof SNElement)) continue;
-    yield child;
-    yield* descendants(child);
+  const rest: Array<SNChild | null> = [];
+  let child = slots(root).first;
+  for (;;) {
+    while (child == null) {
+      if (rest.length === 0) return;
+      child = rest.pop() ?? null;
+    }
+    const { next } = slots(child);
+    if (child instanceof SNElement) {
+      yield child;
+      rest.push(next);
+      child = slots(child).first;
+    } else child = next;
   }
 }
 
@@ -8028,14 +8040,23 @@ function sheetTextChanged(parent: SNParent | null): void {
     sheetOwners.changed(parent);
 }
 
+function sheetOwnersIn(node: SNElement): Array<SNElement> {
+  const found: Array<SNElement> = [];
+  if (sheetElements.size <= 16)
+    for (const element of sheetElements)
+      if (element !== node && isShadowIncluding(node, element))
+        found.push(element);
+  if (sheetElements.size <= 16 && found.length < 2) return found;
+  const elements =
+    shadows.count === 0 ? descendants(node) : shadowIncluding(node);
+  return [...elements].filter(isSheetOwner);
+}
+
 function styleChanged(node: SNNode): void {
   scheduleFocusFixup();
   if (node instanceof SNElement && slots(node).tag !== "style") {
     if (slots(node).tag === "link") sheetOwners.changed(node);
-    const elements =
-      shadows.count === 0 ? descendants(node) : shadowIncluding(node);
-    for (const element of elements)
-      if (isSheetOwner(element)) sheetOwners.changed(element);
+    for (const element of sheetOwnersIn(node)) sheetOwners.changed(element);
     return;
   }
   let current: SNNode | null = node;
