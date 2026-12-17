@@ -2,6 +2,7 @@
 
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
+#include <jsi/instrumentation.h>
 #include <pthread.h>
 
 #if __has_include(<NativiumCore/nativium.h>)
@@ -373,6 +374,7 @@ class Workers {
 
   void install(facebook::jsi::Runtime &rt, facebook::jsi::Object &host);
   bool deliver(facebook::jsi::Runtime &rt);
+  void purge();
   void terminateAll();
 
  private:
@@ -413,6 +415,13 @@ class Worker {
     sn_ports_detach(runtime_);
     std::lock_guard<std::mutex> lock(nativeLock_);
     if (native_ != nullptr) native_->release();
+  }
+
+  void purge() {
+    post([this](facebook::jsi::Runtime &rt) {
+      rt.instrumentation().collectGarbage("memory pressure");
+      if (children_ != nullptr) children_->purge();
+    });
   }
 
  private:
@@ -468,7 +477,9 @@ class Worker {
       });
       {
         Workers children(platform_, runtime_);
+        children_ = &children;
         if (active_ != nullptr) loop(*runtime, children);
+        children_ = nullptr;
         units_->close();
         children.terminateAll();
         timers_.clear();
@@ -770,6 +781,7 @@ class Worker {
   std::map<uint32_t, Timer> timers_;
   uint32_t nextTimer_ = 0;
   std::deque<WorkerPort::Task> tasks_;
+  Workers *children_ = nullptr;
   UnitQueue *units_ = nullptr;
   std::shared_ptr<WorkerPort> port_;
   std::mutex nativeLock_;
@@ -1096,6 +1108,10 @@ inline bool Workers::deliver(facebook::jsi::Runtime &rt) {
                    jsi::String::createFromUtf8(rt, delivery.json.ptr, delivery.json.len), std::move(data),
                    std::move(ports));
   return true;
+}
+
+inline void Workers::purge() {
+  for (auto &[workerId, worker] : workers_) worker->purge();
 }
 
 inline void Workers::terminateAll() {

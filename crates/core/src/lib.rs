@@ -36,6 +36,7 @@ pub mod page;
 pub mod paint;
 pub mod palette;
 pub mod parts;
+pub mod pin;
 pub mod ports;
 mod pseudo;
 pub mod reference;
@@ -119,6 +120,7 @@ pub struct Surface {
 }
 
 const CONTAINER_PASSES: usize = 4;
+const SHARED_STYLES: usize = 16;
 pub(crate) const RESTYLE_SELF: u8 = 1;
 const RESTYLE_SUBTREE: u8 = 2;
 const RESTYLE_DESCENDANTS: u8 = 4;
@@ -446,7 +448,8 @@ pub struct Core {
     tree: Tree,
     styler: Styler,
     env: Env,
-    styles: tree::NodeVec<Option<ComputedStyle>>,
+    styles: tree::NodeVec<Option<Rc<ComputedStyle>>>,
+    shared_styles: Vec<Rc<ComputedStyle>>,
     restyle: tree::NodeVec<u8>,
     full_restyle: bool,
     touched: Vec<NodeId>,
@@ -565,6 +568,7 @@ impl Core {
             styler: Styler::new(),
             env: Env::default(),
             styles: tree::NodeVec::new(),
+            shared_styles: Vec::new(),
             restyle: tree::NodeVec::new(),
             touched: Vec::new(),
             slots: rustc_hash::FxHashMap::default(),
@@ -2354,7 +2358,7 @@ impl Core {
         self.animation.register(self.styler.registered());
         let initial = ComputedStyle::initial(&self.env);
         let mut main_rem = self.styles[HTML]
-            .as_ref()
+            .as_deref()
             .map_or(self.env.medium(), |style| style.font_size);
         let initial_line = self.initial_line();
         let has_surfaces = !self.layout.surfaces.is_empty();
@@ -2403,7 +2407,7 @@ impl Core {
                 || flags & RESTYLE_SELF != 0
                 || (reset && self.animation.has_base(id))
                 || self.styles[id]
-                    .as_ref()
+                    .as_deref()
                     .is_none_or(|style| reset && style.explicit_inherit);
             if let Some(inherited) = inherited.as_ref().filter(|_| !needs_compute) {
                 match self.inherit_vars(id, inherited) {
@@ -2431,7 +2435,7 @@ impl Core {
                 }
                 let parent = self.tree.node(id).parent.filter(|_| !is_root);
                 let parent_style = match parent {
-                    Some(parent) => self.styles[parent].as_ref().expect("parent styled"),
+                    Some(parent) => self.styles[parent].as_deref().expect("parent styled"),
                     None => &initial,
                 };
                 let resampled = if needs_compute || inherited_only.is_some() {
@@ -2489,7 +2493,7 @@ impl Core {
                         };
                         let styler = &self.styler;
                         let previous = self.styles[id]
-                            .as_ref()
+                            .as_deref()
                             .filter(|previous| previous.display != style::Display::None);
                         let starting = (previous.is_none()
                             && base.display != style::Display::None
@@ -2603,12 +2607,12 @@ impl Core {
                     }
                 }
                 if self.tree.element(id).is_some_and(|element| element.svg)
-                    && self.styles[id].as_ref() != Some(&style)
+                    && self.styles[id].as_deref() != Some(&style)
                     && let Some(root) = self.tree.svg_root(id)
                 {
                     self.redraw.insert(root);
                 }
-                if let Some(previous) = &self.styles[id] {
+                if let Some(previous) = self.styles[id].as_deref() {
                     if *previous != style {
                         if !is_resample || self.animation.inherits(id) {
                             if !self.children_inherit(previous, &style, &initial) {
@@ -2692,7 +2696,7 @@ impl Core {
                     self.layout.invalidate(&self.tree, id);
                 }
                 if self.styles[id]
-                    .as_ref()
+                    .as_deref()
                     .is_none_or(|previous| previous.generated != style.generated)
                 {
                     self.numbering = true;
@@ -2706,7 +2710,7 @@ impl Core {
                     self.scroll_markers.target_groups.insert(id);
                 }
                 if self.styles[id]
-                    .as_ref()
+                    .as_deref()
                     .map_or(&[0][..], |previous| &previous.paint.attachments)
                     != style.paint.attachments
                 {
@@ -2718,7 +2722,7 @@ impl Core {
                     style.vars = previous.vars.clone();
                 }
                 style.settle_flow();
-                self.styles[id] = Some(style);
+                self.styles[id] = Some(self.share_style(style));
                 if self.tree.element(id).is_some() {
                     self.generate(id, rem, &initial);
                     self.track_letter(id, rem, &initial);
@@ -2727,12 +2731,12 @@ impl Core {
             }
             let hidden = parent_hidden
                 || self.styles[id]
-                    .as_ref()
+                    .as_deref()
                     .is_some_and(|style| style.display == style::Display::None);
             let deferred = defer
                 && !self.containers.contains_key(&id)
                 && self.styles[id]
-                    .as_ref()
+                    .as_deref()
                     .is_some_and(|style| style.container_type == container::SIZE);
             if deferred {
                 self.deferred.push(id);
@@ -2744,7 +2748,7 @@ impl Core {
             {
                 let rem = if is_root {
                     self.styles[id]
-                        .as_ref()
+                        .as_deref()
                         .map_or(rem, |style| style.font_size)
                 } else {
                     rem
@@ -2775,7 +2779,7 @@ impl Core {
         change: style::Independent,
     ) -> Option<Option<ComputedStyle>> {
         let element = self.tree.element(id)?;
-        let previous = self.styles[id].as_ref()?;
+        let previous = self.styles[id].as_deref()?;
         if matches!(&*element.tag, "input" | "textarea")
             || previous.explicit_inherit
             || self.animation.has_base(id)
@@ -2785,6 +2789,24 @@ impl Core {
         }
         let mut style = previous.clone();
         Some(change.inherit(&mut style).then_some(style))
+    }
+
+    fn share_style(&mut self, style: ComputedStyle) -> Rc<ComputedStyle> {
+        if let Some(index) = self
+            .shared_styles
+            .iter()
+            .position(|shared| **shared == style)
+        {
+            let shared = self.shared_styles.remove(index);
+            self.shared_styles.push(shared.clone());
+            return shared;
+        }
+        if self.shared_styles.len() == SHARED_STYLES {
+            self.shared_styles.remove(0);
+        }
+        let style = Rc::new(style);
+        self.shared_styles.push(style.clone());
+        style
     }
 
     fn inherit_vars(
@@ -2800,7 +2822,7 @@ impl Core {
         {
             return None;
         }
-        inherited.inherit(self.styles[id].as_mut()?)
+        inherited.inherit(Rc::make_mut(self.styles[id].as_mut()?))
     }
 
     fn children_inherit(
@@ -3195,7 +3217,7 @@ impl Core {
         }
     }
 
-    fn anchor_scroll(&self, id: NodeId) -> Option<([f32; 2], bool)> {
+    fn anchor_chain(&self, id: NodeId) -> Option<([f32; 2], layout::Frame, Vec<NodeId>)> {
         let anchored = self.layout.anchored(id)?;
         let anchor = anchored.anchor?;
         let fixed = self
@@ -3203,13 +3225,24 @@ impl Core {
             .is_some_and(|style| style.position == style::Position::Fixed);
         let origin = self.layout_origin(anchor)?;
         let frame = self.render_node(anchor)?.frame;
-        let mut shift = [0.0, 0.0];
-        let mut hidden = false;
+        let mut chain = Vec::new();
         let mut current = self.tree.flat_parent(anchor);
         while let Some(ancestor) = current {
             if Some(ancestor) == anchored.container || ancestor == HTML && !fixed {
                 break;
             }
+            chain.push(ancestor);
+            current = self.tree.flat_parent(ancestor);
+        }
+        Some((origin, frame, chain))
+    }
+
+    fn anchor_scroll(&self, id: NodeId) -> Option<([f32; 2], bool)> {
+        let anchored = self.layout.anchored(id)?;
+        let (origin, frame, chain) = self.anchor_chain(id)?;
+        let mut shift = [0.0, 0.0];
+        let mut hidden = false;
+        for ancestor in chain {
             let (sx, sy) = self.scroll_offset(ancestor);
             if ancestor != HTML
                 && self.style(ancestor).is_some_and(|style| {
@@ -3228,7 +3261,6 @@ impl Core {
                 }
             }
             shift = [shift[0] + sx, shift[1] + sy];
-            current = self.tree.flat_parent(ancestor);
         }
         let delta: [f32; 2] = std::array::from_fn(|axis| {
             if anchored.follows[axis] {
@@ -3241,25 +3273,36 @@ impl Core {
     }
 
     pub(crate) fn pin(&self, index: usize, painted: bool) -> [f32; 2] {
-        let Some(node) = self.render[..self.main_len].get(index) else {
-            return [0.0, 0.0];
-        };
-        if node.id != node.style_of {
-            return [0.0, 0.0];
-        }
-        let [x, y] = match self.style(node.id).map(|style| style.position) {
-            Some(style::Position::Fixed) => self.fixed_pin(node, painted),
-            Some(style::Position::Sticky) => self.sticky_pin(node),
-            _ => [0.0, 0.0],
-        };
-        match self.anchor_scroll(node.id) {
-            Some(([sx, sy], _)) => [x - sx, y - sy],
-            None => [x, y],
-        }
+        self.pin_of(index, painted).map_or([0.0, 0.0], |pin| {
+            pin.at(|at| {
+                let (x, y) = self.scroll_offset(pin.scrollers[at]);
+                [x, y]
+            })
+        })
     }
 
-    fn fixed_pin(&self, node: &RenderNode, painted: bool) -> [f32; 2] {
-        let mut total = [0.0, 0.0];
+    pub(crate) fn pin_of(&self, index: usize, painted: bool) -> Option<pin::Pin> {
+        let node = self.render[..self.main_len].get(index)?;
+        if node.id != node.style_of {
+            return None;
+        }
+        let mut out = pin::Pin::default();
+        match self.style(node.id).map(|style| style.position) {
+            Some(style::Position::Fixed) => self.fixed_pin(node, painted, &mut out),
+            Some(style::Position::Sticky) => self.sticky_pin(node, &mut out),
+            _ => {}
+        }
+        if let Some(anchored) = self.layout.anchored(node.id)
+            && let Some((_, _, chain)) = self.anchor_chain(node.id)
+        {
+            out.follows = Some((anchored.follows, anchored.shift));
+            out.scrollers.extend(chain);
+        }
+        (out.fixed > 0 || out.sticky.is_some() || out.follows.is_some()).then_some(out)
+    }
+
+    fn fixed_pin(&self, node: &RenderNode, painted: bool, out: &mut pin::Pin) {
+        let mut chain = Vec::new();
         let mut anchored = !painted;
         let mut current = node.parent;
         while let Some(id) = current {
@@ -3272,44 +3315,43 @@ impl Core {
                         & (container::CONTAIN_LAYOUT | container::CONTAIN_PAINT)
                         != 0
             }) {
-                return [0.0, 0.0];
+                return;
             }
             anchored |= self.layer(ancestor).stacking;
             if anchored {
-                let (x, y) = self.scroll_offset(id);
-                total = [total[0] + x, total[1] + y];
+                chain.push(id);
             }
             current = ancestor.parent;
         }
-        total
+        out.fixed = chain.len();
+        out.scrollers = chain;
     }
 
-    fn sticky_pin(&self, node: &RenderNode) -> [f32; 2] {
+    fn sticky_pin(&self, node: &RenderNode, out: &mut pin::Pin) {
         let Some(style) = self.style(node.id) else {
-            return [0.0, 0.0];
+            return;
         };
         let scroller = self.scroll_container(node.id);
         let (Some(origin), Some(scroller_node)) =
             (self.layout_origin(node.id), self.render_node(scroller))
         else {
-            return [0.0, 0.0];
+            return;
         };
         let size = self.client_size(scroller_node);
-        let (sx, sy) = self.scroll_offset(scroller);
         let port = if scroller == HTML {
-            [sx, sy]
+            [0.0, 0.0]
         } else {
             let Some([x, y, _, _]) = self.padding_box(scroller) else {
-                return [0.0, 0.0];
+                return;
             };
-            [x + sx, y + sy]
+            [x, y]
         };
         let Some(parent) = self.tree.get(node.id).and_then(|node| node.parent) else {
-            return [0.0, 0.0];
+            return;
         };
         let (Some(block), Some(parent_node)) = (self.padding_box(parent), self.render_node(parent))
         else {
-            return [0.0, 0.0];
+            return;
         };
         let extent = if parent == scroller {
             [
@@ -3320,41 +3362,27 @@ impl Core {
             [block[2], block[3]]
         };
         let padding = parent_node.padding;
-        let mut out = [0.0, 0.0];
-        for axis in 0..2 {
+        let axis = |axis: usize| {
             let (start_side, end_side) = if axis == 1 { (0, 2) } else { (3, 1) };
-            let length = if axis == 1 {
-                node.frame.height
-            } else {
-                node.frame.width
-            };
-            let position = origin[axis];
-            let block_start = block[axis] + padding[start_side];
-            let block_end = block[axis] + extent[axis] - padding[end_side];
-            let port_start = port[axis] + scroller_node.padding[start_side];
-            let port_end = port[axis] + size[axis] - scroller_node.padding[end_side];
-            let mut delta = 0.0f32;
-            if let Some(inset) = style.inset[start_side] {
-                let limit = port_start + inset.resolve(size[axis]);
-                if position < limit {
-                    delta = (limit - position)
-                        .min(block_end - (position + length))
-                        .max(0.0);
-                }
+            pin::StickyAxis {
+                position: origin[axis],
+                length: if axis == 1 {
+                    node.frame.height
+                } else {
+                    node.frame.width
+                },
+                block_start: block[axis] + padding[start_side],
+                block_end: block[axis] + extent[axis] - padding[end_side],
+                port: port[axis],
+                pad_start: scroller_node.padding[start_side],
+                pad_end: scroller_node.padding[end_side],
+                size: size[axis],
+                start: style.inset[start_side].map(|inset| inset.resolve(size[axis])),
+                end: style.inset[end_side].map(|inset| inset.resolve(size[axis])),
             }
-            if delta == 0.0
-                && let Some(inset) = style.inset[end_side]
-            {
-                let limit = port_end - inset.resolve(size[axis]);
-                if position + length > limit {
-                    delta = (limit - (position + length))
-                        .max(block_start - position)
-                        .min(0.0);
-                }
-            }
-            out[axis] = delta;
-        }
-        out
+        };
+        out.sticky = Some([axis(0), axis(1)]);
+        out.scrollers.push(scroller);
     }
 
     fn merge(&mut self, laid: layout::Laid, specs: &[SurfaceSpec]) {
@@ -4905,7 +4933,7 @@ impl Core {
         }) {
             return specified.css_value(name);
         }
-        let style = self.styles.get(id).and_then(Option::as_ref)?;
+        let style = self.styles.get(id).and_then(Option::as_deref)?;
         let px = |value: f32| format!("{}px", values::serialize_number(value));
         if let Some(anchored) = self.layout.anchored(id) {
             if let Some(placement) = &anchored.placement
@@ -5558,12 +5586,12 @@ impl Core {
     }
 
     pub fn style(&self, id: NodeId) -> Option<&ComputedStyle> {
-        self.styles.get(id).and_then(Option::as_ref)
+        self.styles.get(id).and_then(Option::as_deref)
     }
 
     pub fn computed(&mut self, id: NodeId) -> Option<&ComputedStyle> {
         self.update();
-        self.styles.get(id).and_then(Option::as_ref)
+        self.styles.get(id).and_then(Option::as_deref)
     }
 
     pub fn frame(&mut self, id: NodeId) -> Option<Frame> {
@@ -5631,10 +5659,9 @@ impl Core {
                 || !self.scroll_markers.target_groups.is_empty());
         let attached = changed && !self.attached.is_empty();
         self.attached_scrolled |= attached;
-        let pins = changed && !self.pins.is_empty() || attached;
         self.dirty |= restyles;
-        self.pins_scrolled |= pins;
-        let moves = restyles || pins;
+        self.pins_scrolled |= changed && !self.pins.is_empty() || attached;
+        let moves = restyles || attached;
         if x == 0.0 && y == 0.0 {
             self.scroll.remove(&id);
             self.layout.scrolled.remove(&id);
@@ -5972,6 +5999,38 @@ impl Core {
     ) -> Option<snap::Landing> {
         self.find_snap(id, offset, snap::Request::End(scrolled))
             .map(|(landing, _)| landing)
+    }
+
+    pub fn snap_ids(&self) -> Vec<NodeId> {
+        let mut ids: Vec<NodeId> = self.snap_containers.iter().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub fn snap_data(&mut self, id: NodeId) -> Option<snap::Data> {
+        self.update();
+        let (container, min, page) = self.snap_container(id)?;
+        let targets = self
+            .snapping
+            .get(&id)
+            .map(|state| state.targets)
+            .unwrap_or_default();
+        Some(snap::Data {
+            container,
+            min,
+            page,
+            targets,
+        })
+    }
+
+    pub fn snapped(&mut self, id: NodeId, targets: [Option<NodeId>; 2]) {
+        self.update();
+        let container = self.snap_container(id).map(|(container, ..)| container);
+        let state = self.snapping.entry(id).or_default();
+        state.targets = targets;
+        if container.is_some() {
+            state.container = container;
+        }
     }
 
     pub fn snap_release(

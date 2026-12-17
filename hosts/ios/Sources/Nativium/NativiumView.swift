@@ -77,6 +77,7 @@ private let measureView: SnMeasureView = {
   private var sweep: FrameProbe?
   private var core: OpaquePointer
   private var staleCaptures: Set<UInt32> = []
+  private var snaps: Dictionary<UInt32, Snap> = [:]
   private var engine: SNEngine? {
     didSet { inspector.engine = engine }
   }
@@ -173,6 +174,8 @@ private let measureView: SnMeasureView = {
       self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     center.addObserver(
       self, selector: #selector(flushStorage), name: UIApplication.willTerminateNotification, object: nil)
+    center.addObserver(
+      self, selector: #selector(memoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
     for name in [
       UIAccessibility.reduceMotionStatusDidChangeNotification,
       UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
@@ -185,6 +188,8 @@ private let measureView: SnMeasureView = {
     center.addObserver(self, selector: #selector(didChangeHistory(_:)), name: .NSUndoManagerDidUndoChange, object: nil)
     center.addObserver(self, selector: #selector(didChangeHistory(_:)), name: .NSUndoManagerDidRedoChange, object: nil)
   }
+
+  @objc private func memoryWarning() { engine?.purge() }
 
   @objc private func didChangeHistory(_ notification: Notification) {
     DispatchQueue.main.async { self.willChangeHistory(notification, "") }
@@ -501,6 +506,11 @@ private let measureView: SnMeasureView = {
       }
     }
     accessibility.take(commit)
+    for index in 0..<sn_commit_snap_count(commit) {
+      var id: UInt32 = 0
+      let snap = sn_commit_snap(commit, index, &id)
+      snaps[id] = snap.map(Snap.init)
+    }
     if let id = pendingFocus, let control = renderer.view(id)?.control {
       pendingFocus = nil
       focusKeepingSelection(control)
@@ -815,7 +825,7 @@ private let measureView: SnMeasureView = {
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard let scroller = scrollView as? Scroller else { return }
     let offset = scroller.position
-    engine?.setScroll(scroller.nodeID, x: offset.x, y: offset.y)
+    setScroll(scroller.nodeID, x: offset.x, y: offset.y)
     renderer.scrolled(scroller)
     overlays.follow()
     let position = reportable(scroller)
@@ -832,12 +842,9 @@ private let measureView: SnMeasureView = {
     let fling = CGPoint(
       x: targetContentOffset.pointee.x - scroller.contentOffset.x,
       y: targetContentOffset.pointee.y - scroller.contentOffset.y)
-    var snapped: [Float] = [0, 0]
-    guard
-      sn_core_snap(
-        core, scroller.nodeID, Float(position.x), Float(position.y), Float(fling.x), Float(fling.y), &snapped)
-    else { return }
-    let target = scroller.offset(for: CGPoint(x: CGFloat(snapped[0]), y: CGFloat(snapped[1])))
+    guard let landing = snaps[scroller.nodeID]?.land(at: position, fling: fling) else { return }
+    sn_core_snapped(core, scroller.nodeID, landing.areas)
+    let target = scroller.offset(for: landing.target)
     guard velocity == .zero else {
       targetContentOffset.pointee = target
       return
@@ -1445,7 +1452,7 @@ private let measureView: SnMeasureView = {
   public func engineScrollTo(_ target: UInt32, x: Double, y: Double) {
     guard let scroller = scroller(for: target) else {
       renderer.restore(target, at: CGPoint(x: x, y: y))
-      engine?.setScroll(target, x: x, y: y)
+      setScroll(target, x: x, y: y)
       return
     }
     let next = scroller.offset(for: CGPoint(x: x, y: y))
@@ -1459,8 +1466,13 @@ private let measureView: SnMeasureView = {
     if next != current { scroller.setContentOffset(next, animated: false) }
     let position = reportable(scroller)
     reported[target] = position
-    engine?.setScroll(target, x: next.x - scroller.origin.x, y: next.y - scroller.origin.y)
+    setScroll(target, x: next.x - scroller.origin.x, y: next.y - scroller.origin.y)
     engine?.scrolledNow(target, x: position.x, y: position.y)
+  }
+
+  private func setScroll(_ target: UInt32, x: Double, y: Double) {
+    renderer.scroll(target, to: CGPoint(x: x, y: y))
+    engine?.setScroll(target, x: x, y: y)
   }
 
   public func engineType(_ target: UInt32, text: String, marked: Array<String>) {

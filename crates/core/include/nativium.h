@@ -19,6 +19,10 @@ typedef struct SnNodeData SnNodeData;
 
 typedef struct SnPathSink SnPathSink;
 
+typedef struct SnPin SnPin;
+
+typedef struct SnSnap SnSnap;
+
 typedef struct SnSvgImage SnSvgImage;
 
 typedef bool (*SnMeasureView)(void *context,
@@ -681,8 +685,6 @@ uint32_t sn_core_resize_begin(SnCore *core, uint32_t surface, float x, float y);
 
 bool sn_core_resize_move(SnCore *core, float x, float y, float *out);
 
-bool sn_core_snap(SnCore *core, uint32_t id, float x, float y, float dx, float dy, float *out);
-
 bool sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
 bool sn_core_media_matches(SnCore *core, SnStr query, uint32_t scope);
@@ -880,6 +882,32 @@ SnBytes sn_commit_a11y(const SnCommit *commit);
 bool sn_commit_a11y_full(const SnCommit *commit);
 
 void sn_core_set_reader(SnCore *core, bool on);
+
+size_t sn_commit_snap_count(const SnCommit *commit);
+
+const SnSnap *sn_commit_snap(const SnCommit *commit, size_t index, uint32_t *id);
+
+void sn_snap_release(const SnSnap *snap);
+
+bool sn_snap_land(const SnSnap *snap,
+                  float x,
+                  float y,
+                  float dx,
+                  float dy,
+                  uint32_t *targets,
+                  float *out);
+
+void sn_core_snapped(SnCore *core, uint32_t id, const uint32_t *targets);
+
+size_t sn_commit_pin_count(const SnCommit *commit);
+
+const SnPin *sn_commit_pin(const SnCommit *commit, size_t index, uint32_t *id);
+
+void sn_pin_release(const SnPin *pin);
+
+SnIds sn_pin_scrollers(const SnPin *pin);
+
+void sn_pin_shift(const SnPin *pin, const float *offsets, float *out);
 
 SnSvgImage *sn_core_svg_image(SnCore *core, uint32_t id, float width, float height);
 

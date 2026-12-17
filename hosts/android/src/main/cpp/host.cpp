@@ -1,5 +1,6 @@
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
+#include <malloc.h>
 #include <hermes/hermes.h>
 #ifdef NATIVIUM_CDP
 #include <hermes/cdp/CDPAgent.h>
@@ -217,6 +218,14 @@ struct ReleaseData {
   void operator()(const SnNodeData* data) const { sn_node_data_release(data); }
 };
 
+struct ReleaseSnap {
+  void operator()(const SnSnap* snap) const { sn_snap_release(snap); }
+};
+
+struct ReleasePin {
+  void operator()(const SnPin* pin) const { sn_pin_release(pin); }
+};
+
 struct Node {
   SnNode data{};
   std::unique_ptr<const SnNodeData, ReleaseData> committed;
@@ -228,6 +237,8 @@ struct Node {
   std::vector<uint32_t> children;
   Area bounds{};
   float reach = 0;
+  float pinX = 0;
+  float pinY = 0;
   bool dirty = true;
   bool realized = false;
   bool changed = true;
@@ -1149,6 +1160,8 @@ struct Host {
   std::unordered_set<uint32_t> reorder;
   std::unordered_set<uint32_t> stale;
   std::vector<std::vector<uint8_t>> readerUpdates;
+  std::unordered_map<uint32_t, std::unique_ptr<const SnSnap, ReleaseSnap>> snaps;
+  std::unordered_map<uint32_t, std::unique_ptr<const SnPin, ReleasePin>> pins;
   bool syncing = false;
   bool again = false;
   int32_t sentTheme = 0;
@@ -1370,6 +1383,23 @@ struct Host {
     for (size_t i = 0; i < changes.count; ++i) take(changes.nodes[i], sn_commit_node_data(commit, i), images);
     SnIds captures = sn_commit_stale_captures(commit);
     stale.insert(captures.ptr, captures.ptr + captures.len);
+    for (size_t i = 0; i < sn_commit_snap_count(commit); ++i) {
+      uint32_t id = 0;
+      const SnSnap* snap = sn_commit_snap(commit, i, &id);
+      if (snap == nullptr) snaps.erase(id);
+      else snaps[id].reset(snap);
+    }
+    for (size_t i = 0; i < sn_commit_pin_count(commit); ++i) {
+      uint32_t id = 0;
+      const SnPin* pin = sn_commit_pin(commit, i, &id);
+      if (pin == nullptr) {
+        pins.erase(id);
+        repin(id, 0, 0);
+      } else {
+        pins[id].reset(pin);
+      }
+    }
+    repin();
     SnBytes a11y = sn_commit_a11y(commit);
     if (a11y.len > 0) readerUpdates.emplace_back(a11y.ptr, a11y.ptr + a11y.len);
     for (uint32_t parent : reorder) {
@@ -1425,6 +1455,31 @@ struct Host {
     return node.bounds;
   }
 
+  void repin(uint32_t id, float x, float y) {
+    Node* node = find(id);
+    if (node == nullptr || (node->pinX == x && node->pinY == y)) return;
+    node->pinX = x;
+    node->pinY = y;
+    node->changed = true;
+    markDirty(id);
+  }
+
+  void repin() {
+    std::vector<float> offsets;
+    for (const auto& [id, pin] : pins) {
+      SnIds scrollers = sn_pin_scrollers(pin.get());
+      offsets.clear();
+      for (size_t i = 0; i < scrollers.len; ++i) {
+        auto [x, y] = scrollOf(scrollers.ptr[i]);
+        offsets.push_back(x);
+        offsets.push_back(y);
+      }
+      float shift[2] = {0, 0};
+      sn_pin_shift(pin.get(), offsets.data(), shift);
+      repin(id, shift[0], shift[1]);
+    }
+  }
+
   Area placed(Node& child) {
     Area inner = bounds(child);
     const float* t = child.data.transform;
@@ -1446,7 +1501,7 @@ struct Host {
       }
       inner = mapped;
     }
-    return inner.shifted(child.data.x, child.data.y);
+    return inner.shifted(child.data.x + child.pinX, child.data.y + child.pinY);
   }
 
   static Area around(float x, float y, float width, float height, uint8_t axes, float overscan) {
@@ -1465,8 +1520,8 @@ struct Host {
     node.changed = false;
     if (node.lazy) ask(node);
     if (node.children.empty()) return;
-    float x = originX + node.data.x;
-    float y = originY + node.data.y;
+    float x = originX + node.data.x + node.pinX;
+    float y = originY + node.data.y + node.pinY;
     Area nextEnter = enter;
     Area nextKeep = keep;
     if (node.data.scroll != 0 && node.data.id != 0) {
@@ -1601,8 +1656,8 @@ struct Host {
                       (node.clip_content ? CLIP_CONTENT : 0);
       out[0] = static_cast<int32_t>(node.id);
       out[1] = static_cast<int32_t>(node.parent);
-      out[2] = bits(node.x);
-      out[3] = bits(node.y);
+      out[2] = bits(node.x + item.pinX);
+      out[3] = bits(node.y + item.pinY);
       out[4] = bits(node.width);
       out[5] = bits(node.height);
       out[6] = flags;
@@ -1838,6 +1893,7 @@ struct Host {
     } else {
       scrolls[id] = {x, y};
     }
+    repin();
     uint32_t flags = sn_core_set_scroll(core, id, x, y) && depth == 0 ? sn_core_tick_scrolled(core, now()) : 0;
     if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
     sync(flags & TICK_CHANGED);
@@ -3365,6 +3421,13 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSync(JNIEnv*, jobject,
   from(handle)->sync(true);
 }
 
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePurge(JNIEnv*, jobject, jlong handle) {
+  Host* host = from(handle);
+  host->enter([&] { host->runtime->instrumentation().collectGarbage("memory pressure"); });
+  host->workers->purge();
+  mallopt(M_PURGE, 0);
+}
+
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeLoaded(JNIEnv*, jobject, jlong handle, jint id, jint width,
                                                                      jint height, jfloat intrinsicWidth,
                                                                      jfloat intrinsicHeight, jfloat ratio,
@@ -3727,8 +3790,12 @@ JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeTouchAction(JNIEnv*, j
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSnap(JNIEnv* env, jobject, jlong handle, jint id,
                                                                          jfloat x, jfloat y, jfloat dx, jfloat dy) {
+  Host* host = from(handle);
+  auto found = host->snaps.find(static_cast<uint32_t>(id));
   float out[2] = {0, 0};
-  if (!sn_core_snap(from(handle)->core, static_cast<uint32_t>(id), x, y, dx, dy, out)) return nullptr;
+  uint32_t areas[2] = {0, 0};
+  if (found == host->snaps.end() || !sn_snap_land(found->second.get(), x, y, dx, dy, areas, out)) return nullptr;
+  sn_core_snapped(host->core, static_cast<uint32_t>(id), areas);
   jfloatArray result = env->NewFloatArray(2);
   env->SetFloatArrayRegion(result, 0, 2, out);
   return result;

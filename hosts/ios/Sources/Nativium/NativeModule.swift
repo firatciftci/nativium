@@ -686,7 +686,7 @@ final class NativeModules {
     PermissionsHost.self, SystemHost.self, StorageHost.self, ClipboardHost.self, SocketsHost.self, UploadsHost.self,
     FilesHost.self, ShareHost.self, GamepadHost.self, DeviceHost.self, SensorsHost.self, FormsHost.self, EditorHost.self, SnFrameViewModule.self, SnCanvasViewModule.self,
     SnMediaViewModule.self, MediaSessionHost.self, NotificationsHost.self, PushHost.self, BackgroundFetchHost.self, AudioSessionHost.self, SpeechHost.self, UpdatesHost.self,
-    SecureStorageHost.self, HapticsHost.self, CrashReportsHost.self, ExtensionStorageHost.self, AuthHost.self,
+    SecureStorageHost.self, HapticsHost.self, CrashReportsHost.self, ExtensionStorageHost.self, AuthHost.self, LaunchHost.self,
   ]
   fileprivate static var bindings: Dictionary<ObjectIdentifier, (owner: NativeModules, base: Int)> = [:]
   private static var nextObject = 0.0

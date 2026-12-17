@@ -77,11 +77,13 @@ export interface Headless {
   readonly audioSession: HeadlessAudioSession;
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
+  readonly appleSignIn: HeadlessAppleSignIn;
   readonly appReview: HeadlessAppReview;
   readonly auth: HeadlessAuth;
   readonly digitalGoods: HeadlessDigitalGoods;
   readonly extensionStorage: HeadlessExtensionStorage;
   readonly crashReports: HeadlessCrashReports;
+  readonly launches: HeadlessLaunch;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
@@ -640,6 +642,33 @@ export interface HeadlessGeolocation {
 
 <!-- end generated -->
 
+### HeadlessAppleSignIn
+
+`app.appleSignIn` stands in for the iOS Sign in with Apple sheet in a headless test with the `ios` profile. `request` holds the scopes, state, and nonce of the open request. `approve()` completes it with the fields you give, `cancel()` rejects it with an `AbortError`, and `fail()` rejects it with a `NotAllowedError`.
+
+<!-- generated: headless-HeadlessAppleSignIn -->
+
+```ts
+export interface HeadlessAppleSignIn {
+  request: { scopes: Array<string>; state: string; nonce: string } | null;
+  approve(
+    record?: Partial<{
+      code: string;
+      idToken: string;
+      state: string;
+      email: string;
+      givenName: string;
+      familyName: string;
+    }>,
+  ): void;
+  cancel(): void;
+  fail(message: string): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessAppReview
 
 `app.appReview` stands in for the store's review prompt in a headless test. `requests` counts the times the app asked for a review. To test a device where the store can't show the prompt, set `available` to `false`.
@@ -660,12 +689,15 @@ export interface HeadlessAppReview {
 
 `app.auth` stands in for the system's sign-in browser in a headless test. Each sign-in that the app starts appears in `sessions`. The browser follows the provider's HTTP redirects until it reaches the redirect URL, so a local OAuth or OpenID Connect server that approves the request at once completes the sign-in by itself. To stop at the provider's page instead, set `followsRedirects` to `false`, then call `finish()` with the redirect URL or `cancel()` on the session.
 
+`scheme` is the URL scheme the app reports for redirects back to it; on a device it is `<app id>.auth`.
+
 <!-- generated: headless-HeadlessAuth -->
 
 ```ts
 export interface HeadlessAuth {
   readonly sessions: Array<HeadlessAuthSession>;
   followsRedirects;
+  scheme;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
@@ -686,6 +718,65 @@ export type HeadlessAuthSession = {
   state: "pending" | "done" | "canceled";
   finish: (url: string) => void;
   cancel: () => void;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessLaunch
+
+`app.launches` stands in for the system when it launches the app with a share or a file in a headless test. Use `file()` to write a file into the folder where the host keeps launched files. It returns the file. `record()` builds a launch at a URL, with files and, for a share, the share's title, text, and share target. To test a cold launch, push a record onto `pending` before the app starts. Pass it to `focus()` to deliver it to the running page, the way a warm `focus-existing` launch does.
+
+<!-- generated: headless-HeadlessLaunch -->
+
+```ts
+export interface HeadlessLaunch {
+  readonly pending: Array<HeadlessLaunchRecord>;
+  file(
+    name: string,
+    type: string,
+    contents: string | Uint8Array,
+  ): HeadlessLaunchFile;
+  record(
+    url: string,
+    options?: {
+      files?: Array<HeadlessLaunchFile>;
+      share?: { title?: string; text?: string; target: object } | null;
+    },
+  ): HeadlessLaunchRecord;
+  focus(record: HeadlessLaunchRecord): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessLaunchFile
+
+A launched file that `app.launches.file()` returns. `path` is where the host stored it (relative to the launch folder).
+
+<!-- generated: headless-HeadlessLaunchFile -->
+
+```ts
+export type HeadlessLaunchFile = { path: string; name: string; type: string };
+```
+
+<!-- end generated -->
+
+### HeadlessLaunchRecord
+
+One launch that `app.launches.record()` builds, with `files` listing the launched files and `target` holding the share target as JSON. `isShare` is `true` for a share.
+
+<!-- generated: headless-HeadlessLaunchRecord -->
+
+```ts
+export type HeadlessLaunchRecord = {
+  url: string;
+  isShare: boolean;
+  title: string;
+  text: string;
+  files: Array<HeadlessLaunchFile>;
+  target: string;
 };
 ```
 

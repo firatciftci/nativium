@@ -35,4 +35,8 @@ final class AuthHost: SnAuthSpec {
     active.session.cancel()
     complete(id: active.id, value: "")
   }
+
+  func scheme() throws -> String {
+    "\((Bundle.main.bundleIdentifier ?? "").lowercased()).auth"
+  }
 }

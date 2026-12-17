@@ -30,6 +30,11 @@ export type {
   WebValue,
 } from "./native/types.ts";
 export { AppReview, appReview } from "./native/web-app-review.ts";
+export { AppleSignIn, appleSignIn } from "./native/web-apple-sign-in.ts";
+export type {
+  AppleSignInOptions,
+  AppleSignInResponse,
+} from "./native/web-apple-sign-in.ts";
 export type { ExtensionValue } from "./native/web-extension-storage.ts";
 export {
   ExtensionStorage,
