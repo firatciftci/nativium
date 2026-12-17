@@ -21,10 +21,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
   - toasts and snackbars (iOS uses a documented `base` rendering, since it has no stock toast).
   - icons from SF Symbols and Material Symbols.
   - the Android floating action button and the Sign in with Apple button.
+  - glass and Material surfaces.
 - After 1.0, as apps ask for them:
   - a pager with a page indicator, a keyboard toolbar, list edit mode, chips, split and toggle button groups, and a carousel.
   - date picker styles, a calendar view, a wheel picker, a gauge, tips, a paste button, and payment buttons.
-  - glass and Material surfaces, an inspector, a full-screen cover, a navigation drawer, and a section index.
+  - an inspector, a full-screen cover, a navigation drawer, and a section index.
   - maps, charts, a camera preview, a PDF view, 3D, and Live Text.
   - system surfaces: widgets, Live Activities, quick actions, App Intents, and notification actions.
 - Prior art checked: Expo UI (https://docs.expo.dev/versions/latest/sdk/ui/), which has SwiftUI, Jetpack Compose, and universal layers that each need a `Host`. The others are Exact (https://exact.expo.dev/), Calf (https://github.com/MohamedRejeb/Calf), NativeComposeKit, Skip (https://skip.dev/docs/modules/skip-ui/), Lynx, Valdi, Zeego, and Expo Router's native tabs.
