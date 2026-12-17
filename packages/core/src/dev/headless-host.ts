@@ -25,7 +25,7 @@ import { imageSize } from "#image-size";
 import { workerRuntime } from "#script-build";
 import { withImports } from "#web/runtime-path";
 import { analyzeScript } from "#web/script-parser";
-import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
+import { CLIENT_PATH, ENGINE_URL, HUB_PATH } from "./protocol.ts";
 
 const native = binding as {
   Core: new () => NativeCore;
@@ -122,6 +122,7 @@ function newRun(page: string | null, isPrerender = false): Run {
 export class HeadlessHost {
   private readonly url: string;
   private readonly script: string | null;
+  private readonly engine: string | null;
   private run = newRun(null);
   private readonly prerenders = new Map<string, Run>();
   private readonly name: string;
@@ -144,6 +145,7 @@ export class HeadlessHost {
       cache = ":memory:",
       data = ":memory:",
       script = null,
+      engine = null,
       ...env
     }: HostEnv & {
       name?: string;
@@ -151,10 +153,12 @@ export class HeadlessHost {
       cache?: string;
       data?: string;
       script?: string | null;
+      engine?: string | null;
     } = {},
   ) {
     this.url = url;
     this.script = script;
+    this.engine = engine;
     this.name = name;
     this.env = { width: 390, height: 844, ...env };
     this.storage = sqliteStorage(storage);
@@ -517,6 +521,11 @@ export class HeadlessHost {
       send: (text) => socket?.send(text),
       load: (url) => {
         const { context } = run;
+        if (url === ENGINE_URL) {
+          if (context == null || this.engine == null) return false;
+          runScript(readFileSync(this.engine, "utf8"), context, this.engine);
+          return true;
+        }
         if (context == null || this.script == null) return false;
         const file = path.join(
           path.dirname(this.script),

@@ -153,6 +153,9 @@ export type Device = {
   isPrerendering?: boolean;
 };
 
+export const ENGINE_URL = "nativium-dev:engine";
+export const ENGINE_GLOBAL = "__nativiumEngine";
+
 export type Log = { level: string; text: string; time: number };
 
 export type Message =

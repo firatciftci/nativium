@@ -174,7 +174,10 @@ async function run(
   }
 }
 
-export function listen(receive: (message: Message) => void): void {
+export function listen(
+  receive: (message: Message) => void,
+  modules?: Array<string>,
+): void {
   native.receive = (text) => {
     const message = JSON.parse(text) as Message;
     if (message.channel === "drive") void run(message);
@@ -190,7 +193,7 @@ export function listen(receive: (message: Message) => void): void {
       ...(native.app != null && { app: native.app }),
       ...(isPrerendering() && { isPrerendering: true }),
     },
-    ...(native.heldModules != null && { modules: native.heldModules() }),
+    ...(modules != null && { modules }),
   });
   beforeActivation(() => {
     send({ channel: "activated" });

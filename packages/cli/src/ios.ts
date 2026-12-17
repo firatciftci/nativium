@@ -12,6 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
+import { DEV_ENGINE, devEngine } from "./engine.ts";
 import {
   escapeXml,
   host,
@@ -479,7 +480,12 @@ export function iosProject(
             buildPhase: "resources",
           })),
           ...(isDev
-            ? [path.join(ios.directory, "DevApp", "App")]
+            ? [
+                path.join(ios.directory, "DevApp", "App"),
+                ...[path.join(project, "engine", DEV_ENGINE)]
+                  .filter((file) => existsSync(file))
+                  .map((file) => ({ path: file, buildPhase: "resources" })),
+              ]
             : [
                 "Sources",
                 { path: "app", type: "folder", buildPhase: "resources" },
@@ -758,6 +764,7 @@ async function buildIosDevShell(shell: Shell): Promise<string> {
   const ios = host("ios");
   await prepare(ios, shell);
   const project = path.join(shell.root, ".nativium", "dev-ios");
+  await devEngine(path.join(project, "engine"));
   generate(shell, ios, project);
   xcodebuild(shell, project, "Debug", [
     "-destination",

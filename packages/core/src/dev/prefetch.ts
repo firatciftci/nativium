@@ -5,6 +5,7 @@ type Answer =
   | {
       result?: {
         code?: unknown;
+        imports?: Array<string>;
         cache?: true;
         url?: unknown;
         invalidate?: boolean;
@@ -78,9 +79,10 @@ export class Prefetcher {
   }
 
   private scan(importer: string, answer: Answer): void {
-    const code = answer?.result?.code;
-    if (typeof code !== "string") return;
-    for (const url of importsOf(code)) {
+    const result = answer?.result;
+    if (typeof result?.code !== "string") return;
+    const imports = result.imports ?? importsOf(result.code);
+    for (const url of imports) {
       if (this.seen.has(url) || this.isKnown(url)) continue;
       this.seen.add(url);
       this.queue.push({ url, importer });
