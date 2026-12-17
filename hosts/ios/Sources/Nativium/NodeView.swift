@@ -957,7 +957,9 @@ final class NodeView: UIView {
     return bounds.insetBy(dx: -reach, dy: -reach)
   }
 
-  static var isTicking: Bool { clock != nil }
+  static var ticking: Array<NodeView> {
+    clock == nil ? [] : snapshotted.allObjects.filter(\.isAnimating)
+  }
 
   func clearPieces() {
     pieces = []
