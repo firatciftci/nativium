@@ -314,16 +314,20 @@ struct Bridge {
   std::condition_variable changed;
   std::deque<std::shared_ptr<Call>> toJs;
   std::deque<std::shared_ptr<Call>> toUi;
+  int parked = 0;
   std::atomic<uint64_t> uiWaits{0};
 };
 
-void serve(Bridge &bridge, std::deque<std::shared_ptr<Call>> &inbox, std::unique_lock<std::mutex> &guard) {
+void serve(Bridge &bridge, std::deque<std::shared_ptr<Call>> &inbox, std::unique_lock<std::mutex> &guard, bool isJs) {
   while (!inbox.empty()) {
     auto next = inbox.front();
     inbox.pop_front();
+    int parked = bridge.parked;
+    if (isJs) bridge.parked = 0;
     guard.unlock();
     next->body();
     guard.lock();
+    if (isJs) bridge.parked = parked;
     next->done = true;
     bridge.changed.notify_all();
   }
@@ -331,35 +335,43 @@ void serve(Bridge &bridge, std::deque<std::shared_ptr<Call>> &inbox, std::unique
 
 void serve(const std::shared_ptr<Bridge> &bridge, bool ui) {
   std::unique_lock<std::mutex> guard(bridge->lock);
-  serve(*bridge, ui ? bridge->toUi : bridge->toJs, guard);
+  serve(*bridge, ui ? bridge->toUi : bridge->toJs, guard, !ui);
 }
 
-void rendezvous(const std::shared_ptr<Bridge> &bridge, bool toUi, std::function<void()> body, void (^signal)(void)) {
+bool isParked(const std::shared_ptr<Bridge> &bridge) {
+  std::lock_guard<std::mutex> guard(bridge->lock);
+  return bridge->parked > 0;
+}
+
+void rendezvous(const std::shared_ptr<Bridge> &bridge, bool toUi, bool serves, std::function<void()> body,
+                void (^signal)(void)) {
   auto call = std::make_shared<Call>(Call{std::move(body)});
   {
     std::lock_guard<std::mutex> guard(bridge->lock);
     (toUi ? bridge->toUi : bridge->toJs).push_back(call);
+    if (toUi && serves) bridge->parked++;
     bridge->changed.notify_all();
   }
   signal();
   std::unique_lock<std::mutex> guard(bridge->lock);
   auto &inbox = toUi ? bridge->toJs : bridge->toUi;
   while (!call->done) {
-    if (!inbox.empty()) {
-      serve(*bridge, inbox, guard);
+    if (serves && !inbox.empty()) {
+      serve(*bridge, inbox, guard, toUi);
       continue;
     }
     bridge->changed.wait(guard);
   }
+  if (toUi && serves) bridge->parked--;
 }
 
-void onUi(const std::shared_ptr<Bridge> &bridge, std::function<void()> body) {
+void onUi(const std::shared_ptr<Bridge> &bridge, bool serves, std::function<void()> body) {
   if ([NSThread isMainThread]) {
     body();
     return;
   }
   std::shared_ptr<Bridge> shared = bridge;
-  rendezvous(bridge, true, std::move(body), ^{
+  rendezvous(bridge, true, serves, std::move(body), ^{
     dispatch_async(dispatch_get_main_queue(), ^{
       serve(shared, true);
     });
@@ -400,7 +412,7 @@ void onUi(const std::shared_ptr<Bridge> &bridge, std::function<void()> body) {
   }
   bool isObject = invocation.methodSignature.methodReturnType[0] == '@';
   id kept = nil;
-  onUi(_bridge, [&] {
+  onUi(_bridge, true, [&] {
     [invocation invokeWithTarget:target];
     if (!isObject) return;
     __unsafe_unretained id result = nil;
@@ -447,6 +459,7 @@ static void wakePorts(void *context) {
   id<SNEngineDelegate> _delegate;
   std::shared_ptr<Bridge> _bridge;
   pthread_t _jsThread;
+  SNProduce _produce;
   nativium::UnitQueue *_units;
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
 #ifdef NATIVIUM_CDP
@@ -489,6 +502,8 @@ static void wakePorts(void *context) {
   std::string _loadPolicy;
 }
 
+@synthesize produce = _produce;
+
 static void uncaught(jsi::Runtime &rt, const jsi::JSError &error) {
   try {
     jsi::Value reporter = rt.global().getProperty(rt, "reportError");
@@ -522,9 +537,12 @@ static void settle(SNEngine *engine) {
   engine->_settling = true;
   while (engine->_applyPending) {
     engine->_applyPending = false;
-    [engine->_delegate engineDidApply];
+    SNProduce produce = engine->_produce;
+    SnCommit *commit = produce == nil || engine->_core == nullptr ? nullptr : produce(engine->_core);
+    if (commit != nullptr) [engine->_delegate engineApply:commit];
   }
   engine->_settling = false;
+  if (engine->_core != nullptr && sn_core_animating(engine->_core)) [engine wake];
 }
 
 static void applied(SNEngine *engine);
@@ -976,7 +994,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                           if (strong->_link != nil) {
                             values[@"animationFrameRateMaximum"] = @(strong->_link.preferredFrameRateRange.maximum);
                           }
-                          [strong later:^{
+                          [strong toJs:^{
                             enter(strong, [&](jsi::Runtime &rt) { done->call(rt, object(rt, values)); });
                           }];
                         }];
@@ -1329,20 +1347,20 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(milliseconds * NSEC_PER_MSEC)), dispatch_get_main_queue(), block);
 }
 
-- (void)later:(dispatch_block_t)block {
+- (void)toJs:(dispatch_block_t)block {
   if ([self isJavaScriptThread]) block();
   else [self post:block];
 }
 
-- (void)now:(std::function<void()>)body {
+- (void)withJs:(std::function<void()>)body {
   if ([self isJavaScriptThread]) {
     body();
     return;
   }
-  if ([NSThread isMainThread]) _bridge->uiWaits++;
+  if ([NSThread isMainThread] && !isParked(_bridge)) _bridge->uiWaits++;
   std::shared_ptr<Bridge> bridge = _bridge;
   __weak SNEngine *weak = self;
-  rendezvous(_bridge, false, std::move(body), ^{
+  rendezvous(_bridge, false, true, std::move(body), ^{
     [weak post:^{
       serve(bridge, false);
     }];
@@ -1467,7 +1485,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 
 - (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL {
   BOOL out{};
-  [self now:[&] {
+  [self withJs:[&] {
     out = [&]() -> BOOL {
       return enter(self, [&](jsi::Runtime &rt) {
         rt.evaluateJavaScript(std::make_shared<DataBuffer>(script), sourceURL.UTF8String);
@@ -1518,7 +1536,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (void)settleNative:(double)call value:(SNValue)value {
   auto owned = std::make_shared<OwnedValue>(value);
-  [self later:^{
+  [self toJs:^{
     SNValue value = owned->view();
     enter(self, [&](jsi::Runtime &rt) {
       if (value.tag == SNValueError)
@@ -1531,7 +1549,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (void)streamNative:(double)stream state:(int)state value:(SNValue)value {
   auto owned = std::make_shared<OwnedValue>(value);
-  [self later:^{
+  [self toJs:^{
     SNValue value = owned->view();
     enter(self, [&](jsi::Runtime &rt) {
       if (value.tag == SNValueError)
@@ -1544,7 +1562,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (nullable NSData *)invokeNative:(double)callback bytes:(const void *)bytes length:(size_t)length {
   NSData * out{};
-  [self now:[&] {
+  [self withJs:[&] {
     out = [&]() -> NSData * {
       NSData *out = nil;
       enter(self, [&](jsi::Runtime &rt) {
@@ -1562,14 +1580,14 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (void)releaseNative:(double)callback {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "nativeRelease", callback); });
   }];
 }
 
 - (nullable NSData *)emitNative:(uint32_t)slot object:(double)object bytes:(const void *)bytes length:(size_t)length {
   NSData * out{};
-  [self now:[&] {
+  [self withJs:[&] {
     out = [&]() -> NSData * {
       NSData *out = nil;
       enter(self, [&](jsi::Runtime &rt) {
@@ -1586,24 +1604,17 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   return out;
 }
 
-- (BOOL)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y {
-  BOOL out{};
-  [self now:[&] {
-    out = [&]() -> BOOL {
-      bool proceed = false;
-      enter(self, [&](jsi::Runtime &rt) {
-        jsi::Value result = callHost(rt, "dispatch", static_cast<double>(target), jsString(rt, type), x, y);
-        proceed = result.isBool() && result.getBool();
-      });
-      return proceed;
-    }();
+- (void)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y {
+  [self toJs:^{
+    enter(self, [&](jsi::Runtime &rt) {
+      callHost(rt, "dispatch", static_cast<double>(target), jsString(rt, type), x, y);
+    });
   }];
-  return out;
 }
 
 - (NSString *)input:(uint32_t)target value:(NSString *)value marked:(NSRange)marked {
   NSString * out{};
-  [self now:[&] {
+  [self withJs:[&] {
     out = [&]() -> NSString * {
       NSString *out = nil;
       bool isMarked = marked.location != NSNotFound;
@@ -1621,7 +1632,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (BOOL)key:(uint32_t)target key:(NSString *)key {
   BOOL out{};
-  [self now:[&] {
+  [self withJs:[&] {
     out = [&]() -> BOOL {
       bool proceed = true;
       enter(self, [&](jsi::Runtime &rt) {
@@ -1636,7 +1647,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value {
   BOOL out{};
-  [self now:[&] {
+  [self withJs:[&] {
     out = [&]() -> BOOL {
       bool done = false;
       enter(self, [&](jsi::Runtime &rt) {
@@ -1651,7 +1662,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (BOOL)hardwareKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat {
   BOOL out{};
-  [self now:[&] {
+  [self withJs:[&] {
     out = [&]() -> BOOL {
       bool done = false;
       enter(self, [&](jsi::Runtime &rt) {
@@ -1666,14 +1677,14 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (void)focused:(int32_t)target {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "focused", static_cast<double>(target)); });
   }];
 }
 
 - (BOOL)back:(BOOL)animated {
   BOOL out{};
-  [self now:[&] {
+  [self withJs:[&] {
     out = [&]() -> BOOL {
       bool handled = false;
       enter(self, [&](jsi::Runtime &rt) {
@@ -1709,26 +1720,26 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (void)keyboard:(double)inset {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "keyboard", inset); });
   }];
 }
 
 - (void)visibility:(BOOL)hidden {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "visibility", static_cast<bool>(hidden)); });
   }];
 }
 
 - (void)markPrerendering {
-  [self later:^{
+  [self toJs:^{
     jsi::Runtime &rt = *_runtime;
     rt.global().getPropertyAsObject(rt, "__nativium").setProperty(rt, "prerendering", true);
   }];
 }
 
 - (void)activate {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "activate"); });
   }];
 }
@@ -1738,39 +1749,62 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   [self wake];
 }
 
-- (void)takeScrolls {
-  [self now:[&] { takeScrolls(self); }];
+- (void)render {
+  [self toJs:^{
+    _applyPending = true;
+    settle(self);
+  }];
+}
+
+- (void)later:(void (^)(struct SnCore *))block {
+  [self toJs:^{
+    if (_core == nullptr) return;
+    block(_core);
+    if (sn_core_animating(_core)) [self wake];
+  }];
+}
+
+- (void)now:(void (^)(struct SnCore *))block {
+  if ([NSThread isMainThread] && ![self isJavaScriptThread] && isParked(_bridge)) {
+    takeScrolls(self);
+    block(_core);
+    return;
+  }
+  [self withJs:[&] {
+    takeScrolls(self);
+    block(_core);
+  }];
 }
 
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y {
-  [self later:^{
+  [self toJs:^{
     _pendingScroll[target] = {x, y};
     [self wake];
   }];
 }
 
 - (void)scrollEnded:(uint32_t)target {
-  [self later:^{
+  [self toJs:^{
     _pendingScrollEnd.push_back(target);
     [self wake];
   }];
 }
 
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y {
-  [self later:^{
+  [self toJs:^{
     _pendingScroll.erase(target);
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "scrolled", static_cast<double>(target), x, y); });
   }];
 }
 
 - (void)receive:(NSString *)text {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "receive", jsString(rt, text)); });
   }];
 }
 
 - (void)purge {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) { rt.instrumentation().collectGarbage("memory pressure"); });
     _workers->purge();
     malloc_zone_pressure_relief(nullptr, 0);
@@ -1864,26 +1898,26 @@ static bool isAgentMethod(NSString *method, NSDictionary *params) {
 #endif
 
 - (void)setViewportWidth:(double)width height:(double)height {
-  [self later:^{
+  [self toJs:^{
     _viewport[0] = width;
     _viewport[1] = height;
   }];
 }
 
 - (void)resized {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "resized"); });
   }];
 }
 
 - (void)fontsChanged {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "fontsChanged"); });
   }];
 }
 
 - (void)images:(NSArray<NSNumber *> *)results {
-  [self later:^{
+  [self toJs:^{
     _batching = true;
     enter(self, [&](jsi::Runtime &rt) {
       for (NSUInteger i = 0; i + 6 < results.count; i += 7) {
@@ -1906,7 +1940,7 @@ static bool isAgentMethod(NSString *method, NSDictionary *params) {
        statusText:(NSString *)statusText
               url:(NSString *)url
           headers:(NSArray<NSArray<NSString *> *> *)headers {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) {
       callHost(rt, "responded", static_cast<double>(request), static_cast<double>(status), jsString(rt, statusText),
                jsString(rt, url), pairs(rt, headers));
@@ -1915,7 +1949,7 @@ static bool isAgentMethod(NSString *method, NSDictionary *params) {
 }
 
 - (void)received:(uint32_t)request data:(NSData *)data {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) {
       callHost(rt, "received", static_cast<double>(request), arrayBuffer(rt, data.bytes, data.length));
     });
@@ -1923,7 +1957,7 @@ static bool isAgentMethod(NSString *method, NSDictionary *params) {
 }
 
 - (void)completed:(uint32_t)request error:(NSString *)error {
-  [self later:^{
+  [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) {
       callHost(rt, "completed", static_cast<double>(request),
                error == nil ? jsi::Value::null() : jsi::Value(jsString(rt, error)));

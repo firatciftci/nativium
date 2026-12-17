@@ -3,6 +3,9 @@
 NS_ASSUME_NONNULL_BEGIN
 
 struct SnCore;
+struct SnCommit;
+
+typedef struct SnCommit *_Nullable (NS_SWIFT_SENDABLE ^SNProduce)(struct SnCore *core);
 
 typedef NS_ENUM(uint8_t, SNValueTag) {
   SNValueVoid,
@@ -53,7 +56,7 @@ FOUNDATION_EXPORT void SNWatchHealth(NSString *directory);
 NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
 
-- (void)engineDidApply;
+- (void)engineApply:(struct SnCommit *)commit NS_SWIFT_NAME(engineApply(_:));
 - (NSData *)engineLayout;
 - (NSString *)engineScreenshot;
 - (void)engineSnapshot:(NSString *)request NS_SWIFT_NAME(engineSnapshot(_:));
@@ -124,7 +127,11 @@ NS_SWIFT_UI_ACTOR
 - (instancetype)init NS_UNAVAILABLE;
 
 - (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL;
-- (BOOL)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y NS_SWIFT_NAME(dispatch(_:type:x:y:));
+- (void)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y NS_SWIFT_NAME(dispatch(_:type:x:y:));
+@property(nonatomic, copy, nullable) SNProduce produce;
+- (void)render;
+- (void)later:(void (NS_SWIFT_SENDABLE ^)(struct SnCore *core))block NS_SWIFT_NAME(later(_:));
+- (void)now:(void (NS_SWIFT_SENDABLE ^)(struct SnCore *core))block NS_SWIFT_NAME(now(_:));
 - (void)setNativeCall:(SNNativeCall)call
               observe:(SNNativeObserve)observe
               control:(SNNativeControl)control
@@ -153,7 +160,6 @@ NS_SWIFT_UI_ACTOR
 - (void)keyboard:(double)inset;
 @property(nonatomic, readonly) double frameLag;
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(setScroll(_:x:y:));
-- (void)takeScrolls;
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolled(_:x:y:));
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolledNow(_:x:y:));
 - (void)scrollEnded:(uint32_t)target NS_SWIFT_NAME(scrollEnded(_:));
