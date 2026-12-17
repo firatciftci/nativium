@@ -8,7 +8,7 @@ This page doesn't list missing features. Those are in the references for [CSS pr
 
 ## Animations
 
-- animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces). On iOS, `transform` and `opacity` animations keep running through a long task, except on an element with a `filter` or a `backdrop-filter` (and in a few rarer cases)
+- animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces). On iOS, `transform` and `opacity` animations keep running through a long task, except on an element with a `filter` or a `backdrop-filter` (and in a few rarer cases). A long task pauses Android animations unless the element qualifies. On Android 13 and later, `opacity` animations and `transform` animations that only translate keep running on an element that no other element paints over and no ancestor clips, fades, or transforms (a fixed toast or a spinner, for example). Animations also pause while TalkBack is on
 
 ## CSS
 

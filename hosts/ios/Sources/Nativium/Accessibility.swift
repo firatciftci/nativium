@@ -76,6 +76,7 @@ private let roleDescriptions: Dictionary<String, String> = [
   "document": "document", "alertdialog": "web alert dialog", "marquee": "marquee",
 ]
 private let cellRoles: Set<String> = ["cell", "gridcell", "columnheader", "rowheader"]
+private let liveRoles: Set<String> = ["alert", "status", "log", "marquee", "timer"]
 private let docRoles: Dictionary<String, String> = [
   "doc-abstract": "group", "doc-colophon": "group", "doc-credit": "group", "doc-dedication": "group",
   "doc-epigraph": "group", "doc-example": "group", "doc-pullquote": "group", "doc-qna": "group",
@@ -89,7 +90,9 @@ private let docRoles: Dictionary<String, String> = [
   "doc-noteref": "link", "doc-cover": "img", "doc-subtitle": "heading",
 ]
 private let tableRoles: Set<String> = ["table", "grid", "treegrid"]
-private let namedGroupRoles: Set<String> = ["Abbr", "group", "toolbar", "table", "grid", "treegrid", "figure", "generic"]
+private let namedGroupRoles: Set<String> = [
+  "Abbr", "group", "toolbar", "table", "grid", "treegrid", "figure", "generic", "SvgRoot",
+]
 private let webCore = Bundle(identifier: "com.apple.WebCore")
 
 private func webKitString(_ key: String) -> String {
@@ -558,6 +561,7 @@ final class Accessibility {
   private let core: () -> OpaquePointer
   private let engine: () -> SNEngine?
   private let control: (UInt32) -> (any TextControl)?
+  private let keep: (Set<UInt32>) -> Void
   private let embedded: (UInt32) -> UIView?
   private let container: (UInt32) -> UIView?
   private var embeddedIDs: Dictionary<ObjectIdentifier, UInt32> = [:]
@@ -586,12 +590,13 @@ final class Accessibility {
 
   init(
     core: @escaping () -> OpaquePointer, engine: @escaping () -> SNEngine?,
-    control: @escaping (UInt32) -> (any TextControl)?, embedded: @escaping (UInt32) -> UIView?,
-    container: @escaping (UInt32) -> UIView?
+    control: @escaping (UInt32) -> (any TextControl)?, keep: @escaping (Set<UInt32>) -> Void,
+    embedded: @escaping (UInt32) -> UIView?, container: @escaping (UInt32) -> UIView?
   ) {
     self.core = core
     self.engine = engine
     self.control = control
+    self.keep = keep
     self.embedded = embedded
     self.container = container
     NotificationCenter.default.addObserver(
@@ -613,10 +618,18 @@ final class Accessibility {
     linkedImages = []
     editedLinks = []
     _ = apply(sn_core_a11y_tree(core()), full: true)
+    _ = sn_core_a11y_changes(core())
+    keepControls()
+  }
+
+  private func keepControls() {
+    let kinds: Set<UInt8> = [Kind.textField.rawValue, Kind.searchField.rawValue, Kind.adjustable.rawValue]
+    keep(Set(items.filter { kinds.contains($0.value.kind) }.keys))
   }
 
   func deactivate() {
     isActive = false
+    keep([])
     items = [:]
     parents = [:]
     elements = [:]
@@ -665,6 +678,7 @@ final class Accessibility {
     let previousSurfaces = surfaces
     let changed = apply(sn_core_a11y_changes(core()), full: false)
     guard changed.structure || focus != previousFocus else { return }
+    keepControls()
     lists = [:]
     linkedImages = []
     editedLinks = []
@@ -930,8 +944,10 @@ final class Accessibility {
         collect(child, start: start, container: list, owner: owner, into: &inner)
       }
       closeRun()
-      guard !inner.isEmpty else {
-        if roleName(item.role) == "generic", item.source != nameFromContents { out.append(element(id, in: container)) }
+      guard !inner.isEmpty || liveRoles.contains(roleName(item.role)) || landmarkRoles.contains(roleName(item.role)) else {
+        if ["generic", "SvgRoot"].contains(roleName(item.role)), item.source != nameFromContents {
+          out.append(element(id, in: container))
+        }
         return
       }
       list.elements = inner
