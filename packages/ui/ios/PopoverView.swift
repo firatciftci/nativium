@@ -1,7 +1,7 @@
 import Nativium
 import UIKit
 
-final class PopoverView: UIView, NvPopoverViewSpec, NativeFrameObserver {
+final class PopoverView: UIView, NvPopoverViewSpec, NativeFrameObserver, NativePresentingView {
   private let events: NvPopoverEvents
   private var presentation: Presentation?
 

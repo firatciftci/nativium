@@ -3,13 +3,14 @@ package dev.nativium.ui
 import android.content.Context
 import android.view.View
 import dev.nativium.NativeFrameObserver
+import dev.nativium.NativePresentingView
 import dev.nativium.specs.NvPopoverChanges
 import dev.nativium.specs.NvPopoverEvents
 import dev.nativium.specs.NvPopoverProps
 import dev.nativium.specs.NvPopoverViewSpec
 import dev.nativium.specs.PopoverRequest
 
-class PopoverView(context: Context, private val events: NvPopoverEvents) : View(context), NvPopoverViewSpec, NativeFrameObserver {
+class PopoverView(context: Context, private val events: NvPopoverEvents) : View(context), NvPopoverViewSpec, NativeFrameObserver, NativePresentingView {
   private var presentation: Presentation? = null
 
   override fun update(props: NvPopoverProps, changed: NvPopoverChanges) {
