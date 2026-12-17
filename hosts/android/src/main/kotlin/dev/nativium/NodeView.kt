@@ -1239,14 +1239,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
         else -> picture
       }
     val matrix = undo(imageOrientation)
+    val drawn = if (image.config == Bitmap.Config.HARDWARE && !canvas.isHardwareAccelerated) image.copy(Bitmap.Config.ARGB_8888, false) else image
     if (matrix == null) {
-      canvas.drawBitmap(image, null, target, paint)
+      canvas.drawBitmap(drawn, null, target, paint)
     } else {
       val (halfWidth, halfHeight) =
         if (imageOrientation >= 5) target.height() / 2 to target.width() / 2 else target.width() / 2 to target.height() / 2
       canvas.translate(target.centerX(), target.centerY())
       canvas.concat(matrix)
-      canvas.drawBitmap(image, null, RectF(-halfWidth, -halfHeight, halfWidth, halfHeight), paint)
+      canvas.drawBitmap(drawn, null, RectF(-halfWidth, -halfHeight, halfWidth, halfHeight), paint)
     }
     canvas.restore()
   }
