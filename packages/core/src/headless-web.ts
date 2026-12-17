@@ -27,6 +27,7 @@ import {
 import { HeadlessGamepads } from "./headless-gamepad.ts";
 import { HeadlessGeolocation } from "./headless-geolocation.ts";
 import { HeadlessHaptics } from "./headless-haptics.ts";
+import { HeadlessIdentity } from "./headless-identity.ts";
 import { HeadlessLaunch } from "./headless-launch.ts";
 import { HeadlessMediaSession } from "./headless-media-session.ts";
 import { HeadlessNotifications } from "./headless-notifications.ts";
@@ -195,6 +196,7 @@ export class HeadlessWeb {
     this.emit(module, event, detail),
   );
   readonly credentials = new HeadlessCredentials();
+  readonly identity = new HeadlessIdentity();
   readonly gamepads = new HeadlessGamepads((event, detail) =>
     this.emit("sn.gamepad", event, detail),
   );
@@ -524,6 +526,7 @@ export class HeadlessWeb {
       "sn.speech": this.speech.speechStubs(),
       "sn.recognition": this.speech.recognitionStubs(),
       "sn.credentials": this.credentials.stubs(),
+      "sn.identity": this.identity.stubs(),
       "sn.gamepad": this.gamepads.stubs(),
       "sn.share": {
         share: async (

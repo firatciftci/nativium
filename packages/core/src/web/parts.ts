@@ -2,6 +2,7 @@ import type * as xpath from "./parts/xpath.ts";
 import "./early-globals.ts";
 import * as canvas from "./parts/canvas.ts";
 import * as capture from "./parts/capture.ts";
+import * as domains from "./parts/domains.ts";
 import * as eventsource from "./parts/eventsource.ts";
 import * as indexeddb from "./parts/indexeddb.ts";
 import * as mse from "./parts/mse.ts";
@@ -19,6 +20,7 @@ import * as webrtc from "./parts/webrtc.ts";
 const PARTS = {
   canvas,
   capture,
+  domains,
   eventsource,
   indexeddb,
   mse,

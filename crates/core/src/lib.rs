@@ -703,13 +703,6 @@ impl Core {
         self.dirty = true;
     }
 
-    pub fn tick_scrolled(&mut self, now: f64) -> u32 {
-        if self.animation.animating_except(&self.host_played) {
-            return ffi::SN_TICK_CHANGED;
-        }
-        self.tick(now)
-    }
-
     pub fn tick(&mut self, now: f64) -> u32 {
         self.frame_update();
         let mut moved = std::mem::take(&mut self.timelines_moved);
@@ -5770,7 +5763,7 @@ impl Core {
         })
     }
 
-    fn port(&self, scroller: NodeId, vertical: bool) -> Option<timeline::Port> {
+    pub(crate) fn port(&self, scroller: NodeId, vertical: bool) -> Option<timeline::Port> {
         let axis = usize::from(vertical);
         let node = self.fragments(scroller).first()?;
         let size = self.client_size(node)[axis];
@@ -6200,15 +6193,43 @@ impl Core {
         start: timeline::Edge,
         end: timeline::Edge,
     ) -> Option<timeline::Progress> {
+        self.timeline_drive(target, source, start, end, None)
+            .map(|(progress, _, _)| progress)
+    }
+
+    pub(crate) fn timeline_drive(
+        &self,
+        target: NodeId,
+        source: &timeline::Source,
+        start: timeline::Edge,
+        end: timeline::Edge,
+        at: Option<(NodeId, f32)>,
+    ) -> Option<(timeline::Progress, NodeId, bool)> {
+        let port = |scroller: NodeId, vertical: bool| {
+            let mut port = self.port(scroller, vertical)?;
+            if let Some((id, offset)) = at
+                && id == scroller
+            {
+                port.offset = offset;
+            }
+            Some(port)
+        };
         let view = |subject_id: NodeId, axis: timeline::Axis, inset| {
             let scroller = self.scroll_container(subject_id);
-            let port = self.port(scroller, axis.vertical())?;
-            let subject = self.subject(subject_id, scroller, axis.vertical())?;
-            timeline::progress(&port, Some((&subject, inset)), start, end)
+            let vertical = axis.vertical();
+            let subject = self.subject(subject_id, scroller, vertical)?;
+            timeline::progress(
+                &port(scroller, vertical)?,
+                Some((&subject, inset)),
+                start,
+                end,
+            )
+            .map(|progress| (progress, scroller, vertical))
         };
         let scroll = |scroller: NodeId, axis: timeline::Axis| {
-            let port = self.port(scroller, axis.vertical())?;
-            timeline::progress(&port, None, start, end)
+            let vertical = axis.vertical();
+            timeline::progress(&port(scroller, vertical)?, None, start, end)
+                .map(|progress| (progress, scroller, vertical))
         };
         match source {
             timeline::Source::Auto | timeline::Source::None => None,

@@ -560,6 +560,7 @@ internal class NativeModules(
         "sn.haptics" to ::HapticsHost,
         "sn.appReview" to ::AppReviewHost,
         "sn.auth" to ::AuthHost,
+        "sn.identity" to ::IdentityHost,
         "sn.digitalGoods" to ::DigitalGoodsHost,
         "sn.extensionStorage" to ::ExtensionStorageHost,
         "sn.crashReports" to ::CrashReportsHost,

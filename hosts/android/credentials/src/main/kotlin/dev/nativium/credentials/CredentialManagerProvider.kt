@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.PendingGetCredentialRequest
@@ -27,6 +28,8 @@ import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Status
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import dev.nativium.CredentialsProvider
 import dev.nativium.DOMException
 import dev.nativium.PasskeyFields
@@ -40,6 +43,32 @@ import kotlinx.coroutines.withContext
 
 public class CredentialManagerProvider : CredentialsProvider {
   override suspend fun isAvailable(activity: Activity): Boolean = true
+
+  override suspend fun googleIdToken(
+    activity: Activity,
+    clientId: String,
+    nonce: String,
+    isAutoSelect: Boolean,
+    isAuthorizedOnly: Boolean,
+  ): String {
+    val option =
+      GetGoogleIdOption.Builder()
+        .setServerClientId(clientId)
+        .setFilterByAuthorizedAccounts(isAuthorizedOnly)
+        .setAutoSelectEnabled(isAutoSelect)
+        .apply { if (nonce.isNotEmpty()) setNonce(nonce) }
+        .build()
+    val response =
+      try {
+        CredentialManager.create(activity).getCredential(activity, GetCredentialRequest(listOf(option)))
+      } catch (error: GetCredentialException) {
+        throw DOMException("NetworkError", error.message ?: "")
+      }
+    val credential = response.credential
+    if (credential !is CustomCredential || credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
+      throw DOMException("NetworkError", "The provider returned no Google ID token")
+    return GoogleIdTokenCredential.createFrom(credential.data).idToken
+  }
 
   override suspend fun create(activity: Activity, request: String): String {
     try {

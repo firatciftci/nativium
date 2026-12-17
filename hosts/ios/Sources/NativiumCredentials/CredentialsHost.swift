@@ -32,6 +32,12 @@ final class CredentialsHost: SnCredentialsSpec {
 
   func stopOtp() throws {}
 
+  @concurrent func googleIdToken(clientId: String, nonce: String, isAutoSelect: Bool, isAuthorizedOnly: Bool)
+    async throws -> String
+  {
+    throw DOMError.named("NotSupportedError", "")
+  }
+
   @MainActor private func perform(_ text: String, isCreate: Bool) async throws -> String {
     guard let json = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
       let options = json["publicKey"] as? [String: Any]

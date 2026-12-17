@@ -1,10 +1,13 @@
 package dev.nativium
 
 import android.view.Choreographer
+import kotlin.math.abs
 
 internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallback {
   class Track(
     val node: Int,
+    val scroller: Int,
+    val isVertical: Boolean,
     val isTransform: Boolean,
     val begin: Double,
     val period: Double,
@@ -43,6 +46,7 @@ internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallb
   }
 
   private val tracks = HashMap<Long, Track>()
+  private val scrolled = HashMap<Long, Track>()
 
   val nodes: Set<Int> get() = tracks.keys.mapTo(HashSet()) { (it ushr 1).toInt() }
 
@@ -59,11 +63,15 @@ internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallb
       val period = data[at + 4]
       val repeat = data[at + 5]
       val hasAfter = data[at + 6] != 0.0
-      at += 7
+      val scroller = data[at + 7].toInt()
+      val isVertical = data[at + 8] != 0.0
+      val position = data[at + 9]
+      at += 10
       val stride = if (isTransform) 9 else 1
       val key = (node.toLong() and 0xffffffffL) shl 1 or if (isTransform) 0L else 1L
       if (count == 0) {
         tracks.remove(key)
+        scrolled.remove(key)
         val view = root.nodeView(node)
         if (isTransform) view?.playTransform(null) else view?.playOpacity(null)
         continue
@@ -75,10 +83,29 @@ internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallb
       at += count
       val values = FloatArray(count * stride) { data[at + it].toFloat() }
       at += count * stride
-      tracks[key] = Track(node, isTransform, begin, period, repeat, before, after, times, values)
+      val track = Track(node, scroller, isVertical, isTransform, begin, period, repeat, before, after, times, values)
+      if (scroller < 0) {
+        tracks[key] = track
+      } else {
+        tracks.remove(key)
+        scrolled[key] = track
+        play(track, position)
+      }
     }
     root.compositor?.changed()
     post()
+  }
+
+  fun scrolled(id: Int, x: Float, y: Float) {
+    for (track in scrolled.values) {
+      if (track.scroller == id) play(track, abs(if (track.isVertical) y else x).toDouble())
+    }
+  }
+
+  private fun play(track: Track, position: Double) {
+    val view = root.nodeView(track.node) ?: return
+    sample(track, position, track.out)
+    if (track.isTransform) view.playTransform(track.out) else view.playOpacity(track.out[0])
   }
 
   private fun post() {
@@ -91,6 +118,7 @@ internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallb
     if (isPosted) Choreographer.getInstance().removeFrameCallback(this)
     isPosted = false
     tracks.clear()
+    scrolled.clear()
   }
 
   override fun doFrame(frameTimeNanos: Long) {

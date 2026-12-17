@@ -389,8 +389,13 @@ final class Renderer {
     isBusy = false
   }
 
+  func scrollOffset(_ id: UInt32) -> CGPoint {
+    scrolls[id] ?? .zero
+  }
+
   func scroll(_ id: UInt32, to offset: CGPoint) {
     if offset == .zero { scrolls[id] = nil } else { scrolls[id] = offset }
+    compositor.scrolled(id, renderer: self)
     guard !isBusy, !pins.isEmpty else { return }
     var moved: Array<Entry> = []
     for id in pins.keys {
