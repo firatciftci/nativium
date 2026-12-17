@@ -1961,7 +1961,7 @@ fn scrolling_under_a_sticky_header_moves_it_without_rebuilding_the_paint_tree() 
     assert_eq!(core.hit_test(20.0, 12.0), Some(header));
     core.take_changes();
     core.take_stats();
-    assert!(core.set_scroll(scroller, 0.0, 30.0));
+    assert!(!core.set_scroll(scroller, 0.0, 30.0));
     assert_eq!(core.hit_test(20.0, 12.0), Some(header));
     assert_eq!(core.hit_test(20.0, 40.0), Some(content));
     assert!(core.take_changes().touched.contains(&header));
@@ -3599,5 +3599,82 @@ fn committed_snap_data_lands_where_the_live_core_does() {
             assert_ne!(targets[0], u32::MAX);
         }
         sn_snap_release(snap);
+    }
+}
+
+#[test]
+fn committed_pins_move_boxes_where_the_live_core_does() {
+    use nativium_core::ffi::{
+        Committed, Frames, SnCommit, commit, sn_commit_changes, sn_commit_pin, sn_commit_pin_count,
+        sn_pin_release, sn_pin_scrollers, sn_pin_shift,
+    };
+    use nativium_core::tree::HTML;
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; height: 3000px } \
+         .f { position: fixed; top: 10px; left: 0; width: 50px; height: 20px } \
+         .s { overflow: auto; height: 200px; width: 200px } .s > div { height: 100px } \
+         .k { position: sticky; top: 0; height: 20px } .p { position: sticky; top: 5px; height: 10px } \
+         .t { height: 1000px }",
+    );
+    let fixed = b.element(BODY, "div", &[("class", "f")]);
+    let scroller = b.element(BODY, "div", &[("class", "s")]);
+    b.element(scroller, "div", &[]);
+    let sticky = b.element(scroller, "div", &[("class", "k")]);
+    b.element(scroller, "div", &[("class", "t")]);
+    let page = b.element(BODY, "div", &[("class", "p")]);
+    let mut core = b.core();
+    let mut frames = Frames::default();
+    let mut committed = Committed::default();
+    let placed = |snapshot: &SnCommit| {
+        let changes = unsafe { sn_commit_changes(snapshot) };
+        let nodes = unsafe { std::slice::from_raw_parts(changes.nodes, changes.count) };
+        nodes
+            .iter()
+            .map(|node| (node.id, [node.x, node.y]))
+            .collect::<std::collections::HashMap<u32, [f32; 2]>>()
+    };
+    let first = commit(&mut core, &mut frames, Some(&mut committed), true, false);
+    let before = placed(&first);
+    let mut pins = std::collections::HashMap::new();
+    unsafe {
+        for index in 0..sn_commit_pin_count(&first) {
+            let mut id = 0;
+            let pin = sn_commit_pin(&first, index, &mut id);
+            assert!(!pin.is_null());
+            pins.insert(id, pin);
+        }
+    }
+    for id in [fixed, sticky, page] {
+        assert!(pins.contains_key(&id), "{id}");
+    }
+    assert!(!core.set_scroll(HTML, 0.0, 400.0));
+    assert!(!core.set_scroll(scroller, 0.0, 150.0));
+    core.update();
+    let second = commit(&mut core, &mut frames, Some(&mut committed), true, false);
+    let after = placed(&second);
+    for (&id, &pin) in &pins {
+        let mut shift = [0.0f32; 2];
+        unsafe {
+            let scrollers = sn_pin_scrollers(pin);
+            let offsets: Vec<f32> = std::slice::from_raw_parts(scrollers.ptr, scrollers.len)
+                .iter()
+                .flat_map(|&scroller| {
+                    let (x, y) = core.scroll_offset(scroller);
+                    [x, y]
+                })
+                .collect();
+            sn_pin_shift(pin, offsets.as_ptr(), shift.as_mut_ptr());
+            sn_pin_release(pin);
+        }
+        assert_ne!(shift, [0.0, 0.0], "{id}");
+        let [x, y] = before[&id];
+        assert_eq!(Some(&[x + shift[0], y + shift[1]]), after.get(&id), "{id}");
+    }
+    unsafe {
+        for index in 0..sn_commit_pin_count(&second) {
+            let mut id = 0;
+            sn_pin_release(sn_commit_pin(&second, index, &mut id));
+        }
     }
 }
