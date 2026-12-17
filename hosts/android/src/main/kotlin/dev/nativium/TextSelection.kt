@@ -50,6 +50,7 @@ internal class TextSelectionOverlay(
   private var caret: RectF? = null
   private var caretColor = Color.BLACK
   private var isCaretShown = true
+  val isClear get() = caret == null && handles.isEmpty()
   private val blink =
     object : Runnable {
       override fun run() {

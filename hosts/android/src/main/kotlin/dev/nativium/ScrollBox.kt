@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
@@ -35,7 +36,18 @@ private fun View.flingDistance(start: Int, velocity: Int): Int {
 }
 
 private class Horizontal(context: Context) : HorizontalScrollView(context) {
+  var barsUntil = 0L
+  var stretchedUntil = 0L
+
   override fun sendAccessibilityEventUnchecked(event: AccessibilityEvent) = Unit
+
+  override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
+    if (clampedX) stretchedUntil = SystemClock.uptimeMillis() + 1000L
+    super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
+  }
+
+  override fun awakenScrollBars(startDelay: Int, invalidate: Boolean): Boolean =
+    super.awakenScrollBars(startDelay, invalidate).also { if (it) barsUntil = SystemClock.uptimeMillis() + startDelay + scrollBarFadeDuration }
 
   override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
     allowsPan(event, true) && (canScrollHorizontally(1) || canScrollHorizontally(-1)) && super.onInterceptTouchEvent(event)
@@ -80,6 +92,23 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
   }
 
   override fun sendAccessibilityEventUnchecked(event: AccessibilityEvent) = Unit
+
+  private var barsUntil = 0L
+
+  override fun awakenScrollBars(startDelay: Int, invalidate: Boolean): Boolean =
+    super.awakenScrollBars(startDelay, invalidate).also { if (it) barsUntil = SystemClock.uptimeMillis() + startDelay + scrollBarFadeDuration }
+
+  private var stretchedUntil = 0L
+
+  override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
+    if (clampedY) stretchedUntil = SystemClock.uptimeMillis() + RELEASE_STRETCH
+    super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
+  }
+
+  fun overlaysContent(): Boolean {
+    val now = SystemClock.uptimeMillis()
+    return now < barsUntil || now < stretchedUntil || now < horizontal.barsUntil || now < horizontal.stretchedUntil
+  }
 
   private val horizontal = Horizontal(context)
   val content = Content(context)
@@ -274,5 +303,6 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     const val AUTO = 0
     const val NONE = 2
     const val NO_SCROLLBARS = 4
+    const val RELEASE_STRETCH = 1000L
   }
 }

@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Android surfaces for animations during long tasks
+
+- On Android 13 and later, an element whose animations are all `opacity` or translate-only `transform` tracks moves onto its own `SurfaceControl` when no other element paints over it and no ancestor clips, scrolls, fades, transforms, or draws an outline. The viewport is the exception: it qualifies unless its scrollbars are showing or an overscroll stretch is running. The host draws the element into the surface with `lockHardwareCanvas`. A thread with its own `Choreographer` samples the tracks every vsync and sets the position, alpha, and crop through a `SurfaceControl.Transaction`, so the animation keeps moving while JavaScript holds the UI thread. Because the element stays in the view tree, hit testing and accessibility don't change, but it skips its draw in the window. `applyTransactionOnDraw` shows the surface in the same frame in which the window stops drawing the element.
+- Android 10 to 12 keep host-played tracks, because without `AttachedSurfaceControl` the handover can't be synchronized with the window's frame. Android 9 keeps the core tick. While TalkBack is on or a screenshot is being taken, nothing moves onto a surface.
+- `HardwareRenderer` with its own `RenderNode` drew empty buffers on the API 37 emulator, even for a plain `drawColor`. `lockHardwareCanvas` on the same surface drew correctly.
+- Measured on sn-android with a 500 ms busy loop every two seconds, over three rounds: a composited toast and a composited pulse froze for at most 0 ms, against 425 to 445 ms on the main-thread path and 0 to 144 ms in Chrome. In the paint check on the device, the scene with a promoted toast matches the main-thread path on all 590,848 device pixels, and a tap on the moving toast still hits it.
+- When the element's content changes while it is on a surface, the new buffer isn't synchronized with the window's frame. The first handover waits 50 ms for the buffer to latch.
+- Prior art checked: Chrome's compositor-thread animations through viz, `SurfaceControl.Transaction` (alpha and position from API 29, `AttachedSurfaceControl` and `applyTransactionOnDraw` from API 33), `HardwareRenderer` and `RenderNode` (API 29), and the `SurfaceView` handover.
+
 ### 2026-12-16: Secure storage
 
 - `secureStorage` from `@nativium/core/native` has `get`, `set`, and `delete` with string keys and values, plus `supported` and `authenticationSupported`. Because no web standard covers it, it follows the design's shape for first-party modules (promises, `DOMException`, and a `supported` flag).
@@ -22,6 +31,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `<meta name="theme-color">` tints the Android status bar, as Chrome does. The core picks the first one whose `media` matches and whose content parses as a color. The host paints that color behind the status bar and picks light or dark icons for it. A translucent color leaves the bar alone, as in Chrome. In dark mode, Chrome keeps its own toolbar dark and ignores the page's theme color. An app has no browser toolbar, so it uses the variant whose `media` matches dark mode. The navigation bar keeps following the page, as it does in Chrome, which draws the page under it.
 - iOS ignores `theme-color`, as Safari 26 does. Because the iOS status bar text now contrasts with the page's canvas, as it already did on Android, a page that turns dark through `color-scheme` gets light status bar text.
 - Prior art checked: Chromium's `FormData.fillViewStructure` (raw `autocomplete` tokens as autofill hints), WebKit's `contentTypeFromFieldName`, the `androidx.autofill` `HintConstants`, Chrome 147 on the sn-android emulator for `theme-color` (light and dark mode, `media` variants, and live changes), and WebKit bug 301756 and developers' measurements of Safari 26 deriving its bar tint from the page instead of `theme-color`.
+
 ### 2026-12-16: Window, Screen, Navigator, and legacy members
 
 - `Screen` has `availWidth`, `availHeight`, `availLeft`, `availTop`, `colorDepth`, `pixelDepth`, `isExtended`, and `onchange`, with Chromium's values for a phone: the available size equals the screen size, both depths are 24, and `isExtended` is false. A trusted `change` event fires on `screen` when the screen size changes, before `orientationchange` and `resize`.
