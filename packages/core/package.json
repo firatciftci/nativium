@@ -27,12 +27,10 @@
     "./internal/a11y": "./src/a11y.ts",
     "./internal/binding": "./src/binding.ts",
     "./internal/dev": "./src/dev/index.ts",
+    "./internal/dev-client": "./src/dev/client-api.ts",
     "./integration": "./src/integration.ts",
     "./internal/navigation": "./src/navigation.ts",
     "./internal/build": "./src/build.ts"
-  },
-  "peerDependencies": {
-    "vite": "^8.4.2"
   },
   "dependencies": {
     "@acemir/cssom": "0.10.1",
@@ -42,6 +40,7 @@
     "magic-string": "^0.30.21",
     "observable-polyfill": "0.0.29",
     "parse5": "8.1.1",
+    "rolldown": "~1.4.0",
     "tough-cookie": "6.1.0",
     "web-streams-polyfill": "4.5.1",
     "xpath": "0.1.0"

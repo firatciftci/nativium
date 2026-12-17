@@ -1,4 +1,4 @@
-import type { AppConfig } from "@nativium/core/internal/build";
+import type { AppConfig, AppOptions } from "@nativium/core/internal/build";
 import type { SourceMap } from "magic-string";
 import type { ServerResponse } from "node:http";
 import type { Logger, Plugin, ViteDevServer } from "vite";
@@ -71,21 +71,18 @@ import {
 } from "./workers.ts";
 
 type Environment = "client" | "native";
-export type AppOptions = {
-  name?: string;
-  id?: string;
-  origin?: string;
-  icon?: string;
-  splash?: { image?: string; background?: string };
-  updates?: { url: string; publicKey: string };
-};
 export type NativeApi = { app: AppOptions; config: AppConfig };
 type Source = { entry: string };
 
 export const NATIVE = "native";
 const RENDERER = modulePath("renderer");
 const DRIVER = modulePath("dev/driver");
-const DEV_CLIENT = modulePath("dev/client");
+const DEV_CLIENT = normalizePath(
+  path.join(
+    path.dirname(import.meta.filename),
+    `dev-client${path.extname(import.meta.filename)}`,
+  ),
+);
 const REMOTE = modulePath("dev/remote");
 const GLOBALS = modulePath("web/globals");
 const ISOLATION = modulePath("web/isolation");
@@ -1177,7 +1174,7 @@ export async function nativium({
 } = {}): Promise<Array<Plugin>> {
   const integrations = await integrate(process.cwd());
   const source: Source = { entry };
-  const capabilities = capabilitiesPlugin(config.capabilities);
+  const capabilities = capabilitiesPlugin({ app, config });
   const workers: WorkerFiles = {
     assets: new Map(),
     workers: new Set(),

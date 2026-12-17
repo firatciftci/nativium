@@ -1,3 +1,4 @@
+import type { Capabilities } from "@nativium/core/internal/build";
 import type {
   AndroidConfig,
   AppConfig,
@@ -5,7 +6,6 @@ import type {
   NativeConfig,
   PlistValue,
 } from "@nativium/core/internal/specs";
-import type { Capabilities } from "@nativium/vite/integration";
 import type { ErrorObject } from "ajv";
 import { FAMILIES } from "@nativium/core/internal/specs";
 import schema from "@nativium/vite/schema.json" with { type: "json" };

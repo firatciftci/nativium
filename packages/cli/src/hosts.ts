@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 
-const SKIPPED = /^(?:main|intl)\.js$|\.map$|^\.vite(?:\/|$)/;
+const SKIPPED = /^(?:main|intl)\.js$|^nativium\.json$|\.map$|^\.vite(?:\/|$)/;
 
 export function isShipped(bundle: string, relative: string): boolean {
   if (SKIPPED.test(relative)) return false;

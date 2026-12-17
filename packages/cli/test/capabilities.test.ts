@@ -1,3 +1,4 @@
+import type { BuildManifest } from "@nativium/core/internal/build";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -48,12 +49,9 @@ function declarations(app: App): {
 it("links a family the app uses, with its purpose string and permissions", async () => {
   const app = await build("used");
   expect(app.linked.families).toEqual(["geolocation"]);
-  const capabilities = JSON.parse(
-    readFileSync(
-      path.join(fixture("used"), ".nativium/capabilities.json"),
-      "utf8",
-    ),
-  ) as { families: Record<string, Array<{ file: string; line: number }>> };
+  const { capabilities } = JSON.parse(
+    readFileSync(path.join(app.bundle, "nativium.json"), "utf8"),
+  ) as BuildManifest;
   expect(capabilities.families.geolocation).toEqual([
     { file: "src/main.ts", line: 1, column: 0 },
   ]);

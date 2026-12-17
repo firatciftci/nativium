@@ -1,8 +1,9 @@
 export { type IntlOptions } from "./intl.ts";
-export { type AppOptions, nativium } from "./plugins.ts";
+export { nativium } from "./plugins.ts";
 export type {
   AndroidProject,
   AppConfig,
+  AppOptions,
   IosProject,
   PlistValue,
 } from "@nativium/core/internal/build";
