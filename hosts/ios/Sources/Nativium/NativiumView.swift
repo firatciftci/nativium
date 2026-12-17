@@ -50,6 +50,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   private(set) lazy var accessibility = Accessibility(
     core: { [unowned self] in core }, engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
+    keep: { [unowned self] in renderer.keep($0) },
     embedded: { [unowned self] in embedded($0) },
     container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
   private var sweep: FrameProbe?

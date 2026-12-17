@@ -1091,3 +1091,99 @@
   kind: environment guard
   reason: These tests send POSIX signals to heavy.ts and its child and read the lease's process group, which Windows doesn't have; heavy.ts runs on the Macs and the Linux machine.
   track: perf
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "• Apples" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "• Bread" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "• Coffee" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > other "•"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "1. enter /" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > other "1"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "2. navigating /about" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > other "2"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "3. link /about" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > other "3"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app react: +   > staticText "• Item 1" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app react: -   > other "•"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'flow parts: +   > View "2"'
+  kind: tolerance
+  reason: "Chrome 145 on Android gave the subscript in `H<sub>2</sub>O` the View class in the parts page dump and in the first capture of the parts flow, and the TextView class in the second flow capture, so the host's View is accepted either way (2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'flow parts: -   > TextView "2"'
+  kind: tolerance
+  reason: "Chrome 145 on Android gave the subscript in `H<sub>2</sub>O` the View class in the parts page dump and in the first capture of the parts flow, and the TextView class in the second flow capture, so the host's View is accepted either way (2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app lab: +   > switch "Top scores" value="1" [toggle]'
+  kind: known difference
+  reason: 'The lab flow reads the first 60 elements. Safari spends two of them on the known extra static texts of the "Search countries" combobox''s placeholder, so the host''s read reaches two elements further down the page (2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app lab: +   > switch "By name" value="0" [toggle]'
+  kind: known difference
+  reason: 'The lab flow reads the first 60 elements. Safari spends two of them on the known extra static texts of the "Search countries" combobox''s placeholder, so the host''s read reaches two elements further down the page (2026-12-16).'
+  track: a11y

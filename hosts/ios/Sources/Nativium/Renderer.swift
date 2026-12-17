@@ -52,6 +52,7 @@ final class Renderer {
   private var offsets: Dictionary<UInt32, CGPoint> = [:]
   private var culled: Dictionary<UInt32, CGPoint> = [:]
   private var pinned: Set<UInt32> = []
+  private var kept: Set<UInt32> = []
   private var proxied: Set<UInt32> = []
   private var stamp = 0
   private var scale: CGFloat = 1
@@ -134,6 +135,7 @@ final class Renderer {
     offsets = [:]
     culled = [:]
     pinned = []
+    kept = []
     proxied = []
     realized = 0
     allowed = [:]
@@ -295,8 +297,25 @@ final class Renderer {
     }
   }
 
+  func keep(_ ids: Set<UInt32>) {
+    var next: Set<UInt32> = []
+    for id in ids {
+      var cursor: UInt32? = id
+      while let current = cursor, current != noNode, next.insert(current).inserted {
+        cursor = entries[current]?.node.parent
+      }
+    }
+    guard next != kept else { return }
+    kept = next
+    recull()
+  }
+
   func reveal(_ id: UInt32) {
     pin(id)
+    recull()
+  }
+
+  private func recull() {
     guard let entry = entries[top] else { return }
     begin()
     CATransaction.begin()
@@ -424,7 +443,7 @@ final class Renderer {
     if node.parent == noNode {
       return node.id == top || node.tag == transitionRoot || owner.surfaceContainer(node.id) != nil
     }
-    if node.kind == .scroller || pinned.contains(node.id) { return true }
+    if node.kind == .scroller || pinned.contains(node.id) || kept.contains(node.id) { return true }
     let region = region(node.parent)
     let reach = max(
       entry.effects.shadows.map(\.reach).max() ?? 0,
