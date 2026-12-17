@@ -186,7 +186,7 @@ function android(): void {
     "1",
   ]);
   process.stdout.write(
-    `On the Pixel, use the license tester account that opted in to internal testing. Then tap "Run the purchase check" in Nativium Check and confirm each purchase sheet. Send the coordinator the list of each step and its result that the app shows.\n`,
+    `On the Pixel, use the license tester account that opted in to internal testing. Then tap "Run the purchase check" in Nativium Check and confirm each purchase sheet. Send the coordinator the list of each step and its result that the app shows. To check Sign in with Apple, tap "Run the Sign in with Apple check", sign in with your Apple Account, and send the coordinator the lines that the app shows.\n`,
   );
 }
 
