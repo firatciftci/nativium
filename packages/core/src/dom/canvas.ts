@@ -1,4 +1,5 @@
 import type { Canvas } from "#web/canvas.native";
+import type { Surface } from "#web/parts/canvas/canvas";
 import { mountView } from "#native/view";
 import {
   afterFrame,
@@ -15,24 +16,29 @@ import {
   watchAttributes,
   watchElements,
 } from "#renderer";
+import { commands, OP } from "#web/canvas-commands";
+import { defineCanvas } from "#web/canvas-globals";
 import {
   addImageSource,
-  bitmapRenderer,
-  canvasGlobals,
-  CanvasRenderingContext2D,
   dataURLBytes,
   decodeImage,
   focusRings,
-  OffscreenCanvas,
-  Surface,
-  webglContext,
-  webgpuContext,
-} from "#web/canvas";
-import { commands, OP } from "#web/canvas-commands";
+} from "#web/canvas-sources";
 import CanvasView from "#web/canvas.native";
 import { internalFetch } from "#web/csp";
 import { DOMException } from "#web/events";
+import {
+  DOMMatrix,
+  DOMMatrixReadOnly,
+  DOMPoint,
+  DOMPointReadOnly,
+  DOMQuad,
+  DOMRect,
+  DOMRectList,
+  DOMRectReadOnly,
+} from "#web/geometry";
 import { captureCanvas } from "#web/mediastream";
+import { part } from "#web/parts";
 
 type Decoded = {
   src: string;
@@ -52,7 +58,7 @@ class CanvasElement {
 
   constructor(element: SNElement) {
     this.element = element;
-    this.surface = new Surface(
+    this.surface = new (part("canvas").Surface)(
       dimension(element, "width"),
       dimension(element, "height"),
       {
@@ -84,7 +90,10 @@ class CanvasElement {
       live: this.isTransferred,
       gpu:
         this.surface.context != null &&
-        !(this.surface.context instanceof CanvasRenderingContext2D),
+        !(
+          this.surface.context instanceof
+          part("canvas").CanvasRenderingContext2D
+        ),
       direct: this.surface.isDirect,
       width: this.surface.width,
       height: this.surface.height,
@@ -299,8 +308,14 @@ export function installCanvas(): void {
         this: SNElement,
         type: string,
         options: Record<string, unknown> = {},
-      ): CanvasRenderingContext2D | null {
+      ): object | null {
         const canvas = canvasOf(this);
+        const {
+          bitmapRenderer,
+          CanvasRenderingContext2D,
+          webglContext,
+          webgpuContext,
+        } = part("canvas");
         if (canvas.isTransferred)
           throw new DOMException(
             "Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen.",
@@ -310,7 +325,7 @@ export function installCanvas(): void {
         if (type === "bitmaprenderer") {
           const renderer = bitmapRenderer(surface, false);
           canvas.sync();
-          return renderer as CanvasRenderingContext2D | null;
+          return renderer;
         }
         if (type !== "2d") {
           const gl =
@@ -321,7 +336,7 @@ export function installCanvas(): void {
             surface.ensure();
             canvas.sync();
           }
-          return (gl ?? null) as CanvasRenderingContext2D | null;
+          return gl ?? null;
         }
         if (
           surface.context != null &&
@@ -331,7 +346,7 @@ export function installCanvas(): void {
         surface.context ??= new CanvasRenderingContext2D(surface, options);
         surface.ensure();
         canvas.sync();
-        return surface.context as CanvasRenderingContext2D;
+        return surface.context;
       },
     },
     toDataURL: {
@@ -387,7 +402,7 @@ export function installCanvas(): void {
     },
     transferControlToOffscreen: {
       configurable: true,
-      value(this: SNElement): OffscreenCanvas {
+      value(this: SNElement): object {
         const canvas = canvasOf(this);
         if (canvas.surface.context != null || canvas.isTransferred)
           throw new DOMException(
@@ -400,11 +415,26 @@ export function installCanvas(): void {
         canvas.view?.close();
         canvas.view = null;
         canvas.sync();
-        return new OffscreenCanvas(surface.width, surface.height, id);
+        return new (part("canvas").OffscreenCanvas)(
+          surface.width,
+          surface.height,
+          id,
+        );
       },
     },
   });
   onFlush(syncCanvases);
+  defineCanvas();
 }
 
-export const canvasWindowGlobals = { ...canvasGlobals, Image };
+export const canvasWindowGlobals = {
+  Image,
+  DOMMatrix,
+  DOMMatrixReadOnly,
+  DOMPoint,
+  DOMPointReadOnly,
+  DOMQuad,
+  DOMRect,
+  DOMRectList,
+  DOMRectReadOnly,
+};

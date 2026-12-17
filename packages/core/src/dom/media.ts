@@ -19,7 +19,7 @@ import {
   watchElements,
 } from "#renderer";
 import { audioSessionMediaChanged } from "#web/audio-session";
-import { addImageSource } from "#web/canvas";
+import { addImageSource } from "#web/canvas-sources";
 import { isAllowedURL } from "#web/csp";
 import {
   DOMException,

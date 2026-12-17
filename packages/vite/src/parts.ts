@@ -1,4 +1,4 @@
-import type { Plugin, Rolldown } from "vite";
+import type { Plugin } from "vite";
 import {
   modulePath,
   PARTS_GLOBAL,
@@ -8,11 +8,13 @@ import {
 } from "@nativium/core/internal/build";
 import path from "node:path";
 import { build } from "vite";
+import { WORKER_ENTRY } from "./workers.ts";
 
 const PARTS_MODULE = modulePath("web/parts");
 const LOADER = modulePath("web/part-loader");
 const DOM_PARTS_MODULE = modulePath("web/dom-parts");
 const PART_NAMES = [
+  "canvas",
   "capture",
   "eventsource",
   "indexeddb",
@@ -49,16 +51,16 @@ function isOwnModule(name: string, id: string): boolean {
   );
 }
 
-function checkReach(bundle: Rolldown.OutputBundle): void {
-  for (const output of Object.values(bundle)) {
-    if (output.type !== "chunk") continue;
-    for (const id of output.moduleIds) {
-      const name = PART_NAMES.find((candidate) => isOwnModule(candidate, id));
-      if (name != null)
-        throw new Error(
-          `${path.relative(SOURCE_ROOT, id)} belongs to the ${name} part, so the bundle has to reach it through part("${name}")`,
-        );
-    }
+function checkReach(
+  bundle: Record<string, { type: string; moduleIds?: Array<string> }>,
+): void {
+  const ids = Object.values(bundle).flatMap((output) => output.moduleIds ?? []);
+  for (const id of ids) {
+    const name = PART_NAMES.find((candidate) => isOwnModule(candidate, id));
+    if (name != null)
+      throw new Error(
+        `${path.relative(SOURCE_ROOT, id)} belongs to the ${name} part, so the bundle has to reach it through part("${name}")`,
+      );
   }
 }
 
@@ -157,9 +159,13 @@ const current: { built: Promise<Built> | null } = { built: null };
 
 export function lazyParts(target: string): Plugin {
   let isLoaded = false;
+  let isWorker = false;
   return {
     name: "nativium:lazy-parts",
     apply: "build",
+    configResolved(config) {
+      isWorker = config.plugins.some((plugin) => plugin.name === WORKER_ENTRY);
+    },
     buildStart() {
       isLoaded = false;
       current.built = buildParts(target);
@@ -168,8 +174,8 @@ export function lazyParts(target: string): Plugin {
       if (id === DOM_PARTS_MODULE) return "";
       if (id !== PARTS_MODULE || current.built == null) return null;
       isLoaded = true;
-      const { shared } = await current.built;
-      return partsModule(shared);
+      const { shared, workerShared } = await current.built;
+      return partsModule(isWorker ? workerShared : shared);
     },
     async generateBundle(_options, bundle) {
       if (!isLoaded || current.built == null) return;

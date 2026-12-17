@@ -207,7 +207,15 @@ function scopeDescriptors(
   };
   const descriptors: PropertyDescriptorMap = {};
   for (const [name, length] of Object.entries(METHODS)) {
-    const value = read(name)?.();
+    const isLazy =
+      !Object.hasOwn(values, name) &&
+      Object.getOwnPropertyDescriptor(globalThis, name)?.get != null;
+    const get = read(name);
+    const value =
+      isLazy && get != null
+        ? (...args: Array<unknown>): unknown =>
+            Reflect.apply(get() as Callback, globalThis, args)
+        : get?.();
     if (typeof value === "function")
       descriptors[name] = {
         value: method(name, length, value as Callback),

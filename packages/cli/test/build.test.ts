@@ -221,7 +221,7 @@ it("keeps every global interface's Chromium name in a release bundle", async () 
   }
 }, 120_000);
 
-it("loads XPath and IndexedDB from their parts on first use in a release bundle", async () => {
+it("loads XPath, IndexedDB, and canvas from their parts on first use in a release bundle", async () => {
   const bundle = path.join(await releaseBuild(counter), "native");
   const { server, port } = await serve(bundle);
   const host = new HeadlessHost(`http://localhost:${port}/`, {
@@ -249,6 +249,12 @@ it("loads XPath and IndexedDB from their parts on first use in a release bundle"
       ) as Promise<string>),
     ).toBe("true,[object IDBFactory],1");
     expect(parts()).toBe("xpath,indexeddb");
+    expect(
+      host.evaluate(
+        'const context = document.createElement("canvas").getContext("2d"); context.fillStyle = "red"; [context instanceof CanvasRenderingContext2D, context.fillStyle, typeof createImageBitmap].join()',
+      ),
+    ).toBe("true,#ff0000,function");
+    expect(parts()).toBe("xpath,indexeddb,canvas");
   } finally {
     host.close();
     server.close();

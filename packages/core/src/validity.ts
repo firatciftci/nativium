@@ -7,7 +7,7 @@ import {
   serializeTemporal,
   temporalRange,
 } from "./temporal.ts";
-import { parseColor } from "./web/canvas.ts";
+import { parseColor } from "./web/canvas-sources.ts";
 
 type Attributes = Pick<ReadonlyMap<string, string>, "get" | "has">;
 

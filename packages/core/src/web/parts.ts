@@ -1,5 +1,6 @@
 import type * as xpath from "./parts/xpath.ts";
 import "./early-globals.ts";
+import * as canvas from "./parts/canvas.ts";
 import * as capture from "./parts/capture.ts";
 import * as eventsource from "./parts/eventsource.ts";
 import * as indexeddb from "./parts/indexeddb.ts";
@@ -16,6 +17,7 @@ import * as webgpu from "./parts/webgpu.ts";
 import * as webrtc from "./parts/webrtc.ts";
 
 const PARTS = {
+  canvas,
   capture,
   eventsource,
   indexeddb,

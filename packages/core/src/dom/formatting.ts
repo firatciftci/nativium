@@ -1,5 +1,5 @@
 import { profile } from "#profile";
-import { parseColor } from "#web/canvas";
+import { parseColor } from "#web/canvas-sources";
 import type { Point } from "./edit-tree.ts";
 import {
   BLOCKS,
