@@ -470,6 +470,17 @@ enum Effecter {
     }.cgImage
   }
 
+  static func hierarchy(_ view: UIView, rect: CGRect, scale: CGFloat) -> CGImage? {
+    guard rect.width > 0, rect.height > 0 else { return nil }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    format.opaque = false
+    format.preferredRange = .standard
+    return UIGraphicsImageRenderer(size: rect.size, format: format).image { _ in
+      view.drawHierarchy(in: CGRect(origin: .zero, size: rect.size), afterScreenUpdates: true)
+    }.cgImage
+  }
+
   static func display(_ layer: CALayer) {
     layer.displayIfNeeded()
     for sublayer in layer.sublayers ?? [] where !sublayer.isHidden { display(sublayer) }

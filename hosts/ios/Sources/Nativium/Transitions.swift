@@ -120,9 +120,10 @@ final class Transitions {
     isChanged = false
   }
 
-  private func area(_ shot: Shot, _ renderer: Renderer) -> (source: CALayer, rect: CGRect)? {
+  private func area(_ shot: Shot, _ renderer: Renderer) -> (source: CALayer, rect: CGRect, view: UIView?)? {
     guard let view = renderer.entries[shot.id]?.view else { return nil }
-    return shot.viewport ? (renderer.root.layer, renderer.root.bounds) : (view.shownLayer, view.bounds)
+    if shot.viewport { return (renderer.root.layer, renderer.root.bounds, renderer.root) }
+    return (view.shownLayer, view.bounds, view.shownLayer === view.layer ? view : nil)
   }
 
   private func drawn(_ id: UInt32, _ renderer: Renderer) -> NodeView? {
@@ -179,6 +180,8 @@ final class Transitions {
     var image: CGImage?
     if let dirty {
       image = draw(shot.image, area.source, rect: area.rect, scale: scale, damage: dirty)
+    } else if let source = area.view, source.window != nil, shot.exclude.isEmpty, shot.opacity == 1 {
+      image = Effecter.hierarchy(source, rect: area.rect, scale: scale)
     } else {
       image = Effecter.snapshot(area.source, rect: area.rect, scale: scale)
     }
