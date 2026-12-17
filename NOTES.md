@@ -4,6 +4,26 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Memory under pressure beside the native twins
+
+The counter and the feed ran against their SwiftUI and Compose twins on `sn-android-28` (API 28 with `ro.config.low_ram` set, 2 GB of RAM) and on `sn-ios-26`, one round each. The feed scenario scrolls to 400 posts over about 12 seconds, then opens a dialog with 48 checkboxes, which stays open for 3 seconds before it closes. Android numbers are total PSS from `dumpsys meminfo` and iOS numbers are `phys_footprint`, both at 45 seconds after launch.
+
+| App                          | Before   | After    | After a trim or warning | Native twin |
+| ---------------------------- | -------- | -------- | ----------------------- | ----------- |
+| Feed, Android                | 206.9 MB | 182.6 MB | 171.4 MB                | 36.9 MB     |
+| Feed without photos, Android | 154.5 MB | 132.3 MB | 123.1 MB                |             |
+| Counter, Android             | 51.0 MB  | 51.0 MB  | 51.3 MB                 | 21.3 MB     |
+| Feed, iOS                    | 206.6 MB | 183.3 MB | 183.3 MB                | 256.5 MB    |
+| Counter, iOS                 | 36.6 MB  | 34.8 MB  | 34.8 MB                 | 23.7 MB     |
+
+The SwiftUI feed keeps every decoded photo, which is why it uses more memory than Nativium on iOS. Before this change, neither a trim nor a memory warning freed anything.
+
+A malloc-debug heap dump of the feed without photos showed that the core's computed styles were the largest single cost. Each node held its 2,112-byte `ComputedStyle` inline, and the vector that stored them had grown to 16 MB. The core now stores each style behind an `Rc` and checks a 16-entry cache of recent styles, so elements that compute an equal style share one copy. Code that changes a stored style first copies it with `Rc::make_mut`. The style store dropped from 15.7 MB to 0.3 MB.
+
+The next costs in the photo feed on Android are the decoded photos in `libhwui` (44 MB, from Coil's memory cache and the realized views), the host's mirror of the committed nodes (about 8 MB), the layout state (3 MB), and the Hermes heap (18.7 MB).
+
+Memory pressure now reaches the engine the way it does in Chromium, which maps trim levels in `MemoryPressureMonitor`. On Android, a trim at `TRIM_MEMORY_BACKGROUND` or above, `TRIM_MEMORY_RUNNING_CRITICAL`, and `onLowMemory` all count as pressure. On iOS, the pressure signal is `UIApplication.didReceiveMemoryWarningNotification`. When pressure arrives, the host runs a full Hermes collection on the page and in every worker, then returns free malloc pages to the system (`mallopt(M_PURGE)` on Android, `malloc_zone_pressure_relief` on iOS). As on the web, the page's script gets no event. The simulated iOS warning (`notifyutil -p UISimulatedMemoryWarningNotification`) didn't change the footprint, and it's unverified whether the simulator delivers it to the app.
+
 ### 2026-12-17: App size beside a native twin, React Native, and Flutter
 
 `pnpm size` now lists the share of each part of the iOS app and of the arm64-v8a APK, after the totals. A part is a framework, a native library, the dex files, the resources, or a single file of the app's assets (parts under 0.1 percent of the total are counted together in one line). It's a report, not a budget.
@@ -30,6 +50,7 @@ A staging build installs beside the production one when its app ID differs. The 
 - Prior art checked: Vite modes (`--mode` and `.env.[mode]`), Astro's `--mode` (since 5.0), Nuxt's `--envName` with `$env` overrides, and Expo's `APP_VARIANT` read in `app.config.js`. An environment variable read by the config already works with any of them, so we add no variant setting of our own.
 - Everything else that must differ between two installed apps follows the ID: the Android `applicationId`, the clipboard provider's authority (`${applicationId}.nativium.clipboard`), and the default iOS app group (`group.<id>`). Because URL schemes and associated domains come from the config, a variant sets its own.
 - `packages/cli/test/variants.test.ts` builds one fixture in two modes and checks the ID, the name, and the `.env.[mode]` value in each bundle.
+
 ### 2026-12-17: The dev loop on devices, unbundled baseline
 
 - We measured the dev loop on apps/kit (SvelteKit), with the dev app as it ships today: unbundled modules served over the hub, and the engine's modules embedded as Hermes bytecode. A script in the devx handoff folder (`dev-loop.ts`) launches the dev app against `nativium dev`, waits through the driver until the page renders, taps the About link, and edits the About page. The script polls every 25 ms, so times under about 50 ms are at the limit of what it can resolve.

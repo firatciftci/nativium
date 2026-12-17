@@ -13,7 +13,7 @@ impl Core {
         }
         self.lines_stale = true;
         let wanted = self.styler.has_first_line()
-            && self.styles[id].as_ref().is_some_and(is_container)
+            && self.styles[id].as_deref().is_some_and(is_container)
             && self
                 .tree
                 .element(id)
@@ -46,7 +46,7 @@ impl Core {
         rem: f32,
         initial: &ComputedStyle,
     ) -> Option<ComputedStyle> {
-        let parent = self.styles[block].as_ref()?;
+        let parent = self.styles[block].as_deref()?;
         self.styler.compute_pseudo(
             &self.lookup(rem),
             block,
@@ -59,14 +59,14 @@ impl Core {
 
     fn first_block_child(&self, block: NodeId) -> Option<NodeId> {
         let collapses = self.styles[block]
-            .as_ref()
+            .as_deref()
             .is_some_and(|style| style.white_space.collapses());
         let first = self
             .tree
             .children(block)
             .find(|&child| match &self.tree.node(child).kind {
                 Kind::Text(text) => !(collapses && text.chars().all(char::is_whitespace)),
-                Kind::Element(_) => self.styles[child].as_ref().is_some_and(|style| {
+                Kind::Element(_) => self.styles[child].as_deref().is_some_and(|style| {
                     style.display != Display::None
                         && style.float == Float::None
                         && !matches!(style.position, Position::Absolute | Position::Fixed)
@@ -74,7 +74,7 @@ impl Core {
                 Kind::Comment | Kind::Fragment => false,
             })?;
         let element = self.tree.element(first)?;
-        let style = self.styles[first].as_ref()?;
+        let style = self.styles[first].as_deref()?;
         (style.display == Display::Block && !element.svg && !is_atomic(element)).then_some(first)
     }
 
@@ -88,7 +88,7 @@ impl Core {
     ) {
         for child in self.tree.children(parent) {
             let (Some(element), Some(own)) =
-                (self.tree.element(child), self.styles[child].as_ref())
+                (self.tree.element(child), self.styles[child].as_deref())
             else {
                 continue;
             };
@@ -148,7 +148,7 @@ impl Core {
             let painted = pseudo.background_color.resolve(pseudo.color).a > 0.0
                 || pseudo.paint.has_background_image();
             let mut root = block;
-            while let Some(own) = self.styles[root].as_ref() {
+            while let Some(own) = self.styles[root].as_deref() {
                 let mut style = ComputedStyle::inheriting(&pseudo, own);
                 style.text_decoration_line = 0;
                 style.settle_flow();
@@ -190,9 +190,9 @@ impl Core {
             });
             self.styles.ensure(&self.tree, None);
             self.restyle.ensure(&self.tree, 0);
-            if self.styles[proxy].as_ref() != Some(&style) {
+            if self.styles[proxy].as_deref() != Some(&style) {
                 touched.push(element);
-                self.styles[proxy] = Some(style);
+                self.styles[proxy] = Some(std::rc::Rc::new(style));
             }
             self.tree.set_owner(proxy, Some(element));
             placed.insert(element, proxy);

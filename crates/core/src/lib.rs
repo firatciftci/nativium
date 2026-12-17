@@ -119,6 +119,7 @@ pub struct Surface {
 }
 
 const CONTAINER_PASSES: usize = 4;
+const SHARED_STYLES: usize = 16;
 pub(crate) const RESTYLE_SELF: u8 = 1;
 const RESTYLE_SUBTREE: u8 = 2;
 const RESTYLE_DESCENDANTS: u8 = 4;
@@ -446,7 +447,8 @@ pub struct Core {
     tree: Tree,
     styler: Styler,
     env: Env,
-    styles: tree::NodeVec<Option<ComputedStyle>>,
+    styles: tree::NodeVec<Option<Rc<ComputedStyle>>>,
+    shared_styles: Vec<Rc<ComputedStyle>>,
     restyle: tree::NodeVec<u8>,
     full_restyle: bool,
     touched: Vec<NodeId>,
@@ -565,6 +567,7 @@ impl Core {
             styler: Styler::new(),
             env: Env::default(),
             styles: tree::NodeVec::new(),
+            shared_styles: Vec::new(),
             restyle: tree::NodeVec::new(),
             touched: Vec::new(),
             slots: rustc_hash::FxHashMap::default(),
@@ -2354,7 +2357,7 @@ impl Core {
         self.animation.register(self.styler.registered());
         let initial = ComputedStyle::initial(&self.env);
         let mut main_rem = self.styles[HTML]
-            .as_ref()
+            .as_deref()
             .map_or(self.env.medium(), |style| style.font_size);
         let initial_line = self.initial_line();
         let has_surfaces = !self.layout.surfaces.is_empty();
@@ -2403,7 +2406,7 @@ impl Core {
                 || flags & RESTYLE_SELF != 0
                 || (reset && self.animation.has_base(id))
                 || self.styles[id]
-                    .as_ref()
+                    .as_deref()
                     .is_none_or(|style| reset && style.explicit_inherit);
             if let Some(inherited) = inherited.as_ref().filter(|_| !needs_compute) {
                 match self.inherit_vars(id, inherited) {
@@ -2431,7 +2434,7 @@ impl Core {
                 }
                 let parent = self.tree.node(id).parent.filter(|_| !is_root);
                 let parent_style = match parent {
-                    Some(parent) => self.styles[parent].as_ref().expect("parent styled"),
+                    Some(parent) => self.styles[parent].as_deref().expect("parent styled"),
                     None => &initial,
                 };
                 let resampled = if needs_compute || inherited_only.is_some() {
@@ -2489,7 +2492,7 @@ impl Core {
                         };
                         let styler = &self.styler;
                         let previous = self.styles[id]
-                            .as_ref()
+                            .as_deref()
                             .filter(|previous| previous.display != style::Display::None);
                         let starting = (previous.is_none()
                             && base.display != style::Display::None
@@ -2603,12 +2606,12 @@ impl Core {
                     }
                 }
                 if self.tree.element(id).is_some_and(|element| element.svg)
-                    && self.styles[id].as_ref() != Some(&style)
+                    && self.styles[id].as_deref() != Some(&style)
                     && let Some(root) = self.tree.svg_root(id)
                 {
                     self.redraw.insert(root);
                 }
-                if let Some(previous) = &self.styles[id] {
+                if let Some(previous) = self.styles[id].as_deref() {
                     if *previous != style {
                         if !is_resample || self.animation.inherits(id) {
                             if !self.children_inherit(previous, &style, &initial) {
@@ -2692,7 +2695,7 @@ impl Core {
                     self.layout.invalidate(&self.tree, id);
                 }
                 if self.styles[id]
-                    .as_ref()
+                    .as_deref()
                     .is_none_or(|previous| previous.generated != style.generated)
                 {
                     self.numbering = true;
@@ -2706,7 +2709,7 @@ impl Core {
                     self.scroll_markers.target_groups.insert(id);
                 }
                 if self.styles[id]
-                    .as_ref()
+                    .as_deref()
                     .map_or(&[0][..], |previous| &previous.paint.attachments)
                     != style.paint.attachments
                 {
@@ -2718,7 +2721,7 @@ impl Core {
                     style.vars = previous.vars.clone();
                 }
                 style.settle_flow();
-                self.styles[id] = Some(style);
+                self.styles[id] = Some(self.share_style(style));
                 if self.tree.element(id).is_some() {
                     self.generate(id, rem, &initial);
                     self.track_letter(id, rem, &initial);
@@ -2727,12 +2730,12 @@ impl Core {
             }
             let hidden = parent_hidden
                 || self.styles[id]
-                    .as_ref()
+                    .as_deref()
                     .is_some_and(|style| style.display == style::Display::None);
             let deferred = defer
                 && !self.containers.contains_key(&id)
                 && self.styles[id]
-                    .as_ref()
+                    .as_deref()
                     .is_some_and(|style| style.container_type == container::SIZE);
             if deferred {
                 self.deferred.push(id);
@@ -2744,7 +2747,7 @@ impl Core {
             {
                 let rem = if is_root {
                     self.styles[id]
-                        .as_ref()
+                        .as_deref()
                         .map_or(rem, |style| style.font_size)
                 } else {
                     rem
@@ -2775,7 +2778,7 @@ impl Core {
         change: style::Independent,
     ) -> Option<Option<ComputedStyle>> {
         let element = self.tree.element(id)?;
-        let previous = self.styles[id].as_ref()?;
+        let previous = self.styles[id].as_deref()?;
         if matches!(&*element.tag, "input" | "textarea")
             || previous.explicit_inherit
             || self.animation.has_base(id)
@@ -2785,6 +2788,24 @@ impl Core {
         }
         let mut style = previous.clone();
         Some(change.inherit(&mut style).then_some(style))
+    }
+
+    fn share_style(&mut self, style: ComputedStyle) -> Rc<ComputedStyle> {
+        if let Some(index) = self
+            .shared_styles
+            .iter()
+            .position(|shared| **shared == style)
+        {
+            let shared = self.shared_styles.remove(index);
+            self.shared_styles.push(shared.clone());
+            return shared;
+        }
+        if self.shared_styles.len() == SHARED_STYLES {
+            self.shared_styles.remove(0);
+        }
+        let style = Rc::new(style);
+        self.shared_styles.push(style.clone());
+        style
     }
 
     fn inherit_vars(
@@ -2800,7 +2821,7 @@ impl Core {
         {
             return None;
         }
-        inherited.inherit(self.styles[id].as_mut()?)
+        inherited.inherit(Rc::make_mut(self.styles[id].as_mut()?))
     }
 
     fn children_inherit(
@@ -4905,7 +4926,7 @@ impl Core {
         }) {
             return specified.css_value(name);
         }
-        let style = self.styles.get(id).and_then(Option::as_ref)?;
+        let style = self.styles.get(id).and_then(Option::as_deref)?;
         let px = |value: f32| format!("{}px", values::serialize_number(value));
         if let Some(anchored) = self.layout.anchored(id) {
             if let Some(placement) = &anchored.placement
@@ -5558,12 +5579,12 @@ impl Core {
     }
 
     pub fn style(&self, id: NodeId) -> Option<&ComputedStyle> {
-        self.styles.get(id).and_then(Option::as_ref)
+        self.styles.get(id).and_then(Option::as_deref)
     }
 
     pub fn computed(&mut self, id: NodeId) -> Option<&ComputedStyle> {
         self.update();
-        self.styles.get(id).and_then(Option::as_ref)
+        self.styles.get(id).and_then(Option::as_deref)
     }
 
     pub fn frame(&mut self, id: NodeId) -> Option<Frame> {
