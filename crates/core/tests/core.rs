@@ -3518,3 +3518,33 @@ fn fit_content_width_wraps_at_the_available_width() {
         [block, flex, item, short, float, inline].map(|id| core.frame(id).map(|frame| frame.width));
     assert_eq!(widths, [100.0, 100.0, 100.0, 20.0, 100.0, 100.0].map(Some));
 }
+
+#[test]
+fn native_views_measure_in_the_layout_pass() {
+    let mut b = Builder::new();
+    let block = b.element(BODY, "div", &[("data-nativium-view", "Probe")]);
+    let sized = b.element(
+        BODY,
+        "div",
+        &[("data-nativium-view", "Probe"), ("style", "width: 100px")],
+    );
+    let row = b.element(BODY, "div", &[("style", "display: flex")]);
+    let item = b.element(row, "div", &[("data-nativium-view", "Probe")]);
+    let plain = b.element(BODY, "div", &[("data-nativium-view", "Probe")]);
+    let mut core = b.core();
+    core.set_view_measure(Some(Box::new(move |node, known, available| {
+        if node == plain {
+            return None;
+        }
+        let width = known[0].unwrap_or(if available[0].is_finite() {
+            available[0]
+        } else {
+            200.0
+        });
+        Some([width, if width < 150.0 { 88.0 } else { 44.0 }])
+    })));
+    assert_eq!(core.absolute_frame(block), frame(8.0, 8.0, 384.0, 44.0));
+    assert_eq!(core.absolute_frame(sized), frame(8.0, 52.0, 100.0, 88.0));
+    assert_eq!(core.absolute_frame(item), frame(8.0, 140.0, 200.0, 44.0));
+    assert_eq!(core.absolute_frame(plain), frame(8.0, 184.0, 384.0, 0.0));
+}

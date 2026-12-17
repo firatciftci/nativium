@@ -1456,6 +1456,9 @@ importers:
         specifier: workspace:*
         version: link:../core
     devDependencies:
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../vite
       preact:
         specifier: ^11.3.0
         version: 11.3.0

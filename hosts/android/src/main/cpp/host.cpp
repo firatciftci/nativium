@@ -1041,6 +1041,8 @@ struct Host {
   std::mutex policyLock;
   std::string loadPolicy;
   jfloatArray measured;
+  jfloatArray viewSize;
+  jmethodID measureView;
   jmethodID measure;
   jmethodID carets;
   jmethodID render;
@@ -2897,6 +2899,17 @@ SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
           out[11], out[7], out[8], out[9], out[10], {out[12], out[13]}, {out[14], out[15]}};
 }
 
+bool measureNativeView(void* context, uint32_t node, float knownWidth, float knownHeight, float availableWidth,
+                       float availableHeight, float* out) {
+  auto* host = static_cast<Host*>(context);
+  JNIEnv* e = host->env();
+  bool found = e->CallBooleanMethod(host->owner, host->measureView, static_cast<jint>(node), knownWidth, knownHeight,
+                                    availableWidth, availableHeight, host->viewSize);
+  if (!found) return false;
+  e->GetFloatArrayRegion(host->viewSize, 0, 2, out);
+  return true;
+}
+
 void caretsText(void* context, SnStr text, const SnFont* font, bool rtl, float* out, size_t count) {
   auto* host = static_cast<Host*>(context);
   JNIEnv* e = host->env();
@@ -3011,6 +3024,9 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   env->ReleaseStringUTFChars(languages, chars);
   host->owner = env->NewGlobalRef(owner);
   host->measured = static_cast<jfloatArray>(env->NewGlobalRef(measured));
+  jfloatArray viewSize = env->NewFloatArray(2);
+  host->viewSize = static_cast<jfloatArray>(env->NewGlobalRef(viewSize));
+  env->DeleteLocalRef(viewSize);
   jclass type = env->GetObjectClass(owner);
   host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;[F)V");
   host->carets = env->GetMethodID(type, "carets", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;Z[F)V");
@@ -3056,6 +3072,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
                                    "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
   host->printPaper = env->GetMethodID(type, "printPaper", "()[F");
+  host->measureView = env->GetMethodID(type, "measureView", "(IFFFF[F)Z");
   host->snapshot = env->GetMethodID(type, "snapshot", "(Ljava/lang/String;)V");
   host->printPages = env->GetMethodID(type, "printPages", "([F[I[FLjava/lang/String;[F[Ljava/lang/String;)V");
   host->dateFormats = env->GetMethodID(type, "dateFormats", "()Ljava/lang/String;");
@@ -3067,6 +3084,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   env->DeleteLocalRef(moduleType);
   host->link = std::make_unique<NativeLink>(env, owner, nativeObserve);
   host->core = sn_core_new(host, measureText, caretsText);
+  sn_core_set_view_measure(host->core, host, measureNativeView);
   host->looper = ALooper_forThread();
   ALooper_acquire(host->looper);
   host->portsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -3815,6 +3833,7 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, j
   sn_core_free(host->core);
   env->DeleteGlobalRef(host->owner);
   env->DeleteGlobalRef(host->measured);
+  env->DeleteGlobalRef(host->viewSize);
   delete host;
 }
 

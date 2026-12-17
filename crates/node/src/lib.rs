@@ -244,6 +244,42 @@ impl Core {
     }
 
     #[napi]
+    pub fn set_view_measure(
+        &mut self,
+        env: napi::Env,
+        measure: Option<
+            Function<napi::bindgen_prelude::FnArgs<(u32, f64, f64, f64, f64)>, Option<Vec<f64>>>,
+        >,
+    ) -> napi::Result<()> {
+        let measure = measure.map(|measure| measure.create_ref()).transpose()?;
+        let raw = env.raw() as usize;
+        self.inner
+            .set_view_measure(measure.map(|measure| -> nativium_core::ViewMeasure {
+                Box::new(move |node, known, available| {
+                    let env = napi::Env::from_raw(raw as napi::sys::napi_env);
+                    let size = measure
+                        .borrow_back(&env)
+                        .and_then(|measure| {
+                            measure.call(
+                                (
+                                    node,
+                                    known[0].map_or(-1.0, f64::from),
+                                    known[1].map_or(-1.0, f64::from),
+                                    f64::from(available[0]),
+                                    f64::from(available[1]),
+                                )
+                                    .into(),
+                            )
+                        })
+                        .ok()
+                        .flatten()?;
+                    Some([*size.first()? as f32, *size.get(1)? as f32])
+                })
+            }));
+        Ok(())
+    }
+
+    #[napi]
     pub fn apply(&mut self, words: Uint32Array, strings: Vec<String>) -> napi::Result<()> {
         self.inner
             .apply(&words, &strings)
