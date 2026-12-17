@@ -25,6 +25,7 @@ mod invalidation;
 pub mod layout;
 mod letter;
 mod line;
+pub mod local_fonts;
 mod markup;
 pub mod mask;
 pub mod motion;

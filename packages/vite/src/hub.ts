@@ -21,12 +21,48 @@ type Fetched = {
   result?: { code?: unknown; id?: unknown; invalidate?: boolean };
 };
 
-export function moduleKey(id: string, code: string): string {
-  return createHash("sha256")
-    .update(id)
+const VERSION = /([?&]v=)[\da-f]+\b/g;
+const IMPORT_CALL = /(__vite_ssr_(?:dynamic_)?import__\()"([^"]+)"/g;
+
+export type Keyed = {
+  key: string;
+  code: string;
+  urls: Record<string, string> | null;
+};
+
+export type Folders = { root: string; cacheDir: string };
+
+function canonicalURL(url: string, { root, cacheDir }: Folders): string {
+  const unversioned = url.replaceAll(VERSION, "$1");
+  const absolute =
+    unversioned.startsWith("/") && !unversioned.startsWith("/@")
+      ? `/@fs${root}${unversioned}`
+      : unversioned;
+  return absolute.startsWith(`/@fs${cacheDir}/`)
+    ? `/@nativium-cache${absolute.slice(`/@fs${cacheDir}`.length)}`
+    : absolute;
+}
+
+export function keyed(id: string, code: string, folders: Folders): Keyed {
+  const urls: Record<string, string> = {};
+  const canonical = code.replaceAll(
+    IMPORT_CALL,
+    (_match, call: string, url: string) => {
+      const replaced = canonicalURL(url, folders);
+      if (replaced !== url) urls[replaced] = url;
+      return `${call}${JSON.stringify(replaced)}`;
+    },
+  );
+  const key = createHash("sha256")
+    .update(id.replaceAll(VERSION, "$1"))
     .update("\0")
-    .update(code)
+    .update(canonical)
     .digest("base64url");
+  return {
+    key,
+    code: canonical,
+    urls: Object.keys(urls).length > 0 ? urls : null,
+  };
 }
 
 function fetchModule(
@@ -51,28 +87,31 @@ class Connection {
   private readonly served = new Map<string, string>();
   private readonly updated = new Set<string>();
   private readonly held: Set<string> | null;
-  private readonly keys: Map<string, { code: string; key: string }>;
+  private readonly keys: Map<string, { code: string; keyed: Keyed }>;
+  private readonly folders: Folders;
   readonly device: Device;
   readonly client: HotChannelClient;
 
   constructor(
     device: Device,
     held: Array<string> | undefined,
-    keys: Map<string, { code: string; key: string }>,
+    keys: Map<string, { code: string; keyed: Keyed }>,
+    folders: Folders,
     send: (payload: HotPayload) => void,
   ) {
     this.device = device;
     this.held = held == null ? null : new Set(held);
     this.keys = keys;
+    this.folders = folders;
     this.client = { send: (payload) => send(this.answer(payload)) };
   }
 
-  private key(id: string, code: string): string {
+  private keyed(id: string, code: string): Keyed {
     const known = this.keys.get(id);
-    if (known?.code === code) return known.key;
-    const key = moduleKey(id, code);
-    this.keys.set(id, { code, key });
-    return key;
+    if (known?.code === code) return known.keyed;
+    const result = keyed(id, code, this.folders);
+    this.keys.set(id, { code, keyed: result });
+    return result;
   }
 
   private answer(payload: HotPayload): HotPayload {
@@ -87,20 +126,23 @@ class Connection {
     this.served.set(fetch.url, result.code);
     const wasUpdated = this.updated.delete(fetch.url);
     const isSame = previous === result.code && !wasUpdated;
-    const key =
+    const known =
       wasUpdated || this.held == null || typeof result.id !== "string"
         ? null
-        : this.key(result.id, result.code);
-    const isHeld = key != null && this.held?.has(key) === true;
-    if (key != null) this.held?.add(key);
+        : this.keyed(result.id, result.code);
+    const isHeld = known != null && this.held?.has(known.key) === true;
+    if (known != null) this.held?.add(known.key);
     const answer =
       isSame && fetch.isCached
         ? { cache: true }
         : {
             ...result,
             invalidate: !isSame,
-            ...(key != null && { key }),
-            ...(isHeld && { code: undefined }),
+            ...(known != null && {
+              key: known.key,
+              code: isHeld ? undefined : known.code,
+              ...(known.urls != null && { urls: known.urls }),
+            }),
           };
     return {
       ...payload,
@@ -147,15 +189,18 @@ export class Hub {
   private readonly logger: () => Logger;
   private readonly detected: () => ReadonlySet<string>;
   private readonly missed = new Set<string>();
-  private readonly keys = new Map<string, { code: string; key: string }>();
+  private readonly keys = new Map<string, { code: string; keyed: Keyed }>();
+  private readonly folders: () => Folders;
   readonly channel: HotChannel;
 
   constructor(
     start: () => Message,
     logger: () => Logger,
     detected: () => ReadonlySet<string>,
+    folders: () => Folders,
   ) {
     this.start = start;
+    this.folders = folders;
     this.logger = logger;
     this.detected = detected;
     this.channel = {
@@ -217,6 +262,7 @@ export class Hub {
       device,
       message.modules,
       this.keys,
+      this.folders(),
       (payload) => {
         this.post(socket, { channel: "vite", payload });
       },

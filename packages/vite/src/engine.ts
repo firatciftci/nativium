@@ -2,7 +2,7 @@ import type { DevEnvironment } from "vite";
 import { ENGINE_GLOBAL } from "@nativium/core/internal/build";
 import MagicString, { Bundle } from "magic-string";
 import { createServer } from "vite";
-import { moduleKey } from "./hub.ts";
+import { keyed } from "./hub.ts";
 import { ENGINE_MODULES, NATIVE, nativium } from "./plugins.ts";
 
 const PARAMETERS = [
@@ -16,7 +16,6 @@ const PARAMETERS = [
 ].join(", ");
 const STATIC_IMPORT = /__vite_ssr_import__\("([^"]+)"/g;
 const ANY_IMPORT = /__vite_ssr_(?:dynamic_)?import__\("([^"]+)"/g;
-const VERSIONED = /[?&]v=[\da-f]+\b/;
 
 type Module = { key: string; id: string; code: string; imports: Array<string> };
 
@@ -36,12 +35,16 @@ async function walk(environment: DevEnvironment): Promise<Array<Module>> {
     const result = await environment.fetchModule(url);
     if (!("code" in result)) continue;
     queue.push(...urlsOf(result.code, ANY_IMPORT));
-    if (VERSIONED.test(result.id) || VERSIONED.test(result.code)) continue;
+    if (result.id.startsWith(`${environment.config.cacheDir}/`)) continue;
+    const { key, code } = keyed(result.id, result.code, {
+      root: environment.config.root,
+      cacheDir: environment.config.cacheDir,
+    });
     modules.push({
-      key: moduleKey(result.id, result.code),
+      key,
       id: result.id,
-      code: result.code,
-      imports: urlsOf(result.code, STATIC_IMPORT),
+      code,
+      imports: urlsOf(code, STATIC_IMPORT),
     });
   }
   return modules;

@@ -2,6 +2,50 @@ import CoreText
 import NativiumCore
 import UIKit
 
+enum LocalFonts {
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var index: Dictionary<String, String>?
+
+  static let lookup: SnLocalFontLookup = { name in
+    LocalFonts.postscriptName(String(name)) != nil
+  }
+
+  static func find(_ name: String) -> CTFontDescriptor? {
+    postscriptName(name).map { CTFontDescriptorCreateWithNameAndSize($0 as CFString, 0) }
+  }
+
+  private static func postscriptName(_ name: String) -> String? {
+    lock.lock()
+    defer { lock.unlock() }
+    if index == nil { index = build() }
+    let key = fold(name)
+    if let found = index?[key] { return found }
+    let font = CTFontCreateWithName(name as CFString, 0, nil)
+    let postscript = CTFontCopyPostScriptName(font) as String
+    guard fold(postscript) == key || fold(CTFontCopyFullName(font) as String) == key else { return nil }
+    index?[key] = postscript
+    return postscript
+  }
+
+  private static func fold(_ name: String) -> String {
+    name.trimmingCharacters(in: .whitespaces).lowercased()
+  }
+
+  private static func build() -> Dictionary<String, String> {
+    var names: Dictionary<String, String> = [:]
+    let collection = CTFontCollectionCreateFromAvailableFonts(nil)
+    let descriptors = CTFontCollectionCreateMatchingFontDescriptors(collection) as? Array<CTFontDescriptor> ?? []
+    for descriptor in descriptors {
+      guard let postscript = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String else { continue }
+      let full = CTFontCopyFullName(CTFontCreateWithFontDescriptor(descriptor, 0, nil)) as String
+      for name in [postscript, full] where names[fold(name)] == nil {
+        names[fold(name)] = postscript
+      }
+    }
+    return names
+  }
+}
+
 final class WebFace: @unchecked Sendable {
   enum State {
     case idle, loading, failed
@@ -168,8 +212,8 @@ final class FontLoader {
     }
     let source = face.sources[index]
     if source.local {
-      if let font = UIFont(name: source.url, size: 12) {
-        face.state = .loaded(CTFontCopyFontDescriptor(font as CTFont))
+      if let descriptor = LocalFonts.find(source.url) {
+        face.state = .loaded(descriptor)
         loaded(face)
       } else {
         attempt(face, from: index + 1)

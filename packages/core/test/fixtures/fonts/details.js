@@ -192,6 +192,18 @@
   out.loadGeneric = await attempt(
     async () => (await fonts.load("10px sans-serif")).length,
   );
+  out.localMissing = await attempt(async () => {
+    const face = new FontFace(
+      "L",
+      'local("Nativium Missing Face"), local(sans-serif)',
+    );
+    const status = face.status;
+    const error = await face.load().then(
+      () => null,
+      (reason) => reason.name,
+    );
+    return [status, face.status, error];
+  });
   out.checks = [];
   for (const font of [
     "10px serif",
