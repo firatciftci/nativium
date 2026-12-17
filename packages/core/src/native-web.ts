@@ -24,6 +24,11 @@ export type {
   WebValue,
 } from "./native/types.ts";
 export { AppReview, appReview } from "./native/web-app-review.ts";
+export type { ExtensionValue } from "./native/web-extension-storage.ts";
+export {
+  ExtensionStorage,
+  extensionStorage,
+} from "./native/web-extension-storage.ts";
 export { Haptics, haptics } from "./native/web-haptics.ts";
 export type {
   HapticImpactStyle,

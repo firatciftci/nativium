@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: extensionStorage and the App Group of extension targets
+
+- `extensionStorage` in `@nativium/core/native` keeps strings, finite numbers, and booleans where the app's extensions can read them, with `get()`, `set()`, `delete()`, `keys()`, and `reloadWidgets(kind)`. The calls are synchronous, like `localStorage`, because both stores keep their values in memory and write them to disk later. Other values throw a `TypeError`, since `@AppStorage` and `SharedPreferences` have no type for them. No JavaScript runs in an extension.
+- iOS writes to `UserDefaults(suiteName:)` of the app's App Group. A safe integer is stored as an `Int`, which `@AppStorage` reads back as an `Int` or a `Double`. Other numbers are stored as a `Double`. `keys()` reads the group's persistent domain, which leaves out the global domain. `reloadWidgets` calls `WidgetCenter`.
+- Android writes to the `SharedPreferences` file `nativium.extensionStorage`. A safe integer becomes a `Long`, and other numbers become a `Float`, the only fractional type it has. `get()` reads a `Float` back through its shortest decimal string (0.1 comes back as 0.1). `reloadWidgets` sends `ACTION_APPWIDGET_UPDATE` with the widget IDs to each of the package's widget providers (or to the one whose class matches the kind), which also reaches Glance receivers.
+- Each iOS extension target now gets the App Group entitlement and the `nativiumAppGroup` key in its `Info.plist`. The app itself joins the group when it has any extension. Android has no extension targets, because a widget there is a receiver in `android.manifest.receivers` with its code in `android.sources`.
+- On the web, `supported` is false. The values stay in `localStorage` under a prefix, so that the app's own reads still work.
+- Prior art checked: Expo's widgets share data through `UserDefaults` of an App Group and `SharedPreferences`. react-native-shared-group-preferences does the same.
+
 ### 2026-12-16: Crash reports
 
 - Nativium sends Reporting API `crash` reports as the crash-reporting spec describes: to the `crash-reporting` endpoint of `Reporting-Endpoints`, or to `default`, as a `POST` of `application/reports+json` with the fields that Chrome sends. The report's URL drops its fragment and credentials. The Vite plugin reads the header from the document headers, as it does for Content Security Policy. The endpoint has to be potentially trustworthy.
@@ -26,6 +35,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Android calls `performHapticFeedback` on the root view, which needs no permission and follows the system setting for touch feedback. The impacts map to `KEYBOARD_TAP` (light and soft), `VIRTUAL_KEY` (medium), `LONG_PRESS` (heavy), and `CONTEXT_CLICK` (rigid). Success maps to `CONFIRM`, and warning and error map to `REJECT` on Android 11 and later (on older versions they fall back to `VIRTUAL_KEY` and `LONG_PRESS`). Selection maps to `CLOCK_TICK`.
 - On the web, `haptics` calls `navigator.vibrate()` with a short pattern for each kind and reports `supported` from it.
 - Prior art checked: Expo Haptics has the same three calls with the same UIKit styles. On Android it plays them with the `Vibrator`, which ignores the touch feedback setting, and it offers `performHapticFeedback` only through a separate Android-only call. React Native's own Vibration API only takes patterns.
+
 ### 2026-12-16: nativium create module
 
 - `nativium create module <directory>` (and `pnpm create nativium module <directory>`) writes a package with one native module, named after the directory in PascalCase. The package holds the spec and the web version in `src`, the Swift class in `ios`, and the Kotlin class in `android` (in a package named after the directory). It also has a fake in `test` and a contract test, which runs the same checks on the web version and on the fake through `launch()` from `@nativium/core/headless`. Its `package.json` has an empty `nativium` field, because the build links a dependency only when that field is there. `scaffold()` in `create-nativium` picks between an app and a module for both commands.

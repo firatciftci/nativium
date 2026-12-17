@@ -307,6 +307,7 @@ function extensionTarget(
   shell: Shell,
   project: string,
   extension: IosExtension,
+  group: string,
 ): [string, XcodegenTarget] {
   const name = extension.name ?? path.basename(extension.sources);
   const kind = EXTENSIONS[extension.kind];
@@ -325,16 +326,18 @@ function extensionTarget(
             CFBundleShortVersionString: shell.version,
             CFBundleVersion: String(shell.build),
             ...kind.info,
+            nativiumAppGroup: group,
           },
           extension.info ?? {},
         ),
       },
-      ...(extension.entitlements != null && {
-        entitlements: {
-          path: path.join(project, "Generated", name, `${name}.entitlements`),
-          properties: extension.entitlements,
+      entitlements: {
+        path: path.join(project, "Generated", name, `${name}.entitlements`),
+        properties: {
+          ...extension.entitlements,
+          "com.apple.security.application-groups": [group],
         },
-      }),
+      },
       settings: {
         base: {
           PRODUCT_NAME: name,
@@ -430,10 +433,13 @@ export function iosProject(
   const generated = path.join(project, "Generated");
   const isLocalized = Object.keys(linked.localized).length > 0;
   const group = native.appGroup ?? `group.${shell.id}`;
-  const isGrouped = native.pushService === true || native.appGroup != null;
+  const isGrouped =
+    native.pushService === true ||
+    native.appGroup != null ||
+    (native.extensions?.length ?? 0) > 0;
   const extensions = [
     ...(native.extensions ?? []).map((extension) =>
-      extensionTarget(shell, project, extension),
+      extensionTarget(shell, project, extension, group),
     ),
     ...(native.pushService === true
       ? [pushService(shell, project, group, isDev || shell.driver)]

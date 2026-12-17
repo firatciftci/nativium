@@ -11,6 +11,7 @@ import type { HeadlessContacts } from "./headless-contacts.ts";
 import type { HeadlessCrashReports } from "./headless-crash-reports.ts";
 import type { HeadlessCredentials } from "./headless-credentials.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
+import type { HeadlessExtensionStorage } from "./headless-extension-storage.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
 import type { HeadlessHaptics } from "./headless-haptics.ts";
@@ -465,6 +466,7 @@ class Headless {
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
   readonly appReview: HeadlessAppReview;
+  readonly extensionStorage: HeadlessExtensionStorage;
   readonly crashReports: HeadlessCrashReports;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
@@ -640,6 +642,7 @@ class Headless {
     this.secureStorage = web.secureStorage;
     this.haptics = web.haptics;
     this.appReview = web.appReview;
+    this.extensionStorage = web.extensionStorage;
     this.crashReports = web.crashReports;
     this.contacts = web.contacts;
     this.speech = web.speech;
@@ -1397,6 +1400,7 @@ export type {
   HeadlessDevice,
   HeadlessNetwork,
 } from "./headless-device.ts";
+export type { HeadlessExtensionStorage } from "./headless-extension-storage.ts";
 export type { HeadlessFrame } from "./headless-frames.ts";
 export type { HeadlessGamepad, HeadlessGamepads } from "./headless-gamepad.ts";
 export type {

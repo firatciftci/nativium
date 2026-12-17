@@ -13,6 +13,8 @@ import {
   BundleUpdates,
   defineModule,
   defineView,
+  extensionStorage,
+  ExtensionStorage,
   haptics,
   Haptics,
   NativeObject,
@@ -97,6 +99,37 @@ export function defineView<Spec extends ViewSpec>(
   name: string,
   options: ViewOptions<Spec>,
 ): NativeView<Spec>;
+```
+
+<!-- end generated -->
+
+## ExtensionStorage
+
+The class of `extensionStorage`.
+
+<!-- generated: native-ExtensionStorage -->
+
+```ts
+export class ExtensionStorage {
+  get supported(): boolean;
+  get(key: string): ExtensionValue | undefined;
+  set(key: string, value: ExtensionValue): void;
+  delete(key: string): void;
+  keys(): Array<string>;
+  reloadWidgets(kind?: string): void;
+}
+```
+
+<!-- end generated -->
+
+## extensionStorage
+
+Keeps the values that the app's extensions can read, such as a widget's data. On iOS, the values go to the `UserDefaults` of the app's App Group, which the build gives to the app and to each of its extensions. Integers are stored as integers. A widget reads a value with `UserDefaults(suiteName:)` and the group name in the `nativiumAppGroup` key of its `Info.plist`. On Android, the values go to the `SharedPreferences` file named `nativium.extensionStorage`, where integers are stored as `Long` and other numbers as `Float`. `reloadWidgets()` asks the system to draw the app's widgets again; pass a widget's kind on iOS, or its receiver class on Android, to reload only that widget. Values are strings, finite numbers, and booleans; `set()` throws a `TypeError` for any other value. On the web, `supported` is `false` and the values stay in `localStorage`.
+
+<!-- generated: native-extensionStorage -->
+
+```ts
+export const extensionStorage: ExtensionStorage;
 ```
 
 <!-- end generated -->
@@ -272,6 +305,18 @@ Declares an event in a spec, with the type of its detail.
 export type Event<Detail, Result = void> = {
   readonly [EVENT]: (detail: Detail) => Result;
 };
+```
+
+<!-- end generated -->
+
+### ExtensionValue
+
+A value that `extensionStorage` keeps.
+
+<!-- generated: native-ExtensionValue -->
+
+```ts
+export type ExtensionValue = string | number | boolean;
 ```
 
 <!-- end generated -->

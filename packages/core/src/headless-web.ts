@@ -15,6 +15,7 @@ import { HeadlessCrashReports } from "./headless-crash-reports.ts";
 import { HeadlessCredentials } from "./headless-credentials.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
+import { HeadlessExtensionStorage } from "./headless-extension-storage.ts";
 import {
   closeFileSystem,
   fileSystemStub,
@@ -161,6 +162,7 @@ export class HeadlessWeb {
   readonly secureStorage = new HeadlessSecureStorage();
   readonly haptics = new HeadlessHaptics();
   readonly appReview = new HeadlessAppReview();
+  readonly extensionStorage = new HeadlessExtensionStorage();
   readonly crashReports = new HeadlessCrashReports();
 
   readonly push = new HeadlessPush((event, detail) => {
@@ -502,6 +504,7 @@ export class HeadlessWeb {
       "sn.secureStorage": this.secureStorage.stubs(),
       "sn.haptics": this.haptics.stubs(),
       "sn.appReview": this.appReview.stubs(),
+      "sn.extensionStorage": this.extensionStorage.stubs(),
       "sn.crashReports": this.crashReports.stubs(),
       "sn.contacts": this.contacts.stubs(),
       "sn.speech": this.speech.speechStubs(),
