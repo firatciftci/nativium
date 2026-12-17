@@ -221,6 +221,40 @@ it("keeps every global interface's Chromium name in a release bundle", async () 
   }
 }, 120_000);
 
+it("loads XPath and IndexedDB from their parts on first use in a release bundle", async () => {
+  const bundle = path.join(await releaseBuild(counter), "native");
+  const { server, port } = await serve(bundle);
+  const host = new HeadlessHost(`http://localhost:${port}/`, {
+    script: path.join(bundle, "main.js"),
+  });
+  const parts = (): unknown =>
+    host.evaluate("Object.keys(globalThis.__nativiumParts ?? {}).join()");
+  try {
+    await host.start();
+    expect(parts()).toBe("");
+    expect(
+      host.evaluate(
+        'document.evaluate("count(//button)", document, null, XPathResult.NUMBER_TYPE, null).numberValue',
+      ),
+    ).toBe(3);
+    expect(
+      host.evaluate(
+        "[document.evaluate.length, document.evaluate.name, document.createExpression('//p').evaluate(document, 9).singleNodeValue.className, new XPathEvaluator().evaluate('string(//h1)', document).stringValue, String(XPathResult)].join()",
+      ),
+    ).toBe("2,evaluate,count,Counter,function XPathResult() { [native code] }");
+    expect(parts()).toBe("xpath");
+    expect(
+      await (host.evaluate(
+        'new Promise((resolve, reject) => { const request = indexedDB.open("parts", 1); request.onupgradeneeded = () => request.result.createObjectStore("store"); request.onerror = () => reject(request.error); request.onsuccess = () => { const transaction = request.result.transaction("store", "readwrite"); transaction.objectStore("store").put("value", "key"); transaction.oncomplete = () => resolve([request.result instanceof IDBDatabase, String(indexedDB), IDBKeyRange.only(1).lower].join()); }; })',
+      ) as Promise<string>),
+    ).toBe("true,[object IDBFactory],1");
+    expect(parts()).toBe("xpath,indexeddb");
+  } finally {
+    host.close();
+    server.close();
+  }
+}, 120_000);
+
 it("compiles the main, Intl, worker runtime, and worker scripts as strict bytecode", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
   try {

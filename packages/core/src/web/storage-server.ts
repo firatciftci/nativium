@@ -1,11 +1,11 @@
 import type { CacheStorage } from "./caches.ts";
-import type { IndexedDBGlobals } from "./indexeddb.ts";
+import type { IndexedDBGlobals } from "./parts/indexeddb/indexeddb.ts";
 import { Cache, fromWire, toWire } from "./caches.ts";
-import { activate, hold, release, schemaOf, wake } from "./indexeddb.ts";
 import { serveStorage, workerStorage } from "./messaging.ts";
+import { part } from "./parts.ts";
 
 type Reply = (message: Array<unknown>) => void;
-type Engine = { indexedDB: IndexedDBGlobals; caches: CacheStorage };
+type Engine = { indexedDB: () => IndexedDBGlobals; caches: CacheStorage };
 
 const METHODS = new Set([
   "add",
@@ -89,7 +89,7 @@ class Session {
   }
 
   private query(value: unknown): unknown {
-    const { IDBKeyRange } = this.engine.indexedDB;
+    const { IDBKeyRange } = this.engine.indexedDB();
     if (isRange(value)) {
       const [lower, upper, lowerOpen, upperOpen] = value.range;
       if (lower === undefined)
@@ -120,7 +120,7 @@ class Session {
   }
 
   private result(value: unknown, owner: IDBTransaction): Array<unknown> {
-    const { IDBCursor, IDBCursorWithValue } = this.engine.indexedDB;
+    const { IDBCursor, IDBCursorWithValue } = this.engine.indexedDB();
     const list: Array<unknown> = Array.isArray(value) ? value : [];
     if (Object.prototype.toString.call(list[0]) === "[object IDBRecord]")
       return [
@@ -158,7 +158,7 @@ class Session {
   }
 
   private watchTransaction(transaction: IDBTransaction, handle: number): void {
-    hold(transaction);
+    part("indexeddb").hold(transaction);
     this.transactions.add(transaction);
     transaction.addEventListener("complete", () => {
       this.forget(transaction, handle);
@@ -170,7 +170,9 @@ class Session {
         "abort",
         handle,
         transaction.error,
-        transaction.mode === "versionchange" ? schemaOf(transaction.db) : null,
+        transaction.mode === "versionchange"
+          ? part("indexeddb").schemaOf(transaction.db)
+          : null,
       ]);
     });
   }
@@ -203,7 +205,7 @@ class Session {
   }
 
   private open(handle: number, name: string, version: unknown): void {
-    const { indexedDB } = this.engine.indexedDB;
+    const { indexedDB } = this.engine.indexedDB();
     const request =
       version === undefined
         ? indexedDB.open(name)
@@ -221,7 +223,7 @@ class Session {
         handle,
         connection,
         id,
-        schemaOf(request.result),
+        part("indexeddb").schemaOf(request.result),
         event.oldVersion,
         event.newVersion,
       ]);
@@ -230,13 +232,18 @@ class Session {
       this.objects.delete(handle);
       const connection = this.watchConnection(request.result);
       this.owners.delete(connection);
-      this.reply(["opened", handle, connection, schemaOf(request.result)]);
+      this.reply([
+        "opened",
+        handle,
+        connection,
+        part("indexeddb").schemaOf(request.result),
+      ]);
     });
     this.watchVersioned(request, handle);
   }
 
   private remove(handle: number, name: string): void {
-    const request = this.engine.indexedDB.indexedDB.deleteDatabase(name);
+    const request = this.engine.indexedDB().indexedDB.deleteDatabase(name);
     request.addEventListener("success", (event) => {
       this.reply([
         "deleted",
@@ -281,7 +288,7 @@ class Session {
   ): void {
     if (!METHODS.has(method)) throw new TypeError(`unknown method ${method}`);
     const owner = this.ownerOf(target);
-    if (owner != null) activate(owner);
+    if (owner != null) part("indexeddb").activate(owner);
     const decoded = QUERIES.has(method)
       ? [this.query(args[0]), ...args.slice(1)]
       : args;
@@ -293,15 +300,15 @@ class Session {
     if (handle !== 0 && typeof result === "object" && result !== null) {
       this.bind(handle, result);
       if (owner != null) this.owners.set(handle, owner);
-      if (owner != null && result instanceof this.engine.indexedDB.IDBRequest)
+      if (owner != null && result instanceof this.engine.indexedDB().IDBRequest)
         this.watchRequest(result, handle, owner);
     }
-    if (owner != null) wake(owner);
+    if (owner != null) part("indexeddb").wake(owner);
   }
 
   private rename(target: object, name: unknown): void {
     const owner = this.ownerOf(target);
-    if (owner != null) activate(owner);
+    if (owner != null) part("indexeddb").activate(owner);
     Reflect.set(target, "name", String(name));
   }
 
@@ -315,7 +322,7 @@ class Session {
     )
       return;
     if (isCommit) {
-      release(transaction);
+      part("indexeddb").release(transaction);
       return;
     }
     Reflect.set(transaction, "_state", "active");
@@ -366,7 +373,7 @@ class Session {
 
   private async databases(id: number): Promise<void> {
     try {
-      const list = await this.engine.indexedDB.indexedDB.databases();
+      const list = await this.engine.indexedDB().indexedDB.databases();
       this.reply(["reply", id, true, list]);
     } catch (error) {
       this.reply(["reply", id, false, error]);

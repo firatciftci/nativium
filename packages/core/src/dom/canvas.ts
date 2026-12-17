@@ -32,7 +32,7 @@ import { commands, OP } from "#web/canvas-commands";
 import CanvasView from "#web/canvas.native";
 import { internalFetch } from "#web/csp";
 import { DOMException } from "#web/events";
-import { captureCanvas } from "#web/parts/mediastream";
+import { captureCanvas } from "#web/mediastream";
 
 type Decoded = {
   src: string;

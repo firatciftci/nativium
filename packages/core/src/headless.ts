@@ -132,7 +132,6 @@ import { createFetch, Headers, Request, Response } from "./web/fetch.ts";
 import { FileReader } from "./web/file-reader.ts";
 import { Blob, File, FormData } from "./web/form-data.ts";
 import { transformHandler } from "./web/handler-transform.ts";
-import { createIndexedDB } from "./web/indexeddb.ts";
 import {
   IntersectionObserver,
   IntersectionObserverEntry,
@@ -142,6 +141,7 @@ import { promiseJobHost } from "./web/job-context.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { transformModule } from "./web/module-transform.ts";
 import { part } from "./web/parts.ts";
+import { createIndexedDB } from "./web/parts/indexeddb/indexeddb.ts";
 import { routeStringTimers } from "./web/scheduling.ts";
 import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
@@ -719,7 +719,7 @@ class Headless {
     if (store != null) {
       const indexedDB = createIndexedDB(store);
       const caches = createCacheStorage(store);
-      serveEngine({ indexedDB, caches });
+      serveEngine({ indexedDB: () => indexedDB, caches });
       const storage = Object.entries({ ...indexedDB, caches });
       for (const [name, value] of storage)
         Object.defineProperty(globalThis, name, {

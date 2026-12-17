@@ -1,12 +1,12 @@
 import FDBKeyRange from "#vendor/fake-indexeddb/FDBKeyRange.js";
 import type { Estimate } from "./data-store.ts";
 import type { IDBErrorCode } from "./idb-errors.ts";
+import type { Worker } from "./messaging.ts";
 import type {
   DatabaseSchema,
   IndexSchema,
   ObjectStoreSchema,
-} from "./indexeddb.ts";
-import type { Worker } from "./messaging.ts";
+} from "./parts/indexeddb/indexeddb.ts";
 import { fromWire, toWire } from "./caches.ts";
 import { DOMStringList, domStringList } from "./dom-string-list.ts";
 import {

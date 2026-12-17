@@ -1,2 +1,7 @@
 export { setBackend } from "./subtle/algorithms.ts";
-export { createSubtle, CryptoKey, SubtleCrypto } from "./subtle/subtle.ts";
+export {
+  createSubtle,
+  CryptoKey,
+  normalizeKeyGen,
+  SubtleCrypto,
+} from "./subtle/subtle.ts";

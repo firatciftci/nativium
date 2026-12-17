@@ -19,6 +19,12 @@ import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
 import { registerLazyHostType } from "./host-types.ts";
 import { Lock, LockManager } from "./locks.ts";
+import {
+  CanvasCaptureMediaStreamTrack,
+  MediaStream,
+  MediaStreamTrack,
+  MediaStreamTrackEvent,
+} from "./mediastream.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { part } from "./parts.ts";
 import { installPerformance } from "./performance.ts";
@@ -186,12 +192,10 @@ if (hasFamily("webgpu"))
   ]);
 
 if (native?.tracks != null) {
-  defineFrom("mediastream", [
-    "CanvasCaptureMediaStreamTrack",
-    "MediaStream",
-    "MediaStreamTrack",
-    "MediaStreamTrackEvent",
-  ]);
+  define("CanvasCaptureMediaStreamTrack", CanvasCaptureMediaStreamTrack);
+  define("MediaStream", MediaStream);
+  define("MediaStreamTrack", MediaStreamTrack);
+  define("MediaStreamTrackEvent", MediaStreamTrackEvent);
   defineFrom("capture", [
     "InputDeviceInfo",
     "MediaDeviceInfo",

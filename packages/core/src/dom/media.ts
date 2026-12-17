@@ -4,7 +4,7 @@ import type {
   MediaPoster,
   Media as MediaSpec,
 } from "#web/media.native";
-import type { MediaStreamTrack } from "#web/parts/mediastream";
+import type { MediaStreamTrack } from "#web/mediastream";
 import { hasFamily, useFamily } from "#native/linked";
 import { mountView } from "#native/view";
 import {
@@ -39,12 +39,7 @@ import {
 } from "#web/media-source-link";
 import { mediaTaps } from "#web/media-tap";
 import MediaView from "#web/media.native";
-import {
-  hostTrack,
-  MediaStream,
-  setOutput,
-  tracks,
-} from "#web/parts/mediastream";
+import { hostTrack, MediaStream, setOutput, tracks } from "#web/mediastream";
 import { playability } from "#web/playability";
 import { imageLoaded } from "#web/rendering";
 import type { Presenter } from "./picture-in-picture.ts";

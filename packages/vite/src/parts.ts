@@ -1,4 +1,4 @@
-import type { Plugin } from "vite";
+import type { Plugin, Rolldown } from "vite";
 import {
   modulePath,
   PARTS_GLOBAL,
@@ -11,10 +11,11 @@ import { build } from "vite";
 
 const PARTS_MODULE = modulePath("web/parts");
 const LOADER = modulePath("web/part-loader");
+const DOM_PARTS_MODULE = modulePath("web/dom-parts");
 const PART_NAMES = [
   "capture",
   "eventsource",
-  "mediastream",
+  "indexeddb",
   "mse",
   "recorder",
   "streams",
@@ -26,10 +27,17 @@ const PART_NAMES = [
   "webgl",
   "webgpu",
   "webrtc",
+  "xpath",
 ];
 const ENTRY = "\0nativium:part";
 
-type Built = { code: Map<string, string>; shared: Array<string> };
+const PAGE_PARTS = new Set(["indexeddb", "xpath"]);
+
+type Built = {
+  code: Map<string, string>;
+  shared: Array<string>;
+  workerShared: Array<string>;
+};
 
 const sharedName = (id: string): string =>
   path.relative(SOURCE_ROOT, id).replaceAll(/\W/g, "_");
@@ -39,6 +47,19 @@ function isOwnModule(name: string, id: string): boolean {
     id === modulePath(`web/parts/${name}`) ||
     id.startsWith(`${SOURCE_ROOT}web/parts/${name}/`)
   );
+}
+
+function checkReach(bundle: Rolldown.OutputBundle): void {
+  for (const output of Object.values(bundle)) {
+    if (output.type !== "chunk") continue;
+    for (const id of output.moduleIds) {
+      const name = PART_NAMES.find((candidate) => isOwnModule(candidate, id));
+      if (name != null)
+        throw new Error(
+          `${path.relative(SOURCE_ROOT, id)} belongs to the ${name} part, so the bundle has to reach it through part("${name}")`,
+        );
+    }
+  }
 }
 
 async function buildPart(
@@ -68,6 +89,7 @@ async function buildPart(
           if (
             resolved?.external !== false ||
             !resolved.id.startsWith(SOURCE_ROOT) ||
+            resolved.id.startsWith(`${SOURCE_ROOT}vendor/`) ||
             isOwnModule(name, resolved.id)
           )
             return resolved;
@@ -100,10 +122,19 @@ async function buildPart(
 
 async function buildParts(target: string): Promise<Built> {
   const shared = new Set<string>();
+  const workerShared = new Set<string>();
   const code = new Map<string, string>();
-  for (const name of PART_NAMES)
-    code.set(name, await buildPart(name, target, shared));
-  return { code, shared: [...shared].toSorted((a, b) => a.localeCompare(b)) };
+  for (const name of PART_NAMES) {
+    const own = new Set<string>();
+    code.set(name, await buildPart(name, target, own));
+    for (const id of own) {
+      shared.add(id);
+      if (!PAGE_PARTS.has(name)) workerShared.add(id);
+    }
+  }
+  const sorted = (ids: Set<string>): Array<string> =>
+    [...ids].toSorted((a, b) => a.localeCompare(b));
+  return { code, shared: sorted(shared), workerShared: sorted(workerShared) };
 }
 
 function partsModule(shared: Array<string>): string {
@@ -134,13 +165,15 @@ export function lazyParts(target: string): Plugin {
       current.built = buildParts(target);
     },
     async load(id) {
+      if (id === DOM_PARTS_MODULE) return "";
       if (id !== PARTS_MODULE || current.built == null) return null;
       isLoaded = true;
       const { shared } = await current.built;
       return partsModule(shared);
     },
-    async generateBundle() {
+    async generateBundle(_options, bundle) {
       if (!isLoaded || current.built == null) return;
+      checkReach(bundle);
       const { code: parts } = await current.built;
       for (const [name, code] of parts)
         this.emitFile({
@@ -156,10 +189,14 @@ export function lazyPartsModule(target: string): Plugin {
   return {
     name: "nativium:lazy-parts-module",
     async load(id) {
+      if (id === DOM_PARTS_MODULE) return "";
       if (id !== PARTS_MODULE) return null;
       current.built ??= buildParts(target);
-      const { shared } = await current.built;
-      return partsModule(shared);
+      const { workerShared } = await current.built;
+      return partsModule(workerShared);
+    },
+    generateBundle(_options, bundle) {
+      checkReach(bundle);
     },
   };
 }

@@ -132,7 +132,6 @@ import {
 } from "#web/media-session";
 import { tellWorkers } from "#web/messaging";
 import { part } from "#web/parts";
-import { installMediaDevices } from "#web/parts/capture";
 import {
   installWindowPerformance,
   rawTime,
@@ -592,6 +591,15 @@ export function getComputedStyle(
   });
 }
 
+function mediaDevicesMember(): object {
+  if (!hasFamily("media-capture")) return {};
+  return {
+    get mediaDevices() {
+      return part("capture").getMediaDevices();
+    },
+  };
+}
+
 function interfaceGlobals(): Record<string, unknown> {
   return {
     ...Object.fromEntries(interfaces.byName),
@@ -1038,6 +1046,7 @@ export function installWindow(): void {
     "SourceBuffer",
     "SourceBufferList",
   ]);
+  defineFrom("xpath", ["XPathEvaluator", "XPathExpression", "XPathResult"]);
   installReferrerPolicy();
   installPolicies();
   installScripts();
@@ -1157,7 +1166,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
-    ...Object.getOwnPropertyDescriptors(installMediaDevices()),
+    ...Object.getOwnPropertyDescriptors(mediaDevicesMember()),
     ...Object.getOwnPropertyDescriptors(installCredentials()),
     ...Object.getOwnPropertyDescriptors(installServiceWorkers()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
