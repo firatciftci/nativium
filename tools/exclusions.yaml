@@ -142,11 +142,6 @@
   reason: Flaky in about one run in three after the file's earlier tests, when the video encoder stops after its first frame while the transform drops every frame (NOTES deferred bug).
   track: webrtc
 - file: packages/core/test/webrtc-wpt.ts
-  match: "video metadata: captureTime"
-  kind: known difference
-  reason: Nativium reports the capture time libwebrtc keeps for sent video frames; Chromium leaves it out (crbug.com/391114797).
-  track: webrtc
-- file: packages/core/test/webrtc-wpt.ts
   match: RTCEncodedVideoFrame clone works with buffer from a different window
   kind: known difference
   reason: The test opens a popup window, and window.open returns null in a native app.

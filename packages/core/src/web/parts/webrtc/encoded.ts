@@ -108,7 +108,7 @@ function parseFrame(reader: Reader, isVideo: boolean): Parsed {
   for (let index = 0; index < count; index++)
     contributingSources.push(reader.number());
   const metadata: Metadata = {};
-  if (captureUs >= 0)
+  if (captureUs >= 0 && (isRemote || !isVideo))
     metadata.captureTime = isRemote
       ? captureUs / 1000 - NTP_UNIX_OFFSET_MS - performance.timeOrigin
       : since(nowUs, captureUs);
