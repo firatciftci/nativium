@@ -79,6 +79,10 @@ pub mod op {
     pub const IMAGE_FROM_DATA: u32 = 70;
     pub const PARSE_COLOR: u32 = 72;
     pub const PARSE_FILTER: u32 = 73;
+    pub const FONT_STORE: u32 = 80;
+    pub const FONT_CHECK: u32 = 81;
+    pub const FONT_RESERVE: u32 = 82;
+    pub const FONT_RELEASE: u32 = 83;
 }
 
 const COMPOSITES: [BlendMode; 26] = [
@@ -712,6 +716,7 @@ struct Registry {
     canvases: HashMap<u32, Canvas>,
     images: HashMap<u32, Arc<Pixmap>>,
     runs: HashMap<String, Arc<GlyphRun>>,
+    fonts: u64,
     next: u32,
 }
 
@@ -725,6 +730,7 @@ fn with<R>(body: impl FnOnce(&mut Registry) -> R) -> R {
         canvases: HashMap::new(),
         images: HashMap::new(),
         runs: HashMap::new(),
+        fonts: 0,
         next: 0,
     });
     body(registry)
@@ -773,6 +779,11 @@ impl Registry {
             state.rtl,
             text
         );
+        let fonts = text::font_generation();
+        if fonts != self.fonts {
+            self.fonts = fonts;
+            self.runs.clear();
+        }
         if let Some(found) = self.runs.get(&key) {
             return found.clone();
         }
@@ -996,6 +1007,10 @@ const ARGUMENTS: &[(u32, usize)] = &[
     (op::IMAGE_FROM_DATA, 2),
     (op::PARSE_COLOR, 1),
     (op::PARSE_FILTER, 1),
+    (op::FONT_STORE, 0),
+    (op::FONT_CHECK, 0),
+    (op::FONT_RESERVE, 0),
+    (op::FONT_RELEASE, 1),
 ];
 
 fn arity(code: u32) -> Option<usize> {
@@ -1150,6 +1165,22 @@ fn execute(
                 Some(crate::values::ColorValue::Current) => number(out, 2.0),
                 None => number(out, 0.0),
             }
+            return;
+        }
+        op::FONT_STORE => {
+            number(out, crate::script_fonts::store(data) as f64);
+            return;
+        }
+        op::FONT_CHECK => {
+            out.push(u8::from(crate::script_fonts::sanitize(data).is_some()));
+            return;
+        }
+        op::FONT_RESERVE => {
+            number(out, crate::script_fonts::reserve() as f64);
+            return;
+        }
+        op::FONT_RELEASE => {
+            crate::script_fonts::release(args[0] as u64);
             return;
         }
         op::PARSE_FILTER => {

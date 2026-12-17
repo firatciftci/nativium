@@ -4,7 +4,10 @@ pub const BLOCKED: u32 = 1;
 pub const VIOLATED: u32 = 2;
 
 pub fn check(policy: &str, directive: &str, href: &str) -> u32 {
-    if href == crate::parts::BROKEN_IMAGE || crate::capability::is_icon(href) {
+    if href == crate::parts::BROKEN_IMAGE
+        || crate::capability::is_icon(href)
+        || crate::script_fonts::id(href).is_some()
+    {
         return 0;
     }
     let mut lines = policy.lines();

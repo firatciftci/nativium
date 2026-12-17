@@ -2625,6 +2625,22 @@ pub unsafe extern "C" fn sn_core_decode_font(
 }
 
 /// # Safety
+/// `url` must be valid and `out` must point to `capacity` writable bytes, or be null. Returns the
+/// size of the font a script added under `url` (a `nativium-font:` URL), copying it into `out`
+/// when it fits; 0 means there is no such font or its data has not arrived yet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_font_data(url: SnStr, out: *mut u8, capacity: usize) -> usize {
+    let url = unsafe { url.to_string() };
+    let Some(data) = crate::script_fonts::data(&url) else {
+        return 0;
+    };
+    if !out.is_null() && capacity >= data.len() {
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), out, data.len()) };
+    }
+    data.len()
+}
+
+/// # Safety
 /// `core` must be live and `data` must point to `len` readable bytes of an OpenType font. The
 /// result lists the covered code points as inclusive start and end pairs and stays valid until
 /// the next call on `core`; `valid` is false when the font has no usable `cmap`.
