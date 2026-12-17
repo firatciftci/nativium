@@ -1622,6 +1622,16 @@ importers:
         specifier: workspace:*
         version: link:../../packages/cli
 
+  tools/store-check:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+    devDependencies:
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
+
 packages:
 
   '@acemir/cssom@0.10.1':
