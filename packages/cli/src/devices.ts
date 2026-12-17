@@ -11,6 +11,7 @@ export type NativeDevice = {
   name: string;
   id: string;
   running: boolean;
+  isPhone?: boolean;
 };
 
 export const PLATFORMS = ["ios", "android", "web", "headless"] as const;
@@ -20,6 +21,14 @@ export type Platform = (typeof PLATFORMS)[number];
 const KIND: Record<NativePlatform, string> = {
   ios: "iOS simulator",
   android: "Android emulator",
+};
+
+type CoreDevice = {
+  properties?: {
+    connection?: { pairingState?: string };
+    hardware?: { fidelity?: string; osPlatform?: string; udid?: string };
+    state?: { name?: string };
+  };
 };
 
 export function isPlatform(value: string): value is Platform {
@@ -63,6 +72,43 @@ async function simulators(run: Run): Promise<Array<NativeDevice>> {
     }));
 }
 
+async function iphones(run: Run): Promise<Array<NativeDevice>> {
+  const json = await attempt(run, "xcrun", [
+    "devicectl",
+    "list",
+    "devices",
+    "-q",
+    "--omit-deprecated-fields-in-json",
+    "--json-output",
+    "-",
+  ]);
+  if (json === "") return [];
+  const listed = JSON.parse(json) as {
+    result?: { devices?: Array<CoreDevice> };
+  };
+  const phones: Array<NativeDevice> = [];
+  const devices = listed.result?.devices ?? [];
+  for (const { properties } of devices) {
+    const hardware = properties?.hardware;
+    const udid = hardware?.udid;
+    if (
+      udid == null ||
+      hardware?.fidelity !== "physical" ||
+      hardware.osPlatform !== "iOS" ||
+      properties?.connection?.pairingState !== "paired"
+    )
+      continue;
+    phones.push({
+      platform: "ios",
+      name: properties.state?.name ?? udid,
+      id: udid,
+      running: true,
+      isPhone: true,
+    });
+  }
+  return phones;
+}
+
 function leasedNames(): Map<string, string> {
   try {
     const { ports } = JSON.parse(
@@ -95,6 +141,17 @@ async function emulators(run: Run): Promise<Array<NativeDevice>> {
       names.set(serial, lease);
       continue;
     }
+    if (!serial.startsWith("emulator-")) {
+      const model = await attempt(run, "adb", [
+        "-s",
+        serial,
+        "shell",
+        "getprop",
+        "ro.product.model",
+      ]);
+      names.set(serial, model.trim());
+      continue;
+    }
     const output = await attempt(run, "adb", [
       "-s",
       serial,
@@ -114,6 +171,7 @@ async function emulators(run: Run): Promise<Array<NativeDevice>> {
         leased.has(serial) || (name !== "" && !isShared(name)) ? name : serial,
       id: serial,
       running: true,
+      ...(!serial.startsWith("emulator-") && { isPhone: true }),
     };
   });
 }
@@ -123,7 +181,9 @@ export async function nativeDevices(
   platforms: ReadonlyArray<NativePlatform> = ["ios", "android"],
 ): Promise<Array<NativeDevice>> {
   return [
-    ...(platforms.includes("ios") ? await simulators(run) : []),
+    ...(platforms.includes("ios")
+      ? [...(await simulators(run)), ...(await iphones(run))]
+      : []),
     ...(platforms.includes("android") ? await emulators(run) : []),
   ];
 }
@@ -162,7 +222,8 @@ function pick(
   platform: NativePlatform,
 ): NativeDevice {
   const live = devices.filter(
-    (device) => device.platform === platform && device.running,
+    (device) =>
+      device.platform === platform && device.running && device.isPhone !== true,
   );
   const [first] = live;
   if (first != null && live.length === 1) return first;
@@ -183,7 +244,7 @@ export function launches(
     const found = match(devices, name);
     if (found == null)
       throw new Error(
-        `no simulator or emulator matches ${name}; ${running(devices)}`,
+        `no simulator, emulator, or phone matches ${name}; ${running(devices)}`,
       );
     const other = named.get(found.platform);
     if (other != null && other.id !== found.id)
@@ -261,7 +322,8 @@ export async function screen(
   if (platform !== "ios" && platform !== "android") return null;
   const natives = await nativeDevices(run, [platform]);
   const local = natives.filter(
-    (native) => native.running && native.name === device.name,
+    (native) =>
+      native.running && native.isPhone !== true && native.name === device.name,
   );
   const [native] = local;
   if (native == null || local.length > 1) return null;

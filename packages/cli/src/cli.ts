@@ -35,6 +35,18 @@ import {
 import { DEV_APP, host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
+import {
+  connectLink,
+  installOnIphone,
+  iphoneStamp,
+  lanAddress,
+  launchOnIphone,
+  onHost,
+  phoneDevAppId,
+  pickTeam,
+  qrCode,
+  recordInstall,
+} from "./phones.ts";
 import { findServer, recordServer } from "./servers.ts";
 import { rebuildCommand } from "./stamp.ts";
 import { screenshot, verify } from "./verify.ts";
@@ -118,10 +130,11 @@ async function ensureDevApp(
   device: string,
   installed: string,
   install: (app: string) => Promise<unknown>,
+  build?: () => Promise<string>,
 ): Promise<void> {
   if (installed === shell.stamp) return;
   const { checkout } = host(platform);
-  if (checkout != null) {
+  if (checkout != null && build == null) {
     const app = hasNativeCode(shell.linked)
       ? path.relative(checkout, shell.root)
       : undefined;
@@ -131,9 +144,11 @@ async function ensureDevApp(
   }
   print(`Building the dev app for ${device}`);
   await install(
-    platform === "ios"
-      ? await buildIosDevApp(shell)
-      : await buildAndroidDevApp(shell),
+    build == null
+      ? platform === "ios"
+        ? await buildIosDevApp(shell)
+        : await buildAndroidDevApp(shell)
+      : await build(),
   );
 }
 
@@ -164,6 +179,38 @@ async function androidStamp(serial: string, id: string): Promise<string> {
     id,
   ]);
   return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
+}
+
+async function launchIphone(
+  url: string,
+  device: NativeDevice,
+  config: AppConfig,
+  team: string | undefined,
+): Promise<void> {
+  const root = process.cwd();
+  const shell = await devShell(root, "ios", config);
+  const signer = await pickTeam(
+    stdout,
+    team,
+    shell.linked.ios.settings?.DEVELOPMENT_TEAM,
+  );
+  const phone = {
+    ...shell,
+    id: phoneDevAppId(devAppId(root, "ios", shell.linked), signer),
+  };
+  await ensureDevApp(
+    "ios",
+    phone,
+    device.name,
+    await iphoneStamp(stdout, root, device.id, phone.id),
+    async (app) => {
+      print(`Installing the dev app on ${device.name}`);
+      await installOnIphone(stdout, device.id, app);
+      recordInstall(root, device.id, phone.id, phone.stamp ?? "");
+    },
+    async () => buildIosDevApp(phone, { udid: device.id, team: signer }),
+  );
+  await launchOnIphone(stdout, device.id, phone.id, url, device.name);
 }
 
 async function launchIos(
@@ -240,11 +287,15 @@ function platformsOf(names: Array<string>): Set<Platform> {
 async function serveVite(
   root: string,
   port: string | undefined,
+  host: string | undefined,
 ): Promise<DevServer> {
   const server = await createServer({
     root,
     mode: "development",
-    ...(port != null && { server: { port: Number(port) } }),
+    server: {
+      ...(port != null && { port: Number(port) }),
+      ...(host != null && { host }),
+    },
   });
   await server.listen();
   server.printUrls();
@@ -260,10 +311,65 @@ async function serveVite(
   };
 }
 
+function printConnect(url: string): void {
+  const link = connectLink(url);
+  print(
+    `\n${qrCode(link)}\n  ➜  Phone:   ${url}\n     Scan the code with the camera of a phone that has the dev app, or open ${link}\n`,
+  );
+}
+
+function localAddress(
+  isAsked: boolean,
+  devices: Array<NativeDevice>,
+): string | null {
+  const isLan =
+    isAsked ||
+    devices.some(
+      (device) => device.isPhone === true && device.platform === "ios",
+    );
+  if (!isLan) return null;
+  const address = lanAddress();
+  if (address == null)
+    throw new Error(
+      "this computer has no local network address, so a phone can't reach the dev server; connect to Wi-Fi or Ethernet",
+    );
+  return address;
+}
+
+async function serve(
+  root: string,
+  port: string | undefined,
+  isLan: boolean,
+): Promise<DevServer> {
+  const runner = await findRunner(root);
+  const listen = isLan ? "0.0.0.0" : undefined;
+  if (runner == null) return serveVite(root, port, listen);
+  const server = await runner.dev(root, {
+    port: port == null ? undefined : Number(port),
+    ...(listen != null && { host: listen }),
+  });
+  print(`  ➜  Local:   ${server.origin}`);
+  return server;
+}
+
+async function launch(
+  device: NativeDevice,
+  url: string,
+  phoneURL: string | null,
+  config: AppConfig,
+  team: string | undefined,
+): Promise<void> {
+  if (device.platform === "android") return launchAndroid(url, device, config);
+  if (device.isPhone === true)
+    return launchIphone(phoneURL ?? url, device, config, team);
+  return launchIos(url, device, config);
+}
+
 async function dev(
   names: Array<string>,
   on: Array<string>,
   port: string | undefined,
+  { team, lan }: { team: string | undefined; lan: boolean },
 ): Promise<void> {
   const platforms = platformsOf(names);
   const native = NATIVE.filter((platform) => platforms.has(platform));
@@ -275,16 +381,11 @@ async function dev(
           on,
         )
       : [];
+  const address = localAddress(lan, devices);
   const root = process.cwd();
-  const runner = await findRunner(root);
-  const server =
-    runner == null
-      ? await serveVite(root, port)
-      : await runner.dev(root, {
-          port: port == null ? undefined : Number(port),
-        });
-  if (runner != null) print(`  ➜  Local:   ${server.origin}`);
+  const server = await serve(root, port, address != null);
   const url = server.origin;
+  const phoneURL = address == null ? null : onHost(url, address);
   const headless = platforms.has("headless") ? new HeadlessHost(url) : null;
   const web = platforms.has("web") ? new WebDevice(url) : null;
   let forget: (() => void) | null = null;
@@ -299,9 +400,8 @@ async function dev(
     await headless?.start();
     await web?.start();
     for (const device of devices)
-      await (device.platform === "ios"
-        ? launchIos(url, device, server.api.config)
-        : launchAndroid(url, device, server.api.config));
+      await launch(device, url, phoneURL, server.api.config, team);
+    if (phoneURL != null) printConnect(phoneURL);
   } catch (error) {
     await close();
     throw error;
@@ -371,7 +471,10 @@ async function main(): Promise<number> {
   }
   switch (command) {
     case "dev": {
-      await dev(rest, values.on ?? [], values.port);
+      await dev(rest, values.on ?? [], values.port, {
+        team: values.team,
+        lan: values.lan,
+      });
       return 0;
     }
     case "devices": {
