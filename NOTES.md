@@ -4,6 +4,25 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: App size beside a native twin, React Native, and Flutter
+
+`pnpm size` now lists the share of each part of the iOS app and of the arm64-v8a APK, after the totals. A part is a framework, a native library, the dex files, the resources, or a single file of the app's assets (parts under 0.1 percent of the total are counted together in one line). It's a report, not a budget.
+
+Each counter below is a release build of the same screen (a title, the count, minus and plus buttons, and a reset button). The iOS builds use `DEPLOYMENT_POSTPROCESSING=YES`, as `nativium build` does, and the APKs are shrunk by R8.
+
+| Counter                           | iOS, installed | iOS, zipped | APK, arm64-v8a only |
+| --------------------------------- | -------------- | ----------- | ------------------- |
+| Nativium                          | 20.50 MB       | 9.76 MB     | 20.91 MB            |
+| SwiftUI and Compose               | 0.08 MB        | 0.01 MB     | 1.37 MB             |
+| Expo SDK 58 (React Native 0.88.2) | 28.55 MB       | 8.73 MB     | 20.00 MB            |
+| Flutter 3.50.3                    | 13.36 MB       | 5.78 MB     | 14.18 MB            |
+
+- Nativium on iOS: the executable (the core and the host) is 11.25 MB, `main.hbc` 3.33 MB, `hermesvm.framework` 2.31 MB, `worker-runtime.hbc` 1.06 MB, `intl.hbc` 0.83 MB, `intl/ios.gaps` 0.42 MB, `Assets.car` 0.42 MB, `licenses.json` 0.28 MB, and `script-parser.hbc` 0.15 MB. The other parts that load on first use add 0.42 MB together.
+- Nativium on Android: `libnativium.so` is 7.83 MB, `main.hbc` 3.33 MB, `libhermesvm.so` 2.67 MB, the dex 2.01 MB, `libc++_shared.so` 1.36 MB, the resources 1.03 MB (`resources.arsc` alone is 0.65 MB, against 0.07 MB for the Compose twin), `intl.hbc` 0.83 MB, `worker-runtime.hbc` 0.49 MB compressed, and `intl/android.gaps` 0.26 MB.
+- Expo on iOS: `React.framework` is 11.41 MB, `hermesvm.framework` 6.07 MB, `ExpoModulesCore.framework` 3.88 MB, and `main.jsbundle` 1.42 MB. On Android: `libreactnative.so` is 6.72 MB, `libhermesvm.so` 2.58 MB, the dex 1.87 MB, and `libexpo-modules-core.so` 1.52 MB.
+- Flutter on iOS: `Flutter.framework` is 9.95 MB with its ICU data (the compiled Dart in `App.framework` is 3.25 MB). On Android: `libflutter.so` is 10.82 MB and `libapp.so` 2.94 MB.
+- The Flutter SDK came from Flutter's official archive (`flutter_macos_arm64_3.50.3-stable.zip` from storage.googleapis.com/flutter_infra_release, BSD-3-Clause). We used it only to build the comparison app, which isn't part of anything we ship. The Expo app came from `create-expo-app`, with `expo-template-blank` 58.0.39 and `expo` 58.1.3.
+
 ### 2026-12-17: Build variants are Vite modes
 
 A staging build installs beside the production one when its app ID differs. The `app` option already takes any ID, name, and icon. What was missing was a way to pick the variant from the command line, because `nativium build` and `nativium update` always built in the `production` mode. Both now take `--mode`, which reaches Vite's `createBuilder`, Astro's `build({ mode })`, and Nuxt's `loadNuxt({ envName })`. A config function picks the variant from `mode`.
@@ -11,6 +30,14 @@ A staging build installs beside the production one when its app ID differs. The 
 - Prior art checked: Vite modes (`--mode` and `.env.[mode]`), Astro's `--mode` (since 5.0), Nuxt's `--envName` with `$env` overrides, and Expo's `APP_VARIANT` read in `app.config.js`. An environment variable read by the config already works with any of them, so we add no variant setting of our own.
 - Everything else that must differ between two installed apps follows the ID: the Android `applicationId`, the clipboard provider's authority (`${applicationId}.nativium.clipboard`), and the default iOS app group (`group.<id>`). Because URL schemes and associated domains come from the config, a variant sets its own.
 - `packages/cli/test/variants.test.ts` builds one fixture in two modes and checks the ID, the name, and the `.env.[mode]` value in each bundle.
+### 2026-12-17: The dev loop on devices, unbundled baseline
+
+- We measured the dev loop on apps/kit (SvelteKit), with the dev app as it ships today: unbundled modules served over the hub, and the engine's modules embedded as Hermes bytecode. A script in the devx handoff folder (`dev-loop.ts`) launches the dev app against `nativium dev`, waits through the driver until the page renders, taps the About link, and edits the About page. The script polls every 25 ms, so times under about 50 ms are at the limit of what it can resolve.
+- Medians on sn-ios (5 runs): the first cold start against a fresh dev server took 6,960 ms, a cold start against a warm server took 1,449 ms, navigation took 31 ms, and a hot update took 89 ms.
+- Medians on sn-android (5 runs, then 4 runs for the breakdown): the first cold start took 8,817 ms and 8,311 ms, a warm cold start took 3,125 ms and 3,440 ms, navigation took 138 ms and 133 ms, and a hot update took 257 ms and 206 ms. The dev app connects to the hub about 950 ms after launch, and the rest of a warm cold start, about 2.4 s, goes to fetching and evaluating the app's modules and starting SvelteKit.
+- Navigation and hot updates are already fast on both platforms. The cost sits in cold starts: the first one waits on Vite transforming every module, and on Android the later ones spend most of their time loading modules one by one.
+- Vite 8.4's full bundle mode (`experimental.bundledDev`) is marked "highly experimental". It defaults to the client environment, any environment can opt in with `isBundled`, and its HMR sends `bundled-dev-update` payloads that the Rolldown runtime applies in the client. SvelteKit 3.4 and our plugin don't use it yet. Trying it for the native environment means serving the bundle from the hub and running the Rolldown runtime in the dev client instead of the module runner, which is why it needs its own prototype before any decision.
+
 ### 2026-12-17: `nativium doctor`
 
 - `nativium doctor [ios] [android]` checks Node.js against the CLI's `engines` field. On a Mac, it checks Xcode (27.2 or later, and its first launch with `xcodebuild -checkFirstLaunchStatus`), an iOS simulator runtime at the minimum iOS version or later, and a booted simulator or a paired iPhone. For Android, it checks the JDK that the host's `gradle-daemon-jvm.properties` names, the SDK in `ANDROID_HOME` or `ANDROID_SDK_ROOT`, the SDK Platform for `compileSdk`, the NDK version that the app's Gradle file sets, `adb` on the PATH, and a running emulator or a connected phone. If you're not on a Mac, it checks only Android, unless `ios` is named.

@@ -14,7 +14,7 @@ import { gzipSync } from "node:zlib";
 const root = path.resolve(import.meta.dirname, "..");
 const app = path.resolve(root, process.argv[2] ?? "apps/feed");
 const cli = path.join(root, "packages", "cli", "src", "cli.ts");
-const ABIS = ["arm64-v8a", "x86_64"];
+const ABIS = ["arm64-v8a", "x86_64"] as const;
 
 function megabytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
@@ -45,25 +45,50 @@ function zipped(bundle: string): number {
   return bytes;
 }
 
-function abiSizes(apk: string): Record<string, number> {
+function entries(apk: string): Array<[string, number]> {
   const listing = execFileSync("unzip", ["-lv", apk], { encoding: "utf8" });
-  const libraries = new Map<string, number>();
+  const found: Array<[string, number]> = [];
   for (const line of listing.split("\n")) {
     const columns = line.trim().split(/\s+/);
-    const name = columns.at(-1) ?? "";
-    const abi = /^lib\/([^/]+)\//.exec(name)?.[1];
-    if (abi == null) continue;
-    libraries.set(abi, (libraries.get(abi) ?? 0) + Number(columns[2]));
+    if (columns.length < 8 || !/^\d+$/.test(columns[2] ?? "")) continue;
+    found.push([columns.slice(7).join(" "), Number(columns[2])]);
   }
-  const total = size(apk);
-  return Object.fromEntries(
-    ABIS.map((abi) => {
-      let others = 0;
-      for (const [other, bytes] of libraries)
-        if (other !== abi) others += bytes;
-      return [abi, total - others];
-    }),
-  );
+  return found;
+}
+
+function files(directory: string): Array<[string, number]> {
+  const found: Array<[string, number]> = [];
+  const listed = readdirSync(directory, { recursive: true });
+  for (const entry of listed) {
+    const stat = statSync(path.join(directory, String(entry)));
+    if (!stat.isDirectory()) found.push([String(entry), stat.size]);
+  }
+  return found;
+}
+
+function shares(
+  label: string,
+  total: number,
+  found: Array<[string, number]>,
+  part: (file: string) => string | null,
+): void {
+  const parts = new Map<string, number>();
+  for (const [file, bytes] of found) {
+    const name = part(file);
+    if (name != null) parts.set(name, (parts.get(name) ?? 0) + bytes);
+  }
+  const shown = [...parts]
+    .filter(([, bytes]) => bytes >= total / 1000)
+    .toSorted((a, b) => b[1] - a[1]);
+  let rest = total;
+  for (const [, bytes] of shown) rest -= bytes;
+  shown.push(["everything else", rest]);
+  const width = Math.max(...shown.map(([name]) => name.length));
+  process.stdout.write(`\n${label}, ${megabytes(total)}\n`);
+  for (const [name, bytes] of shown)
+    process.stdout.write(
+      `  ${name.padEnd(width)}  ${megabytes(bytes).padStart(9)}  ${((bytes / total) * 100).toFixed(1).padStart(5)}%\n`,
+    );
 }
 
 const UNITS = [
@@ -109,6 +134,17 @@ const script = readFileSync(path.join(native, "main.js"));
 const ios = only(path.join(app, "dist", "ios", "device"), ".app");
 const android = path.join(app, "dist", "android");
 const apk = only(android, ".apk");
+const listed = entries(apk);
+const [arm] = ABIS;
+const abiSizes = new Map<string, number>();
+for (const abi of ABIS) {
+  let others = 0;
+  for (const [file, bytes] of listed) {
+    const other = /^lib\/([^/]+)\//.exec(file)?.[1];
+    if (other != null && other !== abi) others += bytes;
+  }
+  abiSizes.set(abi, size(apk) - others);
+}
 const rows: Array<[string, number]> = [
   ["JavaScript bundle", script.length],
   ["JavaScript bundle, gzipped", gzipSync(script).length],
@@ -117,9 +153,9 @@ const rows: Array<[string, number]> = [
   ["iOS app, installed", size(ios)],
   ["iOS app, zipped download", zipped(ios)],
   ["Android APK, all ABIs", size(apk)],
-  ...Object.entries(abiSizes(apk)).map(([abi, bytes]): [string, number] => [
+  ...ABIS.map((abi): [string, number] => [
     `Android APK, ${abi} only`,
-    bytes,
+    abiSizes.get(abi) ?? 0,
   ]),
   ["Android App Bundle", size(only(android, ".aab"))],
 ];
@@ -127,6 +163,22 @@ const width = Math.max(...rows.map(([label]) => label.length));
 process.stdout.write(`\n${path.relative(root, app)}\n`);
 for (const [label, bytes] of rows)
   process.stdout.write(`${label.padEnd(width)}  ${megabytes(bytes)}\n`);
+const executable = path.basename(ios, ".app");
+shares("iOS app, installed", size(ios), files(ios), (file) => {
+  const framework = /^Frameworks\/([^/]+\.framework)\//.exec(file)?.[1];
+  if (framework != null) return framework;
+  if (file === executable) return `${executable} (core and host)`;
+  return file.startsWith("app/") ? file.slice("app/".length) : file;
+});
+shares(`Android APK, ${arm} only`, abiSizes.get(arm) ?? 0, listed, (file) => {
+  const library = /^lib\/([^/]+)\/(.+)$/.exec(file);
+  if (library != null) return library[1] === arm ? (library[2] ?? file) : null;
+  if (/^classes\d*\.dex$/.test(file)) return "classes.dex";
+  if (file === "resources.arsc" || file.startsWith("res/")) return "resources";
+  if (file.startsWith("assets/app/")) return file.slice("assets/app/".length);
+  return file.startsWith("assets/") ? file.slice("assets/".length) : file;
+});
+process.stdout.write("\n");
 const carriers = [
   ["iOS app", unitFiles(ios)],
   ["Android APK", apkUnitFiles(apk)],

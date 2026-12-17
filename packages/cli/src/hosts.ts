@@ -1,5 +1,5 @@
-import type { License } from "@nativium/core/internal/build";
-import { LICENSES } from "@nativium/core/internal/build";
+import type { License } from "@nativium/core/internal/output";
+import { LICENSES } from "@nativium/core/internal/output";
 import { spawnSync } from "cross-spawn";
 import {
   cpSync,
