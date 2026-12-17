@@ -286,6 +286,11 @@
   reason: "On Android, the initial-letter probe (54) allows up to 160 wrong pixels. Chrome on the device sizes an initial letter to a whole number of device pixels: 2-line Ahem letters at 8, 10, 12, 16, and 20px come out 48, 60, 71, 95, and 119 device pixels wide, where the sizing rule (and Chromium on the Mac and Linux, and the Android host) gives 47.25, 59.06, 70.875, 94.5, and 118.125. In the probe, the letter comes out under a device pixel wider in Chrome, which moves the text beside it. iOS compares exactly."
   track: css
 - file: scripts/device-paint.ts
+  match: .svt
+  kind: tolerance
+  reason: "On Android, the scoped view transition probe (31) allows up to 100 wrong pixels. It compares against Chromium because Chrome on the device lacks element.startViewTransition(). Halfway through the transition at 2.625x, Chromium draws the moving snapshot at a fractional device position with antialiased edges, while the Android host snaps it to whole pixels, so the box's edges land 1 device pixel apart. At 3x (sn-ios) the position is whole and the probe compares exactly."
+  track: css
+- file: scripts/device-paint.ts
   match: .mp
   kind: tolerance
   reason: "On Android emulators whose Chrome draws through SwiftShader, the motion path probe allows up to 30 wrong pixels. Chrome there draws the box that offset-rotate turns by 90 degrees at a fractional device position with antialiased edges, while the Android host draws it on whole pixels. The translated box in the same probe, and every other renderer, compare exactly."
