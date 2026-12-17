@@ -10,8 +10,9 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Android 10 to 12 keep host-played tracks, because without `AttachedSurfaceControl` the handover can't be synchronized with the window's frame. Android 9 keeps the core tick. While TalkBack is on or a screenshot is being taken, nothing moves onto a surface.
 - `HardwareRenderer` with its own `RenderNode` drew empty buffers on the API 37 emulator, even for a plain `drawColor`. `lockHardwareCanvas` on the same surface drew correctly.
 - Measured on sn-android with a 500 ms busy loop every two seconds, over three rounds: a composited toast and a composited pulse froze for at most 0 ms, against 425 to 445 ms on the main-thread path and 0 to 144 ms in Chrome. In the paint check on the device, the scene with a promoted toast matches the main-thread path on all 590,848 device pixels, and a tap on the moving toast still hits it.
-- When the element's content changes while it is on a surface, the new buffer isn't synchronized with the window's frame. The first handover waits 50 ms for the buffer to latch.
+- When the element's content or any descendant changes, or the element moves or its clip changes, the host hands it back to the window in the same frame, which keeps a stale buffer from showing. The host promotes the element again once its new buffer is drawn. The first handover waits 50 ms for the buffer to latch, during which the animation runs on the main-thread path.
 - Prior art checked: Chrome's compositor-thread animations through viz, `SurfaceControl.Transaction` (alpha and position from API 29, `AttachedSurfaceControl` and `applyTransactionOnDraw` from API 33), `HardwareRenderer` and `RenderNode` (API 29), and the `SurfaceView` handover.
+
 ### 2026-12-16: nativium create module
 
 - `nativium create module <directory>` (and `pnpm create nativium module <directory>`) writes a package with one native module, named after the directory in PascalCase. The package holds the spec and the web version in `src`, the Swift class in `ios`, and the Kotlin class in `android` (in a package named after the directory). It also has a fake in `test` and a contract test, which runs the same checks on the web version and on the fake through `launch()` from `@nativium/core/headless`. Its `package.json` has an empty `nativium` field, because the build links a dependency only when that field is there. `scaffold()` in `create-nativium` picks between an app and a module for both commands.
@@ -3205,6 +3206,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- In `pnpm device-paint` on sn-android, probe 53 (ruby annotations, the `.rb` probe) differs from Chrome by 61 of 15,914 device pixels. origin/main shows the same difference without the Android surface work, so this predates it.
 - In `packages/vite/src/loopback.ts`, the loopback mirror's error handler closes the mirror on any error, so an `EADDRINUSE` on its port fails silently and the mirror just isn't there.
 - Because `scripts/pack.ts` packs only the packages in `SOURCES` (core, vite, svelte, sveltekit, ui, cli, and create), it leaves out the astro, next, nuxt, push, react-router, and tanstack-start integrations.
 - The Linux part of the fast suite leaves a nuxt-vite temp folder behind in `TMPDIR`.

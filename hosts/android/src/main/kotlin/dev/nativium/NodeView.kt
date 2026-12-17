@@ -89,6 +89,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   var composited = false
   var isQuiet = false
     private set
+  private val previous = IntArray(STRIDE)
+  private var previousStrings: List<String?> = emptyList()
   private var compositing = false
   private var outlineWidth = 0f
   private var outlineStyle = 0
@@ -239,6 +241,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     placeholderFamily: String?,
     parent: NodeView?,
   ) {
+    val strings = listOf(text, family, image, features, placeholderFamily)
+    var isSame = strings == previousStrings
+    for (k in 0 until STRIDE) {
+      val isPlayed = (k == OPACITY && trackAlpha != null) || (trackMatrix != null && (k in 54..59 || k in 73..75))
+      if (frame[at + k] != previous[k] && !isPlayed) isSame = false
+      previous[k] = frame[at + k]
+    }
+    previousStrings = strings
+    isQuiet = isSame
     parentId = frame[at + 1]
     layerParent = frame[at + 91]
     chainId = frame[at + 92]
@@ -349,6 +360,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     place(parent)
     updateImage()
     invalidate()
+    isQuiet = false
   }
 
   private fun readClip(values: FloatArray): List<Path> {
@@ -1524,6 +1536,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     private const val RESIZER_LIGHT = 0x99ffffff.toInt()
     private val resizerPaint = Paint().apply { style = Paint.Style.STROKE }
     const val STRIDE = 106
+    private const val OPACITY = 7
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0
