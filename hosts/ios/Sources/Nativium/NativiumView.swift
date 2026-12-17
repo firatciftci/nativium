@@ -309,13 +309,17 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     syncEnv()
   }
 
+  private var scriptSpan = (-1, -1)
+
   private func evaluateIfReady() {
     guard !isEvaluated, let script, bounds.width > 0, bounds.height > 0 else { return }
     isEvaluated = true
     syncEnv()
+    let started = Self.sinceLaunch()
     if engine?.evaluate(script.data, sourceURL: script.sourceURL) != true {
       log.error("evaluating \(script.sourceURL, privacy: .public) failed")
     }
+    scriptSpan = (started, Self.sinceLaunch())
   }
 
   private func syncEnv() {
@@ -904,7 +908,10 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     staleCaptures.removeAll()
     if !isDrawn, renderer.entries.count > 3 {
       isDrawn = true
-      DispatchQueue.main.async { log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms") }
+      DispatchQueue.main.async { [self] in
+        let (started, ended) = scriptSpan
+        log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms, script \(started, privacy: .public) to \(ended, privacy: .public) ms")
+      }
     }
   }
 
