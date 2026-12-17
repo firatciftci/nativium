@@ -278,7 +278,7 @@ export async function bundleApp(
     outDir?: string;
     origin?: string;
     platform?: NativePlatform;
-    mode?: string;
+    mode?: string | undefined;
   } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
