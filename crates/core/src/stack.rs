@@ -22,6 +22,7 @@ pub struct Layer {
     pub lifted: bool,
 }
 
+#[derive(Debug)]
 pub struct PaintTree {
     pub start: usize,
     pub layers: Vec<Layer>,

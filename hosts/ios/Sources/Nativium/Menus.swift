@@ -57,7 +57,7 @@ final class MenuButton: UIButton {
 }
 
 @MainActor
-final class SnMenuView: UIView, SnMenuViewSpec, NativeFrameObserver {
+final class SnMenuView: UIView, SnMenuViewSpec, NativeFrameObserver, NativePresentingView {
   private let events: SnMenuEvents
   private(set) var anchor: NativeNode?
   private var mode = "dropdown"
@@ -98,9 +98,13 @@ final class SnMenuView: UIView, SnMenuViewSpec, NativeFrameObserver {
 
   func nativeFrame() {
     guard !isDropdown, let anchor, let view = events.instance?.nativeAnchor(anchor)?.view else { return }
-    var surface: UIView = view
-    while !(surface is NativeSurface || surface is NativiumView), let parent = surface.superview { surface = parent }
-    ContextMenus.shared.install(on: surface)
+    ContextMenus.shared.install(on: Self.container(of: view))
+  }
+
+  private static func container(of view: UIView) -> UIView {
+    var container = view
+    while !(container is NativeSurface || container is NativiumView), let parent = container.superview { container = parent }
+    return container
   }
 
   func hit(at location: CGPoint, in view: UIView) -> Array<NativeNode> {
@@ -193,11 +197,10 @@ final class SnMenuView: UIView, SnMenuViewSpec, NativeFrameObserver {
 
   private func open() {
     DispatchQueue.main.async { [weak self] in
-      guard let self, !isShowing, let anchor, let (frame, view) = events.instance?.nativeAnchor(anchor),
-        let window = view.window
-      else { return }
-      if button.superview !== window { window.addSubview(button) }
-      button.frame = frame
+      guard let self, !isShowing, let anchor, let (_, view) = events.instance?.nativeAnchor(anchor) else { return }
+      let container = Self.container(of: view)
+      if button.superview !== container { container.addSubview(button) }
+      button.frame = view.convert(view.bounds, to: container)
       button.performPrimaryAction()
     }
   }
@@ -256,7 +259,7 @@ final class ContextMenus: NSObject, UIContextMenuInteractionDelegate {
   }
 
   private func menu(at location: CGPoint, in view: UIView) -> SnMenuView? {
-    let all = menus.allObjects
+    let all = menus.allObjects.filter { $0.anchorView()?.isDescendant(of: view) == true }
     guard let first = all.first else { return nil }
     for node in first.hit(at: location, in: view) {
       if let menu = all.first(where: { $0.anchor == node }) { return menu }

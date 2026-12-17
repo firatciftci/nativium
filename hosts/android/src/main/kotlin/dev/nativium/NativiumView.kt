@@ -315,6 +315,7 @@ public class NativiumView @JvmOverloads public constructor(
     images.cancelAll()
     longPresses.clear()
     nativeViews.clear()
+    presenters.clear()
     host.destroy()
     for (store in stores) store.flush()
     LivePages.closed(context)
@@ -643,8 +644,10 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun surfaceView(id: Int): NativeSurface? = embeddedSurfaces[id]?.get()
 
+  internal val presenters = LinkedHashSet<View>()
+
   private fun frameObservers() {
-    for (view in nativeViews.values.toList()) (view as? NativeFrameObserver)?.nativeFrame()
+    for (view in nativeViews.values.toList() + presenters.toList()) (view as? NativeFrameObserver)?.nativeFrame()
   }
 
   internal fun surface(id: Int): NativeSurface =

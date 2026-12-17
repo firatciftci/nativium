@@ -1093,6 +1093,10 @@ impl Core {
         }
     }
 
+    pub(crate) fn has_view_transitions(&self) -> bool {
+        !self.transitions.list.is_empty()
+    }
+
     pub(crate) fn is_transition_root(&self, id: NodeId) -> bool {
         self.transition(HTML)
             .and_then(|transition| transition.nodes.first())

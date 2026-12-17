@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: The hub sends a new device the modules of the last session
+
+- On sn-android, a warm cold start of apps/kit loads 1,643 modules. With temporary probes in the dev client, we timed where the JavaScript time goes: compiling module source in Hermes took about 150 ms. The dev server spent under 50 ms in `fetchModule`. The JavaScript thread sat idle for 1.0 to 1.4 s of the 1.7 to 2.1 s from the dev client's start to the first render. The idle time was the import waterfall: the Prefetcher learns a module's imports only when the module arrives, so each level of the graph costs another round trip through `adb reverse`.
+- The hub now remembers which modules each platform's last connection fetched, along with their importers. When a device of that platform connects, the hub sends the list in an `sn:warm` message. The Prefetcher then fetches all of them at once, before the runner asks. A module that the app no longer imports costs one extra fetch.
+- Before the change, the seven warm cold starts we timed on sn-android took 3,087 to 4,453 ms. With the list, three took 2,362 to 2,699 ms (median 2,418 ms), with the same probes in place. The time from the dev client's start to the first render went from 1.7 to 2.1 s to 1.1 to 1.4 s. On sn-ios the median stayed at 1,427 ms, because the simulator's round trips are short and JavaScript takes only about 400 ms of the start. Most of the rest, about 950 ms on both platforms, passes before the dev app connects to the hub.
+- We didn't build a cache of compiled modules on the device, since it would save at most the 150 ms of compiling. Vite 8's full bundle mode (`experimental.bundledDev`) would also remove the waterfall, but Vite marks it as highly experimental. The mode targets the browser client environment, and its updates use a different HMR protocol from the module runner's.
+- Prior art checked: Vite's `bundledDev` source and docs, and React Native's Metro, which serves one bundle so that a device never walks the graph over the network.
+
 ### 2026-12-17: Emulated media from the Rendering panel
 
 - The Rendering panel's "Emulate CSS media feature prefers-color-scheme" and "prefers-reduced-motion" menus now change the app on the device. DevTools sends `Emulation.setEmulatedMedia` with every feature at once. The inspector turns `dark`/`light` and `reduce`/`no-preference` into the host's `setEnv` (the same call the driver's `prefer` operation makes), so media queries and `matchMedia` listeners update as they do in Chrome.
@@ -171,6 +179,41 @@ The host now ships `hosts/android/src/main/baseline-prof.txt`. AGP packs it into
 Startup doesn't depend on how the Java code is compiled. On `sn-android-2`, with 18 cold launches each (after dropping the page cache), the counter's median time to first frame was 443 ms when interpreted (`verify`) and 466 ms when fully compiled (`speed`). With `speed-profile`, it was 362 ms with only the AndroidX profile and 383 ms with the host profile added. The time goes to loading the native libraries, starting Hermes, and running the app's JavaScript, not to the host's Kotlin. The spread between rounds (380 to 705 ms) is larger than any of these differences. The profile is meant for the first minutes after an install, when the code that scrolls and loads images would otherwise run in the interpreter. We haven't measured that.
 
 We didn't take the per-app startup profile (`src/main/baselineProfiles/startup-prof.txt`). With it, R8 lays out the dex for startup and splits it in two, which makes the counter's dex 2.11 MB to 2.28 MB. Startup didn't change on `sn-android` (three rounds of five launches each for the counter and the feed).
+
+### 2026-12-17: Repaint-only frames on the route change
+
+We profiled `tools/long-tasks` again on `sn-android-2` with simpleperf, this time with line tables in the Rust core (`CARGO_PROFILE_MOBILE_DEBUG=line-tables-only`), three rounds of each action. The route change has two parts. The route task itself takes about 100 ms of UI-thread time in the first 200 ms. After it, the page's 90 `.sheen` elements run an infinite `background-position` animation. Every frame of that animation used to redo the work of a layout change: `sync_masks` rebuilt the whole paint tree and the device frames of every masked element, `sync_clips` parsed the SvelteKit announcer's clip with usvg, `restyle` measured the initial line height through JNI, and `Frames::collect` recomputed placements and paint ordinals for every node. Over the 3 seconds after the tap, those frames took 192 ms of the UI thread's 296 ms.
+
+An animation of `background-position` only repaints, as it does in Blink, where it invalidates paint and leaves layout alone. The core now keeps its paint trees across an update unless a style change can affect more than paint (`style::repaints_only` allows changes to colors, backgrounds, shadows, and the outline color, as long as the background's opacity doesn't flip), layout ran, the ids changed, the members changed, or a view transition is running. A debug assertion checks that a kept tree equals a rebuilt one, which runs in every headless test. When the paint tree is kept and no scroll offset changed (a new counter in `Core` tracks scroll changes), `Frames::collect` reuses its placements and ordinals and places only the pending nodes. `sync_masks`, `sync_clips`, `sync_containers`, and `sync_relevance` revisit only the elements whose style changed. `vector::clip` skips usvg when the markup is unchanged, and the initial style and line height are computed once per environment.
+
+UI-thread time per route change on `sn-android-2` (three rounds each):
+
+| Build  | Rounds                 | Route task (first 200 ms) | Animation frames after it |
+| ------ | ---------------------- | ------------------------- | ------------------------- |
+| Before | 299.2, 293.8, 298.5 ms | 105.3 ms                  | 191.8 ms                  |
+| After  | 211.5, 196.2, 204.0 ms | 103.6 ms                  | 100.3 ms                  |
+
+The kept paint tree and the reused placements account for the whole change. The container, relevance, shape-clip, and initial-style cuts didn't change the totals beyond the spread between rounds. Chrome's main thread takes 108 ms on the same route change. The list insert didn't change (33.0, 31.2, and 24.8 ms before, 26.2, 31.5, and 28.8 ms after, against Chrome's 8 ms).
+
+Where the rest goes, per route change: in the animation frames, the host delivers the commit to Java (16.3 ms), runs `commit` (12.2 ms), and culls (4.9 ms). The core's `frame_update` takes 18 ms, 10.8 of them in `restyle`. Another 37 ms of the frames runs in Java and `libhwui`, outside `nativeFrame`. In the route task, Hermes takes about half. In the list insert, Hermes takes 10 ms, the core's update 5.2 ms (layout 3.1 ms, 2.4 of it in `measureText` through JNI), `commit` 3.4 ms, and the delivery to Java 3.8 ms.
+
+### 2026-12-17: Who owns the feed's memory on Android, and the RenderThread on the emulator
+
+We measured the photo feed's memory at rest on `sn-android-2` (API 37, with `ro.config.low_ram` set and 4 GB of RAM), the same scenario as in the earlier memory entry: total PSS from `dumpsys meminfo`, 45 seconds after launch. Over three rounds the feed takes 152.4, 152.2, and 152.8 MB, and the Compose twin takes 28.2, 29.7, and 29.8 MB. The twin decodes each photo as its row is composed and keeps no cache, so it holds only the photos on screen. The table splits the feed's second round (152.4 MB in that dump).
+
+| Owner                                                 | PSS      |
+| ----------------------------------------------------- | -------- |
+| Native heap                                           | 103.1 MB |
+| Hermes heap (anonymous mappings, "Unknown")           | 18.9 MB  |
+| Code (mostly `main.hbc` and the libraries in the APK) | 17.2 MB  |
+| Java heap                                             | 4.0 MB   |
+| Stack, system, and other                              | 9.2 MB   |
+
+A malloc-debug heap dump splits the native heap's 128.3 MB of live allocations by the library that made them. `libhwui` holds 53.5 MB, which is 41 decoded photos (Coil's memory cache and the realized views). The core and the host hold 49.7 MB. Within that, the layout boxes take 12.5 MB, the host's mirror of the committed nodes 9.1 MB (9,351 nodes of 992 bytes), the element tree 5.3 MB, the paint tree 3.8 MB, and the commit 4.8 MB. The rest is graphics buffers in `libOpenglSystemCommon` (8.5 MB), Hermes's own mallocs (7.3 MB), `libc++` (6.0 MB), and ICU (2.1 MB).
+
+The photos follow Chrome's budget for decoded images: Chrome's `SysUtils.isLowEndDevice` looks only at total RAM (1 GB or less) and ignores `ro.config.low_ram`, as the host does. We left the photos alone. After the photos, the layout boxes are the next biggest owner of memory. Each `BoxNode` was 1,528 bytes, of which its own copy of the taffy `Style` took 576 bytes. In a feed, most boxes have a style equal to one that another box already has. A box now holds its style behind an `Rc`. Building a box checks the 16 most recent styles for an equal one, as the computed styles already do. Code that changes a box's style copies it first with `Rc::make_mut`. PSS went from 152.4, 152.2, and 152.8 MB to 149.7, 150.4, and 150.2 MB. After a `RUNNING_CRITICAL` trim, it went from 127.6, 127.7, and 127.8 MB to 124.9, 125.1, and 125.1 MB.
+
+The RenderThread's 1.7 seconds of CPU per route change on the emulator belongs to the emulator's GPU transport, not to our drawing. Of 1,719 ms per route change, 1,543 ms are in `read` on the QEMU pipe, where the guest waits for the host to answer `glBufferDataSyncAEMU` (vertex buffer uploads, 1,210 ms) and the fence that `eglSwapBuffers` creates (254 ms). `libhwui`'s own code takes 63 ms. The core's changes to the route change didn't move it (1,697 ms before, 1,719 ms after). We couldn't check this on a hardware GPU, because all three Android emulators run on a Linux host without one.
 
 ### 2026-12-17: Long tasks on Android, per thread
 
@@ -366,6 +409,10 @@ A staging build installs beside the production one when its app ID differs. The 
   - On iOS, a long press yields to any `UIContextMenuInteraction` whose delegate returns a configuration at that point. `nativeHit(at:in:)` returns the node under a point and its ancestors. On Android, `nativeLongPress(node, handler)` claims long presses on a node and passes the handler the window point.
   - Menu icons on iOS use `nativeImage(node, size:)`, which draws an SVG node into an image.
 - A presenting view's events reach JavaScript as ordinary spec events, so that they follow the rule the threads work sets for events.
+- A view that presents elsewhere declares `NativePresentingView`. The host keeps it for `NativeFrameObserver` calls but never embeds it in its element's node view, so the `<select>` that mounts `sn.menu` for its picker keeps drawing as before. On Android, the empty view that used to be embedded there turned off `isComposable` for the select's node. The host registers and removes the view in `nativeEmbed`, on the UI thread, as it does for every other view.
+- On Android 9, TalkBack couldn't reach any real view inside the page: embedded native views (a Compose slider, for example) and text fields. The accessibility node provider's virtual tree lists them as children by their accessibility id. On Android 9, the system finds a view by id by walking the view tree. Because `ViewGroup` doesn't search the children of a view that has a node provider, the lookup came back empty and the screen reader saw a null child. Android 10 and later look views up in a table instead. On Android 9, the host now returns no provider while the system walks the tree for a view, which lets the walk reach the views inside the page. The host checks the call stack for the system's lookup method, since that method is hidden from apps and can't be overridden. The check runs on the UI thread, where the system makes every accessibility call.
+- A tooltip or link preview that a long press opens now stays open after the finger lifts, until the next tap outside it. Chromium light-dismisses a hint popover on a `pointerup` on its anchor, so the release closed it right away. While a long press holds it open, the element shows its popover as a manual one and closes it on the next `pointerdown` outside.
+- The iOS dropdown menu now adds its hidden menu button to the page view that holds the anchor (the page or a surface). In the window, `performPrimaryAction()` presented nothing.
 - The driver and the headless host find presented views through a registry in `@nativium/core/internal/native` (`trackView` and `presentedViews`). The elements and the `<select>` picker add their views to it.
 - Prior art checked: Chromium draws the `<select>` picker from the browser, not from page code, which is why `sn.menu` stays in the host. This comes from training knowledge and wasn't re-fetched.
 

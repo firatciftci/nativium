@@ -100,7 +100,7 @@ impl Layout<'_> {
             };
             let width = self.state.boxes[child].style.size.width;
             {
-                let own = &mut self.state.boxes[child].style;
+                let own = std::rc::Rc::make_mut(&mut self.state.boxes[child].style);
                 own.size.width = taffy::style::Dimension::auto();
                 if limits[0].is_some() {
                     own.min_size.width = LengthPercentageAuto::auto();
@@ -128,7 +128,7 @@ impl Layout<'_> {
                     let fit = (resolve(ContentSize::FitContent) - adjust).max(0.0);
                     crate::capability::width_bounds(style, fit, basis)
                 });
-            let own = &mut self.state.boxes[child].style;
+            let own = std::rc::Rc::make_mut(&mut self.state.boxes[child].style);
             own.size.width = width;
             if let Some([low, high]) = capability {
                 own.min_size.width = LengthPercentageAuto::length(low);
@@ -212,7 +212,7 @@ impl Layout<'_> {
             return inputs;
         }
         let saved = {
-            let own = &mut self.state.boxes[b].style;
+            let own = std::rc::Rc::make_mut(&mut self.state.boxes[b].style);
             let saved = (own.size.height, own.min_size.height, own.max_size.height);
             own.size.height = taffy::style::Dimension::auto();
             own.min_size.height = LengthPercentageAuto::auto();
@@ -235,7 +235,7 @@ impl Layout<'_> {
             )
             .size
             .height;
-        let own = &mut self.state.boxes[b].style;
+        let own = std::rc::Rc::make_mut(&mut self.state.boxes[b].style);
         own.size.height = saved.0;
         own.min_size.height = saved.1;
         own.max_size.height = saved.2;
@@ -248,7 +248,7 @@ impl Layout<'_> {
         } else {
             0.0
         };
-        let own = &mut self.state.boxes[b].style;
+        let own = std::rc::Rc::make_mut(&mut self.state.boxes[b].style);
         if limits[2].is_some() {
             own.min_size.height = LengthPercentageAuto::length((content - adjust).max(0.0));
         }

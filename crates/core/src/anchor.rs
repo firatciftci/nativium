@@ -128,6 +128,7 @@ impl Core {
             if self.animation.has_timelines() || !self.pins.is_empty() {
                 self.dirty = true;
             }
+            self.scrolls = self.scrolls.wrapping_add(1);
             if x == 0.0 && next == 0.0 {
                 self.scroll.remove(&scroller);
             } else {

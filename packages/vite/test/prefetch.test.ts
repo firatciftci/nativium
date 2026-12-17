@@ -1,6 +1,6 @@
 import type { HotPayload } from "vite";
 import { expect, it } from "vitest";
-import { importsOf, Prefetcher } from "#dev-prefetch";
+import { importsOf, Prefetcher, WARM } from "#dev-prefetch";
 
 type Sent = { id: string; data: [string, string, { cached: boolean }] };
 
@@ -130,4 +130,27 @@ it("replays the answer for a module served under another URL", async () => {
   await Promise.resolve();
   expect(posted).toHaveLength(1);
   expect(delivered).toEqual([{ id: "response:2", code: "" }]);
+});
+
+it("fetches the modules of the last session as soon as the hub lists them", async () => {
+  const { posted, delivered, prefetcher, wasHandled } = setup();
+  expect(
+    prefetcher.receive({
+      type: "custom",
+      event: WARM,
+      data: [
+        ["/d.js", "/b.js"],
+        ["/c.js", "/a.js"],
+      ],
+    }),
+  ).toBe(true);
+  expect(posted.map((sent) => [sent.data[0], sent.data[1]])).toEqual([
+    ["/d.js", "/b.js"],
+    ["/c.js", "/a.js"],
+  ]);
+  for (const sent of posted) wasHandled(sent);
+  prefetcher.send(request("1", "/d.js"));
+  await Promise.resolve();
+  expect(delivered).toEqual([{ id: "response:1", code: "" }]);
+  expect(posted).toHaveLength(2);
 });
