@@ -48,6 +48,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The dev app reports hangs without a stack, because DevTools' profiler shares Hermes's one sampler.
 - Prior art checked: the crash-reporting spec, Chromium's `javascript_call_stack_collector.cc` (an isolate interrupt, `PrintCurrentStackTrace`, the stack trace limit, and the frame prefix), Microsoft's explainer for stacks in crash reports and its addendum for `oom` stacks, which no browser ships, Sentry's iOS app hang tracking (a watchdog thread with a 2 s threshold), Android's `ApplicationExitInfo`, and Hermes's `TraceSerializer`, `RuntimeTaskRunner`, and `GCBase::oom`.
 - Proof: unit tests cover the stack format, the policy parsing, and the ten-frame limit. A Vite test covers the header. On sn-ios, a page that spun forever reported `unresponsive` after the next launch, with a stack whose first frame `nativium symbolicate` mapped to `src/main.ts`. A page that filled the Hermes heap aborted through the fatal handler (the simulator's crash log shows `SIGABRT` from Hermes's `fatal_error`) and reported `oom`. A memory warning sent through lldb (`_performMemoryWarning`), followed by a kill while the app was in the foreground, also reported `oom`. On sn-android-2 (API 37), the hang raised the ANR dialog, and `ApplicationExitInfo` recorded `ANR` in a report whose stack symbolicated to `src/main.ts`. Before Hermes reached its 3 GiB limit, the low-memory killer (`LOW_MEMORY`) killed the page that filled its heap, which reported `oom`. We have not checked the fatal handler on Android on a device, though it is the same code as on iOS. On sn-android-28, the hang reported `unresponsive` with the same stack after a force stop. The page that filled its heap reported `unresponsive` too, because its loop held the JavaScript thread for more than 2 s. Android 9 and 10 leave no sign of a low-memory kill.
+
 ### 2026-12-17: corner-shape
 
 - `corner-shape`, its two-corner shorthands, and the four physical and four logical longhands parse, cascade, and serialize the way Chromium 159 does. Each value is stored as the superellipse parameter: `round` is 1, `squircle` is 2, `bevel` is 0, `scoop` is -1, `notch` is negative infinity, and `square` is positive infinity.
@@ -195,6 +196,24 @@ UI-thread time per route change on `sn-android-2` (three rounds each):
 The kept paint tree and the reused placements account for the whole change. The container, relevance, shape-clip, and initial-style cuts didn't change the totals beyond the spread between rounds. Chrome's main thread takes 108 ms on the same route change. The list insert didn't change (33.0, 31.2, and 24.8 ms before, 26.2, 31.5, and 28.8 ms after, against Chrome's 8 ms).
 
 Where the rest goes, per route change: in the animation frames, the host delivers the commit to Java (16.3 ms), runs `commit` (12.2 ms), and culls (4.9 ms). The core's `frame_update` takes 18 ms, 10.8 of them in `restyle`. Another 37 ms of the frames runs in Java and `libhwui`, outside `nativeFrame`. In the route task, Hermes takes about half. In the list insert, Hermes takes 10 ms, the core's update 5.2 ms (layout 3.1 ms, 2.4 of it in `measureText` through JNI), `commit` 3.4 ms, and the delivery to Java 3.8 ms.
+
+### 2026-12-17: Who owns the feed's memory on Android, and the RenderThread on the emulator
+
+We measured the photo feed's memory at rest on `sn-android-2` (API 37, with `ro.config.low_ram` set and 4 GB of RAM), the same scenario as in the earlier memory entry: total PSS from `dumpsys meminfo`, 45 seconds after launch. Over three rounds the feed takes 152.4, 152.2, and 152.8 MB, and the Compose twin takes 28.2, 29.7, and 29.8 MB. The twin decodes each photo as its row is composed and keeps no cache, so it holds only the photos on screen. The table splits the feed's second round (152.4 MB in that dump).
+
+| Owner                                                 | PSS      |
+| ----------------------------------------------------- | -------- |
+| Native heap                                           | 103.1 MB |
+| Hermes heap (anonymous mappings, "Unknown")           | 18.9 MB  |
+| Code (mostly `main.hbc` and the libraries in the APK) | 17.2 MB  |
+| Java heap                                             | 4.0 MB   |
+| Stack, system, and other                              | 9.2 MB   |
+
+A malloc-debug heap dump splits the native heap's 128.3 MB of live allocations by the library that made them. `libhwui` holds 53.5 MB, which is 41 decoded photos (Coil's memory cache and the realized views). The core and the host hold 49.7 MB. Within that, the layout boxes take 12.5 MB, the host's mirror of the committed nodes 9.1 MB (9,351 nodes of 992 bytes), the element tree 5.3 MB, the paint tree 3.8 MB, and the commit 4.8 MB. The rest is graphics buffers in `libOpenglSystemCommon` (8.5 MB), Hermes's own mallocs (7.3 MB), `libc++` (6.0 MB), and ICU (2.1 MB).
+
+The photos follow Chrome's budget for decoded images: Chrome's `SysUtils.isLowEndDevice` looks only at total RAM (1 GB or less) and ignores `ro.config.low_ram`, as the host does. We left the photos alone. After the photos, the layout boxes are the next biggest owner of memory. Each `BoxNode` was 1,528 bytes, of which its own copy of the taffy `Style` took 576 bytes. In a feed, most boxes have a style equal to one that another box already has. A box now holds its style behind an `Rc`. Building a box checks the 16 most recent styles for an equal one, as the computed styles already do. Code that changes a box's style copies it first with `Rc::make_mut`. PSS went from 152.4, 152.2, and 152.8 MB to 149.7, 150.4, and 150.2 MB. After a `RUNNING_CRITICAL` trim, it went from 127.6, 127.7, and 127.8 MB to 124.9, 125.1, and 125.1 MB.
+
+The RenderThread's 1.7 seconds of CPU per route change on the emulator belongs to the emulator's GPU transport, not to our drawing. Of 1,719 ms per route change, 1,543 ms are in `read` on the QEMU pipe, where the guest waits for the host to answer `glBufferDataSyncAEMU` (vertex buffer uploads, 1,210 ms) and the fence that `eglSwapBuffers` creates (254 ms). `libhwui`'s own code takes 63 ms. The core's changes to the route change didn't move it (1,697 ms before, 1,719 ms after). We couldn't check this on a hardware GPU, because all three Android emulators run on a Linux host without one.
 
 ### 2026-12-17: Long tasks on Android, per thread
 

@@ -246,7 +246,7 @@ impl Layout<'_> {
         let shrink = inputs.known_dimensions.height.is_none()
             && self.state.boxes[b].style.box_sizing == BoxSizing::ContentBox;
         {
-            let own = &mut self.state.boxes[b].style;
+            let own = std::rc::Rc::make_mut(&mut self.state.boxes[b].style);
             own.padding.top = LengthPercentage::length(padding[0] + extra);
             if shrink && let Some(height) = saved_height.into_option() {
                 own.size.height = Dimension::length((height - extra).max(0.0));
@@ -267,7 +267,7 @@ impl Layout<'_> {
         );
         self.state.boxes[b].children.insert(position, legend);
         {
-            let own = &mut self.state.boxes[b].style;
+            let own = std::rc::Rc::make_mut(&mut self.state.boxes[b].style);
             own.padding.top = saved_padding;
             own.size.height = saved_height;
         }

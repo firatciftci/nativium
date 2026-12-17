@@ -5526,7 +5526,7 @@ impl Layout<'_> {
             inline.trim = trim;
             inline.arranged = None;
         }
-        let style = std::mem::take(&mut self.state.boxes[b].style);
+        let style = std::rc::Rc::clone(&self.state.boxes[b].style);
         let element = self.state.boxes[b].element;
         let (padding, mut border) = match element.and_then(|element| self.style(element)) {
             Some(style) => super::edges(style, basis),
@@ -5557,7 +5557,7 @@ impl Layout<'_> {
             .and_then(|style| style.content_size("width"));
         let mut performed: Option<(f32, Arranged)> = None;
         let mut output =
-            taffy::compute_leaf_layout(inputs, &style, super::resolve_calc, |known, available| {
+            taffy::compute_leaf_layout(inputs, &*style, super::resolve_calc, |known, available| {
                 let width = match (known.width, available.width, keyword) {
                     (Some(width), _, _) => (width - horizontal).max(0.0),
                     (None, available, Some(keyword)) => {
