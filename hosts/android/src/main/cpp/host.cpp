@@ -1131,6 +1131,7 @@ struct Host {
   std::unordered_set<uint32_t> stale;
   bool syncing = false;
   bool again = false;
+  int32_t sentTheme = 0;
   bool pending = false;
   bool deferred = false;
   std::vector<int32_t> frame;
@@ -1543,7 +1544,9 @@ struct Host {
   }
 
   void deliver() {
-    if (emitted.empty() && removed.empty() && loads.empty() && cancels.empty()) return;
+    int32_t theme = argb(sn_core_theme_color(core));
+    if (emitted.empty() && removed.empty() && loads.empty() && cancels.empty() && theme == sentTheme) return;
+    sentTheme = theme;
     JNIEnv* e = env();
     size_t count = emitted.size();
     frame.assign(count * STRIDE, 0);
@@ -3294,6 +3297,10 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeSvgPixels(JNIEnv
   return out;
 }
 
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeThemeColor(JNIEnv*, jobject, jlong handle) {
+  return argb(sn_core_theme_color(from(handle)->core));
+}
+
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
   return argb(sn_core_background_color(from(handle)->core, static_cast<uint32_t>(id)));
 }
@@ -3773,6 +3780,7 @@ class ServiceRuntime {
     load_ = env->GetMethodID(type, "serviceLoad", "(Ljava/lang/String;)Ljava/lang/String;");
     save_ = env->GetMethodID(type, "serviceSave", "(Ljava/lang/String;Ljava/lang/String;)V");
     finished_ = env->GetMethodID(type, "serviceFinished", "()V");
+    body_ = env->GetMethodID(type, "serviceBody", "(Ljava/lang/String;I)[B");
     request_ = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BZ)V");
     cancel_ = env->GetMethodID(type, "cancelRequest", "(I)V");
     env->DeleteLocalRef(type);
@@ -3934,6 +3942,18 @@ class ServiceRuntime {
       callVoid(finished_, std::nullopt, std::nullopt);
       return jsi::Value::undefined();
     }));
+    service.setProperty(rt, "body", function("body", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
+      JNIEnv* e = env();
+      jstring key = text(e, utf8(rt, args[0]));
+      auto bytes = static_cast<jbyteArray>(e->CallObjectMethod(owner_, body_, key, static_cast<jint>(args[1].asNumber())));
+      e->DeleteLocalRef(key);
+      if (e->ExceptionCheck()) e->ExceptionClear();
+      if (bytes == nullptr) return jsi::Value::null();
+      std::vector<uint8_t> copy(static_cast<size_t>(e->GetArrayLength(bytes)));
+      e->GetByteArrayRegion(bytes, 0, static_cast<jsize>(copy.size()), reinterpret_cast<jbyte*>(copy.data()));
+      e->DeleteLocalRef(bytes);
+      return nativium::detail::arrayBuffer(rt, copy.data(), copy.size());
+    }));
     host.setProperty(rt, "serviceHost", service);
     host.setProperty(rt, "request", function("request", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       startRequest(rt, args, count);
@@ -3993,6 +4013,7 @@ class ServiceRuntime {
   jmethodID load_ = nullptr;
   jmethodID save_ = nullptr;
   jmethodID finished_ = nullptr;
+  jmethodID body_ = nullptr;
   jmethodID request_ = nullptr;
   jmethodID cancel_ = nullptr;
   uint32_t root_ = 0;

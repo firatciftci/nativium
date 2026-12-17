@@ -505,6 +505,7 @@ internal class NativeModules(
         "sn.backgroundFetch" to ::BackgroundFetchHost,
         "sn.audiosession" to ::AudioSessionHost,
         "sn.updates" to ::UpdatesHost,
+        "sn.secureStorage" to ::SecureStorageHost,
         "sn.forms" to ::FormsHost,
         "sn.editor" to ::EditorHost,
         "sn.frame" to ::SnFrameViewModule,

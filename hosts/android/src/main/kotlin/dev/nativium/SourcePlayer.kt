@@ -316,7 +316,7 @@ internal class SourcePlayer(context: Context, texture: TextureView) : Player.Lis
   }
 
   init {
-    exo.setAudioAttributes(AudioSessionPolicy.attributes, false)
+    exo.setAudioAttributes(mediaAttributes(), false)
     exo.addListener(this)
     exo.setVideoTextureView(texture)
     exo.setMediaSource(source)

@@ -5,6 +5,7 @@ import type {
   Media as MediaSpec,
 } from "#web/media.native";
 import type { MediaStreamTrack } from "#web/parts/mediastream";
+import { hasFamily, useFamily } from "#native/linked";
 import { mountView } from "#native/view";
 import {
   childElements,
@@ -24,6 +25,7 @@ import {
   DOMException,
   Event,
   isAutoplayAllowed,
+  report,
   userActivation,
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
@@ -75,6 +77,7 @@ import {
 
 type View = NonNullable<ReturnType<typeof mountView<MediaSpec>>>;
 
+const unlinked = { isReported: false };
 const EMPTY = 0;
 const IDLE = 1;
 const LOADING = 2;
@@ -1004,6 +1007,17 @@ class Media {
     const props = { ...this.props(), ...this.handlers };
     if (this.view == null) {
       if (this.currentSrc === "" && slots(this.element).tag === "audio") return;
+      if (!hasFamily("media")) {
+        if (!unlinked.isReported) {
+          unlinked.isReported = true;
+          try {
+            useFamily("media");
+          } catch (error) {
+            report(error);
+          }
+        }
+        return;
+      }
       this.view = mountView(MediaView, this.element, props);
       if (this.view != null) released.register(this, this.view);
       return;

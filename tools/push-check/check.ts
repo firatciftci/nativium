@@ -35,7 +35,12 @@ type Status = {
   subscribeError?: string;
   notifications: Array<{ title: string; tag: string; hasImage: boolean }>;
   events: Array<Array<unknown>>;
-  passkey: { created?: string; signedIn?: boolean; error?: string };
+  passkey: {
+    created?: string;
+    signedIn?: boolean;
+    autofilled?: boolean;
+    error?: string;
+  };
 };
 
 type Message = { title: string; body: string; tag: string; image?: string };
@@ -386,6 +391,14 @@ async function ios(): Promise<void> {
     return passkey?.signedIn != null || passkey?.error != null ? passkey : null;
   }, 60);
   report("passkey sign-in", signed?.signedIn === true, signed?.error ?? "");
+  await ask(
+    "Tap the Username field, choose the passkey above the keyboard, and confirm. Press Enter here when you have.",
+  );
+  const filled = await until(() => {
+    const passkey = phoneStatus(udid)?.passkey;
+    return passkey?.autofilled != null ? passkey : null;
+  }, 60);
+  report("passkey autofill", filled?.autofilled === true, filled?.error ?? "");
 
   await ask(
     'Tap "Start the sync check", then go to the Home Screen (don\'t quit the app). Press Enter here when you have.',
@@ -551,6 +564,9 @@ async function android(): Promise<void> {
       "--es",
       "nativiumServer",
       url,
+      "--es",
+      "nativiumDevice",
+      serial,
     ]);
     const drive = (code: string): string =>
       spawnSync("node", [CLI, "drive", "eval", code, "--on", serial], {
@@ -694,6 +710,19 @@ async function android(): Promise<void> {
     if (created?.created == null) return;
     const signed = await passkey("Sign in with the passkey", "signedIn");
     report("passkey sign-in", signed?.signedIn === true, signed?.error ?? "");
+    if (!isPhone) return;
+    await ask(
+      "Tap the Username field, choose the passkey in the suggestions, and confirm. Press Enter here when you're done.",
+    );
+    const filled = await until(() => {
+      const state = androidPasskey(serial);
+      return state?.autofilled != null ? state : null;
+    }, 60);
+    report(
+      "passkey autofill",
+      filled?.autofilled === true,
+      filled?.error ?? "",
+    );
   } finally {
     server.kill();
   }

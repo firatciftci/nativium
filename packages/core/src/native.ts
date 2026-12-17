@@ -4,6 +4,11 @@ export type {
   PermissionDetails,
   PermissionState,
 } from "./native/permissions.ts";
+export { SecureStorage, secureStorage } from "./native/secure-storage.ts";
+export type {
+  SecureStorageGetOptions,
+  SecureStorageSetOptions,
+} from "./native/secure-storage.ts";
 export { openPermissionSettings } from "./native/settings.ts";
 export type {
   Bindable,

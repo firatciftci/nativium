@@ -452,6 +452,19 @@ impl Core {
     }
 
     #[napi]
+    pub fn theme_color(&self) -> Option<String> {
+        self.inner.theme_color().map(|color| {
+            let channel = |value: f32| (value * 255.0).round().clamp(0.0, 255.0);
+            format!(
+                "rgb({}, {}, {})",
+                channel(color.r),
+                channel(color.g),
+                channel(color.b)
+            )
+        })
+    }
+
+    #[napi]
     pub fn media_matches(&self, query: String, scope: u32) -> bool {
         self.inner.media_matches(&query, scope)
     }

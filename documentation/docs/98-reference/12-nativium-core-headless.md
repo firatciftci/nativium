@@ -75,6 +75,7 @@ export interface Headless {
   readonly push: HeadlessPush;
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
+  readonly secureStorage: HeadlessSecureStorage;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
@@ -101,6 +102,7 @@ export interface Headless {
   rects(element: Element): Array<HeadlessRect>;
   textRects(element: Element): Array<HeadlessRect>;
   style(element: Element, property: string): string | null;
+  themeColor(): string | null;
   tap(element: Element): void;
   drag(element: Element, path: Array<{ x: number; y: number }>): void;
   focused(): HTMLElement;
@@ -913,6 +915,25 @@ export type HeadlessRect = {
   width: number;
   height: number;
 };
+```
+
+<!-- end generated -->
+
+### HeadlessSecureStorage
+
+`app.secureStorage` stands in for the keychain and the keystore in a headless test. Set `canAuthenticate` to `false` to test a device without biometrics, and `authentication` to `"cancel"` to have the user cancel the prompt. `prompts` lists the prompt of each read that needed authentication, and `isProtected(key)` tells whether a value needs it. `changeEnrollment()` drops the protected values, as a phone does when the user adds a fingerprint.
+
+<!-- generated: headless-HeadlessSecureStorage -->
+
+```ts
+export interface HeadlessSecureStorage {
+  canAuthenticate;
+  authentication: "allow" | "cancel";
+  readonly prompts: Array<string>;
+  isProtected(key: string): boolean;
+  changeEnrollment(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
 ```
 
 <!-- end generated -->
