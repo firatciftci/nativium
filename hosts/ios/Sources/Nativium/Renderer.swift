@@ -255,7 +255,8 @@ final class Renderer {
     var repinned: Array<UInt32> = []
     for index in 0..<sn_commit_pin_count(commit) {
       var id: UInt32 = 0
-      pins[id] = sn_commit_pin(commit, index, &id).map(Pin.init)
+      let pin = sn_commit_pin(commit, index, &id).map(Pin.init)
+      pins[id] = pin
       repinned.append(id)
     }
 
