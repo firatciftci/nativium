@@ -84,6 +84,28 @@ To style one platform, use the custom media queries `--ios`, `--android`, `--nat
 
 The native build keeps one stylesheet for both phones. Because the core evaluates each query on the device, the first frame already has the right styles. The web build turns `--web` into a query that always matches and the other three into queries that never match. As with the [platform constants](web-apis#checking-the-platform), reach for these last, because a feature query, a container query, or a native component usually fits better.
 
+## Platform colors and text styles
+
+On iOS, WebKit's semantic colors and text styles work the way they do in Safari. A `-apple-system-*` color (such as `-apple-system-label` or `-apple-system-secondary-grouped-background`) follows the element's color scheme and the Increase Contrast setting. `font: -apple-system-body` and the other text styles (such as `-apple-system-headline` and `-apple-system-title1`) follow the text size the user picked. Chrome doesn't know these keywords, so you need to put them in an `--ios` query:
+
+```css
+@media (--ios) {
+  .note {
+    color: -apple-system-secondary-label;
+    font: -apple-system-footnote;
+  }
+}
+```
+
+On Android, Material's color roles are custom properties on `:root`, with the names that Material's web components use (`--md-sys-color-primary`, `--md-sys-color-surface-container`, and the rest). On Android 12 and later, the colors come from the user's wallpaper. Earlier versions get Material's baseline colors. Because each one follows the element's color scheme, a page that sets `color-scheme: light dark` gets the dark colors in dark mode. Give them a fallback for iOS and the web:
+
+```css
+.button {
+  background: var(--md-sys-color-primary, #6750a4);
+  color: var(--md-sys-color-on-primary, white);
+}
+```
+
 ## Tailwind
 
 Because Tailwind generates CSS, it works on a phone the same way it does in a browser. Put its plugin before `nativium`...

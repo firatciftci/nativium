@@ -41,10 +41,6 @@
     "@nativium/core": "workspace:*"
   },
   "imports": {
-    "#present": {
-      "nativium": "./src/present/native.ts",
-      "default": "./src/present/web.ts"
-    },
     "#platform": {
       "nativium": "./src/platform/native.ts",
       "default": "./src/platform/web.ts"
@@ -52,6 +48,7 @@
   },
   "files": [
     "android",
+    "android-res",
     "ios",
     "src"
   ],
@@ -59,6 +56,9 @@
     "android": {
       "dependencies": [
         "com.google.android.material:material:1.14.0"
+      ],
+      "resources": [
+        "android-res"
       ]
     }
   },

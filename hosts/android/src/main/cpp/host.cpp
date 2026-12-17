@@ -1912,6 +1912,11 @@ struct Host {
     if (resized) enter([&] { callBridge("resized"); });
   }
 
+  void setSystemSheet(std::string_view css) {
+    sn_core_set_system_sheet(core, SnStr{reinterpret_cast<const uint8_t*>(css.data()), css.size()});
+    if (hasEnv) sync(true);
+  }
+
   std::pair<float, float> scrollOf(uint32_t id) const {
     auto found = scrolls.find(id);
     return found == scrolls.end() ? std::pair<float, float>{0, 0} : found->second;
@@ -3222,6 +3227,12 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetEnv(JNIEnv*, jobjec
                              static_cast<bool>(highContrast), {top, right, bottom, left}, scale});
 }
 
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetSystemSheet(JNIEnv* env, jobject, jlong handle, jstring css) {
+  const char* chars = env->GetStringUTFChars(css, nullptr);
+  from(handle)->setSystemSheet(chars);
+  env->ReleaseStringUTFChars(css, chars);
+}
+
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetCacheDirectory(JNIEnv* env, jobject, jstring path) {
   const char* chars = env->GetStringUTFChars(path, nullptr);
   nativium::unitCacheDirectory() = chars;
@@ -3921,6 +3932,21 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReleaseSpec(JNIEnv*, j
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeEmitSpec(JNIEnv* env, jobject, jlong handle, jint id,
                                                                              jbyteArray data, jdouble object) {
   return javaBytes(env, from(handle)->emitNative(id, byteVector(env, data), object));
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeTapHighlight(JNIEnv* env, jobject, jlong handle,
+                                                                                jint id) {
+  SnTapHighlight highlight = sn_core_tap_highlight(from(handle)->core, static_cast<uint32_t>(id));
+  std::vector<float> values;
+  if (highlight.rect_count > 0) {
+    values.insert(values.end(), highlight.color, highlight.color + 4);
+    values.push_back(highlight.stroke);
+    values.insert(values.end(), highlight.radii, highlight.radii + 8);
+    values.insert(values.end(), highlight.rects, highlight.rects + highlight.rect_count * 4);
+  }
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePress(JNIEnv*, jobject, jlong handle, jint id) {

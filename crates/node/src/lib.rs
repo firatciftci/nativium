@@ -631,6 +631,26 @@ impl Core {
     }
 
     #[napi]
+    pub fn tap_highlight(&mut self, id: u32) -> Vec<f64> {
+        self.inner
+            .tap_highlight(id)
+            .map_or_else(Vec::new, |highlight| {
+                let color = highlight.color;
+                [color.r, color.g, color.b, color.a, highlight.stroke]
+                    .into_iter()
+                    .chain(highlight.radii)
+                    .chain(
+                        highlight
+                            .rects
+                            .iter()
+                            .flat_map(|frame| [frame.x, frame.y, frame.width, frame.height]),
+                    )
+                    .map(f64::from)
+                    .collect()
+            })
+    }
+
+    #[napi]
     pub fn fragments(&mut self, id: u32) -> Vec<f64> {
         self.inner
             .absolute_fragments(id)

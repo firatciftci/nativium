@@ -12,9 +12,9 @@ afterEach(async () => {
   log.length = 0;
 });
 
-function open(): Headless {
+function open(style = ""): Headless {
   const app = launch((body) => {
-    body.innerHTML = `<div class="root">
+    body.innerHTML = `<style>${style}</style><div class="root">
 <button id="options">Options</button>
 <nv-menu for="options">
   <nv-menuitem class="profile">Profile <kbd>⌘P</kbd></nv-menuitem>
@@ -101,6 +101,15 @@ it("builds a native menu from its items and runs the one the user picks", () => 
   expect(
     app.find((element) => element.localName === "nv-menu").hasAttribute("open"),
   ).toBe(false);
+});
+
+it("opens its skeleton instead of a native menu with appearance: base", () => {
+  const app = open("nv-menu { appearance: base; }");
+  app.tap(app.find((element) => element.id === "options"));
+  expect(app.surfaces()).toEqual([]);
+  expect(
+    app.find((element) => element.localName === "nv-menu").hasAttribute("open"),
+  ).toBe(true);
 });
 
 it("opens a context menu from a long press", () => {

@@ -132,6 +132,15 @@ export interface Headless {
   dismiss(reason?: "outside" | "escape"): boolean;
   select(title: string): void;
   longPress(element: Element): void;
+  tapHighlightAt(
+    x: number,
+    y: number,
+  ): {
+    color: [number, number, number, number];
+    stroke: number;
+    radii: Array<number>;
+    rects: Array<{ x: number; y: number; width: number; height: number }>;
+  } | null;
   tapAt(x: number, y: number, surface?: Element): HTMLElement | null;
   dragAt(path: Array<{ x: number; y: number }>): void;
   longPressAt(x: number, y: number): boolean;

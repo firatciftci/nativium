@@ -89,10 +89,7 @@ export type HeadlessViewContext = {
   emit: (type: string, detail?: unknown) => unknown;
 };
 
-type SpecView = HeadlessView & {
-  props: Record<string, unknown>;
-  size: { width: number; height: number };
-};
+type SpecView = HeadlessView & { props: Record<string, unknown> };
 
 export type HeadlessCall = {
   name: string;
@@ -358,13 +355,11 @@ export class HeadlessNatives implements HeadlessNativeTools {
         return element;
       },
       props: { ...(props as Props) },
-      size: { width: 0, height: 0 },
     };
     const members: Record<string, (...args: Array<unknown>) => unknown> = {
       update: (changed, next) => {
         log.push({ name, method: "update", args: [changed, next] });
         created.props = { ...(next as Props) };
-        return created.size;
       },
       close: () => {
         log.push({ name, method: "close", args: [] });
@@ -416,16 +411,20 @@ export class HeadlessNatives implements HeadlessNativeTools {
     const view: Surface = {
       handle: this.handles,
       ...this.shown(name, props),
-      phase: name === "sn.menu" ? "idle" : "presenting",
+      phase: "idle",
       items: null,
       emit,
     };
     this.views.set(view.handle, view);
     return {
       update: (_: number, next: Props) => {
+        const before = this.surfaceOf(view);
         Object.assign(view, this.shown(name, next));
+        const after = this.surfaceOf(view);
+        if (before != null && before !== after)
+          this.core.setSurface(before, null, null);
+        if (name !== "sn.menu") this.follow(view, next.presented === true);
         this.place(view);
-        return { width: 0, height: 0 };
       },
       close: () => {
         this.close(view);
@@ -448,6 +447,16 @@ export class HeadlessNatives implements HeadlessNativeTools {
         else this.select(view.handle, id);
       },
     };
+  }
+
+  private follow(view: Surface, isOpen: boolean): void {
+    const isShown = isOpen && this.surfaceOf(view) != null;
+    if (isShown && view.phase === "idle") view.phase = "presenting";
+    else if (
+      !isShown &&
+      (view.phase === "presenting" || view.phase === "presented")
+    )
+      view.phase = "dismissing";
   }
 
   private close(view: Surface): void {
@@ -506,7 +515,6 @@ export class HeadlessNatives implements HeadlessNativeTools {
   resize(view: HeadlessView, width: number, height: number): void {
     const object = nativeObjectOf(view);
     if (object == null) throw new TypeError("expected a native view");
-    (view as SpecView).size = { width, height };
     emitToObject(object, "resize", { width, height });
   }
 

@@ -119,6 +119,31 @@ it("sizes the view in the layout pass from the space it gets", () => {
   expect(rect("free")).toEqual([200, 44]);
 });
 
+it("mounts elements appended together before the next layout read", () => {
+  const app = start(`<main style="width: 300px"></main>`);
+  const main = app.find((element) => element.localName === "main");
+  const probes: Array<NvProbe> = [];
+  for (let index = 0; index < 20; index++) {
+    const probe = document.createElement("nv-probe");
+    probe.style.display = "block";
+    probes.push(probe);
+  }
+  main.append(...probes);
+  expect(probes.at(-1)?.getBoundingClientRect().height).toBe(44);
+  const mounts = app.natives.log.filter(
+    (call) => call.name === "Probe" && call.method === "update",
+  );
+  expect(mounts).toHaveLength(20);
+  const late = document.createElement("nv-probe");
+  main.append(late);
+  late.reset();
+  expect(app.natives.log.at(-1)).toEqual({
+    name: "Probe",
+    method: "reset",
+    args: [],
+  });
+});
+
 it("closes the view when the element leaves and mounts it again", () => {
   const app = start(`<main><nv-probe aria-label="Volume"></nv-probe></main>`);
   const probe = probeOf(app);

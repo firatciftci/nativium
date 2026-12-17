@@ -2,13 +2,11 @@ import { define } from "./element.ts";
 import { NvMenu } from "./menu.ts";
 
 export class NvSelect extends NvMenu {
-  static override readonly observedAttributes = [
-    ...NvMenu.observedAttributes,
-    "value",
-    "multiple",
-  ];
-
   static readonly formAssociated = true;
+
+  static override get observedAttributes(): Array<string> {
+    return [...super.observedAttributes, "value", "multiple"];
+  }
 
   readonly #internals = this.attachInternals();
   #values: Array<string> | null = null;
@@ -94,9 +92,13 @@ export class NvSelect extends NvMenu {
     this.#observer?.disconnect();
   }
 
-  override attributeChangedCallback(name: string): void {
+  override attributeChangedCallback(
+    name: string,
+    previous: string | null,
+    next: string | null,
+  ): void {
     if (name === "value" || name === "multiple") this.#decorate();
-    else super.attributeChangedCallback(name);
+    else super.attributeChangedCallback(name, previous, next);
   }
 
   formResetCallback(): void {

@@ -1853,7 +1853,7 @@ pub(crate) fn system_color(name: &str, dark: bool) -> Option<Rgba> {
         "accentcolor" => Rgba::rgb8(0, 117, 255),
         "accentcolortext" => Rgba::rgb8(255, 255, 255),
         "mark" => Rgba::rgb8(255, 255, 0),
-        _ => return None,
+        _ => return crate::apple::color(name, dark),
     })
 }
 

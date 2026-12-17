@@ -36,7 +36,6 @@ import com.google.android.material.color.MaterialColors
 import dev.nativium.NativeNode
 import dev.nativium.NativeObject
 import dev.nativium.NativeSurface
-import dev.nativium.R
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -223,7 +222,7 @@ internal class Sheet(
   }
 
   private val dialog =
-    object : BottomSheetDialog(root.view.context, if (root.isCanvasDark) R.style.Nativium_Sheet_Dark else R.style.Nativium_Sheet) {
+    object : BottomSheetDialog(root.view.context, sheetTheme(root.view.context, root.isCanvasDark)) {
       override fun cancel() {
         if (closing || ask("outside")) super.cancel() else behavior.state = state(current)
       }
@@ -670,3 +669,6 @@ internal class Popover(
     popup.dismiss()
   }
 }
+
+private fun sheetTheme(context: Context, isDark: Boolean): Int =
+  context.resources.getIdentifier(if (isDark) "Nativium.Sheet.Dark" else "Nativium.Sheet", "style", context.packageName)

@@ -6,7 +6,7 @@ import type {
   ViewSpec,
 } from "@nativium/core/native";
 import { viewShape } from "@nativium/core/internal/view-shape";
-import { platform } from "#platform";
+import { beforeFlush, platform } from "#platform";
 import { adopt, Base, upgrade } from "./element.ts";
 
 type Default = string | number | boolean | null;
@@ -20,10 +20,27 @@ type AnyView = {
 type Constructor = {
   readonly view: AnyView;
   readonly props: Record<string, Default>;
+  readonly presents: boolean;
 };
 
 const LABEL = "label";
 const installed = new WeakSet<object>();
+const pending = new Set<() => () => void>();
+const rendering = { isActive: false };
+
+beforeFlush(() => {
+  if (rendering.isActive || pending.size === 0) return;
+  rendering.isActive = true;
+  try {
+    while (pending.size > 0) {
+      const renders = Array.from(pending, (decide) => decide());
+      pending.clear();
+      for (const render of renders) render();
+    }
+  } finally {
+    rendering.isActive = false;
+  }
+});
 
 function kebab(name: string): string {
   return name.replaceAll(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
@@ -73,6 +90,7 @@ function install(target: Constructor & { prototype: object }): void {
 export abstract class NativeElement<Spec extends ViewSpec> extends Base {
   static readonly view: AnyView;
   static readonly props: Record<string, Default> = {};
+  static readonly presents: boolean = false;
 
   static get observedAttributes(): Array<string> {
     return [
@@ -89,6 +107,14 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
   #mounted: MountedView<Spec> | null = null;
   #isSkeleton = false;
   #isApplying = false;
+
+  readonly #decide = (): (() => void) => {
+    const isNative =
+      this.isConnected &&
+      this.#isNativeCapable &&
+      getComputedStyle(this).appearance !== "base";
+    return () => this.#render(isNative);
+  };
 
   constructor() {
     super();
@@ -140,7 +166,7 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
     for (const event of events)
       props[`on${event.name.toLowerCase()}`] = (detail: unknown): unknown =>
         this.#fire(event.name, event.cancelable, detail);
-    return props as ViewProps<Spec>;
+    return { ...props, ...this.viewProps() } as ViewProps<Spec>;
   }
 
   #fire(name: string, isCancelable: boolean, detail: unknown): unknown {
@@ -174,18 +200,28 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
     return isCancelable ? isAllowed : undefined;
   }
 
-  #render(): void {
+  get #isNativeCapable(): boolean {
+    return platform === "native" && this.#type.view.supported;
+  }
+
+  #schedule(): void {
+    if (this.#isNativeCapable) pending.add(this.#decide);
+    else this.#render(false);
+  }
+
+  #settle(): void {
+    if (pending.delete(this.#decide)) this.#decide()();
+  }
+
+  #render(isNative: boolean): void {
     const root = this.shadowRoot;
     if (root == null || !this.isConnected) return;
-    const isNative =
-      platform === "native" &&
-      this.#type.view.supported &&
-      getComputedStyle(this).appearance !== "base";
     if (isNative ? this.#mounted != null : this.#isSkeleton) return;
+    const { presents } = this.#type;
     this.#mounted?.close();
     this.#mounted = null;
     this.#isSkeleton = false;
-    root.replaceChildren();
+    if (!presents) root.replaceChildren();
     if (isNative) {
       const mount = this.#type.view.mount as (
         element: HTMLElement,
@@ -195,13 +231,13 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
     }
     if (this.#mounted == null) {
       this.#isSkeleton = true;
-      this.skeleton(root);
+      if (!presents) this.skeleton(root);
     }
     this.updated(null);
   }
 
   #changed(name: string): void {
-    this.#mounted?.update(this.#props());
+    this.refresh();
     this.updated(name);
   }
 
@@ -213,15 +249,16 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
   }
 
   protected get mounted(): MountedView<Spec> | null {
+    this.#settle();
     return this.#mounted;
   }
 
   protected get methods(): ViewMethods<Spec> | null {
-    return this.#mounted?.methods ?? null;
+    return this.mounted?.methods ?? null;
   }
 
   protected get isNative(): boolean {
-    return this.#mounted != null;
+    return this.mounted != null;
   }
 
   protected getProp(name: string): Value {
@@ -265,10 +302,11 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
 
   connectedCallback(): void {
     upgrade(this, Object.keys(this.#type.props));
-    this.#render();
+    this.#schedule();
   }
 
   disconnectedCallback(): void {
+    pending.delete(this.#decide);
     this.#mounted?.close();
     this.#mounted = null;
   }
@@ -280,7 +318,7 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
   ): void {
     if (previous === next || this.#isApplying) return;
     if (name === "class" || name === "style") {
-      this.#render();
+      this.#schedule();
       return;
     }
     const prop = Object.keys(this.#type.props).find(
@@ -299,6 +337,14 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
   protected emit(name: string, detail: unknown): boolean {
     const event = this.#shape?.events.find((each) => each.name === name);
     return this.#fire(name, event?.cancelable ?? false, detail) !== false;
+  }
+
+  protected refresh(): void {
+    this.#mounted?.update(this.#props());
+  }
+
+  protected viewProps(): Partial<ViewProps<Spec>> {
+    return {};
   }
 
   protected skeleton(_root: ShadowRoot): void {}

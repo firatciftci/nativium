@@ -73,8 +73,8 @@ data class GaugeSize(
 }
 
 /** A gauge drawn by the platform. */
-abstract class GaugeSpec : NativeModule("Gauge", "dafb5219e2678fc4") {
-  final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(DI)V", "(DD)V", "", "", "", "")
+abstract class GaugeSpec : NativeModule("Gauge", "10e588fbddcabdf0") {
+  final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)V", "(D)V", "(DI)V", "(DD)V", "", "", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
@@ -93,14 +93,11 @@ abstract class GaugeSpec : NativeModule("Gauge", "dafb5219e2678fc4") {
   }
 
   @Keep
-  protected fun __sn1(o: Double, a0: Int): ByteArray {
+  protected fun __sn1(o: Double, a0: Int) {
     val self = nativeRequire<GaugeInstanceSpec>(o)
     val r = nativeReader()
     val a1 = GaugeProps.read(r)
-    val value = self.update(a0, a1)
-    val w = nativeWriter()
-    value.write(w)
-    return w.bytes()
+    self.update(a0, a1)
   }
 
   @Keep
@@ -134,7 +131,7 @@ enum class GaugeInstanceObservable {
 abstract class GaugeInstanceSpec : NativeObject() {
   final override val nativeModuleName: String = "Gauge"
 
-  abstract fun update(changed: Int, props: GaugeProps): GaugeSize
+  abstract fun update(changed: Int, props: GaugeProps)
 
   abstract fun close()
 
@@ -226,7 +223,7 @@ class GaugeInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: 
   private val events = GaugeEvents(this)
   private var view: GaugeView? = null
 
-  override fun update(changed: Int, props: GaugeProps): GaugeSize {
+  override fun update(changed: Int, props: GaugeProps) {
     val current = view
     if (current != null) {
       current.update(props, GaugeChanges(changed))
@@ -235,7 +232,6 @@ class GaugeInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: 
       view = created
       nativeEmbed(created, node) { invalidateSize() }
     }
-    return measured()
   }
 
   override fun close() {

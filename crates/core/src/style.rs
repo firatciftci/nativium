@@ -2664,9 +2664,16 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 .map(|k| (k.to_owned(), value.to_owned()))
                 .collect();
             }
+            let text_style = match parts[..] {
+                [single] => crate::apple::text_style(single),
+                _ => None,
+            };
             let mut out = vec![
                 ("font-style".to_owned(), "normal".to_owned()),
-                ("font-weight".to_owned(), "normal".to_owned()),
+                (
+                    "font-weight".to_owned(),
+                    text_style.map_or("normal".to_owned(), |(_, weight)| weight.to_string()),
+                ),
                 ("line-height".to_owned(), "normal".to_owned()),
                 ("font-stretch".to_owned(), "normal".to_owned()),
             ];
@@ -2675,6 +2682,11 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                     .iter()
                     .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
             );
+            if let Some((family, _)) = text_style {
+                out.push(("font-size".to_owned(), value.trim().to_ascii_lowercase()));
+                out.push(("font-family".to_owned(), family.to_owned()));
+                return out;
+            }
             let caps = out.len() - 1;
             let mut tokens: Vec<String> = Vec::with_capacity(parts.len());
             for part in &parts {
@@ -2724,6 +2736,9 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 [size, line] if !line.is_empty() => (size, Some(line)),
                 _ => return Vec::new(),
             };
+            if crate::apple::text_style(size).is_some() {
+                return Vec::new();
+            }
             out.push(("font-size".to_owned(), size.to_owned()));
             if let Some(line) = line {
                 out[2].1 = line.to_owned();
@@ -2731,6 +2746,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             out.push(("font-family".to_owned(), family));
             out
         }
+        "font-size" if crate::apple::text_style(value.trim()).is_some() => Vec::new(),
         "border-spacing" => {
             let pair = match parts.as_slice() {
                 _ if keyword => Some([value, value]),
@@ -3418,7 +3434,7 @@ impl ComputedStyle {
             "contain-intrinsic-width" => self.contain_intrinsic[0] = from.contain_intrinsic[0],
             "contain-intrinsic-height" => self.contain_intrinsic[1] = from.contain_intrinsic[1],
             "content-visibility" => self.content_visibility = from.content_visibility,
-            _ if NO_EFFECT.contains(&name) => {
+            _ if is_stored_as_text(name) => {
                 let value = from.inert_value(inert_key(name)).map(str::to_owned);
                 self.store_inert(inert_key(name), value);
             }
@@ -3467,7 +3483,7 @@ impl ComputedStyle {
         if grid::is_longhand(name) {
             return grid::set(Rc::make_mut(&mut self.grid), name, value, units);
         }
-        if NO_EFFECT.contains(&name) {
+        if is_stored_as_text(name) {
             return self.set_inert(name, value);
         }
         if snap::is_longhand(name) {
@@ -3949,6 +3965,7 @@ impl ComputedStyle {
                         ),
                         _ => None,
                     })
+                    .or_else(|| crate::apple::text_style_size(value).map(|size| size * units.zoom))
                     .or_else(|| {
                         let font_units = Units {
                             em: parent_size,
@@ -4977,7 +4994,7 @@ impl ComputedStyle {
                 },
             ),
             "shape-image-threshold" => trim_float(self.shape_image_threshold),
-            _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
+            _ if is_stored_as_text(name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
             _ if anchored::is_longhand(name) => anchored::css_value(&self.anchoring, name)?,
@@ -5026,7 +5043,11 @@ impl ComputedStyle {
     }
 
     pub(crate) fn store_inert(&mut self, name: &str, value: Option<String>) {
-        let Some(key) = NO_EFFECT.iter().find(|known| **known == name) else {
+        let Some(key) = NO_EFFECT
+            .iter()
+            .chain(HOST_DRAWN)
+            .find(|known| **known == name)
+        else {
             return;
         };
         let inert = Rc::make_mut(&mut self.inert);
@@ -5073,13 +5094,16 @@ impl ComputedStyle {
         true
     }
 
-    fn inert_css(&self, name: &str) -> Option<String> {
+    pub(crate) fn inert_css(&self, name: &str) -> Option<String> {
         let name = inert_key(name);
         if name == "-moz-osx-font-smoothing" {
             return None;
         }
         Some(self.inert_value(name).map_or_else(
             || match name {
+                "-webkit-tap-highlight-color" if crate::apple::is_ios() => {
+                    "rgba(0, 0, 0, 0.4)".to_owned()
+                }
                 "-webkit-tap-highlight-color" => "rgba(51, 181, 229, 0.4)".to_owned(),
                 _ => "auto".to_owned(),
             },
@@ -5308,9 +5332,14 @@ const FIRST_LINE: &[&str] = &[
     "-webkit-font-smoothing",
 ];
 
+const HOST_DRAWN: &[&str] = &["-webkit-tap-highlight-color"];
+
+fn is_stored_as_text(name: &str) -> bool {
+    NO_EFFECT.contains(&name) || HOST_DRAWN.contains(&name)
+}
+
 const NO_EFFECT: &[&str] = &[
     "cursor",
-    "-webkit-tap-highlight-color",
     "-webkit-font-smoothing",
     "-moz-osx-font-smoothing",
     "text-rendering",
@@ -5721,7 +5750,14 @@ fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
             false,
         ),
         "pointer" | "any-pointer" => (MediaValue::Ident(pointer), false),
-        "color-gamut" => (MediaValue::Ident("srgb"), false),
+        "color-gamut" => (
+            MediaValue::Ident(if env.profile == Profile::Ios {
+                "p3"
+            } else {
+                "srgb"
+            }),
+            false,
+        ),
         "dynamic-range" => (MediaValue::Ident("standard"), false),
         "update" => (
             MediaValue::Ident(if env.print { "none" } else { "fast" }),
@@ -5750,6 +5786,12 @@ fn media_truthy(value: MediaValue) -> bool {
 fn media_compare(actual: MediaValue, op: &str, value: MediaValue, name: &str) -> Option<bool> {
     let (a, b) = match (actual, value) {
         (MediaValue::Ident(a), MediaValue::Ident(b)) => {
+            let gamut = |ident: &str| ["srgb", "p3", "rec2020"].iter().position(|g| *g == ident);
+            if name == "color-gamut"
+                && let (Some(a), Some(b)) = (gamut(a), gamut(b))
+            {
+                return Some(op == "=" && b <= a);
+            }
             return (!b.is_empty()).then_some(op == "=" && !a.is_empty() && a == b);
         }
         (MediaValue::Length(a), MediaValue::Length(b))

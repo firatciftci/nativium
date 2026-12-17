@@ -3,6 +3,7 @@ pub mod a11y;
 mod anchor;
 pub mod anchored;
 pub mod animation;
+mod apple;
 mod bsp;
 pub mod canvas;
 pub mod capability;
@@ -55,6 +56,7 @@ mod svg_geometry;
 pub mod svg_image;
 mod svg_path;
 pub mod svg_text;
+pub mod tap;
 pub mod text;
 pub mod theme;
 pub mod timeline;
@@ -121,6 +123,7 @@ pub struct Surface {
 }
 
 const CONTAINER_PASSES: usize = 4;
+const SYSTEM_SHEET: u32 = u32::MAX - 2;
 const SHARED_STYLES: usize = 16;
 pub(crate) const RESTYLE_SELF: u8 = 1;
 const RESTYLE_SUBTREE: u8 = 2;
@@ -1203,6 +1206,21 @@ impl Core {
         } else if self.uses_query_units() {
             self.restyle_outside_size_containers();
         }
+        self.layout.invalidate(&self.tree, HTML);
+        self.dirty = true;
+    }
+
+    pub fn set_apple_color(&mut self, name: &str, values: [u32; 4]) {
+        if apple::set_host_color(name, values) {
+            self.full_restyle = true;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_system_sheet(&mut self, css: &str) {
+        self.styler
+            .set_agent_sheet(SYSTEM_SHEET, (!css.is_empty()).then_some(css));
+        self.full_restyle = true;
         self.layout.invalidate(&self.tree, HTML);
         self.dirty = true;
     }

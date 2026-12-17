@@ -470,3 +470,106 @@ it("sizes pnpm fast to its workers and caps them at half the heavy capacity", ()
     );
   expect(fastBudget(7000, 64, "mac").budget).toBeLessThanOrEqual(3500);
 });
+
+it.skipIf(process.platform === "win32")(
+  "runs a run on a simulator host's device there and copies its temporary files back",
+  async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+    const bin = path.join(home, "bin");
+    mkdirSync(bin);
+    const log = path.join(home, "log");
+    writeFileSync(
+      path.join(bin, "runner"),
+      `#!/bin/sh\necho "runner $*" >> "${log}"\nexit 3\n`,
+    );
+    writeFileSync(
+      path.join(bin, "rsync"),
+      `#!/bin/sh\necho "rsync $*" >> "${log}"\n`,
+    );
+    writeFileSync(
+      path.join(bin, "ssh"),
+      `#!/bin/sh\necho "ssh $*" >> "${log}"\n`,
+    );
+    chmodSync(path.join(bin, "ssh"), 0o755);
+    chmodSync(path.join(bin, "runner"), 0o755);
+    chmodSync(path.join(bin, "rsync"), 0o755);
+    mkdirSync(path.join(home, ".config", "nativium"), { recursive: true });
+    writeFileSync(
+      path.join(home, ".config", "nativium", "simulators.json"),
+      JSON.stringify({
+        host: "far",
+        run: [path.join(bin, "runner")],
+        devices: ["sn-far"],
+      }),
+    );
+    const env = {
+      ...process.env,
+      HOME: home,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      SN_HEAVY_LOCK: "held",
+    };
+    const heavy = async (
+      extra: Record<string, string>,
+    ): Promise<{ code?: number; stderr: string }> => {
+      try {
+        return await promisify(execFile)(
+          process.execPath,
+          ["scripts/heavy.ts", "--device=sn-far", "echo", "hi"],
+          { cwd: root, timeout: 20_000, env: { ...env, ...extra } },
+        );
+      } catch (error) {
+        return error as { code: number; stderr: string };
+      }
+    };
+    const far = await heavy({});
+    const results = path.join(home, ".cache", "nativium", "remote");
+    const [runner = "", rsync = "", ssh = ""] = readFileSync(log, "utf8")
+      .trim()
+      .split("\n", 3);
+    expect(runner).toMatch(
+      new RegExp(
+        String.raw`^runner env TMPDIR=${results}/\S+-\d+ SN_HEAVY_REMOTE=1 node scripts/heavy.ts --device=sn-far echo hi$`,
+      ),
+    );
+    const folder = /TMPDIR=(\S+)/.exec(runner)?.[1] ?? "";
+    expect(rsync).toBe(`rsync -a far:${folder}/ ${folder}/`);
+    expect(ssh).toBe(`ssh far rm -rf ${folder}`);
+    expect(existsSync(folder)).toBe(true);
+    expect(far.code).toBe(3);
+    const here = await heavy({ NATIVIUM_IOS_HERE: "1" });
+    expect(here.stderr).toContain(
+      "no simulator or Android Virtual Device is named sn-far",
+    );
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "stops a remote run's command when the caller's connection closes",
+  async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+    const marker = path.join(home, "started");
+    const heavy = spawn(
+      process.execPath,
+      ["scripts/heavy.ts", "sh", "-c", `touch ${marker}; sleep 30`],
+      {
+        cwd: root,
+        stdio: ["pipe", "ignore", "ignore"],
+        env: {
+          ...process.env,
+          HOME: home,
+          SN_HEAVY_LOCK: "held",
+          SN_HEAVY_REMOTE: "1",
+        },
+      },
+    );
+    const started = Date.now();
+    while (!existsSync(marker) && Date.now() - started < 10_000)
+      await delay(100);
+    heavy.stdin.end();
+    const code = await new Promise<number | null>((resolve) =>
+      heavy.on("exit", resolve),
+    );
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(code).not.toBe(0);
+  },
+);

@@ -249,6 +249,8 @@ These hooks help a view present, and the host calls each of them on the main thr
 - On iOS, `nativeImage(node, size:)` draws an SVG element into an image, for example the icon of a menu item.
 - On Android, a surface's `page` returns a `NativePage`, which gives the page's view, density, dark mode, reduced motion setting, and safe area.
 
+To present from an element, set `static presents = true` on its `NativeElement` class. The element then keeps the shadow root that its constructor builds, because the content it presents lives there, and mounts the view beside that content instead of in its place. From `viewProps()`, return the props that the element works out for itself, such as the element to present and whether it's open. An `on` function in `viewProps()` takes the view's event instead of the DOM event. Call `refresh()` when one of those props changes. The same pattern builds `<nv-dialog>`, `<nv-popover>`, and `<nv-menu>` from `@nativium/ui`.
+
 ## On the web
 
 A view that you show with `mount()` needs a web version, because a browser has no native code to run. An element's skeleton takes that role, so a view that you only use in an element can leave out `web`. Export a function that fills the element and returns the same three things as `mount()`:

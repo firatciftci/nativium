@@ -77,6 +77,17 @@ it("presents from a command as a native surface, with the events of a modal dial
   ).toBe(false);
 });
 
+it("draws its skeleton with appearance: base", async () => {
+  const app = open();
+  dialogOf(app).style.setProperty("appearance", "base");
+  app.tap(byClass(app, "trigger"));
+  await frame(app);
+  expect(app.surfaces()).toEqual([]);
+  expect(dialogOf(app).open).toBe(true);
+  expect(inner(app).open).toBe(true);
+  expect(log).toEqual(["beforetoggle:open", "toggle:open"]);
+});
+
 it.fails("names the dialog from the host's aria-labelledby", async () => {
   const app = open();
   dialogOf(app).show();

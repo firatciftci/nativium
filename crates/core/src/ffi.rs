@@ -1586,6 +1586,30 @@ pub unsafe extern "C" fn sn_core_set_env(core: *mut SnCore, env: SnEnv) {
     });
 }
 
+/// # Safety
+/// `core` must be live, `name` valid UTF-8, and `values` must point to four 0xRRGGBBAA colors:
+/// light, dark, light with increased contrast, and dark with increased contrast.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_apple_color(
+    core: *mut SnCore,
+    name: SnStr,
+    values: *const u32,
+) {
+    let core = unsafe { &mut *core };
+    let name = unsafe { name.to_string() };
+    let values = unsafe { std::ptr::read_unaligned(values.cast::<[u32; 4]>()) };
+    core.core.set_apple_color(&name, values);
+}
+
+/// # Safety
+/// `core` must be live and `css` valid UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_system_sheet(core: *mut SnCore, css: SnStr) {
+    let core = unsafe { &mut *core };
+    let css = unsafe { css.to_string() };
+    core.core.set_system_sheet(&css);
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Sent {
     print: u64,
@@ -2072,6 +2096,50 @@ pub unsafe extern "C" fn sn_core_set_surface(
 pub unsafe extern "C" fn sn_core_press(core: *mut SnCore, id: u32) {
     let core = unsafe { &mut *core };
     core.core.press((id != u32::MAX).then_some(id));
+}
+
+#[repr(C)]
+pub struct SnTapHighlight {
+    pub color: [f32; 4],
+    pub radii: [f32; 8],
+    pub stroke: f32,
+    pub rects: *const f32,
+    pub rect_count: usize,
+}
+
+thread_local! {
+    static TAP_RECTS: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// # Safety
+/// `core` must be live. `rects` stays valid until the next call on this thread; `rect_count` is 0 when nothing highlights.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_tap_highlight(core: *mut SnCore, id: u32) -> SnTapHighlight {
+    let core = unsafe { &mut *core };
+    let highlight = core.core.tap_highlight(id);
+    TAP_RECTS.with_borrow_mut(|rects| {
+        rects.clear();
+        let Some(highlight) = highlight else {
+            return SnTapHighlight {
+                color: [0.0; 4],
+                radii: [0.0; 8],
+                stroke: 0.0,
+                rects: rects.as_ptr(),
+                rect_count: 0,
+            };
+        };
+        for frame in &highlight.rects {
+            rects.extend([frame.x, frame.y, frame.width, frame.height]);
+        }
+        let color = highlight.color;
+        SnTapHighlight {
+            color: [color.r, color.g, color.b, color.a],
+            radii: highlight.radii,
+            stroke: highlight.stroke,
+            rects: rects.as_ptr(),
+            rect_count: highlight.rects.len(),
+        }
+    })
 }
 
 /// # Safety

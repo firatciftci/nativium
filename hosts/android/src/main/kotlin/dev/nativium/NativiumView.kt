@@ -36,6 +36,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
+import android.widget.FrameLayout
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcher
@@ -78,6 +79,15 @@ public class NativiumView @JvmOverloads public constructor(
   private val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
   internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
+  private val tapHighlight = TapHighlight(context, density)
+  private var isShowPressPending = false
+  private val showPress = Runnable { showTapHighlight() }
+  private val fadeTapHighlight = Runnable { tapHighlight.fade() }
+  private val parking =
+    FrameLayout(context).apply {
+      visibility = INVISIBLE
+      importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
   private var lastScale = density
   private var isHandleDrag = false
   private var resizing = NodeView.NONE
@@ -181,6 +191,7 @@ public class NativiumView @JvmOverloads public constructor(
   override var reducedMotion: Boolean = false
     private set
   private var viewportWidth = -1
+  private var systemSheet: String? = null
   private var viewportHeight = -1
   private var canvasColor = Color.WHITE
   private var themeColor = 0
@@ -271,8 +282,10 @@ public class NativiumView @JvmOverloads public constructor(
       compositor?.preDraw()
       true
     }
+    addView(tapHighlight)
     addView(editor)
     addView(selection)
+    addView(parking)
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
       applyInsets(insets)
       insets
@@ -608,7 +621,7 @@ public class NativiumView @JvmOverloads public constructor(
     fontSize: Float,
     out: FloatArray,
   ): Boolean {
-    val view = nativeViews[id]?.takeIf { it.isAttachedToWindow } ?: return false
+    val view = nativeViews[id]?.also(::park)?.takeIf { it.isAttachedToWindow } ?: return false
     styleNative(id, (nativeStyles[id] ?: NativeStyle()).copy(fontScale = fontSize / 16f))
     fun spec(known: Float, available: Float): Int =
       when {
@@ -625,8 +638,14 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun embedNative(id: Int, view: View?) {
     nativeStyles.remove(id)
+    nativeViews[id]?.takeIf { it !== view && it.parent === parking }?.let(parking::removeView)
     if (view == null) nativeViews.remove(id) else nativeViews[id] = view
     embed(id)
+    view?.let(::park)
+  }
+
+  private fun park(view: View) {
+    if (view.parent == null) parking.addView(view)
   }
 
   override val isDark: Boolean get() = views[0]?.isDark == true
@@ -973,12 +992,18 @@ public class NativiumView @JvmOverloads public constructor(
           host.press(pressed)
           host.dispatch(pressed, "pointerdown", x, y)
           host.sync()
+          isShowPressPending = true
+          postDelayed(showPress, ViewConfiguration.getTapTimeout().toLong())
+          postDelayed(fadeTapHighlight, ViewConfiguration.getLongPressTimeout().toLong())
         }
         longPresses.arm(view, hit, event)
         stranded = touchTarget(view, hit)?.takeUnless { reaches(view, it, event) }
       }
       MotionEvent.ACTION_MOVE -> {
-        if (hypot(event.x - downX, event.y - downY) > touchSlop) isTap = false
+        if (isTap && hypot(event.x - downX, event.y - downY) > touchSlop) {
+          isTap = false
+          endTapHighlight()
+        }
         if (pressed != NodeView.NONE && (x != lastX || y != lastY)) {
           lastX = x
           lastY = y
@@ -988,6 +1013,7 @@ public class NativiumView @JvmOverloads public constructor(
         if (!isTap) longPresses.disarm()
       }
       MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+        endTapHighlight()
         longPresses.disarm()
         if (pressed != NodeView.NONE) release()
       }
@@ -1004,6 +1030,8 @@ public class NativiumView @JvmOverloads public constructor(
       val target = pressed
       lastX = x
       lastY = y
+      if (isTap && isShowPressPending) showTapHighlight()
+      endTapHighlight()
       release("pointerup")
       if (isTap && contains(target, hitTest(surface, x, y))) activate(target, x, y)
     }
@@ -1049,6 +1077,19 @@ public class NativiumView @JvmOverloads public constructor(
 
   private fun hitTest(surface: Int, x: Float, y: Float): Int =
     if (surface == NodeView.NONE) host.hitTest(x, y) else host.hitTestSurface(surface, x, y)
+
+  private fun showTapHighlight() {
+    if (!isShowPressPending || pressed == NodeView.NONE) return
+    isShowPressPending = false
+    tapHighlight.show(host.tapHighlight(pressed))
+  }
+
+  private fun endTapHighlight() {
+    isShowPressPending = false
+    removeCallbacks(showPress)
+    removeCallbacks(fadeTapHighlight)
+    tapHighlight.fade()
+  }
 
   internal fun cancelPress() {
     if (pressed != NodeView.NONE) release()
@@ -1333,6 +1374,7 @@ public class NativiumView @JvmOverloads public constructor(
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     (host.nativeModuleOf("sn.system") as? SystemHost)?.languagesChanged()
+    systemSheet = null
     if (viewportWidth < 0) return
     updateEnv(viewportWidth, viewportHeight)
   }
@@ -1341,7 +1383,7 @@ public class NativiumView @JvmOverloads public constructor(
     val width = MeasureSpec.getSize(widthMeasureSpec)
     val height = MeasureSpec.getSize(heightMeasureSpec)
     setMeasuredDimension(width, height)
-    for (child in listOf(viewport, transitions.layer, editor, selection)) {
+    for (child in listOf(viewport, transitions.layer, tapHighlight, editor, selection)) {
       child.measure(
         MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
         MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
@@ -1352,6 +1394,7 @@ public class NativiumView @JvmOverloads public constructor(
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     viewport.layout(0, 0, r - l, b - t)
     transitions.layer.layout(0, 0, r - l, b - t)
+    tapHighlight.layout(0, 0, r - l, b - t)
     selection.layout(0, 0, r - l, b - t)
     editor.layout(0, 0, r - l, b - t)
   }
@@ -1359,6 +1402,11 @@ public class NativiumView @JvmOverloads public constructor(
   private fun updateEnv(width: Int, height: Int) {
     viewportWidth = width
     viewportHeight = height
+    if (systemSheet == null) {
+      val sheet = MaterialTokens.sheet(context)
+      systemSheet = sheet
+      host.setSystemSheet(sheet)
+    }
     val configuration = resources.configuration
     val dark =
       preferredDark ?: (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)

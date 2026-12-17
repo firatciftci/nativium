@@ -19,7 +19,7 @@ type Props = Record<string, unknown>;
 type Size = { width: number; height: number };
 type Mount = (element: object, props: object) => object | null;
 type Instance = {
-  update: (changed: number, props: Props) => Size;
+  update: (changed: number, props: Props) => void;
   close: () => void;
   on: (type: string, listener: (detail: unknown) => unknown) => () => void;
 };
@@ -111,10 +111,8 @@ export function defineView<Spec extends ViewSpec>(
     const node = nodeIdOf(element) ?? 0;
     let current = props;
     let sent = pick(props);
-    let size: Size = { width: -1, height: -1 };
-    const resize = (next: Size, isForced = false): void => {
-      if (!isForced && next.width === size.width && next.height === size.height)
-        return;
+    let size: Size = { width: 0, height: 0 };
+    const resize = (next: Size): void => {
       size = next;
       setNaturalSize(node, next.width, next.height);
     };
@@ -130,9 +128,10 @@ export function defineView<Spec extends ViewSpec>(
           : undefined;
       }),
     );
-    stops.push(instance.on("resize", (next) => resize(next as Size, true)));
+    stops.push(instance.on("resize", (next) => resize(next as Size)));
     mark({}, sent);
-    resize(instance.update(0, sent));
+    instance.update(0, sent);
+    resize(size);
     const methods: Record<string, unknown> = {};
     for (const method of view.methods)
       methods[method] = (...args: Array<unknown>): unknown =>
@@ -149,7 +148,9 @@ export function defineView<Spec extends ViewSpec>(
         const changed = changes(sent, plain);
         mark(sent, plain);
         sent = plain;
-        if (changed !== 0) resize(instance.update(changed, plain), true);
+        if (changed === 0) return;
+        instance.update(changed, plain);
+        resize(size);
       },
       close: () => {
         for (const stop of stops) stop();
@@ -172,7 +173,6 @@ export function defineView<Spec extends ViewSpec>(
       }
       if (module.isWeb) return web(element, props);
       element.setAttribute(VIEW_ATTRIBUTE, name);
-      flush();
       const mounted = mount(element, props);
       if (mounted == null) return null;
       return {
