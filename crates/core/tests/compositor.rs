@@ -407,3 +407,55 @@ fn filtered_elements_keep_their_animations_on_the_core() {
     assert_eq!(core.compositor(), Vec::new());
     assert!(core.animating());
 }
+
+#[test]
+fn scroll_driven_transforms_export_a_track_on_the_scroller_offset() {
+    let css = ".s { position: relative; height: 160px; overflow-y: auto; } .f { height: 800px; } .a { position: absolute; top: 0; width: 40px; height: 40px; animation: c linear both; animation-timeline: scroll(); } @keyframes c { to { transform: translateY(640px) } }";
+    let strings: Vec<String> = ["div", "class", "s", "f", "a", css]
+        .map(str::to_owned)
+        .to_vec();
+    let mut words = vec![op::ADD_SHEET, 1, 5];
+    for (id, class, parent) in [(2, 2, BODY), (3, 3, 2), (4, 4, 2)] {
+        words.extend([
+            op::CREATE_ELEMENT,
+            id,
+            0,
+            op::SET_ATTR,
+            id,
+            1,
+            class,
+            op::INSERT,
+            parent,
+            id,
+            op::NONE,
+        ]);
+    }
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        ..Env::default()
+    });
+    core.apply(&words, &strings).expect("ops apply");
+    core.update();
+    core.tick(100.0);
+    core.set_scroll(2, 0.0, 40.0);
+    core.tick(200.0);
+    let tracks = core.compositor();
+    let track = tracks
+        .iter()
+        .find(|track| track.node == 4)
+        .expect("a scroll track");
+    assert_eq!((track.scroller, track.vertical), (2, true));
+    assert_eq!(track.period, 640.0);
+    for (time, offset) in [(300.0, 320.0f32), (400.0, 600.0), (500.0, 100.0)] {
+        core.set_scroll(2, 0.0, offset);
+        core.tick(time);
+        assert_eq!(
+            core.css_value(4, "transform"),
+            Some(format!("matrix(1, 0, 0, 1, 0, {offset})"))
+        );
+        assert!(close(at(track, f64::from(offset), 7), offset), "{offset}");
+    }
+    assert!(core.compositor().is_empty());
+}

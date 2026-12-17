@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <tuple>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1143,6 +1144,8 @@ struct Host {
   int32_t nextFrame = 1;
   bool frameRequested = false;
   std::unordered_map<uint32_t, std::pair<float, float>> scrolls;
+  std::map<uint32_t, std::pair<float, float>> untaken;
+  std::vector<std::tuple<uint32_t, float, float>> requested;
   int depth = 0;
   int taskDepth = 0;
   bool printing = false;
@@ -1204,8 +1207,22 @@ struct Host {
       wakeWhenDue();
       return;
     }
+    askFrame();
+  }
+
+  void askFrame() {
+    if (frameRequested) return;
     frameRequested = true;
     env()->CallVoidMethod(owner, requestFrame);
+  }
+
+  void takeScrolls() {
+    if (untaken.empty()) return;
+    auto taken = std::move(untaken);
+    untaken.clear();
+    bool moved = false;
+    for (const auto& [id, offset] : taken) moved |= sn_core_set_scroll(core, id, offset.first, offset.second);
+    if (moved) sync(true);
   }
 
   void wakeWhenDue() {
@@ -1223,9 +1240,12 @@ struct Host {
     for (size_t i = 0; i < list.count; ++i) {
       const SnTrack& track = list.tracks[i];
       size_t stride = track.property == 0 ? 9 : 1;
+      bool scrolled = track.scroller != NONE;
+      auto [scrollX, scrollY] = scrollOf(track.scroller);
       data.insert(data.end(), {static_cast<double>(track.node), static_cast<double>(track.property),
-                               static_cast<double>(track.count), track.begin + base, track.period, track.repeat,
-                               track.has_after ? 1.0 : 0.0});
+                               static_cast<double>(track.count), scrolled ? track.begin : track.begin + base, track.period,
+                               track.repeat, track.has_after ? 1.0 : 0.0, scrolled ? static_cast<double>(track.scroller) : -1.0,
+                               track.vertical ? 1.0 : 0.0, std::fabs(track.vertical ? scrollY : scrollX)});
       if (track.count == 0) continue;
       data.insert(data.end(), track.before, track.before + stride);
       if (track.has_after) data.insert(data.end(), track.after, track.after + stride);
@@ -1383,6 +1403,12 @@ struct Host {
     for (size_t i = 0; i < changes.count; ++i) take(changes.nodes[i], sn_commit_node_data(commit, i), images);
     SnIds captures = sn_commit_stale_captures(commit);
     stale.insert(captures.ptr, captures.ptr + captures.len);
+    for (size_t i = 0; i < sn_commit_scroll_count(commit); ++i) {
+      uint32_t id = 0;
+      float offset[2] = {0, 0};
+      sn_commit_scroll(commit, i, &id, offset);
+      requested.emplace_back(id, offset[0], offset[1]);
+    }
     for (size_t i = 0; i < sn_commit_snap_count(commit); ++i) {
       uint32_t id = 0;
       const SnSnap* snap = sn_commit_snap(commit, i, &id);
@@ -1623,6 +1649,9 @@ struct Host {
       deliver();
       if (playsTracks) sendTracks(commit);
       sn_commit_free(commit);
+      for (auto [id, x, y] : std::exchange(requested, {})) {
+        env()->CallVoidMethod(owner, scrollTo, static_cast<jint>(id), x, y);
+      }
     } while (again || pending);
     syncing = false;
     wake();
@@ -1804,6 +1833,7 @@ struct Host {
     double start = isTask ? now() : 0;
     if (isTask && !frameRequested) sn_core_observe(core, start);
     ++depth;
+    if (isTask) takeScrolls();
     attempt(body);
     if (depth > 1) {
       --depth;
@@ -1893,11 +1923,10 @@ struct Host {
     } else {
       scrolls[id] = {x, y};
     }
+    untaken[id] = {x, y};
     repin();
-    uint32_t flags = sn_core_set_scroll(core, id, x, y) && depth == 0 ? sn_core_tick_scrolled(core, now()) : 0;
-    if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
-    sync(flags & TICK_CHANGED);
-    wake();
+    sync(false);
+    askFrame();
   }
 
   void call(jsi::Runtime& rt, jmethodID method, auto... args) {
@@ -2483,7 +2512,14 @@ struct Host {
         return jsi::Value::undefined();
       });
     };
-    bridge.setProperty(rt, "scrollTo", byOffset("scrollTo", &scrollTo));
+    bridge.setProperty(rt, "scrollTo", function("scrollTo", 3, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 3) return jsi::Value::undefined();
+      auto id = static_cast<uint32_t>(args[0].asNumber());
+      untaken.erase(id);
+      sn_core_request_scroll(core, id, static_cast<float>(args[1].asNumber()), static_cast<float>(args[2].asNumber()));
+      sync(true);
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "scrollBy", byOffset("scrollBy", &scrollBy));
     bridge.setProperty(rt, "type", hostFunction("type", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
@@ -2635,6 +2671,7 @@ struct Host {
 
   void animate(int64_t nanos) {
     if (dialogPaused) {
+      takeScrolls();
       frameRequested = false;
       uint32_t flags = sn_core_tick(core, sinceOrigin(nanos));
       if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
@@ -2652,6 +2689,7 @@ struct Host {
   }
 
   void animateFrame(int64_t nanos) {
+    takeScrolls();
     frameRequested = false;
     dueAt = NAN;
     running.swap(frames);
@@ -3502,11 +3540,6 @@ JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeThemeColor(JNIEnv*, jo
   return argb(sn_core_theme_color(from(handle)->core));
 }
 
-JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
-  Node* node = from(handle)->find(static_cast<uint32_t>(id));
-  return node == nullptr ? 0 : argb(node->data.background);
-}
-
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePieces(JNIEnv* env, jobject, jlong handle, jint id) {
   SnFloats pieces = sn_node_data_pieces(from(handle)->dataOf(static_cast<uint32_t>(id)));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(pieces.len));
@@ -3767,6 +3800,7 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFontsChanged(JNIEnv*, 
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
                                                                       jfloat y) {
+  from(handle)->takeScrolls();
   return static_cast<jint>(sn_core_hit_test(from(handle)->core, x, y));
 }
 
@@ -3803,6 +3837,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSnap(JNIEnv* en
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeHitTestSurface(JNIEnv*, jobject, jlong handle,
                                                                              jint surface, jfloat x, jfloat y) {
+  from(handle)->takeScrolls();
   return static_cast<jint>(sn_core_hit_test_surface(from(handle)->core, static_cast<uint32_t>(surface), x, y));
 }
 

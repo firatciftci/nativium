@@ -88,6 +88,10 @@ export function encode(type: SpecType, value: string, w = "w"): string {
     case "object": {
       return `${w}.obj(${value});`;
     }
+    case "element":
+    case "node": {
+      return `${w}.node(${value});`;
+    }
     case "enum": {
       return `${w}.u8(${w}.index(${type.name}$, ${value}));`;
     }
@@ -397,9 +401,11 @@ export function descriptor(
       ? ""
       : `, view: ${JSON.stringify({
           instance: spec.view.instance,
-          props: spec.view.props.map(({ name, bindable }) => ({
+          props: spec.view.props.map(({ name, bindable, type }) => ({
             name,
             bindable,
+            ...((type.kind === "optional" ? type.inner : type).kind ===
+              "element" && { surface: true }),
           })),
           events: spec.view.events.map((event) => event.name),
           methods: spec.view.methods.map((method) => method.name),

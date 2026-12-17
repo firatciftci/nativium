@@ -24,6 +24,7 @@
     "./alert-dialog": "./src/alert-dialog.ts",
     "./element": "./src/native-element.ts",
     "./elements.css": "./src/elements.css",
+    "./baseline.css": "./src/baseline.css",
     "./svelte": {
       "types": "./src/svelte.d.ts"
     },
