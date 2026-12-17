@@ -1,5 +1,5 @@
-import type { Bindable, Event } from "@nativium/svelte/native";
-import { defineView } from "@nativium/svelte/native";
+import type { Bindable, Event } from "@nativium/core/native";
+import { defineView } from "@nativium/core/native";
 
 export interface SliderChange {
   value: number;
@@ -18,7 +18,4 @@ export interface Slider {
   methods: { reset(): void };
 }
 
-export const { attach: slider, Component: SliderView } = defineView<Slider>(
-  "Slider",
-  { web: async () => import("./WebSlider.svelte") },
-);
+export default defineView<Slider>("Slider");

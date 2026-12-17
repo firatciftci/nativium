@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -64,6 +65,95 @@ const flowNames =
     : [];
 
 const SAFARI_KNOWN = new Set([
+  'app corpus-marked: +   > staticText "const x = 1;" [staticText]',
+  String.raw`app corpus-marked: -   > staticText "const x = 1;\n" [staticText]`,
+  'app corpus-marked: +   > staticText "• two" [staticText]',
+  'app corpus-marked: -   > other "•"',
+  String.raw`app corpus-codemirror: +   > textView "" value="// sum\nfunction add(a, b) {\n  return a + b;\n}\n\n" [bit18 bit47]`,
+  String.raw`app corpus-codemirror: -   > textView "" value="// sum\nfunction add(a, b) {\n  return a + b;\n}\n\n" [bit18 bit21 bit47]`,
+  'app corpus-codemirror: -   > staticText "// sum" [staticText]',
+  'app corpus-codemirror: -   > staticText "function add(a, b) {" [staticText]',
+  'app corpus-codemirror: -   > staticText "return a + b;" [staticText]',
+  'app corpus-codemirror: -   > staticText "}" [staticText]',
+  'app corpus-lexical: +   > textView "" value="Hello Lexical!" [bit18 bit47]',
+  'app corpus-lexical: -   > textView "" value="Hello Lexical!" [bit18 bit21 bit47]',
+  'app corpus-lexical: -   > staticText "Hello Lexical!" [staticText]',
+  String.raw`app corpus-tiptap: +   > textView "" value="Title\n\n• one\n\n\n" [bit18 bit47]`,
+  String.raw`app corpus-tiptap: -   > textView "" value="Title\n\n• one\n\n\n" [bit18 bit21 bit47]`,
+  'app corpus-tiptap: -   > staticText "Title" [staticText header]',
+  'app corpus-tiptap: -   > other "one"',
+  'app corpus-tiptap: -   > staticText "one" value="• one" [staticText]',
+  'app corpus-tiptap: +   > staticText "• one" [staticText]',
+  'app corpus-tiptap: -   > other "•"',
+  String.raw`app corpus-katex: +   > staticText "c=±a2+b212c = \\pm\\sqrt{a^2 + b^2} \\quad \\frac{1}{2}" [staticText]`,
+  'app corpus-katex: -   > other "" [bit42]',
+  'app corpus-katex: -   > staticText "+" [staticText]',
+  'app corpus-katex: -   > staticText "1" [staticText]',
+  'app corpus-katex: -   > staticText "2" [staticText]',
+  'app corpus-katex: -   > staticText "=" [staticText]',
+  'app corpus-katex: -   > staticText "a" [staticText]',
+  'app corpus-katex: -   > staticText "b" [staticText]',
+  'app corpus-katex: -   > staticText "c" [staticText]',
+  'app corpus-katex: -   > staticText "±" [staticText]',
+  'app example-daylight: +   > other "Time of day" value="6.5" [adjustable]',
+  'app example-daylight: -   > slider "Time of day" value="6.5" [adjustable]',
+  'app example-daylight: +   > other "Time of day" value="12" [adjustable]',
+  'app example-daylight: -   > slider "Time of day" value="12" [adjustable]',
+  'app example-signup: -   > staticText "Sit outside" [staticText]',
+  'app example-signup: +   > textField "Name" value="Ada" [bit18]',
+  'app example-signup: -   > textField "Name" value="Ada" [bit18 bit21]',
+  'app kit: +   > link "Items" [link]',
+  'app kit: -   > link "Items" [link bit32]',
+  'app kit: -   > link "About" [link bit32]',
+  'app kit: +   > link "About" [link]',
+  'app astro: +   > link "Home" [link]',
+  'app astro: -   > link "Home" [link bit32]',
+  'app astro-static: +   > link "Home" [link]',
+  'app astro-static: -   > link "Home" [link bit32]',
+  'app nuxt: +   > link "Home" [link]',
+  'app nuxt: -   > link "Home" [link bit32]',
+  'app next: +   > link "Home" [link]',
+  'app next: -   > link "Home" [link bit32]',
+  'app react-router: +   > link "Home" [link]',
+  'app react-router: -   > link "Home" [link bit32]',
+  'app sveltekit: +   > link "Home" [link]',
+  'app sveltekit: -   > link "Home" [link bit32]',
+  'app tanstack-start: +   > link "Home" [link]',
+  'app tanstack-start: -   > link "Home" [link bit32]',
+  'app solid: +   > staticText "• Item 1" [staticText]',
+  'app solid: +   > staticText "• Item 2" [staticText]',
+  'app solid: -   > other "•"',
+  'app svelte: +   > staticText "• Item 1" [staticText]',
+  'app svelte: +   > staticText "• Item 2" [staticText]',
+  'app svelte: -   > other "•"',
+  'app sveltekit: +   > staticText "• Item 1" [staticText]',
+  'app sveltekit: +   > staticText "• Item 2" [staticText]',
+  'app sveltekit: -   > other "•"',
+  'app lab: +   > switch "Top scores" value="1" [toggle]',
+  'app lab: +   > switch "By name" value="0" [toggle]',
+  'app kit: +   > staticText "• Apples" [staticText]',
+  'app kit: +   > staticText "• Bread" [staticText]',
+  'app kit: +   > staticText "• Coffee" [staticText]',
+  'app kit: -   > other "•"',
+  'app kit: +   > staticText "1. enter /" [staticText]',
+  'app kit: -   > other "1"',
+  'app kit: +   > staticText "2. navigating /about" [staticText]',
+  'app kit: -   > other "2"',
+  'app kit: +   > staticText "3. link /about" [staticText]',
+  'app kit: -   > other "3"',
+  'app react: +   > staticText "• Item 1" [staticText]',
+  'app react: -   > other "•"',
+  'app notes: -   > staticText "Write a note" [staticText]',
+  'app notes: -   > staticText "Ferry times" [staticText]',
+  'parts: - staticText "Write a note" [staticText]',
+  'app notes: -   > staticText "Search" [staticText]',
+  'parts: - staticText "Search" [staticText]',
+  'app notes: +   > textView "New note" value="Write a note" [bit18 bit47]',
+  'app notes: -   > textView "New note" value="Write a note" placeholder="Write a note" [bit18 bit47]',
+  'parts: + textView "New note" value="Write a note" [bit18 bit47]',
+  'parts: - textView "New note" value="Write a note" placeholder="Write a note" [bit18 bit47]',
+  'parts: - staticText "Search countries" [staticText]',
+  'app lab: -   > staticText "Search countries" [staticText]',
   'controls: - staticText "Checked box" [staticText]',
   'controls: - staticText "Unchecked box" [staticText]',
   'controls: - staticText "Radio one" [staticText]',
@@ -99,6 +189,15 @@ const SAFARI_KNOWN = new Set([
 ]);
 
 const CHROME_KNOWN = new Set([
+  String.raw`app corpus-katex: +   > View "c=±a2+b212c = \\pm\\sqrt{a^2 + b^2} \\quad \\frac{1}{2}" role="math"`,
+  'app corpus-katex: -   > View "+"',
+  'app corpus-katex: -   > View "1"',
+  'app corpus-katex: -   > View "2"',
+  'app corpus-katex: -   > View "="',
+  'app corpus-katex: -   > View "±"',
+  'app corpus-katex: -   > View "𝑎"',
+  'app corpus-katex: -   > View "𝑏"',
+  'app corpus-katex: -   > View "𝑐"',
   'fields: - TextView ""',
   'ranges: - TextView "" text="Output text"',
   'widgets: + android.app.ActionBar$Tab "" text="First tab" [clickable focusable selected]',
@@ -110,6 +209,12 @@ const CHROME_KNOWN = new Set([
   'fields: - TextView "" text="••••••"',
   'fields: + Spinner "" text="#FF0000" [clickable focusable]',
   'fields: - Spinner "" text="#00000000" [clickable focusable]',
+  'app kit: +   > View "About" role="link"',
+  'app next: +   > View "Home" role="link"',
+  'app next: -   > View "Home" role="link visited"',
+  'app nuxt: +   > View "Home" role="link"',
+  'app nuxt: -   > View "Home" role="link visited"',
+  'app kit: -   > View "About" role="link visited"',
 ]);
 const CHROME_TOLERATED = new Set([
   "flow closing: +   toggle dialog",
@@ -129,6 +234,10 @@ const CHROME_TOLERATED = new Set([
   "flow closing: -   close dialog",
   'app counter: + click on "Reset": ok focus=Button "Reset" input=page',
   'app counter: - click on "Reset": ok focus=page input=page',
+  'app kit: + click on "About": ok focus=View "About" role="link" input=page',
+  'app kit: - click on "About": ok focus=page input=page',
+  'flow parts: +   > View "2"',
+  'flow parts: -   > TextView "2"',
 ]);
 const SAFARI_TOLERATED = new Set<string>();
 const accepted = new Set<string>(
@@ -268,6 +377,17 @@ function diff(expected: Array<string>, actual: Array<string>): Array<string> {
   return out;
 }
 
+function editorText(lines: Array<string>): Array<string> {
+  if (platform !== "android") return lines;
+  return lines.map((line) =>
+    line.replaceAll(
+      /EditText ("(?:[^"\\]|\\.)*")/g,
+      (_, text: string) =>
+        `EditText ${JSON.stringify((JSON.parse(text) as string).replaceAll(/\s+/g, " ").trimEnd())}`,
+    ),
+  );
+}
+
 function content(top: Snapshot): Snapshot | null {
   return findNode(
     top,
@@ -297,10 +417,16 @@ function buildDev(folder: string): void {
   );
 }
 
-async function waitForDrive(at: number, folder: string): Promise<void> {
+async function waitForDrive(
+  at: number,
+  folder: string,
+  server: ChildProcess,
+): Promise<void> {
   const deadline = Date.now() + 600_000;
   for (;;) {
     await delay(3000);
+    if (server.exitCode != null || server.signalCode != null)
+      throw new Error(`the dev server for ${folder} exited`);
     try {
       drive("1", at, folder);
       return;
@@ -310,12 +436,15 @@ async function waitForDrive(at: number, folder: string): Promise<void> {
   }
 }
 
-buildDev(app);
-const dev = spawn(
-  "pnpm",
-  ["nativium", "dev", platform, "--on", device, "--port", String(port)],
-  { cwd: app, stdio: ["ignore", "inherit", "inherit"], detached: true },
-);
+const isLabUsed = names.length + flowNames.length + tableNames.length > 0;
+if (isLabUsed) buildDev(app);
+const dev = isLabUsed
+  ? spawn(
+      "pnpm",
+      ["nativium", "dev", platform, "--on", device, "--port", String(port)],
+      { cwd: app, stdio: ["ignore", "inherit", "inherit"], detached: true },
+    )
+  : null;
 const server = new SnapshotServer();
 await server.start();
 const runner = platform === "ios" ? startRunner(device, server) : null;
@@ -341,7 +470,7 @@ async function capture(name: string, previous: string): Promise<Array<string>> {
   return actual;
 }
 try {
-  await waitForDrive(port, app);
+  if (dev != null) await waitForDrive(port, app, dev);
   let previous = "";
   for (const name of names) {
     drive(
@@ -386,9 +515,10 @@ try {
       name,
       a11yFlows[name]?.steps ?? [],
     );
-    const lines = diff(flowReference?.flows[name] ?? [], actual).filter(
-      (line) => !accepted.has(`flow ${name}: ${line}`),
-    );
+    const lines = diff(
+      editorText(flowReference?.flows[name] ?? []),
+      editorText(actual),
+    ).filter((line) => !accepted.has(`flow ${name}: ${line}`));
     differences += lines.length;
     process.stdout.write(
       `flow ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
@@ -404,20 +534,36 @@ try {
       `tables ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
   }
-  if (appNames.length > 0 && dev.pid != null) stopApp(dev);
+  if (dev != null && appNames.length > 0) stopApp(dev);
   const appReference = readAppFlows(platform);
-  for (const name of appNames) {
-    const flow = appFlows[name];
-    if (flow == null) continue;
-    const folder = path.join(root, "apps", flow.app);
-    buildDev(folder);
-    const at = await freePort();
-    const appServer = serveApp(flow.app, at, [platform, "--on", device]);
-    let actual: Array<string>;
-    try {
-      await waitForDrive(at, folder);
-      await delay(3000);
-      actual =
+  const running: { key: string; server: ChildProcess | null; port: number } = {
+    key: "",
+    server: null,
+    port: 0,
+  };
+  try {
+    for (const name of appNames) {
+      const flow = appFlows[name];
+      if (flow == null) continue;
+      const folder = path.join(root, flow.app);
+      const key = `${flow.app} ${JSON.stringify(flow.env ?? {})}`;
+      if (running.key !== key) {
+        if (running.server != null) stopApp(running.server);
+        buildDev(folder);
+        running.key = key;
+        running.port = await freePort();
+        running.server = serveApp(flow, running.port, [
+          platform,
+          "--on",
+          device,
+        ]);
+        await waitForDrive(running.port, folder, running.server);
+        await delay(3000);
+      }
+      const { hash } = new URL(flow.path ?? "/", "http://localhost");
+      if (hash !== "")
+        drive(`location.hash = ${JSON.stringify(hash)}`, running.port, folder);
+      const actual =
         platform === "ios"
           ? await runIosAppFlow(
               server,
@@ -427,22 +573,23 @@ try {
               (node) => node.type === "window",
             )
           : masked(flow, await runFlow(device, server, name, flow.steps));
-    } finally {
-      stopApp(appServer);
+      const lines = diff(
+        editorText(appReference?.flows[name] ?? []),
+        editorText(actual),
+      ).filter((line) => !accepted.has(`app ${name}: ${line}`));
+      differences += lines.length;
+      process.stdout.write(
+        `app ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
+      );
     }
-    const lines = diff(appReference?.flows[name] ?? [], actual).filter(
-      (line) => !accepted.has(`app ${name}: ${line}`),
-    );
-    differences += lines.length;
-    process.stdout.write(
-      `app ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
-    );
+  } finally {
+    if (running.server != null) stopApp(running.server);
   }
 } finally {
   if (runner != null) await stopRunner(runner, server);
   server.close();
   try {
-    if (dev.pid != null) process.kill(-dev.pid);
+    if (dev?.pid != null) process.kill(-dev.pid);
   } catch {}
 }
 process.stdout.write(

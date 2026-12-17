@@ -73,6 +73,18 @@ export type NativeCore = {
     width?: number | null,
     insets?: Array<number> | null,
   ) => void;
+  setViewMeasure: (
+    measure:
+      | ((
+          node: number,
+          knownWidth: number,
+          knownHeight: number,
+          availableWidth: number,
+          availableHeight: number,
+          fontSize: number,
+        ) => Array<number> | null)
+      | null,
+  ) => void;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
   snap: (
@@ -85,6 +97,7 @@ export type NativeCore = {
   query: (scope: number, selector: string) => Array<number> | null;
   matches: (id: number, selector: string, scope: number) => boolean | null;
   mediaMatches: (query: string, scope: number) => boolean;
+  themeColor: () => string | null;
   beginPrint: (
     width: number,
     height: number,

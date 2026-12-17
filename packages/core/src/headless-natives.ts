@@ -84,6 +84,18 @@ type SurfaceCore = {
     width?: number | null,
     insets?: Array<number> | null,
   ) => void;
+  setViewMeasure: (
+    measure:
+      | ((
+          node: number,
+          knownWidth: number,
+          knownHeight: number,
+          availableWidth: number,
+          availableHeight: number,
+          fontSize: number,
+        ) => Array<number> | null)
+      | null,
+  ) => void;
 };
 
 type Screen = { width: number; height: number; safeArea?: Array<number> };
@@ -211,6 +223,42 @@ export class HeadlessNatives implements HeadlessNativeTools {
     for (const [name, stub] of Object.entries(modules)) this.module(name, stub);
     for (const [name, stub] of Object.entries(views))
       this.viewStubs.set(name, stub);
+    core.setViewMeasure((node, knownWidth, knownHeight, width, height, size) =>
+      this.measure(
+        node,
+        knownWidth < 0 ? width : knownWidth,
+        knownHeight < 0 ? height : knownHeight,
+        size,
+      ),
+    );
+  }
+
+  private measure(
+    node: number,
+    width: number,
+    height: number,
+    fontSize: number,
+  ): Array<number> | null {
+    for (const view of this.specViews) {
+      if (this.elements?.idOf(view.element) !== node) continue;
+      const measure = this.viewStubs.get(view.name)?.measure as
+        | ((
+            this: HeadlessViewContext,
+            width: number,
+            height: number,
+            fontSize: number,
+          ) => { width: number; height: number })
+        | undefined;
+      if (measure == null) return null;
+      const size = measure.call(
+        { props: view.props, emit: () => {} },
+        width,
+        height,
+        fontSize,
+      );
+      return [size.width, size.height];
+    }
+    return null;
   }
 
   private observeWeb(name: string, member: string, isActive: boolean): void {

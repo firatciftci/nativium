@@ -1,10 +1,10 @@
+import type { Capabilities } from "@nativium/core/internal/build";
 import type {
   AppConfig,
   KotlinView,
   Spec,
   SwiftView,
 } from "@nativium/core/internal/specs";
-import type { Capabilities } from "@nativium/vite/integration";
 import {
   FAMILIES,
   generateKotlin,
@@ -31,6 +31,7 @@ export type Linked = Merged & {
   families: Array<string>;
   specs: Array<LinkedSpec>;
   files: Array<string>;
+  excluded: Array<string>;
 };
 
 const SKIPPED = new Set(["node_modules", "dist", "build", "test", "tests"]);
@@ -319,9 +320,39 @@ function addSpecs(
   }
 }
 
+function specTypes(spec: Spec): RegExp {
+  const type = pascal(spec.name);
+  const names = [
+    `${type}Spec`,
+    `${type}ViewSpec`,
+    `${type}ContentSpec`,
+    ...spec.classes.map((owner) => `${owner.name}Spec`),
+  ];
+  return new RegExp(String.raw`\b(?:${names.join("|")})\b`);
+}
+
+function unusedFiles(
+  files: Array<string>,
+  used: Array<Spec>,
+  unused: Array<Spec>,
+): Array<string> {
+  if (unused.length === 0) return [];
+  const usedTypes = used.map((spec) => specTypes(spec));
+  const unusedTypes = unused.map((spec) => specTypes(spec));
+  return files.filter((file) => {
+    if (!file.endsWith(".swift") && !file.endsWith(".kt")) return false;
+    const text = readFileSync(file, "utf8");
+    return (
+      unusedTypes.some((pattern) => pattern.test(text)) &&
+      usedTypes.every((pattern) => !pattern.test(text))
+    );
+  });
+}
+
 type LinkedPackage = {
   source: Source;
   specs: Array<{ file: string; spec: Spec }>;
+  excluded: Array<string>;
   ios: { sources: string; files: Array<string> } | null;
   android: { sources: string; files: Array<string> } | null;
 };
@@ -345,17 +376,40 @@ function linkPackage(
     specs.some(({ spec }) => capabilities.specs.includes(spec.name));
   if (!isUsed) return null;
   const hasSpecs = specs.length > 0;
+  const isKept = (spec: Spec): boolean =>
+    capabilities == null || isRoot || capabilities.specs.includes(spec.name);
+  const kept = specs.filter(({ spec }) => isKept(spec));
+  const dropped = specs.filter(({ spec }) => !isKept(spec));
+  const ios = hasSpecs
+    ? nativeFiles(directory, native?.ios?.sources, "ios")
+    : null;
+  const android = hasSpecs
+    ? nativeFiles(directory, native?.android?.sources, "android")
+    : null;
+  const excluded = unusedFiles(
+    [...(ios?.files ?? []), ...(android?.files ?? [])],
+    kept.map(({ spec }) => spec),
+    dropped.map(({ spec }) => spec),
+  );
+  const keep = (
+    found: { sources: string; files: Array<string> } | null,
+  ): { sources: string; files: Array<string> } | null =>
+    found == null
+      ? null
+      : {
+          ...found,
+          files: found.files.filter((file) => !excluded.includes(file)),
+        };
   return {
     source: {
       origin: `${own.name ?? directory}'s package.json`,
       directory,
       config: native ?? {},
     },
-    specs,
-    ios: hasSpecs ? nativeFiles(directory, native?.ios?.sources, "ios") : null,
-    android: hasSpecs
-      ? nativeFiles(directory, native?.android?.sources, "android")
-      : null,
+    specs: kept,
+    excluded,
+    ios: keep(ios),
+    android: keep(android),
   };
 }
 
@@ -415,6 +469,7 @@ export function link(
     families,
     specs: [],
     files,
+    excluded: packages.flatMap((item) => item.excluded),
   };
   for (const item of packages)
     addSpecs(

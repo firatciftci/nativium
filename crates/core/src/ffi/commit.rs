@@ -1,0 +1,774 @@
+use std::sync::Arc;
+
+use rustc_hash::FxHashMap as HashMap;
+
+use super::{
+    Frames, PaintBuffers, SN_EFFECT_TEXT, SnBorderImage, SnBytes, SnChanges, SnClip, SnCore,
+    SnFloats, SnIds, SnMask, SnNode, SnPaint, SnStop, SnStr, SnSvg, SnSvgCommand, SnSvgPath,
+    SnTextPaint, SnTrack, SnTracks, TextBuffers, export_svg, padded, paint_of, shifted, svg_path,
+    text_paint_of,
+};
+use crate::Core;
+use crate::vector::{Command, DisplayList, GroupFilter, MaskImage, span};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    Off,
+    Full,
+    On,
+}
+
+struct PaintPart {
+    _buffers: PaintBuffers,
+    _urls: Vec<Box<str>>,
+    filters: Vec<GroupFilter>,
+    paint: SnPaint,
+}
+
+struct TextPart {
+    _buffers: TextBuffers,
+    paint: SnTextPaint,
+}
+
+struct SvgPart {
+    _list: Box<DisplayList>,
+    _commands: Vec<Command>,
+    _commands_out: Vec<SnSvgCommand>,
+    _clips: Vec<SnSvgPath>,
+    _stops: Vec<SnStop>,
+    svg: SnSvg,
+}
+
+struct ClipPart {
+    _list: Box<DisplayList>,
+    paths: Vec<SnSvgPath>,
+    levels: Vec<usize>,
+}
+
+pub type Committed = HashMap<u32, Arc<SnNodeData>>;
+
+pub struct SnNodeData {
+    keys: [u64; 5],
+    _strings: Vec<Box<str>>,
+    attributes: Vec<(String, String)>,
+    paint: Option<Arc<PaintPart>>,
+    text: Option<Arc<TextPart>>,
+    svg: Option<Arc<SvgPart>>,
+    clip: Option<Arc<ClipPart>>,
+    mask: Option<Arc<MaskImage>>,
+    pieces: Arc<[f32]>,
+}
+
+pub struct SnSvgImage(SvgPart);
+
+pub struct SnCommit {
+    nodes: Vec<SnNode>,
+    data: Vec<Arc<SnNodeData>>,
+    removed: Vec<u32>,
+    stale: Vec<u32>,
+    wanted_images: String,
+    _tracks: Vec<crate::compositor::Track>,
+    sn_tracks: Vec<SnTrack>,
+    a11y: Vec<u8>,
+    a11y_full: bool,
+}
+
+unsafe impl Send for PaintPart {}
+unsafe impl Sync for PaintPart {}
+unsafe impl Send for TextPart {}
+unsafe impl Sync for TextPart {}
+unsafe impl Send for SvgPart {}
+unsafe impl Sync for SvgPart {}
+unsafe impl Send for ClipPart {}
+unsafe impl Sync for ClipPart {}
+unsafe impl Send for SnNodeData {}
+unsafe impl Sync for SnNodeData {}
+unsafe impl Send for SnCommit {}
+unsafe impl Send for SnSvgImage {}
+
+impl SnCommit {
+    pub fn changed(&self) -> usize {
+        self.nodes.len() + self.removed.len()
+    }
+
+    pub fn wanted_images(&self) -> impl Iterator<Item = &str> {
+        self.wanted_images.split('\n').filter(|url| !url.is_empty())
+    }
+}
+
+static EMPTY: std::sync::LazyLock<SnNodeData> = std::sync::LazyLock::new(|| SnNodeData {
+    keys: [0; 5],
+    _strings: Vec::new(),
+    attributes: Vec::new(),
+    paint: None,
+    text: None,
+    svg: None,
+    clip: None,
+    mask: None,
+    pieces: Arc::from([]),
+});
+
+/// # Safety
+/// `core` must be live. Returns the data last committed for `id`, borrowed from `core` until the
+/// next commit, or null when `id` has never been committed. The `sn_node_data_*` readers answer
+/// a null pointer as a node without data.
+pub unsafe fn committed_data(core: *mut SnCore, id: u32) -> *const SnNodeData {
+    let core = unsafe { &*core };
+    core.committed
+        .get(&id)
+        .map_or(std::ptr::null(), Arc::as_ptr)
+}
+
+fn keep(strings: &mut Vec<Box<str>>, text: SnStr) -> SnStr {
+    if text.ptr.is_null() {
+        return SnStr::EMPTY;
+    }
+    let owned: Box<str> = unsafe { text.to_string() }.into_boxed_str();
+    let kept = SnStr::of(&owned);
+    strings.push(owned);
+    kept
+}
+
+fn paint_part(core: &mut Core, frames: &Frames, id: u32) -> PaintPart {
+    let mut buffers = PaintBuffers::default();
+    let shift = frames.subpixels.get(&id).copied().unwrap_or_default();
+    let mut paint = paint_of(core, &mut buffers, id, shift, frames.size(id));
+    let mut urls = Vec::new();
+    for layer in &mut buffers.layers {
+        layer.url = keep(&mut urls, layer.url);
+    }
+    paint.border_image.layer.url = keep(&mut urls, paint.border_image.layer.url);
+    let filters = core
+        .filter_steps(id)
+        .map_or_else(Vec::new, |(steps, _)| steps.into_iter().cloned().collect());
+    PaintPart {
+        _buffers: buffers,
+        _urls: urls,
+        filters,
+        paint,
+    }
+}
+
+fn text_part(core: &mut Core, id: u32) -> TextPart {
+    let mut buffers = TextBuffers::default();
+    let paint = text_paint_of(core, &mut buffers, id);
+    TextPart {
+        _buffers: buffers,
+        paint,
+    }
+}
+
+fn svg_part(core: &mut Core, id: u32) -> SvgPart {
+    core.frame_update();
+    let key = core.svg_key(id);
+    let (list, commands, origin) = match core.run_drawing(id) {
+        Some((list, commands, origin)) => (Some(Box::new(list.clone())), commands, origin),
+        None => {
+            let list = core.drawing(id).map(|list| Box::new(list.clone()));
+            let commands = list
+                .as_ref()
+                .map_or_else(Vec::new, |list| list.commands.clone());
+            (list, commands, [0.0, 0.0])
+        }
+    };
+    exported(list, commands, origin, key)
+}
+
+fn exported(
+    list: Option<Box<DisplayList>>,
+    commands: Vec<Command>,
+    origin: [f32; 2],
+    key: u64,
+) -> SvgPart {
+    let mut out = Vec::new();
+    let mut clips = Vec::new();
+    let mut stops = Vec::new();
+    let svg = export_svg(
+        list.as_deref(),
+        &commands,
+        origin,
+        key,
+        &mut out,
+        &mut clips,
+        &mut stops,
+    );
+    SvgPart {
+        _list: list.unwrap_or_default(),
+        _commands: commands,
+        _commands_out: out,
+        _clips: clips,
+        _stops: stops,
+        svg,
+    }
+}
+
+fn clip_part(core: &mut Core, frames: &Frames, id: u32) -> ClipPart {
+    core.frame_update();
+    let shift = frames.subpixels.get(&id).copied().unwrap_or_default();
+    let Some((list, levels)) = core.svg_clip(id) else {
+        return ClipPart {
+            _list: Box::default(),
+            paths: Vec::new(),
+            levels: Vec::new(),
+        };
+    };
+    let list = Box::new(list.clone());
+    let levels = levels.to_vec();
+    let mut paths = Vec::new();
+    let mut counts = Vec::new();
+    for &level in &levels {
+        counts.push(level.1);
+        paths.extend(
+            list.clips[span(level)]
+                .iter()
+                .map(|shape| shifted(svg_path(&list, shape), shift)),
+        );
+    }
+    ClipPart {
+        _list: list,
+        paths,
+        levels: counts,
+    }
+}
+
+fn attributes_of(core: &Core, id: u32) -> Vec<(String, String)> {
+    let Some(element) = core.tree().element(id) else {
+        return Vec::new();
+    };
+    let mut attributes = element.attrs.clone();
+    if element.tag == "textarea" && !element.svg && element.attr("value").is_none() {
+        attributes.push(("value".to_string(), core.tree().child_text(id)));
+    }
+    attributes
+}
+
+fn reused<T: ?Sized>(
+    previous: Option<&SnNodeData>,
+    key: usize,
+    value: u64,
+    part: impl Fn(&SnNodeData) -> Option<Arc<T>>,
+) -> Option<Arc<T>> {
+    previous
+        .filter(|previous| previous.keys[key] == value)
+        .and_then(part)
+}
+
+fn data_of(
+    core: &mut Core,
+    frames: &Frames,
+    node: &mut SnNode,
+    previous: Option<&SnNodeData>,
+) -> SnNodeData {
+    let id = node.id;
+    let mut strings = Vec::new();
+    node.tag = keep(&mut strings, node.tag);
+    node.text = keep(&mut strings, node.text);
+    node.image = keep(&mut strings, node.image);
+    node.font.family = keep(&mut strings, node.font.family);
+    node.font.features = keep(&mut strings, node.font.features);
+    node.placeholder_font.family = keep(&mut strings, node.placeholder_font.family);
+    node.placeholder_font.features = keep(&mut strings, node.placeholder_font.features);
+    let keys = [
+        node.effects_key,
+        node.svg,
+        node.clip,
+        node.mask,
+        node.pieces,
+    ];
+    let paint = (node.effects & !SN_EFFECT_TEXT != 0).then(|| {
+        reused(previous, 0, keys[0], |data| data.paint.clone())
+            .unwrap_or_else(|| Arc::new(paint_part(core, frames, id)))
+    });
+    let text = (node.effects & SN_EFFECT_TEXT != 0).then(|| {
+        reused(previous, 0, keys[0], |data| data.text.clone())
+            .unwrap_or_else(|| Arc::new(text_part(core, id)))
+    });
+    let svg = (node.svg != 0).then(|| {
+        reused(previous, 1, keys[1], |data| data.svg.clone())
+            .unwrap_or_else(|| Arc::new(svg_part(core, id)))
+    });
+    let clip = (node.clip != 0).then(|| {
+        reused(previous, 2, keys[2], |data| data.clip.clone())
+            .unwrap_or_else(|| Arc::new(clip_part(core, frames, id)))
+    });
+    let mask = (node.mask != 0)
+        .then(|| {
+            reused(previous, 3, keys[3], |data| data.mask.clone()).or_else(|| {
+                core.frame_update();
+                core.svg_mask(id).cloned().map(Arc::new)
+            })
+        })
+        .flatten();
+    let pieces = if node.pieces == 0 {
+        Arc::from([])
+    } else {
+        reused(previous, 4, keys[4], |data| Some(data.pieces.clone()))
+            .unwrap_or_else(|| Arc::from(frames.pieces.get(&id).map_or(&[][..], Vec::as_slice)))
+    };
+    SnNodeData {
+        keys,
+        _strings: strings,
+        attributes: attributes_of(core, id),
+        paint,
+        text,
+        svg,
+        clip,
+        mask,
+        pieces,
+    }
+}
+
+pub fn commit(
+    core: &mut Core,
+    frames: &mut Frames,
+    mut committed: Option<&mut Committed>,
+    reader: Option<&mut Reader>,
+    changes: bool,
+    tracks: bool,
+) -> SnCommit {
+    let mut out = SnCommit {
+        nodes: Vec::new(),
+        data: Vec::new(),
+        removed: Vec::new(),
+        stale: Vec::new(),
+        wanted_images: String::new(),
+        _tracks: Vec::new(),
+        sn_tracks: Vec::new(),
+        a11y: Vec::new(),
+        a11y_full: false,
+    };
+    if changes {
+        frames.collect(core);
+        out.nodes = frames.nodes.clone();
+        out.data.reserve(out.nodes.len());
+        for node in &mut out.nodes {
+            let previous = committed
+                .as_deref()
+                .and_then(|committed| committed.get(&node.id).cloned());
+            let data = Arc::new(data_of(core, frames, node, previous.as_deref()));
+            if let Some(committed) = committed.as_deref_mut() {
+                committed.insert(node.id, data.clone());
+            }
+            out.data.push(data);
+        }
+        out.removed = frames.removed.clone();
+        if let Some(committed) = committed {
+            for id in &out.removed {
+                committed.remove(id);
+            }
+        }
+        out.stale = frames.stale.clone();
+        out.wanted_images = core.take_wanted_images().join("\n");
+        match reader {
+            Some(reader) if *reader == Reader::Full => {
+                crate::a11y::wire::tree(core.accessibility(), &mut out.a11y);
+                core.accessibility_changes();
+                out.a11y_full = true;
+                *reader = Reader::On;
+            }
+            Some(Reader::On) => {
+                let diff = core.accessibility_changes();
+                crate::a11y::wire::diff(core.accessibility(), &diff, &mut out.a11y);
+            }
+            _ => {}
+        }
+    }
+    if tracks {
+        out._tracks = core.compositor();
+        out.sn_tracks = out
+            ._tracks
+            .iter()
+            .map(|track| SnTrack {
+                node: track.node,
+                property: track.property,
+                count: track.times.len() as u32,
+                times: track.times.as_ptr(),
+                values: track.values.as_ptr(),
+                has_after: !track.after.is_empty(),
+                before: padded(&track.before),
+                after: padded(&track.after),
+                begin: track.begin,
+                period: track.period,
+                repeat: track.repeat,
+            })
+            .collect();
+    }
+    out
+}
+
+/// # Safety
+/// `core` must be live. Collects the frame's changes when `changes` is set and the compositor
+/// tracks when `tracks` is set, into a commit that owns everything it points to. The commit
+/// stays valid until `sn_commit_free`, whatever happens to `core` meanwhile.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_commit(
+    core: *mut SnCore,
+    changes: bool,
+    tracks: bool,
+) -> *mut SnCommit {
+    let SnCore {
+        core,
+        frames,
+        committed,
+        reader,
+        ..
+    } = unsafe { &mut *core };
+    Box::into_raw(Box::new(commit(
+        core,
+        frames,
+        Some(committed),
+        Some(reader),
+        changes,
+        tracks,
+    )))
+}
+
+/// # Safety
+/// `core` must be live and printing. Commits the print layout as a separate tree for a host
+/// that draws the pages apart from its screen views.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_print_commit(core: *mut SnCore) -> *mut SnCommit {
+    let SnCore {
+        core,
+        frames,
+        screen_frames,
+        ..
+    } = unsafe { &mut *core };
+    if screen_frames.is_none() {
+        *screen_frames = Some(std::mem::take(frames));
+    }
+    Box::into_raw(Box::new(commit(core, frames, None, None, true, false)))
+}
+
+/// # Safety
+/// `commit` must come from `sn_core_commit` or `sn_core_print_commit` and not be used afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_free(commit: *mut SnCommit) {
+    if !commit.is_null() {
+        drop(unsafe { Box::from_raw(commit) });
+    }
+}
+
+/// # Safety
+/// `commit` must be live. The nodes' strings stay valid while the commit or the node's data lives.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_changes(commit: *const SnCommit) -> SnChanges {
+    let commit = unsafe { &*commit };
+    SnChanges {
+        nodes: commit.nodes.as_ptr(),
+        count: commit.nodes.len(),
+        removed: commit.removed.as_ptr(),
+        removed_count: commit.removed.len(),
+    }
+}
+
+/// # Safety
+/// `commit` must be live and `index` below the change count. Returns the committed data of the
+/// changed node at `index`, which the caller owns until `sn_node_data_release`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_node_data(
+    commit: *const SnCommit,
+    index: usize,
+) -> *const SnNodeData {
+    let commit = unsafe { &*commit };
+    commit
+        .data
+        .get(index)
+        .map_or(std::ptr::null(), |data| Arc::into_raw(data.clone()))
+}
+
+/// # Safety
+/// `commit` must be live. Lists the elements captured live by a running view transition whose
+/// rendering changed in this commit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_stale_captures(commit: *const SnCommit) -> SnIds {
+    let commit = unsafe { &*commit };
+    SnIds {
+        ptr: commit.stale.as_ptr(),
+        len: commit.stale.len(),
+        valid: true,
+    }
+}
+
+/// # Safety
+/// `commit` must be live. Lists, one per line and as written, the image URLs that CSS masks wait
+/// on and that the host has not been asked for yet; the host answers each with `sn_core_set_image`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_wanted_images(commit: *const SnCommit) -> SnStr {
+    let commit = unsafe { &*commit };
+    SnStr::of(&commit.wanted_images)
+}
+
+/// # Safety
+/// `commit` must be live. Times and values are in the host's media clock, in milliseconds; a
+/// track with `count` 0 removes the node's host animation for that property.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_tracks(commit: *const SnCommit) -> SnTracks {
+    let commit = unsafe { &*commit };
+    SnTracks {
+        tracks: commit.sn_tracks.as_ptr(),
+        count: commit.sn_tracks.len(),
+    }
+}
+
+/// # Safety
+/// `commit` must be live. Holds the accessibility tree's changes since the previous commit while
+/// the reader is on (`sn_core_set_reader`), or the whole tree when `sn_commit_a11y_full` is true,
+/// in the wire format of `a11y::wire`. Empty while the reader is off.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_a11y(commit: *const SnCommit) -> SnBytes {
+    let commit = unsafe { &*commit };
+    SnBytes {
+        ptr: commit.a11y.as_ptr(),
+        len: commit.a11y.len(),
+    }
+}
+
+/// # Safety
+/// `commit` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_a11y_full(commit: *const SnCommit) -> bool {
+    unsafe { &*commit }.a11y_full
+}
+
+/// # Safety
+/// `core` must be live. Turning the reader on makes the next commit carry the whole accessibility
+/// tree and every later commit carry its changes; turning it off stops both.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_reader(core: *mut SnCore, on: bool) {
+    let reader = unsafe { &mut (*core).reader };
+    *reader = match (on, *reader) {
+        (false, _) => Reader::Off,
+        (true, Reader::Off) => Reader::Full,
+        (true, state) => state,
+    };
+}
+
+/// # Safety
+/// `core` must be live. Draws the `svg` element `id` into a `width` by `height` box, whether or
+/// not it is rendered, into an image the caller owns until `sn_svg_image_free`. The image has no
+/// commands when `id` is not an `svg` element.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_svg_image(
+    core: *mut SnCore,
+    id: u32,
+    width: f32,
+    height: f32,
+) -> *mut SnSvgImage {
+    let core = unsafe { &mut (*core).core };
+    let list = core.svg_image(id, [width, height]).map(Box::new);
+    let key = u64::from(list.is_some());
+    let commands = list
+        .as_ref()
+        .map_or_else(Vec::new, |list| list.commands.clone());
+    Box::into_raw(Box::new(SnSvgImage(exported(
+        list,
+        commands,
+        [0.0, 0.0],
+        key,
+    ))))
+}
+
+/// # Safety
+/// `image` must be live. Commands are in paint order, in the box the image was drawn into.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_svg_image_svg(image: *const SnSvgImage) -> SnSvg {
+    SnSvg {
+        ..unsafe { &*image }.0.svg
+    }
+}
+
+/// # Safety
+/// `image` must come from `sn_core_svg_image` and not be used afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_svg_image_free(image: *mut SnSvgImage) {
+    if !image.is_null() {
+        drop(unsafe { Box::from_raw(image) });
+    }
+}
+
+/// # Safety
+/// `data` must come from `sn_commit_node_data` and not be used afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_node_data_release(data: *const SnNodeData) {
+    if !data.is_null() {
+        drop(unsafe { Arc::from_raw(data) });
+    }
+}
+
+/// # Safety
+/// `data` must be live or null. Layers are listed topmost first; rects are relative to the node's border
+/// box. Empty unless the node's `effects` include a box effect.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_node_data_paint(data: *const SnNodeData) -> SnPaint {
+    let data = unsafe { data.as_ref() }.unwrap_or(&EMPTY);
+    data.paint.as_ref().map_or(
+        SnPaint {
+            shadows: std::ptr::NonNull::dangling().as_ptr(),
+            shadow_count: 0,
+            layers: std::ptr::NonNull::dangling().as_ptr(),
+            layer_count: 0,
+            filters: std::ptr::NonNull::dangling().as_ptr(),
+            filter_count: 0,
+            backdrop: std::ptr::NonNull::dangling().as_ptr(),
+            backdrop_count: 0,
+            area: [0.0; 4],
+            edges: std::ptr::NonNull::dangling().as_ptr(),
+            edge_count: 0,
+            holes: std::ptr::NonNull::dangling().as_ptr(),
+            hole_count: 0,
+            clips: std::ptr::NonNull::dangling().as_ptr(),
+            clip_count: 0,
+            border_image: SnBorderImage::NONE,
+        },
+        |part| SnPaint { ..part.paint },
+    )
+}
+
+/// # Safety
+/// `data` must be live or null, and `pixels` must hold `width * height` premultiplied RGBA pixels
+/// covering the area at `x`, `y` of size `w` by `h` in the node's own coordinates. Runs the
+/// node's SVG filter step `index` over the pixels in place and returns false when it has none.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn sn_node_data_svg_filter(
+    data: *const SnNodeData,
+    index: u32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    width: u32,
+    height: u32,
+    pixels: *mut u8,
+) -> bool {
+    let data = unsafe { data.as_ref() }.unwrap_or(&EMPTY);
+    let Some(filter) = data
+        .paint
+        .as_ref()
+        .and_then(|part| part.filters.get(index as usize))
+    else {
+        return false;
+    };
+    if pixels.is_null() {
+        return false;
+    }
+    let pixels =
+        unsafe { std::slice::from_raw_parts_mut(pixels, width as usize * height as usize * 4) };
+    filter.apply([x, y, w, h], width, height, pixels)
+}
+
+/// # Safety
+/// `data` must be live or null. Describes the decoration lines, shadows, and emphasis marks of a text
+/// node whose `effects` include `SN_EFFECT_TEXT`, in the node's coordinates. Shadows are listed
+/// topmost first.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_node_data_text_paint(data: *const SnNodeData) -> SnTextPaint {
+    let data = unsafe { data.as_ref() }.unwrap_or(&EMPTY);
+    data.text.as_ref().map_or(
+        SnTextPaint {
+            lines: std::ptr::NonNull::dangling().as_ptr(),
+            line_count: 0,
+            shadows: std::ptr::NonNull::dangling().as_ptr(),
+            shadow_count: 0,
+            mark: SnStr::EMPTY,
+            mark_color: crate::values::Rgba::TRANSPARENT.into(),
+            mark_size: 0.0,
+            mark_y: 0.0,
+            gaps: std::ptr::NonNull::dangling().as_ptr(),
+            gap_sizes: std::ptr::NonNull::dangling().as_ptr(),
+            gap_count: 0,
+            stroke_width: 0.0,
+            stroke_color: crate::values::Rgba::TRANSPARENT.into(),
+            highlights: std::ptr::NonNull::dangling().as_ptr(),
+            highlight_count: 0,
+        },
+        |part| SnTextPaint { ..part.paint },
+    )
+}
+
+/// # Safety
+/// `data` must be live or null. Commands are in paint order; every path transform maps path coordinates
+/// into the node's border box. See the `SnSvgCommand` fields for each command kind. `key` matches
+/// the node's `svg` field, and is 0 when the node draws no SVG.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_node_data_svg(data: *const SnNodeData) -> SnSvg {
+    let data = unsafe { data.as_ref() }.unwrap_or(&EMPTY);
+    data.svg.as_ref().map_or(
+        SnSvg {
+            commands: std::ptr::NonNull::dangling().as_ptr(),
+            count: 0,
+            key: 0,
+        },
+        |part| SnSvg { ..part.svg },
+    )
+}
+
+/// # Safety
+/// `data` must be live or null. Describes the clip of a node whose `clip` field isn't 0: `level_count`
+/// levels, where level `i` is the union of the next `levels[i]` paths in `paths` and the node
+/// shows only where every level covers it. Each path's transform maps its coordinates into the
+/// node's border box, and its `rule` is the `clip-rule` that fills it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_node_data_clip(data: *const SnNodeData) -> SnClip {
+    let data = unsafe { data.as_ref() }.unwrap_or(&EMPTY);
+    let (paths, levels) = data.clip.as_ref().map_or((&[][..], &[][..]), |part| {
+        (part.paths.as_slice(), part.levels.as_slice())
+    });
+    SnClip {
+        paths: paths.as_ptr(),
+        count: paths.len(),
+        levels: levels.as_ptr(),
+        level_count: levels.len(),
+    }
+}
+
+/// # Safety
+/// `data` must be live or null. Describes the mask of a node whose `mask` field isn't 0: `alpha` holds
+/// `width` by `height` coverage bytes, row by row, stretched over `rect` (x, y, width, height in
+/// the node's border box). `width` is 0 when the node has no mask.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_node_data_mask(data: *const SnNodeData) -> SnMask {
+    let data = unsafe { data.as_ref() }.unwrap_or(&EMPTY);
+    data.mask.as_ref().map_or(
+        SnMask {
+            alpha: std::ptr::null(),
+            width: 0,
+            height: 0,
+            rect: [0.0; 4],
+        },
+        |mask| SnMask {
+            alpha: mask.alpha.as_ptr(),
+            width: mask.width,
+            height: mask.height,
+            rect: mask.rect,
+        },
+    )
+}
+
+/// # Safety
+/// `data` must be live or null. When the BSP sort splits a plane of the node's 3D rendering context, the
+/// result lists the context root's id (as float bits), then each of the node's fragments: its
+/// position in the context's drawing order, its point count (0 when the fragment is the whole
+/// node), and that many x and y pairs of a clip polygon in the node's own coordinates.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_node_data_pieces(data: *const SnNodeData) -> SnFloats {
+    let data = unsafe { data.as_ref() }.unwrap_or(&EMPTY);
+    SnFloats {
+        ptr: data.pieces.as_ptr(),
+        len: data.pieces.len(),
+    }
+}
+
+/// # Safety
+/// `data` must be live and `name` valid. The value is the attribute as committed; its `ptr` is
+/// null when the attribute is absent.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_node_data_attribute(data: *const SnNodeData, name: SnStr) -> SnStr {
+    let data = unsafe { data.as_ref() }.unwrap_or(&EMPTY);
+    let name = unsafe { name.to_string() };
+    data.attributes
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map_or(SnStr::EMPTY, |(_, value)| SnStr::of(value))
+}

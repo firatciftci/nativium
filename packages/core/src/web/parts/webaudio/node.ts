@@ -68,10 +68,6 @@ function slot(node: unknown): NodeSlot {
   return found;
 }
 
-export function nodeSlot(node: unknown): NodeSlot | undefined {
-  return slots.get(node as object);
-}
-
 export function nodeId(node: AudioNode): number {
   return slot(node).id;
 }

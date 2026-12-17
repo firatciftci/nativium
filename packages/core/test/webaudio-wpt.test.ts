@@ -1,5 +1,4 @@
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { appendFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -8,8 +7,9 @@ import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import * as mediastream from "#web/parts/mediastream";
 import * as webaudio from "#web/parts/webaudio";
+import { launch } from "@nativium/core/headless";
 import type { WptResult } from "./wasm-wpt.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 import { wptDifferences } from "./wasm-wpt.ts";
 import {
   hasWebAudioWpt,
@@ -80,7 +80,7 @@ it.skipIf(!isReady).for(cases)(
     await page.goto(`${url}?blank`);
     const expected = await page.evaluate<WptResult>(bundle);
     await page.close();
-    const app = render(Counter, { url });
+    const app = launch(Counter, { url });
     const globals = Object.entries({ ...mediastream, ...webaudio });
     for (const [key, value] of globals)
       if (/^[A-Z]/u.test(key)) Reflect.set(globalThis, key, value);

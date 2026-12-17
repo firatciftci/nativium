@@ -30,6 +30,7 @@ import { isPartLoaded, part } from "./parts.ts";
 import {
   currentTime,
   finishResource,
+  resources,
   respondResource,
   startResource,
 } from "./performance.ts";
@@ -280,6 +281,21 @@ function bytesOf(body: Exclude<BodyInit, ReadableStream | null>): {
     };
   if (isBufferSource(body)) return { bytes: bytesOfView(body), type: null };
   return { bytes: encoder.encode(body), type: "text/plain;charset=UTF-8" };
+}
+
+export function beaconBody(
+  data: unknown,
+): { bytes: Uint8Array<ArrayBuffer>; type: string | null } | null {
+  if (isStream(data)) return null;
+  if (data == null) return { bytes: new Uint8Array(0), type: null };
+  return bytesOf(
+    data instanceof URLSearchParams ||
+      data instanceof FormData ||
+      data instanceof Blob ||
+      isBufferSource(data)
+      ? data
+      : String(data),
+  );
 }
 
 function isStream(value: unknown): value is ReadableStream<Uint8Array> {
@@ -1824,6 +1840,7 @@ export function createFetch(
     const entry = pending.get(id);
     if (entry == null) return;
     entry.resource.size += chunk.byteLength;
+    resources.watcher?.received(entry.resource, chunk);
     entry.controller?.enqueue(new Uint8Array(chunk));
   };
   native.completed = (id, error) => {
@@ -1835,6 +1852,7 @@ export function createFetch(
       entry.controller?.close();
       return;
     }
+    resources.watcher?.failed(entry.resource, error);
     if (entry.controller == null)
       entry.reject(new TypeError("Failed to fetch", { cause: error }));
     else
@@ -1925,6 +1943,7 @@ export function createFetch(
       const headers = outgoing(hop.headers);
       return new Promise<Wire>((resolve, reject) => {
         resource.requestStart = currentTime();
+        resources.watcher?.sent(resource, hop.method, hop.url, headers);
         pending.set(id, { resolve, reject, controller: null, resource });
         if (hop.stream != null) {
           upload(id, hop, headers, hop.stream);

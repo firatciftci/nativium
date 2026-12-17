@@ -1,12 +1,24 @@
 export { binding } from "./binding.ts";
-export { CLIENT_PATH, HUB_PATH, RELEASE_DRIVER } from "./dev/protocol.ts";
-export type { Device, Message } from "./dev/protocol.ts";
+export {
+  CLIENT_PATH,
+  DEV_AUTH_SCHEME,
+  ENGINE_GLOBAL,
+  ENGINE_URL,
+  HUB_PATH,
+  INSPECTOR_PATH,
+  MODULE_PREFIX,
+  RELEASE_DRIVER,
+  RELEASE_PLATFORM,
+  SOURCE_MAP_PATH,
+} from "./dev/protocol.ts";
+export type { Device, Log, Message } from "./dev/protocol.ts";
 export { SMIL_TAGS, timeList } from "./dom/smil-timing.ts";
 export { SVG_INTERFACES } from "./dom/svg-interfaces.ts";
 export { INTL_APIS, INTL_SCRIPT } from "./intl-specs.ts";
 export { modulePath, SOURCE_ROOT } from "./modules.ts";
 export * from "./native/codegen.ts";
 export { transformSpec } from "./native/generate-js.ts";
+export * from "./native/output.ts";
 export {
   buildScript,
   cached,
@@ -17,5 +29,10 @@ export {
 } from "./script-build.ts";
 export { ROUTES, type Routes } from "./server-data.ts";
 export { PARSER_PATH } from "./web/classic-script.ts";
-export { PARTS_GLOBAL, PARTS_PATH, SHARED_GLOBAL } from "./web/part-loader.ts";
+export {
+  PART_FAMILIES,
+  PARTS_GLOBAL,
+  PARTS_PATH,
+  SHARED_GLOBAL,
+} from "./web/part-loader.ts";
 export { REALM_PATH, RUNTIME_PATH } from "./web/runtime-path.ts";

@@ -97,11 +97,10 @@ afterAll(() => {
   rmSync(out, { recursive: true, force: true });
   rmSync(path.join(root, "node_modules"), { recursive: true, force: true });
   rmSync(path.join(root, ".nativium"), { recursive: true, force: true });
-  rmSync(path.join(root, "dist"), { recursive: true, force: true });
 });
 
 it("ships a dependency's worker whose URL it computes from import.meta.url on the web", async () => {
-  const url = await serve(path.join(root, "dist/web"));
+  const url = await serve(path.join(out, "web"));
   const browser = await chromium.connect(inject("chromium"));
   try {
     const page = await browser.newPage();

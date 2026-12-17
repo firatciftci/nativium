@@ -84,6 +84,10 @@ These elements are not supported:
 
 `button`, `checkbox`, `color`, `date`, `datetime-local`, `email`, `file`, `hidden`, `image`, `month`, `number`, `password`, `radio`, `range`, `reset`, `search`, `submit`, `tel`, `text`, `time`, `url`, `week`
 
+These attributes and values are not supported:
+
+`drawable`, `<a hreftranslate>`, `<area shape="circle">`, `<area shape="default">`, `<area shape="poly">`, `<area shape="rect">`, `<iframe allow="web-share">`, `<img sizes="auto">`, `<link rel="expect">`, `<meta http-equiv="content-language">`, `<meta http-equiv="refresh">`, `<meta http-equiv="accept-ch">`, `<meta http-equiv="default-style">`, `<meta name="application-title">`, `<meta name="referrer">`, `<meta name="responsive-embedded-sizing">`, `<object classid>`, `<table rules="none">`, `<table rules="groups">`, `<table rules="rows">`, `<table rules="all">`
+
 ## SVG
 
 Inline SVG supports these elements:

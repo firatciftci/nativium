@@ -1,10 +1,10 @@
 import type { CDPSession } from "playwright-core";
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, afterEach, describe, expect, inject, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { document as root } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 type Step =
   | ["insert", string]
@@ -504,7 +504,7 @@ const HISTORY: Array<Case> = [
 describe("undo and redo on Android match Chromium", () => {
   for (const sample of HISTORY)
     it(sample.name, async () => {
-      const view = render(Counter, { profile: "android" });
+      const view = launch(Counter, { profile: "android" });
       apps.push(view);
       const expected = await chromiumRun(sample);
       expect(withoutImeKeys(nativeRun(view, sample))).toEqual(
@@ -516,7 +516,7 @@ describe("undo and redo on Android match Chromium", () => {
 describe("keyboard input on Android matches Chromium", () => {
   for (const sample of CASES)
     it(sample.name, async () => {
-      const view = render(Counter, { profile: "android" });
+      const view = launch(Counter, { profile: "android" });
       apps.push(view);
       const expected = await chromiumRun(sample);
       expect(withoutImeKeys(nativeRun(view, sample))).toEqual(
@@ -542,7 +542,7 @@ function focusFromScript(html: string): unknown {
 }
 
 function open(profile: "android" | "ios", markup: string): Headless {
-  const view = render(Counter, { profile });
+  const view = launch(Counter, { profile });
   apps.push(view);
   prepare(markup);
   view.settle();
@@ -581,7 +581,7 @@ describe("the editing bridge", () => {
   it("places the caret at the start when focus comes from script, as Chromium does", async () => {
     const markup = "<p><b>one</b> two</p>";
     const expected = await page.evaluate(focusFromScript, markup);
-    const view = render(Counter, { profile: "android" });
+    const view = launch(Counter, { profile: "android" });
     apps.push(view);
     expect(focusFromScript(markup)).toEqual(expected);
   });

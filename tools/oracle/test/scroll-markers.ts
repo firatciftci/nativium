@@ -1,6 +1,5 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, expect } from "vitest";
-import { isolatedFixture, sharded, startOracle } from "./harness.ts";
+import { renderFixture, sharded, startOracle } from "./harness.ts";
 
 const FIXTURE = "ScrollMarkerActions";
 const FRAMES = 4;
@@ -100,8 +99,7 @@ async function chromium(steps: Array<Step>): Promise<Snapshot> {
 }
 
 async function headless(steps: Array<Step>): Promise<Snapshot> {
-  const component = await isolatedFixture(FIXTURE);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   for (let frame = 0; frame < FRAMES; frame++) app.settle();
   const all = [...app.elements()];
   const scrollers = all.filter((element) =>
@@ -225,8 +223,7 @@ async function chromiumTargets(
 async function headlessTargets(
   steps: Array<TargetStep>,
 ): Promise<Array<string>> {
-  const component = await isolatedFixture(TARGETS);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(TARGETS, { viewport: oracle.viewport });
   for (let frame = 0; frame < FRAMES; frame++) app.settle();
   const all = [...app.elements()];
   const scroller = all.find((element) =>

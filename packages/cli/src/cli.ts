@@ -10,8 +10,9 @@ import {
 } from "@nativium/core/internal/dev";
 import { nativeApi } from "@nativium/vite/integration";
 import { findRunner } from "@nativium/vite/internal/integrations";
-import { create } from "create-nativium";
+import { scaffold } from "create-nativium";
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -31,11 +32,26 @@ import {
   PLATFORMS,
   targets,
 } from "./devices.ts";
+import { doctor, report, system } from "./doctor.ts";
 import { DEV_APP, host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
+import {
+  connectLink,
+  installOnIphone,
+  iphoneStamp,
+  lanAddress,
+  launchOnIphone,
+  onHost,
+  phoneDevAppId,
+  pickTeam,
+  qrCode,
+  recordInstall,
+} from "./phones.ts";
 import { findServer, recordServer } from "./servers.ts";
 import { rebuildCommand } from "./stamp.ts";
+import { artifact, submitAndroid, submitIos } from "./submit.ts";
+import { symbolicate } from "./symbolicate.ts";
 import { screenshot, verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
 
@@ -64,7 +80,7 @@ async function resolveTargets(
 }
 
 async function exit(): Promise<never> {
-  await new Promise((resolve) => process.stdout.write("", resolve));
+  if (process.stdout.writableNeedDrain) await once(process.stdout, "drain");
   process.exit(0);
 }
 
@@ -117,10 +133,11 @@ async function ensureDevApp(
   device: string,
   installed: string,
   install: (app: string) => Promise<unknown>,
+  build?: () => Promise<string>,
 ): Promise<void> {
   if (installed === shell.stamp) return;
   const { checkout } = host(platform);
-  if (checkout != null) {
+  if (checkout != null && build == null) {
     const app = hasNativeCode(shell.linked)
       ? path.relative(checkout, shell.root)
       : undefined;
@@ -130,9 +147,11 @@ async function ensureDevApp(
   }
   print(`Building the dev app for ${device}`);
   await install(
-    platform === "ios"
-      ? await buildIosDevApp(shell)
-      : buildAndroidDevApp(shell),
+    build == null
+      ? platform === "ios"
+        ? await buildIosDevApp(shell)
+        : await buildAndroidDevApp(shell)
+      : await build(),
   );
 }
 
@@ -165,6 +184,38 @@ async function androidStamp(serial: string, id: string): Promise<string> {
   return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
 }
 
+async function launchIphone(
+  url: string,
+  device: NativeDevice,
+  config: AppConfig,
+  team: string | undefined,
+): Promise<void> {
+  const root = process.cwd();
+  const shell = await devShell(root, "ios", config);
+  const signer = await pickTeam(
+    stdout,
+    team,
+    shell.linked.ios.settings?.DEVELOPMENT_TEAM,
+  );
+  const phone = {
+    ...shell,
+    id: phoneDevAppId(devAppId(root, "ios", shell.linked), signer),
+  };
+  await ensureDevApp(
+    "ios",
+    phone,
+    device.name,
+    await iphoneStamp(stdout, root, device.id, phone.id),
+    async (app) => {
+      print(`Installing the dev app on ${device.name}`);
+      await installOnIphone(stdout, device.id, app);
+      recordInstall(root, device.id, phone.id, phone.stamp ?? "");
+    },
+    async () => buildIosDevApp(phone, { udid: device.id, team: signer }),
+  );
+  await launchOnIphone(stdout, device.id, phone.id, url, device.name);
+}
+
 async function launchIos(
   url: string,
   device: NativeDevice,
@@ -172,6 +223,7 @@ async function launchIos(
 ): Promise<void> {
   if (!device.running) await run("xcrun", ["simctl", "boot", device.id]);
   const shell = await devShell(process.cwd(), "ios", config);
+  const storeKit = config.native?.ios?.storeKit;
   await ensureDevApp(
     "ios",
     shell,
@@ -187,6 +239,9 @@ async function launchIos(
     shell.id,
     "-nativiumServer",
     url,
+    ...(storeKit == null
+      ? []
+      : ["-nativiumStoreKit", path.resolve(shell.root, storeKit)]),
   ]);
 }
 
@@ -218,6 +273,9 @@ async function launchAndroid(
     "--es",
     "nativiumServer",
     url,
+    "--es",
+    "nativiumDevice",
+    device.name,
   ]);
 }
 
@@ -236,11 +294,15 @@ function platformsOf(names: Array<string>): Set<Platform> {
 async function serveVite(
   root: string,
   port: string | undefined,
+  host: string | undefined,
 ): Promise<DevServer> {
   const server = await createServer({
     root,
     mode: "development",
-    ...(port != null && { server: { port: Number(port) } }),
+    server: {
+      ...(port != null && { port: Number(port) }),
+      ...(host != null && { host }),
+    },
   });
   await server.listen();
   server.printUrls();
@@ -256,10 +318,65 @@ async function serveVite(
   };
 }
 
+function printConnect(url: string): void {
+  const link = connectLink(url);
+  print(
+    `\n${qrCode(link)}\n  ➜  Phone:   ${url}\n     Scan the code with the camera of a phone that has the dev app, or open ${link}\n`,
+  );
+}
+
+function localAddress(
+  isAsked: boolean,
+  devices: Array<NativeDevice>,
+): string | null {
+  const isLan =
+    isAsked ||
+    devices.some(
+      (device) => device.isPhone === true && device.platform === "ios",
+    );
+  if (!isLan) return null;
+  const address = lanAddress();
+  if (address == null)
+    throw new Error(
+      "this computer has no local network address, so a phone can't reach the dev server; connect to Wi-Fi or Ethernet",
+    );
+  return address;
+}
+
+async function serve(
+  root: string,
+  port: string | undefined,
+  isLan: boolean,
+): Promise<DevServer> {
+  const runner = await findRunner(root);
+  const listen = isLan ? "0.0.0.0" : undefined;
+  if (runner == null) return serveVite(root, port, listen);
+  const server = await runner.dev(root, {
+    port: port == null ? undefined : Number(port),
+    ...(listen != null && { host: listen }),
+  });
+  print(`  ➜  Local:   ${server.origin}`);
+  return server;
+}
+
+async function launch(
+  device: NativeDevice,
+  url: string,
+  phoneURL: string | null,
+  config: AppConfig,
+  team: string | undefined,
+): Promise<void> {
+  if (device.platform === "android") return launchAndroid(url, device, config);
+  if (device.isPhone === true)
+    return launchIphone(phoneURL ?? url, device, config, team);
+  return launchIos(url, device, config);
+}
+
 async function dev(
   names: Array<string>,
   on: Array<string>,
   port: string | undefined,
+  { team, lan }: { team: string | undefined; lan: boolean },
 ): Promise<void> {
   const platforms = platformsOf(names);
   const native = NATIVE.filter((platform) => platforms.has(platform));
@@ -271,16 +388,11 @@ async function dev(
           on,
         )
       : [];
+  const address = localAddress(lan, devices);
   const root = process.cwd();
-  const runner = await findRunner(root);
-  const server =
-    runner == null
-      ? await serveVite(root, port)
-      : await runner.dev(root, {
-          port: port == null ? undefined : Number(port),
-        });
-  if (runner != null) print(`  ➜  Local:   ${server.origin}`);
+  const server = await serve(root, port, address != null);
   const url = server.origin;
+  const phoneURL = address == null ? null : onHost(url, address);
   const headless = platforms.has("headless") ? new HeadlessHost(url) : null;
   const web = platforms.has("web") ? new WebDevice(url) : null;
   let forget: (() => void) | null = null;
@@ -295,9 +407,8 @@ async function dev(
     await headless?.start();
     await web?.start();
     for (const device of devices)
-      await (device.platform === "ios"
-        ? launchIos(url, device, server.api.config)
-        : launchAndroid(url, device, server.api.config));
+      await launch(device, url, phoneURL, server.api.config, team);
+    if (phoneURL != null) printConnect(phoneURL);
   } catch (error) {
     await close();
     throw error;
@@ -355,6 +466,47 @@ async function drive(
   }
 }
 
+async function submit(
+  [platform, file]: Array<string>,
+  key: string | undefined,
+  issuer: string | undefined,
+): Promise<void> {
+  if (key == null || (platform !== "ios" && platform !== "android"))
+    throw new Error(
+      "usage: nativium submit <ios|android> [file] --key <file> [--issuer <id>]",
+    );
+  const upload = file ?? artifact(process.cwd(), platform);
+  if (platform === "android") return submitAndroid(upload, { key }, print);
+  if (issuer == null)
+    throw new Error(
+      "nativium submit ios needs --issuer, the issuer ID shown above the keys in App Store Connect",
+    );
+  return submitIos(upload, { key, issuer }, print);
+}
+
+async function checkSetup(
+  rest: Array<string>,
+  isJson: boolean,
+): Promise<number> {
+  const platforms = rest.filter(
+    (platform): platform is NativePlatform =>
+      platform === "ios" || platform === "android",
+  );
+  if (platforms.length !== rest.length)
+    throw new Error("usage: nativium doctor [ios] [android]");
+  const checks = await doctor(
+    system(),
+    platforms.length === 0 ? undefined : platforms,
+  );
+  const isOk = checks.every((check) => check.status !== "error");
+  process.stdout.write(
+    isJson
+      ? `${JSON.stringify({ ok: isOk, checks }, null, 2)}\n`
+      : report(checks),
+  );
+  return isOk ? 0 : 1;
+}
+
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -367,7 +519,10 @@ async function main(): Promise<number> {
   }
   switch (command) {
     case "dev": {
-      await dev(rest, values.on ?? [], values.port);
+      await dev(rest, values.on ?? [], values.port, {
+        team: values.team,
+        lan: values.lan,
+      });
       return 0;
     }
     case "devices": {
@@ -377,6 +532,9 @@ async function main(): Promise<number> {
         print(`${device.name} (${device.platform})`);
       controller.close();
       return 0;
+    }
+    case "doctor": {
+      return checkSetup(rest, values.json);
     }
     case "drive": {
       const [op = "", ...args] = rest;
@@ -388,6 +546,7 @@ async function main(): Promise<number> {
         simulator: values.simulator,
         team: values.team,
         driver: values.driver,
+        mode: values.mode,
       });
       for (const output of outputs) print(output);
       return exit();
@@ -395,20 +554,33 @@ async function main(): Promise<number> {
     case "update": {
       if (values.key == null)
         throw new Error("usage: nativium update --key <file>");
-      print(await update(readFileSync(values.key, "utf8"), values.driver));
+      print(
+        await update(
+          readFileSync(values.key, "utf8"),
+          values.driver,
+          values.mode,
+        ),
+      );
       return exit();
     }
+    case "submit": {
+      await submit(rest, values.key, values.issuer);
+      return 0;
+    }
     case "create": {
-      const [directory] = rest;
-      if (directory == null)
-        throw new Error("usage: nativium create <directory>");
       process.stdout.write(
-        create(directory, {
+        scaffold(rest, {
           template: values.template,
           tailwind: values.tailwind,
           ui: values.ui,
         }),
       );
+      return 0;
+    }
+    case "symbolicate": {
+      const [file] = rest;
+      const stack = readFileSync(file ?? 0, "utf8");
+      process.stdout.write(symbolicate(stack, process.cwd()));
       return 0;
     }
     case "verify": {

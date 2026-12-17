@@ -75,7 +75,15 @@ export interface Headless {
   readonly push: HeadlessPush;
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
+  readonly secureStorage: HeadlessSecureStorage;
+  readonly haptics: HeadlessHaptics;
+  readonly appReview: HeadlessAppReview;
+  readonly auth: HeadlessAuth;
+  readonly digitalGoods: HeadlessDigitalGoods;
+  readonly extensionStorage: HeadlessExtensionStorage;
+  readonly crashReports: HeadlessCrashReports;
   readonly contacts: HeadlessContacts;
+  readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
@@ -100,6 +108,7 @@ export interface Headless {
   rects(element: Element): Array<HeadlessRect>;
   textRects(element: Element): Array<HeadlessRect>;
   style(element: Element, property: string): string | null;
+  themeColor(): string | null;
   tap(element: Element): void;
   drag(element: Element, path: Array<{ x: number; y: number }>): void;
   focused(): HTMLElement;
@@ -128,6 +137,8 @@ export interface Headless {
     path: Array<{ x: number; y: number }>,
   ): void;
   activate(): void;
+  back(options?: { animated?: boolean }): boolean;
+  backAction(): { step: number; action: "none" | "close" | "history" };
   setHidden(isHidden: boolean): void;
   setOnline(isOnline: boolean): void;
   setLanguages(languages: Array<string>): void;
@@ -412,15 +423,58 @@ export interface HeadlessContacts {
 
 <!-- end generated -->
 
+### HeadlessCrash
+
+A crash in `app.crashReports.crashes` has the `reason`. Its other details are whether the app was `visible`, the page's `url`, the crash report `data`, and the `time` of the crash (in milliseconds since the epoch).
+
+<!-- generated: headless-HeadlessCrash -->
+
+```ts
+export type HeadlessCrash = {
+  reason: "" | "oom" | "unresponsive";
+  visible: boolean;
+  url: string;
+  data: string;
+  time: number;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessCrashReports
+
+`app.crashReports` stands in for the crash records that the host keeps between launches. `url` and `data` hold what the page last wrote for a crash report. `crash()` records a crash of the current session (with an optional `reason` and `visible`). After its next startup, the page sends it to the endpoint in the `reportingEndpoints` launch option. `crashes` lists the crashes that the page hasn't taken yet.
+
+<!-- generated: headless-HeadlessCrashReports -->
+
+```ts
+export interface HeadlessCrashReports {
+  url;
+  data;
+  readonly crashes: Array<HeadlessCrash>;
+  crash(options?: {
+    reason?: HeadlessCrash["reason"];
+    visible?: boolean;
+  }): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessCredentials
 
-`app.credentials` stands in for the passkey provider in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`.
+`app.credentials` stands in for the passkey provider and the SMS inbox in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`. For one-time codes, `isWaitingForSms` is `true` while a `get()` with `otp` waits for a message. `sms(message)` hands it an SMS that the user agreed to share, and `declineSms()` declines one. Setting `hasSmsBackend` to `false` makes those requests fail the way they do on a phone without Google Play services.
 
 <!-- generated: headless-HeadlessCredentials -->
 
 ```ts
 export interface HeadlessCredentials {
   isAvailable;
+  hasSmsBackend;
+  readonly isWaitingForSms: boolean;
+  sms(message: string): void;
+  declineSms(): void;
   readonly passkeys: Array<{
     id: string;
     rpId: string;
@@ -536,6 +590,37 @@ export type HeadlessFrame = {
 
 <!-- end generated -->
 
+### HeadlessExtensionStorage
+
+`app.extensionStorage` stands in for the storage that the app shares with its extensions. `values` holds what the app stored. `reloads` lists each `reloadWidgets()` call by the kind it named (an empty string for all widgets).
+
+<!-- generated: headless-HeadlessExtensionStorage -->
+
+```ts
+export interface HeadlessExtensionStorage {
+  readonly values;
+  readonly reloads: Array<string>;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessHaptics
+
+`app.haptics` records the haptic feedback the app plays in a headless test. `played` lists each one in order (for example, `"impact medium"`, `"notification error"`, or `"selection"`).
+
+<!-- generated: headless-HeadlessHaptics -->
+
+```ts
+export interface HeadlessHaptics {
+  readonly played: Array<string>;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessGeolocation
 
 `app.geolocation` stands in for the device's location in a headless test. Once the app starts watching, it reports `position` to the app, and `move(position)` changes the position and reports it again. `fail(message)` sends a `POSITION_UNAVAILABLE` error. `isRunning` and `isHighAccuracy` tell whether the app is watching and whether it asked for high accuracy. The app gets a position only after the `geolocation` permission is granted through `app.permissions`.
@@ -551,6 +636,112 @@ export interface HeadlessGeolocation {
   fail(message: string, isDenied?: boolean): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
+```
+
+<!-- end generated -->
+
+### HeadlessAppReview
+
+`app.appReview` stands in for the store's review prompt in a headless test. `requests` counts the times the app asked for a review. To test a device where the store can't show the prompt, set `available` to `false`.
+
+<!-- generated: headless-HeadlessAppReview -->
+
+```ts
+export interface HeadlessAppReview {
+  available;
+  requests;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessAuth
+
+`app.auth` stands in for the system's sign-in browser in a headless test. Each sign-in that the app starts appears in `sessions`. The browser follows the provider's HTTP redirects until it reaches the redirect URL, so a local OAuth or OpenID Connect server that approves the request at once completes the sign-in by itself. To stop at the provider's page instead, set `followsRedirects` to `false`, then call `finish()` with the redirect URL or `cancel()` on the session.
+
+<!-- generated: headless-HeadlessAuth -->
+
+```ts
+export interface HeadlessAuth {
+  readonly sessions: Array<HeadlessAuthSession>;
+  followsRedirects;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessAuthSession
+
+One sign-in in `app.auth.sessions`. `url` is the page the app opened, `callback` is the redirect that ends the sign-in, `visited` lists the URLs that the browser loaded, and `state` is `"pending"`, `"done"`, or `"canceled"`.
+
+<!-- generated: headless-HeadlessAuthSession -->
+
+```ts
+export type HeadlessAuthSession = {
+  readonly url: string;
+  readonly callback: string;
+  readonly visited: Array<string>;
+  state: "pending" | "done" | "canceled";
+  finish: (url: string) => void;
+  cancel: () => void;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessDigitalGoods
+
+`app.digitalGoods` stands in for the store in a headless test. Put the items for sale in `items`. When the app shows a `PaymentRequest`, `isOpen` turns `true` and `request` holds the item and the options the app asked for. `approve()` completes the purchase and returns its token, which then appears in `owned` and `history`, and `cancel()` closes the sheet the way a user does (so `show()` rejects with `AbortError`). To test a failing store, set `failure` to a result name such as `"clientAppUnavailable"`, and to test the App Store, set `provider` to `"https://apps.apple.com/billing"`.
+
+<!-- generated: headless-HeadlessDigitalGoods -->
+
+```ts
+export interface HeadlessDigitalGoods {
+  provider;
+  isAvailable;
+  failure: string | null;
+  items: Array<HeadlessItem>;
+  readonly owned: Array<{ itemId: string; purchaseToken: string }>;
+  readonly history: Array<{ itemId: string; purchaseToken: string }>;
+  request: {
+    itemId: string;
+    oldItemId: string | null;
+    oldPurchaseToken: string | null;
+    replacementMode: string | null;
+    accountId: string | null;
+    profileId: string | null;
+  } | null;
+  readonly isOpen: boolean;
+  approve(): string;
+  cancel(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessItem
+
+If you set an optional field on an item for sale in `app.digitalGoods.items`, it shows up in `getDetails()`. Otherwise it doesn't.
+
+<!-- generated: headless-HeadlessItem -->
+
+```ts
+export type HeadlessItem = {
+  itemId: string;
+  title: string;
+  price: { currency: string; value: string };
+  type?: "product" | "subscription";
+  description?: string;
+  subscriptionPeriod?: string;
+  freeTrialPeriod?: string;
+  introductoryPrice?: { currency: string; value: string };
+  introductoryPricePeriod?: string;
+  introductoryPriceCycles?: number;
+  iconURLs?: Array<string>;
+};
 ```
 
 <!-- end generated -->
@@ -842,6 +1033,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  reportingEndpoints?: string;
   prerendering?: boolean;
 };
 ```
@@ -912,6 +1104,25 @@ export type HeadlessRect = {
 
 <!-- end generated -->
 
+### HeadlessSecureStorage
+
+`app.secureStorage` stands in for the keychain and the keystore in a headless test. Set `canAuthenticate` to `false` to test a device without biometrics, and `authentication` to `"cancel"` to have the user cancel the prompt. `prompts` lists the prompt of each read that needed authentication, and `isProtected(key)` tells whether a value needs it. `changeEnrollment()` drops the protected values, as a phone does when the user adds a fingerprint.
+
+<!-- generated: headless-HeadlessSecureStorage -->
+
+```ts
+export interface HeadlessSecureStorage {
+  canAuthenticate;
+  authentication: "allow" | "cancel";
+  readonly prompts: Array<string>;
+  isProtected(key: string): boolean;
+  changeEnrollment(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessSensorKind
 
 A motion sensor that `app.sensors` can stand in for.
@@ -951,6 +1162,100 @@ export interface HeadlessSensors {
     values: Array<number>,
   ): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessSpeech
+
+`app.speech` stands in for the platform's speech synthesizer and speech recognizer in a headless test. `voices` holds the voices that `speechSynthesis.getVoices()` returns, and `setVoices(voices)` replaces them and fires `voiceschanged`. `spoken` records every utterance that the app sent to the synthesizer, and `current` is the one being spoken. `word(charIndex, charLength)` fires a word boundary on it, `finish()` ends it, and `fail()` ends it with an error. `listening` is the recognition request that is running. `hear(stage, error)` reports a stage of it, such as `soundstart`, and `recognize(results)` sends results. `availability` maps a language to its on-device status, and a language that isn't in it is `unavailable`. The microphone permission comes from `app.permissions`.
+
+<!-- generated: headless-HeadlessSpeech -->
+
+```ts
+export interface HeadlessSpeech {
+  voices: Array<{
+    voiceURI: string;
+    name: string;
+    lang: string;
+    isLocal: boolean;
+    isDefault: boolean;
+  }>;
+  readonly spoken: Array<{
+    id: number;
+    text: string;
+    lang: string;
+    voiceURI: string;
+    volume: number;
+    rate: number;
+    pitch: number;
+  }>;
+  current: {
+    id: number;
+    text: string;
+    lang: string;
+    voiceURI: string;
+    volume: number;
+    rate: number;
+    pitch: number;
+  } | null;
+  isPaused;
+  readonly listened: Array<{
+    id: number;
+    lang: string;
+    isContinuous: boolean;
+    hasInterimResults: boolean;
+    maxAlternatives: number;
+    isLocal: boolean;
+    hasPunctuation: boolean;
+    quality: "command" | "dictation" | "conversation";
+    phrases: Array<{ phrase: string; boost: number }>;
+  }>;
+  listening: {
+    id: number;
+    lang: string;
+    isContinuous: boolean;
+    hasInterimResults: boolean;
+    maxAlternatives: number;
+    isLocal: boolean;
+    hasPunctuation: boolean;
+    quality: "command" | "dictation" | "conversation";
+    phrases: Array<{ phrase: string; boost: number }>;
+  } | null;
+  availability: Record<string, string>;
+  setVoices(
+    voices: Array<{
+      voiceURI: string;
+      name: string;
+      lang: string;
+      isLocal: boolean;
+      isDefault: boolean;
+    }>,
+  ): void;
+  word(charIndex: number, charLength: number): void;
+  finish(): void;
+  fail(): void;
+  hear(
+    stage:
+      | "start"
+      | "audiostart"
+      | "soundstart"
+      | "soundend"
+      | "audioend"
+      | "result"
+      | "error"
+      | "end",
+    error?: string,
+  ): void;
+  recognize(
+    results: Array<{
+      isFinal: boolean;
+      alternatives: Array<{ transcript: string; confidence: number }>;
+    }>,
+  ): void;
+  speechStubs(): Record<string, (...args: Array<never>) => unknown>;
+  recognitionStubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
 

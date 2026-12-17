@@ -9,10 +9,14 @@ export const OPTIONS = {
   simulator: { type: "boolean", default: false },
   driver: { type: "boolean", default: false },
   team: { type: "string" },
+  lan: { type: "boolean", default: false },
   key: { type: "string" },
+  issuer: { type: "string" },
+  mode: { type: "string" },
   on: { type: "string", multiple: true },
   out: { type: "string" },
   port: { type: "string" },
+  json: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;
 
@@ -28,17 +32,31 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   team: {
     value: "<id>",
     summary:
-      "Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`.",
+      "Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`. In `dev`, it signs the dev app for the iPhone you name with `--on`. Without it, `dev` takes `DEVELOPMENT_TEAM` from `native.ios.settings`, or else the only team with an Apple Development certificate in your keychain.",
+  },
+  lan: {
+    summary:
+      "Serves the app on the local network and prints a QR code. When you scan the code with the camera of a phone that has the dev app, the dev app connects to this dev server over Wi-Fi instead of a cable.",
   },
   key: {
     value: "<file>",
     summary:
-      "Signs the update with the ECDSA P-256 private key in this PEM file (its public key must match `updates.publicKey`).",
+      "`update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must match `updates.publicKey`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.",
+  },
+  issuer: {
+    value: "<id>",
+    summary:
+      "The issuer ID of your App Store Connect API keys (shown above the list of keys in App Store Connect).",
+  },
+  mode: {
+    value: "<mode>",
+    summary:
+      "Builds the app in this Vite mode instead of `production`, which picks the `.env.[mode]` file and what a config function sees as `mode` (with Nuxt, it sets the environment name).",
   },
   on: {
     value: "<device>",
     summary:
-      "Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.",
+      "Picks one device by its simulator name or UDID, its emulator AVD name or `adb` serial, or, for a phone, its name, UDID, model, or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.",
   },
   out: {
     value: "<file>",
@@ -50,6 +68,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
     summary:
       "Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.",
   },
+  json: { summary: "Prints the result as JSON, for scripts and agents." },
   help: { summary: "Prints this help." },
 };
 
@@ -59,14 +78,20 @@ export const COMMANDS: Record<
 > = {
   dev: {
     args: "[platforms...]",
-    flags: ["on", "port"],
+    flags: ["on", "port", "team", "lan"],
     summary:
-      "Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator.",
+      "Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator. To install and launch the dev app on a phone, name the phone with `--on`: an iPhone paired with Xcode over USB or Wi-Fi, or an Android phone that `adb devices` lists.",
   },
   devices: {
     args: "",
     flags: ["port"],
     summary: "Lists the devices connected to the running dev server.",
+  },
+  doctor: {
+    args: "[ios] [android]",
+    flags: ["json"],
+    summary:
+      "Checks that this computer can build and run Nativium apps: Node.js, Xcode, the iOS simulator runtime, a JDK, the Android SDK and NDK, adb, and running devices. For each problem, it prints the fix and exits with an error if a check fails. Name `ios` or `android` to check one platform.",
   },
   drive: {
     args: "<op> [args...]",
@@ -76,21 +101,33 @@ export const COMMANDS: Record<
   },
   build: {
     args: "<ios|android>",
-    flags: ["simulator", "team", "driver"],
+    flags: ["simulator", "team", "driver", "mode"],
     summary:
       "Builds a release app from the app in the current directory, with its code compiled to Hermes bytecode: an `.app` or `.ipa` in `dist/ios`, or an `.apk` and an `.aab` in `dist/android`.",
   },
   update: {
     args: "",
-    flags: ["key", "driver"],
+    flags: ["key", "driver", "mode"],
     summary:
       "Builds an over-the-air update from the app in the current directory, signed with the key you pass, and writes it to `dist/update`, which you upload to the URL in `updates.url`. If an app's native code differs, it refuses the update.",
+  },
+  submit: {
+    args: "<ios|android> [file]",
+    flags: ["key", "issuer"],
+    summary:
+      "Uploads a release build to the store: the signed `.ipa` in `dist/ios/device` to App Store Connect, where it shows in TestFlight once Apple processes it, or the `.aab` in `dist/android` to the internal testing track of Google Play. Name a file to upload another build.",
   },
   create: {
     args: "<directory>",
     flags: ["template", "tailwind", "ui"],
     summary:
-      "Creates a new app in the directory, which must be empty or missing. `pnpm create nativium` runs the same command.",
+      "Creates a new app in the directory, which must be empty or missing. `nativium create module <directory>` creates a package with a native module instead (a spec, Swift, Kotlin, and web versions of the module, a fake, and a test). `pnpm create nativium` runs the same command.",
+  },
+  symbolicate: {
+    args: "[file]",
+    flags: [],
+    summary:
+      "Maps a stack trace from a release app back to your source files and prints it. It reads the stack from the file or from standard input and maps it with the source maps that `nativium build` wrote to `dist/native`.",
   },
   verify: {
     args: "",

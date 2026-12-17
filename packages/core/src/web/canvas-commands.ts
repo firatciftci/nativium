@@ -62,6 +62,11 @@ export const OP = {
   imageFromData: 70,
   parseColor: 72,
   parseFilter: 73,
+  fontStore: 80,
+  fontCheck: 81,
+  fontReserve: 82,
+  fontRelease: 83,
+  fontLocal: 84,
 } as const;
 
 export type CanvasHostCall = (

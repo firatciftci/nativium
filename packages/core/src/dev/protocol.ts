@@ -1,8 +1,13 @@
 import type { HostEnv } from "#host";
 
 export const HUB_PATH = "/__nativium";
+export const DEV_AUTH_SCHEME = "nativium-auth";
+export const AUTH_REPORTER = Symbol.for("nativium.auth");
+export const INSPECTOR_PATH = "/__nativium/inspector";
+export const SOURCE_MAP_PATH = "/__nativium/map";
 export const CLIENT_PATH = "/__nativium/client.js";
 export const RELEASE_DRIVER = Symbol.for("nativium.driver");
+export const RELEASE_PLATFORM = Symbol.for("nativium.release-platform");
 
 export type Platform = "ios" | "android" | "web" | "headless";
 
@@ -153,10 +158,34 @@ export type Device = {
   isPrerendering?: boolean;
 };
 
-export type Log = { level: string; text: string; time: number };
+export const ENGINE_URL = "nativium-dev:engine";
+export const ENGINE_GLOBAL = "__nativiumEngine";
+
+export type Log = {
+  level: string;
+  text: string;
+  time: number;
+  isUncaught?: boolean;
+};
+
+export const MODULE_CONTEXT = [
+  "__vite_ssr_exports__",
+  "__vite_ssr_import_meta__",
+  "__vite_ssr_import__",
+  "__vite_ssr_dynamic_import__",
+  "__vite_ssr_exportAll__",
+  "__vite_ssr_exportName__",
+  "__rolldown_runtime__",
+];
+export const MODULE_PREFIX = `(async function (${MODULE_CONTEXT.join(", ")}) {"use strict";`;
 
 export type Message =
-  | { channel: "hello"; role: "device"; device: Device }
+  | {
+      channel: "hello";
+      role: "device";
+      device: Device;
+      modules?: Array<string>;
+    }
   | { channel: "hello"; role: "controller" }
   | {
       channel: "start";
@@ -178,6 +207,9 @@ export type Message =
   | { channel: "result"; id: number; error: string }
   | { channel: "log"; device?: string; log: Log }
   | { channel: "family"; name: string }
+  | { channel: "auth"; callback: string }
+  | { channel: "inspect"; session: number; message?: string }
+  | { channel: "overlay"; text: string; frame?: string | undefined }
   | { channel: "activated" };
 
 export function isOp(name: string): name is Op {

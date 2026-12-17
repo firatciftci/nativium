@@ -13,6 +13,11 @@
   kind: skip
   reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
   track: hermes
+- file: packages/cli/test/symbolicate.test.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: devx
 - file: packages/cli/test/css-export.test.ts
   match: "(hasVm ? it : it.skip)"
   kind: skip
@@ -116,6 +121,11 @@
   reason: fragment_depth is the one extra WGSL feature that Chromium's --enable-unsafe-webgpu flag turns on.
   track: gpu
 
+- file: packages/cli/test/licenses.test.ts
+  match: it.runIf(existsSync(path.join(homedir(), ".cache", "nativium", "codecs")))
+  kind: environment guard
+  reason: Needs the codec builds (scripts/build-codecs.ts), which only the Macs that build the iOS and Android units have.
+  track: frameworks
 - file: packages/core/test/webrtc-chromium.test.ts
   match: describe.runIf(isAvailable)
   kind: environment guard
@@ -130,6 +140,36 @@
   match: it.skipIf(!isReady)
   kind: environment guard
   reason: Needs the libwebrtc build and the WebRTC WPT checkout (pnpm webrtc:wpt).
+  track: webrtc
+- file: packages/core/test/webrtc-encoded-wpt.test.ts
+  match: it.skipIf(!isReady)
+  kind: environment guard
+  reason: Needs the libwebrtc build and the WebRTC WPT checkout (pnpm webrtc:wpt).
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: video passes through untransformed once the sender transform is cleared
+  kind: known difference
+  reason: Flaky in about one run in three after the file's earlier tests, when the video encoder stops after its first frame while the transform drops every frame (NOTES deferred bug).
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: RTCEncodedVideoFrame clone works with buffer from a different window
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: "RTCEncodedVideoFrame copy c'tor works with buffer from a different window"
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: RTCEncodedAudioFrame clone works with buffer from a different window
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: "RTCEncodedAudioFrame copy c'tor works with buffer from a different window"
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
   track: webrtc
 - file: packages/core/test/webaudio-wpt.test.ts
   match: it.skipIf(!isReady)
@@ -246,6 +286,11 @@
   reason: "Chromium samples SMIL animations in single precision, so boxes that an animation moves or transforms can sit up to 0.0001px away from the core's double-precision sample. Computed values and every other box compare exactly."
   track: css
 
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-keys.https.html
+  kind: dropped WPT file
+  reason: SFrame isn't in Chromium, so the harness errors there.
+  track: webrtc
 - file: packages/core/test/fixtures/webrtc-wpt-subset.json
   match: webrtc-encoded-transform/sframe-transform.html
   kind: dropped WPT file
@@ -368,6 +413,252 @@
   kind: fixture filter
   reason: The real-font structure probe names Times New Roman in place of the generic serif, which maps to different faces on each platform.
   track: css
+
+- file: scripts/device-a11y.ts
+  match: 'parts: - staticText "Search countries" [staticText]'
+  kind: known difference
+  reason: "Safari exposes the placeholder of an input with role combobox as two static text elements after the text field, so VoiceOver reads it three times; Chrome exposes it once, as the field's hint, and Nativium follows Chrome, as it does for the label text that Safari repeats after a checkbox (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app lab: -   > staticText "Search countries" [staticText]'
+  kind: known difference
+  reason: "Safari exposes the placeholder of an input with role combobox as two static text elements after the text field, so VoiceOver reads it three times; Chrome exposes it once, as the field's hint, and Nativium follows Chrome, as it does for the label text that Safari repeats after a checkbox (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app example-daylight: +   > other "Time of day" value="6.5" [adjustable]'
+  kind: known difference
+  reason: "XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app example-daylight: -   > slider "Time of day" value="6.5" [adjustable]'
+  kind: known difference
+  reason: "XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app example-daylight: +   > other "Time of day" value="12" [adjustable]'
+  kind: known difference
+  reason: "XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app example-daylight: -   > slider "Time of day" value="12" [adjustable]'
+  kind: known difference
+  reason: "XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app example-signup: -   > staticText "Sit outside" [staticText]'
+  kind: known difference
+  reason: "Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app example-signup: +   > textField "Name" value="Ada" [bit18]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app example-signup: -   > textField "Name" value="Ada" [bit18 bit21]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > link "Items" [link]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > link "Items" [link bit32]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > link "About" [link bit32]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > link "About" [link]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app notes: -   > staticText "Write a note" [staticText]'
+  kind: known difference
+  reason: "Safari's dump repeats a textarea's text or placeholder as static text inside the text area. VoiceOver presents the text area as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app notes: -   > staticText "Ferry times" [staticText]'
+  kind: known difference
+  reason: "Safari's dump repeats a textarea's text or placeholder as static text inside the text area. VoiceOver presents the text area as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'parts: - staticText "Write a note" [staticText]'
+  kind: known difference
+  reason: "Safari's dump repeats a textarea's text or placeholder as static text inside the text area. VoiceOver presents the text area as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app notes: -   > staticText "Search" [staticText]'
+  kind: known difference
+  reason: "Safari exposes the placeholder of a search field as two static text elements after the field, as it does for an input with role combobox; Chrome exposes it once, as the field's hint, and Nativium follows Chrome (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'parts: - staticText "Search" [staticText]'
+  kind: known difference
+  reason: "Safari exposes the placeholder of a search field as two static text elements after the field, as it does for an input with role combobox; Chrome exposes it once, as the field's hint, and Nativium follows Chrome (coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app notes: +   > textView "New note" value="Write a note" [bit18 bit47]'
+  kind: known difference
+  reason: "XCUITest reads Safari's text area placeholder from a private attribute; UITextView has no public placeholder for accessibility, so the host exposes the placeholder as the value, which VoiceOver reads the same way (no private selectors on iOS, coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app notes: -   > textView "New note" value="Write a note" placeholder="Write a note" [bit18 bit47]'
+  kind: known difference
+  reason: "XCUITest reads Safari's text area placeholder from a private attribute; UITextView has no public placeholder for accessibility, so the host exposes the placeholder as the value, which VoiceOver reads the same way (no private selectors on iOS, coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'parts: + textView "New note" value="Write a note" [bit18 bit47]'
+  kind: known difference
+  reason: "XCUITest reads Safari's text area placeholder from a private attribute; UITextView has no public placeholder for accessibility, so the host exposes the placeholder as the value, which VoiceOver reads the same way (no private selectors on iOS, coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'parts: - textView "New note" value="Write a note" placeholder="Write a note" [bit18 bit47]'
+  kind: known difference
+  reason: "XCUITest reads Safari's text area placeholder from a private attribute; UITextView has no public placeholder for accessibility, so the host exposes the placeholder as the value, which VoiceOver reads the same way (no private selectors on iOS, coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: +   > View "c=±a2+b212c = \\pm\\sqrt{a^2 + b^2} \\quad \\frac{1}{2}" role="math"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "+"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "1"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "2"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "="'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "±"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "𝑎"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "𝑏"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "𝑐"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: +   > staticText "c=±a2+b212c = \\pm\\sqrt{a^2 + b^2} \\quad \\frac{1}{2}" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > other "" [bit42]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "+" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "1" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "2" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "=" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "a" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "b" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "c" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "±" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'controls: - staticText "Checked box" [staticText]'
@@ -774,6 +1065,42 @@
   reason: When a button with input focus becomes disabled, Chrome 145 moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}, refined by 20365438c1fd423b70f5cae4cd1e746efc013861) keeps it on the node, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
   track: a11y
 
+- file: scripts/device-a11y.ts
+  match: 'app kit: + click on "About": ok focus=View "About" role="link" input=page'
+  kind: tolerance
+  reason: When SvelteKit navigates, it moves input focus to the body, and Chrome 145 then moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}) keeps it on the node that had it whenever focus moves to the root, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: - click on "About": ok focus=page input=page'
+  kind: tolerance
+  reason: When SvelteKit navigates, it moves input focus to the body, and Chrome 145 then moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}) keeps it on the node that had it whenever focus moves to the root, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > View "About" role="link"'
+  kind: known difference
+  reason: "Chrome marks a link to a page in its history as visited in the role description. Nativium keeps no history for `:visited`, so links never report it (Known differences: `:visited` never matches)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app next: +   > View "Home" role="link"'
+  kind: known difference
+  reason: "Chrome marks a link to a page in its history as visited in the role description. Nativium keeps no history for `:visited`, so links never report it (Known differences: `:visited` never matches)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app next: -   > View "Home" role="link visited"'
+  kind: known difference
+  reason: "Chrome marks a link to a page in its history as visited in the role description. Nativium keeps no history for `:visited`, so links never report it (Known differences: `:visited` never matches)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > View "About" role="link visited"'
+  kind: known difference
+  reason: "Chrome marks a link to a page in its history as visited in the role description. Nativium keeps no history for `:visited`, so links never report it (Known differences: `:visited` never matches)."
+  track: a11y
+
 - file: scripts/corpus.ts
   match: d3
   kind: upstream
@@ -809,3 +1136,369 @@
   kind: environment guard
   reason: These tests send POSIX signals to heavy.ts and its child and read the lease's process group, which Windows doesn't have; heavy.ts runs on the Macs and the Linux machine.
   track: perf
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "• Apples" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "• Bread" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "• Coffee" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > other "•"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "1. enter /" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > other "1"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "2. navigating /about" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > other "2"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: +   > staticText "3. link /about" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app kit: -   > other "3"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app react: +   > staticText "• Item 1" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app react: -   > other "•"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'flow parts: +   > View "2"'
+  kind: tolerance
+  reason: "Chrome 145 on Android gave the subscript in `H<sub>2</sub>O` the View class in the parts page dump and in the first capture of the parts flow, and the TextView class in the second flow capture, so the host's View is accepted either way (2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'flow parts: -   > TextView "2"'
+  kind: tolerance
+  reason: "Chrome 145 on Android gave the subscript in `H<sub>2</sub>O` the View class in the parts page dump and in the first capture of the parts flow, and the TextView class in the second flow capture, so the host's View is accepted either way (2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app lab: +   > switch "Top scores" value="1" [toggle]'
+  kind: known difference
+  reason: 'The lab flow reads the first 60 elements. Safari spends two of them on the known extra static texts of the "Search countries" combobox''s placeholder, so the host''s read reaches two elements further down the page (2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app lab: +   > switch "By name" value="0" [toggle]'
+  kind: known difference
+  reason: 'The lab flow reads the first 60 elements. Safari spends two of them on the known extra static texts of the "Search countries" combobox''s placeholder, so the host''s read reaches two elements further down the page (2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app nuxt: +   > link "Home" [link]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app nuxt: -   > link "Home" [link bit32]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app next: +   > link "Home" [link]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app next: -   > link "Home" [link bit32]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app react-router: +   > link "Home" [link]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app react-router: -   > link "Home" [link bit32]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app sveltekit: +   > link "Home" [link]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app sveltekit: -   > link "Home" [link bit32]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app tanstack-start: +   > link "Home" [link]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app tanstack-start: -   > link "Home" [link bit32]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app solid: +   > staticText "• Item 1" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app solid: +   > staticText "• Item 2" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app solid: -   > other "•"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app svelte: +   > staticText "• Item 1" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app svelte: +   > staticText "• Item 2" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app svelte: -   > other "•"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app sveltekit: +   > staticText "• Item 1" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app sveltekit: +   > staticText "• Item 2" [staticText]'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app sveltekit: -   > other "•"'
+  kind: known difference
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app nuxt: +   > View "Home" role="link"'
+  kind: known difference
+  reason: "Chrome marks a link to a page in its history as visited in the role description. Nativium keeps no history for `:visited`, so links never report it (Known differences: `:visited` never matches)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app nuxt: -   > View "Home" role="link visited"'
+  kind: known difference
+  reason: "Chrome marks a link to a page in its history as visited in the role description. Nativium keeps no history for `:visited`, so links never report it (Known differences: `:visited` never matches)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app astro: +   > link "Home" [link]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app astro: -   > link "Home" [link bit32]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app astro-static: +   > link "Home" [link]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app astro-static: -   > link "Home" [link bit32]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: +   > textView "" value="// sum\nfunction add(a, b) {\n  return a + b;\n}\n\n" [bit18 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: -   > textView "" value="// sum\nfunction add(a, b) {\n  return a + b;\n}\n\n" [bit18 bit21 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: -   > staticText "// sum" [staticText]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: -   > staticText "function add(a, b) {" [staticText]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: -   > staticText "return a + b;" [staticText]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: -   > staticText "}" [staticText]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-lexical: +   > textView "" value="Hello Lexical!" [bit18 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-lexical: -   > textView "" value="Hello Lexical!" [bit18 bit21 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-lexical: -   > staticText "Hello Lexical!" [staticText]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: +   > textView "" value="Title\n\n• one\n\n\n" [bit18 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: -   > textView "" value="Title\n\n• one\n\n\n" [bit18 bit21 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: -   > staticText "Title" [staticText header]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: -   > other "one"'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: -   > staticText "one" value="• one" [staticText]'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: +   > staticText "• one" [staticText]'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: -   > other "•"'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: +   > staticText "• two" [staticText]'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: -   > other "•"'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: +   > staticText "const x = 1;" [staticText]'
+  kind: known difference
+  reason: "Safari keeps the trailing newline of a pre element's text in its static text, while Nativium trims it. VoiceOver doesn't speak a trailing newline, so users hear the same text (coordinator decision, 2026-12-17)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: -   > staticText "const x = 1;\n" [staticText]'
+  kind: known difference
+  reason: "Safari keeps the trailing newline of a pre element's text in its static text, while Nativium trims it. VoiceOver doesn't speak a trailing newline, so users hear the same text (coordinator decision, 2026-12-17)."
+  track: a11y

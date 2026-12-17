@@ -231,6 +231,8 @@ pub struct Stats {
 pub struct Core {
     inner: nativium_core::Core,
     frames: nativium_core::ffi::Frames,
+    committed: nativium_core::ffi::Committed,
+    wanted: Vec<String>,
 }
 
 #[napi]
@@ -240,7 +242,50 @@ impl Core {
         Self {
             inner: nativium_core::Core::new(Box::new(Ahem)),
             frames: nativium_core::ffi::Frames::default(),
+            committed: nativium_core::ffi::Committed::default(),
+            wanted: Vec::new(),
         }
+    }
+
+    #[allow(clippy::type_complexity)]
+    #[napi]
+    pub fn set_view_measure(
+        &mut self,
+        env: napi::Env,
+        measure: Option<
+            Function<
+                napi::bindgen_prelude::FnArgs<(u32, f64, f64, f64, f64, f64)>,
+                Option<Vec<f64>>,
+            >,
+        >,
+    ) -> napi::Result<()> {
+        let measure = measure.map(|measure| measure.create_ref()).transpose()?;
+        let raw = env.raw() as usize;
+        self.inner
+            .set_view_measure(measure.map(|measure| -> nativium_core::ViewMeasure {
+                Box::new(move |node, known, available, font_size| {
+                    let env = napi::Env::from_raw(raw as napi::sys::napi_env);
+                    let size = measure
+                        .borrow_back(&env)
+                        .and_then(|measure| {
+                            measure.call(
+                                (
+                                    node,
+                                    known[0].map_or(-1.0, f64::from),
+                                    known[1].map_or(-1.0, f64::from),
+                                    f64::from(available[0]),
+                                    f64::from(available[1]),
+                                    f64::from(font_size),
+                                )
+                                    .into(),
+                            )
+                        })
+                        .ok()
+                        .flatten()?;
+                    Some([*size.first()? as f32, *size.get(1)? as f32])
+                })
+            }));
+        Ok(())
     }
 
     #[napi]
@@ -378,11 +423,14 @@ impl Core {
 
     #[napi]
     pub fn wanted_images(&mut self) -> Vec<String> {
-        self.inner
-            .take_wanted_images()
-            .iter()
-            .map(|url| url.to_string())
-            .collect()
+        let mut wanted = std::mem::take(&mut self.wanted);
+        wanted.extend(
+            self.inner
+                .take_wanted_images()
+                .iter()
+                .map(|url| url.to_string()),
+        );
+        wanted
     }
 
     #[napi]
@@ -449,6 +497,19 @@ impl Core {
     #[napi]
     pub fn matches(&self, id: u32, selector: String, scope: u32) -> Option<bool> {
         self.inner.matches(id, &selector, scope)
+    }
+
+    #[napi]
+    pub fn theme_color(&self) -> Option<String> {
+        self.inner.theme_color().map(|color| {
+            let channel = |value: f32| (value * 255.0).round().clamp(0.0, 255.0);
+            format!(
+                "rgb({}, {}, {})",
+                channel(color.r),
+                channel(color.g),
+                channel(color.b)
+            )
+        })
     }
 
     #[napi]
@@ -609,9 +670,18 @@ impl Core {
 
     #[napi]
     pub fn frame(&mut self) -> u32 {
-        self.frames.collect(&mut self.inner);
+        let commit = nativium_core::ffi::commit(
+            &mut self.inner,
+            &mut self.frames,
+            Some(&mut self.committed),
+            None,
+            true,
+            false,
+        );
+        self.wanted
+            .extend(commit.wanted_images().map(str::to_owned));
         self.inner.accessibility_changes();
-        (self.frames.nodes.len() + self.frames.removed.len()) as u32
+        commit.changed() as u32
     }
 
     #[napi]
@@ -1190,6 +1260,11 @@ pub mod tracks {
         channels: u32,
     ) -> u32 {
         core::sn_fake_capture(kind, width, height, frame_rate, sample_rate, channels)
+    }
+
+    #[napi]
+    pub fn track_fake_reconfigure(track: u32, width: u32, height: u32, frame_rate: f64) -> bool {
+        core::sn_fake_reconfigure(track, width, height, frame_rate)
     }
 
     #[napi]

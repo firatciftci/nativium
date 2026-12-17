@@ -6,8 +6,6 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
 import dev.nativium.specs.AudioSessionChange
 import dev.nativium.specs.AudioSessionState
 import dev.nativium.specs.AudioSessionType
@@ -16,22 +14,21 @@ import dev.nativium.specs.SnAudiosessionSpec
 internal object AudioSessionPolicy {
   var type = AudioSessionType.Auto
 
-  val attributes: AudioAttributes
+  val usage: Int
     get() =
-      AudioAttributes.Builder()
-        .setUsage(
-          when (type) {
-            AudioSessionType.Transient -> C.USAGE_ASSISTANCE_SONIFICATION
-            AudioSessionType.TransientSolo -> C.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
-            AudioSessionType.PlayAndRecord -> C.USAGE_VOICE_COMMUNICATION
-            else -> C.USAGE_MEDIA
-          },
-        )
-        .setContentType(if (type == AudioSessionType.PlayAndRecord) C.AUDIO_CONTENT_TYPE_SPEECH else C.AUDIO_CONTENT_TYPE_MOVIE)
-        .build()
+      when (type) {
+        AudioSessionType.Transient -> PlatformAudioAttributes.USAGE_ASSISTANCE_SONIFICATION
+        AudioSessionType.TransientSolo -> PlatformAudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+        AudioSessionType.PlayAndRecord -> PlatformAudioAttributes.USAGE_VOICE_COMMUNICATION
+        else -> PlatformAudioAttributes.USAGE_MEDIA
+      }
+
+  val contentType: Int
+    get() =
+      if (type == AudioSessionType.PlayAndRecord) PlatformAudioAttributes.CONTENT_TYPE_SPEECH else PlatformAudioAttributes.CONTENT_TYPE_MOVIE
 
   val platformAttributes: PlatformAudioAttributes
-    get() = attributes.let { PlatformAudioAttributes.Builder().setUsage(it.usage).setContentType(it.contentType).build() }
+    get() = PlatformAudioAttributes.Builder().setUsage(usage).setContentType(contentType).build()
 
   val focusGain: Int?
     get() =

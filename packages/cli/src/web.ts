@@ -138,6 +138,19 @@ function followLink(url: string): void {
 function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
   const normalize = (text: string | null): string =>
     (text ?? "").replaceAll(/\s+/g, " ").trim();
+  const query = (
+    root: Document | ShadowRoot,
+    selector: string,
+  ): Element | null => {
+    const found = root.querySelector(selector);
+    if (found != null) return found;
+    for (const element of root.querySelectorAll("*")) {
+      const inner =
+        element.shadowRoot == null ? null : query(element.shadowRoot, selector);
+      if (inner != null) return inner;
+    }
+    return null;
+  };
   const find = (selector: string): Element => {
     let found: Element | null = null;
     if (selector.startsWith("text=")) {
@@ -146,7 +159,7 @@ function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
         if (normalize(element.textContent) === text) found = element;
       }
     } else {
-      found = document.querySelector(selector);
+      found = query(document, selector);
     }
     if (found != null) return found;
     for (const element of document.body.querySelectorAll("*")) {
@@ -197,7 +210,12 @@ function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
     const target = center();
     if (!isInside(target))
       throw new Error(`${describe(element)} cannot be scrolled into view`);
-    const hit = document.elementFromPoint(target.x, target.y);
+    let hit = document.elementFromPoint(target.x, target.y);
+    while (hit?.shadowRoot != null) {
+      const inner = hit.shadowRoot.elementFromPoint(target.x, target.y);
+      if (inner == null || inner === hit) break;
+      hit = inner;
+    }
     if (hit == null || !element.contains(hit))
       throw new Error(
         `${describe(element)} is covered by ${hit == null ? "nothing that takes touches" : describe(hit)} at ${Math.round(target.x)},${Math.round(target.y)}`,
@@ -616,6 +634,11 @@ export class WebDevice {
       case "select":
       case "longpress": {
         return this.overlay(page, op, args);
+      }
+      case "autoplay": {
+        throw new Error(
+          "the web device can't turn off Chromium's autoplay policy once Chromium runs",
+        );
       }
     }
   }

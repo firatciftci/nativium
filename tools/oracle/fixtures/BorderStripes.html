@@ -1,0 +1,50 @@
+<div class="grid" data-pixels>
+  <div class="box groove thin"></div>
+  <div class="box ridge thin"></div>
+  <div class="box double thin"></div>
+  <div class="box groove mid"></div>
+  <div class="box ridge mid"></div>
+  <div class="box double mid"></div>
+  <div class="box groove wide"></div>
+  <div class="box ridge wide"></div>
+  <div class="box double wide"></div>
+  <div class="box double odd"></div>
+</div>
+
+<style>
+  html {
+    background: rgb(255 255 255);
+  }
+  .grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px;
+  }
+  .box {
+    width: 40px;
+    height: 24px;
+    border-color: rgb(40 120 200);
+  }
+  .groove {
+    border-style: groove;
+  }
+  .ridge {
+    border-style: ridge;
+  }
+  .double {
+    border-style: double;
+  }
+  .thin {
+    border-width: 1px;
+  }
+  .mid {
+    border-width: 1.2px;
+  }
+  .wide {
+    border-width: 3px;
+  }
+  .odd {
+    border-width: 5px 2px 7px 4px;
+  }
+</style>

@@ -164,6 +164,7 @@ export function installFullscreen(): void {
     if (stack.at(-1) === element) exitOne();
     unfullscreen(element);
   };
+  fullscreenHooks.isActive = () => stack.length > 0;
   fullscreenHooks.didRequestClose = () => {
     if (stack.length === 0) return false;
     fullyExit();

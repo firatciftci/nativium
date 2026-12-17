@@ -12,6 +12,53 @@ protocol TextControlOwner: AnyObject {
   func textControlShouldPaste(_ control: any TextControl) -> Bool
 }
 
+private func autofillField(_ autocomplete: String?) -> String? {
+  let tokens = (autocomplete ?? "").lowercased().split(whereSeparator: { " \t\n\r\u{0C}".contains($0) }).map(String.init)
+  if tokens == ["webauthn"] { return "username" }
+  return (tokens.count > 1 && tokens.last == "webauthn" ? tokens.dropLast() : tokens[...]).last
+}
+
+private let contentTypes: Dictionary<String, UITextContentType> = [
+  "name": .name,
+  "honorific-prefix": .namePrefix,
+  "given-name": .givenName,
+  "additional-name": .middleName,
+  "family-name": .familyName,
+  "honorific-suffix": .nameSuffix,
+  "nickname": .nickname,
+  "organization-title": .jobTitle,
+  "organization": .organizationName,
+  "street-address": .fullStreetAddress,
+  "address-line1": .streetAddressLine1,
+  "address-line2": .streetAddressLine2,
+  "address-level3": .sublocality,
+  "address-level2": .addressCity,
+  "address-level1": .addressState,
+  "country-name": .countryName,
+  "postal-code": .postalCode,
+  "tel": .telephoneNumber,
+  "email": .emailAddress,
+  "url": .URL,
+  "username": .username,
+  "one-time-code": .oneTimeCode,
+  "current-password": .password,
+  "new-password": .newPassword,
+  "cc-name": .creditCardName,
+  "cc-given-name": .creditCardGivenName,
+  "cc-additional-name": .creditCardMiddleName,
+  "cc-family-name": .creditCardFamilyName,
+  "cc-number": .creditCardNumber,
+  "cc-exp": .creditCardExpiration,
+  "cc-exp-month": .creditCardExpirationMonth,
+  "cc-exp-year": .creditCardExpirationYear,
+  "cc-csc": .creditCardSecurityCode,
+  "cc-type": .creditCardType,
+  "bday": .birthdate,
+  "bday-day": .birthdateDay,
+  "bday-month": .birthdateMonth,
+  "bday-year": .birthdateYear,
+]
+
 struct FieldConfig: Equatable {
   var font: UIFont
   var color: UIColor
@@ -90,23 +137,7 @@ struct FieldConfig: Equatable {
       default: plain ? .no : .default
       }
     spellChecking = attribute("spellcheck")?.lowercased() == "false" ? .no : .default
-    contentType =
-      switch attribute("autocomplete")?.lowercased().split(separator: " ").last {
-      case "username": .username
-      case "current-password": .password
-      case "new-password": .newPassword
-      case "one-time-code": .oneTimeCode
-      case "email": .emailAddress
-      case "tel": .telephoneNumber
-      case "name": .name
-      case "given-name": .givenName
-      case "family-name": .familyName
-      case "street-address": .fullStreetAddress
-      case "postal-code": .postalCode
-      case "url": .URL
-      case "organization": .organizationName
-      default: type == "password" ? .password : nil
-      }
+    contentType = autofillField(attribute("autocomplete")).flatMap { contentTypes[$0] } ?? (isSecure ? .password : nil)
     hidesKeyboard = mode == "none" || node.readonly
     isReadOnly = node.readonly
     isDisabled = node.disabled
@@ -380,6 +411,14 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
   }
 
   var isUsable: Bool { config?.isDisabled != true }
+
+  override var accessibilityValue: String? {
+    get {
+      guard text.isEmpty, let placeholder = config?.placeholder, !placeholder.isEmpty else { return super.accessibilityValue }
+      return placeholder
+    }
+    set { super.accessibilityValue = newValue }
+  }
 
   override var automationElements: Array<Any>? {
     get { [] }

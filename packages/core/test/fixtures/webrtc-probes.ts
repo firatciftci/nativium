@@ -1165,3 +1165,107 @@ export async function rtpExtras(): Promise<unknown> {
   remote.close();
   return log;
 }
+
+export async function captureCamera(mode: string): Promise<unknown> {
+  const listed = await navigator.mediaDevices.enumerateDevices();
+  const { state } = await navigator.permissions.query({ name: "camera" });
+  const result: Record<string, unknown> = {
+    kinds: [...new Set(listed.map((device) => device.kind))],
+    state,
+  };
+  if (mode !== "ask") return result;
+  const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+  const [track] = stream.getVideoTracks();
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  document.body.append(video);
+  video.srcObject = stream;
+  await video.play();
+  let frames = 0;
+  const count = (): void => {
+    frames += 1;
+    video.requestVideoFrameCallback(count);
+  };
+  video.requestVideoFrameCallback(count);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  result.frames = frames;
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 48;
+  const context = canvas.getContext("2d");
+  context?.drawImage(video, 0, 0, 64, 48);
+  const pixels = context?.getImageData(0, 0, 64, 48).data ?? [];
+  const shades = new Set<number>();
+  for (let index = 0; index < pixels.length; index += 4)
+    shades.add(Math.round((pixels[index] ?? 0) / 16));
+  const listedAfter = await navigator.mediaDevices.enumerateDevices();
+  const labels = listedAfter
+    .filter((device) => device.kind === "videoinput")
+    .map((device) => device.label);
+  const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const [audio] = microphone.getAudioTracks();
+  result.devices = listedAfter.map(({ deviceId, kind, label, groupId }) => [
+    kind,
+    label,
+    deviceId,
+    groupId,
+  ]);
+  result.capabilities = track?.getCapabilities();
+  result.audio = [audio?.label, audio?.getSettings(), audio?.getCapabilities()];
+  for (const ended of microphone.getTracks()) ended.stop();
+  result.size = [video.videoWidth, video.videoHeight];
+  result.settings = track?.getSettings();
+  result.shades = shades.size;
+  result.labels = labels;
+  for (const ended of stream.getTracks()) ended.stop();
+  result.ended = track?.getSettings();
+  video.remove();
+  return result;
+}
+
+export async function cropCamera(): Promise<unknown> {
+  const video: MediaTrackConstraints & { resizeMode: string } = {
+    width: { exact: 300 },
+    height: { exact: 300 },
+    resizeMode: "crop-and-scale",
+  };
+  const stream = await navigator.mediaDevices.getUserMedia({ video });
+  const [track] = stream.getVideoTracks();
+  if (track == null) return null;
+  const sender = new RTCPeerConnection();
+  const receiver = new RTCPeerConnection();
+  sender.addEventListener("icecandidate", ({ candidate }) => {
+    if (candidate != null) void receiver.addIceCandidate(candidate);
+  });
+  receiver.addEventListener("icecandidate", ({ candidate }) => {
+    if (candidate != null) void sender.addIceCandidate(candidate);
+  });
+  sender.addTrack(track, stream);
+  const offer = await sender.createOffer();
+  await sender.setLocalDescription(offer);
+  await receiver.setRemoteDescription(offer);
+  const reply = await receiver.createAnswer();
+  await receiver.setLocalDescription(reply);
+  await sender.setRemoteDescription(reply);
+  const size = async (): Promise<Array<unknown>> => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const reports = await receiver.getStats();
+    const sizes: Array<unknown> = [];
+    for (const report of reports.values() as Iterable<Record<string, unknown>>)
+      if (report.type === "inbound-rtp")
+        sizes.push(report.frameWidth, report.frameHeight);
+    const settings: Record<string, unknown> = { ...track.getSettings() };
+    return [settings.width, settings.height, settings.resizeMode, ...sizes];
+  };
+  const cropped = await size();
+  await track.applyConstraints({
+    width: { exact: 200 },
+    height: { exact: 200 },
+  });
+  const applied = await size();
+  track.stop();
+  sender.close();
+  receiver.close();
+  return { cropped, applied };
+}

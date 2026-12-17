@@ -1,4 +1,5 @@
 import { hasFamily, useFamily } from "#native/linked";
+import { profile } from "#profile";
 import Native from "./credentials.native.ts";
 import { DOMException } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
@@ -13,6 +14,13 @@ const EXCLUDED =
 const ONE_TYPE =
   "Only exactly one of 'password', 'federated', and 'publicKey' credential types are currently supported.";
 const NO_TYPE = "No credential type was specified in the request.";
+const OTP_TIMEOUT = 240_000;
+const OTP_PATH = [
+  "CredentialRequestOptions",
+  "otp",
+  "OTPCredentialRequestOptions",
+  "transport",
+];
 const DEFAULT_TIMEOUT = 300_000;
 const MIN_TIMEOUT = 10_000;
 const MAX_TIMEOUT = 600_000;
@@ -894,13 +902,25 @@ export class CredentialsContainer {
       "Failed to execute 'get' on 'CredentialsContainer': ",
     );
     const options = reader.dictionary(args[0], ["CredentialRequestOptions"]);
-    if (options?.publicKey === undefined)
+    const transports =
+      profile() === "android" ? transportsOf(reader, options?.otp) : null;
+    const signal = signalOf(options);
+    if (signal?.aborted === true) throw signal.reason;
+    if (transports == null && options?.publicKey === undefined)
       throw new DOMException(NO_TYPE, "NotSupportedError");
+    useFamily("credentials");
+    if (options?.publicKey === undefined) {
+      if (!transports?.includes("sms"))
+        throw new DOMException(
+          "Unsupported transport type for OTP Credentials",
+          "NotSupportedError",
+        );
+      return receiveOtp(signal);
+    }
     const mediation =
       options.mediation === undefined ? "optional" : String(options.mediation);
     const request = requestRequest(reader, options.publicKey, mediation);
-    useFamily("credentials");
-    return run(signalOf(options), timeoutOf(request), async () =>
+    return run(signal, timeoutOf(request), async () =>
       Native.get(JSON.stringify(request)),
     );
   }
@@ -923,8 +943,145 @@ export class CredentialsContainer {
 
 idl(CredentialsContainer);
 
+const codes = slotted<{ code: string }>();
+
+export class OTPCredential extends Credential {
+  constructor(...args: Array<unknown>) {
+    const [token, code] = args;
+    if (token !== INTERNAL) throw illegal(new.target.name);
+    super(INTERNAL, "", "otp");
+    codes.slots.set(this, { code: String(code) });
+  }
+
+  get code(): string {
+    return codes.slot(this).code;
+  }
+}
+
+idl(OTPCredential);
+
+function transportsOf(reader: Reader, value: unknown): Array<string> | null {
+  if (value === undefined) return null;
+  const options = reader.dictionary(value, OTP_PATH.slice(0, 3));
+  if (options?.transport === undefined) return [];
+  return reader.list(options.transport, OTP_PATH).map((item) => {
+    const name = String(item);
+    if (name !== "sms")
+      throw new TypeError(
+        `${reader.at(OTP_PATH)}The provided value '${name}' is not a valid enum value of type OTPCredentialTransportType.`,
+      );
+    return name;
+  });
+}
+
+const DOMAIN = /(?:^|\s)@([a-z0-9.-]+) #([^#\s]+)(?: @([a-z0-9.-]+))?/i;
+
+function smsOrigin(domain: string): string | null {
+  const host = domain.toLowerCase();
+  const isLocal =
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    /^127(?:\.\d+){3}$/.test(host);
+  try {
+    return new URL(`${isLocal ? "http" : "https"}://${domain}`).origin;
+  } catch {
+    return null;
+  }
+}
+
+export function parseSms(
+  sms: string,
+): { origins: Array<string>; code: string } | null {
+  const match = DOMAIN.exec(sms);
+  if (match == null) return null;
+  const [, top = "", code = "", embedded] = match;
+  const topOrigin = smsOrigin(top);
+  if (topOrigin == null) return null;
+  if (embedded == null) return { origins: [topOrigin], code };
+  const embeddedOrigin = smsOrigin(embedded);
+  if (embeddedOrigin == null) return null;
+  return { origins: [embeddedOrigin, topOrigin], code };
+}
+
+const otp: { current: OtpRequest | null } = { current: null };
+
+class OtpRequest {
+  private readonly signal: AbortSignal | null;
+  private readonly resolve: (credential: OTPCredential) => void;
+  private readonly reject: (reason: unknown) => void;
+  private readonly timer: ReturnType<typeof setTimeout>;
+
+  private readonly onAbort = (): void => {
+    this.fail(this.signal?.reason);
+  };
+
+  constructor(
+    signal: AbortSignal | null,
+    resolve: (credential: OTPCredential) => void,
+    reject: (reason: unknown) => void,
+  ) {
+    this.signal = signal;
+    this.resolve = resolve;
+    this.reject = reject;
+    this.timer = setTimeout(() => {
+      this.fail(
+        new DOMException("OTP retrieval timed out.", "InvalidStateError"),
+      );
+    }, OTP_TIMEOUT);
+    signal?.addEventListener("abort", this.onAbort, { once: true });
+  }
+
+  private finish(): void {
+    clearTimeout(this.timer);
+    this.signal?.removeEventListener("abort", this.onAbort);
+    if (otp.current !== this) return;
+    otp.current = null;
+    Native.stopOtp();
+  }
+
+  fail(reason: unknown): void {
+    this.finish();
+    this.reject(reason);
+  }
+
+  succeed(code: string): void {
+    this.finish();
+    this.resolve(new OTPCredential(INTERNAL, code));
+  }
+}
+
+function received(request: OtpRequest, status: string, message: string): void {
+  if (otp.current !== request) return;
+  if (status === "unavailable") {
+    request.fail(
+      new DOMException("OTP backend unavailable.", "InvalidStateError"),
+    );
+    return;
+  }
+  if (status !== "received") return;
+  const parsed = parseSms(message);
+  if (parsed?.origins.length !== 1 || parsed.origins[0] !== location.origin)
+    return;
+  request.succeed(parsed.code);
+}
+
+async function receiveOtp(signal: AbortSignal | null): Promise<OTPCredential> {
+  otp.current?.fail(
+    new DOMException("OTP retrieval was cancelled.", "AbortError"),
+  );
+  return new Promise<OTPCredential>((resolve, reject) => {
+    const request = new OtpRequest(signal, resolve, reject);
+    otp.current = request;
+    void Native.receiveOtp()
+      .catch(() => ({ status: "unavailable", message: "" }))
+      .then(({ status, message }) => {
+        received(request, status, message);
+      });
+  });
+}
+
 function isLinked(): boolean {
-  return Native.supported && hasFamily("credentials");
+  return hasFamily("credentials") && Native.supported;
 }
 
 export function installCredentials(): Record<string, unknown> {
@@ -945,6 +1102,7 @@ export function credentialsInterfaces(): Record<string, unknown> {
     AuthenticatorResponse,
     Credential,
     CredentialsContainer,
+    ...(profile() === "android" && { OTPCredential }),
     PublicKeyCredential,
   };
 }

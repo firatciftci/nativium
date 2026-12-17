@@ -1,25 +1,23 @@
 import type { SourceMapInput } from "@jridgewell/trace-mapping";
-import type { CapabilitiesConfig } from "@nativium/core/internal/build";
+import type {
+  BuildManifest,
+  Capabilities,
+  Location,
+} from "@nativium/core/internal/build";
 import type { Plugin, Rolldown } from "vite";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import {
+  BUILD_MANIFEST,
   FAMILIES,
-  parseSpec,
   SOURCE_ROOT,
+  specModule,
 } from "@nativium/core/internal/build";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { normalizePath, parseSync } from "vite";
+import type { NativeApi } from "./plugins.ts";
 
 export type Use = { family: string; offset: number };
-
-export type Location = { file: string; line: number; column: number };
-
-export type Capabilities = {
-  families: Record<string, Array<Location>>;
-  linked: Array<string>;
-  specs: Array<string>;
-};
 
 const ROOTS = new Set(["window", "globalThis", "self"]);
 
@@ -55,9 +53,12 @@ const WORKER_FAMILIES = new Map<string, Record<string, Array<Location>>>();
 const ELEMENTS = new Map<string, string>();
 const CONTEXTS = new Map<string, string>();
 const MEMBERS = new Map<string, string>();
+const KEYS = new Map<string, string>();
 for (const family of FAMILIES) {
   const members = family.members ?? [];
   for (const name of members) MEMBERS.set(name, family.name);
+  const keys = family.keys ?? [];
+  for (const name of keys) KEYS.set(name, family.name);
   for (const name of family.globals) GLOBALS.set(name, family.name);
   for (const name of family.elements) ELEMENTS.set(name, family.name);
   const contexts = family.contexts ?? [];
@@ -134,6 +135,17 @@ function memberUse(node: Node): string | null {
   return MEMBERS.get(String(node.property.name)) ?? null;
 }
 
+function keyUse(node: Node): string | null {
+  if (
+    node.type !== "Property" ||
+    node.computed === true ||
+    !isNode(node.key) ||
+    node.key.type !== "Identifier"
+  )
+    return null;
+  return KEYS.get(String(node.key.name)) ?? null;
+}
+
 function globalUse(node: Node, parent: Node | null): string | null {
   if (!isOutermost(node, parent)) return null;
   for (let current = pathOf(node); current != null;) {
@@ -154,7 +166,10 @@ export function scanCapabilities(code: string, file: string): Array<Use> {
     }
     if (!isNode(value)) return;
     const family =
-      globalUse(value, parent) ?? contextUse(value) ?? memberUse(value);
+      globalUse(value, parent) ??
+      contextUse(value) ??
+      memberUse(value) ??
+      keyUse(value);
     if (family != null) uses.push({ family, offset: value.start });
     for (const element of elementUses(value, parent))
       uses.push({ family: element, offset: value.start });
@@ -164,8 +179,6 @@ export function scanCapabilities(code: string, file: string): Array<Use> {
   visit(parseSync(file, code).program, null);
   return uses;
 }
-
-export const CAPABILITIES_FILE = ".nativium/capabilities.json";
 
 function lineAt(
   code: string,
@@ -223,8 +236,8 @@ function bundleCapabilities(
   for (const [id, rendered] of modules) {
     if (rendered.renderedLength === 0) continue;
     const file = id.split("?", 1)[0] ?? id;
-    const spec = file.endsWith(".native.ts")
-      ? parseSpec(file, readFileSync(file, "utf8"))
+    const spec = /\.native\.[jt]s$/.test(file)
+      ? specModule(file, readFileSync(file, "utf8"))?.spec
       : null;
     if (spec != null) specs.add(spec.name);
     const uses = found.get(id) ?? [];
@@ -237,12 +250,12 @@ function bundleCapabilities(
   return { families, specs: [...specs].toSorted((a, b) => a.localeCompare(b)) };
 }
 
-export function capabilitiesPlugin(capabilities: CapabilitiesConfig = {}): {
+export function capabilitiesPlugin({ app, config }: NativeApi): {
   plugin: Plugin;
   detected: () => ReadonlySet<string>;
 } {
-  const include = familyNames(capabilities.include, "include");
-  const exclude = new Set(familyNames(capabilities.exclude, "exclude"));
+  const include = familyNames(config.capabilities?.include, "include");
+  const exclude = new Set(familyNames(config.capabilities?.exclude, "exclude"));
   const found: Found = new Map();
   let root = "";
   let isWorker = false;
@@ -292,16 +305,25 @@ export function capabilitiesPlugin(capabilities: CapabilitiesConfig = {}): {
       WORKER_FAMILIES.delete(root);
       for (const [family, locations] of Object.entries(fromWorkers))
         (families[family] ??= []).push(...locations);
-      const manifest: Capabilities = {
+      const capabilities: Capabilities = {
         families,
         linked: [...new Set([...Object.keys(families), ...include])]
           .filter((name) => !exclude.has(name))
           .toSorted((a, b) => a.localeCompare(b)),
         specs,
       };
-      const target = path.join(root, CAPABILITIES_FILE);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, `${JSON.stringify(manifest, null, 2)}\n`);
+      const { hooks, ...data } = config;
+      const manifest: BuildManifest = {
+        version: 1,
+        app,
+        config: data,
+        capabilities,
+      };
+      this.emitFile({
+        type: "asset",
+        fileName: BUILD_MANIFEST,
+        source: `${JSON.stringify(manifest, null, 2)}\n`,
+      });
     },
   };
   return {

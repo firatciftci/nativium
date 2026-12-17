@@ -1,6 +1,6 @@
-import { installWindow, render } from "@nativium/svelte/headless";
+import { installWindow } from "@nativium/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -146,8 +146,7 @@ async function chromium(fixture: string, probe: Probe): Promise<unknown> {
 }
 
 async function headless(fixture: string, probe: Probe): Promise<unknown> {
-  const component = await isolatedFixture(fixture);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(fixture, { viewport: oracle.viewport });
   app.settle();
   const result = probe(document, tools());
   await app.destroy();

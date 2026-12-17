@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { installPolicies } from "#dom/csp";
 import { nativeHost } from "#renderer";
 import { trustedTypes } from "#web/trusted-types";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 type Generate = (
   global: object,
@@ -55,7 +55,7 @@ it("blocks eval and Function under Trusted Types with Chromium's message and sam
     await new Promise((resolve) => setTimeout(resolve, 20));
     return out;
   })()`);
-  const app = render(Counter, { url: "http://localhost/" });
+  const app = launch(Counter, { url: "http://localhost/" });
   try {
     const host = nativeHost();
     if (host == null) throw new Error("the headless host is not connected");

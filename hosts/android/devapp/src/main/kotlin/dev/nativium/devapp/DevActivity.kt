@@ -1,12 +1,15 @@
 package dev.nativium.devapp
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.activity.ComponentActivity
+import dev.nativium.AuthSessions
 import dev.nativium.Clients
 import dev.nativium.DevApi
+import dev.nativium.DeviceName
 import dev.nativium.HubSocket
 import dev.nativium.NativiumView
 import dev.nativium.Prerenders
@@ -15,6 +18,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.Response
 
@@ -30,8 +34,45 @@ class DevActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    server = (intent.getStringExtra("nativiumServer") ?: "http://localhost:5173").toHttpUrl()
+    server = serverOf(intent) ?: remembered() ?: "http://localhost:5173".toHttpUrl()
+    remember(server)
+    DeviceName.take(intent)
     load(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (AuthSessions.take(intent)) return
+    val next = serverOf(intent) ?: return
+    DeviceName.take(intent)
+    server = next
+    remember(next)
+    prerenders.active?.let(::discard)
+    prerenders.active = null
+    failures = 0
+    load(null)
+  }
+
+  private fun serverOf(intent: Intent): HttpUrl? {
+    val link = intent.data?.takeIf { it.scheme == "nativium-dev" && it.host == "connect" }
+    val value = link?.getQueryParameter("url") ?: intent.getStringExtra("nativiumServer")
+    return value?.toHttpUrlOrNull()?.takeIf { it.scheme == "http" || it.scheme == "https" }
+  }
+
+  private fun remembered(): HttpUrl? = getPreferences(MODE_PRIVATE).getString(SERVER_KEY, null)?.toHttpUrlOrNull()
+
+  private fun remember(url: HttpUrl) {
+    getPreferences(MODE_PRIVATE).edit().putString(SERVER_KEY, url.toString()).apply()
+  }
+
+  override fun onPause() {
+    super.onPause()
+    AuthSessions.paused()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    AuthSessions.resumed()
   }
 
   override fun onDestroy() {
@@ -85,9 +126,11 @@ class DevActivity : ComponentActivity() {
         onMessage = next::receive,
         onDrop = { reason -> onMain(current) { if (next === prerenders.active) retry(reason) } },
         onOpen = { failures = 0 },
+        onInspect = next::inspect,
       )
     sockets[next] = connection
     next.onSend = connection::send
+    next.onInspected = connection::sendNow
     return next
   }
 
@@ -129,5 +172,6 @@ class DevActivity : ComponentActivity() {
     const val CLIENT_PATH = "/__nativium/client.js"
     const val BACKOFF = 250L
     const val MAX_BACKOFF = 4000L
+    const val SERVER_KEY = "nativiumServer"
   }
 }

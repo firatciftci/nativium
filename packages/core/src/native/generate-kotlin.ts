@@ -649,7 +649,7 @@ export type KotlinView = {
 const VIEW_IMPORTS =
   "import android.content.Context\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext";
 const COMPOSE_IMPORTS =
-  "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.getValue\nimport androidx.compose.runtime.mutableStateOf\nimport androidx.compose.runtime.setValue\nimport androidx.compose.ui.platform.AbstractComposeView";
+  "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.getValue\nimport androidx.compose.runtime.mutableStateOf\nimport androidx.compose.runtime.setValue\nimport androidx.compose.ui.platform.AbstractComposeView\nimport androidx.compose.ui.platform.ViewCompositionStrategy\nimport dev.nativium.NativeStyle\nimport dev.nativium.NativeStyled";
 
 function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
   const { view } = spec;
@@ -712,7 +712,7 @@ function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
     ? "      current.props = props"
     : `      current.update(props, ${type}Changes(changed))`;
   const create = isCompose
-    ? `${type}Compose(nativeContext(), content, events, props)`
+    ? `pool.removeLastOrNull()?.takeIf { it.context === nativeContext() }?.also {\n        it.events = events\n        it.props = props\n      } ?: ${type}Compose(nativeContext(), content, events, props)`
     : `${implementer.type}(nativeContext(), events).also { it.update(props, ${type}Changes.All) }`;
   const out = [
     `@JvmInline\nvalue class ${type}Changes(val bits: Int) {\n${flags.join("\n")}\n\n  companion object {\n    val All = ${type}Changes(${2 ** view.props.length - 1})\n  }\n}`,
@@ -721,7 +721,7 @@ function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
   if (isCompose)
     out.push(
       `${comment(spec.doc)}interface ${type}ContentSpec {\n${[`  @Composable\n  fun Content(${context.join(", ")})`, ...view.methods.map((method) => `${comment(method.doc, "  ")}  ${methodSignature(method, context)}`)].join("\n\n")}\n}`,
-      `private class ${type}Compose(\n  context: Context,\n  private val content: ${type}ContentSpec,\n  private val events: ${type}Events,\n  props: ${props},\n) : AbstractComposeView(context) {\n  var props by mutableStateOf(props)\n\n  @Composable\n  override fun Content() {\n    content.Content(props, events)\n  }\n}`,
+      `private class ${type}Compose(\n  context: Context,\n  private val content: ${type}ContentSpec,\n  events: ${type}Events,\n  props: ${props},\n) : AbstractComposeView(context), NativeStyled {\n  var props by mutableStateOf(props)\n  var events by mutableStateOf(events)\n  private var style by mutableStateOf(NativeStyle())\n\n  init {\n    setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)\n  }\n\n  override fun nativeStyle(style: NativeStyle) {\n    this.style = style\n  }\n\n  @Composable\n  override fun Content() {\n    ProvideNativeStyle(style) { content.Content(props, events) }\n  }\n}`,
     );
   else
     out.push(
@@ -729,9 +729,13 @@ function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
     );
   out.push(
     `class ${type}ViewModule : ${type}Spec()`,
-    `class ${instance}(private val node: Int, @Suppress("UNUSED_PARAMETER") props: ${props}) : ${instance}Spec() {\n  private val events = ${type}Events(this)\n${isCompose ? `  private val content: ${type}ContentSpec = ${content}\n` : ""}  private var view: ${viewType}? = null\n\n  override fun update(changed: Int, props: ${props}): ${size} {\n    val current = view\n    if (current != null) {\n${apply}\n    } else {\n      val created = ${create}\n      view = created\n      nativeEmbed(created, node) { invalidateSize() }\n    }\n    return measured()\n  }\n\n  override fun close() {\n${isCompose ? "" : "    view?.close()\n"}    nativeEmbed(null, node) {}\n    view = null\n  }\n\n  internal fun invalidateSize() {\n    emitResize(measured())\n  }\n\n  private fun measured(): ${size} {\n    val current = view ?: return ${size}(0.0, 0.0)\n    val (width, height) = nativeMeasure(current)\n    return ${size}(width, height)\n  }\n\n  private fun mounted(): ${viewType} = view ?: throw DOMException.invalidState(${missing})${forwarded.length > 0 ? `\n\n${forwarded.join("\n\n")}` : ""}\n}`,
+    `class ${instance}(private val node: Int, @Suppress("UNUSED_PARAMETER") props: ${props}) : ${instance}Spec() {\n  private val events = ${type}Events(this)\n${isCompose ? `  private val content: ${type}ContentSpec = ${content}\n` : ""}  private var view: ${viewType}? = null\n\n  override fun update(changed: Int, props: ${props}): ${size} {\n    val current = view\n    if (current != null) {\n${apply}\n    } else {\n      val created = ${create}\n      view = created\n      nativeEmbed(created, node) { invalidateSize() }\n    }\n    return measured()\n  }\n\n  override fun close() {\n${isCompose ? "" : "    view?.close()\n"}    nativeEmbed(null, node) {}\n${isCompose ? "    view?.let { if (pool.size < 8) pool.add(it) }\n" : ""}    view = null\n  }\n\n  internal fun invalidateSize() {\n    emitResize(measured())\n  }\n\n  private fun measured(): ${size} {\n    val current = view ?: return ${size}(0.0, 0.0)\n    val (width, height) = nativeMeasure(current)\n    return ${size}(width, height)\n  }\n\n  private fun mounted(): ${viewType} = view ?: throw DOMException.invalidState(${missing})${forwarded.length > 0 ? `\n\n${forwarded.join("\n\n")}` : ""}${isCompose ? `\n\n  private companion object {\n    val pool = ArrayList<${type}Compose>()\n  }` : ""}\n}`,
   );
   return out;
+}
+
+export function generateComposeStyle(): string {
+  return `// Generated by Nativium. Edits are overwritten.\npackage ${KOTLIN_PACKAGE}\n\nimport android.content.res.Configuration\nimport androidx.compose.runtime.Composable\nimport androidx.compose.runtime.CompositionLocalProvider\nimport androidx.compose.runtime.remember\nimport androidx.compose.runtime.staticCompositionLocalOf\nimport androidx.compose.ui.platform.LocalConfiguration\nimport dev.nativium.NativeStyle\n\nval LocalNativeStyle = staticCompositionLocalOf { NativeStyle() }\n\n@Composable\ninternal fun ProvideNativeStyle(style: NativeStyle, content: @Composable () -> Unit) {\n  val configuration = LocalConfiguration.current\n  val night = if (style.isDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO\n  val themed = remember(configuration, night) {\n    Configuration(configuration).apply { uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night }\n  }\n  CompositionLocalProvider(\n    LocalConfiguration provides themed,\n    LocalNativeStyle provides style,\n    content = content,\n  )\n}\n`;
 }
 
 export function generateKotlin(

@@ -1521,7 +1521,7 @@ fn touch_action_css(action: u8) -> String {
 pub const USER_SELECT: [&str; 4] = ["auto", "none", "text", "all"];
 const USER_DRAG: [&str; 3] = ["auto", "none", "element"];
 const BASELINE_SOURCES: [&str; 3] = ["auto", "first", "last"];
-const APPEARANCES: [&str; 13] = [
+const APPEARANCES: [&str; 14] = [
     "none",
     "auto",
     "textfield",
@@ -1535,6 +1535,7 @@ const APPEARANCES: [&str; 13] = [
     "listbox",
     "meter",
     "progress-bar",
+    "base",
 ];
 const USER_MODIFY: [&str; 3] = ["read-only", "read-write", "read-write-plaintext-only"];
 pub const POINTER_EVENTS: [&str; 11] = [
@@ -3839,7 +3840,7 @@ impl ComputedStyle {
                 let Some(index) = APPEARANCES.iter().position(|word| *word == value) else {
                     return false;
                 };
-                self.appearance = index != 0;
+                self.appearance = index != 0 && value != "base";
                 self.appearance_keyword = index as u8;
                 true
             }
@@ -5668,7 +5669,9 @@ fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
         "overflow-block" | "overflow-inline" => (MediaValue::Ident("scroll"), false),
         "display-mode" => (MediaValue::Ident("standalone"), false),
         "scan" => (MediaValue::Ident(""), false),
-        "-internal-profile" => (MediaValue::Ident(env.profile.name()), false),
+        "-internal-profile" | "-nativium-platform" => {
+            (MediaValue::Ident(env.profile.name()), false)
+        }
         _ => return None,
     })
 }
@@ -6161,6 +6164,7 @@ pub struct Styler {
     palettes: crate::palette::Rules,
     position_tries: PositionTries,
     scope_envs: HashMap<NodeId, Env>,
+    page_scheme: u8,
 }
 
 type PositionTries = HashMap<(Option<NodeId>, String), Rc<Vec<(String, String)>>>;
@@ -6465,25 +6469,29 @@ fn table_hints(
     {
         css.push_str(&format!("background-color: {};", color.trim()));
     }
-    if tag != "table" {
-        if let Some(align) = element
-            .attr("valign")
-            .map(str::trim)
-            .map(str::to_ascii_lowercase)
-            && matches!(align.as_str(), "top" | "middle" | "bottom" | "baseline")
-        {
-            css.push_str(&format!("vertical-align: {align};"));
-        }
-        if let Some(align) = element
-            .attr("align")
-            .map(str::trim)
-            .map(str::to_ascii_lowercase)
-            && matches!(align.as_str(), "left" | "right" | "center" | "justify")
-        {
-            css.push_str(&format!("text-align: {align};"));
-        }
+    if let Some(align) = element.attr("valign").and_then(hint_value) {
+        css.push_str(&format!("vertical-align: {align};"));
+    }
+    if tag != "table"
+        && let Some(align) = element.attr("align").and_then(hint_value)
+    {
+        let align = match align.to_ascii_lowercase().as_str() {
+            "middle" | "center" => "-webkit-center",
+            "absmiddle" => "center",
+            "left" => "-webkit-left",
+            "right" => "-webkit-right",
+            _ => align,
+        };
+        css.push_str(&format!("text-align: {align};"));
     }
     if tag == "table" {
+        if let Some(align) = element.attr("align").and_then(hint_value) {
+            if align.eq_ignore_ascii_case("center") {
+                css.push_str("margin-inline-start: auto; margin-inline-end: auto;");
+            } else {
+                css.push_str(&format!("float: {align};"));
+            }
+        }
         if let Some(spacing) = element.attr("cellspacing").and_then(pixels) {
             css.push_str(&format!("border-spacing: {spacing}px;"));
         }
@@ -6523,6 +6531,46 @@ fn table_hints(
         .is_some_and(|value| pixels(value).unwrap_or(1) > 0)
     {
         css.push_str("border-width: 1px; border-style: inset; border-color: inherit;");
+    }
+}
+
+fn hint_value(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty() && !value.contains([';', '{', '}', '!'])).then_some(value)
+}
+
+fn body_hints(element: &crate::tree::Element, css: &mut String) {
+    if element.tag != "body" {
+        return;
+    }
+    let margin = |names: [&str; 2]| {
+        names
+            .iter()
+            .rev()
+            .find_map(|name| element.attr(name).and_then(pixels))
+    };
+    if let Some(width) = margin(["leftmargin", "marginwidth"]) {
+        css.push_str(&format!("margin-right: {width}px; margin-left: {width}px;"));
+    }
+    if let Some(height) = margin(["topmargin", "marginheight"]) {
+        css.push_str(&format!(
+            "margin-bottom: {height}px; margin-top: {height}px;"
+        ));
+    }
+}
+
+fn textarea_hints(element: &crate::tree::Element, css: &mut String) {
+    if element.tag != "textarea" {
+        return;
+    }
+    match element.attr("wrap") {
+        Some(wrap) if wrap.eq_ignore_ascii_case("off") => css.push_str(
+            "white-space-collapse: preserve; text-wrap-mode: nowrap; overflow-wrap: normal;",
+        ),
+        Some(_) => css.push_str(
+            "white-space-collapse: preserve; text-wrap-mode: wrap; overflow-wrap: break-word;",
+        ),
+        None => {}
     }
 }
 
@@ -6674,6 +6722,8 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         list_hints(element, &mut css);
         font_hints(element, &mut css);
         table_hints(tree, id, element, &mut css);
+        body_hints(element, &mut css);
+        textarea_hints(element, &mut css);
         return css::parse_style_attribute(&css);
     }
     let in_foreign_object = tree
@@ -6905,6 +6955,7 @@ impl Styler {
             columns: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
+            page_scheme: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent, None);
         styler
@@ -7764,6 +7815,14 @@ impl Styler {
             self.remember_sibling(lookup, id, sibling_parent, env, result.clone());
         }
         Some(Rc::unwrap_or_clone(result))
+    }
+
+    pub fn set_page_scheme<'a>(&mut self, contents: impl IntoIterator<Item = &'a str>) -> bool {
+        let scheme = contents
+            .into_iter()
+            .find_map(color_scheme)
+            .map_or(0, |(scheme, _)| scheme);
+        std::mem::replace(&mut self.page_scheme, scheme) != scheme
     }
 
     pub fn begin_restyle(&self) {
@@ -8649,9 +8708,17 @@ impl Styler {
             units.rem *= style.effective_zoom / root_zoom;
             units.rlh *= style.effective_zoom / root_zoom;
         }
-        if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color-scheme") {
+        let declares_scheme = declared.iter().find(|(k, _)| k == "color-scheme");
+        if let Some((_, value)) = declares_scheme {
             apply(&mut style, "color-scheme", value, &units);
-            style.dark = style.color_scheme & 2 != 0 && (env.dark || style.color_scheme & 1 == 0);
+        }
+        if declares_scheme.is_some() || is_root {
+            let scheme = if style.color_scheme == 0 {
+                self.page_scheme
+            } else {
+                style.color_scheme
+            };
+            style.dark = scheme & 2 != 0 && (env.dark || scheme & 1 == 0);
         }
         if is_root && style.dark {
             style.color = values::system_color("canvastext", true).unwrap_or(style.color);

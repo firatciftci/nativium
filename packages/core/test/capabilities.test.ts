@@ -6,6 +6,7 @@ import {
   LINKED_FAMILIES,
   useFamily,
 } from "#native/linked";
+import { part } from "#web/part-loader";
 
 afterEach(() => {
   Reflect.deleteProperty(globalThis, LINKED_FAMILIES);
@@ -53,6 +54,37 @@ it("finds WebGL through getContext and its globals", () => {
   );
 });
 
+it("finds biometrics through the secure storage option that asks for them", () => {
+  expect(
+    families(
+      'secureStorage.set("token", value, { requireAuthentication: true });',
+    ),
+  ).toEqual(["biometrics"]);
+  expect(families("if (secureStorage.authenticationSupported) f();")).toEqual([
+    "biometrics",
+  ]);
+  expect(
+    families(
+      'secureStorage.set("token", value); options?.requireAuthentication;',
+    ),
+  ).toEqual([]);
+});
+
+it("finds in-app review through the native call that the module makes", () => {
+  expect(families("await Native.requestReview();")).toEqual(["review"]);
+  expect(families("appReview.supported;")).toEqual([]);
+});
+
+it("finds in-app purchases through the Digital Goods API, not Payment Request alone", () => {
+  expect(
+    families(
+      'const store = await window.getDigitalGoodsService("https://play.google.com/billing");',
+    ),
+  ).toEqual(["digital-goods"]);
+  expect(families('"getDigitalGoodsService" in window;')).toEqual([]);
+  expect(families("new PaymentRequest(methods, details);")).toEqual([]);
+});
+
 it("ignores names that aren't the APIs themselves", () => {
   expect(
     families(
@@ -85,4 +117,17 @@ it("throws NotSupportedError for a family a release build didn't link", () => {
   } catch (error) {
     expect((error as DOMException).name).toBe("NotSupportedError");
   }
+});
+
+it("names the family when a release build left out a part it never linked", () => {
+  Reflect.set(globalThis, LINKED_FAMILIES, ["webrtc"]);
+  Reflect.set(globalThis, "__nativium", {
+    scriptBase: "https://localhost/",
+    load: () => false,
+  });
+  expect(() => part("webaudio")).toThrow(
+    /add "audio" to capabilities\.include in nativium\(\)/,
+  );
+  expect(() => part("urlpattern")).toThrow(/could not load/);
+  Reflect.deleteProperty(globalThis, "__nativium");
 });

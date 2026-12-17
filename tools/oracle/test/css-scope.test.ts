@@ -1,6 +1,5 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 const FIXTURE = "CssScope";
 
@@ -92,8 +91,7 @@ async function chromium(): Promise<Scoped> {
 }
 
 async function headless(): Promise<Scoped> {
-  const component = await isolatedFixture(FIXTURE);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   app.settle();
   const result = start(CSS, MARKUP);
   await app.destroy();

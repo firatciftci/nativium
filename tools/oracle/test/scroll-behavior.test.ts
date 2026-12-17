@@ -1,6 +1,5 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 const FIXTURE = "ScrollBehavior";
 const WAIT = 2000;
@@ -78,8 +77,7 @@ async function chromium(): Promise<Run> {
 }
 
 async function headless(): Promise<Run> {
-  const component = await isolatedFixture(FIXTURE);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   app.settle();
   const all = [...app.elements()];
   const scrollers = all.filter((element) =>

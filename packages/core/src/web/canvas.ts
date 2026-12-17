@@ -1093,6 +1093,7 @@ type State = {
   smoothing: boolean;
   quality: string;
   filter: string;
+  lang: string;
   transform: Matrix;
 };
 
@@ -1134,6 +1135,7 @@ function defaults(): State {
     smoothing: true,
     quality: "low",
     filter: "none",
+    lang: "inherit",
     transform: [...IDENTITY],
   };
 }
@@ -1700,6 +1702,14 @@ class BaseContext {
     painter.sendText();
   }
 
+  get lang(): string {
+    return painterOf(this).state.lang;
+  }
+
+  set lang(value: unknown) {
+    painterOf(this).state.lang = String(value);
+  }
+
   get letterSpacing(): string {
     const painter = painterOf(this);
     return painter.state.letterSpacing;
@@ -2047,6 +2057,11 @@ class BaseContext {
   }
 }
 
+export const focusRings = {
+  isElement: (_value: unknown): boolean => false,
+  isFocused: (_element: unknown, _canvas: unknown): boolean => false,
+};
+
 export class CanvasRenderingContext2D {
   constructor(surface?: Surface, settings: Record<string, unknown> = {}) {
     attachPainter(this, surface, settings, "CanvasRenderingContext2D");
@@ -2054,6 +2069,41 @@ export class CanvasRenderingContext2D {
 
   get canvas(): unknown {
     return painterOf(this).surface.element;
+  }
+
+  drawFocusIfNeeded(...args: Array<unknown>): void {
+    const painter = painterOf(this);
+    const context = prefix("drawFocusIfNeeded", "CanvasRenderingContext2D");
+    if (args.length === 0)
+      throw new TypeError(`${context}1 argument required, but only 0 present.`);
+    const [first, second] = args;
+    const hasPath = first instanceof Path2D && args.length > 1;
+    const element = hasPath ? second : first;
+    if (!focusRings.isElement(element))
+      throw new TypeError(
+        `${context}parameter ${hasPath ? 2 : 1} is not of type 'Element'.`,
+      );
+    if (!focusRings.isFocused(element, painter.surface.element)) return;
+    const source = painter.withPath(hasPath ? first : undefined);
+    const { state } = painter;
+    painter.stack.push({ ...state, dash: [...state.dash] });
+    painter.emit(OP.save, []);
+    const ring: Paint = { color: "", rgba: [0, 95 / 255, 204 / 255, 1] };
+    painter.state = {
+      ...state,
+      stroke: ring,
+      strokeVersion: painter.sendPaint(1, ring),
+      shadowRgba: [0, 0, 0, 0],
+    };
+    painter.emit(OP.alpha, [1]);
+    painter.emit(OP.composite, [0]);
+    painter.emit(OP.lineWidth, [5]);
+    painter.emit(OP.lineJoin, [JOINS.indexOf("round")]);
+    painter.emit(OP.dash, [0]);
+    painter.sendShadow();
+    painter.emit(OP.stroke, [source]);
+    painter.state = painter.stack.pop() ?? state;
+    painter.emit(OP.restore, []);
   }
 }
 
@@ -2142,7 +2192,7 @@ export class OffscreenCanvas extends EventTarget {
         return webgpuContext(target, this, (run) => {
           setTimeout(run, 0);
         });
-      if (type === "bitmaprenderer") return null;
+      if (type === "bitmaprenderer") return bitmapRenderer(target, true);
       throw new TypeError(
         `${prefix("getContext", "OffscreenCanvas")}The provided value '${type}' is not a valid enum value of type OffscreenRenderingContextType.`,
       );
@@ -2191,6 +2241,93 @@ export class OffscreenCanvas extends EventTarget {
       );
     return blob;
   }
+}
+
+const renderers = slotted<{
+  surface: Surface;
+  isStretched: boolean;
+  image: [number, number, number] | null;
+}>();
+
+function paintBitmap(context: ImageBitmapRenderingContext): void {
+  const { surface, isStretched, image } = renderers.slot(context);
+  commands.target(surface.ensure());
+  commands.push(OP.save);
+  commands.push(OP.transform, ...IDENTITY);
+  commands.push(OP.clearRect, 0, 0, surface.width, surface.height);
+  if (image != null) {
+    const [id, width, height] = image;
+    commands.push(
+      OP.drawImage,
+      id,
+      0,
+      0,
+      width,
+      height,
+      0,
+      0,
+      isStretched ? surface.width : width,
+      isStretched ? surface.height : height,
+    );
+  }
+  commands.push(OP.restore);
+}
+
+export class ImageBitmapRenderingContext {
+  constructor(token?: symbol, surface?: Surface, isStretched = false) {
+    if (token !== INTERNAL || surface == null)
+      throw illegalConstructor("ImageBitmapRenderingContext");
+    renderers.slots.set(this, { surface, isStretched, image: null });
+    surface.onResize = () => {
+      paintBitmap(this);
+    };
+  }
+
+  get canvas(): unknown {
+    return renderers.slot(this).surface.element;
+  }
+
+  transferFromImageBitmap(...args: Array<unknown>): void {
+    const slot = renderers.slot(this);
+    const method = prefix(
+      "transferFromImageBitmap",
+      "ImageBitmapRenderingContext",
+    );
+    if (args.length === 0)
+      throw new TypeError(`${method}1 argument required, but only 0 present.`);
+    const [bitmap] = args;
+    if (bitmap != null && !(bitmap instanceof ImageBitmap))
+      throw new TypeError(`${method}parameter 1 is not of type 'ImageBitmap'.`);
+    if (bitmap != null && bitmapHandle(bitmap) == null)
+      throw new DOMException(
+        `${method}The input ImageBitmap has been detached`,
+        "InvalidStateError",
+      );
+    if (slot.image != null) commands.push(OP.release, slot.image[0]);
+    const [id, width = 0, height = 0] =
+      bitmap == null ? [] : detachBitmap(bitmap);
+    slot.image = id == null ? null : [id, width, height];
+    paintBitmap(this);
+  }
+}
+
+idl(ImageBitmapRenderingContext);
+
+export function bitmapRenderer(
+  surface: Surface,
+  isStretched: boolean,
+): ImageBitmapRenderingContext | null {
+  if (surface.context instanceof ImageBitmapRenderingContext)
+    return surface.context;
+  if (surface.context != null) return null;
+  const context = new ImageBitmapRenderingContext(
+    INTERNAL,
+    surface,
+    isStretched,
+  );
+  surface.context = context;
+  surface.ensure();
+  return context;
 }
 
 withEventHandlers(OffscreenCanvas, ["contextlost", "contextrestored"]);
@@ -2375,6 +2512,7 @@ async function createImageBitmap(
 export const canvasGlobals = {
   CanvasRenderingContext2D,
   OffscreenCanvasRenderingContext2D,
+  ImageBitmapRenderingContext,
   CanvasGradient,
   CanvasPattern,
   ImageData,

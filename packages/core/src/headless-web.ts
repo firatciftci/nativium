@@ -7,12 +7,17 @@ import type { File as WebFile } from "./web/form-data.ts";
 import type { DeviceSystem } from "./web/user-agent.ts";
 import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
+import { HeadlessAppReview } from "./headless-app-review.ts";
 import { HeadlessAudioSession } from "./headless-audio-session.ts";
+import { HeadlessAuth } from "./headless-auth.ts";
 import { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import { HeadlessContacts } from "./headless-contacts.ts";
+import { HeadlessCrashReports } from "./headless-crash-reports.ts";
 import { HeadlessCredentials } from "./headless-credentials.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
+import { HeadlessDigitalGoods } from "./headless-digital-goods.ts";
+import { HeadlessExtensionStorage } from "./headless-extension-storage.ts";
 import {
   closeFileSystem,
   fileSystemStub,
@@ -20,10 +25,13 @@ import {
 } from "./headless-file-system.ts";
 import { HeadlessGamepads } from "./headless-gamepad.ts";
 import { HeadlessGeolocation } from "./headless-geolocation.ts";
+import { HeadlessHaptics } from "./headless-haptics.ts";
 import { HeadlessMediaSession } from "./headless-media-session.ts";
 import { HeadlessNotifications } from "./headless-notifications.ts";
 import { HeadlessPush } from "./headless-push.ts";
+import { HeadlessSecureStorage } from "./headless-secure-storage.ts";
 import { HeadlessSensors } from "./headless-sensors.ts";
+import { HeadlessSpeech } from "./headless-speech.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string; limit: number };
@@ -153,6 +161,14 @@ export class HeadlessWeb {
     this.emit("sn.audiosession", "state", { state }),
   );
 
+  readonly secureStorage = new HeadlessSecureStorage();
+  readonly haptics = new HeadlessHaptics();
+  readonly appReview = new HeadlessAppReview();
+  readonly auth = new HeadlessAuth();
+  readonly digitalGoods = new HeadlessDigitalGoods();
+  readonly extensionStorage = new HeadlessExtensionStorage();
+  readonly crashReports = new HeadlessCrashReports();
+
   readonly push = new HeadlessPush((event, detail) => {
     this.emit("sn.push", event, detail);
   });
@@ -169,6 +185,9 @@ export class HeadlessWeb {
     this.emit("sn.geolocation", event, detail),
   );
   readonly contacts = new HeadlessContacts();
+  readonly speech = new HeadlessSpeech((module, event, detail) =>
+    this.emit(module, event, detail),
+  );
   readonly credentials = new HeadlessCredentials();
   readonly gamepads = new HeadlessGamepads((event, detail) =>
     this.emit("sn.gamepad", event, detail),
@@ -486,7 +505,16 @@ export class HeadlessWeb {
       "sn.backgroundFetch": this.backgroundFetch.stubs(),
       "sn.mediasession": this.mediaSession.stubs(),
       "sn.audiosession": this.audioSession.stubs(),
+      "sn.secureStorage": this.secureStorage.stubs(),
+      "sn.haptics": this.haptics.stubs(),
+      "sn.appReview": this.appReview.stubs(),
+      "sn.auth": this.auth.stubs(),
+      "sn.digitalGoods": this.digitalGoods.stubs(),
+      "sn.extensionStorage": this.extensionStorage.stubs(),
+      "sn.crashReports": this.crashReports.stubs(),
       "sn.contacts": this.contacts.stubs(),
+      "sn.speech": this.speech.speechStubs(),
+      "sn.recognition": this.speech.recognitionStubs(),
       "sn.credentials": this.credentials.stubs(),
       "sn.gamepad": this.gamepads.stubs(),
       "sn.share": {

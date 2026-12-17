@@ -17,6 +17,7 @@ import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.autofill.AutofillValue
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -34,6 +35,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
     val autocapitalize: String?,
     val autocorrect: String?,
     val spellcheck: String?,
+    val autocomplete: String?,
     val maxLength: Int,
     val readOnly: Boolean,
     val disabled: Boolean,
@@ -121,6 +123,10 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
       imeOptions = ime
     }
     showSoftInputOnFocus = !options.readOnly && options.inputMode != "none"
+    val autofill = Autofill.of(options.autocomplete, options.type)
+    if (!(autofillHints ?: emptyArray()).contentEquals(autofill.hints)) setAutofillHints(*autofill.hints)
+    if (importantForAutofill != autofill.importance) importantForAutofill = autofill.importance
+    PasskeyFields.mark(this, Autofill.isPasskey(options.autocomplete))
     if (isEnabled != !options.disabled) isEnabled = !options.disabled
     isFocusable = !options.disabled
     isFocusableInTouchMode = !options.disabled
@@ -162,6 +168,12 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
           setSize((2 * root.density).roundToInt(), 1)
         }
     }
+  }
+
+  override fun autofill(value: AutofillValue) {
+    if (!value.isText || !isEnabled || readOnly) return
+    val text = value.textValue.toString()
+    if (root.autofill(nodeId, text)) sync(text)
   }
 
   private fun sync(value: String) {

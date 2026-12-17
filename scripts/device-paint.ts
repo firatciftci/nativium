@@ -22,6 +22,12 @@ type Shot = {
   tolerated: Array<Rect>;
   emulated: Array<[number, number]>;
   hit?: string;
+  toasted?: string;
+  composited?: Buffer;
+  covered?: Buffer;
+  promoted?: number;
+  returned?: number;
+  scene?: Rect;
   panned?: [number, number];
   typed?: [number, number, number];
   cue?: Buffer;
@@ -275,6 +281,27 @@ details.marks[open] { anchor-name: --opened; }
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
 <span id="sn-field-text" style="position: fixed; left: 0; top: 0; opacity: 0; font: 16px sans-serif">hello</span>`;
+const SCENE = `(() => {
+  document.body.replaceChildren();
+  const style = document.createElement("style");
+  style.textContent = \`
+@keyframes sn-held { from, to { translate: -8px 0; opacity: 0.6; } }
+@keyframes sn-faded { from, to { opacity: 0.7; } }
+#sn-scene { position: fixed; left: 0; right: 0; top: 120px; height: 220px; background: repeating-linear-gradient(rgb(250 220 220) 0 10px, white 10px 20px); }
+.sn-c { position: fixed; width: 60px; height: 30px; }
+#sn-clipped { left: 20px; top: 140px; overflow: hidden; background: rgb(30 200 60); }
+#sn-clipped b { display: block; width: 90px; height: 40px; background: rgb(40 40 40); animation: sn-held 1s linear infinite; }
+#sn-under { left: 20px; top: 200px; z-index: 8; background: rgb(30 200 60); animation: sn-faded 1s linear infinite; }
+#sn-over { left: 50px; top: 210px; z-index: 9; background: rgb(200 30 30); }
+#sn-toast { left: 40px; top: 270px; width: 80px; z-index: 10; border-radius: 6px; background: rgb(30 60 200); box-shadow: 0 2px 6px rgb(0 0 0 / 0.4); animation: sn-held 1s linear infinite; }
+#sn-toast b { display: block; width: 20px; height: 8px; margin: 8px 0 0 8px; background: rgb(250 220 220); }
+#sn-cover { position: fixed; left: 0; top: 0; width: 1px; height: 1px; z-index: 100; }
+\`;
+  document.head.append(style);
+  document.body.insertAdjacentHTML("beforeend", '<div id="sn-scene"></div><div class="sn-c" id="sn-clipped"><b></b></div><div class="sn-c" id="sn-under"></div><div class="sn-c" id="sn-over"></div><div class="sn-c" id="sn-toast"><b></b></div><div id="sn-cover" hidden></div>');
+  document.getElementById("sn-toast").addEventListener("pointerdown", (event) => { globalThis.snToast = event.target.closest("#sn-toast") == null ? "something else" : "the toast"; });
+  return "ok";
+})()`;
 const CUE = `(() => {
   document.body.replaceChildren();
   const style = document.createElement("style");
@@ -764,6 +791,7 @@ async function native(): Promise<Shot> {
     const hit = JSON.parse(
       drive(devPort, 'String(globalThis.snHit ?? "nothing")'),
     ) as string;
+
     const [x, y] = JSON.parse(
       JSON.parse(
         drive(
@@ -817,12 +845,68 @@ async function native(): Promise<Shot> {
       if (shown === "1") break;
     }
     await delay(1500);
-    return { ...measured, png, hit, panned, typed, cue: screen() };
+    const cue = screen();
+    return {
+      ...measured,
+      png,
+      hit,
+      panned,
+      typed,
+      cue,
+      ...(await composite(devPort)),
+    };
   } finally {
     try {
       if (dev.pid != null) process.kill(-dev.pid);
     } catch {}
   }
+}
+
+async function composite(
+  devPort: number,
+): Promise<
+  Pick<
+    Shot,
+    "toasted" | "composited" | "covered" | "promoted" | "returned" | "scene"
+  >
+> {
+  if (serial != null) output(adb, ["-s", serial, "logcat", "-c"]);
+  drive(devPort, SCENE);
+  await delay(3000);
+  drive(
+    devPort,
+    'String(document.querySelector("#sn-toast b").style.background = "rgb(20 160 60)")',
+  );
+  await delay(3000);
+  const composited = screen();
+  const logged =
+    serial == null
+      ? []
+      : output(adb, ["-s", serial, "logcat", "-d", "-s", "Nativium:I"]).split(
+          "\n",
+        );
+  const promoted = logged.filter((line) =>
+    line.includes("on its own surface"),
+  ).length;
+  const returned = logged.filter((line) =>
+    line.includes("back on the window"),
+  ).length;
+  drive(devPort, "#sn-toast", "tap");
+  const toasted = JSON.parse(
+    drive(devPort, 'String(globalThis.snToast ?? "nothing")'),
+  ) as string;
+  const scene = JSON.parse(
+    JSON.parse(
+      drive(
+        devPort,
+        'JSON.stringify(document.getElementById("sn-scene").getBoundingClientRect())',
+      ),
+    ) as string,
+  ) as Rect;
+  drive(devPort, 'String(document.getElementById("sn-cover").hidden = false)');
+  await delay(2000);
+  const covered = screen();
+  return { toasted, composited, covered, promoted, returned, scene };
 }
 
 let expected: Shot;
@@ -907,6 +991,10 @@ try {
   }
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
+  if (actual.composited != null)
+    writeFileSync(`${saved}-composited.png`, actual.composited);
+  if (actual.covered != null)
+    writeFileSync(`${saved}-covered.png`, actual.covered);
   writeFileSync(`${saved}-actual.png`, actual.png);
   if (actual.cue != null) writeFileSync(`${saved}-cue.png`, actual.cue);
   if (expected.visible != null)
@@ -925,6 +1013,37 @@ try {
   process.stdout.write(
     `a tap on the scrolled overflow: hidden box hit ${actual.hit}\n`,
   );
+  process.stdout.write(
+    `a tap on the animated fixed toast hit ${actual.toasted}\n`,
+  );
+  let sceneWrong = -1;
+  if (
+    actual.composited != null &&
+    actual.covered != null &&
+    actual.scene != null
+  ) {
+    const one = await decode(page, actual.composited);
+    const two = await decode(page, actual.covered);
+    const top = Math.ceil(actual.scene.y * actual.dpr);
+    const bottom = Math.floor(
+      (actual.scene.y + actual.scene.height) * actual.dpr,
+    );
+    sceneWrong = 0;
+    for (let row = top; row < bottom; row += 1) {
+      for (let column = 0; column < one.width; column += 1) {
+        const at = (row * one.width + column) * 4;
+        if (
+          one.data[at] !== two.data[at] ||
+          one.data[at + 1] !== two.data[at + 1] ||
+          one.data[at + 2] !== two.data[at + 2]
+        )
+          sceneWrong += 1;
+      }
+    }
+    process.stdout.write(
+      `composited scene: ${sceneWrong} wrong of ${(bottom - top) * one.width} device pixels against the main-thread path, with ${actual.promoted} promotions to a surface and ${actual.returned} returns to the window after a content change\n`,
+    );
+  }
   const [up, down] = actual.panned ?? [0, 0];
   process.stdout.write(
     `touch-action: pan-down scrolled to ${up} on an upward drag and to ${down} on the downward drag after it\n`,
@@ -955,10 +1074,14 @@ try {
   const isCued =
     cued[0] > 100 && cued[1] > 1000 && cued[2] > 100 && cued[3] > 300;
   if (
+    sceneWrong !== 0 ||
     !isGated ||
     !isSized ||
     !isCued ||
     actual.hit !== "the second child" ||
+    actual.toasted !== "the toast" ||
+    (actual.promoted ?? 0) < (platform === "android" ? 2 : 0) ||
+    (actual.returned ?? 0) < (platform === "android" ? 1 : 0) ||
     lines.some((line) => !line.includes(": 0 wrong"))
   )
     process.exitCode = 1;

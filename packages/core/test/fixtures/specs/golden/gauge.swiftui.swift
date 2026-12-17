@@ -282,6 +282,7 @@ final class GaugeViewModule: GaugeSpec {
 
 final class GaugeInstance: NativeObject, GaugeInstanceSpec {
   private let node: Int
+  @MainActor private static var pool: Array<(GaugeObservableProps, HostingView<GaugeContent>)> = []
   private var model: GaugeObservableProps?
   private var view: HostingView<GaugeContent>?
   private lazy var events = GaugeEvents(self)
@@ -293,6 +294,12 @@ final class GaugeInstance: NativeObject, GaugeInstanceSpec {
   func update(changed: Int, props: GaugeProps) throws -> GaugeSize {
     if let model {
       model.update(props, changed: GaugeProps.Changed(rawValue: changed))
+    } else if let (model, created) = Self.pool.popLast() {
+      model.update(props, changed: .all)
+      created.rootView = GaugeContent(props: model, events: events)
+      self.model = model
+      view = created
+      nativeEmbed(created, node: node)
     } else {
       let model = GaugeObservableProps(props)
       let created = HostingView(GaugeContent(props: model, events: events))
@@ -305,6 +312,7 @@ final class GaugeInstance: NativeObject, GaugeInstanceSpec {
 
   func close() throws {
     nativeEmbed(nil, node: node)
+    if let model, let view, Self.pool.count < 8 { Self.pool.append((model, view)) }
     model = nil
     view = nil
   }

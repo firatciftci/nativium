@@ -6,6 +6,7 @@ export type Family = {
   elements: Array<string>;
   contexts?: Array<string>;
   members?: Array<string>;
+  keys?: Array<string>;
   purposes: Array<{ permission: string; key: string }>;
   native: NativeConfig;
   units?: { ios?: string; android?: string; hasModules?: boolean };
@@ -40,6 +41,7 @@ export const FAMILIES: Array<Family> = [
     globals: ["navigator.contacts", "ContactsManager"],
     elements: [],
     purposes: [],
+    units: { ios: "NativiumContacts", hasModules: true },
     native: {
       android: {
         manifest: {
@@ -58,12 +60,51 @@ export const FAMILIES: Array<Family> = [
       { permission: "camera", key: "NSCameraUsageDescription" },
       { permission: "microphone", key: "NSMicrophoneUsageDescription" },
     ],
+    units: { ios: "NativiumCapture", hasModules: true },
     native: {
       android: {
         manifest: {
           permissions: [
             "android.permission.CAMERA",
             "android.permission.RECORD_AUDIO",
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "speech-synthesis",
+    globals: ["speechSynthesis", "SpeechSynthesisUtterance"],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: {
+          queries: [
+            { intent: { actions: ["android.intent.action.TTS_SERVICE"] } },
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "speech-recognition",
+    globals: ["SpeechRecognition", "webkitSpeechRecognition"],
+    elements: [],
+    purposes: [
+      { permission: "microphone", key: "NSMicrophoneUsageDescription" },
+      {
+        permission: "speech-recognition",
+        key: "NSSpeechRecognitionUsageDescription",
+      },
+    ],
+    units: { ios: "NativiumSpeech", hasModules: true },
+    native: {
+      android: {
+        manifest: {
+          permissions: ["android.permission.RECORD_AUDIO"],
+          queries: [
+            { intent: { actions: ["android.speech.RecognitionService"] } },
           ],
         },
       },
@@ -144,11 +185,45 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "credentials",
-    globals: ["navigator.credentials", "PublicKeyCredential"],
+    globals: ["navigator.credentials", "PublicKeyCredential", "OTPCredential"],
     elements: [],
     purposes: [],
     native: {},
-    units: { android: "credentials" },
+    units: {
+      ios: "NativiumCredentials",
+      android: "credentials",
+      hasModules: true,
+    },
+  },
+  {
+    name: "review",
+    globals: [],
+    members: ["requestReview"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumReview", android: "review", hasModules: true },
+  },
+  {
+    name: "digital-goods",
+    globals: ["getDigitalGoodsService", "DigitalGoodsService"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumPurchases", android: "billing", hasModules: true },
+  },
+  {
+    name: "biometrics",
+    globals: [],
+    members: ["authenticationSupported"],
+    keys: ["requireAuthentication"],
+    elements: [],
+    purposes: [{ permission: "biometrics", key: "NSFaceIDUsageDescription" }],
+    native: {
+      android: {
+        manifest: { permissions: ["android.permission.USE_BIOMETRIC"] },
+      },
+    },
   },
   {
     name: "background-sync",

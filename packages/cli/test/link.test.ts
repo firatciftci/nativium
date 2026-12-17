@@ -94,7 +94,7 @@ it("rejects two modules with one name", () => {
 
 const VIEW = `import { defineView, type Event } from "@nativium/core/native";
 export interface Dial { props: { level: number }; events: { turn: Event<{ level: number }> } }
-export const { Component } = defineView<Dial>("Dial", { web: async () => import("./Dial.svelte") });
+export default defineView<Dial>("Dial", { web: async () => import("./dial.web.ts") });
 `;
 
 it("finds the kind of each view's implementation", () => {
@@ -150,7 +150,9 @@ it("reports a view without an implementation", () => {
 });
 
 it("links nothing for an app without native code", () => {
-  const linked = link(app({ "src/App.svelte": "<p>hi</p>" }));
+  const linked = link(
+    app({ "src/main.ts": 'document.body.textContent = "hi";' }),
+  );
   expect(linked.specs).toEqual([]);
   expect(linked.ios.sources).toEqual([]);
 });
@@ -194,6 +196,47 @@ it("links a library's spec, sources, and configuration only when the app imports
   });
   expect(used.specs.map((entry) => entry.spec.name)).toEqual(["Clock"]);
   expect(used.ios.info).toEqual({ ClockKey: true });
+});
+
+function view(name: string): string {
+  return `import { defineView } from "@nativium/core/native";\nexport interface ${name} { props: { on: boolean } }\nexport default defineView<${name}>("${name}");\n`;
+}
+
+it("links only the native files of the specs that the app uses", () => {
+  const base = "node_modules/kit";
+  const root = app({
+    "package.json": withDependencies(["kit"]),
+    [`${base}/package.json`]: JSON.stringify({ name: "kit", nativium: {} }),
+    [`${base}/src/toggle.native.ts`]: view("Toggle"),
+    [`${base}/src/stepper.native.ts`]: view("Stepper"),
+    [`${base}/ios/Toggle.swift`]:
+      "struct ToggleContent: ToggleContentSpec {}\n",
+    [`${base}/ios/Stepper.swift`]:
+      "struct StepperContent: StepperContentSpec {}\n",
+    [`${base}/ios/Shared.swift`]: "extension Color {}\n",
+    [`${base}/android/Toggle.kt`]:
+      "object ToggleContent : ToggleContentSpec {}\n",
+    [`${base}/android/Stepper.kt`]:
+      "object StepperContent : StepperContentSpec {}\n",
+  });
+  const linked = link(root, {
+    capabilities: { ...CAPABILITIES, specs: ["Toggle"] },
+  });
+  expect(linked.specs.map((entry) => entry.spec.name)).toEqual(["Toggle"]);
+  expect(linked.excluded.map((file) => path.relative(root, file))).toEqual([
+    `${base}/ios/Stepper.swift`,
+    `${base}/android/Stepper.kt`,
+  ]);
+  expect(
+    linked.files
+      .filter((file) => /\.(?:swift|kt)$/.test(file))
+      .map((file) => path.relative(root, file)),
+  ).toEqual([
+    `${base}/ios/Shared.swift`,
+    `${base}/ios/Toggle.swift`,
+    `${base}/android/Toggle.kt`,
+  ]);
+  expect(link(root).excluded).toEqual([]);
 });
 
 it("merges configuration from the app and its libraries", () => {

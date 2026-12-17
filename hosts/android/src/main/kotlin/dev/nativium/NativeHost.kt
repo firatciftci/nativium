@@ -12,9 +12,11 @@ import android.os.Handler
 import android.os.LocaleList
 import android.os.Looper
 import android.view.WindowManager
+import android.view.autofill.AutofillManager
 import android.widget.EditText
 import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
+import java.io.File
 import java.nio.ByteBuffer
 import org.json.JSONObject
 
@@ -28,7 +30,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     nativeSetCacheDirectory(UnitCache.directory(view.context).path)
   }
 
-  private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
+  private val inspector = Any()
+  private val droppedReplies = HashMap<Int, MutableSet<Int>>()
+  private var handle = nativeCreate(measured, DeviceName.value, baseURL, url, LocaleList.getDefault().toLanguageTags())
+  private val isInspectable = nativeIsInspectable()
 
   init {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) nativePlayTracks(handle)
@@ -88,7 +93,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     scale: Float,
   ) = nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, highContrast, safeArea[0], safeArea[1], safeArea[2], safeArea[3], scale)
 
-  fun run(assets: AssetManager, path: String) = nativeRun(handle, assets, path)
+  fun run(assets: AssetManager, path: String, url: String) = nativeRun(handle, assets, path, url)
 
   fun workerScript(url: String): ByteArray? = view.workerScript(url)
 
@@ -129,6 +134,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun backgroundColor(id: Int): Int = if (handle == 0L) 0 else nativeBackgroundColor(handle, id)
 
+  fun themeColor(): Int = if (handle == 0L) 0 else nativeThemeColor(handle)
+
   fun pieces(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativePieces(handle, id)
 
   fun staleCaptures(): IntArray = if (handle == 0L) IntArray(0) else nativeStaleCaptures(handle)
@@ -161,6 +168,13 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     nativeBorderImagePieces(raw, width, height)
 
   fun decodeFont(data: ByteArray): ByteArray = if (handle == 0L) ByteArray(0) else nativeDecodeFont(handle, data)
+
+  fun scriptFont(url: String): ByteArray? = nativeScriptFont(url)
+
+  fun localFont(name: String): Pair<File, Int>? {
+    val found = nativeLocalFont(name) ?: return null
+    return File(found.substringAfter(':')) to found.substringBefore(':').toInt()
+  }
 
   fun fontCoverage(data: ByteArray): IntArray? = if (handle == 0L) null else nativeFontCoverage(handle, data)
 
@@ -206,7 +220,9 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun focused(id: Int) { if (handle != 0L) nativeFocused(handle, id) }
 
-  fun a11y(full: Boolean): ByteArray = if (handle == 0L) ByteArray(0) else nativeA11y(handle, full)
+  fun a11y(): Array<ByteArray> = if (handle == 0L) emptyArray() else nativeA11y(handle)
+
+  fun setReader(on: Boolean) { if (handle != 0L) nativeSetReader(handle, on) }
 
   fun roleName(code: Int): String = nativeRoleName(code)
 
@@ -232,7 +248,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
       else IntlCollation.data(kind, tag, request) ?: IntlData.data(view.context, kind, tag, request)
     }
 
-  fun back(): Boolean = handle != 0L && nativeBack(handle)
+  fun back(animated: Boolean = false): Boolean = handle != 0L && nativeBack(handle, animated)
 
   fun allowsLoad(directive: String, url: String): Boolean {
     if (handle == 0L) return true
@@ -278,8 +294,46 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     modules.reset()
     for (runnable in timers.values) handler.removeCallbacks(runnable)
     timers.clear()
-    nativeDestroy(handle)
-    handle = 0
+    synchronized(inspector) {
+      nativeDestroy(handle)
+      handle = 0
+    }
+  }
+
+  fun inspect(text: String): Boolean {
+    if (!isInspectable || !text.contains("\"channel\":\"inspect\"")) return false
+    val envelope = JSONObject(text)
+    val session = envelope.getInt("session")
+    val message = if (envelope.has("message")) envelope.getString("message") else null
+    synchronized(inspector) {
+      if (handle == 0L) return false
+      if (message == null) {
+        nativeCloseInspector(handle, session)
+        droppedReplies.remove(session)
+        return false
+      }
+      val command = JSONObject(message)
+      val method = command.optString("method")
+      if (method == "Runtime.enable") droppedReplies.getOrPut(session) { HashSet() }.add(command.getInt("id"))
+      else if (!isAgentMethod(method, command.optJSONObject("params"))) return false
+      nativeInspect(handle, session, message.toByteArray())
+      return method != "Runtime.enable"
+    }
+  }
+
+  @Suppress("unused")
+  fun inspected(session: Int, bytes: ByteArray) {
+    val message = String(bytes, Charsets.UTF_8)
+    val reply = JSONObject(message)
+    if (reply.has("id") && synchronized(inspector) { droppedReplies[session]?.remove(reply.getInt("id")) == true }) return
+    if (reply.optString("method") == "Runtime.executionContextCreated") return
+    view.onInspected?.invoke(JSONObject().put("channel", "inspect").put("session", session).put("message", message).toString())
+  }
+
+  private fun isAgentMethod(method: String, params: JSONObject?): Boolean {
+    if (AGENT_DOMAINS.any(method::startsWith)) return true
+    val objectId = params?.opt("objectId")
+    return objectId is String && !objectId.startsWith("js:")
   }
 
   fun measure(
@@ -345,6 +399,16 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   }
 
   fun printPaper(): FloatArray = dev.nativium.printPaper()
+
+  fun measureView(
+    node: Int,
+    knownWidth: Float,
+    knownHeight: Float,
+    availableWidth: Float,
+    availableHeight: Float,
+    fontSize: Float,
+    out: FloatArray,
+  ): Boolean = view.measureEmbedded(node, knownWidth, knownHeight, availableWidth, availableHeight, fontSize, out)
 
   fun snapshot(request: String) = view.snapshot(request)
 
@@ -466,6 +530,14 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     return answer
   }
 
+  fun setHistory(step: Int, action: Int) {
+    view.historyChanged(step, action)
+  }
+
+  fun commitAutofill() {
+    view.context.getSystemService(AutofillManager::class.java)?.commit()
+  }
+
   fun openURL(url: String) {
     val _ = runCatching {
       view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -525,7 +597,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     left: Float,
     scale: Float,
   )
-  private external fun nativeRun(handle: Long, assets: AssetManager, path: String)
+  private external fun nativeRun(handle: Long, assets: AssetManager, path: String, url: String)
   private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
@@ -537,6 +609,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray
   private external fun nativeBackgroundColor(handle: Long, id: Int): Int
+
+  private external fun nativeThemeColor(handle: Long): Int
   private external fun nativePieces(handle: Long, id: Int): FloatArray
   private external fun nativeStaleCaptures(handle: Long): IntArray
   private external fun nativePlayTracks(handle: Long)
@@ -566,6 +640,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   private external fun nativeBorderImagePieces(raw: FloatArray, width: Float, height: Float): FloatArray
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
+
+  private external fun nativeScriptFont(url: String): ByteArray?
+
+  private external fun nativeLocalFont(name: String): String?
 
   private external fun nativeFontCoverage(handle: Long, data: ByteArray): IntArray?
 
@@ -601,7 +679,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeInput(handle: Long, id: Int, value: String, start: Int, end: Int): String?
   private external fun nativeKey(handle: Long, id: Int, key: String): Boolean
   private external fun nativeFocused(handle: Long, id: Int)
-  private external fun nativeA11y(handle: Long, full: Boolean): ByteArray
+  private external fun nativeA11y(handle: Long): Array<ByteArray>
+  private external fun nativeSetReader(handle: Long, on: Boolean)
   private external fun nativeRoleName(code: Int): String
   private external fun nativeA11yFind(handle: Long, start: Int, key: String, forwards: Boolean): Int
   private external fun nativeA11yFindKeys(): String
@@ -609,7 +688,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeBrokenImage(): String
   private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
   private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
-  private external fun nativeBack(handle: Long): Boolean
+  private external fun nativeBack(handle: Long, animated: Boolean): Boolean
 
   private external fun nativeCheckLoad(handle: Long, directive: String, url: String): Int
 
@@ -652,8 +731,15 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeCompleted(handle: Long, id: Int, error: String?)
   private external fun nativeDestroy(handle: Long)
 
+  private external fun nativeIsInspectable(): Boolean
+
+  private external fun nativeInspect(handle: Long, session: Int, message: ByteArray)
+
+  private external fun nativeCloseInspector(handle: Long, session: Int)
+
   companion object {
     private val NO_INTRINSIC = floatArrayOf(-1f, -1f, -1f)
+    private val AGENT_DOMAINS = listOf("Debugger.", "Profiler.", "HeapProfiler.")
     private const val BLOCKED = 1
     private const val VIOLATED = 2
 
@@ -664,14 +750,6 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     }
 
     fun load() = Unit
-
-    private val deviceName: String by lazy {
-      val avd =
-        runCatching {
-          ProcessBuilder("getprop", "ro.boot.qemu.avd_name").start().inputStream.bufferedReader().use { it.readText().trim() }
-        }.getOrDefault("")
-      avd.ifEmpty { Build.MODEL }
-    }
   }
 }
 

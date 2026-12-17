@@ -311,16 +311,6 @@ export class ServiceWorkerRegistration extends EventTarget {
 withEventHandlers(ServiceWorkerRegistration, ["updatefound"]);
 idl(ServiceWorkerRegistration);
 
-export function registrationScope(
-  registration: ServiceWorkerRegistration,
-): string {
-  return registrations.slot(registration).info.scope;
-}
-
-export function workerId(worker: ServiceWorker): number {
-  return workers.slot(worker).id;
-}
-
 export class ServiceRealm {
   readonly #workers = new Map<number, ServiceWorker>();
   readonly #registrations = new Map<string, ServiceWorkerRegistration>();

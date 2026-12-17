@@ -1,15 +1,18 @@
+import type { BuildManifest } from "@nativium/core/internal/build";
 import type { AppConfig } from "@nativium/core/internal/specs";
-import type {
-  Build,
-  Capabilities,
-  NativeApi,
-} from "@nativium/vite/integration";
+import type { Build, NativeApi } from "@nativium/vite/integration";
 import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
-import { ROUTES } from "@nativium/core/internal/build";
-import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
-import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
+import {
+  BUILD_MANIFEST,
+  PART_FAMILIES,
+  PARTS_PATH,
+  ROUTES,
+} from "@nativium/core/internal/build";
+import { RELEASE_DRIVER, RELEASE_PLATFORM } from "@nativium/core/internal/dev";
+import { nativeApi } from "@nativium/vite/integration";
 import { findIntegrations } from "@nativium/vite/internal/integrations";
+import { WEB_OUT_DIR } from "@nativium/vite/internal/plugins";
 import {
   appendFileSync,
   existsSync,
@@ -27,17 +30,21 @@ import type { Linked } from "./link.ts";
 import type { WebApp } from "./manifest.ts";
 import type { Updates } from "./updates.ts";
 import { buildAndroid } from "./android.ts";
-import { DEV_APP, host, installHermes, run } from "./hosts.ts";
+import { hermesc, HERMESC_FLAGS } from "./engine.ts";
+import { DEV_APP, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
 import { findManifest, webApp } from "./manifest.ts";
 import { prerender } from "./prerender.ts";
+import { writePrivacyDraft } from "./privacy.ts";
 import { devStamp } from "./stamp.ts";
 import {
   publishUpdate,
   runtimeVersion,
   writeBundleManifest,
 } from "./updates.ts";
+
+export { hermesc } from "./engine.ts";
 
 export type Shell = {
   root: string;
@@ -61,13 +68,6 @@ export type App = Shell & { bundle: string };
 const ICON = fileURLToPath(new URL("../assets/icon.png", import.meta.url));
 const SPLASH = fileURLToPath(new URL("../assets/splash.png", import.meta.url));
 const PLUGIN = "nativium:native";
-const HERMESC: Partial<Record<string, string>> = {
-  "darwin-arm64": "osx-bin/hermesc",
-  "darwin-x64": "osx-bin/hermesc",
-  "linux-x64": "linux64-bin/hermesc",
-  "win32-x64": "win64-bin/hermesc.exe",
-  "win32-arm64": "win-arm64-bin/hermesc.exe",
-};
 
 function slug(name: string): string {
   return name.replace(/^@[^/]+\//, "").replaceAll(/[^a-z0-9]/gi, "");
@@ -92,25 +92,6 @@ function buildNumber(version: string): number {
   return Math.max(1, major * 1_000_000 + minor * 1000 + patch);
 }
 
-const hermesCheckouts = new Set<string>();
-
-export function hermesc(): string {
-  const platform = `${process.platform}-${process.arch}`;
-  const bin = HERMESC[platform];
-  if (bin == null) throw new Error(`hermesc has no build for ${platform}`);
-  const { checkout } = host("android");
-  if (checkout != null && !hermesCheckouts.has(checkout)) {
-    installHermes(checkout);
-    hermesCheckouts.add(checkout);
-  }
-  const own = fileURLToPath(new URL(`../hermesc/${bin}`, import.meta.url));
-  if (!existsSync(own))
-    throw new Error(
-      `hermesc for ${platform} isn't installed at ${own}; a Mac's pnpm hermes builds it`,
-    );
-  return own;
-}
-
 const WORKERS = "__nativium/workers.json";
 const CHUNKS = "__nativium/chunks";
 
@@ -119,13 +100,7 @@ function compileFile(source: string, flags: Array<string>): void {
   run(
     hermesc(),
     [
-      "-O",
-      "-fno-inline",
-      "-w",
-      "-Xes6-block-scoping",
-      "-Xenable-tdz",
-      "-Xasync-generators",
-      "-emit-binary",
+      ...HERMESC_FLAGS,
       "-output-source-map",
       ...flags,
       `-out=${output}`,
@@ -250,24 +225,28 @@ export async function devShell(
 async function buildVite(
   root: string,
   outDir: string | undefined,
+  mode = "production",
 ): Promise<Build> {
   const builder = await createBuilder({
     root,
-    mode: "production",
+    mode,
     ...(outDir != null && {
       plugins: [
         {
           name: "nativium:out-dir",
           enforce: "post",
-          config: (config) => ({
-            environments: {
-              ...(config.build?.outDir == null &&
-                config.environments?.client?.build?.outDir == null && {
-                  client: { build: { outDir: path.join(outDir, "web") } },
-                }),
-              native: { build: { outDir: path.join(outDir, "native") } },
-            },
-          }),
+          config: (config) => {
+            const web = config.environments?.client?.build?.outDir;
+            return {
+              environments: {
+                ...(config.build?.outDir == null &&
+                  (web == null || web === WEB_OUT_DIR) && {
+                    client: { build: { outDir: path.join(outDir, "web") } },
+                  }),
+                native: { build: { outDir: path.join(outDir, "native") } },
+              },
+            };
+          },
         },
       ],
     }),
@@ -277,7 +256,11 @@ async function buildVite(
   if (api == null || native == null)
     throw new Error("the Vite config has no Nativium plugin; add `nativium()`");
   await builder.buildApp();
-  return { root, outDir: path.resolve(root, native.config.build.outDir), api };
+  return {
+    root,
+    outDir: path.resolve(root, native.config.build.outDir),
+    hooks: api.config.hooks,
+  };
 }
 
 export async function bundleApp(
@@ -287,26 +270,34 @@ export async function bundleApp(
     hasBytecode = true,
     outDir,
     origin: originOverride,
+    platform,
+    mode,
   }: {
     hasDriver?: boolean;
     hasBytecode?: boolean;
     outDir?: string;
     origin?: string;
+    platform?: NativePlatform;
+    mode?: string | undefined;
   } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
+  Reflect.set(globalThis, RELEASE_PLATFORM, platform);
   const integrations = await findIntegrations(path.resolve(root));
   const runner = integrations.find((item) => item.runner != null)?.runner;
   const start = integrations.find((item) => item.prerender != null)?.prerender;
   const built =
     runner == null
-      ? await buildVite(root, outDir)
-      : await runner.build(root, { outDir });
-  const { api, outDir: bundle } = built;
-  const options = api.app;
-  const capabilities = JSON.parse(
-    readFileSync(path.join(built.root, CAPABILITIES_FILE), "utf8"),
-  ) as Capabilities;
+      ? await buildVite(root, outDir, mode)
+      : await runner.build(root, { outDir, mode });
+  const bundle = built.outDir;
+  const {
+    app: options,
+    config,
+    capabilities,
+  } = JSON.parse(
+    readFileSync(path.join(bundle, BUILD_MANIFEST), "utf8"),
+  ) as BuildManifest;
   const origin = (
     originOverride ??
     options.origin ??
@@ -315,7 +306,7 @@ export async function bundleApp(
   const manifestFile = findManifest(root);
   const web = manifestFile == null ? null : webApp(manifestFile, origin);
   const linked = link(root, {
-    config: api.config,
+    config,
     capabilities,
     extra:
       web == null
@@ -341,6 +332,9 @@ export async function bundleApp(
     path.join(bundle, "main.js"),
     '\n;globalThis[Symbol.for("nativium.started")]?.();\n',
   );
+  for (const [name, family] of Object.entries(PART_FAMILIES))
+    if (!linked.families.includes(family))
+      rmSync(path.join(bundle, PARTS_PATH, `${name}.js`), { force: true });
   if (hasBytecode) compile(bundle);
   writeBundleManifest(bundle, runtimeVersion(linked));
   const manifest = JSON.parse(
@@ -376,7 +370,7 @@ export async function bundleApp(
     stamp: null,
     driver: hasDriver,
     linked,
-    hooks: api.config.hooks,
+    hooks: built.hooks,
     web,
     updates: options.updates ?? null,
   };
@@ -385,9 +379,10 @@ export async function bundleApp(
 export async function update(
   privateKey: string,
   hasDriver: boolean,
+  mode: string | undefined,
 ): Promise<string> {
   const root = process.cwd();
-  const app = await bundleApp(root, { hasDriver });
+  const app = await bundleApp(root, { hasDriver, mode });
   const out = path.join(root, "dist", "update");
   publishUpdate(app.bundle, app.updates, privateKey, out);
   return out;
@@ -395,10 +390,21 @@ export async function update(
 
 export async function build(
   platform: string | undefined,
-  options: { simulator: boolean; team: string | undefined; driver: boolean },
+  options: {
+    simulator: boolean;
+    team: string | undefined;
+    driver: boolean;
+    mode: string | undefined;
+  },
 ): Promise<Array<string>> {
   if (platform !== "ios" && platform !== "android")
     throw new Error("usage: nativium build <ios|android>");
-  const app = await bundleApp(process.cwd(), { hasDriver: options.driver });
-  return platform === "ios" ? buildIos(app, options) : buildAndroid(app);
+  const app = await bundleApp(process.cwd(), {
+    hasDriver: options.driver,
+    platform,
+    mode: options.mode,
+  });
+  const outputs =
+    platform === "ios" ? await buildIos(app, options) : buildAndroid(app);
+  return [...outputs, writePrivacyDraft(app, platform)];
 }

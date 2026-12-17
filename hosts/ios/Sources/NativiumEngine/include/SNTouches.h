@@ -1,4 +1,6 @@
 #import <UIKit/UIKit.h>
+#import "SNAuthSession.h"
+#import "SNPhotoPicker.h"
 
 NS_ASSUME_NONNULL_BEGIN
 

@@ -1,0 +1,1037 @@
+import type { ChildProcess } from "node:child_process";
+import type { Server as HttpServer } from "node:http";
+import { DEV_APP } from "nativium/internal/hosts";
+import { sourceStamp } from "nativium/internal/stamp";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import { homedir, tmpdir } from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs, promisify } from "node:util";
+import { chromium } from "playwright-core";
+import { createLogger } from "vite";
+import { bundleApp } from "#cli/build";
+import { HeadlessHost } from "#core/dev/index";
+import { phone, PHONE_ARGS } from "#oracle/phone";
+import { Hub } from "#vite/hub";
+import { adbPath, emulator } from "./adb.ts";
+import { packedApp, packedCli } from "./packed-app.ts";
+import { simctl } from "./simctl.ts";
+
+type Platform = "ios" | "android" | "headless" | "web";
+type Release = "hub" | "serve" | "preview" | "vinext" | "nuxt" | "astro";
+type Origin = {
+  args: Array<string>;
+  ready: RegExp;
+  variables: Record<string, string>;
+};
+type Target = {
+  read: (code: string) => Promise<string>;
+  act: (args: Array<string>) => Promise<void>;
+  reader?: () => Promise<string>;
+};
+type Step = (target: Target) => Promise<boolean>;
+type App = {
+  folder: string;
+  title: string;
+  routes: boolean;
+  port: number;
+  release: Release;
+  steps?: Array<Step>;
+  hasNativeCode?: boolean;
+  isPacked?: boolean;
+};
+type Server = { drive: number; close: () => Promise<void> };
+
+const { values: options, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { platform: { type: "string" } },
+});
+const execFileAsync = promisify(execFile);
+const root = path.resolve(import.meta.dirname, "..");
+const CLI = path.join(root, "packages/cli/src/cli.ts");
+const VITE = path.join(root, "node_modules/vite/bin/vite.js");
+const sdk =
+  process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk");
+const adb = adbPath();
+const serial =
+  process.env.ANDROID_SERIAL == null
+    ? undefined
+    : emulator(process.env.ANDROID_SERIAL);
+const udid = process.env.SN_SIMULATOR_UDID;
+const device = process.env.SN_DEVICE;
+const platform: Platform =
+  options.platform === "headless" || options.platform === "web"
+    ? options.platform
+    : serial == null
+      ? "ios"
+      : "android";
+const isPhone = platform === "ios" || platform === "android";
+if (isPhone && (device == null || (serial == null && udid == null)))
+  throw new Error(
+    "run this under heavy.ts with --device so that SN_DEVICE and ANDROID_SERIAL or SN_SIMULATOR_UDID name the device, or pass --platform headless or --platform web",
+  );
+const on = device ?? platform;
+const OFFSET = { ios: 0, android: 1000, headless: 2000, web: 3000 }[platform];
+const logs = path.join(tmpdir(), "nativium-apps-device", on);
+const PACKED_SIDE = {
+  ios: "iOS",
+  android: "Android",
+  headless: "the web",
+  web: "the web",
+}[platform];
+const PACKED_APP = path.join(
+  realpathSync(tmpdir()),
+  "nativium-packed-app",
+  on,
+  "app",
+);
+mkdirSync(logs, { recursive: true });
+
+function run(command: string, args: Array<string>, cwd = root): string {
+  return execFileSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+function terminate(id: string): void {
+  try {
+    simctl(["terminate", udid ?? "", id]);
+  } catch {}
+}
+
+function say(line: string): void {
+  process.stdout.write(`${line}\n`);
+}
+
+async function drive(port: number, args: Array<string>): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [CLI, "drive", ...args, "--on", on, "--port", String(port)],
+      { cwd: root, encoding: "utf8", timeout: 60_000 },
+    );
+    return stdout.trim();
+  } catch (error) {
+    return String(error);
+  }
+}
+
+function driven(port: number): Target {
+  return {
+    read: async (code) => {
+      const value = await drive(port, ["eval", code]);
+      return value.replaceAll('"', "");
+    },
+    act: async (args) => {
+      await drive(port, args);
+    },
+    reader: async () => {
+      if (platform !== "android") return drive(port, ["reader"]);
+      const { stdout } = await execFileAsync(adb, [
+        "-s",
+        serial ?? "",
+        "exec-out",
+        "uiautomator",
+        "dump",
+        "/dev/tty",
+      ]);
+      return stdout;
+    },
+  };
+}
+
+const FIND = `((selector) => {
+  const search = (root) => {
+    const found = root.querySelector(selector);
+    if (found != null) return found;
+    for (const element of root.querySelectorAll("*")) {
+      const inner = element.shadowRoot == null ? null : search(element.shadowRoot);
+      if (inner != null) return inner;
+    }
+    return null;
+  };
+  return search(document);
+})`;
+
+function text(selector: string): string {
+  return String.raw`${FIND}(${JSON.stringify(selector)})?.textContent.replaceAll(/\s+/g, " ").trim() ?? null`;
+}
+
+function action([op = "", selector = "", value = ""]: Array<string>): string {
+  if (op === "eval") return selector;
+  const found = `${FIND}(${JSON.stringify(selector)})`;
+  if (op === "tap") return `${found}.click()`;
+  return `(() => {
+    const input = ${found};
+    input.focus();
+    const prototype = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value").set.call(input, input.value + ${JSON.stringify(value)});
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: ${JSON.stringify(value)}, inputType: "insertText" }));
+  })()`;
+}
+
+function shown(value: unknown): string {
+  return JSON.stringify(value).replaceAll('"', "");
+}
+
+async function isShowing(
+  target: Target,
+  code: string,
+  expected: string,
+): Promise<boolean> {
+  let actual = "";
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      actual = await target.read(code);
+    } catch (error) {
+      actual = String(error);
+    }
+    if (actual === expected) return true;
+    await delay(1000);
+  }
+  say(`  ${code}: wanted ${expected}, got ${actual}`);
+  return false;
+}
+
+function shows(code: string, expected: string): Step {
+  return async (target) => isShowing(target, code, expected);
+}
+
+function acts(args: Array<string>, code: string, expected: string): Step {
+  return async (target) => {
+    await target.act(args);
+    return isShowing(target, code, expected);
+  };
+}
+
+const CLICKED = "nativium-apps-device-clicked";
+
+function reads(pattern: RegExp): Step {
+  return async (target) => {
+    let tree = "";
+    for (let attempt = 0; attempt < 10; attempt++) {
+      tree = (await target.reader?.()) ?? "";
+      if (pattern.test(tree)) return true;
+      await delay(1000);
+    }
+    say(`  the screen reader has no match for ${pattern}:\n${tree}`);
+    return false;
+  };
+}
+
+function navigates(selector: string, code: string, expected: string): Step {
+  return async (target) => {
+    await target.read(
+      `${FIND}(${JSON.stringify(selector)}).addEventListener("click", () => sessionStorage.setItem("${CLICKED}", String(performance.timeOrigin + performance.now()))), 1`,
+    );
+    await target.act(["tap", selector]);
+    if (!(await isShowing(target, code, expected))) return false;
+    const elapsed = await target.read(
+      `(() => { const clicked = Number(sessionStorage.getItem("${CLICKED}")); const painted = performance.getEntriesByName("first-contentful-paint")[0]; return performance.timeOrigin > clicked && painted != null ? String(Math.round(performance.timeOrigin + painted.startTime - clicked)) : "in-document"; })()`,
+    );
+    say(
+      `  ${selector}: ${/^\d+$/.test(elapsed) ? `next page painted ${elapsed} ms after the click` : elapsed}`,
+    );
+    return true;
+  };
+}
+
+function counter(title: string, port: number): App {
+  return {
+    folder: `frameworks/${title.toLowerCase()}`,
+    title,
+    routes: false,
+    port,
+    release: "hub",
+  };
+}
+
+function metaframework(
+  folder: string,
+  title: string,
+  port: number,
+  release: Release,
+): App {
+  return { folder: `frameworks/${folder}`, title, routes: true, port, release };
+}
+
+function ladder(
+  folder: string,
+  title: string,
+  port: number,
+  steps: Array<Step> = [],
+): App {
+  return {
+    folder: `apps/${folder}`,
+    title,
+    routes: false,
+    port,
+    release: "hub",
+    steps: [shows(text("h1"), title), ...steps],
+  };
+}
+
+function listsMilk(selector: string): string {
+  return `[...document.querySelectorAll(${JSON.stringify(selector)})].some((item) => item.textContent.includes("Milk"))`;
+}
+
+const APPS: Record<string, App> = {
+  angular: counter("Angular", 5330),
+  lit: counter("Lit", 5331),
+  preact: counter("Preact", 5332),
+  react: counter("React", 5333),
+  solid: counter("Solid", 5334),
+  svelte: counter("Svelte", 5335),
+  vue: counter("Vue", 5336),
+  "react-router": metaframework("react-router", "React Router", 5310, "serve"),
+  next: metaframework("next", "Next.js", 5312, "vinext"),
+  "tanstack-start": metaframework(
+    "tanstack-start",
+    "TanStack Start",
+    5311,
+    "preview",
+  ),
+  nuxt: metaframework("nuxt", "Nuxt", 5320, "nuxt"),
+  sveltekit: metaframework("sveltekit", "SvelteKit", 5340, "preview"),
+  astro: metaframework("astro", "Astro", 5350, "astro"),
+  "astro-static": metaframework("astro-static", "Astro", 5355, "astro"),
+  counter: ladder("counter", "Counter", 5360, [
+    shows(text(".count"), "0"),
+    acts(["tap", ".actions button:last-child"], text(".count"), "1"),
+  ]),
+  todo: ladder("todo", "Todos", 5362, [
+    async (target) => {
+      await target.act(["type", "input.new", "Milk"]);
+      await target.act(["tap", "button.add"]);
+      return isShowing(target, listsMilk("li"), "true");
+    },
+  ]),
+  feed: ladder("feed", "Feed", 5364, [
+    shows('document.querySelectorAll("article.post").length > 0', "true"),
+  ]),
+  notes: ladder("notes", "Notes", 5366, [
+    async (target) => {
+      await target.act(["type", ".new", "Milk"]);
+      await target.act(["tap", ".add"]);
+      return isShowing(target, listsMilk("li.note p"), "true");
+    },
+  ]),
+  examples: ladder("examples", "Lisbon", 5368, [
+    shows('document.querySelector("time").textContent.length > 0', "true"),
+  ]),
+  lab: ladder("lab", "Lab", 5370, [
+    acts(
+      ["tap", ".dialog-trigger"],
+      'document.querySelector("#edit-profile").open === true',
+      "true",
+    ),
+  ]),
+  native: {
+    ...ladder("native", "", 5372),
+    hasNativeCode: true,
+    steps: [
+      shows(
+        'document.querySelector("h1").textContent.startsWith("Native code on ")',
+        "true",
+      ),
+      ...(platform === "headless"
+        ? []
+        : [
+            shows(
+              '(({ width, height }) => width > 200 && height > 10)(document.querySelector("native-volume").getBoundingClientRect())',
+              "true",
+            ),
+          ]),
+      ...(platform === "ios" || platform === "android"
+        ? [
+            shows(
+              'document.querySelector("native-volume").hasAttribute("data-nativium-view")',
+              "true",
+            ),
+            shows('document.querySelector("native-volume").label', "Volume"),
+            reads(platform === "android" ? /"Volume"/ : /"embedded"/),
+            acts(
+              ["eval", 'document.querySelector("native-volume").reset()'],
+              'document.querySelector(".volume").textContent',
+              "Volume 0",
+            ),
+          ]
+        : []),
+      ...(platform === "headless"
+        ? []
+        : [
+            acts(
+              [
+                "eval",
+                '[...document.querySelectorAll("button")].find((button) => button.textContent === "Count").click()',
+              ],
+              String.raw`/^Counted \d+ read/.test(document.querySelector(".counted").textContent)`,
+              "true",
+            ),
+          ]),
+    ],
+  },
+  kit: { ...ladder("kit", "Items", 5881), release: "preview" },
+  packed: {
+    folder: PACKED_APP,
+    title: "Welcome to Nativium",
+    routes: false,
+    port: 5374,
+    release: "hub",
+    isPacked: true,
+    hasNativeCode: true,
+    steps: [
+      shows(text("h1"), "Welcome to Nativium"),
+      shows(text("#greeting"), `Hello, Ada, from ${PACKED_SIDE}`),
+      shows(text("#inline"), `Hello, Bo, from ${PACKED_SIDE}`),
+      acts(["tap", "button"], text("button"), "Count: 1"),
+    ],
+  },
+};
+
+function cliOf(app: App): string {
+  return app.isPacked === true ? packedCli(app.folder) : CLI;
+}
+
+const GROUPS: Record<string, Array<string>> = {
+  frameworks: Object.keys(APPS).filter((name) =>
+    APPS[name]?.folder.startsWith("frameworks/"),
+  ),
+  apps: Object.keys(APPS).filter((name) =>
+    APPS[name]?.folder.startsWith("apps/"),
+  ),
+};
+
+async function start(
+  name: string,
+  args: Array<string>,
+  cwd: string,
+  ready: RegExp,
+  variables: Record<string, string> = {},
+): Promise<ChildProcess> {
+  const child = spawn(process.execPath, args, {
+    cwd,
+    env: { ...process.env, ...variables },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const output: Array<string> = [];
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${name} didn't start:\n${output.join("")}`));
+    }, 600_000);
+    for (const stream of [child.stdout, child.stderr])
+      stream.on("data", (chunk: Uint8Array) => {
+        output.push(String(chunk));
+        writeFileSync(path.join(logs, `${name}.log`), output.join(""));
+        if (!ready.test(output.join(""))) return;
+        clearTimeout(timer);
+        resolve(child);
+      });
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`${name} exited with ${code}:\n${output.join("")}`));
+    });
+  });
+}
+
+async function stop(child: ChildProcess): Promise<void> {
+  if (child.exitCode != null) return;
+  const exited = new Promise<string>((resolve) => {
+    child.once("exit", () => resolve("exited"));
+  });
+  child.kill("SIGINT");
+  const outcome = await Promise.race([exited, delay(10_000, "timeout")]);
+  if (outcome === "timeout") child.kill("SIGKILL");
+}
+
+async function isWorking(
+  app: App,
+  target: Target,
+  label: string,
+  logged: () => Promise<Array<string>>,
+): Promise<boolean> {
+  const steps: Array<Step> = app.steps ?? [
+    shows(text("h1"), app.title),
+    shows('document.querySelectorAll("astro-island[ssr]").length', "0"),
+    acts(["tap", ".count"], text(".count"), "Count: 1"),
+    ...(app.routes
+      ? []
+      : [acts(["tap", ".count"], text(".count"), "Count: 2")]),
+    shows(`${FIND}("ul").querySelectorAll("li").length`, "2"),
+    acts(["type", ".name", "Ada"], text(".echo"), "Hello, Ada"),
+    ...(app.routes
+      ? [
+          navigates(".about", text(".message"), "From the server"),
+          acts(["tap", ".home"], text("h1"), app.title),
+        ]
+      : []),
+  ];
+  let hasPassed = true;
+  for (const step of steps) {
+    hasPassed = (await step(target)) && hasPassed;
+    if (!hasPassed) break;
+  }
+  const lines = await logged();
+  const errors = lines.filter((line) =>
+    /uncaught|exception|fatal|"error"|^error/i.test(line),
+  );
+  for (const line of errors.slice(0, 5)) say(`  ${line.trim()}`);
+  say(`${label} ${hasPassed ? "ok" : "FAILED"}`);
+  return hasPassed;
+}
+
+function driverLogs(port: number): () => Promise<Array<string>> {
+  return async () => {
+    const lines = await drive(port, ["logs", "200"]);
+    return lines.split("\n");
+  };
+}
+
+async function devServer(name: string, app: App, cwd: string): Promise<Server> {
+  const port = app.port + OFFSET;
+  const child = await start(
+    name,
+    [
+      cliOf(app),
+      "dev",
+      platform,
+      ...(device == null ? [] : ["--on", device]),
+      "--port",
+      String(port),
+    ],
+    cwd,
+    /Local:\s+http:\/\/[^\s:]+:\d+\//,
+  );
+  const close = async (): Promise<void> => stop(child);
+  const output = readFileSync(path.join(logs, `${name}.log`), "utf8");
+  if (output.includes(`:${port}/`)) return { drive: port, close };
+  await close();
+  throw new Error(
+    `${name} couldn't listen on port ${port}; another run in this worktree may hold it`,
+  );
+}
+
+async function listen(server: HttpServer, port: number): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+}
+
+async function hub(name: string, port: number): Promise<Server> {
+  const lines: Array<string> = [];
+  const write = (line: string): void => {
+    lines.push(line);
+    writeFileSync(path.join(logs, `${name}.log`), lines.join("\n"));
+  };
+  const logger = {
+    ...createLogger("silent"),
+    info: write,
+    warn: write,
+    error: write,
+  };
+  const relay = new Hub(
+    () => ({ channel: "start", entry: "", root: "", driver: "", globals: "" }),
+    () => logger,
+    () => new Set(),
+    () => ({ root: "", cacheDir: "" }),
+  );
+  const server = createServer((_, response) => {
+    response.statusCode = 404;
+    response.end();
+  });
+  relay.attach(server);
+  await listen(server, port);
+  return {
+    drive: port,
+    close: async () => {
+      await relay.channel.close?.();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+async function files(
+  folder: string,
+  port: number,
+  isOffline: boolean,
+): Promise<Server> {
+  const server = createServer((request, response) => {
+    const { pathname } = new URL(request.url ?? "/", "http://localhost");
+    const candidates = [pathname, path.join(pathname, "index.html")];
+    for (const candidate of candidates) {
+      const file = path.join(folder, candidate);
+      if (!existsSync(file) || !statSync(file).isFile()) continue;
+      if (file.endsWith(".js"))
+        response.setHeader("content-type", "text/javascript");
+      response.end(readFileSync(file));
+      return;
+    }
+    if (isOffline) {
+      request.socket.destroy();
+      return;
+    }
+    response.statusCode = 404;
+    response.end();
+  });
+  await listen(server, port);
+  return {
+    drive: port,
+    close: async () => {
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+function originOf(release: Release, port: number, cwd: string): Origin {
+  const at = String(port);
+  if (release === "serve")
+    return {
+      args: [
+        path.join(cwd, "node_modules/@react-router/serve/bin.cjs"),
+        "./build/server/index.js",
+      ],
+      ready: /localhost:\d+/,
+      variables: { PORT: at },
+    };
+  if (release === "preview")
+    return {
+      args: [VITE, "preview", "--port", at, "--strictPort"],
+      ready: /Local:/,
+      variables: {},
+    };
+  if (release === "vinext")
+    return {
+      args: [
+        path.join(cwd, "node_modules/vinext/dist/cli.js"),
+        "start",
+        "--port",
+        at,
+      ],
+      ready: /running at/,
+      variables: {},
+    };
+  if (release === "astro")
+    return {
+      args: [
+        path.join(cwd, "node_modules/astro/bin/astro.mjs"),
+        "preview",
+        "--port",
+        at,
+        "--ignore-lock",
+      ],
+      ready: /localhost:\d+/,
+      variables: {},
+    };
+  return {
+    args: [path.join(cwd, ".output/server/index.mjs")],
+    ready: /Listening on/,
+    variables: { PORT: at, HOST: "127.0.0.1" },
+  };
+}
+
+async function releaseServer(
+  name: string,
+  app: App,
+  cwd: string,
+): Promise<Server> {
+  if (app.release === "hub") return hub(`${name}-hub`, app.port + OFFSET);
+  const { args, ready, variables } = originOf(app.release, app.port, cwd);
+  const origin = await start(`${name}-origin`, args, cwd, ready, variables);
+  const relay = await hub(`${name}-hub`, app.port + 1 + OFFSET);
+  return {
+    drive: relay.drive,
+    close: async () => {
+      await relay.close();
+      await stop(origin);
+    },
+  };
+}
+
+function find(folder: string, pattern: RegExp): string {
+  const entries = readdirSync(folder, { recursive: true, withFileTypes: true });
+  for (const entry of entries)
+    if (pattern.test(entry.name))
+      return path.join(entry.parentPath, entry.name);
+  throw new Error(`no ${String(pattern)} in ${folder}`);
+}
+
+function launchIos(cwd: string, port: number): () => void {
+  const bundle = find(path.join(cwd, "dist/ios"), /\.app$/);
+  const id = run("plutil", [
+    "-extract",
+    "CFBundleIdentifier",
+    "raw",
+    path.join(bundle, "Info.plist"),
+  ]).trim();
+  simctl(["install", udid ?? "", bundle]);
+  simctl([
+    "launch",
+    "--terminate-running-process",
+    udid ?? "",
+    id,
+    "-nativiumServer",
+    `http://localhost:${port}/`,
+  ]);
+  return () => {
+    terminate(id);
+    try {
+      simctl(["uninstall", udid ?? "", id]);
+    } catch (error) {
+      say(`  couldn't uninstall ${id}: ${String(error).slice(0, 300)}`);
+    }
+  };
+}
+
+function launchAndroid(cwd: string, ports: Array<number>): () => void {
+  const apk = find(path.join(cwd, "dist/android"), /\.apk$/);
+  const tools = path.join(sdk, "build-tools");
+  const latest = readdirSync(tools)
+    .toSorted((a, b) => a.localeCompare(b, "en", { numeric: true }))
+    .at(-1);
+  const id = run(path.join(tools, latest ?? "", "aapt2"), [
+    "dump",
+    "packagename",
+    apk,
+  ]).trim();
+  const shell = (...args: Array<string>): string =>
+    run(adb, ["-s", serial ?? "", ...args]);
+  shell("install", "-r", apk);
+  for (const port of ports) shell("reverse", `tcp:${port}`, `tcp:${port}`);
+  const activity =
+    shell("shell", "cmd", "package", "resolve-activity", "--brief", id)
+      .trim()
+      .split("\n")
+      .at(-1) ?? "";
+  shell(
+    "shell",
+    "am",
+    "start",
+    "-S",
+    "-n",
+    activity.trim(),
+    "--es",
+    "nativiumServer",
+    `http://localhost:${ports.at(-1)}/`,
+    "--es",
+    "nativiumDevice",
+    on,
+  );
+  return () => {
+    shell("shell", "am", "force-stop", id);
+    shell("uninstall", id);
+    shell("reverse", "--remove-all");
+  };
+}
+
+async function isWorkingOnPhone(
+  app: App,
+  cwd: string,
+  server: Server,
+  label: string,
+  isPassing: (port: number) => Promise<boolean>,
+): Promise<boolean> {
+  try {
+    const close =
+      platform === "ios"
+        ? launchIos(cwd, server.drive)
+        : launchAndroid(cwd, [...new Set([app.port, server.drive])]);
+    try {
+      const hasPassed = await isPassing(server.drive);
+      say(`${label} ${hasPassed ? "ok" : "FAILED"}`);
+      return hasPassed;
+    } finally {
+      close();
+    }
+  } finally {
+    await server.close();
+  }
+}
+
+async function phoneRelease(
+  name: string,
+  app: App,
+  cwd: string,
+): Promise<Array<boolean>> {
+  if (platform === "ios") terminate(DEV_APP);
+  else run(adb, ["-s", serial ?? "", "shell", "am", "force-stop", DEV_APP]);
+  const results: Array<boolean> = [];
+  if (app.routes)
+    results.push(
+      await isWorkingOnPhone(
+        app,
+        cwd,
+        await hub(`${name}-offline`, app.port + 1 + OFFSET),
+        `${name} release without its origin`,
+        async (port) =>
+          (await isShowing(driven(port), text("h1"), app.title)) &&
+          isShowing(
+            driven(port),
+            `${FIND}("ul").querySelectorAll("li").length`,
+            "2",
+          ),
+      ),
+    );
+  results.push(
+    await isWorkingOnPhone(
+      app,
+      cwd,
+      await releaseServer(name, app, cwd),
+      `${name} release`,
+      async (port) =>
+        isWorking(
+          app,
+          driven(port),
+          `${name} release checks`,
+          driverLogs(port),
+        ),
+    ),
+  );
+  return results;
+}
+
+async function isWorkingHeadless(
+  name: string,
+  app: App,
+  cwd: string,
+): Promise<boolean> {
+  process.chdir(cwd);
+  let bundle = "";
+  try {
+    ({ bundle } = await bundleApp(cwd, { hasBytecode: false }));
+  } finally {
+    process.chdir(root);
+  }
+  const server = await files(bundle, app.port + OFFSET, true);
+  const host = new HeadlessHost(`http://localhost:${server.drive}/`, {
+    script: path.join(bundle, "main.js"),
+  });
+  const errors: Array<string> = [];
+  const onError = (error: unknown): void => {
+    errors.push(`uncaught ${String(error)}`);
+  };
+  process.on("uncaughtException", onError);
+  try {
+    await host.start();
+    return await isWorking(
+      app,
+      {
+        read: async (code) => shown(host.evaluate(code)),
+        act: async (args) => {
+          host.evaluate(action(args));
+        },
+      },
+      `${name} release`,
+      async () => errors,
+    );
+  } finally {
+    process.off("uncaughtException", onError);
+    host.close();
+    await server.close();
+  }
+}
+
+async function isWorkingOnWeb(
+  name: string,
+  app: App,
+  cwd: string,
+): Promise<boolean> {
+  run(process.execPath, [VITE, "build"], cwd);
+  const web = path.join(cwd, "dist/web");
+  const server = existsSync(web)
+    ? await files(web, app.port + OFFSET, false)
+    : await releaseServer(name, { ...app, release: "preview" }, cwd);
+  const browser = await chromium.launch({ args: PHONE_ARGS });
+  const errors: Array<string> = [];
+  try {
+    const context = await browser.newContext(phone());
+    const page = await context.newPage();
+    page.on("pageerror", (error) => {
+      errors.push(`uncaught ${error.message}`);
+    });
+    await page.goto(
+      `http://localhost:${existsSync(web) ? server.drive : app.port}/`,
+    );
+    return await isWorking(
+      app,
+      {
+        read: async (code) => shown(await page.evaluate(code)),
+        act: async (args) => {
+          await page.evaluate(action(args));
+        },
+      },
+      `${name} release`,
+      async () => errors,
+    );
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+}
+
+function scope(name: string, app: App): "all" | "dev" | "none" {
+  if (app.isPacked === true) return isPhone ? "all" : "dev";
+  if (isPhone || !app.folder.startsWith("frameworks/") || app.release === "hub")
+    return "all";
+  return platform === "headless" && positionals.includes(name) ? "dev" : "none";
+}
+
+function isPrepared(name: string, app: App, cwd: string): boolean {
+  if (app.isPacked === true)
+    try {
+      packedApp(path.dirname(cwd));
+    } catch (error) {
+      say(`${name} packing FAILED\n${String(error).slice(-2000)}`);
+      return false;
+    }
+  if (!isPhone) return true;
+  try {
+    run(
+      process.execPath,
+      [
+        cliOf(app),
+        "build",
+        platform,
+        ...(platform === "ios" ? ["--simulator"] : []),
+        "--driver",
+      ],
+      cwd,
+    );
+    buildDevApp(app);
+    return true;
+  } catch (error) {
+    say(`${name} build FAILED\n${String(error).slice(-2000)}`);
+    return false;
+  }
+}
+
+async function runApp(name: string, app: App): Promise<Array<boolean>> {
+  const cwd = path.resolve(root, app.folder);
+  say(`== ${name}`);
+  const runs = scope(name, app);
+  if (runs === "none") {
+    say(
+      `${name} skipped: packages/cli/test/frameworks runs it ${platform === "web" ? "in Chromium" : "headless"}`,
+    );
+    return [];
+  }
+  if (!isPrepared(name, app, cwd)) return [false];
+  const results: Array<boolean> = [];
+  const dev = await devServer(`${name}-dev`, app, cwd);
+  try {
+    const isDevWorking = await isWorking(
+      app,
+      driven(dev.drive),
+      `${name} dev`,
+      driverLogs(dev.drive),
+    );
+    results.push(isDevWorking);
+    if (!isDevWorking) keepViteCache(name, cwd);
+  } finally {
+    await dev.close();
+  }
+  if (runs === "dev") return results;
+  try {
+    if (isPhone) results.push(...(await phoneRelease(name, app, cwd)));
+    else if (platform === "headless")
+      results.push(await isWorkingHeadless(name, app, cwd));
+    else results.push(await isWorkingOnWeb(name, app, cwd));
+  } catch (error) {
+    say(`${name} release FAILED\n${String(error).slice(-2000)}`);
+    results.push(false);
+  }
+  return results;
+}
+
+function keepViteCache(name: string, cwd: string): void {
+  const cache = path.join(cwd, "node_modules/.vite");
+  if (!existsSync(cache)) return;
+  const kept = path.join(logs, `${name}-vite-cache`);
+  rmSync(kept, { recursive: true, force: true });
+  cpSync(cache, kept, { recursive: true });
+  say(`  kept the dependency cache in ${kept}`);
+}
+
+const names = positionals.flatMap((name) => GROUPS[name] ?? [name]);
+const unknown = names.filter((name) => APPS[name] == null);
+if (unknown.length > 0)
+  throw new Error(
+    `${unknown.join(", ")} isn't an app; use ${[...Object.keys(GROUPS), ...Object.keys(APPS)].join(", ")}`,
+  );
+function installedDevStamp(): string {
+  try {
+    if (platform === "ios") {
+      const container = simctl([
+        "get_app_container",
+        udid ?? "",
+        DEV_APP,
+        "app",
+      ]).trim();
+      return run("plutil", [
+        "-extract",
+        "nativiumSourceStamp",
+        "raw",
+        path.join(container, "Info.plist"),
+      ]).trim();
+    }
+    const dump = run(adb, [
+      "-s",
+      serial ?? "",
+      "shell",
+      "dumpsys",
+      "package",
+      DEV_APP,
+    ]);
+    return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
+  } catch {
+    return "";
+  }
+}
+
+const devApp: { folder?: string } =
+  isPhone &&
+  process.env.DEVAPP !== "1" &&
+  installedDevStamp() === sourceStamp(platform)
+    ? { folder: "" }
+    : {};
+
+function buildDevApp(app: App): void {
+  const folder = app.hasNativeCode === true ? app.folder : "";
+  if (devApp.folder === folder) return;
+  run(process.execPath, [
+    path.join(root, "scripts", `build-dev-${platform}.ts`),
+    "--device",
+    on,
+    ...(folder === "" ? [] : [folder]),
+  ]);
+  devApp.folder = folder;
+}
+let failures = 0;
+try {
+  const chosen = names.length > 0 ? names : Object.keys(APPS);
+  for (const name of chosen) {
+    const app = APPS[name];
+    if (app == null) continue;
+    const results = await runApp(name, app);
+    failures += results.filter((result) => !result).length;
+  }
+} finally {
+  if (platform === "ios") simctl(["shutdown", udid ?? ""]);
+}
+process.exitCode = failures > 0 ? 1 : 0;

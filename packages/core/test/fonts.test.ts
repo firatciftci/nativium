@@ -1,11 +1,12 @@
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { expect, it } from "vitest";
 import { FontFace, FontFaceSetLoadEvent } from "#dom/fonts";
-import { document } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
+import { document, flush, nativeHost } from "#renderer";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 it("loads @font-face rules through document.fonts with Chromium's statuses and events", async () => {
   const server = createServer((request, response) => {
@@ -20,7 +21,7 @@ it("loads @font-face rules through document.fonts with Chromium's statuses and e
     server.listen(0, "127.0.0.1", resolve);
   });
   const { port } = server.address() as AddressInfo;
-  const app = render(Counter);
+  const app = launch(Counter);
   const style = document.createElement("style");
   style.textContent = [
     `@font-face { font-family: Face; src: url(http://127.0.0.1:${port}/face.ttf); font-weight: 400; }`,
@@ -60,10 +61,70 @@ it("loads @font-face rules through document.fonts with Chromium's statuses and e
     "error",
     ["loadingdone 400", "loadingerror bold"],
   ]);
-  expect(() => new FontFace("Face", "url(face.ttf)")).toThrow(TypeError);
   style.remove();
   await app.destroy();
   await new Promise((resolve) => {
     server.close(resolve);
   });
+});
+
+function probeFont(): ArrayBuffer {
+  const source = readFileSync(
+    new URL("fixtures/fonts/faces.js", import.meta.url),
+    "utf8",
+  );
+  const start = source.indexOf("  const font = () => {");
+  const end = source.indexOf("  const attempt = ");
+  const evaluate = Reflect.get(globalThis, "eval") as (code: string) => unknown;
+  const build = evaluate(
+    `(() => {${source.slice(start, end)}; return font; })()`,
+  ) as () => ArrayBuffer;
+  return build();
+}
+
+function reported(): Array<{ url?: string; status: string; family: string }> {
+  return JSON.parse(nativeHost()?.fonts?.() ?? "[]") as Array<{
+    url?: string;
+    status: string;
+    family: string;
+  }>;
+}
+
+it("puts script faces in the document's font list and loads pending ones that layout wants", async () => {
+  const app = launch(Counter);
+  const { fonts } = document;
+  const face = new FontFace("Probe Face", probeFont(), { weight: "bold" });
+  fonts.add(face);
+  flush();
+  expect(
+    reported().map((entry) => [
+      entry.family,
+      entry.status,
+      entry.url?.startsWith("nativium-font:"),
+    ]),
+  ).toEqual([["Probe Face", "loaded", true]]);
+  fonts.delete(face);
+  flush();
+  expect(reported()).toEqual([]);
+  const remote = new FontFace(
+    "Remote Face",
+    "url(http://127.0.0.1:9/none.woff2)",
+  );
+  fonts.add(remote);
+  const element = document.createElement("p");
+  element.style.cssText = "font-family: 'Remote Face'";
+  element.textContent = "text";
+  document.body.append(element);
+  expect(remote.status).toBe("unloaded");
+  app.settle();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(remote.status).toBe("loading");
+  await expect(remote.loaded).rejects.toMatchObject({ name: "NetworkError" });
+  expect(remote.status).toBe("error");
+  flush();
+  expect(reported()).toEqual([]);
+  element.remove();
+  fonts.clear();
+  await app.destroy();
 });

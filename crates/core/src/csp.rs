@@ -4,6 +4,12 @@ pub const BLOCKED: u32 = 1;
 pub const VIOLATED: u32 = 2;
 
 pub fn check(policy: &str, directive: &str, href: &str) -> u32 {
+    if href == crate::parts::BROKEN_IMAGE
+        || crate::capability::is_icon(href)
+        || crate::script_fonts::id(href).is_some()
+    {
+        return 0;
+    }
     let mut lines = policy.lines();
     let own = lines.next().and_then(|line| Url::parse(line).ok());
     let Ok(url) = Url::parse(href) else {
@@ -264,6 +270,24 @@ mod tests {
             BLOCKED | VIOLATED
         );
         assert_eq!(check(POLICY, "media-src", "https://else.test/a.mp4"), 0);
+    }
+
+    #[test]
+    fn exempts_the_capability_icons_only() {
+        let icon = crate::capability::icon_url(crate::capability::LOCATION, "rgb(26, 115, 232)", 1);
+        assert!(crate::capability::is_icon(&icon));
+        assert_eq!(check(POLICY, "img-src", &icon), 0);
+        let forged = icon.replace("%3C/svg%3E", "%3Cimage/%3E%3C/svg%3E");
+        assert_eq!(check(POLICY, "img-src", &forged), BLOCKED | VIOLATED);
+    }
+
+    #[test]
+    fn exempts_the_broken_image_icon() {
+        assert_eq!(check(POLICY, "img-src", crate::parts::BROKEN_IMAGE), 0);
+        assert_eq!(
+            check(POLICY, "img-src", "data:image/png;base64,AA"),
+            BLOCKED | VIOLATED
+        );
     }
 
     #[test]

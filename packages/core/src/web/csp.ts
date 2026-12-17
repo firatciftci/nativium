@@ -1,6 +1,7 @@
 import type { EventInit } from "./events.ts";
 import { Event, missingArguments, trust } from "./events.ts";
 import { idl } from "./idl.ts";
+import { cspViolationBody, queueReport, reportingHooks } from "./reporting.ts";
 import { backends } from "./subtle-backend.ts";
 
 export type Disposition = "enforce" | "report";
@@ -131,6 +132,8 @@ export const policyState: {
   current: () => PolicyList | null;
   response: Array<DeclaredPolicy>;
 } = { current: () => null, response: [] };
+
+reportingHooks.owner = () => policyState.current();
 
 const exemption = { depth: 0 };
 
@@ -542,6 +545,25 @@ function report(violation: Violation, message: string): void {
     list.deliver(event, target);
   }, 0);
   sendReports(violation, init);
+  const hasSource = init.sourceFile !== "";
+  queueReport(
+    list,
+    "csp-violation",
+    init.documentURI,
+    cspViolationBody({
+      sourceFile: hasSource ? init.sourceFile : null,
+      lineNumber: hasSource ? init.lineNumber : null,
+      columnNumber: hasSource ? init.columnNumber : null,
+      documentURL: init.documentURI,
+      referrer: init.referrer,
+      blockedURL: init.blockedURI,
+      effectiveDirective: init.effectiveDirective,
+      originalPolicy: init.originalPolicy,
+      sample: init.sample,
+      disposition: init.disposition,
+      statusCode: init.statusCode,
+    }),
+  );
 }
 
 const sentReports = new WeakMap<PolicyList, Set<string>>();

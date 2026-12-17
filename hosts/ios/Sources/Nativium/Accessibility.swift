@@ -76,6 +76,8 @@ private let roleDescriptions: Dictionary<String, String> = [
   "document": "document", "alertdialog": "web alert dialog", "marquee": "marquee",
 ]
 private let cellRoles: Set<String> = ["cell", "gridcell", "columnheader", "rowheader"]
+private let headingNamedRoles: Set<String> = ["dialog", "alertdialog", "article"]
+private let liveRoles: Set<String> = ["alert", "status", "log", "marquee", "timer"]
 private let docRoles: Dictionary<String, String> = [
   "doc-abstract": "group", "doc-colophon": "group", "doc-credit": "group", "doc-dedication": "group",
   "doc-epigraph": "group", "doc-example": "group", "doc-pullquote": "group", "doc-qna": "group",
@@ -89,7 +91,9 @@ private let docRoles: Dictionary<String, String> = [
   "doc-noteref": "link", "doc-cover": "img", "doc-subtitle": "heading",
 ]
 private let tableRoles: Set<String> = ["table", "grid", "treegrid"]
-private let namedGroupRoles: Set<String> = ["Abbr", "group", "toolbar", "table", "grid", "treegrid", "figure", "generic"]
+private let namedGroupRoles: Set<String> = [
+  "Abbr", "group", "toolbar", "table", "grid", "treegrid", "figure", "generic", "SvgRoot",
+]
 private let webCore = Bundle(identifier: "com.apple.WebCore")
 
 private func webKitString(_ key: String) -> String {
@@ -556,8 +560,10 @@ struct AXTableGrid {
 @MainActor
 final class Accessibility {
   private let core: () -> OpaquePointer
+  private let commit: () -> Void
   private let engine: () -> SNEngine?
   private let control: (UInt32) -> (any TextControl)?
+  private let keep: (Set<UInt32>) -> Void
   private let embedded: (UInt32) -> UIView?
   private let container: (UInt32) -> UIView?
   private var embeddedIDs: Dictionary<ObjectIdentifier, UInt32> = [:]
@@ -571,6 +577,7 @@ final class Accessibility {
   fileprivate var stitched: Dictionary<UInt32, String> = [:]
   private var members: Dictionary<UInt32, Array<UInt32>> = [:]
   private var run: (leader: UInt32?, block: UInt32, breaker: UInt32, parts: Array<String>, ids: Array<UInt32>)?
+  private var pendingMarker: String?
   private var parentOf: Dictionary<ObjectIdentifier, AnyObject> = [:]
   fileprivate var actionOwners: Dictionary<UInt32, UInt32> = [:]
   fileprivate lazy var roleNames: Array<String> = (0...255).map { String(sn_core_a11y_role_name(UInt8($0))) }
@@ -580,18 +587,20 @@ final class Accessibility {
   private var surfaces: Set<UInt32> = []
   private(set) var isActive = false
   private var refreshes = 0
-  private var isStale = false
+  private var pending: Array<Data> = []
   private var refreshSeconds = 0.0
   var isForced = false
 
   init(
-    core: @escaping () -> OpaquePointer, engine: @escaping () -> SNEngine?,
-    control: @escaping (UInt32) -> (any TextControl)?, embedded: @escaping (UInt32) -> UIView?,
-    container: @escaping (UInt32) -> UIView?
+    core: @escaping () -> OpaquePointer, commit: @escaping () -> Void, engine: @escaping () -> SNEngine?,
+    control: @escaping (UInt32) -> (any TextControl)?, keep: @escaping (Set<UInt32>) -> Void,
+    embedded: @escaping (UInt32) -> UIView?, container: @escaping (UInt32) -> UIView?
   ) {
     self.core = core
+    self.commit = commit
     self.engine = engine
     self.control = control
+    self.keep = keep
     self.embedded = embedded
     self.container = container
     NotificationCenter.default.addObserver(
@@ -612,11 +621,21 @@ final class Accessibility {
     lists = [:]
     linkedImages = []
     editedLinks = []
-    _ = apply(sn_core_a11y_tree(core()), full: true)
+    pending = []
+    sn_core_set_reader(core(), true)
+    commit()
+  }
+
+  private func keepControls() {
+    let kinds: Set<UInt8> = [Kind.textField.rawValue, Kind.searchField.rawValue, Kind.adjustable.rawValue]
+    keep(Set(items.filter { kinds.contains($0.value.kind) }.keys))
   }
 
   func deactivate() {
     isActive = false
+    sn_core_set_reader(core(), false)
+    pending = []
+    keep([])
     items = [:]
     parents = [:]
     elements = [:]
@@ -645,17 +664,20 @@ final class Accessibility {
     ]
   }
 
-  func scrolled() {
-    if isActive { isStale = true }
+  func take(_ commit: OpaquePointer) {
+    let bytes = sn_commit_a11y(commit)
+    guard isActive, let base = bytes.ptr, bytes.len > 0 else { return }
+    pending.append(Data(bytes: base, count: bytes.len))
   }
 
   private func catchUp() {
-    if isStale { refresh() }
+    if !pending.isEmpty { refresh() }
   }
 
   func refresh() {
-    guard isActive else { return }
-    isStale = false
+    guard isActive, !pending.isEmpty else { return }
+    let updates = pending
+    pending = []
     let start = CACurrentMediaTime()
     defer {
       refreshes += 1
@@ -663,8 +685,22 @@ final class Accessibility {
     }
     let previousFocus = focus
     let previousSurfaces = surfaces
-    let changed = apply(sn_core_a11y_changes(core()), full: false)
+    var changed = (structure: false, announcements: Array<(String, Bool)>())
+    var isFull = false
+    for update in updates {
+      let next = update.withUnsafeBytes { raw in
+        apply(SnBytes(ptr: raw.baseAddress?.assumingMemoryBound(to: UInt8.self), len: raw.count))
+      }
+      isFull = isFull || next.isFull
+      changed.structure = changed.structure || next.structure
+      changed.announcements += next.announcements
+    }
+    if isFull {
+      keepControls()
+      return
+    }
     guard changed.structure || focus != previousFocus else { return }
+    keepControls()
     lists = [:]
     linkedImages = []
     editedLinks = []
@@ -687,11 +723,13 @@ final class Accessibility {
     }
   }
 
-  private func apply(_ bytes: SnBytes, full: Bool) -> (structure: Bool, announcements: Array<(String, Bool)>) {
-    guard let base = bytes.ptr, bytes.len >= 24 else { return (false, []) }
+  private func apply(_ bytes: SnBytes) -> (
+    structure: Bool, announcements: Array<(String, Bool)>, isFull: Bool
+  ) {
+    guard let base = bytes.ptr, bytes.len >= 24 else { return (false, [], false) }
     var reader = Reader(bytes: UnsafeRawBufferPointer(start: base, count: bytes.len))
     _ = reader.u32()
-    let isFull = reader.u32() != 0 || full
+    let isFull = reader.u32() != 0
     root = reader.u32()
     focus = reader.u32()
     let count = reader.u32()
@@ -721,7 +759,7 @@ final class Accessibility {
     }
     syncTitle()
     surfaces = Set(items.compactMap { $0.value.flags & flagSurface != 0 ? $0.key : nil })
-    return (structure, announcements(live))
+    return (structure, announcements(live), isFull)
   }
 
   private func syncTitle() {
@@ -819,6 +857,7 @@ final class Accessibility {
   ) {
     guard let item = items[id] else { return }
     if item.flags & flagSurface != 0, id != start { return }
+    if roleName(item.role) == "LineBreak", isEdited(id) { return }
     let owner = item.actions & actionShowContextMenu != 0 || !item.customActions.isEmpty ? id : owner
     actionOwners[id] = owner == 0 ? nil : owner
     if item.kind == Kind.embedded.rawValue {
@@ -866,9 +905,16 @@ final class Accessibility {
     }
     if let text = listItemText(item) {
       out.append(element(id, in: container))
-      guard childText(item, skipping: "ListMarker") != nil else {
-        for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
+      guard item.children.allSatisfy({ isPhrasing($0, skipping: "ListMarker") }) else {
+        for child in item.children {
+          if let marker = items[child], roleName(marker.role) == "ListMarker" {
+            if !markerText(marker.label).isEmpty { pendingMarker = marker.label }
+            continue
+          }
+          collect(child, start: start, container: container, owner: owner, into: &out)
+        }
         closeRun()
+        pendingMarker = nil
         return
       }
       for child in item.children {
@@ -930,7 +976,12 @@ final class Accessibility {
         collect(child, start: start, container: list, owner: owner, into: &inner)
       }
       closeRun()
-      guard !inner.isEmpty else { return }
+      guard !inner.isEmpty || liveRoles.contains(roleName(item.role)) || landmarkRoles.contains(roleName(item.role)) else {
+        if ["generic", "SvgRoot"].contains(roleName(item.role)), item.source != nameFromContents {
+          out.append(element(id, in: container))
+        }
+        return
+      }
       list.elements = inner
       out.append(list)
       return
@@ -950,8 +1001,9 @@ final class Accessibility {
 
   private func closeRun() {
     if let run, let leader = run.leader {
-      stitched[leader] = collapse(run.parts.joined())
+      stitched[leader] = collapse((pendingMarker.map { $0 + " " } ?? "") + run.parts.joined())
       members[leader] = run.ids.filter { $0 != leader }
+      pendingMarker = nil
     }
     run = nil
   }
@@ -977,7 +1029,13 @@ final class Accessibility {
     guard block != 0 else {
       closeRun()
       run = nil
-      if !item.label.isEmpty { out.append(element(id, in: container)) }
+      if !item.label.isEmpty {
+        if let marker = pendingMarker {
+          stitched[id] = collapse(marker + " " + item.label)
+          pendingMarker = nil
+        }
+        out.append(element(id, in: container))
+      }
       return
     }
     if run == nil || run?.block != block || run?.breaker != breaker {
@@ -1000,16 +1058,28 @@ final class Accessibility {
     }
     if let text = childText(item, skipping: "ListMarker") { return text }
     var parts: Array<String> = []
+    var block: UInt32?
     func visit(_ id: UInt32) {
-      guard let child = items[id], roleName(child.role) != "ListMarker", child.actions & actionFocus == 0 else { return }
-      if child.kind == Kind.text.rawValue || !child.label.isEmpty && child.source != nameFromContents {
-        parts.append(child.label)
+      guard let child = items[id], roleName(child.role) != "ListMarker", !listRoles.contains(roleName(child.role)),
+        child.actions & actionFocus == 0
+      else { return }
+      if child.kind == Kind.text.rawValue {
+        if block != nil, block != child.block { parts.append(" ") }
+        block = child.block
+        parts.append(child.raw)
         return
       }
+      if !child.label.isEmpty && child.source != nameFromContents {
+        parts.append(" \(child.label) ")
+        return
+      }
+      let separator = child.flags & flagInline == 0 ? " " : ""
+      parts.append(separator)
       for next in child.children { visit(next) }
+      parts.append(separator)
     }
     for child in item.children { visit(child) }
-    let text = collapse(parts.joined(separator: " "))
+    let text = collapse(parts.joined())
     return text.isEmpty ? nil : text
   }
 
@@ -1080,6 +1150,13 @@ final class Accessibility {
     }
     return texts.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
       .joined(separator: " ")
+  }
+
+  private func isPhrasing(_ id: UInt32, skipping skipped: String? = nil) -> Bool {
+    guard let item = items[id] else { return false }
+    if roleName(item.role) == skipped || item.kind == Kind.text.rawValue { return true }
+    return item.kind == Kind.none.rawValue && item.flags & flagInline != 0 && item.actions & actionFocus == 0
+      && item.children.allSatisfy { isPhrasing($0) }
   }
 
   fileprivate func isPopupList(_ item: AXItem) -> Bool {
@@ -1197,9 +1274,19 @@ final class Accessibility {
     let description = item.roleDescription.isEmpty ? roleDescriptions[roleName(item.role)].map(webKitString) : nil
     let role = roleName(item.role)
     let output = role == "status" && item.flags & flagAriaRole == 0 && item.label.isEmpty ? childText(item) : nil
-    let name = role == "tooltip" || cellRoles.contains(role) ? "" : output ?? item.label
+    let heading = item.label.isEmpty && headingNamedRoles.contains(role) ? firstHeading(item) : nil
+    let name = role == "tooltip" || cellRoles.contains(role) ? "" : output ?? heading ?? item.label
     let parts = [name, description ?? ""].filter { !$0.isEmpty }
     return parts.isEmpty ? nil : parts.joined(separator: ", ")
+  }
+
+  private func firstHeading(_ item: AXItem) -> String? {
+    for child in item.children {
+      guard let inner = items[child] else { continue }
+      if roleName(inner.role) == "heading", !inner.label.isEmpty { return inner.label }
+      if let found = firstHeading(inner) { return found }
+    }
+    return nil
   }
 
   private func listContainer(_ id: UInt32, in container: AnyObject) -> AXList {
@@ -1448,6 +1535,9 @@ final class Accessibility {
           frame = view.convert(view.bounds, to: screen.coordinateSpace)
         }
         out["frame"] = [frame.minX, frame.minY, frame.width, frame.height]
+        if let type = (object as? UITextField)?.textContentType ?? (object as? UITextView)?.textContentType {
+          out["contentType"] = type.rawValue
+        }
         if let value = object.accessibilityValue, !value.isEmpty { out["value"] = value }
         if traits.contains(.toggleButton) {
           out["checked"] = ["0": "false", "1": "true", "2": "mixed"][object.accessibilityValue ?? "0"] ?? "false"

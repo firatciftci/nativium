@@ -17,10 +17,12 @@ import {
 } from "#renderer";
 import {
   addImageSource,
+  bitmapRenderer,
   canvasGlobals,
   CanvasRenderingContext2D,
   dataURLBytes,
   decodeImage,
+  focusRings,
   OffscreenCanvas,
   Surface,
   webglContext,
@@ -252,6 +254,13 @@ export function installCanvas(): void {
   installed.isDone = true;
   const host = nativeHost();
   if (host != null) host.frameEnd = endFrame;
+  focusRings.isElement = (value) => value instanceof SNElement;
+  focusRings.isFocused = (element, canvas) =>
+    element instanceof SNElement &&
+    canvas instanceof SNElement &&
+    element !== canvas &&
+    canvas.contains(element) &&
+    document.activeElement === element;
   addImageSource((value) => {
     if (!(value instanceof SNElement)) return;
     if (slots(value).tag === "canvas") {
@@ -298,6 +307,11 @@ export function installCanvas(): void {
             "InvalidStateError",
           );
         const { surface } = canvas;
+        if (type === "bitmaprenderer") {
+          const renderer = bitmapRenderer(surface, false);
+          canvas.sync();
+          return renderer as CanvasRenderingContext2D | null;
+        }
         if (type !== "2d") {
           const gl =
             type === "webgpu"

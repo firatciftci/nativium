@@ -1,4 +1,5 @@
 import Foundation
+import NativiumServiceExtension
 import UIKit
 
 private struct FetchRequest: Codable {
@@ -36,6 +37,21 @@ private struct FetchRecord: Codable {
   var isSettled: Bool {
     outcomes.allSatisfy { $0.status > 0 || !$0.error.isEmpty }
   }
+
+  var snapshot: Data? {
+    try? JSONEncoder().encode(
+      FetchSnapshot(
+        key: key, downloaded: downloaded, uploaded: uploaded, isFinished: isFinished, failure: failure, outcomes: outcomes))
+  }
+}
+
+private struct FetchSnapshot: Codable {
+  var key: String
+  var downloaded: Double
+  var uploaded: Double
+  var isFinished: Bool
+  var failure: String
+  var outcomes: [FetchOutcome]
 }
 
 final class BackgroundFetches: NSObject, URLSessionDownloadDelegate, URLSessionDataDelegate, @unchecked Sendable {
@@ -47,6 +63,7 @@ final class BackgroundFetches: NSObject, URLSessionDownloadDelegate, URLSessionD
   private var lastEmit: [String: Date] = [:]
   private var listener: (@Sendable (BackgroundFetchState) -> Void)?
   private var finishers: [() -> Void] = []
+  private var wakes: SyncWakes?
   private var isLoaded = false
   private lazy var session: URLSession = {
     let identifier = "\(Bundle.main.bundleIdentifier ?? "dev.nativium").nativium-background-fetch"
@@ -324,13 +341,39 @@ final class BackgroundFetches: NSObject, URLSessionDownloadDelegate, URLSessionD
 
   func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
     lock.lock()
-    let all = finishers
-    finishers = []
+    var states: [String: Data] = [:]
+    for record in records.values where record.isFinished { states[record.key] = record.snapshot }
     lock.unlock()
-    DispatchQueue.main.async {
-      for finish in all { finish() }
+    Task { @MainActor in
+      guard !states.isEmpty else { return self.complete() }
+      guard BackgroundSync.pages == 0 else { return self.awaitPage(Set(states.keys), until: .now() + Self.grace) }
+      let wakes = SyncWakes()
+      self.lock.withLock { self.wakes = wakes }
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.grace) { wakes.stop() }
+      wakes.runFetches(states, body: { key, index in try? Data(contentsOf: Self.bodyURL(key, index)) }) {
+        DispatchQueue.main.async { self.complete() }
+      }
     }
   }
+
+  @MainActor private func awaitPage(_ keys: Set<String>, until deadline: DispatchTime) {
+    guard !SyncWakes.isHandled(keys), DispatchTime.now() < deadline else { return complete() }
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(500))
+      self.awaitPage(keys, until: deadline)
+    }
+  }
+
+  private func complete() {
+    lock.lock()
+    let all = finishers
+    finishers = []
+    wakes = nil
+    lock.unlock()
+    for done in all { done() }
+  }
+
+  private static let grace: TimeInterval = 25
 }
 
 final class BackgroundFetchHost: SnBackgroundFetchSpec {

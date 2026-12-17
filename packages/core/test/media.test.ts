@@ -1,11 +1,12 @@
-import { render } from "@nativium/svelte/headless";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
+import { LINKED_FAMILIES } from "#native/linked";
 import { grantActivation } from "#web/events";
-import Media from "./fixtures/media/Media.svelte";
+import { launch } from "@nativium/core/headless";
+import Media from "./fixtures/Media.ts";
 
 installWindow();
 
@@ -26,7 +27,7 @@ async function event(target: EventTarget, type: string): Promise<void> {
 }
 
 function video(src: string | null = `${BASE}clip.webm`): HTMLVideoElement {
-  session.app = render(Media);
+  session.app = launch(Media);
   const found: unknown = document.querySelector("#clip");
   if (!(found instanceof HTMLVideoElement)) throw new TypeError("no video");
   if (src != null) found.src = src;
@@ -128,6 +129,29 @@ describe("hTMLMediaElement", () => {
     expect(document.fullscreenElement).toBeNull();
   });
 
+  it("reports a release build that didn't link media once and leaves the element empty", async () => {
+    const errors: Array<unknown> = [];
+    const listener = (event: ErrorEvent): void => {
+      errors.push(event.error);
+      event.preventDefault();
+    };
+    addEventListener("error", listener);
+    Reflect.set(globalThis, LINKED_FAMILIES, []);
+    try {
+      const clip = video();
+      clip.currentTime = 1;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(clip.videoWidth).toBe(0);
+      expect(errors).toHaveLength(1);
+      expect(String(errors[0])).toMatch(
+        /NotSupportedError.*add "media" to capabilities\.include/,
+      );
+    } finally {
+      Reflect.deleteProperty(globalThis, LINKED_FAMILIES);
+      removeEventListener("error", listener);
+    }
+  });
+
   it("draws nothing from a video without a decoded frame", () => {
     const clip = video();
     const canvas = document.querySelector("#frame");
@@ -140,7 +164,7 @@ describe("hTMLMediaElement", () => {
   it("plays detached audio from the Audio constructor", async () => {
     const audio = new Audio(`${BASE}tone.mp3`);
     expect(audio instanceof HTMLAudioElement).toBe(true);
-    session.app = render(Media);
+    session.app = launch(Media);
     audio.muted = true;
     await audio.play();
     expect(audio.paused).toBe(false);
@@ -169,7 +193,7 @@ describe("hTMLMediaElement", () => {
     bytes.setUint16(32, 2, true);
     bytes.setUint16(34, 16, true);
     bytes.setUint32(40, frames * 2, true);
-    session.app = render(Media);
+    session.app = launch(Media);
     const audio = new Audio(
       URL.createObjectURL(new Blob([bytes.buffer], { type: "audio/wav" })),
     );
@@ -179,7 +203,7 @@ describe("hTMLMediaElement", () => {
   });
 
   it("defers loading with preload none like Chromium", async () => {
-    session.app = render(Media);
+    session.app = launch(Media);
     const clip = document.createElement("video");
     const log: Array<[string, number, number]> = [];
     for (const type of ["loadstart", "suspend", "loadedmetadata"])
@@ -204,7 +228,7 @@ describe("hTMLMediaElement", () => {
   });
 
   it("loads a preload none source on play() and load()", async () => {
-    session.app = render(Media);
+    session.app = launch(Media);
     const played = document.createElement("video");
     played.preload = "none";
     played.muted = true;

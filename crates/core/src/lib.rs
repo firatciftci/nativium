@@ -25,6 +25,7 @@ mod invalidation;
 pub mod layout;
 mod letter;
 mod line;
+pub mod local_fonts;
 mod markup;
 pub mod mask;
 pub mod motion;
@@ -39,6 +40,7 @@ pub mod ports;
 mod pseudo;
 pub mod reference;
 pub mod resizer;
+pub mod script_fonts;
 mod scroll_markers;
 pub mod select;
 mod selection;
@@ -71,7 +73,7 @@ use layout::{Frame, Layout, LayoutState, RenderNode, SurfaceSpec};
 use style::{ComputedStyle, Display, Env, Reach, Styler};
 use taffy::style::Overflow;
 use text::TextMeasurer;
-use tree::{Element, HTML, Kind, NodeId, State, Tree};
+use tree::{Element, HTML, Kind, Namespace, NodeId, State, Tree};
 
 pub mod op {
     pub const CREATE_ELEMENT: u32 = 1;
@@ -107,6 +109,8 @@ pub mod op {
 
 pub const SURFACE: &str = "data-nativium-surface";
 pub const NATIVE_VIEW: &str = "data-nativium-view";
+
+pub type ViewMeasure = Box<dyn Fn(NodeId, [Option<f32>; 2], [f32; 2], f32) -> Option<[f32; 2]>>;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Surface {
@@ -195,8 +199,17 @@ struct HtmlClip {
     key: u64,
 }
 
+#[derive(Debug, PartialEq)]
+struct MaskSignature {
+    mask: Rc<mask::Mask>,
+    areas: [([f32; 4], [[f32; 2]; 4]); 3],
+    bounds: [f32; 4],
+    scale: f32,
+    sources: String,
+}
+
 struct HtmlMask {
-    signature: String,
+    signature: MaskSignature,
     image: vector::MaskImage,
     key: u64,
 }
@@ -483,6 +496,7 @@ pub struct Core {
     veiled: bool,
     synced: Synced,
     measurer: Box<dyn TextMeasurer>,
+    views: Option<ViewMeasure>,
     rlh: f32,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     snapping: rustc_hash::FxHashMap<NodeId, snap::State>,
@@ -513,6 +527,8 @@ pub struct Core {
     restructure: bool,
     redraw: rustc_hash::FxHashSet<NodeId>,
     ids_changed: bool,
+    metas_changed: bool,
+    theme_color: Option<values::Rgba>,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
     screen: Option<Env>,
@@ -538,6 +554,11 @@ struct HitPlan {
 }
 
 impl Core {
+    pub fn set_view_measure(&mut self, views: Option<ViewMeasure>) {
+        self.views = views;
+        self.layout.reset(true);
+    }
+
     pub fn new(measurer: Box<dyn TextMeasurer>) -> Self {
         Self {
             tree: Tree::new(),
@@ -596,6 +617,7 @@ impl Core {
             veiled: false,
             synced: Synced::default(),
             measurer,
+            views: None,
             rlh: 16.0,
             scroll: rustc_hash::FxHashMap::default(),
             snapping: rustc_hash::FxHashMap::default(),
@@ -626,6 +648,8 @@ impl Core {
             restructure: false,
             redraw: rustc_hash::FxHashSet::default(),
             ids_changed: false,
+            metas_changed: false,
+            theme_color: None,
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
             screen: None,
@@ -1042,6 +1066,53 @@ impl Core {
         })
     }
 
+    fn has_metas(&self, id: NodeId) -> bool {
+        self.subtree(id).iter().any(|&node| self.is_meta(node))
+    }
+
+    fn is_meta(&self, id: NodeId) -> bool {
+        self.tree
+            .element(id)
+            .is_some_and(|element| element.tag == "meta" && element.namespace == Namespace::Html)
+    }
+
+    fn scan_metas(&mut self) -> bool {
+        let mut schemes = Vec::new();
+        let mut theme = None;
+        let mut stack = vec![HTML];
+        while let Some(id) = stack.pop() {
+            let Some(element) = self.tree.element(id) else {
+                continue;
+            };
+            if self.is_meta(id)
+                && let Some(name) = element.attr("name")
+                && let Some(content) = element.attr("content")
+            {
+                if name.eq_ignore_ascii_case("color-scheme") {
+                    schemes.push(content);
+                } else if name.eq_ignore_ascii_case("theme-color")
+                    && theme.is_none()
+                    && element
+                        .attr("media")
+                        .is_none_or(|media| style::media_matches(media, &self.env))
+                {
+                    theme = match values::color(content, values::Rgba::BLACK, false) {
+                        Some(values::ColorValue::Rgba(color)) => Some(color),
+                        _ => None,
+                    };
+                }
+            }
+            let children: Vec<NodeId> = self.tree.dom_element_children(id).collect();
+            stack.extend(children.into_iter().rev());
+        }
+        self.theme_color = theme;
+        self.styler.set_page_scheme(schemes)
+    }
+
+    pub fn theme_color(&self) -> Option<values::Rgba> {
+        self.theme_color.filter(|color| color.a >= 1.0)
+    }
+
     fn vector_changed(&mut self, id: NodeId) {
         if let Some(root) = self.tree.get(id).and_then(|_| self.tree.svg_root(id)) {
             self.redraw.insert(root);
@@ -1111,6 +1182,7 @@ impl Core {
     pub fn set_env(&mut self, env: Env) {
         let old = std::mem::replace(&mut self.env, env);
         device::set_env(&env);
+        self.metas_changed = true;
         if old.scale != env.scale {
             self.drawings.clear();
             self.drawing_generation += 1;
@@ -1176,6 +1248,7 @@ impl Core {
     }
 
     pub fn invalidate_fonts(&mut self) {
+        crate::canvas::text::fonts_changed();
         if self.updating {
             self.fonts_invalid = true;
             return;
@@ -1691,6 +1764,7 @@ impl Core {
                     };
                     for &id in &moved {
                         self.ids_changed |= self.has_ids(id);
+                        self.metas_changed |= self.has_metas(id);
                         if let Some(parent) = self.tree.node(id).parent {
                             self.position_changed(id);
                             self.a11y.mark(&self.tree, parent, false);
@@ -1731,6 +1805,7 @@ impl Core {
                     }
                     self.vector_changed(args[0]);
                     self.ids_changed |= self.has_ids(args[0]);
+                    self.metas_changed |= self.has_metas(args[0]);
                     let parent = self.tree.node(args[0]).parent;
                     let dom_parent = self.tree.dom_parent(args[0]);
                     if let Some(parent) = parent {
@@ -2186,6 +2261,10 @@ impl Core {
         if matches!(name, "id" | "for") {
             self.a11y.relink();
         }
+        if matches!(name, "name" | "content" | "media") && self.is_meta(id) {
+            self.metas_changed = true;
+            self.dirty = true;
+        }
         if !matches!(name, "class" | "style") && !name.starts_with("data-") {
             let subtree = matches!(
                 name,
@@ -2263,6 +2342,10 @@ impl Core {
     fn restyle(&mut self, defer: bool) {
         self.styles.ensure(&self.tree, None);
         self.restyle.ensure(&self.tree, 0);
+        if std::mem::take(&mut self.metas_changed) && self.scan_metas() {
+            self.full_restyle = true;
+            self.a11y.invalidate();
+        }
         let full = std::mem::take(&mut self.full_restyle);
         if full {
             self.styler.prepare(&self.env);
@@ -2831,6 +2914,7 @@ impl Core {
                     &self.styles,
                     &mut self.layout,
                     self.measurer.as_ref(),
+                    self.views.as_ref(),
                     self.env.profile,
                 )
                 .run(
@@ -4034,7 +4118,7 @@ impl Core {
             let ([dx, dy], snapped) = frames.get(&id).copied().unwrap_or(([0.0; 2], size));
             let bounds = [-dx, -dy, snapped[0], snapped[1]];
             let unoriented = style.svg.image_orientation == 1;
-            let mut signature = format!("{mask:?}{areas:?}{bounds:?}{}", self.env.scale);
+            let mut sources = String::new();
             let mut decoded = Vec::new();
             for image in &mask.images {
                 decoded.push(match image {
@@ -4049,13 +4133,13 @@ impl Core {
                                 size,
                             )
                         });
-                        signature.push_str(markup.as_deref().unwrap_or_default());
+                        sources.push_str(markup.as_deref().unwrap_or_default());
                         Err(markup)
                     }
                     paint::Image::Url(url) => {
                         let image = self.image(url);
                         let turned = unoriented && self.is_readable(url);
-                        signature.push(match (image.is_some(), turned) {
+                        sources.push(match (image.is_some(), turned) {
                             (false, _) => '0',
                             (true, false) => '1',
                             (true, true) => '2',
@@ -4066,6 +4150,13 @@ impl Core {
                 });
             }
             seen.insert(id);
+            let signature = MaskSignature {
+                mask: mask.clone(),
+                areas,
+                bounds,
+                scale: self.env.scale,
+                sources,
+            };
             if self
                 .html_masks
                 .get(&id)
@@ -4089,7 +4180,7 @@ impl Core {
                 Some(mut image) => {
                     image.rect = [0.0, 0.0, bounds[2], bounds[3]];
                     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                    std::hash::Hash::hash(&signature, &mut hasher);
+                    std::hash::Hash::hash(&format!("{signature:?}"), &mut hasher);
                     let key = std::hash::Hasher::finish(&hasher).max(1);
                     self.html_masks.insert(
                         id,
@@ -6242,6 +6333,13 @@ impl Core {
     }
 
     pub fn font_status(&self, face: &font::FontFace) -> u8 {
+        let has_data = face
+            .sources
+            .first()
+            .is_some_and(|source| crate::script_fonts::data(&source.url).is_some());
+        if has_data {
+            return 2;
+        }
         self.font_status.get(&face.key()).copied().unwrap_or(0)
     }
 
@@ -6268,7 +6366,7 @@ impl Core {
         let key = face.key();
         let (block, swap) = font::periods(face.display);
         let (start, loaded) = self.font_times.get(&key).copied().unwrap_or((now, None));
-        match self.font_status.get(&key).copied().unwrap_or(0) {
+        match self.font_status(face) {
             0 => (font::Gate::Swap, None),
             1 if now - start < block => (font::Gate::Blocked, Some(start + block)),
             1 if now - start < block + swap => (

@@ -502,15 +502,20 @@ fn svg_implicit(tree: &Tree, id: NodeId, element: &Element) -> Option<Role> {
     if element.tag == "text" && has_text(Some(&name::text_content(tree, id))) {
         return Some(Role::GenericContainer);
     }
+    let is_shape = matches!(
+        element.tag.as_str(),
+        "circle" | "ellipse" | "line" | "path" | "polygon" | "polyline" | "rect" | "use"
+    );
+    if is_shape && element.state.has(State::CLICK_LISTENER) {
+        return Some(Role::GraphicsSymbol);
+    }
     if !svg_titled(tree, id, element) {
         return None;
     }
     match element.tag.as_str() {
         "g" => Some(Role::Group),
         "image" => Some(Role::Image),
-        "circle" | "ellipse" | "line" | "path" | "polygon" | "polyline" | "rect" | "use" => {
-            Some(Role::GraphicsSymbol)
-        }
+        _ if is_shape => Some(Role::GraphicsSymbol),
         _ => None,
     }
 }
@@ -944,13 +949,77 @@ pub(crate) fn generated(core: &Core, tree: &Tree, id: NodeId) -> Generated {
     }
 }
 
+fn editable_text(core: &Core, root: NodeId) -> String {
+    let mut parts = Vec::new();
+    inner_text(core, root, &mut parts);
+    let mut out = String::new();
+    let mut pending = 0;
+    let mut marker = String::new();
+    for (text, breaks) in parts {
+        if text.is_empty() {
+            pending = pending.max(breaks);
+        } else if breaks == MARKER {
+            marker.push_str(&text);
+        } else {
+            if !out.is_empty() {
+                out.push_str(&"\n".repeat(pending));
+            }
+            pending = 0;
+            out.push_str(&std::mem::take(&mut marker));
+            out.push_str(&text);
+        }
+    }
+    out
+}
+
+const MARKER: usize = usize::MAX;
+
+fn inner_text(core: &Core, id: NodeId, out: &mut Vec<(String, usize)>) {
+    let tree = core.tree();
+    for child in tree.children(id) {
+        match &tree.node(child).kind {
+            Kind::Text(_) => out.push((rendered_text(core, child), 0)),
+            Kind::Element(element) => {
+                let Some(display) = core.style(child).map(|style| style.display) else {
+                    continue;
+                };
+                if display == Display::None {
+                    continue;
+                }
+                if element.tag == "br" {
+                    out.push(("\n".to_owned(), 0));
+                    continue;
+                }
+                if element.tag == "::marker" {
+                    let mut marker = Vec::new();
+                    inner_text(core, child, &mut marker);
+                    let text: String = marker.into_iter().map(|(text, _)| text).collect();
+                    out.push((text, MARKER));
+                    continue;
+                }
+                let breaks = match display {
+                    _ if element.tag == "p" => 2,
+                    Display::Contents => 0,
+                    _ if display.is_inline_level() => 0,
+                    _ => 1,
+                };
+                out.push((String::new(), breaks));
+                inner_text(core, child, out);
+                out.push((String::new(), breaks));
+            }
+            _ => {}
+        }
+    }
+}
+
 pub fn rendered_text(core: &Core, id: NodeId) -> String {
     if space::is_blank_text(core, id) {
-        return if space::blank_is_relevant(core, id) {
-            " ".to_owned()
-        } else {
-            String::new()
-        };
+        if !space::blank_is_relevant(core, id) {
+            return String::new();
+        }
+        if !space::preserves_spaces(core, id) {
+            return " ".to_owned();
+        }
     }
     space::collapsed_text(core, id)
 }
@@ -1873,6 +1942,9 @@ impl Accessibility {
                 role => role,
             };
         }
+        if role == Some(Role::ComboBox) && explicit && implicit.is_some_and(role::is_text_field) {
+            role = Some(Role::EditableComboBox);
+        }
         if role == Some(Role::Cell) && ctx.grid_table {
             role = Some(Role::GridCell);
         }
@@ -2066,14 +2138,19 @@ impl Accessibility {
         }
         let role = role.expect("included role");
         let children = if role == Role::ComboBox && tag == "select" {
-            let options = self.visit_children(names, id, &child_ctx, None, forced);
+            let mut options = Vec::new();
+            for option in self.visit_children(names, id, &child_ctx, None, forced) {
+                if matches!(
+                    &names.tree.node(option).kind,
+                    crate::tree::Kind::Text(text) if text.trim_ascii().is_empty()
+                ) {
+                    self.drop_node(option);
+                } else {
+                    options.push(AxId(option.into()));
+                }
+            }
             let mut popup = Node::new(Role::MenuListPopup);
-            popup.set_children(
-                options
-                    .iter()
-                    .map(|&id| AxId(id.into()))
-                    .collect::<Vec<_>>(),
-            );
+            popup.set_children(options);
             self.put(id | POPUP, popup);
             vec![id | POPUP]
         } else {
@@ -2276,7 +2353,9 @@ impl Accessibility {
             node.set_role_description(text);
         }
         let input = (tag == "input").then(|| role::input_type(element));
-        if role::is_text_field(role) {
+        if is_editable_root(tree, id) {
+            node.set_value(editable_text(names.core, id));
+        } else if role::is_text_field(role) {
             node.set_value(name::text_value(tree, id, element));
         } else if role == Role::ComboBox && tag == "select" {
             let selected = tree.selected_options(id);
@@ -2305,8 +2384,6 @@ impl Accessibility {
             Some("date" | "datetime-local" | "month" | "week" | "time")
         ) {
             node.set_value(element.attr("value").unwrap_or_default());
-        } else if is_editable_root(tree, id) {
-            node.set_value(name::normalize(&name::text_content(tree, id)));
         }
         if let Some(text) = element
             .aria("aria-valuetext")

@@ -206,10 +206,15 @@ const output = { dir: "" };
 
 async function build(
   root: string,
-  { outDir }: { outDir: string | undefined },
+  { outDir, mode }: { outDir: string | undefined; mode: string | undefined },
 ): Promise<Build> {
   const { buildNuxt, loadNuxt } = await loadKit(root);
-  const nuxt: Nuxt = await loadNuxt({ cwd: root, dev: false, ready: false });
+  const nuxt: Nuxt = await loadNuxt({
+    cwd: root,
+    dev: false,
+    ready: false,
+    ...(mode != null && { envName: mode }),
+  });
   output.dir = path.resolve(
     nuxt.options.rootDir,
     nuxt.options.nitro.output?.dir ?? ".output",
@@ -240,7 +245,8 @@ async function build(
   } finally {
     await nuxt.close();
   }
-  return captured(state.value);
+  const { root: base, outDir: out, api } = captured(state.value);
+  return { root: base, outDir: out, hooks: api.config.hooks };
 }
 
 async function serve({ root }: { root: string }): Promise<Origin> {

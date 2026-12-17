@@ -1,10 +1,10 @@
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { originalMetaURL } from "@nativium/vite/internal/workers";
 import { createServer } from "node:http";
 import { afterAll, afterEach, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const SOURCES = new Map([
   [
@@ -45,7 +45,7 @@ afterAll(() => {
 });
 
 it("runs a module worker from an http URL as a module with its imports", async () => {
-  session.app = render(Counter, { url: `${origin}/` });
+  session.app = launch(Counter, { url: `${origin}/` });
   const worker = new Worker(`${origin}/worker.mjs`, { type: "module" });
   const answer = new Promise<unknown>((resolve) => {
     worker.addEventListener("message", (event) => resolve(event.data), {
@@ -58,7 +58,7 @@ it("runs a module worker from an http URL as a module with its imports", async (
 });
 
 it("fails a module worker whose script isn't JavaScript", async () => {
-  session.app = render(Counter, { url: `${origin}/` });
+  session.app = launch(Counter, { url: `${origin}/` });
   const worker = new Worker(`${origin}/plain.txt`, { type: "module" });
   const event = await new Promise<Event>((resolve) => {
     worker.addEventListener("error", resolve, { once: true });

@@ -17,6 +17,23 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     .carets(text, font.pointee, rtl, UnsafeMutableBufferPointer(start: out, count: count))
 }
 
+private let measureView: SnMeasureView = {
+  context, node, knownWidth, knownHeight, availableWidth, availableHeight, _, out in
+  guard let context, let out else { return false }
+  let owner = Unmanaged<NativiumView>.fromOpaque(context).takeUnretainedValue()
+  let size = MainActor.assumeIsolated {
+    owner.measureEmbedded(
+      node,
+      width: knownWidth >= 0 ? knownWidth : availableWidth,
+      height: knownHeight >= 0 ? knownHeight : availableHeight,
+      isWidthKnown: knownWidth >= 0)
+  }
+  guard let size else { return false }
+  out[0] = Float(size.width)
+  out[1] = Float(size.height)
+  return true
+}
+
 @MainActor
 @_spi(Dev) public final class NativiumView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate,
   UIGestureRecognizerDelegate
@@ -35,7 +52,9 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   private var fontGeneration = UInt32(0)
   private let stores: [Storage]
   let data: DataStore
-  private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+  private let name =
+    UserDefaults.standard.string(forKey: "nativiumDevice") ?? ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]
+    ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
   private let grip = ResizeGrip()
@@ -43,19 +62,25 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   let selectionOverlay = TextSelectionOverlay()
   let contentEditor = ContentEditor()
   private let edge = UIScreenEdgePanGestureRecognizer()
+  private lazy var swipe = BackSwipe(owner: self) { [unowned self] animated in engine?.back(animated) ?? false }
   let transport = Transport()
   private var renderer: Renderer!
   private lazy var overlays = Overlays(owner: self)
   private let modules = NativeModules()
   private(set) lazy var accessibility = Accessibility(
-    core: { [unowned self] in core }, engine: { [unowned self] in engine },
+    core: { [unowned self] in core }, commit: { [unowned self] in if isEvaluated { render() } },
+    engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
+    keep: { [unowned self] in renderer.keep($0) },
     embedded: { [unowned self] in embedded($0) },
     container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
   private var staleCaptures: Set<UInt32> = []
-  private var engine: SNEngine?
+  private var engine: SNEngine? {
+    didSet { inspector.engine = engine }
+  }
+  nonisolated let inspector = Inspector()
   private var script: (data: Data, sourceURL: String)?
   private var isEvaluated = false
   private var isDrawn = false
@@ -72,10 +97,13 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
   private var wanted: Array<WebFace> = []
+  let storageOrigin: String
 
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
+    CrashMonitor.begin()
+    storageOrigin = origin
     stores = [Storage.of(origin: origin), Storage.of(origin: "\(origin) cache", isShared: true)]
     data = DataStore.of(origin: "\(origin) data")
     BackgroundSync.pages += 1
@@ -85,6 +113,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     fonts = FontLoader(base: baseURL)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     super.init(frame: .zero)
+    sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     textEngine.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
@@ -245,6 +274,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     engine = nil
     sn_core_free(core)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
+    sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     engine = makeEngine()
     renderer.reset()
     accessibility.reset()
@@ -291,6 +321,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
 
   override public func layoutSubviews() {
     super.layoutSubviews()
+    if swipe.layout() { return }
     if root.frame != bounds { root.frame = bounds }
     if renderer.transitions.layer.frame != bounds { renderer.transitions.layer.frame = bounds }
     if selectionOverlay.frame != bounds { selectionOverlay.frame = bounds }
@@ -305,13 +336,17 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     syncEnv()
   }
 
+  private var scriptSpan = (-1, -1)
+
   private func evaluateIfReady() {
     guard !isEvaluated, let script, bounds.width > 0, bounds.height > 0 else { return }
     isEvaluated = true
     syncEnv()
+    let started = Self.sinceLaunch()
     if engine?.evaluate(script.data, sourceURL: script.sourceURL) != true {
       log.error("evaluating \(script.sourceURL, privacy: .public) failed")
     }
+    scriptSpan = (started, Self.sinceLaunch())
   }
 
   private func syncEnv() {
@@ -347,67 +382,10 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     return Float(UIFontMetrics.default.scaledValue(for: 100, compatibleWith: traits) / 100)
   }
 
-  func attribute(_ id: UInt32, _ name: String) -> String? {
-    var name = name
-    return name.withUTF8 { bytes in
-      let value = sn_core_attribute(core, id, SnStr(ptr: bytes.baseAddress, len: bytes.count))
-      return value.ptr == nil ? nil : String(value)
-    }
-  }
-
-  func svg(_ id: UInt32) -> SvgDrawing {
-    SvgDrawing(sn_core_svg(core, id))
-  }
-
   func svgImage(_ id: UInt32, size: CGSize) -> UIImage? {
-    SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
-  }
-
-  func clip(_ id: UInt32) -> CGPath? {
-    SvgDrawing.clip(sn_core_clip(core, id))
-  }
-
-  func mask(_ id: UInt32) -> (image: CGImage, rect: CGRect)? {
-    SvgDrawing.mask(sn_core_mask(core, id))
-  }
-
-  func pieces(_ id: UInt32) -> (UInt32, Array<Piece>) {
-    let list = sn_core_pieces(core, id)
-    guard list.len > 0, let base = list.ptr else { return (0, []) }
-    let values = UnsafeBufferPointer(start: base, count: list.len)
-    var pieces: Array<Piece> = []
-    var at = 1
-    while at < values.count {
-      let count = Int(values[at + 1])
-      let start = at + 2
-      var path: CGPath?
-      if count > 0 {
-        let polygon = CGMutablePath()
-        polygon.addLines(between: (0..<count).map {
-          CGPoint(x: CGFloat(values[start + $0 * 2]), y: CGFloat(values[start + $0 * 2 + 1]))
-        })
-        polygon.closeSubpath()
-        path = polygon
-      }
-      pieces.append(Piece(order: values[at], path: path))
-      at = start + count * 2
-    }
-    return (values[0].bitPattern, pieces.sorted { $0.order < $1.order })
-  }
-
-  func paint(_ id: UInt32, key: UInt64) -> Effects {
-    Effects(sn_core_paint(core, id), key: key) { [weak self] index, rect, pixels in
-      guard let self, !rect.isNull else { return }
-      pixels.withBytes { bytes, width, height in
-        _ = sn_core_svg_filter(
-          self.core, id, UInt32(index), Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height),
-          width, height, bytes)
-      }
-    }
-  }
-
-  func textPaint(_ id: UInt32) -> TextPaint {
-    TextPaint(sn_core_text_paint(core, id))
+    guard let image = sn_core_svg_image(core, id, Float(size.width), Float(size.height)) else { return nil }
+    defer { sn_svg_image_free(image) }
+    return SvgDrawing(sn_svg_image_svg(image)).image(size: size)
   }
 
   func setImage(_ source: String, _ image: CGImage) {
@@ -493,25 +471,36 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   private func render() {
     syncFonts()
     let start = CACurrentMediaTime()
-    let changes = sn_core_changes(core)
-    let stale = sn_core_stale_captures(core)
+    guard let commit = sn_core_commit(core, true, true) else { return }
+    defer { sn_commit_free(commit) }
+    let changes = sn_commit_changes(commit)
+    let stale = sn_commit_stale_captures(commit)
     if let base = stale.ptr { staleCaptures.formUnion(UnsafeBufferPointer(start: base, count: stale.len)) }
-    let maskImages = String(sn_core_wanted_images(core))
+    let maskImages = String(sn_commit_wanted_images(commit))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
     renderer.transitions.damage(changes, renderer: renderer)
-    let canvas = renderer.apply(changes)
+    let canvas = renderer.apply(commit)
     renderer.transitions.damage(changes, renderer: renderer)
     if !maskImages.isEmpty { renderer.want(maskImages) }
-    renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
+    renderer.compositor.sync(sn_commit_tracks(commit), lag: engine?.frameLag ?? 0, renderer: renderer)
     CATransaction.commit()
     renderer.timing = (applied - start, CACurrentMediaTime() - applied)
     if canvas, let html = renderer.node(0) {
       let body = renderer.node(1)
       let fill = [html.background, body?.background].compactMap { $0 }.first { $0.a > 0 }
       let dark = SnColor(r: 18 / 255, g: 18 / 255, b: 18 / 255, a: 1)
-      backgroundColor = UIColor(snColor: fill ?? (html.isDark ? dark : SnColor(r: 1, g: 1, b: 1, a: 1)))
+      let base = html.isDark ? dark : SnColor(r: 1, g: 1, b: 1, a: 1)
+      let canvas = fill ?? base
+      backgroundColor = UIColor(snColor: canvas)
+      let blend = { (top: Float, bottom: Float) in top * canvas.a + bottom * (1 - canvas.a) }
+      let isDark = SnColor(r: blend(canvas.r, base.r), g: blend(canvas.g, base.g), b: blend(canvas.b, base.b), a: 1).luminance <= 0.5
+      if CanvasTone.isDark != isDark {
+        CanvasTone.isDark = isDark
+        window?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+      }
     }
+    accessibility.take(commit)
     if let id = pendingFocus, let control = renderer.view(id)?.control {
       pendingFocus = nil
       focusKeepingSelection(control)
@@ -554,10 +543,8 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     }
   }
 
-  func rect(_ id: UInt32) -> CGRect? {
-    var values: Array<Float> = [0, 0, 0, 0]
-    guard sn_core_rect(core, id, &values) else { return nil }
-    return CGRect(x: CGFloat(values[0]), y: CGFloat(values[1]), width: CGFloat(values[2]), height: CGFloat(values[3]))
+  func size(_ id: UInt32) -> CGSize? {
+    renderer.node(id)?.frame.size
   }
 
   func attachSurface(_ id: UInt32) {
@@ -571,11 +558,6 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   func background(_ id: UInt32) -> UIColor? {
     guard let color = renderer.node(id)?.background, color.a > 0 else { return nil }
     return UIColor(snColor: color)
-  }
-
-  func computedBackground(_ id: UInt32) -> UIColor? {
-    let color = sn_core_background_color(core, id)
-    return color.a > 0 ? UIColor(snColor: color) : nil
   }
 
   func nodeView(_ id: UInt32) -> NodeView? {
@@ -777,12 +759,22 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   @objc private func edgeSwiped(_ pan: UIScreenEdgePanGestureRecognizer) {
     switch pan.state {
     case .began:
-      guard let target = pressed else { return }
-      pressed = nil
-      release(target, at: nil)
+      if let target = pressed {
+        pressed = nil
+        release(target, at: nil)
+      }
+      _ = swipe.begin()
+    case .changed:
+      swipe.move(pan.translation(in: self).x)
+    case .ended where swipe.isActive:
+      swipe.end(velocity: pan.velocity(in: self).x)
     case .ended:
-      guard pan.translation(in: self).x > bounds.width / 3 || pan.velocity(in: self).x > 500 else { return }
-      _ = engine?.back()
+      guard swipe.action == .close,
+        pan.translation(in: self).x > bounds.width / 3 || pan.velocity(in: self).x > 500
+      else { return }
+      _ = engine?.back(false)
+    case .cancelled, .failed:
+      swipe.cancel()
     default:
       break
     }
@@ -825,7 +817,6 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     let offset = scroller.position
     engine?.setScroll(scroller.nodeID, x: offset.x, y: offset.y)
     renderer.scrolled(scroller)
-    accessibility.scrolled()
     overlays.follow()
     let position = reportable(scroller)
     guard reported[scroller.nodeID] != position else { return }
@@ -890,9 +881,13 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     render()
     renderer.transitions.refresh(renderer: renderer, stale: staleCaptures)
     staleCaptures.removeAll()
+    swipe.didApply()
     if !isDrawn, renderer.entries.count > 3 {
       isDrawn = true
-      DispatchQueue.main.async { log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms") }
+      DispatchQueue.main.async { [self] in
+        let (started, ended) = scriptSpan
+        log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms, script \(started, privacy: .public) to \(ended, privacy: .public) ms")
+      }
     }
   }
 
@@ -963,6 +958,11 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
 
   public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     !(touch.view is ResizeGrip)
+  }
+
+  override public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    guard gestureRecognizer === edge else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+    return swipe.action != .none
   }
 
   public func engineLoadFont(_ index: UInt32) {
@@ -1195,7 +1195,10 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     let sheet = Scroller(nodeID: 0)
     sheet.frame = CGRect(x: 0, y: 0, width: pages.map { $0[1] }.max() ?? first[1], height: last[0] + last[2])
     let printer = Renderer(owner: self, root: sheet, text: textEngine)
-    _ = printer.apply(sn_core_print_changes(core))
+    if let commit = sn_core_print_commit(core) {
+      _ = printer.apply(commit)
+      sn_commit_free(commit)
+    }
     sheet.layoutIfNeeded()
     guard root.node != UInt32.max else {
       return PrintJob(
@@ -1247,6 +1250,17 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
 
   func embedded(_ node: UInt32) -> UIView? {
     modules.view(for: node)
+  }
+
+  func measureEmbedded(_ node: UInt32, width: Float, height: Float, isWidthKnown: Bool) -> CGSize? {
+    guard let view = modules.view(for: node) else { return nil }
+    let proposal = CGSize(
+      width: width.isFinite ? CGFloat(width) : .infinity, height: height.isFinite ? CGFloat(height) : .infinity)
+    if let sizing = view as? NativeSizing { return sizing.nativeSize(fitting: proposal) }
+    return view.systemLayoutSizeFitting(
+      CGSize(width: width.isFinite ? CGFloat(width) : 0, height: 0),
+      withHorizontalFittingPriority: isWidthKnown ? .required : .fittingSizeLevel,
+      verticalFittingPriority: .fittingSizeLevel)
   }
 
   public func engineTap(x: Double, y: Double, surface: UInt32) {
@@ -1390,6 +1404,10 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
       _ = CFRunLoopRunInMode(.defaultMode, 0.1, true)
     }
     return state.answer
+  }
+
+  public func engineSetHistory(step: Int32, action: Int32) {
+    swipe.report(step: step, action: action)
   }
 
   public func engineOpenURL(_ url: String) {

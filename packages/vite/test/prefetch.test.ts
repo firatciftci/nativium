@@ -1,0 +1,133 @@
+import type { HotPayload } from "vite";
+import { expect, it } from "vitest";
+import { importsOf, Prefetcher } from "#dev-prefetch";
+
+type Sent = { id: string; data: [string, string, { cached: boolean }] };
+
+const GRAPH: Record<string, Array<string>> = {
+  "/a.js": ["/b.js", "/c.js"],
+  "/b.js": ["/d.js"],
+  "/c.js": [],
+  "/d.js": [],
+};
+
+function codeOf(url: string): string {
+  return (GRAPH[url] ?? [])
+    .map((dep) => `await __vite_ssr_import__("${dep}", {});`)
+    .join("\n");
+}
+
+function request(id: string, url: string, isCached = false): HotPayload {
+  return {
+    type: "custom",
+    event: "vite:invoke",
+    data: {
+      name: "fetchModule",
+      id: `send:${id}`,
+      data: [url, "", { cached: isCached }],
+    },
+  };
+}
+
+function setup() {
+  const posted: Array<Sent> = [];
+  const delivered: Array<{ id: string; code: string }> = [];
+  const prefetcher = new Prefetcher(
+    (payload) => {
+      posted.push((payload as { data: Sent }).data);
+    },
+    (payload) => {
+      const data = (
+        payload as { data: { id: string; data: { result: { code: string } } } }
+      ).data;
+      delivered.push({ id: data.id, code: data.data.result.code });
+    },
+    () => false,
+  );
+  const wasHandled = (sent: Sent): boolean =>
+    prefetcher.receive({
+      type: "custom",
+      event: "vite:invoke",
+      data: {
+        id: sent.id.replace("send:", "response:"),
+        data: { result: { code: codeOf(sent.data[0]) } },
+      },
+    });
+  return { posted, delivered, prefetcher, wasHandled };
+}
+
+it("finds the static imports of transformed modules", () => {
+  expect(importsOf(codeOf("/a.js"))).toEqual(["/b.js", "/c.js"]);
+  expect(importsOf('await __vite_ssr_import__("node:fs");')).toEqual([]);
+});
+
+it("fetches a module's imports before the runner asks for them", async () => {
+  const { posted, delivered, prefetcher, wasHandled } = setup();
+  prefetcher.send(request("1", "/a.js"));
+  expect(posted.map((sent) => sent.data[0])).toEqual(["/a.js"]);
+  expect(wasHandled(posted[0]!)).toBe(false);
+  expect(posted.map((sent) => sent.data[0])).toEqual([
+    "/a.js",
+    "/b.js",
+    "/c.js",
+  ]);
+  expect(wasHandled(posted[1]!)).toBe(true);
+  expect(posted.map((sent) => sent.data[0])).toContain("/d.js");
+  prefetcher.send(request("2", "/b.js"));
+  prefetcher.send(request("3", "/c.js"));
+  expect(posted).toHaveLength(4);
+  wasHandled(posted[2]!);
+  await Promise.resolve();
+  expect(delivered).toEqual([
+    { id: "response:2", code: codeOf("/b.js") },
+    { id: "response:3", code: codeOf("/c.js") },
+  ]);
+});
+
+it("forwards cached requests and drops prefetched code after an update", () => {
+  const { posted, prefetcher, wasHandled } = setup();
+  prefetcher.send(request("1", "/a.js"));
+  wasHandled(posted[0]!);
+  wasHandled(posted[1]!);
+  prefetcher.receive({ type: "update", updates: [] });
+  prefetcher.send(request("2", "/b.js"));
+  prefetcher.send(request("3", "/a.js", true));
+  expect(posted.slice(-2).map((sent) => sent.id)).toEqual(["send:2", "send:3"]);
+});
+
+it("answers cached checks for verified modules until an update arrives", async () => {
+  const { posted, delivered, prefetcher, wasHandled } = setup();
+  prefetcher.send(request("1", "/a.js"));
+  wasHandled(posted[0]!);
+  prefetcher.send(request("2", "/a.js", true));
+  prefetcher.send(request("3", "/a.js", true));
+  await Promise.resolve();
+  expect(posted.filter((sent) => sent.data[0] === "/a.js")).toHaveLength(1);
+  expect(delivered.map((answer) => answer.id)).toEqual([
+    "response:2",
+    "response:3",
+  ]);
+  prefetcher.receive({ type: "update", updates: [] });
+  prefetcher.send(request("4", "/a.js", true));
+  expect(posted.at(-1)?.id).toBe("send:4");
+  wasHandled(posted.at(-1)!);
+  prefetcher.send(request("5", "/a.js", true));
+  expect(posted.filter((sent) => sent.data[0] === "/a.js")).toHaveLength(2);
+});
+
+it("replays the answer for a module served under another URL", async () => {
+  const { posted, delivered, prefetcher } = setup();
+  prefetcher.send(request("1", "/@alias"));
+  prefetcher.receive({
+    type: "custom",
+    event: "vite:invoke",
+    data: {
+      id: "response:1",
+      data: { result: { code: "", url: "/real.js", invalidate: true } },
+    },
+  });
+  prefetcher.send(request("2", "/@alias"));
+  await Promise.resolve();
+  expect(posted).toHaveLength(1);
+  expect(delivered).toEqual([{ id: "response:2", code: "" }]);
+});

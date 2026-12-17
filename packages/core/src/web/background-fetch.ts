@@ -2,21 +2,22 @@ import { nativeHost } from "#connection";
 import { useFamily } from "#native/linked";
 import type {
   BackgroundFetchInfo,
-  FailureReason,
   RequestWire,
   ResponseWire,
   UIOptions,
 } from "./background-fetch-objects.ts";
+import type { StoredFetch } from "./background-fetch-store.ts";
 import type { BackgroundFetchState } from "./background-fetch.native.ts";
 import { applyBackgroundFetch } from "./background-fetch-objects.ts";
+import {
+  applySnapshot,
+  FETCH_KEY,
+  infoOf,
+  parseFetches,
+  responseOf,
+  resultEvent,
+} from "./background-fetch-store.ts";
 import Native from "./background-fetch.native.ts";
-
-type Stored = BackgroundFetchInfo & {
-  title: string;
-  icon: string;
-  state: BackgroundFetchState | null;
-  isDispatched: boolean;
-};
 
 type Fire = (
   scope: string,
@@ -26,26 +27,23 @@ type Fire = (
 
 type Broadcast = (info: BackgroundFetchInfo) => void;
 
-const STORE_KEY = "nativium:background-fetch";
-
 const state: {
-  loaded: Array<Stored> | null;
+  loaded: Array<StoredFetch> | null;
   fire: Fire | null;
   broadcast: Broadcast | null;
   waiting: Map<string, Array<() => void>>;
 } = { loaded: null, fire: null, broadcast: null, waiting: new Map() };
 
-function entries(): Array<Stored> {
+function entries(): Array<StoredFetch> {
   if (state.loaded != null) return state.loaded;
-  let loaded: Array<Stored> = [];
+  let loaded: Array<StoredFetch> = [];
   try {
     const text = nativeHost()?.cache?.load();
     const all = JSON.parse(text == null || text === "" ? "{}" : text) as Record<
       string,
       string
     >;
-    const stored = all[STORE_KEY];
-    if (stored != null) loaded = JSON.parse(stored) as Array<Stored>;
+    loaded = parseFetches(all[FETCH_KEY]);
   } catch {}
   state.loaded = loaded;
   return loaded;
@@ -54,38 +52,9 @@ function entries(): Array<Stored> {
 function persist(): void {
   const list = entries();
   nativeHost()?.cache?.set(
-    STORE_KEY,
+    FETCH_KEY,
     list.length === 0 ? null : JSON.stringify(list),
   );
-}
-
-function infoOf(stored: Stored): BackgroundFetchInfo {
-  return {
-    key: stored.key,
-    scope: stored.scope,
-    id: stored.id,
-    uploadTotal: stored.uploadTotal,
-    uploaded: stored.uploaded,
-    downloadTotal: stored.downloadTotal,
-    downloaded: stored.downloaded,
-    result: stored.result,
-    failureReason: stored.failureReason,
-    recordsAvailable: stored.recordsAvailable,
-    requests: stored.requests,
-  };
-}
-
-function isOk(status: number): boolean {
-  return status >= 200 && status <= 299;
-}
-
-function failureOf(snapshot: BackgroundFetchState): FailureReason {
-  if (snapshot.failure !== "") return snapshot.failure as FailureReason;
-  for (const outcome of snapshot.outcomes)
-    if (outcome.error !== "") return "fetch-error";
-  for (const outcome of snapshot.outcomes)
-    if (!isOk(outcome.status)) return "bad-status";
-  return "";
 }
 
 function wake(key: string): void {
@@ -94,23 +63,19 @@ function wake(key: string): void {
   for (const resolve of list) resolve();
 }
 
-function publish(stored: Stored): void {
+function publish(stored: StoredFetch): void {
   const info = infoOf(stored);
   applyBackgroundFetch(info);
   state.broadcast?.(info);
 }
 
-async function dispatchResult(stored: Stored): Promise<void> {
+async function dispatchResult(stored: StoredFetch): Promise<void> {
   if (stored.isDispatched || state.fire == null) return;
   stored.isDispatched = true;
   persist();
-  const type =
-    stored.failureReason === ""
-      ? "backgroundfetchsuccess"
-      : stored.failureReason === "aborted"
-        ? "backgroundfetchabort"
-        : "backgroundfetchfail";
-  await state.fire(stored.scope, type, { registration: infoOf(stored) });
+  await state.fire(stored.scope, resultEvent(stored), {
+    registration: infoOf(stored),
+  });
   stored.recordsAvailable = false;
   persist();
   publish(stored);
@@ -122,16 +87,9 @@ function apply(snapshot: BackgroundFetchState): void {
     Native.discard(snapshot.key);
     return;
   }
-  stored.state = snapshot;
-  if (stored.result === "") {
-    stored.downloaded = snapshot.downloaded;
-    stored.uploaded = snapshot.uploaded;
-    if (snapshot.isFinished) {
-      stored.failureReason = failureOf(snapshot);
-      stored.result = stored.failureReason === "" ? "success" : "failure";
-    }
-    publish(stored);
-  }
+  const isOpen = stored.result === "";
+  applySnapshot(stored, snapshot);
+  if (isOpen) publish(stored);
   persist();
   wake(stored.key);
   if (stored.result !== "") void dispatchResult(stored);
@@ -154,7 +112,7 @@ export async function startBackgroundFetch(
   useFamily("background-fetch");
   let uploadTotal = 0;
   for (const request of requests) uploadTotal += request.body?.byteLength ?? 0;
-  const stored: Stored = {
+  const stored: StoredFetch = {
     key: crypto.randomUUID(),
     scope,
     id,
@@ -223,7 +181,7 @@ export async function isBackgroundFetchAborted(key: string): Promise<boolean> {
   return true;
 }
 
-async function settled(stored: Stored, index: number): Promise<void> {
+async function settled(stored: StoredFetch, index: number): Promise<void> {
   const isSettled = (): boolean => {
     const outcome = stored.state?.outcomes[index];
     return (
@@ -248,27 +206,7 @@ export async function backgroundFetchResponse(
   if (stored == null)
     return { kind: "error", name: "UnknownError", message: "" };
   await settled(stored, index);
-  const outcome = stored.state?.outcomes[index];
-  const isAborted = stored.failureReason === "aborted";
-  if (isAborted || outcome == null || outcome.status <= 0) {
-    return {
-      kind: "error",
-      name: isAborted ? "AbortError" : "UnknownError",
-      message: isAborted
-        ? "The fetch was aborted before the record was processed."
-        : "The response is not available.",
-    };
-  }
-  const isKept =
-    isOk(outcome.status) && stored.failureReason !== "download-total-exceeded";
-  return {
-    kind: "response",
-    status: outcome.status,
-    statusText: "",
-    url: outcome.url,
-    headers: outcome.headers.map(([name = "", value = ""]) => [name, value]),
-    body: isKept ? await Native.body(key, index) : new ArrayBuffer(0),
-  };
+  return responseOf(stored, index, async () => Native.body(key, index));
 }
 
 export async function updateBackgroundFetchUI(

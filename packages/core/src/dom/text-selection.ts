@@ -451,6 +451,7 @@ function platformMenu(): Array<string> {
 
 function piecesOf(parts: Array<Array<number>>): Array<Piece> {
   const pieces: Array<Piece> = [];
+  if (parts.length === 0) return pieces;
   for (const list of highlightPieces(parts))
     for (const [x, y, width, height] of list)
       pieces.push({ x, y, width, height });

@@ -6,7 +6,9 @@ import { CORE } from "#gaps/areas";
 import {
   cachedChromium,
   readSnapshot,
+  settle,
   staleScope,
+  staleSettled,
   versions,
   warned,
   warnedFile,
@@ -83,8 +85,9 @@ if (handoff == null) {
     }, 60_000);
 
     it("matches the cached Chromium side", () => {
-      const cached = cachedChromium(area);
-      if (snapshot == null || cached == null) return;
+      const raw = cachedChromium(area);
+      if (snapshot == null || raw == null) return;
+      const cached = settle(area, raw);
       const differs = cached.items
         .filter((item, index) => {
           const entry = snapshot.items[item.id];
@@ -108,6 +111,12 @@ if (handoff == null) {
     it("has no stale scope entries", () => {
       if (snapshot == null) return;
       expect(staleScope(area, snapshot)).toEqual([]);
+    });
+
+    it("settles only real disagreements", () => {
+      const raw = cachedChromium(area);
+      if (raw == null) return;
+      expect(staleSettled(area, raw)).toEqual([]);
     });
   });
 } else

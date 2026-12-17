@@ -3,6 +3,7 @@ import { FAMILY_REPORTER } from "#native/linked";
 import { beforeActivation, isPrerendering } from "#web/prerender";
 import type { Log, Message, Platform } from "./protocol.ts";
 import type { Clock, DevState } from "./state.ts";
+import { AUTH_REPORTER } from "./protocol.ts";
 import { setDevState } from "./state.ts";
 
 type Timer = { due: number; callback: () => void; handle?: unknown };
@@ -28,12 +29,17 @@ function format(value: unknown): string {
 
 const logs: Array<Log> = [];
 
-export function record(level: string, values: Array<unknown>): void {
-  const log = {
+export function record(
+  level: string,
+  values: Array<unknown>,
+  isUncaught = false,
+): void {
+  const log: Log = {
     level,
     text: values.map((value) => format(value)).join(" "),
     time: Date.now(),
   };
+  if (isUncaught) log.isUncaught = true;
   logs.push(log);
   if (logs.length > 500) logs.shift();
   send({ channel: "log", log });
@@ -42,6 +48,11 @@ export function record(level: string, values: Array<unknown>): void {
 Reflect.set(globalThis, FAMILY_REPORTER, (name: string) =>
   send({ channel: "family", name }),
 );
+Reflect.set(globalThis, AUTH_REPORTER, (callback: string) =>
+  send({ channel: "auth", callback }),
+);
+
+const UNCAUGHT = new Set<unknown>(["Uncaught", "Uncaught (in promise)"]);
 
 for (const level of ["log", "info", "warn", "error", "debug"]) {
   const original = Reflect.get(console, level) as
@@ -49,7 +60,7 @@ for (const level of ["log", "info", "warn", "error", "debug"]) {
     | undefined;
   Reflect.set(console, level, (...values: Array<unknown>) => {
     original?.(...values);
-    record(level, values);
+    record(level, values, level === "error" && UNCAUGHT.has(values[0]));
   });
 }
 
@@ -128,7 +139,22 @@ class VirtualClock implements Clock {
 
 const clock = new VirtualClock();
 const intervals = new Map<number, number>();
-export const state: DevState = { logs, clock, waiting: [] };
+const inspections: Array<[number, string | undefined]> = [];
+
+export const state: DevState = {
+  logs,
+  clock,
+  waiting: [],
+  inspect: (session, message) => {
+    inspections.push([session, message]);
+  },
+};
+
+export function inspectWith(inspect: DevState["inspect"]): void {
+  state.inspect = inspect;
+  for (const [session, message] of inspections.splice(0))
+    inspect(session, message);
+}
 setDevState(state);
 performance.now = () => clock.now();
 Object.assign(globalThis, {
@@ -174,10 +200,15 @@ async function run(
   }
 }
 
-export function listen(receive: (message: Message) => void): void {
+export function listen(
+  receive: (message: Message) => void,
+  modules?: Array<string>,
+): void {
   native.receive = (text) => {
     const message = JSON.parse(text) as Message;
     if (message.channel === "drive") void run(message);
+    else if (message.channel === "inspect")
+      state.inspect(message.session, message.message);
     else receive(message);
   };
   const platform = (native.platform ?? "headless") as Platform;
@@ -190,6 +221,7 @@ export function listen(receive: (message: Message) => void): void {
       ...(native.app != null && { app: native.app }),
       ...(isPrerendering() && { isPrerendering: true }),
     },
+    ...(modules != null && { modules }),
   });
   beforeActivation(() => {
     send({ channel: "activated" });

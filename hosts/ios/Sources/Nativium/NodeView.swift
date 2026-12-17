@@ -384,6 +384,7 @@ final class NodeView: UIView {
     didSet { if let clipper, scroller == nil, clipper.bounds.origin != clipOffset { clipper.bounds.origin = clipOffset } }
   }
   private(set) var embedded: UIView?
+  private var embeddedAccent: CGColor?
   private var contentBox = CGRect.zero
   private(set) var inset = UIEdgeInsets.zero
   private(set) var contentRadii = Array(repeating: CGSize.zero, count: 4)
@@ -426,12 +427,20 @@ final class NodeView: UIView {
     scroller == nil && clipper == nil ? frame : frame.offsetBy(dx: -inset.left, dy: -inset.top)
   }
 
-  func embed(_ view: UIView?) {
+  func embed(_ view: UIView?, accent: CGColor? = nil, isDark: Bool = false) {
     if embedded !== view {
       if embedded?.superview === self || embedded?.superview === clipper { embedded?.removeFromSuperview() }
       embedded = view
+      embeddedAccent = nil
+      view?.tintColor = nil
     }
     guard let view else { return }
+    let style: UIUserInterfaceStyle = isDark ? .dark : .light
+    if view.overrideUserInterfaceStyle != style { view.overrideUserInterfaceStyle = style }
+    if embeddedAccent != accent {
+      embeddedAccent = accent
+      view.tintColor = accent.map { UIColor(cgColor: $0) }
+    }
     let host = clipper ?? self
     if view.superview !== host { host.insertSubview(view, at: 0) }
     let frame = host === self ? contentBox : contentBox.offsetBy(dx: -inset.left, dy: -inset.top)
@@ -957,7 +966,9 @@ final class NodeView: UIView {
     return bounds.insetBy(dx: -reach, dy: -reach)
   }
 
-  static var isTicking: Bool { clock != nil }
+  static var ticking: Array<NodeView> {
+    clock == nil ? [] : snapshotted.allObjects.filter(\.isAnimating)
+  }
 
   func clearPieces() {
     pieces = []
@@ -1819,6 +1830,13 @@ extension SnColor: @retroactive Equatable {
 
   var rgba: Array<Float> { [r, g, b, a] }
 
+  var luminance: Float {
+    let linear = { (channel: Float) -> Float in
+      channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+  }
+
   var isNarrow: Bool { [r, g, b].allSatisfy { (0...1).contains($0) } }
 
   var cgColor: CGColor? {
@@ -1830,6 +1848,31 @@ extension SnColor: @retroactive Equatable {
 struct Piece {
   let order: Float
   let path: CGPath?
+}
+
+extension Piece {
+  static func list(_ floats: SnFloats) -> (UInt32, Array<Piece>) {
+    guard floats.len > 0, let base = floats.ptr else { return (0, []) }
+    let values = UnsafeBufferPointer(start: base, count: floats.len)
+    var pieces: Array<Piece> = []
+    var at = 1
+    while at < values.count {
+      let count = Int(values[at + 1])
+      let start = at + 2
+      var path: CGPath?
+      if count > 0 {
+        let polygon = CGMutablePath()
+        polygon.addLines(between: (0..<count).map {
+          CGPoint(x: CGFloat(values[start + $0 * 2]), y: CGFloat(values[start + $0 * 2 + 1]))
+        })
+        polygon.closeSubpath()
+        path = polygon
+      }
+      pieces.append(Piece(order: values[at], path: path))
+      at = start + count * 2
+    }
+    return (values[0].bitPattern, pieces.sorted { $0.order < $1.order })
+  }
 }
 
 @MainActor

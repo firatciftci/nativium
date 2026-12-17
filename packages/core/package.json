@@ -13,6 +13,7 @@
   },
   "exports": {
     "./package.json": "./package.json",
+    "./tailwind.css": "./tailwind.css",
     "./headless": "./src/headless.ts",
     "./native": {
       "nativium": "./src/native.ts",
@@ -21,16 +22,15 @@
     "./internal/renderer": "./src/renderer.ts",
     "./internal/headless": "./src/headless-internals.ts",
     "./internal/native": "./src/native-bridge.ts",
+    "./internal/view-shape": "./src/native/shape.ts",
     "./internal/specs": "./src/native/codegen.ts",
     "./internal/a11y": "./src/a11y.ts",
     "./internal/binding": "./src/binding.ts",
     "./internal/dev": "./src/dev/index.ts",
+    "./internal/dev-client": "./src/dev/client-api.ts",
     "./integration": "./src/integration.ts",
     "./internal/navigation": "./src/navigation.ts",
     "./internal/build": "./src/build.ts"
-  },
-  "peerDependencies": {
-    "vite": "^8.4.2"
   },
   "dependencies": {
     "@acemir/cssom": "0.10.1",
@@ -40,6 +40,7 @@
     "magic-string": "^0.30.21",
     "observable-polyfill": "0.0.29",
     "parse5": "8.1.1",
+    "rolldown": "~1.4.0",
     "tough-cookie": "6.1.0",
     "web-streams-polyfill": "4.5.1",
     "xpath": "0.1.0"
@@ -50,7 +51,6 @@
     "@formatjs/intl-datetimeformat": "8.2.3",
     "@jsquash/png": "3.1.1",
     "@nativium/push": "workspace:*",
-    "@nativium/svelte": "workspace:*",
     "@nativium/vite": "workspace:*",
     "@sinonjs/fake-timers": "15.5.0",
     "@tanstack/query-async-storage-persister": "5.108.7",
@@ -64,9 +64,10 @@
     "idb-keyval": "6.3.0",
     "lit": "3.3.3",
     "localforage": "1.10.0",
+    "oauth2-mock-server": "9.5.0",
+    "oidc-client-ts": "3.5.0",
     "shiki": "4.6.1",
     "sql.js": "1.17.0",
-    "svelte": "^5.60.2",
     "vite": "^8.4.2",
     "wabt": "1.0.39",
     "workbox-strategies": "7.4.1",
@@ -87,7 +88,8 @@
     "@nativium/core-win32-x64-msvc": "workspace:*"
   },
   "files": [
-    "src"
+    "src",
+    "tailwind.css"
   ],
   "publishConfig": {
     "directory": "dist",

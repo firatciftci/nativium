@@ -90,6 +90,7 @@ dependencies {
   implementation("com.facebook.hermes:hermes-android:$hermesVersion")
   implementation("com.facebook.soloader:nativeloader:0.12.1")
   implementation("androidx.core:core:1.19.1")
+  implementation("androidx.browser:browser:1.10.0")
   implementation("androidx.webkit:webkit:1.17.0")
   api("androidx.activity:activity:1.13.0")
   api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
@@ -98,9 +99,9 @@ dependencies {
   implementation("com.google.android.material:material:1.14.0")
   implementation("io.coil-kt.coil3:coil-core:3.6.3")
   implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
-  implementation("androidx.media3:media3-exoplayer:1.11.1")
-  implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
-  implementation("androidx.media3:media3-ui:1.11.1")
+  compileOnly("androidx.media3:media3-exoplayer:1.11.1")
+  compileOnly("androidx.media3:media3-exoplayer-hls:1.11.1")
+  compileOnly("androidx.media3:media3-ui:1.11.1")
 }
 
 val buildCore = tasks.register<Exec>("buildNativiumCore") {

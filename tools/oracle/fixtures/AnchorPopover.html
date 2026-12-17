@@ -1,0 +1,73 @@
+<div class="bar"><button class="b1">a</button> <button class="b2">b</button> <div class="named">c</div> <button class="b3" popovertarget="p5">i</button> <button class="b4" commandfor="p6" command="show-popover">j</button></div> <div popover="manual" class="p1">d</div> <div popover="manual" class="p2">e</div> <div popover="manual" class="p3">f</div> <div popover="manual" class="p4">g</div> <div popover="manual" id="p5" class="p5">k</div> <div popover="manual" id="p6" class="p6">l</div> <div></div> <dialog class="modal">h</dialog>
+
+<style>
+  .bar {
+    display: flex;
+    gap: 10px;
+    margin: 40px 0 0 30px;
+    transform: translateX(15px);
+  }
+
+  button {
+    width: 60px;
+    height: 30px;
+    padding: 0;
+  }
+
+  .named {
+    anchor-name: --named;
+    width: 40px;
+    height: 20px;
+  }
+
+  [popover] {
+    padding: 0;
+    border: 0;
+    width: 50px;
+    height: 20px;
+  }
+
+  .p1 {
+    margin: 0;
+    position-area: bottom span-right;
+  }
+
+  .p2 {
+    margin: 0;
+    inset: auto;
+    top: anchor(bottom);
+    left: anchor(center);
+  }
+
+  .p3 {
+    margin: 0;
+    inset: auto;
+    position-anchor: --named;
+    top: anchor(top);
+    right: anchor(left);
+  }
+
+  .p4 {
+    position-area: top;
+  }
+
+  .p5,
+  .p6 {
+    margin: 0;
+    position-area: bottom;
+  }
+
+  .p6 {
+    position-area: top span-left;
+  }
+
+  .modal {
+    padding: 0;
+    border: 0;
+    width: 30px;
+    height: 30px;
+    margin: 0;
+    position-anchor: --named;
+    position-area: right;
+  }
+</style>

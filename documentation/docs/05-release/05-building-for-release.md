@@ -42,6 +42,34 @@ Like a page in a browser, an app has an origin, which is `https://localhost` unl
 - Any other request to that origin goes to the network. If your code calls `fetch("/api/posts")`, set `origin` to the server that answers it.
 - A server on another origin has to allow yours with [CORS](network#the-app-has-an-origin).
 
+## Build variants
+
+To install a staging build next to the production one, give it its own app ID. `nativium build` and `nativium update` take Vite's `--mode`, a mode your config can read, which picks the `.env.[mode]` file that sets `import.meta.env`:
+
+```ts
+/// file: vite.config.ts
+export default defineConfig(({ mode }) => ({
+  plugins: [
+    nativium({
+      app:
+        mode === "staging"
+          ? {
+              name: "Todos Staging",
+              id: "com.example.todos.staging",
+              icon: "./icon-staging.png",
+            }
+          : { name: "Todos", id: "com.example.todos", icon: "./icon.png" },
+    }),
+  ],
+}));
+```
+
+```sh
+pnpm nativium build ios --mode staging
+```
+
+Without `--mode`, a build uses the `production` mode. Nuxt doesn't use Vite modes, so with Nuxt, `--mode` sets the environment name, which applies the `$env` overrides of `nuxt.config`. Because an update goes only to apps with the same ID, build each variant's update with its own mode.
+
 ## The web app manifest
 
 If your app has a web app manifest (`manifest.webmanifest`, `manifest.json`, or `site.webmanifest` in `static/` or `public/`), the build reads it, so the app on a phone gets the config your web app already uses.
@@ -108,6 +136,73 @@ adb shell am start -n com.example.todos/dev.nativium.NativiumActivity --es nativ
 ```
 
 Don't upload a build with `--driver`, because it also allows connections without encryption.
+
+## Upload to the stores
+
+`nativium submit` uploads the release build to the store through the store's own API, so you don't need Xcode, Transporter, or Play Console for each build.
+
+```sh
+pnpm nativium submit ios --key ~/keys/AuthKey_ABC123DEF4.p8 --issuer 69a6de70-0000-47e3-e053-5b8c7c11a4d1
+pnpm nativium submit android --key ~/keys/play-service-account.json
+```
+
+On iOS, it uploads the signed `.ipa` from `dist/ios/device` to App Store Connect and waits while Apple processes it. Once processing finishes, the build shows up in TestFlight. You need an App Store Connect API key with the App Manager role, which you create under Users and Access > Integrations. Keep the file name that App Store Connect gives it, since the name carries the key ID. You also need the issuer ID, which is shown above the list of keys. The app must already exist under Apps in App Store Connect.
+
+On Android, it uploads the `.aab` from `dist/android` to the internal testing track of Google Play. The key is the JSON key of a Google Cloud service account that you invite to Play Console under Users and permissions, with permission to release to testing tracks. The first upload of a new app still goes through Play Console, which creates the app. If the app has never been published, Google Play keeps the release as a draft that you roll out in Play Console.
+
+To upload a build from somewhere else, name its file after the platform: `nativium submit ios path/to/App.ipa --key ...`.
+
+## Store privacy answers
+
+Apple asks what data your app collects in the App Privacy section of App Store Connect, and Google asks the same question in the Data safety form of Play Console. For each release build, `nativium build` writes a draft of those answers (`privacy.md` in `dist/ios` or `dist/android`) from the web APIs that your app's code calls. For each API that reads personal data, such as `navigator.geolocation` or `getUserMedia()`, the draft lists the store's data types and the lines that call it. Because the stores only ask about data that leaves the device, keep the data types that your app sends to a server and answer the rest of the form yourself.
+
+On iOS, the app's `Info.plist` sets `ITSAppUsesNonExemptEncryption` to `false`, so App Store Connect doesn't ask about export compliance for each build. HTTPS and the Web Crypto API are exempt. If your app uses other encryption, set the key to `true` in `ios.info`.
+
+## Open-source licenses
+
+The build writes `licenses.json` next to your app's other files. It lists the npm packages in your bundle, which Vite's [`build.license`](https://vite.dev/config/build-options#build-license) collects. On iOS and Android, it also lists the native code the app links: Nativium itself, Hermes, the Rust crates of the engine (such as Taffy and Wasmtime), the video and audio codecs that recording and playback use, the Swift packages of the iOS app (such as Nuke), and the Maven libraries of the Android app. For a Maven library, the entry holds the license name and URL from the library's POM file instead of the full text, as Google's `oss-licenses-plugin` does. Each entry has the shape of Vite's license metadata:
+
+```json
+{
+  "name": "taffy",
+  "version": "0.16.1",
+  "identifier": "MIT",
+  "text": "MIT License\n\nCopyright (c) 2018 Visly Inc. ..."
+}
+```
+
+The app serves the file at its origin, so one piece of code shows the licenses on every platform:
+
+```ts
+const response = await fetch(`${import.meta.env.BASE_URL}licenses.json`);
+const licenses = await response.json();
+```
+
+To name the file differently on the web, set `build.license` in your Vite config. Native builds always write `licenses.json`, which dev servers don't serve.
+
+## Stack traces
+
+A release app runs Hermes bytecode, so `error.stack` gives each frame a bytecode address instead of a source line and column:
+
+```
+Error: empty name
+    at check (address at main.js:1:4821)
+```
+
+The build writes a source map beside each bytecode file in `dist/native`, with `main.hbc.map` for `main.js` and one map for each chunk in `__nativium/chunks`. Use `nativium symbolicate` to map a stack back to your source with these maps. Give it a file that holds the stack, or pipe the stack in:
+
+```sh
+pnpm nativium symbolicate stack.txt
+```
+
+```
+Error: empty name
+    at check (src/lib/check.ts:4:31)
+```
+
+Keep `dist/native` for every build you release, because only the maps from the build that made the app fit its addresses.
+
+To read these stacks in an error service, upload the maps with the service's own tool when you release. Upload each map under the name of the script that the frames show: `main.hbc.map` as the map of `main.js`, and a chunk's map as the map of the chunk's URL. In every frame the line is 1 and the column is the address.
 
 ## Over-the-air updates
 
@@ -176,19 +271,19 @@ nativium({
 
 The keys for iOS:
 
-| Key               | What it sets                                                                                        |
-| ----------------- | --------------------------------------------------------------------------------------------------- |
-| `info`            | keys of `Info.plist`                                                                                |
-| `entitlements`    | entitlements                                                                                        |
-| `privacy`         | the privacy manifest                                                                                |
-| `packages`        | Swift packages (`url`, `from` or `exact`, and `products`)                                           |
-| `frameworks`      | system frameworks                                                                                   |
-| `resources`       | files and folders to copy into the app                                                              |
-| `settings`        | Xcode build settings                                                                                |
-| `backgroundModes` | what the app may do in the background, such as `audio`                                              |
-| `urlSchemes`      | URL schemes that open the app                                                                       |
-| `extensions`      | app extensions, each with a `kind` and a `sources` folder                                           |
-| `purposes`        | the `Info.plist` key of each permission that a [native module](native-modules#permissions) declares |
+| Key               | What it sets                                                                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `info`            | keys of `Info.plist`                                                                                                                                       |
+| `entitlements`    | entitlements                                                                                                                                               |
+| `privacy`         | the privacy manifest                                                                                                                                       |
+| `packages`        | Swift packages (`url`, `from` or `exact`, and `products`)                                                                                                  |
+| `frameworks`      | system frameworks                                                                                                                                          |
+| `resources`       | files and folders to copy into the app                                                                                                                     |
+| `settings`        | Xcode build settings                                                                                                                                       |
+| `backgroundModes` | what the app may do in the background, such as `audio`                                                                                                     |
+| `urlSchemes`      | URL schemes that open the app                                                                                                                              |
+| `extensions`      | app extensions, each with a `kind` and a `sources` folder, in one App Group with the app (see [`extensionStorage`](nativium-core-native#extensionstorage)) |
+| `purposes`        | the `Info.plist` key of each permission that a [native module](native-modules#permissions) declares                                                        |
 
 The keys for Android:
 

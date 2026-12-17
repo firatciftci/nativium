@@ -1,23 +1,24 @@
-import { render } from "@nativium/svelte/headless";
 import { describe, expect, it } from "vitest";
+import type { Headless } from "@nativium/core/headless";
 import { CloseWatcher } from "#dom/close-watchers";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
 import { AbortController } from "#web/events";
-import Dialogs from "./fixtures/Dialogs.svelte";
+import { launch } from "@nativium/core/headless";
+import Dialogs from "./fixtures/Dialogs.ts";
 
 type Options = ConstructorParameters<typeof CloseWatcher>[0];
 
 const viewport = { width: 390, height: 844 };
 
 function setup(): {
-  app: ReturnType<typeof render>;
+  app: Headless;
   activate: () => void;
   events: Array<string>;
   watch: (name: string, options?: Options) => CloseWatcher;
   back: () => boolean | undefined;
 } {
-  const app = render(Dialogs, { viewport });
+  const app = launch(Dialogs, { viewport });
   installWindow();
   const outside = app.find((element) => element.classList.contains("outside"));
   const events: Array<string> = [];

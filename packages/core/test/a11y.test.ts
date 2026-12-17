@@ -1,17 +1,18 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import type { AXNode, ReaderElement, ReaderTree } from "#a11y";
+import type { Headless } from "@nativium/core/headless";
 import { readerMismatches, walk } from "#a11y";
 import { installWindow } from "#dom/window";
 import { a11yChanges, nodeIdOf } from "#headless-internals";
-import A11y from "./fixtures/A11y.svelte";
-import Actions from "./fixtures/Actions.svelte";
-import Reading from "./fixtures/Reading.svelte";
-import Title from "./fixtures/Title.svelte";
+import { launch } from "@nativium/core/headless";
+import A11y from "./fixtures/A11y.ts";
+import Actions from "./fixtures/Actions.ts";
+import Reading from "./fixtures/Reading.ts";
+import Title from "./fixtures/Title.ts";
 
 installWindow();
 
-type App = ReturnType<typeof render>;
+type App = Headless;
 
 function byClass(app: App, name: string): HTMLElement {
   return app.find((element) =>
@@ -31,7 +32,7 @@ function named(root: AXNode, role: string, name: string): AXNode {
 }
 
 it("exposes roles, names, states, and viewport rects on the headless host", async () => {
-  const app = render(A11y);
+  const app = launch(A11y);
   const root = app.a11y();
   expect(root.role).toBe("RootWebArea");
   const save = named(root, "button", "Save 0");
@@ -54,7 +55,7 @@ it.each([
 ] as const)(
   "clicks like the platform browser's accessibility action on %s",
   async (profile, focused) => {
-    const app = render(A11y, { profile });
+    const app = launch(A11y, { profile });
     const field = byClass(app, "field");
     app.tap(field);
     expect(app.act(byClass(app, "save"), "click")).toBe(true);
@@ -68,7 +69,7 @@ it.each([
 );
 
 it("steps ranges, sets values, and toggles disclosure", async () => {
-  const app = render(A11y);
+  const app = launch(A11y);
   expect(app.act(byClass(app, "volume"), "increment")).toBe(true);
   expect(app.text(byClass(app, "volume-value"))).toBe("5");
   expect(app.text(byClass(app, "log"))).toBe("input change");
@@ -83,8 +84,30 @@ it("steps ranges, sets values, and toggles disclosure", async () => {
   await app.destroy();
 });
 
+it("sets a value the way an edit does, past a setter defined on the element", async () => {
+  const app = launch(A11y);
+  const field = byClass(app, "field") as HTMLInputElement;
+  const native = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(field) as object,
+    "value",
+  );
+  const tracked: Array<string> = [];
+  Object.defineProperty(field, "value", {
+    configurable: true,
+    get: () => native?.get?.call(field) as string,
+    set: (next: string) => {
+      tracked.push(next);
+      native?.set?.call(field, next);
+    },
+  });
+  expect(app.act(field, "setValue", "typed")).toBe(true);
+  expect(tracked).toEqual([]);
+  expect(field.value).toBe("typed");
+  await app.destroy();
+});
+
 it("reports only changed nodes after an update", async () => {
-  const app = render(A11y);
+  const app = launch(A11y);
   expect(a11yChanges(app).full).toBe(true);
   expect(a11yChanges(app).nodes.size).toBe(0);
   const menu = byClass(app, "menu");
@@ -99,7 +122,7 @@ it("reports only changed nodes after an update", async () => {
 });
 
 it("orders focus like sequential navigation in Chromium", async () => {
-  const app = render(A11y);
+  const app = launch(A11y);
   expect(
     app
       .focusOrder()
@@ -109,7 +132,7 @@ it("orders focus like sequential navigation in Chromium", async () => {
 });
 
 it("names the element each platform screen reader presents", async () => {
-  const app = render(A11y);
+  const app = launch(A11y);
   const root = app.a11y();
   expect(named(root, "button", "Save 0").kind).toBe("button");
   expect(named(root, "slider", "Volume").kind).toBe("adjustable");
@@ -120,7 +143,7 @@ it("names the element each platform screen reader presents", async () => {
 });
 
 it("moves focus in the core's focus order with Tab and marks it focus-visible", async () => {
-  const app = render(A11y);
+  const app = launch(A11y);
   expect(app.tab()).toBe(true);
   expect(app.focused()).toBe(byClass(app, "field"));
   expect(app.tab()).toBe(true);
@@ -133,7 +156,7 @@ it("moves focus in the core's focus order with Tab and marks it focus-visible", 
 });
 
 it("sends Escape to the focused element", async () => {
-  const app = render(A11y);
+  const app = launch(A11y);
   const save = byClass(app, "save");
   const keys: Array<string> = [];
   save.addEventListener("keydown", (event) => {
@@ -147,7 +170,7 @@ it("sends Escape to the focused element", async () => {
 });
 
 it("offers a context menu and aria-actions as accessibility actions", async () => {
-  const app = render(Actions);
+  const app = launch(Actions);
   const withMenu = (): Array<AXNode> =>
     [...walk(app.a11y())].filter((node) =>
       (node.actions ?? []).includes("showContextMenu"),
@@ -179,7 +202,7 @@ it("offers a context menu and aria-actions as accessibility actions", async () =
 });
 
 it("places the inline SVG children that the tree exposes", async () => {
-  const app = render(Actions);
+  const app = launch(Actions);
   const root = app.a11y();
   const chart = app.rect(byClass(app, "chart"));
   const bar = named(root, "graphics-symbol", "Bar");
@@ -238,7 +261,7 @@ function platformReader(root: AXNode): ReaderTree {
 }
 
 it("checks the platform's reading order, list containers, and actions", async () => {
-  const app = render(Reading);
+  const app = launch(Reading);
   const root = app.a11y();
   const reader = platformReader(root);
   expect(readerMismatches(root, reader)).toEqual([]);
@@ -278,7 +301,7 @@ it("checks the platform's reading order, list containers, and actions", async ()
 });
 
 it("names the root after the document title, as Chromium does", async () => {
-  const app = render(Title);
+  const app = launch(Title);
   expect(app.a11y().name).toBe("Inbox (0)");
   app.tap(byClass(app, "more"));
   expect(app.a11y().name).toBe("Inbox (1)");
@@ -421,7 +444,7 @@ it("presents a list marker as its own element and keeps its item apart when the 
 });
 
 it("keeps a modal dialog focusable but not clickable, as Chrome does", async () => {
-  const app = render(Title);
+  const app = launch(Title);
   document.body.innerHTML =
     '<dialog><div tabindex="0">Card</div><button>Close</button></dialog>';
   document.querySelector("dialog")?.showModal();
@@ -438,7 +461,7 @@ it("keeps a modal dialog focusable but not clickable, as Chrome does", async () 
 });
 
 it("marks only the root of an editing host as editable and gives a focusable separator its value, as Chrome does", () => {
-  const app = render(Title);
+  const app = launch(Title);
   document.body.innerHTML =
     '<div contenteditable="true" aria-label="Note">Some <b>bold</b> text</div><div role="separator" tabindex="0" aria-valuenow="30" aria-label="Resizer"></div><div role="separator" aria-label="Divider"></div>';
   const nodes = [...walk(app.a11y())];
@@ -809,4 +832,98 @@ it("accepts text that the platform stitches into one element, as Safari does", (
     'text "beta" is missing from the screen reader tree',
     'swiping forward reaches the end where the document has text "beta"',
   ]);
+});
+
+function stop(): void {}
+
+function shadowButton(body: HTMLElement): () => void {
+  const host = document.createElement("div");
+  body.append(host);
+  host.attachShadow({ mode: "open" }).innerHTML = "<button>Count</button>";
+  return stop;
+}
+
+it("puts accessibility focus on a focused control inside a shadow root", async () => {
+  const app = launch(shadowButton, { profile: "android" });
+  const button = document
+    .querySelector("div")
+    ?.shadowRoot?.querySelector("button");
+  if (button == null) throw new Error("the shadow root has no button");
+  expect(app.act(button, "click")).toBe(true);
+  expect(a11yChanges(app).focus).toBe(nodeIdOf(button));
+  await app.destroy();
+});
+
+function editors(body: HTMLElement): () => void {
+  body.innerHTML = `<div contenteditable="true" role="textbox"><div>// sum</div><div style="white-space: pre">  return a;</div><div>}<br>end</div></div><div contenteditable="true"><h2>Title</h2><ul><li><p>one</p></li></ul><p>two</p></div>`;
+  return stop;
+}
+
+it("gives an editing host the value Chromium's innerText gives it", async () => {
+  const app = launch(editors);
+  const values = [...walk(app.a11y())]
+    .filter((node) => node.editable === true)
+    .map((node) => node.value);
+  expect(values).toEqual([
+    "// sum\n  return a;\n}\nend",
+    "Title\n\n• one\n\ntwo",
+  ]);
+  await app.destroy();
+});
+
+it("presents an empty focusable generic as a reading stop when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      { id: 2, role: "generic", name: "", focusable: true, children: [] },
+      { id: 3, role: "generic", name: "", children: [] },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [{ id: 2, kind: "none", label: "", frame: [0, 0, 0, 0] }],
+        next: [2],
+        previous: [2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+  const container = reader.containers[0];
+  if (container != null) container.elements = [];
+  expect(readerMismatches(root, reader)).toEqual([
+    ' "" is missing from the screen reader tree',
+  ]);
+});
+
+it("leaves an unnamed graphics symbol out of a screen reader that collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      { id: 2, role: "graphics-symbol", kind: "image", name: "", children: [] },
+      { id: 3, role: "StaticText", kind: "text", name: "End" },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [{ id: 3, kind: "text", label: "End", frame: [0, 0, 0, 0] }],
+        next: [3],
+        previous: [3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
 });

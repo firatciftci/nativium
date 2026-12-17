@@ -1,8 +1,9 @@
+import { hasFamily } from "#native/linked";
 import { permissionsChanged } from "#native/permissions";
 import type { PolicyList } from "./csp.ts";
 import type { NetworkReading } from "./device.native.ts";
-import "./common.ts";
 import type { ModuleRecord } from "./modules.ts";
+import "./common.ts";
 import type {
   RegistrationInfo,
   VersionInfo,
@@ -25,6 +26,7 @@ import {
   Event,
   EVENT_OWNER,
   EventTarget,
+  exposeSecureMembers,
   handlerTarget,
   hasListeners,
   MessageEvent,
@@ -35,6 +37,7 @@ import {
 import { isTrustworthy } from "./fetch.ts";
 import { FileReaderSync } from "./file-reader.ts";
 import { installFileSystem } from "./file-system.ts";
+import { FontFace, FontFaceSet, workerFonts } from "./font-faces.ts";
 import { FileList } from "./form-data.ts";
 import { exposeInterfaces, idl, illegal } from "./idl.ts";
 import {
@@ -57,6 +60,7 @@ import {
   SERVICE,
   setRuntimeURL,
   STORAGE,
+  TRANSFORM,
 } from "./messaging.ts";
 import {
   evaluateModule,
@@ -86,6 +90,7 @@ import {
 } from "./push-objects.ts";
 import { rejectionTracker, trackRejections } from "./rejections.ts";
 import { relayEvent } from "./relay.ts";
+import { reportingGlobals } from "./reporting.ts";
 import { localService } from "./service-worker-local.ts";
 import { serviceObjects } from "./service-worker-objects.ts";
 import {
@@ -286,6 +291,9 @@ export function installWorkerScope(): void {
       close: () => {},
     });
     const {
+      BackgroundFetchManager,
+      BackgroundFetchRecord,
+      BackgroundFetchRegistration,
       NavigationPreloadManager,
       PeriodicSyncManager,
       ServiceWorkerRegistration,
@@ -296,6 +304,9 @@ export function installWorkerScope(): void {
       "cookies",
     );
     const exposed = {
+      BackgroundFetchManager,
+      BackgroundFetchRecord,
+      BackgroundFetchRegistration,
       Notification,
       PushManager,
       PushSubscription,
@@ -401,7 +412,17 @@ export function installWorkerScope(): void {
   policyState.current = () => workerPolicies;
   policyState.response = settings.responsePolicies ?? [];
   define("SecurityPolicyViolationEvent", SecurityPolicyViolationEvent);
+  for (const [name, value] of Object.entries(reportingGlobals))
+    define(name, value);
   define("FileReaderSync", FileReaderSync);
+  define("FontFace", FontFace);
+  define("FontFaceSet", FontFaceSet);
+  const fonts = workerFonts();
+  Object.defineProperty(WorkerGlobalScope.prototype, "fonts", {
+    get: () => fonts,
+    enumerable: true,
+    configurable: true,
+  });
   define("WorkerGlobalScope", WorkerGlobalScope);
   define(
     service != null
@@ -477,7 +498,7 @@ export function installWorkerScope(): void {
   }
   installWebAssembly();
   const loadGPU = native.webgpu;
-  if (loadGPU != null) {
+  if (loadGPU != null && hasFamily("webgpu")) {
     const get = function (this: object): unknown {
       if (!navigators.has(this)) throw illegal();
       const webgpu = part("webgpu");
@@ -511,6 +532,19 @@ export function installWorkerScope(): void {
         ],
   );
   define("navigator", new WorkerNavigator(WORKER_NAVIGATOR));
+  const hasWebRTC =
+    settings.webrtc === true &&
+    native.webrtc != null &&
+    !isShared &&
+    service == null;
+  if (hasWebRTC)
+    defineFrom("webrtc", [
+      "RTCDataChannel",
+      "RTCEncodedAudioFrame",
+      "RTCEncodedVideoFrame",
+      "RTCRtpScriptTransformer",
+      "RTCTransformEvent",
+    ]);
 
   function changed(kind: unknown, value: unknown): void {
     if (kind === "network") {
@@ -597,6 +631,17 @@ export function installWorkerScope(): void {
         hold(() => receiveService(data, ports));
         break;
       }
+      case TRANSFORM: {
+        hold(() => {
+          const opened = open(data, ports);
+          if (opened != null)
+            part("webrtc").startTransformer(opened.data, (event) => {
+              trust(event);
+              dispatch(scope, event);
+            });
+        });
+        break;
+      }
       case MESSAGE: {
         hold(() => receive(data, ports));
         break;
@@ -644,14 +689,22 @@ export function installWorkerScope(): void {
   define("WorkerLocation", WorkerLocation);
   define("CustomEvent", CustomEvent);
   define("PromiseRejectionEvent", PromiseRejectionEvent);
+  define("MessageEvent", MessageEvent);
   define("FileList", FileList);
+  exposeSecureMembers(isSecure());
   shapeWorkerScope(
     WorkerGlobalScope.prototype,
     { self: globalThis, origin: href.origin, isSecureContext: isSecure() },
     service == null
       ? {
           name: settings.name,
-          handlers: isShared ? ["onconnect"] : ["onmessage", "onmessageerror"],
+          handlers: isShared
+            ? ["onconnect"]
+            : [
+                "onmessage",
+                "onmessageerror",
+                ...(hasWebRTC ? ["onrtctransform"] : []),
+              ],
           report: isShared ? null : reportError,
         }
       : null,

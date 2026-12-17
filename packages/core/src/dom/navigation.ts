@@ -1,5 +1,6 @@
 import type { Host } from "#host";
 import type { LinkNavigation, SNDocument, SNElement } from "#renderer";
+import type { DOMStringList } from "#web/dom-string-list";
 import type { FormData } from "#web/form-data";
 import { afterEntry } from "#dev/state";
 import {
@@ -11,16 +12,21 @@ import {
   nativeHost,
   navigationHooks,
   ownerOf,
+  scheduleFlush,
   scrollToFragment,
   setFragmentTarget,
 } from "#renderer";
+import { leaveApp } from "#web/auth";
 import { runClassicScript } from "#web/classic-script";
 import { deserialize, serialize, serializeMessage } from "#web/clone";
+import { deliverCrashReports, rememberCrashURL } from "#web/crash-reporting";
 import { isAllowedInline } from "#web/csp";
 import { whileUnloading } from "#web/dialogs";
+import { domStringList } from "#web/dom-string-list";
 import {
   AbortController,
   AbortSignal,
+  beforeUnloadEvent,
   dispatch,
   DOMException,
   ErrorEvent,
@@ -416,7 +422,9 @@ class SessionHistory {
   }
 
   save(): void {
+    scheduleFlush();
     if (!this.isTop || this.isPrivate || this.hasLeft) return;
+    rememberCrashURL(this.current.url.href);
     const saved: Saved = {
       entries: this.entries.map((entry) => savedEntry(entry)),
       index: this.index,
@@ -1569,6 +1577,7 @@ type NavigateParams = {
   natural: ((isDeferred: boolean) => void) | null;
   crossDocument: (() => void) | null;
   isStaying?: boolean;
+  hasUAVisualTransition?: boolean;
 };
 
 function navigateFrom(
@@ -1638,6 +1647,7 @@ function runNavigation(owner: SessionHistory, params: NavigateParams): void {
     info: tracker?.info,
     sourceElement: params.sourceElement,
     cancelable: params.cancelable,
+    hasUAVisualTransition: params.hasUAVisualTransition === true,
   });
   navigates.of(event).navigable = owner;
   const ongoing: Ongoing = { event, tracker, controller, transition: null };
@@ -1804,6 +1814,7 @@ function commitTraverse(
   target: Entry,
   step: number,
   isDeferred: boolean,
+  hasUAVisualTransition: boolean,
 ): void {
   if (!owner.entries.includes(target)) return;
   const previous = owner.current;
@@ -1817,7 +1828,12 @@ function commitTraverse(
     previous.url.hash !== target.url.hash;
   if (isHashChange) setFragmentTarget(fragmentOf(owner, target.url)[1]);
   const finish = (): void => {
-    owner.host.fire(new PopStateEvent("popstate", { state: target.state }));
+    owner.host.fire(
+      new PopStateEvent("popstate", {
+        state: target.state,
+        hasUAVisualTransition,
+      }),
+    );
     if (isHashChange) queueHashChange(owner, previous.url, target.url);
   };
   if (isDeferred) finish();
@@ -1825,7 +1841,7 @@ function commitTraverse(
 }
 
 function beforeUnload(owner: SessionHistory): void {
-  owner.host.fire(new Event("beforeunload", { cancelable: true }));
+  owner.host.fire(beforeUnloadEvent());
 }
 
 function startDocument(
@@ -2089,13 +2105,18 @@ function changesAt(step: number): Array<[SessionHistory, Entry]> {
   return changes;
 }
 
-function traverseStep(step: number, isUser: boolean): void {
+function traverseStep(
+  step: number,
+  isUser: boolean,
+  hasUAVisualTransition = false,
+): void {
   const changes = changesAt(step);
   if (changes.length === 0 && joint.steps[step] != null) {
     joint.step = step;
     topSession().save();
   }
-  for (const [owner, entry] of changes) traverse(owner, entry, step, isUser);
+  for (const [owner, entry] of changes)
+    traverse(owner, entry, step, isUser, hasUAVisualTransition);
 }
 
 function traverse(
@@ -2103,13 +2124,14 @@ function traverse(
   target: Entry,
   step: number,
   isUser: boolean,
+  hasUAVisualTransition = false,
 ): void {
   const { view } = owner;
   if (!owner.entries.includes(target) || target === owner.current) return;
   if (view.ongoing != null) {
     abortOngoing(view);
     microtask(() => {
-      traverse(owner, target, step, isUser);
+      traverse(owner, target, step, isUser, hasUAVisualTransition);
     });
     return;
   }
@@ -2131,6 +2153,7 @@ function traverse(
     sourceElement: null,
     formData: null,
     downloadRequest: null,
+    hasUAVisualTransition,
   };
   if (!destination.sameDocument) {
     if (owner.isTop) beforeUnload(owner);
@@ -2156,7 +2179,7 @@ function traverse(
     return;
   }
   const commit = (isDeferred: boolean): void => {
-    commitTraverse(owner, target, step, isDeferred);
+    commitTraverse(owner, target, step, isDeferred, hasUAVisualTransition);
   };
   runNavigation(owner, {
     ...base,
@@ -2168,9 +2191,13 @@ function traverse(
   });
 }
 
-function traverseBy(delta: number, isUser = false): void {
+function traverseBy(
+  delta: number,
+  isUser = false,
+  hasUAVisualTransition = false,
+): void {
   setTimeout(() => {
-    traverseStep(joint.step + delta, isUser);
+    traverseStep(joint.step + delta, isUser, hasUAVisualTransition);
   }, 0);
 }
 
@@ -2362,10 +2389,18 @@ function locationOf(target: unknown): View {
   return views.slot(target as Location);
 }
 
+const ancestorLists = new WeakMap<object, DOMStringList>();
+
 class LocationMembers {
-  get ancestorOrigins(): Array<string> {
+  get ancestorOrigins(): DOMStringList {
+    const known = ancestorLists.get(this);
+    if (known != null) return known;
     const { owner } = locationOf(this);
-    return owner.isTop ? [] : [topSession().current.url.origin];
+    const list = domStringList(
+      owner.isTop ? [] : [topSession().current.url.origin],
+    );
+    ancestorLists.set(this, list);
+    return list;
   }
 
   get href(): string {
@@ -2501,7 +2536,9 @@ const session = new SessionHistory(
     },
     leave: () => {},
     open: (url) => {
-      connected().openURL?.(url.href);
+      leaveApp(url, (arrival) => {
+        navigateTo(session, arrival, { handling: "auto" });
+      });
     },
     isInitial: () => false,
     isLoaded: () => true,
@@ -2524,10 +2561,14 @@ export function hasHistoryEntry(delta: number): boolean {
   return joint.steps[joint.step + delta] != null;
 }
 
-export function didNavigateBack(): boolean {
+export function didNavigateBack(hasUAVisualTransition = false): boolean {
   if (joint.step === 0) return false;
-  traverseBy(-1, true);
+  traverseBy(-1, true, hasUAVisualTransition);
   return true;
+}
+
+export function historyStep(): number {
+  return joint.step;
 }
 
 function navigableOf(source: SNElement): SessionHistory {
@@ -2564,6 +2605,9 @@ export function persistPageState(): void {
 
 export function installNavigation(): void {
   wasDiscarded();
+  setTimeout(() => {
+    void deliverCrashReports();
+  }, 0);
   startSession(isPrerendering());
   beforeActivation(() => {
     startSession(false);
@@ -2578,6 +2622,9 @@ export function installNavigation(): void {
         link,
         referrer: referrerOf(ownerOf(link.source)),
       });
+  };
+  navigationHooks.leave = (href) => {
+    session.host.open(new URL(href));
   };
   navigationHooks.focusChanged = () => {
     for (const owner of [session, ...openFrames])

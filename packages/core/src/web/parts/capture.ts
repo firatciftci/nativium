@@ -1,9 +1,11 @@
+import { nativeHost } from "#connection";
 import { hasFamily, useFamily } from "#native/linked";
 import {
   ensurePermission,
   registerPermission,
   sourceState,
 } from "#native/permissions";
+import Capture from "#web/capture.native";
 import {
   dispatch,
   DOMException,
@@ -53,9 +55,16 @@ const DEFAULT_WIDTH = 640;
 const DEFAULT_HEIGHT = 480;
 const PROCESSED_RATE = 48_000;
 const LATENCY = 0.01;
+const ANDROID_LATENCY = { max: 0.032, min: 0.02 };
 const SAMPLE_SIZE = 16;
 const ANY: Range = { min: -Infinity, max: Infinity };
-const ECHO_CANCELLATION = [true, false, "remote-only", "all"];
+const ECHO_CANCELLATION: Set<unknown> = new Set([
+  true,
+  false,
+  "remote-only",
+  "all",
+]);
+const MAX_STRING = 500;
 const SUPPORTED = [
   "aspectRatio",
   "autoGainControl",
@@ -146,16 +155,31 @@ const FAKE_DEVICES = [
   fake("audiooutput", "fake_audio_output_2", "Fake Audio Output 2"),
 ];
 
-function listed(): Array<CaptureDevice> {
-  const found = tracks();
-  if (found.isFakeCapture === true) return FAKE_DEVICES;
-  return found.captureDevices?.() ?? [];
+function hasCapture(): boolean {
+  return Capture.supported && hasFamily("media-capture");
 }
+
+function listed(): Array<CaptureDevice> {
+  if (tracks().isFakeCapture === true) return FAKE_DEVICES;
+  return hasCapture() ? Capture.sources() : [];
+}
+
+const turned = new Set<number>();
 
 function open(device: CaptureDevice, request: CaptureRequest): number {
   const found = tracks();
-  if (found.isFakeCapture !== true || found.fakeCapture == null)
-    return found.captureOpen?.(device.id, request) ?? 0;
+  if (found.isFakeCapture !== true || found.fakeCapture == null) {
+    if (!hasCapture()) return 0;
+    const id = Capture.open(device.id, request);
+    const { width, height } = found.settings(id);
+    if (
+      width !== height &&
+      width === request.height &&
+      height === request.width
+    )
+      turned.add(id);
+    return id;
+  }
   return found.fakeCapture(
     device.kind === "videoinput" ? 1 : 0,
     request.width,
@@ -164,6 +188,18 @@ function open(device: CaptureDevice, request: CaptureRequest): number {
     request.sampleRate,
     request.channelCount,
   );
+}
+
+function reconfigure(id: number, request: CaptureRequest): void {
+  const found = tracks();
+  if (found.isFakeCapture === true)
+    found.fakeReconfigure?.(
+      id,
+      request.width,
+      request.height,
+      request.frameRate,
+    );
+  else if (hasCapture()) Capture.reconfigure(id, request);
 }
 
 const errors = new WeakMap<object, string>();
@@ -215,16 +251,33 @@ function choices(value: unknown): {
   return { exact: null, ideal: list(value) };
 }
 
+function asFlag(value: unknown): boolean | null {
+  if (typeof value === "boolean") return value;
+  return ECHO_CANCELLATION.has(value) ? true : null;
+}
+
 function flag(value: unknown): {
   exact: boolean | null;
   ideal: boolean | null;
 } {
-  if (typeof value === "boolean") return { exact: null, ideal: value };
-  if (!isObject(value)) return { exact: null, ideal: null };
-  return {
-    exact: typeof value.exact === "boolean" ? value.exact : null,
-    ideal: typeof value.ideal === "boolean" ? value.ideal : null,
-  };
+  if (!isObject(value) || Array.isArray(value))
+    return { exact: null, ideal: asFlag(value) };
+  return { exact: asFlag(value.exact), ideal: asFlag(value.ideal) };
+}
+
+function echoMode(value: unknown): string | null {
+  const given = isObject(value) ? (value.exact ?? value.ideal) : value;
+  return typeof given === "string" && ECHO_CANCELLATION.has(given)
+    ? given
+    : null;
+}
+
+function hasLongString(value: unknown): boolean {
+  if (typeof value === "string") return value.length > MAX_STRING;
+  if (!isObject(value)) return false;
+  for (const entry of Object.values(value))
+    if (hasLongString(entry)) return true;
+  return false;
 }
 
 function distance(actual: number, ideal: number | null): number {
@@ -352,7 +405,7 @@ function identity(
   const value = values[key];
   if (value == null) return null;
   const { exact } = choices(constraint);
-  return exact == null || exact.includes(value);
+  return exact == null || (value !== "" && exact.includes(value));
 }
 
 function canApplyVideo(
@@ -552,6 +605,7 @@ function selectVideo(
         settings: {
           aspectRatio: width / height,
           deviceId: device.deviceId,
+          ...(device.facing !== "" && { facingMode: device.facing }),
           frameRate,
           groupId: device.groupId,
           height,
@@ -561,6 +615,8 @@ function selectVideo(
         request: {
           width,
           height,
+          sourceWidth: nativeWidth ?? width,
+          sourceHeight: nativeHeight ?? height,
           frameRate,
           sampleRate: 0,
           channelCount: 0,
@@ -671,6 +727,8 @@ function selectAudio(
         request: {
           width: 0,
           height: 0,
+          sourceWidth: 0,
+          sourceHeight: 0,
           frameRate: 0,
           sampleRate,
           channelCount,
@@ -711,20 +769,24 @@ function capabilities(device: Device, isTrack: boolean): Dict {
     };
   }
   const [rate = PROCESSED_RATE, channels = 1] = device.formats[0] ?? [];
+  const isAndroid =
+    tracks().isFakeCapture !== true && nativeHost()?.platform === "android";
   const audio: Dict = {
     autoGainControl: [true, false],
     deviceId: device.deviceId,
-    echoCancellation: [...ECHO_CANCELLATION],
+    echoCancellation: isAndroid ? [true, false] : [...ECHO_CANCELLATION],
     groupId: device.groupId,
     noiseSuppression: [true, false],
     sampleSize: { max: SAMPLE_SIZE, min: SAMPLE_SIZE },
-    voiceIsolation: [false],
+    voiceIsolation: isAndroid ? [true, false] : [false],
   };
   if (!isTrack) return audio;
   return {
     ...audio,
     channelCount: { max: channels, min: 1 },
-    latency: { max: LATENCY, min: LATENCY },
+    latency: isAndroid
+      ? { max: ANDROID_LATENCY.max, min: ANDROID_LATENCY.min }
+      : { max: LATENCY, min: LATENCY },
     sampleRate: {
       max: Math.max(rate, PROCESSED_RATE),
       min: Math.min(rate, PROCESSED_RATE),
@@ -838,7 +900,17 @@ function info(kind: string, device: Device | null): MediaDeviceInfo {
 function captureTrack(selected: Selected, id: number): MediaStreamTrack {
   const init = (current: Selected): TrackInit => ({
     label: current.device.label,
-    settings: () => ({ ...current.device.settings, ...current.settings }),
+    settings: () => {
+      const settings = { ...current.device.settings, ...current.settings };
+      if (!turned.has(id)) return settings;
+      const { width, height } = settings;
+      return {
+        ...settings,
+        width: height,
+        height: width,
+        aspectRatio: Number(height) / Number(width),
+      };
+    },
     capabilities: () => ({
       ...current.device.capabilities,
       ...capabilities(current.device, true),
@@ -846,6 +918,8 @@ function captureTrack(selected: Selected, id: number): MediaStreamTrack {
     cloned: () => init({ ...current }),
     constraints: normalized(current.constraints),
     apply: (given) => {
+      if (hasLongString(given))
+        throw new OverconstrainedError("", "Cannot parse constraints");
       try {
         Object.assign(
           current,
@@ -853,6 +927,8 @@ function captureTrack(selected: Selected, id: number): MediaStreamTrack {
             ? selectVideo([current.device], given, current)
             : selectAudio([current.device], given, current),
         );
+        if (current.device.kind === "videoinput")
+          reconfigure(id, current.request);
       } catch (error) {
         if (error instanceof OverconstrainedError)
           throw new OverconstrainedError(
@@ -890,11 +966,18 @@ function select(
     const ofKind = found.filter((device) => device.kind === kind);
     if (ofKind.length === 0)
       throw new DOMException("Requested device not found", "NotFoundError");
-    picks.push(
+    const pick =
       kind === "audioinput"
         ? selectAudio(ofKind, wanted)
-        : selectVideo(ofKind, wanted),
-    );
+        : selectVideo(ofKind, wanted);
+    const mode = echoMode(wanted.echoCancellation);
+    if (
+      kind === "audioinput" &&
+      mode != null &&
+      pick.settings.echoCancellation === true
+    )
+      pick.settings.echoCancellation = mode;
+    picks.push(pick);
   }
   return picks;
 }
@@ -946,6 +1029,8 @@ export class MediaDevices extends EventTarget {
       throw new TypeError(
         `${PREFIX}At least one of audio and video must be requested`,
       );
+    if (hasLongString(audio) || hasLongString(video))
+      throw new TypeError(`${PREFIX}Constraint string too long.`);
     useFamily("media-capture");
     if (audio != null) await ensurePermission("microphone");
     if (video != null) await ensurePermission("camera");
@@ -973,8 +1058,8 @@ idl(MediaDevices);
 const installed: { devices: MediaDevices | null } = { devices: null };
 
 function watch(target: MediaDevices): void {
-  const found = tracks();
-  found.watchDevices?.(() => {
+  if (!hasCapture()) return;
+  Capture.on("changed", () => {
     void devices().then((list) => {
       const known = JSON.stringify(
         list.map((device) => [device.kind, device.deviceId, device.label]),
@@ -996,7 +1081,9 @@ function permissions(found: TrackHost): void {
     isAsking: boolean,
   ): Promise<"granted" | "denied" | "prompt"> => {
     if (found.isFakeCapture === true) return "granted";
-    return found.capturePermission?.(name, isAsking) ?? "denied";
+    if (!hasCapture() || (name !== "camera" && name !== "microphone"))
+      return "denied";
+    return Capture.permission(name, isAsking);
   };
   for (const name of ["camera", "microphone"])
     registerPermission(name, {

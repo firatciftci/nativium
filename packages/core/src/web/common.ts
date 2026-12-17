@@ -1,6 +1,7 @@
+import type { Host } from "#host";
 import "./early-globals.ts";
 import "core-js/modules/es.array.from-async.js";
-import type { Host } from "#host";
+import { hasFamily } from "#native/linked";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
 import { structuredClone } from "./clone.ts";
@@ -67,6 +68,12 @@ if (globalThis.URL !== URL) installObjectURLs(globalThis.URL);
 define("URLSearchParams", URLSearchParams);
 defineFrom("urlpattern", ["URLPattern"]);
 registerLazyHostType("MediaSourceHandle", () => part("mse"));
+for (const name of [
+  "RTCDataChannel",
+  "RTCEncodedAudioFrame",
+  "RTCEncodedVideoFrame",
+])
+  registerLazyHostType(name, () => part("webrtc"));
 define("structuredClone", structuredClone);
 define("Headers", Headers);
 define("Request", Request);
@@ -111,70 +118,72 @@ define("File", File);
 define("FormData", FormData);
 define("FileReader", FileReader);
 for (const [name, value] of Object.entries(canvasGlobals)) define(name, value);
-defineFrom("webgl", [
-  "WebGLRenderingContext",
-  "WebGL2RenderingContext",
-  "WebGLActiveInfo",
-  "WebGLBuffer",
-  "WebGLContextEvent",
-  "WebGLFramebuffer",
-  "WebGLObject",
-  "WebGLProgram",
-  "WebGLQuery",
-  "WebGLRenderbuffer",
-  "WebGLSampler",
-  "WebGLShader",
-  "WebGLShaderPrecisionFormat",
-  "WebGLSync",
-  "WebGLTexture",
-  "WebGLTransformFeedback",
-  "WebGLUniformLocation",
-  "WebGLVertexArrayObject",
-]);
+if (hasFamily("gl"))
+  defineFrom("webgl", [
+    "WebGLRenderingContext",
+    "WebGL2RenderingContext",
+    "WebGLActiveInfo",
+    "WebGLBuffer",
+    "WebGLContextEvent",
+    "WebGLFramebuffer",
+    "WebGLObject",
+    "WebGLProgram",
+    "WebGLQuery",
+    "WebGLRenderbuffer",
+    "WebGLSampler",
+    "WebGLShader",
+    "WebGLShaderPrecisionFormat",
+    "WebGLSync",
+    "WebGLTexture",
+    "WebGLTransformFeedback",
+    "WebGLUniformLocation",
+    "WebGLVertexArrayObject",
+  ]);
 
-defineFrom("webgpu", [
-  "GPU",
-  "GPUAdapter",
-  "GPUAdapterInfo",
-  "GPUBindGroup",
-  "GPUBindGroupLayout",
-  "GPUBuffer",
-  "GPUBufferUsage",
-  "GPUCanvasContext",
-  "GPUColorWrite",
-  "GPUCommandBuffer",
-  "GPUCommandEncoder",
-  "GPUCompilationInfo",
-  "GPUCompilationMessage",
-  "GPUComputePassEncoder",
-  "GPUComputePipeline",
-  "GPUDevice",
-  "GPUDeviceLostInfo",
-  "GPUError",
-  "GPUExternalTexture",
-  "GPUInternalError",
-  "GPUMapMode",
-  "GPUOutOfMemoryError",
-  "GPUPipelineError",
-  "GPUPipelineLayout",
-  "GPUQuerySet",
-  "GPUQueue",
-  "GPURenderBundle",
-  "GPURenderBundleEncoder",
-  "GPURenderPassEncoder",
-  "GPURenderPipeline",
-  "GPUSampler",
-  "GPUShaderModule",
-  "GPUShaderStage",
-  "GPUSupportedFeatures",
-  "GPUSupportedLimits",
-  "GPUTexture",
-  "GPUTextureUsage",
-  "GPUTextureView",
-  "GPUUncapturedErrorEvent",
-  "GPUValidationError",
-  "WGSLLanguageFeatures",
-]);
+if (hasFamily("webgpu"))
+  defineFrom("webgpu", [
+    "GPU",
+    "GPUAdapter",
+    "GPUAdapterInfo",
+    "GPUBindGroup",
+    "GPUBindGroupLayout",
+    "GPUBuffer",
+    "GPUBufferUsage",
+    "GPUCanvasContext",
+    "GPUColorWrite",
+    "GPUCommandBuffer",
+    "GPUCommandEncoder",
+    "GPUCompilationInfo",
+    "GPUCompilationMessage",
+    "GPUComputePassEncoder",
+    "GPUComputePipeline",
+    "GPUDevice",
+    "GPUDeviceLostInfo",
+    "GPUError",
+    "GPUExternalTexture",
+    "GPUInternalError",
+    "GPUMapMode",
+    "GPUOutOfMemoryError",
+    "GPUPipelineError",
+    "GPUPipelineLayout",
+    "GPUQuerySet",
+    "GPUQueue",
+    "GPURenderBundle",
+    "GPURenderBundleEncoder",
+    "GPURenderPassEncoder",
+    "GPURenderPipeline",
+    "GPUSampler",
+    "GPUShaderModule",
+    "GPUShaderStage",
+    "GPUSupportedFeatures",
+    "GPUSupportedLimits",
+    "GPUTexture",
+    "GPUTextureUsage",
+    "GPUTextureView",
+    "GPUUncapturedErrorEvent",
+    "GPUValidationError",
+    "WGSLLanguageFeatures",
+  ]);
 
 if (native?.tracks != null) {
   defineFrom("mediastream", [
@@ -191,10 +200,14 @@ if (native?.tracks != null) {
   ]);
 }
 
-if (native?.tracks != null && native.recorder != null)
+if (
+  native?.tracks != null &&
+  native.recorder != null &&
+  hasFamily("media-recorder")
+)
   defineFrom("recorder", ["BlobEvent", "MediaRecorder"]);
 
-if (native?.audio != null)
+if (native?.audio != null && hasFamily("audio"))
   defineFrom("webaudio", [
     "AnalyserNode",
     "AudioBuffer",
@@ -235,7 +248,7 @@ if (native?.audio != null)
     "Worklet",
   ]);
 
-if (native?.webrtc != null)
+if (native?.webrtc != null && native.worker == null && hasFamily("webrtc"))
   defineFrom("webrtc", [
     "RTCCertificate",
     "RTCDTMFSender",
@@ -243,6 +256,8 @@ if (native?.webrtc != null)
     "RTCDataChannel",
     "RTCDataChannelEvent",
     "RTCDtlsTransport",
+    "RTCEncodedAudioFrame",
+    "RTCEncodedVideoFrame",
     "RTCError",
     "RTCErrorEvent",
     "RTCIceCandidate",
@@ -251,6 +266,7 @@ if (native?.webrtc != null)
     "RTCPeerConnectionIceErrorEvent",
     "RTCPeerConnectionIceEvent",
     "RTCRtpReceiver",
+    "RTCRtpScriptTransform",
     "RTCRtpSender",
     "RTCRtpTransceiver",
     "RTCSctpTransport",

@@ -24,14 +24,13 @@
     "reason": "Native text views draw their own grammar underline and don't let apps style it.",
     "fallback": "The core parses it, and the system underline stays."
   },
-  "selector::autofill": {
-    "class": "PLATFORM",
-    "reason": "iOS doesn't tell apps when it autofills a field.",
-    "fallback": "It matches on Android and never matches on iOS."
-  },
   "selector::xr-overlay": {
     "class": "PLATFORM",
     "reason": "Native apps have no WebXR DOM overlay.",
     "fallback": "It never matches."
+  },
+  "value:appearance base": {
+    "class": "BEYOND",
+    "reason": "Chromium has it only behind its experimental web platform features flag. Nativium uses it to draw its native components from their HTML parts on every platform (see NOTES.md)."
   }
 }

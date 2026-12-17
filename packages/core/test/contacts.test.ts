@@ -1,6 +1,6 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 type Manager = {
   select: (...args: Array<unknown>) => Promise<Array<Record<string, unknown>>>;
@@ -20,7 +20,7 @@ async function outcome(promise: Promise<unknown>): Promise<unknown> {
 }
 
 it("asks for a user gesture and opens the picker with the requested properties", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   expect(await contacts().getProperties()).toEqual([
     "email",
     "name",
@@ -95,7 +95,7 @@ it("asks for a user gesture and opens the picker with the requested properties",
 });
 
 it("resolves an empty list on cancel and rejects when the picker can't open", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   app.tap(app.byText("Count: 0"));
   const canceled = contacts().select(["email"]);
   await new Promise((resolve) => setTimeout(resolve, 0));

@@ -58,6 +58,7 @@ import {
 import {
   cloneAttribute,
   installNodeMembers,
+  invalidCharacter,
   qualifyName,
 } from "./dom/node-members.ts";
 import { installObservable } from "./dom/observable.ts";
@@ -130,6 +131,7 @@ import Device from "./web/device.native.ts";
 import Editor from "./web/editor.native.ts";
 import {
   accelerator,
+  BeforeUnloadEvent,
   CompositionEvent,
   consumeActivation,
   ContentVisibilityAutoStateChangeEvent,
@@ -149,6 +151,7 @@ import {
   int32,
   isHandlerProperty,
   KeyboardEvent,
+  legacyEvent,
   LISTENER_CHANGED,
   MessageEvent,
   MouseEvent,
@@ -158,6 +161,7 @@ import {
   scroll,
   setShadows,
   SubmitEvent,
+  TextEvent,
   ToggleEvent,
   Touch,
   TouchEvent,
@@ -181,8 +185,8 @@ import Storage from "./web/storage.native.ts";
 import System from "./web/system.native.ts";
 import { trustedString } from "./web/trusted-types.ts";
 
-const LEGACY_EVENTS = new Map<string, typeof Event | string>([
-  ["beforeunloadevent", "BeforeUnloadEvent"],
+const LEGACY_EVENTS = new Map<string, object | string>([
+  ["beforeunloadevent", BeforeUnloadEvent],
   ["compositionevent", CompositionEvent],
   ["customevent", CustomEvent],
   ["devicemotionevent", "DeviceMotionEvent"],
@@ -200,7 +204,7 @@ const LEGACY_EVENTS = new Map<string, typeof Event | string>([
   ["mouseevents", MouseEvent],
   ["storageevent", "StorageEvent"],
   ["svgevents", Event],
-  ["textevent", "TextEvent"],
+  ["textevent", TextEvent],
   ["touchevent", TouchEvent],
   ["transitionevent", "TransitionEvent"],
   ["uievent", UIEvent],
@@ -381,6 +385,7 @@ export class ElementSet {
 }
 
 const validated = new ElementSet();
+const sheetElements = new ElementSet();
 const validation = { isStale: false };
 
 const watched = new Map<string, ElementSet>();
@@ -427,6 +432,7 @@ export type DialogHooks = {
   isBlocked: (element: SNElement) => boolean;
   didInvoke: (button: SNElement) => boolean;
   didRequestClose: () => boolean;
+  canRequestClose: () => boolean;
   pointerDown: (target: SNElement, point: Point) => void;
   pointerUp: (target: SNElement, point: Point) => void;
   submitDialog: (form: SNElement, submitter: SNElement | null) => void;
@@ -456,7 +462,9 @@ export type LinkNavigation = {
 export const navigationHooks: {
   navigate: ((href: string, navigation: LinkNavigation) => void) | null;
   focusChanged: (() => void) | null;
-} = { navigate: null, focusChanged: null };
+  open: ((href: string, target: string) => void) | null;
+  leave: ((href: string) => void) | null;
+} = { navigate: null, focusChanged: null, open: null, leave: null };
 
 export const capabilityHooks: {
   activate: ((element: SNElement, event: MouseEvent) => void) | null;
@@ -467,6 +475,10 @@ export const capabilityHooks: {
 
 export function didRequestClose(): boolean {
   return dialogs.hooks?.didRequestClose() ?? false;
+}
+
+export function canRequestClose(): boolean {
+  return dialogs.hooks?.canRequestClose() ?? false;
 }
 
 export const frameHooks = {
@@ -800,8 +812,7 @@ class Bridge {
     }
     if (!isQuery && this.isUnsettled) {
       this.isUnsettled = false;
-      settle(isScheduled);
-      resnap(isScheduled);
+      resnap(isScheduled, settle(isScheduled));
     }
     for (const listener of flushEnding) listener();
   }
@@ -929,7 +940,8 @@ function emitState(element: SNElement): void {
       slots(element).selectedState |
       slots(element).expandedState |
       slots(element).rootState |
-      slots(element).grantedState,
+      slots(element).grantedState |
+      slots(element).autofillState,
   );
 }
 
@@ -1216,6 +1228,7 @@ class ElementSlots extends NodeSlots {
   definedState = 0;
   layerState = 0;
   grantedState = 0;
+  autofillState = 0;
   customName: string | null = null;
   registry: object | null | undefined = undefined;
   association: FormAssociation | null = null;
@@ -2731,6 +2744,7 @@ export class SNElement extends SNNode {
   }
 
   submit(): void {
+    commitAutofill();
     formSubmitted(this, null);
   }
 
@@ -3470,7 +3484,6 @@ reflect(SNElement.prototype, {
   step: "string",
   pattern: "string",
   accept: "string",
-  hidden: "boolean",
   inert: "boolean",
   readOnly: "boolean",
   required: "boolean",
@@ -3479,6 +3492,28 @@ reflect(SNElement.prototype, {
   noValidate: "boolean",
   formNoValidate: "boolean",
   open: "boolean",
+});
+
+function hiddenAttribute(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value === "number")
+    return value === 0 || Number.isNaN(value) ? null : "";
+  if (typeof value === "boolean") return value ? "" : null;
+  const text = String(value);
+  if (text.toLowerCase() === "until-found") return "until-found";
+  return text === "" ? null : "";
+}
+
+Object.defineProperty(SNElement.prototype, "hidden", {
+  configurable: true,
+  get(this: SNElement): boolean | string {
+    const value = slots(this).attributes.get("hidden");
+    if (value == null) return false;
+    return value.toLowerCase() === "until-found" ? "until-found" : true;
+  },
+  set(this: SNElement, value: unknown) {
+    writeAttribute(this, "hidden", hiddenAttribute(value));
+  },
 });
 
 export const VOID_TAGS = new Set([
@@ -4525,11 +4560,13 @@ function newElement(
 ): SNElement {
   if (namespace === SVG_NAMESPACE && SMIL_TAGS.has(tag))
     smilPresence.isPresent = true;
-  return Reflect.construct(
+  const element = Reflect.construct<[number, string, string | null], SNElement>(
     SNElement,
     [nodeId, tag, namespace],
     interfaces.of(tag, namespace),
   );
+  if (tag === "style" || tag === "link") sheetElements.add(element);
+  return element;
 }
 
 export const html = bridge.register(newElement(HTML_ID, "html"));
@@ -4592,8 +4629,9 @@ function offsetOf(
 
 export function textQuery<Result>(
   request: Record<string, unknown>,
+  isSettled = true,
 ): Result | null {
-  bridge.flush();
+  bridge.flush(false, !isSettled);
   const result = nativeHost()?.text?.(JSON.stringify(request));
   return result == null ? null : (JSON.parse(result) as Result | null);
 }
@@ -4654,7 +4692,7 @@ export function paintSelection(
   active: Record<"light" | "dark", [string | null, string]>,
   inactive: Record<"light" | "dark", [string, string]>,
 ): void {
-  textQuery({ op: "selection", parts, active, inactive });
+  textQuery({ op: "selection", parts, active, inactive }, false);
 }
 
 export const textHooks: {
@@ -4929,6 +4967,11 @@ export class SNDocument extends EventTarget {
   createElement(given: unknown, options?: unknown): SNElement {
     const name = String(given);
     const { customName, registry } = creationOptions(options, "createElement");
+    if (name === "" || invalidCharacter(name, true) != null)
+      throw new DOMException(
+        `${executing("createElement", "Document")}The tag name provided ('${name}') is not a valid name.`,
+        "InvalidCharacterError",
+      );
     const { contentType } = slots(this);
     const isHTML = contentType === "text/html";
     return createdIn(this, () =>
@@ -5112,7 +5155,8 @@ export class SNDocument extends EventTarget {
         `Failed to execute 'createEvent' on 'Document': The provided event type ('${text}') is invalid.`,
         "NotSupportedError",
       );
-    const event = Reflect.construct(type, [""]) as Event;
+    const event =
+      legacyEvent(found) ?? (Reflect.construct(type, [""]) as Event);
     eventSlot(event).isInitialized = false;
     return event;
   }
@@ -5636,12 +5680,12 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
 }
 
 function copyChildren(from: SNNode, to: SNElement | SNFragment): void {
-  for (const child of nodesOf(from))
-    insertNode(
-      to,
-      cloneOf(child, true, creating.owner ?? ownerOf(child)),
-      null,
-    );
+  for (const child of nodesOf(from)) {
+    const copy = cloneNow(child, true) as SNChild;
+    attach(to, copy, null);
+    optionsInserted(copy);
+    bridge.emit(OP.insert, slots(to).nodeId, slots(copy).nodeId, NONE);
+  }
 }
 
 Object.setPrototypeOf(SNDocument.prototype, SNNode.prototype);
@@ -6487,6 +6531,7 @@ function resnapScroller(
   landing: Landing,
   at: number,
   scrollAt: number,
+  anchoredAt?: number,
 ): void {
   if (landing.removed === true) {
     snapEvents.delete(scroller);
@@ -6498,7 +6543,16 @@ function resnapScroller(
       changing: landing.x == null ? null : `${landing.block} ${landing.inline}`,
       change: null,
     });
-  const isMoving = didSnapTo(scroller, landing);
+  const isMoving = didSnapTo(scroller, landing) || anchoredAt != null;
+  if (anchoredAt != null) {
+    const target = scrollTarget(scroller);
+    frames.queue = frames.queue.filter(
+      (queued) =>
+        queued.at !== anchoredAt ||
+        queued.target !== target ||
+        queued.event.type !== "scroll",
+    );
+  }
   if (landing.deferred === true) snapChange(scroller, landing, at);
   else snapChanging(scroller, landing, at);
   if (isMoving) queueScroll(scroller, "scroll", scrollAt);
@@ -6532,16 +6586,17 @@ async function shapeAccess(url: string): Promise<void> {
   }
 }
 
-function settle(isScheduled: boolean): void {
+function settle(isScheduled: boolean): Map<SNElement, number> {
   const settled = askCore({ op: "settled" }) as {
     anchored: Array<{ id: number; x: number; y: number }>;
     shapes: Array<string>;
     skips: Skips;
   } | null;
-  if (settled == null) return;
+  if (settled == null) return new Map();
   for (const url of settled.shapes) void shapeAccess(url);
-  applyAnchoring(isScheduled, settled.anchored);
+  const anchored = applyAnchoring(isScheduled, settled.anchored);
   dispatchSkips(settled.skips);
+  return anchored;
 }
 
 type Skips = { watching: boolean; changes: Array<[number, boolean]> };
@@ -6562,8 +6617,9 @@ function dispatchSkips({ watching, changes }: Skips): void {
 function applyAnchoring(
   isScheduled: boolean,
   adjusted: Array<{ id: number; x: number; y: number }>,
-): void {
-  if (adjusted.length === 0) return;
+): Map<SNElement, number> {
+  const anchored = new Map<SNElement, number>();
+  if (adjusted.length === 0) return anchored;
   const at =
     isScheduled || frames.isInside
       ? frames.index + (isScheduled && !frames.isInside ? 2 : 1)
@@ -6574,10 +6630,12 @@ function applyAnchoring(
     slots(scroller).scrollPosition = { x, y };
     nativeHost()?.scrollTo?.(slots(scroller).nodeId, x, y);
     queueScroll(scroller, "scroll", at);
+    anchored.set(scroller, at);
   }
+  return anchored;
 }
 
-function resnap(isScheduled: boolean): void {
+function resnap(isScheduled: boolean, anchored: Map<SNElement, number>): void {
   const landings = askCore({ op: "resnap" });
   if (!Array.isArray(landings)) return;
   const at = frames.index + (isScheduled && !frames.isInside ? 2 : 1);
@@ -6590,6 +6648,7 @@ function resnap(isScheduled: boolean): void {
         landing,
         at,
         landing.deferred === true ? deferredAt : at,
+        anchored.get(scroller),
       );
   }
 }
@@ -7245,10 +7304,19 @@ function renderedText(element: SNElement): string {
 }
 
 export function* descendants(root: SNParent): Generator<SNElement> {
-  for (const child of nodesOf(root)) {
-    if (!(child instanceof SNElement)) continue;
-    yield child;
-    yield* descendants(child);
+  const rest: Array<SNChild | null> = [];
+  let child = slots(root).first;
+  for (;;) {
+    while (child == null) {
+      if (rest.length === 0) return;
+      child = rest.pop() ?? null;
+    }
+    const { next } = slots(child);
+    if (child instanceof SNElement) {
+      yield child;
+      rest.push(next);
+      child = slots(child).first;
+    } else child = next;
   }
 }
 
@@ -7456,8 +7524,16 @@ function rawValueOf(element: SNElement): string {
   return slots(element).attributes.get("value") ?? "";
 }
 
+const AUTOFILL_STATE = 268_435_456;
+const autofill: {
+  isFilling: boolean;
+  awaited: { form: SNElement; url: string } | null;
+} = { isFilling: false, awaited: null };
+
 function setLiveValue(element: SNElement, text: string): void {
   const previous = rawValueOf(element);
+  if (previous !== text || autofill.isFilling)
+    setAutofilled(element, autofill.isFilling);
   slots(element).isValueDirty = true;
   slots(element).dirtyValue = text;
   if (previous === text) return;
@@ -7964,14 +8040,23 @@ function sheetTextChanged(parent: SNParent | null): void {
     sheetOwners.changed(parent);
 }
 
+function sheetOwnersIn(node: SNElement): Array<SNElement> {
+  const found: Array<SNElement> = [];
+  if (sheetElements.size <= 16)
+    for (const element of sheetElements)
+      if (element !== node && isShadowIncluding(node, element))
+        found.push(element);
+  if (sheetElements.size <= 16 && found.length < 2) return found;
+  const elements =
+    shadows.count === 0 ? descendants(node) : shadowIncluding(node);
+  return [...elements].filter(isSheetOwner);
+}
+
 function styleChanged(node: SNNode): void {
   scheduleFocusFixup();
   if (node instanceof SNElement && slots(node).tag !== "style") {
     if (slots(node).tag === "link") sheetOwners.changed(node);
-    const elements =
-      shadows.count === 0 ? descendants(node) : shadowIncluding(node);
-    for (const element of elements)
-      if (isSheetOwner(element)) sheetOwners.changed(element);
+    for (const element of sheetOwnersIn(node)) sheetOwners.changed(element);
     return;
   }
   let current: SNNode | null = node;
@@ -8308,7 +8393,7 @@ function followLink(anchor: SNElement, isUser: boolean): void {
       url.protocol === "data:" ||
       url.origin === here.origin);
   if (!isDownload && target !== "" && target !== "_self") {
-    nativeHost()?.openURL?.(url.href);
+    navigationHooks.open?.(url.href, target);
     return;
   }
   navigationHooks.navigate?.(url.href, {
@@ -8326,7 +8411,7 @@ function followLink(anchor: SNElement, isUser: boolean): void {
       : url.origin === here.origin
         ? null
         : () => {
-            nativeHost()?.openURL?.(url.href);
+            navigationHooks.leave?.(url.href);
             return null;
           },
   });
@@ -9257,10 +9342,13 @@ function createEvent(type: string, fired: FireInit): Event {
       });
     }
     case "pointer": {
+      const pointerInit = { ...init, pointerType: "touch", isPrimary: true };
+      if (type !== "pointermove") return new PointerEvent(type, pointerInit);
+      const coalesced = new PointerEvent(type, pointerInit);
+      trust(coalesced);
       return new PointerEvent(type, {
-        ...init,
-        pointerType: "touch",
-        isPrimary: true,
+        ...pointerInit,
+        coalescedEvents: [coalesced],
       });
     }
     case "mouse": {
@@ -9482,11 +9570,11 @@ function focusElement(
   if (isSelectable(next)) selectFocused(next, isFromHost);
   focus.isEdited = false;
   if (isKeyboard) focus.isPointer = false;
+  hostFocus(next, FOCUS);
   setFocusState(
     next,
     FOCUS | (!focus.isPointer || isTextControl(next) ? FOCUS_VISIBLE : 0),
   );
-  hostFocus(next, FOCUS);
   if (!isFromHost && isTextControl(next)) host?.focus?.(slots(next).nodeId);
   fire(next, "focus", { relatedTarget: previous });
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });
@@ -9591,7 +9679,34 @@ function submit(form: SNElement, submitter: SNElement | null): void {
     composed: submitter != null,
     submitter,
   });
-  if (!event.defaultPrevented) formSubmitted(form, submitter);
+  if (event.defaultPrevented) {
+    awaitSubmission(form);
+    return;
+  }
+  commitAutofill();
+  formSubmitted(form, submitter);
+}
+
+function commitAutofill(): void {
+  autofill.awaited = null;
+  nativeHost()?.commitAutofill?.();
+}
+
+function awaitSubmission(form: SNElement): void {
+  if (nativeHost()?.commitAutofill == null) return;
+  if (autofill.awaited == null)
+    beforeFlush(function check() {
+      const { awaited } = autofill;
+      if (awaited == null) {
+        flushStarting.delete(check);
+        return;
+      }
+      if (awaited.form.isConnected && awaited.url === roots().document.URL)
+        return;
+      flushStarting.delete(check);
+      commitAutofill();
+    });
+  autofill.awaited = { form, url: roots().document.URL };
 }
 
 function resetControl(element: SNElement): void {
@@ -9625,6 +9740,7 @@ function reset(form: SNElement): void {
       continue;
     }
     resetControl(element);
+    setAutofilled(element, false);
     slots(element).isUserEdited = false;
     slots(element).hasUserValidity = false;
   }
@@ -10912,8 +11028,22 @@ function accessibilityClick(target: SNElement): void {
   click(target, true, { ...at, pointerId: 1, pointerType: "touch" });
 }
 
-function setControlValue(element: SNElement, value: string): void {
-  element.value = value;
+function setControlValue(
+  element: SNElement,
+  value: string,
+  isAutofill = false,
+): void {
+  autofill.isFilling = isAutofill;
+  try {
+    Reflect.set(
+      Object.getPrototypeOf(element) as object,
+      "value",
+      value,
+      element,
+    );
+  } finally {
+    autofill.isFilling = false;
+  }
   slots(element).isUserEdited = true;
   fire(element, "input", { bubbles: true });
   fireChange(element);
@@ -11009,7 +11139,18 @@ function didToggle(element: SNElement): boolean {
   return true;
 }
 
-function didSetValue(element: SNElement, value: string): boolean {
+function setAutofilled(element: SNElement, isAutofilled: boolean): void {
+  const state = isAutofilled ? AUTOFILL_STATE : 0;
+  if (slots(element).autofillState === state) return;
+  slots(element).autofillState = state;
+  emitState(element);
+}
+
+function didSetValue(
+  element: SNElement,
+  value: string,
+  isAutofill = false,
+): boolean {
   if (
     element.disabled ||
     slots(element).attributes.has("readonly") ||
@@ -11020,7 +11161,7 @@ function didSetValue(element: SNElement, value: string): boolean {
     )
   )
     return false;
-  setControlValue(element, value);
+  setControlValue(element, value, isAutofill);
   return true;
 }
 
@@ -11037,7 +11178,8 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     decrement: (element) => didStepRange(element, -1),
     expand: didToggle,
     collapse: didToggle,
-    setValue: didSetValue,
+    setValue: (element, value) => didSetValue(element, value),
+    autofill: (element, value) => didSetValue(element, value, true),
     paste: didPaste,
     history: didChangeHistory,
     scrollUp: (element, share) => didScrollPage(element, 0, -1, share),

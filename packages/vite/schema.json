@@ -88,6 +88,9 @@
         },
         "pushService": {
           "type": "boolean"
+        },
+        "storeKit": {
+          "type": "string"
         }
       },
       "additionalProperties": false

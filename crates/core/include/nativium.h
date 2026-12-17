@@ -9,45 +9,26 @@ typedef struct FontBox FontBox;
 
 typedef struct SnCodec SnCodec;
 
+typedef struct SnCommit SnCommit;
+
 typedef struct SnCore SnCore;
 
 typedef struct SnImageSink SnImageSink;
 
+typedef struct SnNodeData SnNodeData;
+
 typedef struct SnPathSink SnPathSink;
 
-typedef struct {
-  const float *ptr;
-  size_t len;
-} SnFloats;
+typedef struct SnSvgImage SnSvgImage;
 
-typedef struct {
-  const uint32_t *ptr;
-  size_t len;
-  bool valid;
-} SnIds;
-
-typedef struct {
-  const uint8_t *verbs;
-  size_t verb_count;
-  const float *points;
-  size_t point_count;
-  float transform[6];
-  uint8_t rule;
-} SnSvgPath;
-
-typedef struct {
-  const SnSvgPath *paths;
-  size_t count;
-  const size_t *levels;
-  size_t level_count;
-} SnClip;
-
-typedef struct {
-  const uint8_t *alpha;
-  uint32_t width;
-  uint32_t height;
-  float rect[4];
-} SnMask;
+typedef bool (*SnMeasureView)(void *context,
+                              uint32_t node,
+                              float known_width,
+                              float known_height,
+                              float available_width,
+                              float available_height,
+                              float font_size,
+                              float *out);
 
 typedef struct {
   float width;
@@ -106,11 +87,192 @@ typedef struct {
 } SnEnv;
 
 typedef struct {
+  uint32_t restyled;
+  uint32_t built;
+  uint32_t laid_out;
+  uint32_t measured;
+  uint32_t reused;
+  uint32_t placed;
+  uint32_t full;
+  uint32_t accessible;
+  uint32_t sent;
+} SnStats;
+
+typedef struct {
+  const float *ptr;
+  size_t len;
+} SnFloats;
+
+typedef struct {
+  const uint32_t *ptr;
+  size_t len;
+  bool valid;
+} SnIds;
+
+typedef struct {
   float r;
   float g;
   float b;
   float a;
 } SnColor;
+
+typedef struct {
+  SnStr url;
+  SnStr format;
+  bool local;
+} SnFontSource;
+
+typedef struct {
+  SnStr family;
+  const SnFontSource *sources;
+  size_t source_count;
+  float weight[2];
+  uint8_t style;
+  float oblique[2];
+  float stretch[2];
+  const uint32_t *ranges;
+  size_t range_count;
+  uint8_t display;
+} SnFontFace;
+
+typedef struct {
+  const SnFontFace *faces;
+  size_t count;
+  uint32_t generation;
+} SnFontFaces;
+
+typedef bool (*SnLocalFontLookup)(SnStr name);
+
+typedef struct {
+  SnColor color;
+  float offset;
+} SnStop;
+
+typedef struct {
+  uint8_t kind;
+  SnStr url;
+  float origin[4];
+  float position[4];
+  uint8_t size_mode;
+  float size[2];
+  float tile[4];
+  float step[2];
+  uint8_t repeat[2];
+  uint8_t clip;
+  float start[2];
+  float end[2];
+  float center[2];
+  float radius[2];
+  float angle;
+  const SnStop *stops;
+  size_t stop_count;
+  float resolution;
+  uint8_t blend;
+  bool pixelated;
+  bool unoriented;
+} SnLayer;
+
+typedef struct {
+  SnLayer layer;
+  float area[4];
+  float slice[4];
+  uint8_t percent[4];
+  bool fill;
+  float widths[4];
+  uint8_t repeat[2];
+  float scale;
+} SnBorderImage;
+
+typedef struct {
+  uint8_t kind;
+  const float *data;
+  size_t len;
+} SnRoundedDashes;
+
+typedef struct {
+  float from[2];
+  float to[2];
+  float width;
+  float intervals[2];
+  uint8_t kind;
+  uint8_t dot_count;
+  float dots[2][4];
+} SnBorderLine;
+
+typedef struct {
+  const uint8_t *ptr;
+  size_t len;
+} SnBytes;
+
+typedef void (*SnWake)(void *context);
+
+typedef struct {
+  uint32_t port;
+  SnStr json;
+  SnBytes data;
+  const uint32_t *ports;
+  size_t count;
+} SnDelivery;
+
+typedef struct {
+  SnStr kind;
+  SnBytes data;
+} SnBlob;
+
+typedef SnMeasured (*SnTextPath)(void *context,
+                                 SnStr text,
+                                 const SnFont *font,
+                                 bool rtl,
+                                 SnPathSink *sink);
+
+typedef struct {
+  void *context;
+  bool (*decode)(void *context, const uint8_t *data, size_t len, SnImageSink *sink);
+  bool (*encode)(void *context,
+                 const uint8_t *rgba,
+                 uint32_t width,
+                 uint32_t height,
+                 uint8_t kind,
+                 float quality,
+                 SnImageSink *sink);
+} SnImageCodec;
+
+typedef struct {
+  uint32_t width;
+  uint32_t height;
+  uint64_t version;
+} SnCanvasInfo;
+
+typedef struct {
+  float natural_width;
+  float natural_height;
+  float width;
+  float height;
+  float ratio;
+} SnImageSize;
+
+typedef struct {
+  uint32_t node;
+  float x;
+  float y;
+} SnPrintRoot;
+
+typedef struct {
+  uint32_t page;
+  float x;
+  float y;
+  float width;
+  float height;
+  float baseline;
+  SnStr text;
+  SnFont font;
+  SnColor color;
+} SnPageMargin;
+
+typedef struct {
+  const SnPageMargin *ptr;
+  size_t len;
+} SnPageMargins;
 
 typedef struct {
   uint32_t id;
@@ -195,18 +357,6 @@ typedef struct {
 } SnChanges;
 
 typedef struct {
-  uint32_t restyled;
-  uint32_t built;
-  uint32_t laid_out;
-  uint32_t measured;
-  uint32_t reused;
-  uint32_t placed;
-  uint32_t full;
-  uint32_t accessible;
-  uint32_t sent;
-} SnStats;
-
-typedef struct {
   uint32_t node;
   uint8_t property;
   uint32_t count;
@@ -226,29 +376,62 @@ typedef struct {
 } SnTracks;
 
 typedef struct {
-  SnStr url;
-  SnStr format;
-  bool local;
-} SnFontSource;
+  const uint8_t *verbs;
+  size_t verb_count;
+  const float *points;
+  size_t point_count;
+  float transform[6];
+  uint8_t rule;
+} SnSvgPath;
 
 typedef struct {
-  SnStr family;
-  const SnFontSource *sources;
-  size_t source_count;
-  float weight[2];
-  uint8_t style;
-  float oblique[2];
-  float stretch[2];
-  const uint32_t *ranges;
-  size_t range_count;
-  uint8_t display;
-} SnFontFace;
+  uint8_t kind;
+  SnColor color;
+  float start[2];
+  float end[2];
+  float radius;
+  float start_radius;
+  float transform[6];
+  uint8_t spread;
+  const SnStop *stops;
+  size_t stop_count;
+  const uint8_t *pixels;
+  uint32_t pixel_width;
+  uint32_t pixel_height;
+} SnSvgPaint;
 
 typedef struct {
-  const SnFontFace *faces;
+  uint8_t kind;
+  uint32_t node;
+  SnSvgPath path;
+  SnSvgPaint paint;
+  float width;
+  uint8_t cap;
+  uint8_t join;
+  float miter;
+  const float *dashes;
+  size_t dash_count;
+  float dash_offset;
+  float opacity;
+  const SnSvgPath *clips;
+  size_t clip_count;
+  float rect[4];
+  const uint8_t *pixels;
+  uint32_t pixel_width;
+  uint32_t pixel_height;
+  const uint8_t *text;
+  size_t text_len;
+  uint8_t align;
+  bool slice;
+  SnFont font;
+  SnSvgPaint stroke_paint;
+} SnSvgCommand;
+
+typedef struct {
+  const SnSvgCommand *commands;
   size_t count;
-  uint32_t generation;
-} SnFontFaces;
+  uint64_t key;
+} SnSvg;
 
 typedef struct {
   float x;
@@ -258,35 +441,6 @@ typedef struct {
   SnColor color;
   bool inset;
 } SnShadow;
-
-typedef struct {
-  SnColor color;
-  float offset;
-} SnStop;
-
-typedef struct {
-  uint8_t kind;
-  SnStr url;
-  float origin[4];
-  float position[4];
-  uint8_t size_mode;
-  float size[2];
-  float tile[4];
-  float step[2];
-  uint8_t repeat[2];
-  uint8_t clip;
-  float start[2];
-  float end[2];
-  float center[2];
-  float radius[2];
-  float angle;
-  const SnStop *stops;
-  size_t stop_count;
-  float resolution;
-  uint8_t blend;
-  bool pixelated;
-  bool unoriented;
-} SnLayer;
 
 typedef struct {
   uint8_t kind;
@@ -302,17 +456,6 @@ typedef struct {
   float intervals[2];
   SnColor color;
 } SnEdge;
-
-typedef struct {
-  SnLayer layer;
-  float area[4];
-  float slice[4];
-  uint8_t percent[4];
-  bool fill;
-  float widths[4];
-  uint8_t repeat[2];
-  float scale;
-} SnBorderImage;
 
 typedef struct {
   const SnShadow *shadows;
@@ -376,144 +519,18 @@ typedef struct {
 } SnTextPaint;
 
 typedef struct {
-  uint8_t kind;
-  const float *data;
-  size_t len;
-} SnRoundedDashes;
-
-typedef struct {
-  float from[2];
-  float to[2];
-  float width;
-  float intervals[2];
-  uint8_t kind;
-  uint8_t dot_count;
-  float dots[2][4];
-} SnBorderLine;
-
-typedef struct {
-  uint8_t kind;
-  SnColor color;
-  float start[2];
-  float end[2];
-  float radius;
-  float start_radius;
-  float transform[6];
-  uint8_t spread;
-  const SnStop *stops;
-  size_t stop_count;
-  const uint8_t *pixels;
-  uint32_t pixel_width;
-  uint32_t pixel_height;
-} SnSvgPaint;
-
-typedef struct {
-  uint8_t kind;
-  uint32_t node;
-  SnSvgPath path;
-  SnSvgPaint paint;
-  float width;
-  uint8_t cap;
-  uint8_t join;
-  float miter;
-  const float *dashes;
-  size_t dash_count;
-  float dash_offset;
-  float opacity;
-  const SnSvgPath *clips;
-  size_t clip_count;
-  float rect[4];
-  const uint8_t *pixels;
-  uint32_t pixel_width;
-  uint32_t pixel_height;
-  const uint8_t *text;
-  size_t text_len;
-  uint8_t align;
-  bool slice;
-  SnFont font;
-  SnSvgPaint stroke_paint;
-} SnSvgCommand;
-
-typedef struct {
-  const SnSvgCommand *commands;
+  const SnSvgPath *paths;
   size_t count;
-  uint64_t key;
-} SnSvg;
+  const size_t *levels;
+  size_t level_count;
+} SnClip;
 
 typedef struct {
-  const uint8_t *ptr;
-  size_t len;
-} SnBytes;
-
-typedef void (*SnWake)(void *context);
-
-typedef struct {
-  uint32_t port;
-  SnStr json;
-  SnBytes data;
-  const uint32_t *ports;
-  size_t count;
-} SnDelivery;
-
-typedef struct {
-  SnStr kind;
-  SnBytes data;
-} SnBlob;
-
-typedef SnMeasured (*SnTextPath)(void *context,
-                                 SnStr text,
-                                 const SnFont *font,
-                                 bool rtl,
-                                 SnPathSink *sink);
-
-typedef struct {
-  void *context;
-  bool (*decode)(void *context, const uint8_t *data, size_t len, SnImageSink *sink);
-  bool (*encode)(void *context,
-                 const uint8_t *rgba,
-                 uint32_t width,
-                 uint32_t height,
-                 uint8_t kind,
-                 float quality,
-                 SnImageSink *sink);
-} SnImageCodec;
-
-typedef struct {
+  const uint8_t *alpha;
   uint32_t width;
   uint32_t height;
-  uint64_t version;
-} SnCanvasInfo;
-
-typedef struct {
-  float natural_width;
-  float natural_height;
-  float width;
-  float height;
-  float ratio;
-} SnImageSize;
-
-typedef struct {
-  uint32_t node;
-  float x;
-  float y;
-} SnPrintRoot;
-
-typedef struct {
-  uint32_t page;
-  float x;
-  float y;
-  float width;
-  float height;
-  float baseline;
-  SnStr text;
-  SnFont font;
-  SnColor color;
-} SnPageMargin;
-
-typedef struct {
-  const SnPageMargin *ptr;
-  size_t len;
-} SnPageMargins;
+  float rect[4];
+} SnMask;
 
 typedef struct {
   void *context;
@@ -588,13 +605,7 @@ typedef float ColorMatrix[20];
 extern "C" {
 #endif // __cplusplus
 
-SnFloats sn_core_pieces(SnCore *core, uint32_t id);
-
-SnIds sn_core_stale_captures(SnCore *core);
-
-SnClip sn_core_clip(SnCore *core, uint32_t id);
-
-SnMask sn_core_mask(SnCore *core, uint32_t id);
+void sn_core_set_view_measure(SnCore *core, void *context, SnMeasureView measure);
 
 SnCore *sn_core_new(void *context, SnMeasure measure, SnCarets carets);
 
@@ -607,8 +618,6 @@ bool sn_core_apply(SnCore *core,
                    size_t string_count);
 
 void sn_core_set_env(SnCore *core, SnEnv env);
-
-SnChanges sn_core_changes(SnCore *core);
 
 SnStats sn_core_stats(SnCore *core);
 
@@ -631,8 +640,6 @@ SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);
 uint32_t sn_core_tick(SnCore *core, double now);
 
 uint32_t sn_core_tick_scrolled(SnCore *core, double now);
-
-SnTracks sn_core_tracks(SnCore *core);
 
 void sn_core_task(SnCore *core, double start, double end, bool rendering);
 
@@ -666,9 +673,7 @@ SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
 int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector, uint32_t scope);
 
-SnColor sn_core_background_color(SnCore *core, uint32_t id);
-
-SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
+SnColor sn_core_theme_color(SnCore *core);
 
 uint32_t sn_core_resizer_at(SnCore *core, uint32_t surface, float x, float y);
 
@@ -688,8 +693,6 @@ SnStr sn_core_fonts(SnCore *core);
 
 void sn_core_set_font_status(SnCore *core, uint32_t index, uint8_t status);
 
-SnStr sn_core_wanted_images(SnCore *core);
-
 void sn_core_set_image(SnCore *core,
                        SnStr url,
                        uint32_t width,
@@ -702,22 +705,13 @@ void sn_core_invalidate_fonts(SnCore *core);
 
 SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
 
+size_t sn_font_data(SnStr url, uint8_t *out, size_t capacity);
+
+void sn_set_local_fonts(SnLocalFontLookup lookup);
+
+size_t sn_local_font(SnStr name, uint8_t *out, size_t capacity, uint32_t *face);
+
 SnIds sn_core_font_coverage(SnCore *core, const uint8_t *data, size_t len);
-
-bool sn_core_svg_filter(SnCore *core,
-                        uint32_t id,
-                        uint32_t index,
-                        float x,
-                        float y,
-                        float w,
-                        float h,
-                        uint32_t width,
-                        uint32_t height,
-                        uint8_t *pixels);
-
-SnPaint sn_core_paint(SnCore *core, uint32_t id);
-
-SnTextPaint sn_core_text_paint(SnCore *core, uint32_t id);
 
 size_t sn_border_image_pieces(const SnBorderImage *image, float width, float height, float *out);
 
@@ -748,13 +742,7 @@ bool sn_border_line(bool dotted,
                     float scale,
                     SnBorderLine *out);
 
-SnSvg sn_core_svg(SnCore *core, uint32_t id);
-
-SnSvg sn_core_svg_image(SnCore *core, uint32_t id, float width, float height);
-
 SnBytes sn_core_a11y_tree(SnCore *core);
-
-SnBytes sn_core_a11y_changes(SnCore *core);
 
 SnIds sn_core_a11y_focus_order(SnCore *core);
 
@@ -863,8 +851,6 @@ void sn_core_begin_print(SnCore *core,
 
 SnPrintRoot sn_core_print_root(SnCore *core);
 
-SnChanges sn_core_print_changes(SnCore *core);
-
 SnFloats sn_core_page_geometry(SnCore *core);
 
 SnIds sn_core_page_repeats(SnCore *core);
@@ -872,6 +858,60 @@ SnIds sn_core_page_repeats(SnCore *core);
 SnPageMargins sn_core_page_margins(SnCore *core);
 
 void sn_core_end_print(SnCore *core);
+
+SnCommit *sn_core_commit(SnCore *core, bool changes, bool tracks);
+
+SnCommit *sn_core_print_commit(SnCore *core);
+
+void sn_commit_free(SnCommit *commit);
+
+SnChanges sn_commit_changes(const SnCommit *commit);
+
+const SnNodeData *sn_commit_node_data(const SnCommit *commit, size_t index);
+
+SnIds sn_commit_stale_captures(const SnCommit *commit);
+
+SnStr sn_commit_wanted_images(const SnCommit *commit);
+
+SnTracks sn_commit_tracks(const SnCommit *commit);
+
+SnBytes sn_commit_a11y(const SnCommit *commit);
+
+bool sn_commit_a11y_full(const SnCommit *commit);
+
+void sn_core_set_reader(SnCore *core, bool on);
+
+SnSvgImage *sn_core_svg_image(SnCore *core, uint32_t id, float width, float height);
+
+SnSvg sn_svg_image_svg(const SnSvgImage *image);
+
+void sn_svg_image_free(SnSvgImage *image);
+
+void sn_node_data_release(const SnNodeData *data);
+
+SnPaint sn_node_data_paint(const SnNodeData *data);
+
+bool sn_node_data_svg_filter(const SnNodeData *data,
+                             uint32_t index,
+                             float x,
+                             float y,
+                             float w,
+                             float h,
+                             uint32_t width,
+                             uint32_t height,
+                             uint8_t *pixels);
+
+SnTextPaint sn_node_data_text_paint(const SnNodeData *data);
+
+SnSvg sn_node_data_svg(const SnNodeData *data);
+
+SnClip sn_node_data_clip(const SnNodeData *data);
+
+SnMask sn_node_data_mask(const SnNodeData *data);
+
+SnFloats sn_node_data_pieces(const SnNodeData *data);
+
+SnStr sn_node_data_attribute(const SnNodeData *data, SnStr name);
 
 uint32_t sn_canvas_capture(double frame_rate);
 
@@ -885,6 +925,8 @@ uint32_t sn_fake_capture(uint32_t kind,
                          double frame_rate,
                          uint32_t sample_rate,
                          uint32_t channels);
+
+bool sn_fake_reconfigure(uint32_t track, uint32_t width, uint32_t height, double frame_rate);
 
 #ifdef __cplusplus
 }  // extern "C"

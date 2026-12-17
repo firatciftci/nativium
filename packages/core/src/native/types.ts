@@ -143,7 +143,7 @@ export type NativeView<Spec extends ViewSpec> = {
 };
 
 export type ViewOptions<Spec extends ViewSpec> = {
-  web: () => Promise<{
+  web?: () => Promise<{
     default: (
       element: HTMLElement,
       props: ViewProps<Spec>,

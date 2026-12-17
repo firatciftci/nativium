@@ -266,6 +266,7 @@ async function build(root: string): Promise<string> {
     const app = await catchingRejections(async () =>
       bundleApp(root, {
         hasDriver: true,
+        platform: platform === "android" ? "android" : "ios",
         ...(options.origin != null && { origin: options.origin }),
       }),
     );

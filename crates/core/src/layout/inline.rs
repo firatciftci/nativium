@@ -4432,6 +4432,7 @@ impl Layout<'_> {
             run.fixed(indent);
         }
         let mut after_tab = false;
+        let mut after_lead = false;
         let mut trimmed = None;
         let mut used: Vec<[f32; 2]> = Vec::new();
         for k in start..stop {
@@ -4486,8 +4487,20 @@ impl Layout<'_> {
                 let graphemes = inline.text[from as usize..to as usize]
                     .graphemes(true)
                     .count() as u32;
-                let separate = is_tab || after_tab;
+                let lead = piece.flags & SPACE != 0
+                    && self
+                        .style(inline.items[piece.item as usize].style_of)
+                        .is_some_and(|style| {
+                            style.white_space.wrap && !style.white_space.collapses()
+                        })
+                    && inline.text[..from as usize]
+                        .trim_end_matches(' ')
+                        .chars()
+                        .next_back()
+                        .is_none_or(|ch| ch == '\n');
+                let separate = is_tab || after_tab || (after_lead && !lead);
                 after_tab = is_tab;
+                after_lead = lead;
                 if let Some(unit) = units.last_mut()
                     && !separate
                     && unit.item == piece.item
@@ -4517,6 +4530,7 @@ impl Layout<'_> {
                 });
             } else {
                 after_tab = false;
+                after_lead = false;
                 run.fixed(self.slice_width(inline, k, from, to, atomics, width));
                 let item = inline.items[piece.item as usize];
                 let width = if kind == ItemKind::Atomic {

@@ -1,5 +1,5 @@
 import { HeadlessHost } from "@nativium/core/internal/dev";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -22,6 +22,7 @@ import {
   idSegment,
 } from "nativium/internal/build";
 import { releaseBuild, releaseCopy } from "./frameworks/release.ts";
+import { updateKey } from "./update-key.ts";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
 const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));
@@ -30,6 +31,9 @@ const counter = fileURLToPath(
 );
 const tla = fileURLToPath(new URL("fixtures/tla", import.meta.url));
 const split = fileURLToPath(new URL("fixtures/split", import.meta.url));
+const updates = fileURLToPath(
+  new URL("fixtures/capabilities/updates", import.meta.url),
+);
 const STRICT_PROBE =
   "\nglobalThis.strictProbe = (function () { return this === undefined; })();\n";
 
@@ -65,9 +69,7 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
   const map = JSON.parse(
     readFileSync(path.join(bundle, "main.hbc.map"), "utf8"),
   ) as { sources: Array<string> };
-  expect(map.sources.some((source) => source.endsWith("Post.svelte"))).toBe(
-    true,
-  );
+  expect(map.sources.some((source) => source.endsWith("post.ts"))).toBe(true);
   const requests: Array<string> = [];
   const { promise: imageRequested, resolve } = Promise.withResolvers<void>();
   const { server, port } = await serve(bundle, requests, (pathname) => {
@@ -145,7 +147,12 @@ it("splits a release bundle into chunks that load when the app imports them", as
   const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
   const app = await bundleApp(split, { outDir: out });
   const chunks = readdirSync(path.join(app.bundle, "__nativium/chunks"));
-  expect(chunks.filter((file) => file.endsWith(".hbc")).length).toBe(3);
+  expect(
+    chunks
+      .filter((file) => file.endsWith(".hbc"))
+      .map((file) => file.replace(/-[\w-]{8}\.hbc$/, ""))
+      .toSorted((left, right) => left.localeCompare(right)),
+  ).toEqual(["first", "second", "shared.module.css"]);
   const main = readFileSync(path.join(app.bundle, "main.js"), "utf8");
   expect(main).not.toMatch(/lazyalpha|lazybeta/);
   const { server, port } = await serve(app.bundle);
@@ -162,6 +169,9 @@ it("splits a release bundle into chunks that load when the app imports them", as
         "lazyalpha chunk 101",
       );
     });
+    expect(
+      host.evaluate('getComputedStyle(document.querySelector("p")).color'),
+    ).toBe("rgb(0, 128, 0)");
     host.evaluate(
       'splitLoad("second").then((text) => { globalThis.splitSecond = text; })',
     );
@@ -336,3 +346,37 @@ it("keeps a default app ID segment valid as a Java package name", () => {
   expect(idSegment("class")).toBe("classapp");
   expect(idSegment("2048")).toBe("app2048");
 });
+
+it("exits after printing its output when the app's build wraps process.stdout", () => {
+  const wrap =
+    "data:text/javascript,const write = process.stdout.write.bind(process.stdout); process.stdout.write = (chunk) => write(chunk);";
+  const keys = mkdtempSync(path.join(tmpdir(), "sn-update-key-"));
+  const key = path.join(keys, "update-key.pem");
+  writeFileSync(key, updateKey());
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        wrap,
+        fileURLToPath(new URL("../src/cli.ts", import.meta.url)),
+        "update",
+        "--key",
+        key,
+      ],
+      { cwd: updates, encoding: "utf8", timeout: 120_000 },
+    );
+    expect({
+      status: result.status,
+      output: result.stdout.trim().split("\n").at(-1),
+      errors: result.status === 0 ? "" : result.stderr,
+    }).toEqual({
+      status: 0,
+      output: path.join(updates, "dist", "update"),
+      errors: "",
+    });
+  } finally {
+    rmSync(path.join(updates, "dist"), { recursive: true, force: true });
+    rmSync(keys, { recursive: true, force: true });
+  }
+}, 180_000);

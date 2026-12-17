@@ -14,10 +14,12 @@
   "exports": {
     "./internal/android": "./src/android.ts",
     "./internal/build": "./src/build.ts",
+    "./internal/engine": "./src/engine.ts",
     "./internal/hosts": "./src/hosts.ts",
     "./internal/ios": "./src/ios.ts",
     "./internal/servers": "./src/servers.ts",
-    "./internal/stamp": "./src/stamp.ts"
+    "./internal/stamp": "./src/stamp.ts",
+    "./internal/symbolicate": "./src/symbolicate.ts"
   },
   "bin": {
     "nativium": "./src/cli.ts"
@@ -27,6 +29,7 @@
   },
   "dependencies": {
     "@jridgewell/remapping": "2.3.5",
+    "@jridgewell/trace-mapping": "0.3.31",
     "@nativium/android": "workspace:*",
     "@nativium/core": "workspace:*",
     "@nativium/ios": "workspace:*",
@@ -35,13 +38,13 @@
     "create-nativium": "workspace:*",
     "cross-spawn": "8.0.0",
     "lightningcss": "^1.33.0",
-    "playwright-core": "^1.65.2"
+    "playwright-core": "^1.65.2",
+    "uqr": "0.1.3"
   },
   "peerDependencies": {
     "vite": "^8.4.2"
   },
   "devDependencies": {
-    "@nativium/svelte": "workspace:*",
     "vite": "^8.4.2"
   },
   "files": [

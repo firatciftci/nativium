@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -96,7 +96,7 @@ it("answers navigator.permissions.query like Chromium on a phone", async () => {
   const expected = await page.evaluate(
     `(${probe.toString()})(${JSON.stringify(NAMES)})`,
   );
-  const app = render(Counter);
+  const app = launch(Counter);
   expect(await probe(NAMES)).toEqual(expected);
   await app.destroy();
 });

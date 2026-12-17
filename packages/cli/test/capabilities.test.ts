@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import type { BuildManifest } from "@nativium/core/internal/build";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +7,7 @@ import { afterEach, expect, it } from "vitest";
 import type { App } from "nativium/internal/build";
 import { androidProject, manifestOverlay } from "#android";
 import { iosProject, plist, privacyManifest, requiredReasons } from "#ios";
+import { privacyDraft } from "#privacy";
 import { bundleApp } from "nativium/internal/build";
 
 const HOST = { directory: "/hosts/ios", checkout: null, version: "0" };
@@ -39,28 +41,27 @@ function declarations(app: App): {
     specs: null,
   });
   return {
-    info: JSON.stringify(project.targets[app.product]?.info.properties),
+    info: JSON.stringify(project.plists[app.product]?.info),
     manifest: manifestOverlay(app, androidProject(app)),
-    dependencies: JSON.stringify(project.targets[app.product]?.dependencies),
+    dependencies: JSON.stringify(
+      project.project.targets.find(({ name }) => name === app.product)?.[
+        "package-product-members"
+      ],
+    ),
   };
 }
 
 it("links a family the app uses, with its purpose string and permissions", async () => {
   const app = await build("used");
   expect(app.linked.families).toEqual(["geolocation"]);
-  const capabilities = JSON.parse(
-    readFileSync(
-      path.join(fixture("used"), ".nativium/capabilities.json"),
-      "utf8",
-    ),
-  ) as { families: Record<string, Array<{ file: string; line: number }>> };
+  const { capabilities } = JSON.parse(
+    readFileSync(path.join(app.bundle, "nativium.json"), "utf8"),
+  ) as BuildManifest;
   expect(capabilities.families.geolocation).toEqual([
     { file: "src/main.ts", line: 1, column: 0 },
   ]);
   const { info, manifest, dependencies } = declarations(app);
-  expect(dependencies).toContain(
-    '{"package":"Nativium","product":"NativiumGeolocation"}',
-  );
+  expect(dependencies).toContain('{"product-name":"NativiumGeolocation"');
   expect(info).toContain(
     '"NSLocationWhenInUseUsageDescription":"Show nearby stores"',
   );
@@ -95,6 +96,17 @@ it("fails a build whose family has no purpose string, naming the call site", asy
 it("links nothing for an app that uses no family", async () => {
   const app = await build("unused");
   expect(app.linked.families).toEqual([]);
+  const parts = readdirSync(path.join(app.bundle, "__nativium"));
+  expect(parts).toContain("streams.js");
+  for (const name of [
+    "recorder",
+    "wasm",
+    "webaudio",
+    "webgl",
+    "webgpu",
+    "webrtc",
+  ])
+    expect(parts).not.toContain(`${name}.js`);
   const { info, manifest, dependencies } = declarations(app);
   expect(dependencies).not.toContain("NativiumGeolocation");
   expect(info).not.toContain("UsageDescription");
@@ -113,8 +125,8 @@ it("links the GL unit only for an app that asks for a WebGL context", async () =
     modules: "/project/Modules.swift",
     specs: null,
   });
-  expect(JSON.stringify(project.targets[app.product]?.dependencies)).toContain(
-    '"product":"NativiumGL"',
+  expect(JSON.stringify(project.project.targets[0])).toContain(
+    '"product-name":"NativiumGL"',
   );
   const unused = await build("unused");
   expect(unused.linked.units).toEqual({ ios: [], android: [], modules: [] });
@@ -209,21 +221,41 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
     modules: "/project/Modules.swift",
     specs: null,
   });
-  const target = project.targets[app.product];
-  expect(target?.entitlements?.properties).toEqual({
+  const [target, extension] = project.project.targets;
+  expect(project.plists[app.product]?.entitlements).toEqual({
     "com.apple.developer.associated-domains": ["applinks:example.com"],
+    "com.apple.security.application-groups": [`group.${app.id}`],
   });
-  expect(target?.dependencies).toContainEqual({
-    target: "NotificationService",
+  expect(project.plists[app.product]?.info.nativiumAppGroup).toBe(
+    `group.${app.id}`,
+  );
+  expect(target?.dependencies).toEqual(["NotificationService"]);
+  expect(target?.["build-phases"]).toContainEqual({
+    kind: "copy",
+    name: "Embed Foundation Extensions",
+    "bundle-base-path": "plugins-directory",
   });
-  expect(project.targets.NotificationService).toMatchObject({
-    type: "app-extension",
-    sources: ["/app/ios/NotificationService"],
-    settings: {
-      base: { PRODUCT_BUNDLE_IDENTIFIER: `${app.id}.NotificationService` },
+  expect(extension).toMatchObject({
+    name: "NotificationService",
+    "product-type": "app-extension",
+    "build-settings": {
+      PRODUCT_BUNDLE_IDENTIFIER: `${app.id}.NotificationService`,
     },
   });
-  expect(project.options.createIntermediateGroups).toBe(true);
+  expect(project.project.files).toContainEqual({
+    kind: "folder",
+    path: "/app/ios/NotificationService",
+    "target-membership": ["NotificationService"],
+  });
+  expect(project.plists.NotificationService).toMatchObject({
+    info: { nativiumAppGroup: `group.${app.id}` },
+    entitlements: {
+      "com.apple.security.application-groups": [`group.${app.id}`],
+    },
+  });
+  expect(project.project["build-settings"].SWIFT_STRICT_CONCURRENCY).toBe(
+    "complete",
+  );
   const privacy = plist(privacyManifest(app.linked.ios.privacy));
   expect(privacy).toContain("<key>NSPrivacyTracking</key>\n  <false />");
   expect(privacy).toContain(
@@ -261,5 +293,25 @@ it("declares a reason for each required-reason API a binary imports", () => {
   );
   expect(plist(privacyManifest({}, []))).toContain(
     "<key>NSPrivacyAccessedAPITypes</key>\n  <array>\n  </array>",
+  );
+});
+
+it("drafts each store's privacy answers from the families the app uses", async () => {
+  const app = await build("used");
+  const { capabilities } = JSON.parse(
+    readFileSync(path.join(app.bundle, "nativium.json"), "utf8"),
+  ) as BuildManifest;
+  const ios = privacyDraft(capabilities.families, "ios");
+  expect(ios).toContain(
+    "| Precise Location, Coarse Location | geolocation | `src/main.ts:1` |",
+  );
+  expect(ios).toContain("ITSAppUsesNonExemptEncryption");
+  const android = privacyDraft(capabilities.families, "android");
+  expect(android).toContain(
+    "| Precise location, Approximate location | geolocation | `src/main.ts:1` |",
+  );
+  expect(android).not.toContain("ITSAppUsesNonExemptEncryption");
+  expect(privacyDraft({}, "android")).toContain(
+    "Your app's code calls no web API that reads personal data.",
   );
 });

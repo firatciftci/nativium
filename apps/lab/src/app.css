@@ -162,3 +162,69 @@ nv-combobox option {
     background: var(--accent);
   }
 }
+
+.busy-spin {
+  animation: busy-spin 1.2s linear infinite;
+}
+
+.busy-pulse {
+  animation: busy-pulse 0.8s ease-in-out infinite alternate;
+}
+
+.busy-tint {
+  animation: busy-tint 1s linear infinite alternate;
+}
+
+.busy-scroller {
+  position: relative;
+  height: 160px;
+  overflow-y: auto;
+  border-radius: 8px;
+}
+
+.busy-stripe {
+  height: 40px;
+}
+
+.busy-stripe:nth-child(odd) {
+  background-color: #e5e7eb;
+}
+
+.busy-anchor {
+  position: absolute;
+  top: 60px;
+  left: calc(50% - 20px);
+  width: 40px;
+  height: 40px;
+  background-color: #2563eb;
+  animation: busy-counter linear both;
+  animation-timeline: scroll();
+}
+
+@keyframes busy-counter {
+  to {
+    transform: translateY(640px);
+  }
+}
+
+@keyframes busy-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes busy-pulse {
+  to {
+    opacity: 0.15;
+  }
+}
+
+@keyframes busy-tint {
+  from {
+    background-color: #2563eb;
+  }
+
+  to {
+    background-color: #f97316;
+  }
+}

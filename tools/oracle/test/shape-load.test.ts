@@ -1,13 +1,14 @@
+import type { Headless } from "@nativium/core/headless";
 import "#window";
 import type { AddressInfo } from "node:net";
-import { installWindow, render } from "@nativium/svelte/headless";
+import { installWindow } from "@nativium/core/headless";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { afterAll, expect, it, vi } from "vitest";
 import {
   IMAGE_DELAY,
-  isolatedFixture,
   ORACLE_TIMEOUT,
+  renderFixture,
   startOracle,
 } from "./harness.ts";
 
@@ -67,7 +68,7 @@ async function chromiumLines(): Promise<Lines> {
   return page.evaluate<Lines>("lines()");
 }
 
-function headlessLines(app: ReturnType<typeof render>): Lines {
+function headlessLines(app: Headless): Lines {
   const paragraph = app.find((element) => element.localName === "p");
   return Array.from(app.textRects(paragraph), (rect): [number, number] => [
     rect.x,
@@ -89,8 +90,7 @@ it(
 
     const base = new URL(page.url());
     const arrived = new Map<string, Uint8Array | null>();
-    const component = await isolatedFixture(FIXTURE);
-    const app = render(component, {
+    const app = await renderFixture(FIXTURE, {
       viewport: oracle.viewport,
       cssImages: (url) => arrived.get(url),
     });
@@ -137,14 +137,13 @@ it(
         );
       const chromium = await chromiumLines();
 
-      const component = await isolatedFixture(FIXTURE);
       vi.stubGlobal("location", new URL(page.url()));
       vi.stubGlobal("fetch", async (input: URL) =>
         input.pathname.startsWith("/open/")
           ? new Response(TRIANGLE)
           : Promise.reject(new TypeError("Failed to fetch")),
       );
-      const app = render(component, {
+      const app = await renderFixture(FIXTURE, {
         viewport: oracle.viewport,
         cssImages: (wanted) => (wanted === url ? TRIANGLE : undefined),
       });

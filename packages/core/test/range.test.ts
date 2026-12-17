@@ -1,8 +1,9 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import Range from "./fixtures/Range.svelte";
+import type { Headless } from "@nativium/core/headless";
+import { launch } from "@nativium/core/headless";
+import Range from "./fixtures/Range.ts";
 
-type App = ReturnType<typeof render>;
+type App = Headless;
 
 function named(app: App, name: string): HTMLInputElement {
   return app.find(
@@ -31,7 +32,7 @@ function log(app: App): string {
 }
 
 it("sets a range from where a finger presses and drags, firing input on each change and change on release", async () => {
-  const app = render(Range);
+  const app = launch(Range);
   const plain = named(app, "plain");
   app.drag(plain, [
     at(app, plain, 0.25),
@@ -50,7 +51,7 @@ it("sets a range from where a finger presses and drags, firing input on each cha
 });
 
 it("snaps a dragged range to its step and mirrors it in right-to-left text", async () => {
-  const app = render(Range);
+  const app = launch(Range);
   const stepped = named(app, "stepped");
   app.drag(stepped, [at(app, stepped, 0.4)]);
   expect(stepped.value).toBe("5");
@@ -65,7 +66,7 @@ it("snaps a dragged range to its step and mirrors it in right-to-left text", asy
 });
 
 it("leaves a range alone for a vertical swipe, a disabled input, or a canceled touch", async () => {
-  const app = render(Range);
+  const app = launch(Range);
   const plain = named(app, "plain");
   app.drag(plain, [
     at(app, plain, 0.25),
@@ -85,7 +86,7 @@ it("leaves a range alone for a vertical swipe, a disabled input, or a canceled t
 });
 
 it("steps a focused range with arrow, page, home, and end keys", async () => {
-  const app = render(Range);
+  const app = launch(Range);
   const plain = named(app, "plain");
   plain.focus();
   expect(app.hardwareKey("ArrowRight")).toBe(true);

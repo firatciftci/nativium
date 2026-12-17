@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const browser = await chromium.connect(inject("chromium"));
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -66,7 +66,7 @@ async function scenario(): Promise<Array<string>> {
 
 it("applies meta policies when they are inserted into head, from markup and in srcdoc frames", async () => {
   const expected = await page.evaluate(scenario);
-  const app = render(Counter);
+  const app = launch(Counter);
   try {
     expect(await scenario()).toEqual(expected);
   } finally {

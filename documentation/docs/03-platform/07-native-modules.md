@@ -183,3 +183,13 @@ Each worker then has its own instance, on its own thread. The Swift class has to
 ## Publish it
 
 An npm package can carry a module. Put the `.native.ts` file in the package with its `ios` and `android` folders, and the build finds it in any app that depends on the package. The same `nativium` field adds libraries and build settings (see [native settings](building-for-release#native-settings)). A release app includes the native code only if it imports the module.
+
+To create a package, run:
+
+```sh
+pnpm dlx nativium create module my-greeter
+```
+
+The package it writes holds a module named `MyGreeter`, which has two methods. The spec is in `src` with the web version, the Swift is in `ios`, and the Kotlin is in `android`. There's a fake in `test`. A test runs the same checks on the web version and on the fake. `pnpm test` runs that test in Node, without a device.
+
+Publish the `.native.ts` file itself, and point the package's `exports` at it instead of at JavaScript compiled from it. The Nativium Vite plugin compiles the spec inside each app, in the dev server and in release builds, so it doesn't matter which tool builds the rest of your package. If an app imports a compiled spec whose source isn't in the package, the build stops with an error that says so. The package that `nativium create module` writes already lists `src` in `files` and points `exports` at the spec.

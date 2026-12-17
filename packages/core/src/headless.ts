@@ -4,13 +4,19 @@ import { types } from "node:util";
 import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessAppReview } from "./headless-app-review.ts";
 import type { HeadlessAudioSession } from "./headless-audio-session.ts";
+import type { HeadlessAuth } from "./headless-auth.ts";
 import type { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
+import type { HeadlessCrashReports } from "./headless-crash-reports.ts";
 import type { HeadlessCredentials } from "./headless-credentials.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
+import type { HeadlessDigitalGoods } from "./headless-digital-goods.ts";
+import type { HeadlessExtensionStorage } from "./headless-extension-storage.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
+import type { HeadlessHaptics } from "./headless-haptics.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
 import type { HeadlessMediaSession } from "./headless-media-session.ts";
 import type {
@@ -20,7 +26,9 @@ import type {
 } from "./headless-natives.ts";
 import type { HeadlessNotifications } from "./headless-notifications.ts";
 import type { HeadlessPush } from "./headless-push.ts";
+import type { HeadlessSecureStorage } from "./headless-secure-storage.ts";
 import type { HeadlessSensors } from "./headless-sensors.ts";
+import type { HeadlessSpeech } from "./headless-speech.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
@@ -109,6 +117,7 @@ import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
+import { setReportingEndpoints } from "./web/crash-reporting.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
 import {
   ConstructedDOMException,
@@ -325,6 +334,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  reportingEndpoints?: string;
   prerendering?: boolean;
 };
 
@@ -445,6 +455,7 @@ class Headless {
   private readonly core = shared;
   private readonly internal: HeadlessInternals;
   private readonly host: Host;
+  private backState = { step: 0, action: 0 };
   readonly permissions: HeadlessPermissions = new HeadlessPermissions();
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
@@ -455,7 +466,15 @@ class Headless {
 
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
+  readonly secureStorage: HeadlessSecureStorage;
+  readonly haptics: HeadlessHaptics;
+  readonly appReview: HeadlessAppReview;
+  readonly auth: HeadlessAuth;
+  readonly digitalGoods: HeadlessDigitalGoods;
+  readonly extensionStorage: HeadlessExtensionStorage;
+  readonly crashReports: HeadlessCrashReports;
   readonly contacts: HeadlessContacts;
+  readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
 
@@ -474,6 +493,7 @@ class Headless {
       crossOriginIsolated,
       contentSecurityPolicy,
       contentSecurityPolicyReportOnly,
+      reportingEndpoints = "",
       prerendering,
     }: HeadlessOptions = {},
   ) {
@@ -513,6 +533,9 @@ class Headless {
       ...(url != null && { url }),
       ...(prerendering === true && { prerendering }),
       profile,
+      setHistory: (step, action) => {
+        this.backState = { step, action };
+      },
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
       scrollSize: (id) => this.core.scrollSize(id),
@@ -624,7 +647,15 @@ class Headless {
     this.push = web.push;
     this.mediaSession = web.mediaSession;
     this.audioSession = web.audioSession;
+    this.secureStorage = web.secureStorage;
+    this.haptics = web.haptics;
+    this.appReview = web.appReview;
+    this.auth = web.auth;
+    this.digitalGoods = web.digitalGoods;
+    this.extensionStorage = web.extensionStorage;
+    this.crashReports = web.crashReports;
     this.contacts = web.contacts;
+    this.speech = web.speech;
     this.credentials = web.credentials;
     this.gamepads = web.gamepads;
     expose(this, this.internal);
@@ -713,6 +744,7 @@ class Headless {
             },
           ]),
     ]);
+    setReportingEndpoints(reportingEndpoints);
     if (crossOriginIsolated != null)
       setCrossOriginIsolated(crossOriginIsolated);
     forbidMainThreadWait();
@@ -953,6 +985,11 @@ class Headless {
     return this.core.computed(slots(own(element)).nodeId, property);
   }
 
+  themeColor(): string | null {
+    this.settle();
+    return this.core.themeColor() ?? null;
+  }
+
   tap(element: Element): void {
     const target = own(element);
     activate(target, "pointerdown");
@@ -1141,6 +1178,21 @@ class Headless {
   activate(): void {
     this.host.activate?.();
     this.settle();
+  }
+
+  back({ animated = false }: { animated?: boolean } = {}): boolean {
+    const isDone = this.host.back?.(animated) ?? false;
+    this.settle();
+    return isDone;
+  }
+
+  backAction(): { step: number; action: "none" | "close" | "history" } {
+    this.settle();
+    const { step, action } = this.backState;
+    return {
+      step,
+      action: action === 1 ? "close" : action === 2 ? "history" : "none",
+    };
   }
 
   setHidden(isHidden: boolean): void {
@@ -1352,15 +1404,21 @@ export type { Headless };
 export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
+export type { HeadlessAppReview } from "./headless-app-review.ts";
 export type {
   HeadlessAudioSession,
   HeadlessAudioSessionState,
 } from "./headless-audio-session.ts";
+export type { HeadlessAuth, HeadlessAuthSession } from "./headless-auth.ts";
 export type {
   HeadlessBackgroundFetch,
   HeadlessBackgroundFetchJob,
 } from "./headless-background-fetch.ts";
 export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
+export type {
+  HeadlessCrash,
+  HeadlessCrashReports,
+} from "./headless-crash-reports.ts";
 export type { HeadlessCredentials } from "./headless-credentials.ts";
 export { HeadlessData } from "./headless-data.ts";
 export type {
@@ -1368,12 +1426,18 @@ export type {
   HeadlessDevice,
   HeadlessNetwork,
 } from "./headless-device.ts";
+export type {
+  HeadlessDigitalGoods,
+  HeadlessItem,
+} from "./headless-digital-goods.ts";
+export type { HeadlessExtensionStorage } from "./headless-extension-storage.ts";
 export type { HeadlessFrame } from "./headless-frames.ts";
 export type { HeadlessGamepad, HeadlessGamepads } from "./headless-gamepad.ts";
 export type {
   HeadlessGeolocation,
   HeadlessPosition,
 } from "./headless-geolocation.ts";
+export type { HeadlessHaptics } from "./headless-haptics.ts";
 export type {
   HeadlessMediaSession,
   HeadlessMediaSessionCommand,
@@ -1393,10 +1457,12 @@ export type {
 } from "./headless-notifications.ts";
 export type { HeadlessPermissions } from "./headless-permissions.ts";
 export type { HeadlessPush } from "./headless-push.ts";
+export type { HeadlessSecureStorage } from "./headless-secure-storage.ts";
 export type {
   HeadlessSensorKind,
   HeadlessSensors,
 } from "./headless-sensors.ts";
+export type { HeadlessSpeech } from "./headless-speech.ts";
 export type { MenuEntry as HeadlessMenuEntry } from "./native-types.ts";
 
 function focusTarget(

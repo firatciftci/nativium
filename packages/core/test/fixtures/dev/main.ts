@@ -1,5 +1,11 @@
-import { mount } from "svelte";
-import App from "./App.svelte";
+import { start } from "./app.ts";
 import "./workers.ts";
 
-mount(App, { target: document.body });
+const current = { stop: start(document.body) };
+
+import.meta.hot?.accept("./app.ts", (next) => {
+  const swap: unknown = next?.start;
+  if (typeof swap !== "function") return;
+  current.stop();
+  current.stop = (swap as typeof start)(document.body);
+});

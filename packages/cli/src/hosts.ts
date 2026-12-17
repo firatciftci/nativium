@@ -1,8 +1,11 @@
+import type { License } from "@nativium/core/internal/build";
+import { LICENSES } from "@nativium/core/internal/build";
 import { spawnSync } from "cross-spawn";
 import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -13,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 
-const SKIPPED = /^(?:main|intl)\.js$|\.map$|^\.vite(?:\/|$)/;
+const SKIPPED = /^(?:main|intl)\.js$|^nativium\.json$|\.map$|^\.vite(?:\/|$)/;
 
 export function isShipped(bundle: string, relative: string): boolean {
   if (SKIPPED.test(relative)) return false;
@@ -142,6 +145,17 @@ export function escapeXml(text: string): string {
     .replaceAll('"', "&quot;");
 }
 
+function hostLicenses(
+  platform: NativePlatform,
+): Record<string, Array<License>> {
+  const native = host(platform);
+  if (native.checkout != null)
+    run(process.execPath, ["scripts/licenses.ts"], native.checkout);
+  return JSON.parse(
+    readFileSync(path.join(native.directory, LICENSES), "utf8"),
+  ) as Record<string, Array<License>>;
+}
+
 export function stage(
   bundle: string,
   target: string,
@@ -156,4 +170,64 @@ export function stage(
       return isShipped(bundle, relative) && relative !== other;
     },
   });
+}
+
+const IDENTIFIERS: Array<[string, RegExp]> = [
+  [
+    "Apache-2.0",
+    /apache(?:[\s-]|(?: software)? license,?\s+)(?:version\s+)?2/i,
+  ],
+  ["MIT", /\bmit\b|permission is hereby granted, free of charge/i],
+  ["BSD-3-Clause", /bsd.?3|3-clause|neither the name/i],
+  [
+    "BSD-2-Clause",
+    /bsd.?2|2-clause|redistribution and use in source and binary/i,
+  ],
+  ["ISC", /\bisc\b|permission to use, copy, modify, and\/or distribute/i],
+  ["MPL-2.0", /mozilla public license,?\s+(?:version\s+)?2/i],
+];
+
+export function licenseIdentifier(text: string): string | null {
+  return IDENTIFIERS.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
+}
+
+export function sourceLicense(
+  name: string,
+  version: string,
+  directory: string,
+): License {
+  const files = readdirSync(directory)
+    .filter((file) => /^(?:licen[cs]e|copying|notice)/i.test(file))
+    .toSorted((a, b) => a.localeCompare(b));
+  const text = files
+    .map((file) => readFileSync(path.join(directory, file), "utf8").trim())
+    .join("\n\n");
+  return {
+    name,
+    version,
+    identifier: licenseIdentifier(text) ?? "NOASSERTION",
+    text,
+  };
+}
+
+export function stageLicenses(
+  bundle: string,
+  target: string,
+  platform: NativePlatform,
+  units: Array<string>,
+  native: Array<License> = [],
+): void {
+  const licenses = hostLicenses(platform);
+  const bundled = path.join(bundle, LICENSES);
+  write(
+    path.join(target, LICENSES),
+    JSON.stringify([
+      ...(licenses[""] ?? []),
+      ...units.flatMap((unit) => licenses[unit] ?? []),
+      ...native,
+      ...(existsSync(bundled)
+        ? (JSON.parse(readFileSync(bundled, "utf8")) as Array<License>)
+        : []),
+    ]),
+  );
 }

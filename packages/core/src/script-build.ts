@@ -1,8 +1,8 @@
-import type { Plugin } from "vite";
-import { build } from "vite";
+import type { Plugin } from "rolldown";
+import { build } from "rolldown";
 import { modulePath } from "./modules.ts";
 import { transformSpec } from "./native/generate-js.ts";
-import { parseSpec } from "./native/spec.ts";
+import { specModule, specOutput } from "./native/spec.ts";
 
 export const TARGET = "es2026";
 export const CSS_TARGET = "es2024";
@@ -22,51 +22,49 @@ export function cached<T>(load: () => Promise<T>): () => Promise<T> {
   };
 }
 
+const workerSpecs = (isDev: boolean): Plugin => ({
+  name: "nativium:worker-specs",
+  async transform(code, id) {
+    const module = specModule(id, code);
+    if (module == null) return null;
+    const { spec } = module;
+    return {
+      code: await specOutput(
+        module,
+        spec.workers
+          ? transformSpec(module.code, spec, "native", isDev)
+          : `import { relayModule } from ${JSON.stringify(RELAY)};\nexport default relayModule(${JSON.stringify(spec.name)});\n`,
+      ),
+      map: null,
+    };
+  },
+});
+
 export async function buildScript(
   input: string,
   release: Array<Plugin> | null = null,
 ): Promise<{ code: string; map: string | null }> {
-  const output = await build({
-    configFile: false,
+  const isRelease = release != null;
+  const { output } = await build({
+    input,
+    write: false,
+    platform: "browser",
     logLevel: "silent",
-    plugins: [
-      {
-        name: "nativium:worker-specs",
-        enforce: "pre",
-        transform(code, id) {
-          const file = id.split("?", 1)[0] ?? id;
-          if (!file.endsWith(".native.ts")) return null;
-          const spec = parseSpec(file, code);
-          if (spec == null) return null;
-          return {
-            code: spec.workers
-              ? transformSpec(code, spec, "native", release == null)
-              : `import { relayModule } from ${JSON.stringify(RELAY)};\nexport default relayModule(${JSON.stringify(spec.name)});\n`,
-            map: null,
-          };
-        },
-      },
-      ...(release ?? []),
-    ],
-    build: {
-      write: false,
+    plugins: [workerSpecs(!isRelease), ...(release ?? [])],
+    transform: {
       target: TARGET,
-      minify: release != null,
-      sourcemap: release != null,
-      rolldownOptions: {
-        input,
-        output: {
-          format: "iife",
-          strict: true,
-          codeSplitting: false,
-          keepNames: true,
-        },
-      },
+      define: { "process.env.NODE_ENV": '"production"' },
+    },
+    output: {
+      format: "iife",
+      strict: true,
+      codeSplitting: false,
+      keepNames: true,
+      minify: isRelease,
+      sourcemap: isRelease,
     },
   });
-  const result = Array.isArray(output) ? output[0] : output;
-  const chunk = result != null && "output" in result ? result.output[0] : null;
-  if (chunk == null) throw new Error(`${input} did not build`);
+  const chunk = output[0];
   return { code: chunk.code, map: chunk.map?.toString() ?? null };
 }
 

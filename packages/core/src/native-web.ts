@@ -1,4 +1,10 @@
-import type { NativeView, ViewOptions, ViewSpec } from "./native/types.ts";
+import type {
+  Descriptor,
+  NativeView,
+  ViewOptions,
+  ViewSpec,
+} from "./native/types.ts";
+import { recordShape } from "./native/shape.ts";
 import { webView } from "./native/web-view.ts";
 
 export { NativeObject } from "./native/object.ts";
@@ -23,18 +29,41 @@ export type {
   WebModule,
   WebValue,
 } from "./native/types.ts";
+export { AppReview, appReview } from "./native/web-app-review.ts";
+export type { ExtensionValue } from "./native/web-extension-storage.ts";
+export {
+  ExtensionStorage,
+  extensionStorage,
+} from "./native/web-extension-storage.ts";
+export { Haptics, haptics } from "./native/web-haptics.ts";
+export type {
+  HapticImpactStyle,
+  HapticNotificationType,
+} from "./native/web-haptics.ts";
 export { defineModule } from "./native/web-module.ts";
 export {
   openPermissionSettings,
   permissionDetails,
   requestPermission,
 } from "./native/web-permissions.ts";
+export { SecureStorage, secureStorage } from "./native/web-secure-storage.ts";
+export type {
+  SecureStorageGetOptions,
+  SecureStorageSetOptions,
+} from "./native/web-secure-storage.ts";
 export { BundleUpdates, updates } from "./native/web-updates.ts";
 export type { BundleVersion } from "./native/web-updates.ts";
 
 export function defineView<Spec extends ViewSpec>(
   name: string,
-  options: ViewOptions<Spec>,
+  options?: ViewOptions<Spec>,
+): NativeView<Spec>;
+export function defineView<Spec extends ViewSpec>(
+  name: string,
+  options: ViewOptions<Spec> = {},
+  descriptor?: Descriptor,
 ): NativeView<Spec> {
-  return { supported: true, mount: webView<Spec>(name, options.web) };
+  const view = { supported: true, mount: webView<Spec>(name, options.web) };
+  recordShape(view, descriptor);
+  return view;
 }

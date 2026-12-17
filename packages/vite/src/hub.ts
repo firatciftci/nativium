@@ -1,6 +1,6 @@
-import type { Device, Message } from "@nativium/core/internal/build";
+import type { Device, Log, Message } from "@nativium/core/internal/build";
 import type { Buffer } from "node:buffer";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import type {
   HotChannel,
@@ -11,12 +11,61 @@ import type {
   ViteDevServer,
 } from "vite";
 import type { WebSocket } from "ws";
-import { HUB_PATH } from "@nativium/core/internal/build";
+import { DEV_AUTH_SCHEME, HUB_PATH } from "@nativium/core/internal/build";
+import { createHash } from "node:crypto";
 import { WebSocketServer } from "ws";
+import type { Mapped } from "./stack.ts";
+import { Inspectors } from "./inspector.ts";
 
 type Listener = (data: unknown, client: HotChannelClient) => void;
 type Invoke = { name?: unknown; id?: unknown; data?: unknown };
-type Fetched = { result?: { code?: unknown; invalidate?: boolean } };
+type Fetched = {
+  result?: { code?: unknown; id?: unknown; invalidate?: boolean };
+};
+
+const VERSION = /([?&]v=)[\da-f]+\b/g;
+const IMPORT_CALL = /(__vite_ssr_(?:dynamic_)?import__\()"([^"]+)"/g;
+
+export type Keyed = {
+  key: string;
+  code: string;
+  urls: Record<string, string> | null;
+};
+
+export type Folders = { root: string; cacheDir: string };
+
+function canonicalURL(url: string, { root, cacheDir }: Folders): string {
+  const unversioned = url.replaceAll(VERSION, "$1");
+  const absolute =
+    unversioned.startsWith("/") && !unversioned.startsWith("/@")
+      ? `/@fs${root}${unversioned}`
+      : unversioned;
+  return absolute.startsWith(`/@fs${cacheDir}/`)
+    ? `/@nativium-cache${absolute.slice(`/@fs${cacheDir}`.length)}`
+    : absolute;
+}
+
+export function keyed(id: string, code: string, folders: Folders): Keyed {
+  const urls: Record<string, string> = {};
+  const canonical = code.replaceAll(
+    IMPORT_CALL,
+    (_match, call: string, url: string) => {
+      const replaced = canonicalURL(url, folders);
+      if (replaced !== url) urls[replaced] = url;
+      return `${call}${JSON.stringify(replaced)}`;
+    },
+  );
+  const key = createHash("sha256")
+    .update(id.replaceAll(VERSION, "$1"))
+    .update("\0")
+    .update(canonical)
+    .digest("base64url");
+  return {
+    key,
+    code: canonical,
+    urls: Object.keys(urls).length > 0 ? urls : null,
+  };
+}
 
 function fetchModule(
   data: unknown,
@@ -39,12 +88,32 @@ class Connection {
   >();
   private readonly served = new Map<string, string>();
   private readonly updated = new Set<string>();
+  private readonly held: Set<string> | null;
+  private readonly keys: Map<string, { code: string; keyed: Keyed }>;
+  private readonly folders: Folders;
   readonly device: Device;
   readonly client: HotChannelClient;
 
-  constructor(device: Device, send: (payload: HotPayload) => void) {
+  constructor(
+    device: Device,
+    held: Array<string> | undefined,
+    keys: Map<string, { code: string; keyed: Keyed }>,
+    folders: Folders,
+    send: (payload: HotPayload) => void,
+  ) {
     this.device = device;
+    this.held = held == null ? null : new Set(held);
+    this.keys = keys;
+    this.folders = folders;
     this.client = { send: (payload) => send(this.answer(payload)) };
+  }
+
+  private keyed(id: string, code: string): Keyed {
+    const known = this.keys.get(id);
+    if (known?.code === code) return known.keyed;
+    const result = keyed(id, code, this.folders);
+    this.keys.set(id, { code, keyed: result });
+    return result;
   }
 
   private answer(payload: HotPayload): HotPayload {
@@ -59,10 +128,24 @@ class Connection {
     this.served.set(fetch.url, result.code);
     const wasUpdated = this.updated.delete(fetch.url);
     const isSame = previous === result.code && !wasUpdated;
+    const known =
+      wasUpdated || this.held == null || typeof result.id !== "string"
+        ? null
+        : this.keyed(result.id, result.code);
+    const isHeld = known != null && this.held?.has(known.key) === true;
+    if (known != null) this.held?.add(known.key);
     const answer =
       isSame && fetch.isCached
         ? { cache: true }
-        : { ...result, invalidate: !isSame };
+        : {
+            ...result,
+            invalidate: !isSame,
+            ...(known != null && {
+              key: known.key,
+              code: isHeld ? undefined : known.code,
+              ...(known.urls != null && { urls: known.urls }),
+            }),
+          };
     return {
       ...payload,
       data: { ...(payload.data as object), data: { result: answer } },
@@ -108,14 +191,32 @@ export class Hub {
   private readonly logger: () => Logger;
   private readonly detected: () => ReadonlySet<string>;
   private readonly missed = new Set<string>();
+  private readonly signIns = new Set<string>();
+  private readonly keys = new Map<string, { code: string; keyed: Keyed }>();
+  private readonly folders: () => Folders;
+  private readonly mapped: (text: string) => Promise<Mapped>;
   readonly channel: HotChannel;
+  readonly inspectors = new Inspectors({
+    list: () =>
+      Array.from(this.connections, ([socket, { device }]) => ({
+        socket,
+        device,
+      })),
+    post: (socket, message) => {
+      this.post(socket, message);
+    },
+  });
 
   constructor(
     start: () => Message,
     logger: () => Logger,
     detected: () => ReadonlySet<string>,
+    folders: () => Folders,
+    mapped: (text: string) => Promise<Mapped> = async (text) => ({ text }),
   ) {
     this.start = start;
+    this.mapped = mapped;
+    this.folders = folders;
     this.logger = logger;
     this.detected = detected;
     this.channel = {
@@ -136,6 +237,7 @@ export class Hub {
       close: () => {
         const sockets = [...this.connections.keys(), ...this.controllers];
         for (const socket of sockets) socket.close();
+        this.inspectors.close();
         this.server.close();
       },
     };
@@ -150,6 +252,7 @@ export class Hub {
       this.connections.delete(socket);
       this.controllers.delete(socket);
       if (connection == null) return;
+      this.inspectors.disconnect(socket);
       for (const [id, pending] of this.pending) {
         if (pending.device !== socket) continue;
         this.pending.delete(id);
@@ -173,9 +276,15 @@ export class Hub {
       return;
     }
     const device = { ...message.device, id: String(++this.nextClient) };
-    const connection = new Connection(device, (payload) => {
-      this.post(socket, { channel: "vite", payload });
-    });
+    const connection = new Connection(
+      device,
+      message.modules,
+      this.keys,
+      this.folders(),
+      (payload) => {
+        this.post(socket, { channel: "vite", payload });
+      },
+    );
     this.connections.set(socket, connection);
     this.logger().info(`${message.device.name} connected`);
     this.emit("vite:client:connect", undefined, connection.client);
@@ -184,7 +293,8 @@ export class Hub {
 
   private receive(socket: WebSocket, message: Message): void {
     switch (message.channel) {
-      case "start": {
+      case "start":
+      case "overlay": {
         return;
       }
       case "activated": {
@@ -244,17 +354,49 @@ export class Hub {
         return;
       }
       case "log": {
-        const name = this.connections.get(socket)?.device.name ?? "device";
-        const line = `[${name}] ${message.log.text}`;
-        if (message.log.level === "error") this.logger().error(line);
-        else if (message.log.level === "warn") this.logger().warn(line);
-        else this.logger().info(line);
+        this.log(socket, message.log);
         return;
       }
       case "family": {
         this.family(message.name);
+        return;
+      }
+      case "auth": {
+        this.signIns.add(new URL(message.callback).pathname);
+        return;
+      }
+      case "inspect": {
+        this.inspectors.receive(message);
       }
     }
+  }
+
+  private log(socket: WebSocket, log: Log): void {
+    const name = this.connections.get(socket)?.device.name ?? "device";
+    if (log.level === "error") {
+      void this.reportError(socket, name, log);
+      return;
+    }
+    const line = `[${name}] ${log.text}`;
+    if (log.level === "warn") this.logger().warn(line);
+    else this.logger().info(line);
+  }
+
+  private async reportError(
+    socket: WebSocket,
+    name: string,
+    log: Log,
+  ): Promise<void> {
+    let mapped: Mapped = { text: log.text };
+    try {
+      mapped = await this.mapped(log.text);
+    } catch {}
+    const { text, frame } = mapped;
+    this.logger().error(
+      [`[${name}] ${text}`, frame].filter((part) => part != null).join("\n"),
+    );
+    if (log.isUncaught === true)
+      this.post(socket, { channel: "overlay", text, frame });
   }
 
   private family(name: string): void {
@@ -308,11 +450,24 @@ export class Hub {
     socket.send(JSON.stringify(message));
   }
 
+  bounceSignIn(request: IncomingMessage, response: ServerResponse): boolean {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    if (request.method !== "GET" || !this.signIns.delete(url.pathname))
+      return false;
+    const target = `${url.pathname}${url.search}`;
+    response.writeHead(302, {
+      location: `${DEV_AUTH_SCHEME}://callback?url=${encodeURIComponent(target)}`,
+    });
+    response.end();
+    return true;
+  }
+
   attach(http: NonNullable<ViteDevServer["httpServer"]>): void {
     http.on(
       "upgrade",
       (request: IncomingMessage, socket: Duplex, head: Buffer) => {
         if (
+          this.inspectors.upgrade(request, socket, head) ||
           new URL(request.url ?? "/", "http://localhost").pathname !== HUB_PATH
         )
           return;

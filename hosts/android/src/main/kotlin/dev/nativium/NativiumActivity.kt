@@ -43,6 +43,7 @@ public open class NativiumActivity : ComponentActivity() {
     BackgroundFetches.take(intent)
     if (isFullscreenApp) hideSystemBars()
     Restoration.begin(this, savedInstanceState)
+    if (metaData?.getBoolean(DRIVER) == true) DeviceName.take(intent)
     load(target(intent))
   }
 
@@ -53,9 +54,20 @@ public open class NativiumActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    if (AuthSessions.take(intent)) return
     NotificationResponses.take(this, intent)
     BackgroundFetches.take(intent)
     target(intent)?.let(::load)
+  }
+
+  override fun onPause() {
+    super.onPause()
+    AuthSessions.paused()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    AuthSessions.resumed()
   }
 
   internal fun hideSystemBars() {
@@ -100,6 +112,7 @@ public open class NativiumActivity : ComponentActivity() {
           Clients.http(this),
           hub,
           onMessage = next::receive,
+          onInspect = next::inspect,
           onDrop = { reason ->
             Log.w(TAG, "the hub at $hub is unreachable ($reason)")
             main.postDelayed({ if (next === prerenders.active) load(next.url) }, RETRY)
@@ -107,6 +120,7 @@ public open class NativiumActivity : ComponentActivity() {
         )
       sockets[next] = connection
       next.onSend = connection::send
+      next.onInspected = connection::sendNow
     }
     return next
   }
