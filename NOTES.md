@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Conditional passkey requests on Android
+
+- A `get()` with `mediation: "conditional"` now offers passkeys in the autofill suggestions of each text field whose `autocomplete` ends in `webauthn`, as Chrome on Android does. The `credentials` unit wraps the request in a `PendingGetCredentialRequest` (`androidx.credentials` 1.5.0 and later) and sets it on those fields as `pendingGetCredentialRequest`. `PasskeyFields` in the host keeps track of the fields, so that a field appearing while the request waits gets it too and a field whose `autocomplete` changes loses it. When the user picks a passkey, the request resolves and the fields drop it. As in Chrome, dismissing a suggestion doesn't reject the request, which waits until the page aborts it or starts another request.
+- Android shows these suggestions only from Android 15 on. On older versions, the request waits until the page aborts it, as before.
+- Push Check now has a Username field with `autocomplete="username webauthn"`, which starts a conditional request when the page loads and again after each sign-in. `pnpm push:check` asks the owner to pick the passkey from that field on the iPhone and on the Android phone. The emulators have no Google account that holds a passkey, so only the owner's phones can show the suggestion.
+- Prior art checked: the Credential Manager guide for autofill integration, the `PendingGetCredentialRequest` reference, and Chromium's conditional UI on Android.
+
 ### 2026-12-16: Background Fetch finishes without a page
 
 - When a fetch finishes while no page runs, the service worker now gets `backgroundfetchsuccess`, `backgroundfetchfail`, or `backgroundfetchabort` right away, not at the next launch (as in Chrome on Android). The local manager (`web/service-worker-local.ts`) has a new kind, `fetch`, that takes the scope, the key, and the host's last snapshot of the fetch. It applies the snapshot to the registration in `nativium:background-fetch`, marks the registration as dispatched, and fires the event. It then answers `matchAll()`, `match()`, `get()`, `getIds()`, and `updateUI()` from the host cache, and sets `recordsAvailable` to false when the event ends. At the next launch, the page drops the dispatched registration and the host deletes its files, as before. The page and the local manager share the snapshot rules through `web/background-fetch-store.ts`.
@@ -31,6 +38,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `<meta name="theme-color">` tints the Android status bar, as Chrome does. The core picks the first one whose `media` matches and whose content parses as a color. The host paints that color behind the status bar and picks light or dark icons for it. A translucent color leaves the bar alone, as in Chrome. In dark mode, Chrome keeps its own toolbar dark and ignores the page's theme color. An app has no browser toolbar, so it uses the variant whose `media` matches dark mode. The navigation bar keeps following the page, as it does in Chrome, which draws the page under it.
 - iOS ignores `theme-color`, as Safari 26 does. Because the iOS status bar text now contrasts with the page's canvas, as it already did on Android, a page that turns dark through `color-scheme` gets light status bar text.
 - Prior art checked: Chromium's `FormData.fillViewStructure` (raw `autocomplete` tokens as autofill hints), WebKit's `contentTypeFromFieldName`, the `androidx.autofill` `HintConstants`, Chrome 147 on the sn-android emulator for `theme-color` (light and dark mode, `media` variants, and live changes), and WebKit bug 301756 and developers' measurements of Safari 26 deriving its bar tint from the page instead of `theme-color`.
+
 ### 2026-12-16: Window, Screen, Navigator, and legacy members
 
 - `Screen` has `availWidth`, `availHeight`, `availLeft`, `availTop`, `colorDepth`, `pixelDepth`, `isExtended`, and `onchange`, with Chromium's values for a phone: the available size equals the screen size, both depths are 24, and `isExtended` is false. A trusted `change` event fires on `screen` when the screen size changes, before `orientationchange` and `resize`.
@@ -610,7 +618,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - We checked the prior art: the React Native passkey libraries and Expo's guides pass the same JSON to `ASAuthorizationController` and Credential Manager. We kept that shape and moved option parsing into core so that it matches Chromium.
 - `app.credentials` in headless tests is a software authenticator that behaves like Chromium's virtual authenticator (ES256, `none` attestation, and the same flags).
 - The proof is a test that runs one probe in Chromium with a virtual authenticator and in the headless host, and compares the interfaces, the static methods, creation and assertion (the test checks the signature against the public key), a discoverable sign-in, 17 error cases, and the JSON parsers. On sn-shared, `create()` reached `ASAuthorizationController` and came back with `SecurityError` because the dev server has no associated domain. On sn-android, `create()` opened Credential Manager's passkey sheet, and the request ended with `NotAllowedError` at its timeout.
-- Not done yet: creating and using a passkey end to end needs a real domain with both association files, and a Google account on the emulator or a passcode on an iPhone. Those checks wait for the owner. On Android, a conditional `get()` stays pending until the page aborts it, because the autofill suggestions aren't wired up yet.
+- Not done yet: those checks wait for the owner, because creating and using a passkey end to end needs a real domain with both association files, and a Google account on the emulator or a passcode on an iPhone. Android's conditional `get()` is in "Conditional passkey requests on Android".
 
 ### 2026-12-13: frames in release builds, and srcdoc navigation
 

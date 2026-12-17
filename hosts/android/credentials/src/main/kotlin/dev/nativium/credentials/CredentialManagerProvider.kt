@@ -15,8 +15,10 @@ import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetPublicKeyCredentialOption
+import androidx.credentials.PendingGetCredentialRequest
 import androidx.credentials.PublicKeyCredential
 import androidx.credentials.exceptions.CreateCredentialException
+import androidx.credentials.pendingGetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException
 import androidx.credentials.exceptions.publickeycredential.GetPublicKeyCredentialDomException
@@ -27,11 +29,12 @@ import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Status
 import dev.nativium.CredentialsProvider
 import dev.nativium.DOMException
+import dev.nativium.PasskeyFields
+import dev.nativium.PasskeyOffer
 import dev.nativium.SmsOutcome
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
@@ -52,7 +55,7 @@ public class CredentialManagerProvider : CredentialsProvider {
   }
 
   override suspend fun get(activity: Activity, request: String, isConditional: Boolean): String {
-    if (isConditional) awaitCancellation()
+    if (isConditional) return conditional(request)
     try {
       val response =
         CredentialManager.create(activity)
@@ -65,6 +68,26 @@ public class CredentialManagerProvider : CredentialsProvider {
       throw DOMException("NotAllowedError", error.message ?: "")
     }
   }
+
+  private suspend fun conditional(request: String): String =
+    withContext(Dispatchers.Main) {
+      var offer: PasskeyOffer? = null
+      try {
+        suspendCancellableCoroutine { done ->
+          val pending =
+            PendingGetCredentialRequest(GetCredentialRequest(listOf(GetPublicKeyCredentialOption(request)))) { response ->
+              val json = (response.credential as? PublicKeyCredential)?.authenticationResponseJson
+              if (json != null && done.isActive) done.resume(json)
+            }
+          offer =
+            PasskeyOffer({ it.pendingGetCredentialRequest = pending }, { it.pendingGetCredentialRequest = null }).also {
+              PasskeyFields.offer(it)
+            }
+        }
+      } finally {
+        offer?.let { PasskeyFields.withdraw(it) }
+      }
+    }
 
   override suspend fun receiveSms(activity: Activity): SmsOutcome {
     val host = activity as? ComponentActivity ?: return SmsOutcome("unavailable", "")
