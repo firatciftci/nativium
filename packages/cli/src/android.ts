@@ -239,6 +239,15 @@ export function androidProject(shell: Shell): AndroidProject {
       proguard: android.proguard ?? [],
     },
   };
+  if (shell.linked.families.includes("apple-sign-in"))
+    (project.manifest.intentFilters ??= []).push({
+      actions: ["android.intent.action.VIEW"],
+      categories: [
+        "android.intent.category.DEFAULT",
+        "android.intent.category.BROWSABLE",
+      ],
+      data: [{ scheme: `${shell.id.toLowerCase()}.auth` }],
+    });
   shell.hooks?.android?.(project);
   return project;
 }

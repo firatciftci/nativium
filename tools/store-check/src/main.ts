@@ -1,3 +1,5 @@
+import { appleSignIn } from "@nativium/core/native";
+
 type Purchase = { itemId: string; purchaseToken: string };
 type Store = {
   getDetails: (ids: Array<string>) => Promise<Array<unknown>>;
@@ -17,6 +19,8 @@ const PROVIDERS = [
 const COINS = "dev.nativium.check.coins";
 const PRO = "dev.nativium.check.pro";
 const MONTHLY = "dev.nativium.check.monthly";
+const APPLE_CLIENT = "dev.nativium.check.web";
+const APPLE_RETURN = "https://check.nativium.dev/apple/callback";
 const TOTAL = { label: "Total", amount: { currency: "USD", value: "0" } };
 const lines: Array<string> = [];
 const output = document.querySelector("#log");
@@ -117,9 +121,42 @@ async function check(): Promise<string> {
   return lines.join("\n");
 }
 
+function claims(token: string): Record<string, unknown> {
+  const [, payload = ""] = token.split(".", 2);
+  const base64 = payload.replaceAll("-", "+").replaceAll("_", "/");
+  return JSON.parse(
+    atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")),
+  ) as Record<string, unknown>;
+}
+
+async function apple(): Promise<string> {
+  lines.length = 0;
+  const nonce = crypto.randomUUID();
+  const response = await step(
+    "sign in",
+    async () =>
+      appleSignIn.signIn({
+        clientId: APPLE_CLIENT,
+        redirectURI: APPLE_RETURN,
+        scope: "name email",
+        nonce,
+      }),
+    ({ authorization, user }) =>
+      `code of ${authorization.code.length} characters, state ${authorization.state == null ? "absent" : "present"}, user ${user == null ? "absent" : `with ${Object.keys(user).join(" and ")}`}`,
+  );
+  if (response != null) {
+    const token = claims(response.authorization.id_token);
+    log(
+      `ok id_token: iss ${String(token.iss)}, aud ${String(token.aud)}, nonce ${token.nonce === nonce ? "matches" : "differs"}`,
+    );
+  }
+  return lines.join("\n");
+}
+
 document.querySelector("#run")?.addEventListener("click", () => {
   void check();
 });
-Object.assign(globalThis, { check });
-
-export {};
+document.querySelector("#apple")?.addEventListener("click", () => {
+  void apple();
+});
+Object.assign(globalThis, { apple, check });
