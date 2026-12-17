@@ -550,6 +550,7 @@ pub struct Core {
     trees: std::cell::RefCell<rustc_hash::FxHashMap<(usize, usize), Rc<stack::PaintTree>>>,
     paint_changed: bool,
     scrolls: u64,
+    initial_style: Option<(style::Env, Rc<ComputedStyle>)>,
 }
 
 struct HitPlan {
@@ -674,6 +675,7 @@ impl Core {
             trees: std::cell::RefCell::default(),
             paint_changed: true,
             scrolls: 0,
+            initial_style: None,
         }
     }
 
@@ -2337,6 +2339,17 @@ impl Core {
         }
     }
 
+    fn initial_style(&mut self) -> Rc<ComputedStyle> {
+        match &self.initial_style {
+            Some((env, style)) if *env == self.env => Rc::clone(style),
+            _ => {
+                let style = Rc::new(ComputedStyle::initial(&self.env));
+                self.initial_style = Some((self.env, Rc::clone(&style)));
+                style
+            }
+        }
+    }
+
     fn initial_line(&self) -> f32 {
         style::line_unit(&ComputedStyle::initial(&self.env), self.measurer.as_ref())
     }
@@ -2354,7 +2367,7 @@ impl Core {
         }
         self.styler.begin_restyle();
         self.animation.register(self.styler.registered());
-        let initial = ComputedStyle::initial(&self.env);
+        let initial = self.initial_style();
         let mut main_rem = self.styles[HTML]
             .as_deref()
             .map_or(self.env.medium(), |style| style.font_size);
@@ -3823,9 +3836,15 @@ impl Core {
     }
 
     fn sync_clips(&mut self) {
-        if !self.fresh_layout() && self.fresh_styles().is_empty() && !self.ids_changed {
+        let moved = self.fresh_layout() || self.ids_changed || self.paint_changed;
+        if !moved && self.fresh_styles().is_empty() {
             return;
         }
+        let changed: rustc_hash::FxHashSet<NodeId> = if moved {
+            rustc_hash::FxHashSet::default()
+        } else {
+            self.fresh_styles().iter().copied().collect()
+        };
         let mut seen = rustc_hash::FxHashSet::default();
         for index in 0..self.main_len {
             let node = &self.render[index];
@@ -3838,6 +3857,10 @@ impl Core {
             let svg = &style.svg;
             let rect = style.clip_rect();
             if svg.clip_path.is_none() && svg.clip_shape.is_none() && rect.is_none() {
+                continue;
+            }
+            if !moved && svg.clip_path.is_none() && !changed.contains(&node.id) {
+                seen.insert(node.id);
                 continue;
             }
             if self
