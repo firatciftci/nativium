@@ -110,9 +110,7 @@ async function viaWeb(
 ): Promise<AppleSignInResponse> {
   const { clientId, redirectURI } = options;
   if (clientId == null || redirectURI == null)
-    throw new TypeError(
-      "Sign in with Apple needs clientId and redirectURI outside iOS.",
-    );
+    throw new TypeError("signIn() needs clientId and redirectURI outside iOS");
   const state = options.state ?? crypto.randomUUID();
   const scope = scopesOf(options.scope).join(" ");
   const url = new URL(AUTHORIZE);

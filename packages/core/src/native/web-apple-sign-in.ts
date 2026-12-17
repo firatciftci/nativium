@@ -55,7 +55,7 @@ export class AppleSignIn {
     const { clientId, redirectURI, signal } = options;
     if (clientId == null || redirectURI == null)
       throw new TypeError(
-        "Sign in with Apple needs clientId and redirectURI outside iOS.",
+        "signIn() needs clientId and redirectURI outside iOS",
       );
     signal?.throwIfAborted();
     const apple = await this.#load();
