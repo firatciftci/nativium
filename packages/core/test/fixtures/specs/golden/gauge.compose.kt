@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import dev.nativium.NativeSizing
 import dev.nativium.NativeStyle
 import dev.nativium.NativeStyled
 
@@ -223,18 +224,22 @@ private class GaugeCompose(
   private val content: GaugeContentSpec,
   events: GaugeEvents,
   props: GaugeProps,
-) : AbstractComposeView(context), NativeStyled {
+) : AbstractComposeView(context), NativeStyled, NativeSizing {
   var props by mutableStateOf(props)
   var events by mutableStateOf(events)
   private var style by mutableStateOf(NativeStyle())
+  private val host = NativeCompose.of(context)
 
   init {
     setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+    setParentCompositionContext(host.recomposer)
   }
 
   override fun nativeStyle(style: NativeStyle) {
     this.style = style
   }
+
+  override fun nativeMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) = host.measure(this, widthMeasureSpec, heightMeasureSpec)
 
   @Composable
   override fun Content() {

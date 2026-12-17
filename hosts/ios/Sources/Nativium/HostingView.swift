@@ -34,7 +34,9 @@ public final class HostingView<Content: SwiftUI.View>: UIView, NativeSizing {
   }
 
   func nativeSize(fitting proposal: CGSize) -> CGSize {
-    controller.sizeThatFits(in: proposal)
+    controller.view.setNeedsLayout()
+    controller.view.layoutIfNeeded()
+    return controller.sizeThatFits(in: proposal)
   }
 
   override public func layoutSubviews() {

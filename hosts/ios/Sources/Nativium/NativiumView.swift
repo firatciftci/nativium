@@ -18,7 +18,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
 }
 
 private let measureView: SnMeasureView = {
-  context, node, knownWidth, knownHeight, availableWidth, availableHeight, _, out in
+  context, node, knownWidth, knownHeight, availableWidth, availableHeight, fontSize, out in
   guard let context, let out else { return false }
   let owner = Unmanaged<NativiumView>.fromOpaque(context).takeUnretainedValue()
   let size = MainActor.assumeIsolated {
@@ -26,7 +26,7 @@ private let measureView: SnMeasureView = {
       node,
       width: knownWidth >= 0 ? knownWidth : availableWidth,
       height: knownHeight >= 0 ? knownHeight : availableHeight,
-      isWidthKnown: knownWidth >= 0)
+      isWidthKnown: knownWidth >= 0, fontSize: fontSize)
   }
   guard let size else { return false }
   out[0] = Float(size.width)
@@ -379,6 +379,16 @@ private let measureView: SnMeasureView = {
   private static func scale(of category: UIContentSizeCategory) -> Float {
     let traits = UITraitCollection(preferredContentSizeCategory: category)
     return Float(UIFontMetrics.default.scaledValue(for: 100, compatibleWith: traits) / 100)
+  }
+
+  private static let categories: Array<(category: UIContentSizeCategory, scale: Float)> = [
+    UIContentSizeCategory.extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge,
+    .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge,
+    .accessibilityExtraExtraExtraLarge,
+  ].map { ($0, scale(of: $0)) }
+
+  static func category(for scale: Float) -> UIContentSizeCategory {
+    categories.min { abs($0.scale - scale) < abs($1.scale - scale) }?.category ?? .large
   }
 
   func attribute(_ id: UInt32, _ name: String) -> String? {
@@ -1310,8 +1320,10 @@ private let measureView: SnMeasureView = {
     modules.view(for: node)
   }
 
-  func measureEmbedded(_ node: UInt32, width: Float, height: Float, isWidthKnown: Bool) -> CGSize? {
+  func measureEmbedded(_ node: UInt32, width: Float, height: Float, isWidthKnown: Bool, fontSize: Float) -> CGSize? {
     guard let view = modules.view(for: node) else { return nil }
+    NodeView.scaleText(of: view, to: CGFloat(fontSize))
+    view.updateTraitsIfNeeded()
     let proposal = CGSize(
       width: width.isFinite ? CGFloat(width) : .infinity, height: height.isFinite ? CGFloat(height) : .infinity)
     if let sizing = view as? NativeSizing { return sizing.nativeSize(fitting: proposal) }
@@ -1377,13 +1389,7 @@ private let measureView: SnMeasureView = {
     }
     if let scale = env["fontScale"]?.floatValue {
       fontScale = scale
-      let categories: Array<UIContentSizeCategory> = [
-        .extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge,
-        .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge,
-        .accessibilityExtraExtraExtraLarge,
-      ]
-      traitOverrides.preferredContentSizeCategory =
-        categories.min { abs(Self.scale(of: $0) - scale) < abs(Self.scale(of: $1) - scale) } ?? .large
+      traitOverrides.preferredContentSizeCategory = Self.category(for: scale)
     }
     updateTraitsIfNeeded()
     syncEnv()

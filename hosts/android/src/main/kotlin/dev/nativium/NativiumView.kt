@@ -617,7 +617,7 @@ public class NativiumView @JvmOverloads public constructor(
           View.MeasureSpec.makeMeasureSpec((available * density).roundToInt(), View.MeasureSpec.AT_MOST)
         else -> View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
       }
-    view.measure(spec(knownWidth, availableWidth), spec(knownHeight, availableHeight))
+    view.measureNative(spec(knownWidth, availableWidth), spec(knownHeight, availableHeight))
     out[0] = view.measuredWidth / density
     out[1] = view.measuredHeight / density
     return true

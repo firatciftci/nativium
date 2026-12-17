@@ -9,6 +9,7 @@ import Device, { Probe } from "./device.native.ts";
 import Hasher from "./hasher.native.ts";
 import Lab from "./lab.native.ts";
 import meterView from "./meter.native.ts";
+import "./action.ts";
 import "./volume.ts";
 
 const LINES = [
@@ -51,7 +52,7 @@ function weighed(lead: Probe): number {
 export default function app(body: HTMLElement): () => void {
   const row = (...labels: Array<string>): string =>
     `<div class="actions">${labels.map((label) => `<button>${label}</button>`).join(" ")}</div>`;
-  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash")} ${LINES.slice(
+  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> <native-action text="Send"></native-action> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash")} ${LINES.slice(
     2,
   )
     .map((line) => `<p class="${line}"></p>`)

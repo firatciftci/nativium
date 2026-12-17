@@ -174,12 +174,13 @@ On iOS and Android, the element shows the native view. On the web, it calls `ske
 
 ## Style it
 
-Two CSS properties on the element reach the native view:
+Three CSS properties on the element reach the native view:
 
 - `accent-color` tints the control, but with `auto` the control keeps the platform's tint.
-- `color-scheme` picks the control's light or dark look. Because the view takes the element's used color scheme, the control stays light in dark mode on a page that doesn't set `color-scheme`, the way form controls do in a browser.
+- `color-scheme` picks the light or dark look of the control. Because the view takes the element's used color scheme, the control stays light in dark mode on a page that doesn't set `color-scheme`, the way form controls do in a browser.
+- `font-size` scales the control's text. At `medium` (which follows the system text size), the control matches the system's own controls.
 
-On iOS, the view gets them as its `tintColor` and its `overrideUserInterfaceStyle`, which UIKit controls and SwiftUI views follow without any code of yours. On Android, Compose content gets them from the composition, with `isSystemInDarkTheme()` following the element and `LocalNativeStyle.current.accent` holding the accent color (or `null` for `auto`). Material 3 controls take their colors from `MaterialTheme`, so pass the accent to the theme:
+On iOS, the view gets them as its `tintColor`, its `overrideUserInterfaceStyle`, and the Dynamic Type size nearest to the element's font size, which UIKit controls and SwiftUI views follow without any code of yours. On Android, Compose content gets them from the composition: `isSystemInDarkTheme()` follows the element, `LocalDensity` carries the font scale, and `LocalNativeStyle.current.accent` holds the accent color (or `null` for `auto`). Material 3 controls take their colors from `MaterialTheme`, so pass the accent to the theme:
 
 ```kotlin
 val scheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()

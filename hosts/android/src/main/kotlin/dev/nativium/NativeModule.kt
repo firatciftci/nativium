@@ -38,6 +38,14 @@ public interface NativeStyled {
   public fun nativeStyle(style: NativeStyle)
 }
 
+public interface NativeSizing {
+  public fun nativeMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int)
+}
+
+internal fun View.measureNative(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+  if (this is NativeSizing) nativeMeasure(widthMeasureSpec, heightMeasureSpec) else measure(widthMeasureSpec, heightMeasureSpec)
+}
+
 public open class DOMException(public val name: String, message: String) : Exception(message) {
   public companion object {
     public fun notAllowed(message: String): DOMException = DOMException("NotAllowedError", message)
@@ -389,7 +397,7 @@ public abstract class NativeObject {
   protected fun nativeMeasure(view: View): Pair<Double, Double> {
     if (!view.isAttachedToWindow) return 0.0 to 0.0
     val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-    view.measure(unspecified, unspecified)
+    view.measureNative(unspecified, unspecified)
     view.requestLayout()
     val density = view.resources.displayMetrics.density.toDouble()
     return view.measuredWidth / density to view.measuredHeight / density
