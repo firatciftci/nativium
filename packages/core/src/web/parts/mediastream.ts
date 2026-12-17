@@ -40,13 +40,6 @@ export type TrackHost = {
     sampleRate: number,
     channels: number,
   ) => number;
-  captureDevices?: () => Array<CaptureDevice>;
-  captureOpen?: (device: string, request: CaptureRequest) => number;
-  capturePermission?: (
-    name: string,
-    isAsking: boolean,
-  ) => Promise<"granted" | "denied" | "prompt">;
-  watchDevices?: (changed: () => void) => void;
 };
 
 export type CaptureDevice = {
@@ -91,6 +84,7 @@ const LIVE_VIDEO = new Set([
   "aspectRatio",
   "frameRate",
   "resizeMode",
+  "facingMode",
 ]);
 const AUDIO_HINTS = ["speech", "speech-recognition", "music"];
 const VIDEO_HINTS = ["motion", "detail", "text"];

@@ -4,6 +4,7 @@ import {
   registerPermission,
   sourceState,
 } from "#native/permissions";
+import Capture from "#web/capture.native";
 import {
   dispatch,
   DOMException,
@@ -152,16 +153,31 @@ const FAKE_DEVICES = [
   fake("audiooutput", "fake_audio_output_2", "Fake Audio Output 2"),
 ];
 
-function listed(): Array<CaptureDevice> {
-  const found = tracks();
-  if (found.isFakeCapture === true) return FAKE_DEVICES;
-  return found.captureDevices?.() ?? [];
+function hasCapture(): boolean {
+  return Capture.supported && hasFamily("media-capture");
 }
+
+function listed(): Array<CaptureDevice> {
+  if (tracks().isFakeCapture === true) return FAKE_DEVICES;
+  return hasCapture() ? Capture.sources() : [];
+}
+
+const turned = new Set<number>();
 
 function open(device: CaptureDevice, request: CaptureRequest): number {
   const found = tracks();
-  if (found.isFakeCapture !== true || found.fakeCapture == null)
-    return found.captureOpen?.(device.id, request) ?? 0;
+  if (found.isFakeCapture !== true || found.fakeCapture == null) {
+    if (!hasCapture()) return 0;
+    const id = Capture.open(device.id, request);
+    const { width, height } = found.settings(id);
+    if (
+      width !== height &&
+      width === request.height &&
+      height === request.width
+    )
+      turned.add(id);
+    return id;
+  }
   return found.fakeCapture(
     device.kind === "videoinput" ? 1 : 0,
     request.width,
@@ -575,6 +591,7 @@ function selectVideo(
         settings: {
           aspectRatio: width / height,
           deviceId: device.deviceId,
+          ...(device.facing !== "" && { facingMode: device.facing }),
           frameRate,
           groupId: device.groupId,
           height,
@@ -861,7 +878,17 @@ function info(kind: string, device: Device | null): MediaDeviceInfo {
 function captureTrack(selected: Selected, id: number): MediaStreamTrack {
   const init = (current: Selected): TrackInit => ({
     label: current.device.label,
-    settings: () => ({ ...current.device.settings, ...current.settings }),
+    settings: () => {
+      const settings = { ...current.device.settings, ...current.settings };
+      if (!turned.has(id)) return settings;
+      const { width, height } = settings;
+      return {
+        ...settings,
+        width: height,
+        height: width,
+        aspectRatio: Number(height) / Number(width),
+      };
+    },
     capabilities: () => ({
       ...current.device.capabilities,
       ...capabilities(current.device, true),
@@ -1007,8 +1034,8 @@ idl(MediaDevices);
 const installed: { devices: MediaDevices | null } = { devices: null };
 
 function watch(target: MediaDevices): void {
-  const found = tracks();
-  found.watchDevices?.(() => {
+  if (!hasCapture()) return;
+  Capture.on("changed", () => {
     void devices().then((list) => {
       const known = JSON.stringify(
         list.map((device) => [device.kind, device.deviceId, device.label]),
@@ -1030,7 +1057,9 @@ function permissions(found: TrackHost): void {
     isAsking: boolean,
   ): Promise<"granted" | "denied" | "prompt"> => {
     if (found.isFakeCapture === true) return "granted";
-    return found.capturePermission?.(name, isAsking) ?? "denied";
+    if (!hasCapture() || (name !== "camera" && name !== "microphone"))
+      return "denied";
+    return Capture.permission(name, isAsking);
   };
   for (const name of ["camera", "microphone"])
     registerPermission(name, {

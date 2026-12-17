@@ -1165,3 +1165,61 @@ export async function rtpExtras(): Promise<unknown> {
   remote.close();
   return log;
 }
+
+export async function captureCamera(mode: string): Promise<unknown> {
+  const listed = await navigator.mediaDevices.enumerateDevices();
+  const { state } = await navigator.permissions.query({ name: "camera" });
+  const result: Record<string, unknown> = {
+    kinds: [...new Set(listed.map((device) => device.kind))],
+    state,
+  };
+  if (mode !== "ask") return result;
+  const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+  const [track] = stream.getVideoTracks();
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  document.body.append(video);
+  video.srcObject = stream;
+  await video.play();
+  let frames = 0;
+  const count = (): void => {
+    frames += 1;
+    video.requestVideoFrameCallback(count);
+  };
+  video.requestVideoFrameCallback(count);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  result.frames = frames;
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 48;
+  const context = canvas.getContext("2d");
+  context?.drawImage(video, 0, 0, 64, 48);
+  const pixels = context?.getImageData(0, 0, 64, 48).data ?? [];
+  const shades = new Set<number>();
+  for (let index = 0; index < pixels.length; index += 4)
+    shades.add(Math.round((pixels[index] ?? 0) / 16));
+  const listedAfter = await navigator.mediaDevices.enumerateDevices();
+  const labels = listedAfter
+    .filter((device) => device.kind === "videoinput")
+    .map((device) => device.label);
+  const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const [audio] = microphone.getAudioTracks();
+  result.devices = listedAfter.map(({ deviceId, kind, label, groupId }) => [
+    kind,
+    label,
+    deviceId,
+    groupId,
+  ]);
+  result.capabilities = track?.getCapabilities();
+  result.audio = [audio?.label, audio?.getSettings(), audio?.getCapabilities()];
+  for (const ended of microphone.getTracks()) ended.stop();
+  result.size = [video.videoWidth, video.videoHeight];
+  result.settings = track?.getSettings();
+  result.shades = shades.size;
+  result.labels = labels;
+  for (const ended of stream.getTracks()) ended.stop();
+  result.ended = track?.getSettings();
+  video.remove();
+  return result;
+}

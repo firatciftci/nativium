@@ -18,6 +18,7 @@ const sources = path.join(out, "hosts/ios/Sources");
 const swift = path.join(sources, "Nativium/Specs");
 const units: Record<string, string> = {
   "sn.appReview": "NativiumReview",
+  "sn.capture": "NativiumCapture",
   "sn.contacts": "NativiumContacts",
   "sn.credentials": "NativiumCredentials",
   "sn.geolocation": "NativiumGeolocation",
