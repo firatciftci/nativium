@@ -23,6 +23,7 @@ import {
   trust,
   withEventHandlers,
 } from "./events.ts";
+import { workerTransform } from "./host-types.ts";
 import { idl, slotted } from "./idl.ts";
 import { isCrossOriginIsolated } from "./isolation.ts";
 import { notificationPermission } from "./notifications.ts";
@@ -72,6 +73,7 @@ const DISENTANGLED = 5;
 export const LOCKS = 6;
 export const SERVICE = 7;
 export const CONNECT = 8;
+export const TRANSFORM = 9;
 
 type ServiceReceiver = (opened: {
   data: unknown;
@@ -671,6 +673,18 @@ export function postService(
   if (port != null) post(port, SERVICE, value, prefix, transfer);
 }
 
+function postTransform(
+  worker: Worker,
+  value: unknown,
+  prefix: string,
+  transfer: Array<unknown>,
+): void {
+  const { port } = workers.slot(worker);
+  const { json, data, ports } = envelope(TRANSFORM, value, prefix, transfer);
+  if (port != null) host().portPost?.(port, json, data, ports);
+  else for (const transferred of ports) host().portClose?.(transferred);
+}
+
 function workerNetwork(worker: Worker, event: Array<unknown>): void {
   const { port } = workers.slot(worker);
   if (port == null) return;
@@ -787,6 +801,10 @@ export class Worker extends EventTarget {
 }
 withEventHandlers(Worker, ["message", "error"]);
 idl(Worker);
+workerTransform.isWorker = (value) => value instanceof Worker;
+workerTransform.post = (worker, value, prefix, transfer) => {
+  if (worker instanceof Worker) postTransform(worker, value, prefix, transfer);
+};
 
 export function connectMessaging(native: Host): void {
   state.host = native;

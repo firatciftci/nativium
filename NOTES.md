@@ -18,6 +18,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `:autofill` and `:-webkit-autofill` match a field after Android's autofill service fills it (`TextField.autofill` sends an `autofill` action) and stop matching when its value changes or the form resets, as in Chrome. iOS gives apps no signal when it fills a field, which is why they never match there.
 - Android calls `AutofillManager.commit()` when a form submits, so that the autofill service can offer to save new credentials. When the app cancels `submit`, the engine commits once the form leaves the document or the URL changes, which covers a sign-in through `fetch` as Chrome's same-document and form-removal heuristics do.
 - A Face ID mismatch on a protected read keeps the system's "Try Face ID Again" and "Cancel" prompt up, as every iOS app does. Cancel rejects the read at once with `NotAllowedError`.
+### 2026-12-16: encoded transforms
+
+- `RTCRtpScriptTransform` runs on libwebrtc's `FrameTransformerInterface`, as Chromium does. Each sender and receiver gets one relay, which `SetFrameTransformer` installs the first time a transform is set. Clearing the transform makes the relay's callbacks short-circuit, so frames skip it until a new transform is set. A cleared video sender also asks its encoder for a key frame.
+- Frames reach the worker on the worker's own runtime. The engine keeps one event channel per runtime (`sn_webrtc_init` returns its id and `sn_webrtc_detach` drops it). Each frame event names the transform. The worker reads metadata and data lazily by handle, and writes frames back in the order its stream writes them. Until the worker has its `rtctransform` event, the relay holds up to 60 frames. The first frame a transform sees is therefore the first one the encoder produced.
+- `RTCDataChannel` transfers to a dedicated worker the way Chromium allows: only before the first `send()` and in the task that created it. The engine moves the channel's observer to the worker's channel and replays its state.
+- `getMetadata()`, the frame constructors, and the copy checks follow Chromium 159, error messages included. Two differences remain, both in WPT files in the subset. Cloning a frame after it was written throws `DataCloneError`, which the spec and the WPT expect but Chromium doesn't do. Sent video frames report `captureTime`, which Chromium leaves out.
+- Prior art checked: Chromium 159 (probed with the webrtc-encoded-transform WPT directory and its own probes: metadata, constructors, clones, `sendKeyFrameRequest`, `generateKeyFrame`, and data channel transfer), Blink's `RTCEncodedVideoStreamTransformer` and `RTCRtpScriptTransform`, and libwebrtc's `RTPSenderVideoFrameTransformerDelegate` and `ChannelReceiveFrameTransformerDelegate`.
+
 ### 2026-12-17: Chrome DevTools for native apps
 
 - `nativium dev` serves the Chrome DevTools Protocol. The hub answers `/json`, `/json/list`, and `/json/version` on the dev server's port and on `127.0.0.1:9222`, which `chrome://inspect` checks by default. Each connected device shows up as a `page` target with a WebSocket at `/__nativium/inspector/<device id>`. The hub relays CDP messages to the device over the dev client's socket, on a new `inspect` channel with a session number.
@@ -104,6 +112,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Measured on sn-android with a 500 ms busy loop every two seconds, over three rounds: a composited toast and a composited pulse froze for at most 0 ms, against 425 to 445 ms on the main-thread path and 0 to 144 ms in Chrome. In the paint check on the device, the scene with a promoted toast matches the main-thread path on all 590,848 device pixels, and a tap on the moving toast still hits it.
 - When the element's content or any descendant changes, or the element moves or its clip changes, the host hands it back to the window in the same frame, which keeps a stale buffer from showing. The host promotes the element again once its new buffer is drawn. The first handover waits 50 ms for the buffer to latch, during which the animation runs on the main-thread path.
 - Prior art checked: Chrome's compositor-thread animations through viz, `SurfaceControl.Transaction` (alpha and position from API 29, `AttachedSurfaceControl` and `applyTransactionOnDraw` from API 33), `HardwareRenderer` and `RenderNode` (API 29), and the `SurfaceView` handover.
+
 ### 2026-12-16: An app with core from npm starts
 
 - An app that create-nativium made from the packed tarballs crashed at startup in two places that the repo tests never saw, because they run core from its sources.
@@ -3322,6 +3331,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- In `RTCRtpScriptTransform-late-transform.https.html`, after the file's earlier tests have run, the video encoder sometimes stops after its first frame while a transform drops every frame. Because the encoder stops, clearing the transform doesn't bring video back (about one run in three headless). The same steps pass when run alone. When the transform is the first test, it gets about 20 frames a second.
 - The SvelteKit release test failed 1 run in 10 under extreme load (28 CPU burners), because the headless host's first request to the dev server timed out while connecting. `HeadlessHost.connect` in `packages/core/src/dev/headless-host.ts` fetches the dev client with Node's global `fetch` and sets no timeout of its own, so the 10 s connect timeout that fired is undici's default. The code passed loadK5 (5 of 5), and the failure hasn't shown up under normal load. A fix would either retry the connect with backoff or pass a dispatcher with a longer connect timeout.
 - In `pnpm device-paint` on sn-android, probe 53 (ruby annotations, the `.rb` probe) differs from Chrome by 61 of 15,914 device pixels. origin/main shows the same difference without the Android surface work, so this predates it.
 - In `packages/vite/src/loopback.ts`, the loopback mirror's error handler closes the mirror on any error, so an `EADDRINUSE` on its port fails silently and the mirror just isn't there.
