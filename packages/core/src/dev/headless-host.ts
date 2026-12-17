@@ -382,11 +382,6 @@ export class HeadlessHost {
         this.wake(run, core, host);
         step();
       },
-      native: (handle, name, method, props) => {
-        const result = natives.call(handle, name, method, props);
-        step();
-        return result;
-      },
       natives: natives.specs,
       permissions: new HeadlessPermissions(),
       animations: (request) => {
@@ -553,7 +548,6 @@ export class HeadlessHost {
     });
     run.workers = workers;
     Object.assign(host, workers.host());
-    natives.connect(host);
     web.connect(host, (name, event, detail) =>
       natives.isBound(name) ? natives.emit(name, event, detail) : null,
     );

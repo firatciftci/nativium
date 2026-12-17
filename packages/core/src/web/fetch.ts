@@ -599,12 +599,21 @@ export function setUserAgentHeader(
   ]);
 }
 
+const browserRequests = new WeakSet<object>();
+
+export const browserFetch: {
+  current: ((input: Request) => Promise<Response>) | null;
+} = { current: null };
+
+export function setBrowserInitiated(request: object): void {
+  browserRequests.add(request);
+}
+
 function inheritUserAgentHeaders(from: unknown, to: Request): void {
-  const extra =
-    typeof from === "object" && from != null
-      ? userAgentHeaders.get(from)
-      : undefined;
+  if (typeof from !== "object" || from == null) return;
+  const extra = userAgentHeaders.get(from);
   if (extra != null) userAgentHeaders.set(to, extra);
+  if (browserRequests.has(from)) browserRequests.add(to);
 }
 
 function requestHeaders(init: RequestInit, from: RequestSlot | null): Headers {
@@ -1312,6 +1321,7 @@ function blocked(flow: Flow, reason: string): TypeError {
 }
 
 function taint(flow: Flow, current: URL): void {
+  if (browserRequests.has(flow.request)) return;
   if (current.origin === flow.client && flow.tainting === "basic") return;
   const { mode, redirect } = flow.request;
   if (mode === "same-origin")
@@ -1790,7 +1800,12 @@ function answeredLocally(
   if (request.url.startsWith("data:"))
     return dataResponse(request, true).response;
   const { handle, bypassed } = serviceFetch;
-  if (handle == null || !/^https?:/u.test(request.url)) return null;
+  if (
+    handle == null ||
+    !/^https?:/u.test(request.url) ||
+    browserRequests.has(request)
+  )
+    return null;
   if (typeof input === "object" && input != null && bypassed.has(input))
     return null;
   return handle(request);
@@ -1889,9 +1904,59 @@ export function createFetch(
         }
       },
     };
-  return async function fetch(
+  const followServiceRedirect = async (
+    request: Request,
+    answered: Response,
+    hops: number,
+  ): Promise<Response> => {
+    const target = answered.headers.get("location");
+    if (target == null || !REDIRECT_STATUS.has(answered.status))
+      return answered;
+    if (request.redirect === "manual")
+      return setResponse(new Response(null), {
+        status: 0,
+        type: "opaqueredirect",
+        url: answered.url,
+      });
+    if (request.redirect === "error" || hops >= MAX_REDIRECTS) throw failed();
+    const next = new URL(
+      target,
+      answered.url === "" ? request.url : answered.url,
+    );
+    const isGet =
+      answered.status === 303
+        ? request.method !== "HEAD"
+        : (answered.status === 301 || answered.status === 302) &&
+          request.method === "POST";
+    const headers = new Headers(request.headers);
+    if (isGet)
+      for (const name of [
+        "content-type",
+        "content-encoding",
+        "content-language",
+        "content-location",
+      ])
+        headers.delete(name);
+    const followed = await fetchWith(
+      next.href,
+      {
+        method: isGet ? "GET" : request.method,
+        headers,
+        body:
+          isGet || request.body == null ? null : await request.arrayBuffer(),
+        credentials: request.credentials,
+        mode: request.mode,
+        cache: request.cache,
+        signal: request.signal,
+      },
+      hops + 1,
+    );
+    return setResponse(followed, { redirected: true });
+  };
+  async function fetchWith(
     input: string | URL | Request,
-    init?: RequestInit,
+    init: RequestInit | undefined,
+    hops: number,
   ): Promise<Response> {
     const request = new Request(input, init);
     const { signal } = request;
@@ -1910,7 +1975,7 @@ export function createFetch(
       );
     const local = answeredLocally(input, request);
     const answered = local == null ? null : await local;
-    if (answered != null) return answered;
+    if (answered != null) return followServiceRedirect(request, answered, hops);
     const stream =
       Uploads.supported && !payloads.has(request) ? request.body : null;
     const body =
@@ -1970,6 +2035,13 @@ export function createFetch(
         location,
       });
     return response;
+  }
+  browserFetch.current = async (input) => fetchWith(input, undefined, 0);
+  return async function fetch(
+    input: string | URL | Request,
+    init?: RequestInit,
+  ): Promise<Response> {
+    return fetchWith(input, init, 0);
   };
 
   function fail(id: number, error: unknown): void {

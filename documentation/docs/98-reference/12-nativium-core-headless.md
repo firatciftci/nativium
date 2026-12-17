@@ -77,14 +77,17 @@ export interface Headless {
   readonly audioSession: HeadlessAudioSession;
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
+  readonly appleSignIn: HeadlessAppleSignIn;
   readonly appReview: HeadlessAppReview;
   readonly auth: HeadlessAuth;
   readonly digitalGoods: HeadlessDigitalGoods;
   readonly extensionStorage: HeadlessExtensionStorage;
   readonly crashReports: HeadlessCrashReports;
+  readonly launches: HeadlessLaunch;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
+  readonly identity: HeadlessIdentity;
   readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
@@ -425,7 +428,7 @@ export interface HeadlessContacts {
 
 ### HeadlessCrash
 
-A crash in `app.crashReports.crashes` has the `reason`. Its other details are whether the app was `visible`, the page's `url`, the crash report `data`, and the `time` of the crash (in milliseconds since the epoch).
+A crash in `app.crashReports.crashes` has the `reason`. Its other details are whether the app was `visible`, the page's `url`, the crash report `data`, the `time` of the crash (in milliseconds since the epoch), and the `trace` that the host sampled from JavaScript when the app stopped responding (a Hermes sampling-profiler trace, or an empty string).
 
 <!-- generated: headless-HeadlessCrash -->
 
@@ -436,6 +439,7 @@ export type HeadlessCrash = {
   url: string;
   data: string;
   time: number;
+  trace: string;
 };
 ```
 
@@ -443,7 +447,7 @@ export type HeadlessCrash = {
 
 ### HeadlessCrashReports
 
-`app.crashReports` stands in for the crash records that the host keeps between launches. `url` and `data` hold what the page last wrote for a crash report. `crash()` records a crash of the current session (with an optional `reason` and `visible`). After its next startup, the page sends it to the endpoint in the `reportingEndpoints` launch option. `crashes` lists the crashes that the page hasn't taken yet.
+`app.crashReports` stands in for the crash records that the host keeps between launches. `url` and `data` hold what the page last wrote for a crash report. `crash()` records a crash of the current session (with an optional `reason`, `visible`, and `trace`). After its next startup, the page sends it to the endpoint in the `reportingEndpoints` launch option. When the `documentPolicy` launch option includes `include-js-call-stacks-in-crash-reports`, an `unresponsive` report carries the trace's stack. `crashes` lists the crashes that the page hasn't taken yet.
 
 <!-- generated: headless-HeadlessCrashReports -->
 
@@ -455,6 +459,7 @@ export interface HeadlessCrashReports {
   crash(options?: {
     reason?: HeadlessCrash["reason"];
     visible?: boolean;
+    trace?: string;
   }): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
@@ -464,7 +469,7 @@ export interface HeadlessCrashReports {
 
 ### HeadlessCredentials
 
-`app.credentials` stands in for the passkey provider and the SMS inbox in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`. For one-time codes, `isWaitingForSms` is `true` while a `get()` with `otp` waits for a message. `sms(message)` hands it an SMS that the user agreed to share, and `declineSms()` declines one. Setting `hasSmsBackend` to `false` makes those requests fail the way they do on a phone without Google Play services.
+`app.credentials` stands in for the passkey provider and the SMS inbox in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`. For one-time codes, `isWaitingForSms` is `true` while a `get()` with `otp` waits for a message. `sms(message)` hands it an SMS that the user agreed to share, and `declineSms()` declines one. Setting `hasSmsBackend` to `false` makes those requests fail the way they do on a phone without Google Play services. With the `android` profile, `google` answers a FedCM request whose only provider is Google, the way Credential Manager does: It gets the client ID, the nonce, and the two Sign in with Google options, and resolves with the ID token. By default, it rejects, as it does when no Google account is on the phone.
 
 <!-- generated: headless-HeadlessCredentials -->
 
@@ -472,6 +477,12 @@ export interface HeadlessCrashReports {
 export interface HeadlessCredentials {
   isAvailable;
   hasSmsBackend;
+  google: (request: {
+    clientId: string;
+    nonce: string;
+    isAutoSelect: boolean;
+    isAuthorizedOnly: boolean;
+  }) => Promise<string>;
   readonly isWaitingForSms: boolean;
   sms(message: string): void;
   declineSms(): void;
@@ -483,6 +494,61 @@ export interface HeadlessCredentials {
   }>;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
+```
+
+<!-- end generated -->
+
+### HeadlessIdentity
+
+`app.identity` stands in for the FedCM account chooser and the provider's sign-in web view in a headless test. `sheets` lists every chooser the app showed, and `answer` decides what the person does with each one. `signIn` plays the provider's sign-in page: it gets the `login_url` or `continue_on` URL and resolves with the login status and the token that the page reported. `signIns` lists the URLs it opened.
+
+<!-- generated: headless-HeadlessIdentity -->
+
+```ts
+export interface HeadlessIdentity {
+  readonly sheets: Array<HeadlessIdentitySheet>;
+  readonly signIns: Array<string>;
+  answer: (sheet: HeadlessIdentitySheet) => HeadlessIdentityAnswer;
+  signIn: (url: string) => Promise<{ status?: string; token?: string }>;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessIdentityAnswer
+
+What the person does with a FedCM account chooser: `{ select: n }` picks the account at index `n`, `"continue"` opens the provider's sign-in page, `"dismiss"` closes the chooser, and `"wait"` leaves it open so that the test can abort the request.
+
+<!-- generated: headless-HeadlessIdentityAnswer -->
+
+```ts
+export type HeadlessIdentityAnswer =
+  | "dismiss"
+  | "continue"
+  | "wait"
+  | { select: number };
+```
+
+<!-- end generated -->
+
+### HeadlessIdentitySheet
+
+The FedCM account chooser, as the app showed it, has the title, the accounts, the button and disclosure text, the message and button for a person who's signed out, and the provider's branding colors.
+
+<!-- generated: headless-HeadlessIdentitySheet -->
+
+```ts
+export type HeadlessIdentitySheet = {
+  title: string;
+  accounts: Array<{ name: string; email: string; picture: string }>;
+  button: string;
+  disclosure: string;
+  message: string;
+  login: string;
+  background: string;
+  color: string;
+};
 ```
 
 <!-- end generated -->
@@ -640,6 +706,33 @@ export interface HeadlessGeolocation {
 
 <!-- end generated -->
 
+### HeadlessAppleSignIn
+
+`app.appleSignIn` stands in for the iOS Sign in with Apple sheet in a headless test with the `ios` profile. `request` holds the scopes, state, and nonce of the open request. `approve()` completes it with the fields you give, `cancel()` rejects it with an `AbortError`, and `fail()` rejects it with a `NotAllowedError`.
+
+<!-- generated: headless-HeadlessAppleSignIn -->
+
+```ts
+export interface HeadlessAppleSignIn {
+  request: { scopes: Array<string>; state: string; nonce: string } | null;
+  approve(
+    record?: Partial<{
+      code: string;
+      idToken: string;
+      state: string;
+      email: string;
+      givenName: string;
+      familyName: string;
+    }>,
+  ): void;
+  cancel(): void;
+  fail(message: string): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessAppReview
 
 `app.appReview` stands in for the store's review prompt in a headless test. `requests` counts the times the app asked for a review. To test a device where the store can't show the prompt, set `available` to `false`.
@@ -660,12 +753,15 @@ export interface HeadlessAppReview {
 
 `app.auth` stands in for the system's sign-in browser in a headless test. Each sign-in that the app starts appears in `sessions`. The browser follows the provider's HTTP redirects until it reaches the redirect URL, so a local OAuth or OpenID Connect server that approves the request at once completes the sign-in by itself. To stop at the provider's page instead, set `followsRedirects` to `false`, then call `finish()` with the redirect URL or `cancel()` on the session.
 
+`scheme` is the URL scheme the app reports for redirects back to it; on a device it is `<app id>.auth`.
+
 <!-- generated: headless-HeadlessAuth -->
 
 ```ts
 export interface HeadlessAuth {
   readonly sessions: Array<HeadlessAuthSession>;
   followsRedirects;
+  scheme;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
@@ -686,6 +782,65 @@ export type HeadlessAuthSession = {
   state: "pending" | "done" | "canceled";
   finish: (url: string) => void;
   cancel: () => void;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessLaunch
+
+`app.launches` stands in for the system when it launches the app with a share or a file in a headless test. Use `file()` to write a file into the folder where the host keeps launched files. It returns the file. `record()` builds a launch at a URL, with files and, for a share, the share's title, text, and share target. To test a cold launch, push a record onto `pending` before the app starts. Pass it to `focus()` to deliver it to the running page, the way a warm `focus-existing` launch does.
+
+<!-- generated: headless-HeadlessLaunch -->
+
+```ts
+export interface HeadlessLaunch {
+  readonly pending: Array<HeadlessLaunchRecord>;
+  file(
+    name: string,
+    type: string,
+    contents: string | Uint8Array,
+  ): HeadlessLaunchFile;
+  record(
+    url: string,
+    options?: {
+      files?: Array<HeadlessLaunchFile>;
+      share?: { title?: string; text?: string; target: object } | null;
+    },
+  ): HeadlessLaunchRecord;
+  focus(record: HeadlessLaunchRecord): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessLaunchFile
+
+A launched file that `app.launches.file()` returns. `path` is where the host stored it (relative to the launch folder).
+
+<!-- generated: headless-HeadlessLaunchFile -->
+
+```ts
+export type HeadlessLaunchFile = { path: string; name: string; type: string };
+```
+
+<!-- end generated -->
+
+### HeadlessLaunchRecord
+
+One launch that `app.launches.record()` builds, with `files` listing the launched files and `target` holding the share target as JSON. `isShare` is `true` for a share.
+
+<!-- generated: headless-HeadlessLaunchRecord -->
+
+```ts
+export type HeadlessLaunchRecord = {
+  url: string;
+  isShare: boolean;
+  title: string;
+  text: string;
+  files: Array<HeadlessLaunchFile>;
+  target: string;
 };
 ```
 
@@ -958,14 +1113,14 @@ export type HeadlessMenuEntry =
       destructive?: boolean;
       checked?: boolean;
       shortcut?: string;
-      icon?: number;
+      icon?: Element;
     }
   | {
       kind: "submenu";
       id: string;
       title: string;
       disabled?: boolean;
-      icon?: number;
+      icon?: Element;
       children: Array<HeadlessMenuEntry>;
     };
 ```
@@ -1034,6 +1189,7 @@ export type HeadlessOptions = {
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
   reportingEndpoints?: string;
+  documentPolicy?: string;
   prerendering?: boolean;
 };
 ```

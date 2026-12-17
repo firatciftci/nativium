@@ -58,10 +58,9 @@ export class HeadlessBackgroundFetch {
       try {
         const response = await fetch(request.url, {
           method: request.method,
-          headers: request.headers.map(([name = "", value = ""]) => [
-            name,
-            value,
-          ]),
+          headers: request.headers.map(
+            ([name = "", value = ""]): [string, string] => [name, value],
+          ),
           body: request.body,
           signal: abort.signal,
         });

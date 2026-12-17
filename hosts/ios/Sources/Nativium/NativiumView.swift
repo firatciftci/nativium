@@ -18,7 +18,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
 }
 
 private let measureView: SnMeasureView = {
-  context, node, knownWidth, knownHeight, availableWidth, availableHeight, _, out in
+  context, node, knownWidth, knownHeight, availableWidth, availableHeight, fontSize, out in
   guard let context, let out else { return false }
   let owner = Unmanaged<NativiumView>.fromOpaque(context).takeUnretainedValue()
   let size = MainActor.assumeIsolated {
@@ -26,7 +26,7 @@ private let measureView: SnMeasureView = {
       node,
       width: knownWidth >= 0 ? knownWidth : availableWidth,
       height: knownHeight >= 0 ? knownHeight : availableHeight,
-      isWidthKnown: knownWidth >= 0)
+      isWidthKnown: knownWidth >= 0, fontSize: fontSize)
   }
   guard let size else { return false }
   out[0] = Float(size.width)
@@ -65,17 +65,19 @@ private let measureView: SnMeasureView = {
   private lazy var swipe = BackSwipe(owner: self) { [unowned self] animated in engine?.back(animated) ?? false }
   let transport = Transport()
   private var renderer: Renderer!
-  private lazy var overlays = Overlays(owner: self)
   private let modules = NativeModules()
   private(set) lazy var accessibility = Accessibility(
-    core: { [unowned self] in core }, engine: { [unowned self] in engine },
+    core: { [unowned self] in core }, commit: { [unowned self] in if isEvaluated { render() } },
+    engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
     keep: { [unowned self] in renderer.keep($0) },
     embedded: { [unowned self] in embedded($0) },
-    container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
+    container: { [unowned self] surface in surface == noNode ? self : surfaceContainer(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
   private var staleCaptures: Set<UInt32> = []
+  private let embeddedSurfaces = NSMapTable<NSNumber, NativeSurface>.strongToWeakObjects()
+  private var snaps: Dictionary<UInt32, Snap> = [:]
   private var engine: SNEngine? {
     didSet { inspector.engine = engine }
   }
@@ -145,7 +147,7 @@ private let measureView: SnMeasureView = {
     addSubview(selectionOverlay)
     selectionOverlay.module = { [unowned self] in modules.instance(EditorHost.self) }
     contentEditor.module = selectionOverlay.module
-    selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
+    selectionOverlay.presenter = { [unowned self] in presenter() }
     touches.ignores = { [unowned self] touch in selectionOverlay.handle(at: touch.location(in: selectionOverlay)) != nil }
     longPress.cancelsTouchesInView = false
     longPress.delegate = self
@@ -172,6 +174,8 @@ private let measureView: SnMeasureView = {
       self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     center.addObserver(
       self, selector: #selector(flushStorage), name: UIApplication.willTerminateNotification, object: nil)
+    center.addObserver(
+      self, selector: #selector(memoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
     for name in [
       UIAccessibility.reduceMotionStatusDidChangeNotification,
       UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
@@ -184,6 +188,8 @@ private let measureView: SnMeasureView = {
     center.addObserver(self, selector: #selector(didChangeHistory(_:)), name: .NSUndoManagerDidUndoChange, object: nil)
     center.addObserver(self, selector: #selector(didChangeHistory(_:)), name: .NSUndoManagerDidRedoChange, object: nil)
   }
+
+  @objc private func memoryWarning() { engine?.purge() }
 
   @objc private func didChangeHistory(_ notification: Notification) {
     DispatchQueue.main.async { self.willChangeHistory(notification, "") }
@@ -268,7 +274,6 @@ private let measureView: SnMeasureView = {
     transport.cancelAll()
     sweep?.stop()
     sweep = nil
-    overlays.reset()
     modules.reset()
     engine = nil
     sn_core_free(core)
@@ -381,19 +386,20 @@ private let measureView: SnMeasureView = {
     return Float(UIFontMetrics.default.scaledValue(for: 100, compatibleWith: traits) / 100)
   }
 
-  func svgImage(_ id: UInt32, size: CGSize) -> UIImage? {
-    SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
+  private static let categories: Array<(category: UIContentSizeCategory, scale: Float)> = [
+    UIContentSizeCategory.extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge,
+    .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge,
+    .accessibilityExtraExtraExtraLarge,
+  ].map { ($0, scale(of: $0)) }
+
+  static func category(for scale: Float) -> UIContentSizeCategory {
+    categories.min { abs($0.scale - scale) < abs($1.scale - scale) }?.category ?? .large
   }
 
-  func paint(_ id: UInt32, _ raw: SnPaint, key: UInt64) -> Effects {
-    Effects(raw, key: key) { [weak self] index, rect, pixels in
-      guard let self, !rect.isNull else { return }
-      pixels.withBytes { bytes, width, height in
-        _ = sn_core_svg_filter(
-          self.core, id, UInt32(index), Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height),
-          width, height, bytes)
-      }
-    }
+  func svgImage(_ id: UInt32, size: CGSize) -> UIImage? {
+    guard let image = sn_core_svg_image(core, id, Float(size.width), Float(size.height)) else { return nil }
+    defer { sn_svg_image_free(image) }
+    return SvgDrawing(sn_svg_image_svg(image)).image(size: size)
   }
 
   func setImage(_ source: String, _ image: CGImage) {
@@ -508,11 +514,25 @@ private let measureView: SnMeasureView = {
         window?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
       }
     }
+    accessibility.take(commit)
+    for index in 0..<sn_commit_scroll_count(commit) {
+      var id: UInt32 = 0
+      var offset: Array<Float> = [0, 0]
+      sn_commit_scroll(commit, index, &id, &offset)
+      applyScroll(id, x: Double(offset[0]), y: Double(offset[1]))
+    }
+    for index in 0..<sn_commit_snap_count(commit) {
+      var id: UInt32 = 0
+      let snap = sn_commit_snap(commit, index, &id)
+      snaps[id] = snap.map(Snap.init)
+    }
     if let id = pendingFocus, let control = renderer.view(id)?.control {
       pendingFocus = nil
       focusKeepingSelection(control)
     }
-    if overlays.didRender() || loadWanted() { render() }
+    for surface in embeddedSurfaces.objectEnumerator()?.allObjects ?? [] { (surface as? NativeSurface)?.rendered() }
+    modules.frame()
+    if loadWanted() { render() }
     accessibility.refresh()
     if sn_core_animating(core) { engine?.wake() }
   }
@@ -539,7 +559,14 @@ private let measureView: SnMeasureView = {
   }
 
   func surfaceContainer(_ id: UInt32) -> UIView? {
-    overlays.container(id)
+    embeddedSurfaces.object(forKey: NSNumber(value: id))
+  }
+
+  func surface(for id: UInt32) -> NativeSurface {
+    if let found = embeddedSurfaces.object(forKey: NSNumber(value: id)) { return found }
+    let created = NativeSurface(surface: id, owner: self, isEmbedded: true)
+    embeddedSurfaces.setObject(created, forKey: NSNumber(value: id))
+    return created
   }
 
   func setSurface(_ id: UInt32, width: CGFloat, insets: Array<Float>?) {
@@ -550,10 +577,8 @@ private let measureView: SnMeasureView = {
     }
   }
 
-  func rect(_ id: UInt32) -> CGRect? {
-    var values: Array<Float> = [0, 0, 0, 0]
-    guard sn_core_rect(core, id, &values) else { return nil }
-    return CGRect(x: CGFloat(values[0]), y: CGFloat(values[1]), width: CGFloat(values[2]), height: CGFloat(values[3]))
+  func size(_ id: UInt32) -> CGSize? {
+    renderer.node(id)?.frame.size
   }
 
   func attachSurface(_ id: UInt32) {
@@ -567,11 +592,6 @@ private let measureView: SnMeasureView = {
   func background(_ id: UInt32) -> UIColor? {
     guard let color = renderer.node(id)?.background, color.a > 0 else { return nil }
     return UIColor(snColor: color)
-  }
-
-  func computedBackground(_ id: UInt32) -> UIColor? {
-    let color = sn_core_background_color(core, id)
-    return color.a > 0 ? UIColor(snColor: color) : nil
   }
 
   func nodeView(_ id: UInt32) -> NodeView? {
@@ -589,12 +609,9 @@ private let measureView: SnMeasureView = {
     return true
   }
 
-  func nativeEvent(_ handle: Double, type: String, detail: String) -> String {
-    engine?.nativeEvent(handle, type: type, detail: detail) ?? ""
-  }
-
   func hit(at point: CGPoint, surface: UInt32) -> UInt32 {
-    surface == noNode
+    engine?.takeScrolls()
+    return surface == noNode
       ? sn_core_hit_test(core, Float(point.x), Float(point.y))
       : sn_core_hit_test_surface(core, surface, Float(point.x), Float(point.y))
   }
@@ -615,7 +632,7 @@ private let measureView: SnMeasureView = {
 
   func hitView(at point: CGPoint, surface: UInt32) -> UIView? {
     if !grip.isDragging, isResizer(at: point, surface: surface),
-      let space = surface == noNode ? self : overlays.container(surface)
+      let space = surface == noNode ? self : surfaceContainer(surface)
     {
       grip.surface = surface
       if grip.superview !== space { space.addSubview(grip) }
@@ -673,7 +690,8 @@ private let measureView: SnMeasureView = {
   }
 
   func isResizer(at point: CGPoint, surface: UInt32) -> Bool {
-    sn_core_resizer_at(core, surface, Float(point.x), Float(point.y)) != noNode
+    engine?.takeScrolls()
+    return sn_core_resizer_at(core, surface, Float(point.x), Float(point.y)) != noNode
   }
 
   func beginResize(at point: CGPoint, surface: UInt32) -> UInt32 {
@@ -829,10 +847,9 @@ private let measureView: SnMeasureView = {
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard let scroller = scrollView as? Scroller else { return }
     let offset = scroller.position
-    engine?.setScroll(scroller.nodeID, x: offset.x, y: offset.y)
+    setScroll(scroller.nodeID, x: offset.x, y: offset.y)
     renderer.scrolled(scroller)
-    accessibility.scrolled()
-    overlays.follow()
+    modules.frame()
     let position = reportable(scroller)
     guard reported[scroller.nodeID] != position else { return }
     reported[scroller.nodeID] = position
@@ -847,12 +864,9 @@ private let measureView: SnMeasureView = {
     let fling = CGPoint(
       x: targetContentOffset.pointee.x - scroller.contentOffset.x,
       y: targetContentOffset.pointee.y - scroller.contentOffset.y)
-    var snapped: [Float] = [0, 0]
-    guard
-      sn_core_snap(
-        core, scroller.nodeID, Float(position.x), Float(position.y), Float(fling.x), Float(fling.y), &snapped)
-    else { return }
-    let target = scroller.offset(for: CGPoint(x: CGFloat(snapped[0]), y: CGFloat(snapped[1])))
+    guard let landing = snaps[scroller.nodeID]?.land(at: position, fling: fling) else { return }
+    sn_core_snapped(core, scroller.nodeID, landing.areas)
+    let target = scroller.offset(for: landing.target)
     guard velocity == .zero else {
       targetContentOffset.pointee = target
       return
@@ -944,7 +958,9 @@ private let measureView: SnMeasureView = {
   }
 
   func presenter() -> UIViewController? {
-    overlays.presenter()
+    var top = window?.rootViewController
+    while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+    return top
   }
 
   func textControl(_ node: UInt32) -> (any TextControl)? {
@@ -962,7 +978,7 @@ private let measureView: SnMeasureView = {
   @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
     guard gesture.state == .began else { return }
     let point = gesture.location(in: self)
-    modules.instance(EditorHost.self)?.emitPress(Press(x: point.x, y: point.y, claimed: overlays.claims(point)))
+    modules.instance(EditorHost.self)?.emitPress(Press(x: point.x, y: point.y, claimed: claimsContextMenu(at: point)))
   }
 
   public func gestureRecognizer(
@@ -1005,8 +1021,21 @@ private let measureView: SnMeasureView = {
     }
   }
 
-  func escape(_ surface: UInt32) -> Bool {
-    overlays.escape(surface)
+  private func claimsContextMenu(at point: CGPoint) -> Bool {
+    var view = hitTest(point, with: nil)
+    while let current = view {
+      if !(current is UIControl) {
+        for case let interaction as UIContextMenuInteraction in current.interactions {
+          let location = convert(point, to: current)
+          if interaction.delegate?.contextMenuInteraction(interaction, configurationForMenuAtLocation: location) != nil {
+            return true
+          }
+        }
+      }
+      if current === self { break }
+      view = current.superview
+    }
+    return false
   }
 
   public func engineReader() -> String {
@@ -1237,7 +1266,7 @@ private let measureView: SnMeasureView = {
     let format = UIGraphicsImageRendererFormat(for: traitCollection)
     format.preferredRange = .standard
     let png = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { context in
-      if let window, overlays.isPresenting {
+      if let window, window.rootViewController?.presentedViewController != nil {
         let origin = convert(CGPoint.zero, to: window)
         let frame = CGRect(origin: CGPoint(x: -origin.x, y: -origin.y), size: window.bounds.size)
         let windows = (window.windowScene?.windows ?? [window]).filter { !$0.isHidden }
@@ -1255,10 +1284,6 @@ private let measureView: SnMeasureView = {
     modules.bind(name, hash: hash)
   }
 
-  public func engineNative(_ handle: Double, name: String, method: String, props: String) -> String {
-    overlays.call(handle, name: name, method: method, props: props)
-  }
-
   func embed(_ node: UInt32) {
     renderer.embed(node)
   }
@@ -1267,8 +1292,10 @@ private let measureView: SnMeasureView = {
     modules.view(for: node)
   }
 
-  func measureEmbedded(_ node: UInt32, width: Float, height: Float, isWidthKnown: Bool) -> CGSize? {
+  func measureEmbedded(_ node: UInt32, width: Float, height: Float, isWidthKnown: Bool, fontSize: Float) -> CGSize? {
     guard let view = modules.view(for: node) else { return nil }
+    NodeView.scaleText(of: view, to: CGFloat(fontSize))
+    view.updateTraitsIfNeeded()
     let proposal = CGSize(
       width: width.isFinite ? CGFloat(width) : .infinity, height: height.isFinite ? CGFloat(height) : .infinity)
     if let sizing = view as? NativeSizing { return sizing.nativeSize(fitting: proposal) }
@@ -1280,7 +1307,7 @@ private let measureView: SnMeasureView = {
 
   public func engineTap(x: Double, y: Double, surface: UInt32) {
     let point = CGPoint(x: x, y: y)
-    let space: UIView? = surface == noNode ? self : overlays.container(surface)
+    let space: UIView? = surface == noNode ? self : surfaceContainer(surface)
     if SNTouches.isAvailable, renderer.view(hit(at: point, surface: surface))?.embedded != nil, let space,
       let window = space.window
     {
@@ -1334,13 +1361,7 @@ private let measureView: SnMeasureView = {
     }
     if let scale = env["fontScale"]?.floatValue {
       fontScale = scale
-      let categories: Array<UIContentSizeCategory> = [
-        .extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge,
-        .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge,
-        .accessibilityExtraExtraExtraLarge,
-      ]
-      traitOverrides.preferredContentSizeCategory =
-        categories.min { abs(Self.scale(of: $0) - scale) < abs(Self.scale(of: $1) - scale) } ?? .large
+      traitOverrides.preferredContentSizeCategory = Self.category(for: scale)
     }
     updateTraitsIfNeeded()
     syncEnv()
@@ -1457,10 +1478,10 @@ private let measureView: SnMeasureView = {
     if window != nil, !contentEditor.isEditing { _ = becomeFirstResponder() }
   }
 
-  public func engineScrollTo(_ target: UInt32, x: Double, y: Double) {
+  private func applyScroll(_ target: UInt32, x: Double, y: Double) {
     guard let scroller = scroller(for: target) else {
       renderer.restore(target, at: CGPoint(x: x, y: y))
-      engine?.setScroll(target, x: x, y: y)
+      renderer.scroll(target, to: CGPoint(x: x, y: y))
       return
     }
     let next = scroller.offset(for: CGPoint(x: x, y: y))
@@ -1474,8 +1495,13 @@ private let measureView: SnMeasureView = {
     if next != current { scroller.setContentOffset(next, animated: false) }
     let position = reportable(scroller)
     reported[target] = position
-    engine?.setScroll(target, x: next.x - scroller.origin.x, y: next.y - scroller.origin.y)
+    setScroll(target, x: next.x - scroller.origin.x, y: next.y - scroller.origin.y)
     engine?.scrolledNow(target, x: position.x, y: position.y)
+  }
+
+  private func setScroll(_ target: UInt32, x: Double, y: Double) {
+    renderer.scroll(target, to: CGPoint(x: x, y: y))
+    engine?.setScroll(target, x: x, y: y)
   }
 
   public func engineType(_ target: UInt32, text: String, marked: Array<String>) {

@@ -89,6 +89,9 @@
         "pushService": {
           "type": "boolean"
         },
+        "shareService": {
+          "type": "string"
+        },
         "storeKit": {
           "type": "string"
         }

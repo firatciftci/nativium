@@ -2,6 +2,7 @@ use crate::animation::compositor::{GROUPS, Key, Span, TRANSFORM};
 use crate::layout::Paint;
 use crate::paint::{self, Matrix, Projective};
 use crate::style::{ComputedStyle, Display};
+use crate::timeline::Progress;
 use crate::tree::{HTML, NodeId};
 use crate::{Core, stack};
 
@@ -13,6 +14,8 @@ const EDGE: f64 = 1e-3;
 pub struct Track {
     pub node: NodeId,
     pub property: u8,
+    pub scroller: NodeId,
+    pub vertical: bool,
     pub begin: f64,
     pub period: f64,
     pub repeat: f64,
@@ -27,6 +30,8 @@ impl Track {
         Self {
             node,
             property,
+            scroller: NodeId::MAX,
+            vertical: false,
             begin: 0.0,
             period: 0.0,
             repeat: 0.0,
@@ -53,6 +58,34 @@ pub struct Exported {
     offset: [f32; 2],
     perspective: Option<Matrix>,
     clock: f64,
+    drive: Option<Drive>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drive {
+    scroller: NodeId,
+    vertical: bool,
+    max: f32,
+    ends: Vec<(usize, [f64; 4])>,
+}
+
+impl Drive {
+    fn at(&self, offset: f64) -> Vec<(usize, Option<Progress>)> {
+        let share = (offset / f64::from(self.max)).clamp(0.0, 1.0);
+        self.ends
+            .iter()
+            .map(|&(i, [from, to, start, span])| {
+                (
+                    i,
+                    Some(Progress {
+                        time: from + (to - from) * share,
+                        start,
+                        span,
+                    }),
+                )
+            })
+            .collect()
+    }
 }
 
 struct Placement {
@@ -142,7 +175,7 @@ impl Core {
     fn in_3d_context(&self, id: NodeId) -> bool {
         let preserves = |id: NodeId| {
             self.styles[id]
-                .as_ref()
+                .as_deref()
                 .is_some_and(|style| style.paint.preserve_3d)
         };
         preserves(id) || self.tree.node(id).parent.is_some_and(preserves)
@@ -179,7 +212,7 @@ impl Core {
         let mut current: Vec<((NodeId, u8), Exported, Span)> = Vec::new();
         if !self.animation.frozen() {
             for id in self.animation.targets() {
-                if self.styles[id].as_ref().is_some_and(|style| {
+                if self.styles[id].as_deref().is_some_and(|style| {
                     !style.paint.filters.is_empty() || !style.paint.backdrop.is_empty()
                 }) {
                     continue;
@@ -191,9 +224,19 @@ impl Core {
                     if property == TRANSFORM && self.in_3d_context(id) {
                         continue;
                     }
-                    let Some((span, key)) = self.animation.composited(id, property) else {
-                        continue;
-                    };
+                    let (span, key, drive) =
+                        if let Some((span, key)) = self.animation.composited(id, property) {
+                            (span, key, None)
+                        } else if let Some((key, drive)) = self.drive(id, property) {
+                            let span = Span {
+                                begin: 0.0,
+                                period: f64::from(drive.max),
+                                repeat: 1.0,
+                            };
+                            (span, key, Some(drive))
+                        } else {
+                            continue;
+                        };
                     current.push((
                         (id, property),
                         Exported {
@@ -202,6 +245,7 @@ impl Core {
                             offset: placement.offset,
                             perspective: placement.perspective,
                             clock: self.animation.clock_offset(),
+                            drive,
                         },
                         span,
                     ));
@@ -243,6 +287,40 @@ impl Core {
         out
     }
 
+    fn drive(&self, id: NodeId, property: u8) -> Option<(Key, Drive)> {
+        let (indices, key) = self.animation.scroll_composited(id, property)?;
+        let mut driver = None;
+        let mut ends = Vec::new();
+        for (i, target, source, start, end) in self.animation.timelines() {
+            if !indices.contains(&i) {
+                continue;
+            }
+            let (_, scroller, vertical) = self.timeline_drive(target, &source, start, end, None)?;
+            if driver.is_some_and(|other| other != (scroller, vertical)) {
+                return None;
+            }
+            driver = Some((scroller, vertical));
+            let max = self.port(scroller, vertical)?.max;
+            let at = |offset| {
+                self.timeline_drive(target, &source, start, end, Some((scroller, offset)))
+                    .map(|(progress, _, _)| progress)
+            };
+            let (from, to) = (at(0.0)?, at(max)?);
+            ends.push((i, [from.time, to.time, from.start, from.span]));
+        }
+        let (scroller, vertical) = driver?;
+        let max = self.port(scroller, vertical)?.max;
+        (max > 0.0).then_some((
+            key,
+            Drive {
+                scroller,
+                vertical,
+                max,
+                ends,
+            },
+        ))
+    }
+
     fn track(
         &mut self,
         (id, property): (NodeId, u8),
@@ -259,19 +337,41 @@ impl Core {
         let parent = self.tree.node(id).parent.filter(|_| id != HTML);
         let initial;
         let parent_style = match parent {
-            Some(parent) => self.styles[parent].as_ref()?,
+            Some(parent) => self.styles[parent].as_deref()?,
             None => {
                 initial = ComputedStyle::initial(&self.env);
                 &initial
             }
         };
+        let now = self.animation.time();
+        let saved: Vec<(usize, Option<Progress>)> =
+            exported.drive.as_ref().map_or_else(Vec::new, |drive| {
+                drive
+                    .ends
+                    .iter()
+                    .map(|&(i, _)| (i, self.animation.scroll_progress(i)))
+                    .collect()
+            });
         let mut sampler = self.animation.sampler(id, parent_style)?;
-        let (times, values, before, after) =
-            samples(&span, |at| value_of(&sampler.at(at), property, &placement));
-        let clock = exported.clock;
+        let (times, values, before, after) = match &exported.drive {
+            Some(drive) => {
+                let sampled = samples(&span, |at| {
+                    value_of(&sampler.scrolled(now, &drive.at(at)), property, &placement)
+                });
+                sampler.scrolled(now, &saved);
+                sampled
+            }
+            None => samples(&span, |at| value_of(&sampler.at(at), property, &placement)),
+        };
+        let (scroller, vertical, clock) = match &exported.drive {
+            Some(drive) => (drive.scroller, drive.vertical, 0.0),
+            None => (NodeId::MAX, false, exported.clock),
+        };
         Some(Track {
             node: id,
             property,
+            scroller,
+            vertical,
             begin: span.begin - clock,
             period: span.period,
             repeat: span.repeat,

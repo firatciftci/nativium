@@ -7,10 +7,13 @@ import dev.nativium.DOMException
 import dev.nativium.JSFunction
 import dev.nativium.JSONValue
 import dev.nativium.NativeModule
+import dev.nativium.NativeNode
 import dev.nativium.NativeObject
 import dev.nativium.NativeReader
 import dev.nativium.NativeRecord
 import dev.nativium.NativeResult
+import dev.nativium.NativeSurface
+import dev.nativium.NativeViewInstance
 import dev.nativium.NativeWriter
 import dev.nativium.nativeEnum
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +30,7 @@ internal data class CrashRecord(
   val url: String,
   val data: String,
   val time: Double,
+  val trace: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.u8(this.reason.ordinal)
@@ -34,14 +38,15 @@ internal data class CrashRecord(
     w.string(this.url)
     w.string(this.data)
     w.f64(this.time)
+    w.string(this.trace)
   }
 
   companion object {
-    fun read(r: NativeReader): CrashRecord = CrashRecord(reason = nativeEnum(CrashReason.entries, r.u8()), visible = r.bool(), url = r.string(), data = r.string(), time = r.f64())
+    fun read(r: NativeReader): CrashRecord = CrashRecord(reason = nativeEnum(CrashReason.entries, r.u8()), visible = r.bool(), url = r.string(), data = r.string(), time = r.f64(), trace = r.string())
   }
 }
 
-internal abstract class SnCrashReportsSpec : NativeModule("sn.crashReports", "bf0688a9ef669681") {
+internal abstract class SnCrashReportsSpec : NativeModule("sn.crashReports", "91f00c9184ed43f5") {
   abstract fun remember(url: String, data: String)
 
   abstract suspend fun takeCrashes(): List<CrashRecord>

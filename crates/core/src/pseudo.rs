@@ -274,7 +274,7 @@ impl Core {
             if let Some(style) = self.absent_transition_style(id, pseudo) {
                 return boxless_value(&style, PseudoElement::Unrendered("view-transition"), name);
             }
-            let parent = self.styles.get(id).and_then(Option::as_ref)?;
+            let parent = self.styles.get(id).and_then(Option::as_deref)?;
             let initial = ComputedStyle::initial(&self.env);
             let style = ComputedStyle::inheriting(parent, &initial);
             return boxless_value(&style, PseudoElement::Unrendered("view-transition"), name);
@@ -289,9 +289,9 @@ impl Core {
             _ => return None,
         };
         let initial = ComputedStyle::initial(&self.env);
-        let parent = self.styles.get(id).and_then(Option::as_ref)?;
+        let parent = self.styles.get(id).and_then(Option::as_deref)?;
         let rem = self.styles[crate::tree::HTML]
-            .as_ref()
+            .as_deref()
             .map_or(self.env.medium(), |style| style.font_size);
         let lookup = container::Lookup {
             tree: &self.tree,
@@ -328,9 +328,9 @@ impl Core {
         let padding = node.padding;
         let size = (width - padding[1] - padding[3]).min(height - padding[0] - padding[2]) * 0.05;
         let initial = ComputedStyle::initial(&self.env);
-        let video = self.styles.get(id).and_then(Option::as_ref)?;
+        let video = self.styles.get(id).and_then(Option::as_deref)?;
         let rem = self.styles[crate::tree::HTML]
-            .as_ref()
+            .as_deref()
             .map_or(self.env.medium(), |style| style.font_size);
         let lookup = container::Lookup {
             tree: &self.tree,
@@ -438,7 +438,7 @@ impl Core {
         rem: f32,
         initial: &ComputedStyle,
     ) -> Option<ComputedStyle> {
-        let style = self.styles[id].as_ref()?;
+        let style = self.styles[id].as_deref()?;
         if pseudo == Pseudo::Backdrop {
             return self.backdrop_style(id, style, rem, initial);
         }
@@ -565,7 +565,7 @@ impl Core {
         rem: f32,
         initial: &ComputedStyle,
     ) -> Option<ComputedStyle> {
-        let style = self.styles[id].as_ref()?;
+        let style = self.styles[id].as_deref()?;
         let element = self.tree.element(id)?;
         if element.svg || NO_GENERATED.contains(&element.tag.as_str()) {
             return None;
@@ -658,7 +658,7 @@ impl Core {
         initial: &ComputedStyle,
         rem: f32,
     ) -> Option<ComputedStyle> {
-        let style = self.styles[id].as_ref()?;
+        let style = self.styles[id].as_deref()?;
         let element = self.tree.element(id)?;
         match pseudo {
             Pseudo::Before => {
@@ -699,7 +699,7 @@ impl Core {
         initial: &ComputedStyle,
         rem: f32,
     ) -> Option<ComputedStyle> {
-        let style = self.styles[id].as_ref()?;
+        let style = self.styles[id].as_deref()?;
         let element = self.tree.element(id)?;
         match (input, pseudo) {
             (LabeledInput::File, Pseudo::Before) => {
@@ -771,7 +771,7 @@ impl Core {
             return false;
         }
         let rem = self.styles[crate::tree::HTML]
-            .as_ref()
+            .as_deref()
             .map_or(self.env.medium(), |style| style.font_size);
         let initial = ComputedStyle::initial(&self.env);
         let markers = self.styler.may_have(Pseudo::ColumnMarker);
@@ -795,7 +795,7 @@ impl Core {
     fn generate_columns(&mut self, id: NodeId, rem: f32, initial: &ComputedStyle) -> bool {
         let existing = self.tree.pseudos(id, Pseudo::ColumnMarker);
         let column = self.styles[id]
-            .as_ref()
+            .as_deref()
             .filter(|style| {
                 style.multicol.is_container()
                     && !matches!(style.display, Display::None | Display::Contents)
@@ -913,7 +913,7 @@ impl Core {
         for pseudo in Pseudo::ALL {
             if pseudo != Pseudo::ColumnMarker
                 && let Some(node) = self.tree.pseudo(id, pseudo)
-                && let Some(style) = self.styles[node].as_mut()
+                && let Some(style) = self.styles[node].as_mut().map(Rc::make_mut)
                 && change.inherit(style).is_some()
             {
                 continue;
@@ -973,16 +973,16 @@ impl Core {
             self.ordered.insert(id);
             self.numbering = true;
         }
-        let is_changed = self.styles[node].as_ref() != Some(&style);
+        let is_changed = self.styles[node].as_deref() != Some(&style);
         if is_changed {
             self.changes.styles.push(node);
             if self.styles[node]
-                .as_ref()
+                .as_deref()
                 .is_none_or(|previous| crate::layout::affects_layout(previous, &style))
             {
                 self.pseudo_changed(node);
             }
-            self.styles[node] = Some(style);
+            self.styles[node] = Some(Rc::new(style));
         }
         let count = self
             .tree
@@ -999,7 +999,7 @@ impl Core {
             .tree
             .element(node)
             .and_then(|element| Pseudo::of_tag(&element.tag));
-        match (pseudo, self.styles[node].as_ref()) {
+        match (pseudo, self.styles[node].as_deref()) {
             (Some(pseudo), Some(style)) => is_ordered(pseudo, style),
             _ => false,
         }
@@ -1115,9 +1115,9 @@ impl Core {
         }
         self.styles.ensure(&self.tree, None);
         self.restyle.ensure(&self.tree, 0);
-        if self.styles[child].as_ref() != Some(&boxed) {
+        if self.styles[child].as_deref() != Some(&boxed) {
             self.changes.styles.push(child);
-            self.styles[child] = Some(boxed);
+            self.styles[child] = Some(Rc::new(boxed));
             self.pseudo_changed(child);
         }
     }
@@ -1203,7 +1203,7 @@ impl Core {
                 counters.release(id);
                 continue;
             }
-            let Some(style) = self.styles.get(id).and_then(Option::as_ref) else {
+            let Some(style) = self.styles.get(id).and_then(Option::as_deref) else {
                 continue;
             };
             if style.display == Display::None {
@@ -1296,7 +1296,7 @@ impl Core {
         let mut count = 0i32;
         let mut stack: Vec<NodeId> = self.tree.element_children(id).collect();
         while let Some(child) = stack.pop() {
-            let Some(style) = self.styles.get(child).and_then(Option::as_ref) else {
+            let Some(style) = self.styles.get(child).and_then(Option::as_deref) else {
                 continue;
             };
             if style.display == Display::None {

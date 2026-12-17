@@ -25,6 +25,16 @@ public protocol NativeClass {
 }
 
 @MainActor
+public protocol NativeViewInstance: AnyObject {
+  func close() throws
+}
+
+@MainActor
+public protocol NativeFrameObserver: AnyObject {
+  func nativeFrame()
+}
+
+@MainActor
 open class NativeObject: Equatable {
   var nativeHandle = 0.0
   var nativeBase = 0
@@ -62,9 +72,38 @@ open class NativeObject: Equatable {
     return (max(0, size.width), max(0, size.height))
   }
 
+  public func nativePresenter() -> UIViewController? {
+    nativeView?.presenter()
+  }
+
+  public func nativeAnchor(_ node: NativeNode) -> (frame: CGRect, view: UIView)? {
+    guard let view = nativeView?.nodeView(node.id), view.window != nil else { return nil }
+    return (view.convert(view.bounds, to: nil), view)
+  }
+
+  public func nativeHit(at point: CGPoint, in view: UIView) -> Array<NativeNode> {
+    guard let owner = nativeView else { return [] }
+    let surface = (view as? NativeSurface)?.surface ?? noNode
+    var id = owner.hit(at: surface == noNode ? view.convert(point, to: owner) : point, surface: surface)
+    var path: Array<NativeNode> = []
+    while id != noNode {
+      path.append(NativeNode(id: id))
+      id = owner.parentNode(of: id)
+    }
+    return path
+  }
+
+  public func nativeImage(_ node: NativeNode, size: CGSize) -> UIImage? {
+    nativeView?.svgImage(node.id, size: size)
+  }
+
   public func nativeFailed(_ error: Error) {
     log.error("\(String(describing: Self.self), privacy: .public) failed to encode an event: \(String(describing: error), privacy: .public)")
   }
+}
+
+public struct NativeNode: Sendable, Hashable {
+  public let id: UInt32
 }
 
 public struct BlobRef: Sendable, Equatable {
@@ -403,6 +442,23 @@ public struct NativeReader {
     return found
   }
 
+  public mutating func surface() throws -> NativeSurface {
+    let id = try f64()
+    guard Thread.isMainThread, let modules else {
+      throw DOMError.invalidState("an element can only cross on the main thread during a module call")
+    }
+    guard id >= 0, let surface = MainActor.assumeIsolated({ modules.host?.surface(for: UInt32(id)) }) else {
+      throw DOMError.data("the element isn't in this document")
+    }
+    return surface
+  }
+
+  public mutating func node() throws -> NativeNode {
+    let id = try f64()
+    guard id >= 0 else { throw DOMError.data("the element isn't in this document") }
+    return NativeNode(id: UInt32(id))
+  }
+
   private mutating func take(_ size: Int) throws -> Int {
     let at = offset
     guard at + size <= bytes.count else { throw DOMError.data("the arguments ended early") }
@@ -684,9 +740,9 @@ extension NativeModule {
 final class NativeModules {
   static var registered: Array<any NativeModule.Type> = [
     PermissionsHost.self, SystemHost.self, StorageHost.self, ClipboardHost.self, SocketsHost.self, UploadsHost.self,
-    FilesHost.self, ShareHost.self, GamepadHost.self, DeviceHost.self, SensorsHost.self, FormsHost.self, EditorHost.self, SnFrameViewModule.self, SnCanvasViewModule.self,
+    FilesHost.self, ShareHost.self, GamepadHost.self, DeviceHost.self, SensorsHost.self, FormsHost.self, EditorHost.self, SnFrameViewModule.self, SnCanvasViewModule.self, SnMenuViewModule.self,
     SnMediaViewModule.self, MediaSessionHost.self, NotificationsHost.self, PushHost.self, BackgroundFetchHost.self, AudioSessionHost.self, SpeechHost.self, UpdatesHost.self,
-    SecureStorageHost.self, HapticsHost.self, CrashReportsHost.self, ExtensionStorageHost.self, AuthHost.self,
+    SecureStorageHost.self, HapticsHost.self, CrashReportsHost.self, ExtensionStorageHost.self, AuthHost.self, IdentityHost.self, LaunchHost.self,
   ]
   fileprivate static var bindings: Dictionary<ObjectIdentifier, (owner: NativeModules, base: Int)> = [:]
   private static var nextObject = 0.0
@@ -694,6 +750,7 @@ final class NativeModules {
   private weak var engine: SNEngine?
   weak var host: NativiumView?
   private var views: Dictionary<UInt32, UIView> = [:]
+  private let observers = NSHashTable<AnyObject>.weakObjects()
   private var instances: Array<any NativeModule> = []
   private var workerInstances: Array<any NativeWorkerModule> = []
   private var slots: Array<NativeSlot> = []
@@ -722,8 +779,10 @@ final class NativeModules {
     }
     streams = [:]
     callbacks.generation += 1
+    for (object, _) in objects.values { try? (object as? NativeViewInstance)?.close() }
     objects = [:]
     views = [:]
+    observers.removeAllObjects()
     for instance in instances { Self.bindings[ObjectIdentifier(instance)] = nil }
     instances = []
     for instance in workerInstances { NativeBindings.unbind(instance) }
@@ -789,11 +848,17 @@ final class NativeModules {
   func embed(_ view: UIView?, node: UInt32) {
     if let view {
       views[node] = view
+      if let observer = view as? NativeFrameObserver { observers.add(observer) }
     } else {
+      if let observer = views[node] as? NativeFrameObserver { observers.remove(observer) }
       views[node]?.removeFromSuperview()
       views[node] = nil
     }
     host?.embed(node)
+  }
+
+  func frame() {
+    for observer in observers.allObjects { (observer as? NativeFrameObserver)?.nativeFrame() }
   }
 
   func view(for node: UInt32) -> UIView? {

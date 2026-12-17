@@ -399,7 +399,7 @@ fn svg_geometry_properties_transition() {
 }
 
 #[test]
-fn a_scroll_during_a_transition_moves_scroll_timelines_and_leaves_time_to_the_frame() {
+fn a_scroll_during_a_transition_moves_scroll_timelines_at_the_next_frame() {
     let css = ".s { height: 100px; overflow-y: auto } \
                .a { width: 100px; height: 1000px; transition: width 1000ms linear; \
                animation: fade linear both; animation-timeline: scroll() } \
@@ -443,15 +443,13 @@ fn a_scroll_during_a_transition_moves_scroll_timelines_and_leaves_time_to_the_fr
     assert!(close(f64::from(width(&mut core, 3)), 150.0));
     assert!(close(number(&mut core, 3, "opacity"), 0.0));
     assert!(core.set_scroll(2, 0.0, 450.0));
-    let flags = core.tick_scrolled(900.0);
+    let flags = core.tick(600.0);
     assert_ne!(flags & nativium_core::ffi::SN_TICK_CHANGED, 0);
     core.update();
-    assert!(close(f64::from(width(&mut core, 3)), 150.0));
-    assert!(close(number(&mut core, 3, "opacity"), 0.5));
-    core.tick(600.0);
     assert!(close(f64::from(width(&mut core, 3)), 160.0));
+    assert!(close(number(&mut core, 3, "opacity"), 0.5));
     core.tick(1500.0);
     assert!(core.set_scroll(2, 0.0, 900.0));
-    core.tick_scrolled(1600.0);
+    core.tick(1600.0);
     assert!(close(number(&mut core, 3, "opacity"), 1.0));
 }

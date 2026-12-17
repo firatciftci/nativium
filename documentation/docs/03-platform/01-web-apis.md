@@ -61,7 +61,9 @@ export default defineConfig({
 });
 ```
 
-Each report is a `POST` of `application/reports+json`, with the body that Chrome sends. On Android, `reason` is `oom` when the phone ran out of memory while the app was in front, and `unresponsive` when the app stopped responding. Because iOS doesn't tell the app why it ended, Nativium sends a report without a reason when the system ends the app while it's in front.
+Each report is a `POST` of `application/reports+json`, with the body that Chrome sends. `reason` is `oom` when the app ran out of memory, including when the JavaScript heap is full, and `unresponsive` when the app ended while JavaScript had kept it busy for two seconds or more. On Android, `oom` also covers a low-memory kill while the app was in front. Because iOS doesn't tell the app why it ended, Nativium sends `oom` there only when the system warned about memory before it ended the app in front. For any other kill while the app is in front, the report has no reason.
+
+When the document opts in with `Document-Policy: include-js-call-stacks-in-crash-reports`, as in Chrome, an `unresponsive` report also carries `stack`: the JavaScript stack that was running when the app stopped responding, in the same form as `error.stack`. In a release build, its frames point into the Hermes bytecode, and `nativium symbolicate` maps them back to your source files.
 
 ## In-app purchases
 
@@ -130,6 +132,49 @@ A person who is already signed in to the provider in Safari on iOS or Chrome on 
 A release app can catch the redirect only on a domain it's associated with. When the web app manifest has an `https` scope, the build adds the `webcredentials` associated domain on iOS and a verified app link on Android, so your domain has to serve the matching `apple-app-site-association` and `assetlinks.json` files. On the dev server, sign-in works at the dev server's own address without either file.
 
 Some providers post the result to `window.opener` from their own page instead of redirecting. That never reaches the app, since the system's sign-in browser has no opener. Auth0's popup mode, the popup mode of Google Identity Services, and Firebase's `signInWithPopup()` work this way, so use their redirect modes instead. In headless tests, `app.auth` stands in for the sign-in browser.
+
+### Sign in with Apple
+
+`appleSignIn` from `@nativium/core/native` signs the person in with their Apple Account. It resolves with the same response as Sign in with Apple JS. `authorization` holds the `code`, the `id_token`, and the `state` you passed. `user` holds the person's name and email the first time they sign in to your app.
+
+```ts
+import { appleSignIn } from "@nativium/core/native";
+
+const { authorization, user } = await appleSignIn.signIn({
+  clientId: "com.example.web",
+  redirectURI: "https://example.com/apple/callback",
+  scope: "name email",
+  nonce,
+});
+```
+
+On iOS, the system's Sign in with Apple sheet shows. The build adds the Sign in with Apple entitlement, which your App ID needs to have turned on. Apple issues that `id_token` for the app's bundle ID. Because your server redeems that `code` with the bundle ID as the client ID, it has to accept both the bundle ID and your Services ID.
+
+The Android sign-in browser opens Apple's sign-in page with your Services ID (`clientId`) and the return URL (`redirectURI`), which you registered for it with Apple. Apple posts the result to the return URL. Your server answers that POST with a 303 redirect to `<app id>.auth://apple?` and passes along the form fields it received. The app reads the result from that redirect:
+
+```ts
+export async function POST(request: Request): Promise<Response> {
+  const fields = new URLSearchParams(await request.text());
+  return new Response(null, {
+    status: 303,
+    headers: { location: `com.example.app.auth://apple?${fields}` },
+  });
+}
+```
+
+On the web, `signIn()` loads Sign in with Apple JS from Apple and opens its popup, which means the page's domain has to be one of the Services ID's domains.
+
+When the person cancels, `signIn()` rejects with an `AbortError`. To cancel a sign-in from your code, pass an `AbortSignal` as `signal`. In headless tests, `app.appleSignIn` stands in for the iOS sheet and `app.auth` for the sign-in browser on Android.
+
+### FedCM
+
+`navigator.credentials.get()` with `identity` signs the person in through an identity provider that supports FedCM, as it does in Chrome. The app fetches the provider's well-known file, its config file, and the person's accounts with the provider's cookies from the app's own cookie jar. It then shows the account chooser in a sheet. When the person picks an account, the app posts to the provider's ID assertion endpoint and resolves with an `IdentityCredential` that holds the token. A returning account that already shared its details with the app signs in again without the chooser. `IdentityCredential.disconnect()` and `navigator.login.setStatus()` work as they do in Chrome.
+
+When the person isn't signed in to the provider, the chooser offers to continue. The app then opens the provider's `login_url` in a web view that shares the app's cookies. The provider's page reports the result with `navigator.login.setStatus()` and `IdentityProvider.close()`. When the assertion endpoint answers with `continue_on`, the app opens that URL the same way. The page then finishes with `IdentityProvider.resolve(token)`. Some providers refuse to show their sign-in page in a web view, so for those providers the person has to be signed in already.
+
+On Android, when Google is the only provider (`https://accounts.google.com/gsi/fedcm.json`), the request goes through Sign in with Google in Credential Manager instead. The token is then a Google ID token for the `clientId`, which has to be your web client ID.
+
+In headless tests, `app.identity` stands in for the chooser and the sign-in web view, and `app.credentials.google` stands in for Credential Manager.
 
 ## Back gestures
 

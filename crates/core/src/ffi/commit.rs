@@ -3,16 +3,26 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap as HashMap;
 
 use super::{
-    Frames, PaintBuffers, SN_EFFECT_TEXT, SnBorderImage, SnChanges, SnClip, SnCore, SnFloats,
-    SnIds, SnMask, SnNode, SnPaint, SnStop, SnStr, SnSvg, SnSvgCommand, SnSvgPath, SnTextPaint,
-    SnTrack, SnTracks, TextBuffers, export_svg, padded, paint_of, shifted, svg_path, text_paint_of,
+    Frames, PaintBuffers, SN_EFFECT_TEXT, SnBorderImage, SnBytes, SnChanges, SnClip, SnCore,
+    SnFloats, SnIds, SnMask, SnNode, SnPaint, SnStop, SnStr, SnSvg, SnSvgCommand, SnSvgPath,
+    SnTextPaint, SnTrack, SnTracks, TextBuffers, export_svg, padded, paint_of, shifted, svg_path,
+    text_paint_of,
 };
 use crate::Core;
-use crate::vector::{Command, DisplayList, MaskImage, span};
+use crate::vector::{Command, DisplayList, GroupFilter, MaskImage, span};
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Reader {
+    #[default]
+    Off,
+    Full,
+    On,
+}
 
 struct PaintPart {
     _buffers: PaintBuffers,
     _urls: Vec<Box<str>>,
+    filters: Vec<GroupFilter>,
     paint: SnPaint,
 }
 
@@ -36,7 +46,22 @@ struct ClipPart {
     levels: Vec<usize>,
 }
 
-pub type Committed = HashMap<u32, Arc<SnNodeData>>;
+pub struct SnSnap(crate::snap::Data);
+
+#[derive(PartialEq)]
+pub struct SnPin {
+    pin: crate::pin::Pin,
+    base: [f32; 2],
+}
+
+#[derive(Default)]
+pub struct Committed {
+    nodes: HashMap<u32, Arc<SnNodeData>>,
+    snaps: HashMap<u32, Arc<SnSnap>>,
+    pins: HashMap<u32, Arc<SnPin>>,
+    requests: Vec<(u32, [f32; 2])>,
+    reader: Reader,
+}
 
 pub struct SnNodeData {
     keys: [u64; 5],
@@ -50,6 +75,8 @@ pub struct SnNodeData {
     pieces: Arc<[f32]>,
 }
 
+pub struct SnSvgImage(SvgPart);
+
 pub struct SnCommit {
     nodes: Vec<SnNode>,
     data: Vec<Arc<SnNodeData>>,
@@ -58,6 +85,11 @@ pub struct SnCommit {
     wanted_images: String,
     _tracks: Vec<crate::compositor::Track>,
     sn_tracks: Vec<SnTrack>,
+    a11y: Vec<u8>,
+    a11y_full: bool,
+    snaps: Vec<(u32, Option<Arc<SnSnap>>)>,
+    pins: Vec<(u32, Option<Arc<SnPin>>)>,
+    scrolls: Vec<(u32, [f32; 2])>,
 }
 
 unsafe impl Send for PaintPart {}
@@ -71,6 +103,11 @@ unsafe impl Sync for ClipPart {}
 unsafe impl Send for SnNodeData {}
 unsafe impl Sync for SnNodeData {}
 unsafe impl Send for SnCommit {}
+unsafe impl Send for SnSvgImage {}
+unsafe impl Send for SnSnap {}
+unsafe impl Sync for SnSnap {}
+unsafe impl Send for SnPin {}
+unsafe impl Sync for SnPin {}
 
 impl SnCommit {
     pub fn changed(&self) -> usize {
@@ -101,6 +138,7 @@ static EMPTY: std::sync::LazyLock<SnNodeData> = std::sync::LazyLock::new(|| SnNo
 pub unsafe fn committed_data(core: *mut SnCore, id: u32) -> *const SnNodeData {
     let core = unsafe { &*core };
     core.committed
+        .nodes
         .get(&id)
         .map_or(std::ptr::null(), Arc::as_ptr)
 }
@@ -124,9 +162,13 @@ fn paint_part(core: &mut Core, frames: &Frames, id: u32) -> PaintPart {
         layer.url = keep(&mut urls, layer.url);
     }
     paint.border_image.layer.url = keep(&mut urls, paint.border_image.layer.url);
+    let filters = core
+        .filter_steps(id)
+        .map_or_else(Vec::new, |(steps, _)| steps.into_iter().cloned().collect());
     PaintPart {
         _buffers: buffers,
         _urls: urls,
+        filters,
         paint,
     }
 }
@@ -153,6 +195,15 @@ fn svg_part(core: &mut Core, id: u32) -> SvgPart {
             (list, commands, [0.0, 0.0])
         }
     };
+    exported(list, commands, origin, key)
+}
+
+fn exported(
+    list: Option<Box<DisplayList>>,
+    commands: Vec<Command>,
+    origin: [f32; 2],
+    key: u64,
+) -> SvgPart {
     let mut out = Vec::new();
     let mut clips = Vec::new();
     let mut stops = Vec::new();
@@ -226,13 +277,7 @@ fn reused<T: ?Sized>(
         .and_then(part)
 }
 
-fn data_of(
-    core: &mut Core,
-    frames: &Frames,
-    node: &mut SnNode,
-    previous: Option<&SnNodeData>,
-) -> SnNodeData {
-    let id = node.id;
+fn own(node: &mut SnNode) -> Vec<Box<str>> {
     let mut strings = Vec::new();
     node.tag = keep(&mut strings, node.tag);
     node.text = keep(&mut strings, node.text);
@@ -241,6 +286,17 @@ fn data_of(
     node.font.features = keep(&mut strings, node.font.features);
     node.placeholder_font.family = keep(&mut strings, node.placeholder_font.family);
     node.placeholder_font.features = keep(&mut strings, node.placeholder_font.features);
+    strings
+}
+
+fn data_of(
+    core: &mut Core,
+    frames: &Frames,
+    node: &SnNode,
+    strings: Vec<Box<str>>,
+    previous: Option<&SnNodeData>,
+) -> SnNodeData {
+    let id = node.id;
     let keys = [
         node.effects_key,
         node.svg,
@@ -291,6 +347,93 @@ fn data_of(
     }
 }
 
+fn reader(core: &mut Core, reader: &mut Reader, out: &mut SnCommit) {
+    match *reader {
+        Reader::Off => {}
+        Reader::Full => {
+            crate::a11y::wire::tree(core.accessibility(), &mut out.a11y);
+            core.accessibility_changes();
+            out.a11y_full = true;
+            *reader = Reader::On;
+        }
+        Reader::On => {
+            let diff = core.accessibility_changes();
+            crate::a11y::wire::diff(core.accessibility(), &diff, &mut out.a11y);
+        }
+    }
+}
+
+fn snaps(
+    core: &mut Core,
+    committed: &mut HashMap<u32, Arc<SnSnap>>,
+) -> Vec<(u32, Option<Arc<SnSnap>>)> {
+    let mut out = Vec::new();
+    let ids = core.snap_ids();
+    for &id in &ids {
+        match core.snap_data(id) {
+            Some(data) => {
+                if committed.get(&id).is_none_or(|previous| previous.0 != data) {
+                    let snap = Arc::new(SnSnap(data));
+                    committed.insert(id, snap.clone());
+                    out.push((id, Some(snap)));
+                }
+            }
+            None => {
+                if committed.remove(&id).is_some() {
+                    out.push((id, None));
+                }
+            }
+        }
+    }
+    let gone: Vec<u32> = committed
+        .keys()
+        .filter(|id| !ids.contains(id))
+        .copied()
+        .collect();
+    for id in gone {
+        committed.remove(&id);
+        out.push((id, None));
+    }
+    out.sort_unstable_by_key(|(id, _)| *id);
+    out
+}
+
+fn pins(core: &Core, committed: &mut HashMap<u32, Arc<SnPin>>) -> Vec<(u32, Option<Arc<SnPin>>)> {
+    let mut out = Vec::new();
+    let mut live: Vec<u32> = Vec::new();
+    for &id in core.pins.keys() {
+        let Some(pin) = core
+            .render_index
+            .get(&id)
+            .and_then(|&index| core.pin_of(index, true))
+        else {
+            continue;
+        };
+        live.push(id);
+        let base = pin.at(|at| {
+            let (x, y) = core.scroll_offset(pin.scrollers[at]);
+            [x, y]
+        });
+        let next = SnPin { pin, base };
+        if committed.get(&id).is_none_or(|previous| **previous != next) {
+            let next = Arc::new(next);
+            committed.insert(id, next.clone());
+            out.push((id, Some(next)));
+        }
+    }
+    let gone: Vec<u32> = committed
+        .keys()
+        .filter(|id| !live.contains(id))
+        .copied()
+        .collect();
+    for id in gone {
+        committed.remove(&id);
+        out.push((id, None));
+    }
+    out.sort_unstable_by_key(|(id, _)| *id);
+    out
+}
+
 pub fn commit(
     core: &mut Core,
     frames: &mut Frames,
@@ -306,26 +449,38 @@ pub fn commit(
         wanted_images: String::new(),
         _tracks: Vec::new(),
         sn_tracks: Vec::new(),
+        a11y: Vec::new(),
+        a11y_full: false,
+        snaps: Vec::new(),
+        pins: Vec::new(),
+        scrolls: Vec::new(),
     };
     if changes {
         frames.collect(core);
         out.nodes = frames.nodes.clone();
         out.data.reserve(out.nodes.len());
-        for node in &mut out.nodes {
+        let owned: Vec<Vec<Box<str>>> = out.nodes.iter_mut().map(own).collect();
+        for (node, strings) in out.nodes.iter().zip(owned) {
             let previous = committed
                 .as_deref()
-                .and_then(|committed| committed.get(&node.id).cloned());
-            let data = Arc::new(data_of(core, frames, node, previous.as_deref()));
+                .and_then(|committed| committed.nodes.get(&node.id).cloned());
+            let data = Arc::new(data_of(core, frames, node, strings, previous.as_deref()));
             if let Some(committed) = committed.as_deref_mut() {
-                committed.insert(node.id, data.clone());
+                committed.nodes.insert(node.id, data.clone());
             }
             out.data.push(data);
         }
         out.removed = frames.removed.clone();
+        let moved = !out.nodes.is_empty() || !out.removed.is_empty();
         if let Some(committed) = committed {
             for id in &out.removed {
-                committed.remove(id);
+                committed.nodes.remove(id);
             }
+            if moved {
+                out.snaps = snaps(core, &mut committed.snaps);
+                out.pins = pins(core, &mut committed.pins);
+            }
+            reader(core, &mut committed.reader, &mut out);
         }
         out.stale = frames.stale.clone();
         out.wanted_images = core.take_wanted_images().join("\n");
@@ -338,6 +493,8 @@ pub fn commit(
             .map(|track| SnTrack {
                 node: track.node,
                 property: track.property,
+                scroller: track.scroller,
+                vertical: track.vertical,
                 count: track.times.len() as u32,
                 times: track.times.as_ptr(),
                 values: track.values.as_ptr(),
@@ -369,13 +526,50 @@ pub unsafe extern "C" fn sn_core_commit(
         committed,
         ..
     } = unsafe { &mut *core };
-    Box::into_raw(Box::new(commit(
-        core,
-        frames,
-        Some(committed),
-        changes,
-        tracks,
-    )))
+    let mut out = commit(core, frames, Some(&mut *committed), changes, tracks);
+    if changes && !core.is_updating() {
+        out.scrolls = std::mem::take(&mut committed.requests);
+    }
+    Box::into_raw(Box::new(out))
+}
+
+/// # Safety
+/// `core` must be live. Scrolls `id` to `x`, `y` for script at once, and asks the host to scroll
+/// its view there when it applies the next commit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_request_scroll(core: *mut SnCore, id: u32, x: f32, y: f32) {
+    let SnCore {
+        core, committed, ..
+    } = unsafe { &mut *core };
+    core.set_scroll(id, x, y);
+    committed.requests.retain(|(other, _)| *other != id);
+    committed.requests.push((id, [x, y]));
+}
+
+/// # Safety
+/// `commit` must be live. Counts the scrolls that script asked for since the previous commit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_scroll_count(commit: *const SnCommit) -> usize {
+    unsafe { &*commit }.scrolls.len()
+}
+
+/// # Safety
+/// `commit` must be live, `index` below `sn_commit_scroll_count`, and `id` and `out` writable
+/// (`out` for two values). Writes the scroller's id and the offset script asked for.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_scroll(
+    commit: *const SnCommit,
+    index: usize,
+    id: *mut u32,
+    out: *mut f32,
+) {
+    let Some(&(scroller, offset)) = unsafe { &*commit }.scrolls.get(index) else {
+        return;
+    };
+    unsafe {
+        id.write(scroller);
+        std::slice::from_raw_parts_mut(out, 2).copy_from_slice(&offset);
+    }
 }
 
 /// # Safety
@@ -467,6 +661,223 @@ pub unsafe extern "C" fn sn_commit_tracks(commit: *const SnCommit) -> SnTracks {
 }
 
 /// # Safety
+/// `commit` must be live. Holds the accessibility tree's changes since the previous commit while
+/// the reader is on (`sn_core_set_reader`), or the whole tree when `sn_commit_a11y_full` is true,
+/// in the wire format of `a11y::wire`. Empty while the reader is off.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_a11y(commit: *const SnCommit) -> SnBytes {
+    let commit = unsafe { &*commit };
+    SnBytes {
+        ptr: commit.a11y.as_ptr(),
+        len: commit.a11y.len(),
+    }
+}
+
+/// # Safety
+/// `commit` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_a11y_full(commit: *const SnCommit) -> bool {
+    unsafe { &*commit }.a11y_full
+}
+
+/// # Safety
+/// `core` must be live. Turning the reader on makes the next commit carry the whole accessibility
+/// tree and every later commit carry its changes; turning it off stops both.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_reader(core: *mut SnCore, on: bool) {
+    let reader = unsafe { &mut (*core).committed.reader };
+    *reader = match (on, *reader) {
+        (false, _) => Reader::Off,
+        (true, Reader::Off) => Reader::Full,
+        (true, state) => state,
+    };
+}
+
+/// # Safety
+/// `commit` must be live. Counts the scroll snap containers whose snap data changed in this commit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_snap_count(commit: *const SnCommit) -> usize {
+    unsafe { &*commit }.snaps.len()
+}
+
+/// # Safety
+/// `commit` must be live, `index` below `sn_commit_snap_count`, and `id` writable. Writes the
+/// scroller's id to `id` and returns its snap data, which the caller owns until
+/// `sn_snap_release`, or null when the scroller stopped snapping.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_snap(
+    commit: *const SnCommit,
+    index: usize,
+    id: *mut u32,
+) -> *const SnSnap {
+    let Some((scroller, snap)) = unsafe { &*commit }.snaps.get(index) else {
+        return std::ptr::null();
+    };
+    unsafe { id.write(*scroller) };
+    snap.as_ref()
+        .map_or(std::ptr::null(), |snap| Arc::into_raw(snap.clone()))
+}
+
+/// # Safety
+/// `snap` must come from `sn_commit_snap` and not be used afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_snap_release(snap: *const SnSnap) {
+    if !snap.is_null() {
+        drop(unsafe { Arc::from_raw(snap) });
+    }
+}
+
+/// # Safety
+/// `snap` must be live, and `targets` and `out` must each point to two writable values. Picks
+/// where a scroll released at `x`, `y` with a fling of `dx`, `dy` comes to rest, as
+/// `sn_core_snap` did on the live core, writes it to `out`, and writes the snapped areas' ids
+/// to `targets` (`u32::MAX` for none) for `sn_core_snapped`. Returns false when nothing snaps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_snap_land(
+    snap: *const SnSnap,
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+    targets: *mut u32,
+    out: *mut f32,
+) -> bool {
+    let snap = &unsafe { &*snap }.0;
+    let request = if [dx, dy] == [0.0, 0.0] {
+        crate::snap::Request::End([true, true])
+    } else {
+        crate::snap::Request::Displacement([dx, dy], true)
+    };
+    let current = [x - snap.min[0], y - snap.min[1]];
+    let landing = snap
+        .container
+        .find(&request.strategy(current, snap.page), snap.targets);
+    let Some([left, top]) = landing.position else {
+        return false;
+    };
+    let ids = landing.targets.map(|target| target.unwrap_or(u32::MAX));
+    unsafe {
+        std::slice::from_raw_parts_mut(targets, 2).copy_from_slice(&ids);
+        std::slice::from_raw_parts_mut(out, 2)
+            .copy_from_slice(&[left + snap.min[0], top + snap.min[1]]);
+    }
+    true
+}
+
+/// # Safety
+/// `core` must be live and `targets` must point to two values. Records the areas a scroll the
+/// host snapped came to rest on (`u32::MAX` for none), so later layout changes resnap to them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_snapped(core: *mut SnCore, id: u32, targets: *const u32) {
+    let targets = unsafe { std::slice::from_raw_parts(targets, 2) };
+    let targets = [0, 1].map(|axis| Some(targets[axis]).filter(|&target| target != u32::MAX));
+    unsafe { &mut (*core).core }.snapped(id, targets);
+}
+
+/// # Safety
+/// `commit` must be live. Counts the fixed, sticky, and anchored boxes whose pin changed in this
+/// commit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_pin_count(commit: *const SnCommit) -> usize {
+    unsafe { &*commit }.pins.len()
+}
+
+/// # Safety
+/// `commit` must be live, `index` below `sn_commit_pin_count`, and `id` writable. Writes the
+/// box's id to `id` and returns its pin, which the caller owns until `sn_pin_release`, or null
+/// when the box stopped following scrolls.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_pin(
+    commit: *const SnCommit,
+    index: usize,
+    id: *mut u32,
+) -> *const SnPin {
+    let Some((node, pin)) = unsafe { &*commit }.pins.get(index) else {
+        return std::ptr::null();
+    };
+    unsafe { id.write(*node) };
+    pin.as_ref()
+        .map_or(std::ptr::null(), |pin| Arc::into_raw(pin.clone()))
+}
+
+/// # Safety
+/// `pin` must come from `sn_commit_pin` and not be used afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_pin_release(pin: *const SnPin) {
+    if !pin.is_null() {
+        drop(unsafe { Arc::from_raw(pin) });
+    }
+}
+
+/// # Safety
+/// `pin` must be live. Lists the scrollers whose offsets move the box, in the order
+/// `sn_pin_shift` takes them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_pin_scrollers(pin: *const SnPin) -> SnIds {
+    let scrollers = &unsafe { &*pin }.pin.scrollers;
+    SnIds {
+        ptr: scrollers.as_ptr(),
+        len: scrollers.len(),
+        valid: true,
+    }
+}
+
+/// # Safety
+/// `pin` must be live, `offsets` must hold an x and a y for each of `sn_pin_scrollers`, and
+/// `out` must point to two writable values. Writes how far the box moves from where the commit
+/// placed it when its scrollers sit at `offsets`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_pin_shift(pin: *const SnPin, offsets: *const f32, out: *mut f32) {
+    let SnPin { pin, base } = unsafe { &*pin };
+    let offsets = unsafe { std::slice::from_raw_parts(offsets, pin.scrollers.len() * 2) };
+    let [x, y] = pin.at(|at| [offsets[at * 2], offsets[at * 2 + 1]]);
+    unsafe { std::slice::from_raw_parts_mut(out, 2).copy_from_slice(&[x - base[0], y - base[1]]) };
+}
+
+/// # Safety
+/// `core` must be live. Draws the `svg` element `id` into a `width` by `height` box, whether or
+/// not it is rendered, into an image the caller owns until `sn_svg_image_free`. The image has no
+/// commands when `id` is not an `svg` element.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_svg_image(
+    core: *mut SnCore,
+    id: u32,
+    width: f32,
+    height: f32,
+) -> *mut SnSvgImage {
+    let core = unsafe { &mut (*core).core };
+    let list = core.svg_image(id, [width, height]).map(Box::new);
+    let key = u64::from(list.is_some());
+    let commands = list
+        .as_ref()
+        .map_or_else(Vec::new, |list| list.commands.clone());
+    Box::into_raw(Box::new(SnSvgImage(exported(
+        list,
+        commands,
+        [0.0, 0.0],
+        key,
+    ))))
+}
+
+/// # Safety
+/// `image` must be live. Commands are in paint order, in the box the image was drawn into.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_svg_image_svg(image: *const SnSvgImage) -> SnSvg {
+    SnSvg {
+        ..unsafe { &*image }.0.svg
+    }
+}
+
+/// # Safety
+/// `image` must come from `sn_core_svg_image` and not be used afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_svg_image_free(image: *mut SnSvgImage) {
+    if !image.is_null() {
+        drop(unsafe { Box::from_raw(image) });
+    }
+}
+
+/// # Safety
 /// `data` must come from `sn_commit_node_data` and not be used afterward.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_node_data_release(data: *const SnNodeData) {
@@ -502,6 +913,39 @@ pub unsafe extern "C" fn sn_node_data_paint(data: *const SnNodeData) -> SnPaint 
         },
         |part| SnPaint { ..part.paint },
     )
+}
+
+/// # Safety
+/// `data` must be live or null, and `pixels` must hold `width * height` premultiplied RGBA pixels
+/// covering the area at `x`, `y` of size `w` by `h` in the node's own coordinates. Runs the
+/// node's SVG filter step `index` over the pixels in place and returns false when it has none.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn sn_node_data_svg_filter(
+    data: *const SnNodeData,
+    index: u32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    width: u32,
+    height: u32,
+    pixels: *mut u8,
+) -> bool {
+    let data = unsafe { data.as_ref() }.unwrap_or(&EMPTY);
+    let Some(filter) = data
+        .paint
+        .as_ref()
+        .and_then(|part| part.filters.get(index as usize))
+    else {
+        return false;
+    };
+    if pixels.is_null() {
+        return false;
+    }
+    let pixels =
+        unsafe { std::slice::from_raw_parts_mut(pixels, width as usize * height as usize * 4) };
+    filter.apply([x, y, w, h], width, height, pixels)
 }
 
 /// # Safety

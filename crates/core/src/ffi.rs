@@ -741,10 +741,6 @@ pub struct SnSvg {
 
 pub struct SnCore {
     core: Core,
-    svg_commands: Vec<SnSvgCommand>,
-    svg_clips: Vec<SnSvgPath>,
-    svg_stops: Vec<SnStop>,
-    svg_image: crate::vector::DisplayList,
     frames: Frames,
     screen_frames: Option<Frames>,
     value: String,
@@ -1508,10 +1504,6 @@ pub unsafe extern "C" fn sn_core_new(
             measure,
             carets,
         })),
-        svg_commands: Vec::new(),
-        svg_clips: Vec::new(),
-        svg_stops: Vec::new(),
-        svg_image: crate::vector::DisplayList::default(),
         frames: Frames::default(),
         screen_frames: None,
         value: String::new(),
@@ -1524,7 +1516,7 @@ pub unsafe extern "C" fn sn_core_new(
         font_ranges: Vec::new(),
         font_data: Vec::new(),
         bytes: Vec::new(),
-        committed: HashMap::default(),
+        committed: Committed::default(),
     }))
 }
 
@@ -1591,6 +1583,7 @@ struct Sent {
     index: u32,
     place: u64,
     size: [f32; 2],
+    generation: u32,
 }
 
 fn place_of(placed: &Placement, ordinal: u32) -> u64 {
@@ -1727,6 +1720,7 @@ pub struct Frames {
     pub sent: u32,
     owners: Vec<crate::tree::NodeId>,
     seen: HashMap<u32, Sent>,
+    generation: u32,
     three_d: bool,
 }
 
@@ -1751,7 +1745,7 @@ impl Frames {
         self.removed.clear();
         self.pieces.clear();
         self.stale.clear();
-        if core.rendering_held() {
+        if core.rendering_held() || core.is_updating() {
             return;
         }
         let changes = core.take_changes();
@@ -1781,6 +1775,7 @@ impl Frames {
                 index: converted.index,
                 place,
                 size: [converted.width, converted.height],
+                generation: self.generation,
             },
         );
     }
@@ -1788,8 +1783,8 @@ impl Frames {
     fn collect_all(&mut self, core: &Core, tree: &PaintTree, forced: &HashSet<u32>) {
         let rendered = core.rendered();
         let ordinals = tree.ordinals();
-        let previous = std::mem::take(&mut self.seen);
-        self.seen.reserve(previous.len());
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
         self.subpixels.clear();
         let placements = placements(core, tree);
         for (position, node) in rendered.iter().enumerate() {
@@ -1812,24 +1807,29 @@ impl Frames {
                 self.pieces.insert(node.id, pieces.to_vec());
             }
             let print = fingerprint(&converted);
-            if previous.get(&converted.id).map(|sent| sent.print) != Some(print)
+            let sent = Sent {
+                print,
+                index: converted.index,
+                place: place_of(&placed, converted.index),
+                size: [converted.width, converted.height],
+                generation,
+            };
+            let before = self.seen.insert(converted.id, sent);
+            if before.is_none_or(|before| before.print != print || before.generation == generation)
                 || forced.contains(&converted.id)
             {
                 self.nodes.push(converted);
                 self.owners.push(node.node);
             }
-            self.seen.insert(
-                converted.id,
-                Sent {
-                    print,
-                    index: converted.index,
-                    place: place_of(&placed, converted.index),
-                    size: [converted.width, converted.height],
-                },
-            );
         }
-        self.removed
-            .extend(previous.keys().filter(|id| !self.seen.contains_key(id)));
+        let removed = &mut self.removed;
+        self.seen.retain(|&id, sent| {
+            let kept = sent.generation == generation;
+            if !kept {
+                removed.push(id);
+            }
+            kept
+        });
     }
 
     fn collect_changes(
@@ -2055,19 +2055,13 @@ pub unsafe extern "C" fn sn_core_tick(core: *mut SnCore, now: f64) -> u32 {
     core.core.tick(now)
 }
 
-/// # Safety
-/// `core` must be live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_tick_scrolled(core: *mut SnCore, now: f64) -> u32 {
-    let core = unsafe { &mut *core };
-    core.core.tick_scrolled(now)
-}
-
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct SnTrack {
     pub node: u32,
     pub property: u8,
+    pub scroller: u32,
+    pub vertical: bool,
     pub count: u32,
     pub times: *const f32,
     pub values: *const f32,
@@ -2249,20 +2243,6 @@ pub unsafe extern "C" fn sn_core_matches(
 }
 
 /// # Safety
-/// `core` must be live. Returns the computed background color of `id` whether or not it is
-/// rendered, transparent when `id` has no style.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_background_color(core: *mut SnCore, id: u32) -> SnColor {
-    let core = unsafe { &mut *core };
-    core.core
-        .computed(id)
-        .map_or(Rgba::TRANSPARENT, |style| {
-            style.background_color.resolve(style.color)
-        })
-        .into()
-}
-
-/// # Safety
 /// `core` must be live. The color is transparent when the document has no opaque theme color.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_theme_color(core: *mut SnCore) -> SnColor {
@@ -2317,29 +2297,8 @@ pub unsafe extern "C" fn sn_core_resize_move(
 }
 
 /// # Safety
-/// `core` must be live and `out` must hold two floats.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_snap(
-    core: *mut SnCore,
-    id: u32,
-    x: f32,
-    y: f32,
-    dx: f32,
-    dy: f32,
-    out: *mut f32,
-) -> bool {
-    let core = unsafe { &mut *core };
-    let Some([left, top]) = core.core.snap_release(id, [x, y], [dx, dy]) else {
-        return false;
-    };
-    let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
-    out.copy_from_slice(&[left, top]);
-    true
-}
-
-/// # Safety
-/// `core` must be live. Returns true when scroll-driven animations follow the new offset, so the
-/// host should tick and render before the frame commits.
+/// `core` must be live. Gives the core the offset a scroller's view reached. Returns true when the
+/// core needs a frame to follow it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_set_scroll(core: *mut SnCore, id: u32, x: f32, y: f32) -> bool {
     let core = unsafe { &mut *core };
@@ -2575,32 +2534,6 @@ pub unsafe extern "C" fn sn_core_font_coverage(
         len: core.ids.len(),
         valid,
     }
-}
-
-/// # Safety
-/// `core` must be live and `pixels` must hold `width * height` premultiplied RGBA pixels.
-/// The pixels cover the area at `x`, `y` of size `w` by `h`, in the node's own coordinates.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn sn_core_svg_filter(
-    core: *mut SnCore,
-    id: u32,
-    index: u32,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    width: u32,
-    height: u32,
-    pixels: *mut u8,
-) -> bool {
-    if pixels.is_null() {
-        return false;
-    }
-    let core = unsafe { &(*core).core };
-    let pixels =
-        unsafe { std::slice::from_raw_parts_mut(pixels, width as usize * height as usize * 4) };
-    core.svg_filter(id, index as usize, [x, y, w, h], width, height, pixels)
 }
 
 #[derive(Default)]
@@ -3438,39 +3371,6 @@ pub unsafe extern "C" fn sn_border_line(
     true
 }
 
-/// # Safety
-/// `core` must be live. The result stays valid until the next call on `core`. Draws the `svg`
-/// element `id` into a `width` by `height` box, whether or not it is rendered, so that a host
-/// can turn it into an image. `count` is 0 when `id` is not an `svg` element.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_svg_image(
-    core: *mut SnCore,
-    id: u32,
-    width: f32,
-    height: f32,
-) -> SnSvg {
-    let SnCore {
-        core,
-        svg_commands,
-        svg_clips,
-        svg_stops,
-        svg_image,
-        ..
-    } = unsafe { &mut *core };
-    let list = core.svg_image(id, [width, height]);
-    let key = u64::from(list.is_some());
-    *svg_image = list.unwrap_or_default();
-    export_svg(
-        Some(svg_image),
-        &svg_image.commands,
-        [0.0, 0.0],
-        key,
-        svg_commands,
-        svg_clips,
-        svg_stops,
-    )
-}
-
 pub(crate) fn export_svg(
     list: Option<&crate::vector::DisplayList>,
     commands: &[crate::vector::Command],
@@ -3684,20 +3584,6 @@ pub unsafe extern "C" fn sn_core_a11y_tree(core: *mut SnCore) -> SnBytes {
     let core = unsafe { &mut *core };
     let accessibility = core.core.accessibility();
     crate::a11y::wire::tree(accessibility, &mut core.bytes);
-    SnBytes {
-        ptr: core.bytes.as_ptr(),
-        len: core.bytes.len(),
-    }
-}
-
-/// # Safety
-/// `core` must be live. The result stays valid until the next call on `core`. The first call
-/// returns every node; later calls return the nodes added or changed and the IDs removed since.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_a11y_changes(core: *mut SnCore) -> SnBytes {
-    let core = unsafe { &mut *core };
-    let diff = core.core.accessibility_changes();
-    crate::a11y::wire::diff(core.core.accessibility(), &diff, &mut core.bytes);
     SnBytes {
         ptr: core.bytes.as_ptr(),
         len: core.bytes.len(),

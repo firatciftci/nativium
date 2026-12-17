@@ -274,7 +274,7 @@ final class SnFrameViewModule: SnFrameSpec {
   init() {}
 }
 
-final class SnFrameInstance: NativeObject, SnFrameInstanceSpec {
+final class SnFrameInstance: NativeObject, SnFrameInstanceSpec, NativeViewInstance {
   private let node: Int
   private var view: SnFrameView?
   private lazy var events = SnFrameEvents(self)

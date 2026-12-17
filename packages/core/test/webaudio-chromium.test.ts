@@ -10,7 +10,7 @@ import {
   resetActivation,
 } from "#web/events";
 import { exposeInterfaces } from "#web/idl";
-import * as mediastream from "#web/parts/mediastream";
+import * as mediastream from "#web/mediastream";
 import * as webaudio from "#web/parts/webaudio";
 import {
   autoplayPolicy,

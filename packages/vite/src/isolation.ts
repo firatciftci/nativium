@@ -73,12 +73,25 @@ export function securityPolicies(
   return policies;
 }
 
-export function reportingEndpoints(
+function joinedHeader(
   headers: Map<string, OutgoingHttpHeaders[string]>,
+  name: string,
 ): string {
-  const value = headers.get("reporting-endpoints");
+  const value = headers.get(name);
   return (Array.isArray(value) ? value : [value])
     .filter((text) => text != null)
     .map(String)
     .join(", ");
+}
+
+export function reportingEndpoints(
+  headers: Map<string, OutgoingHttpHeaders[string]>,
+): string {
+  return joinedHeader(headers, "reporting-endpoints");
+}
+
+export function documentPolicy(
+  headers: Map<string, OutgoingHttpHeaders[string]>,
+): string {
+  return joinedHeader(headers, "document-policy");
 }

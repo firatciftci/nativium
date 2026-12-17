@@ -42,6 +42,34 @@ Like a page in a browser, an app has an origin, which is `https://localhost` unl
 - Any other request to that origin goes to the network. If your code calls `fetch("/api/posts")`, set `origin` to the server that answers it.
 - A server on another origin has to allow yours with [CORS](network#the-app-has-an-origin).
 
+## Build variants
+
+To install a staging build next to the production one, give it its own app ID. `nativium build` and `nativium update` take Vite's `--mode`, a mode your config can read, which picks the `.env.[mode]` file that sets `import.meta.env`:
+
+```ts
+/// file: vite.config.ts
+export default defineConfig(({ mode }) => ({
+  plugins: [
+    nativium({
+      app:
+        mode === "staging"
+          ? {
+              name: "Todos Staging",
+              id: "com.example.todos.staging",
+              icon: "./icon-staging.png",
+            }
+          : { name: "Todos", id: "com.example.todos", icon: "./icon.png" },
+    }),
+  ],
+}));
+```
+
+```sh
+pnpm nativium build ios --mode staging
+```
+
+Without `--mode`, a build uses the `production` mode. Nuxt doesn't use Vite modes, so with Nuxt, `--mode` sets the environment name, which applies the `$env` overrides of `nuxt.config`. Because an update goes only to apps with the same ID, build each variant's update with its own mode.
+
 ## The web app manifest
 
 If your app has a web app manifest (`manifest.webmanifest`, `manifest.json`, or `site.webmanifest` in `static/` or `public/`), the build reads it, so the app on a phone gets the config your web app already uses.
@@ -58,6 +86,11 @@ If your app has a web app manifest (`manifest.webmanifest`, `manifest.json`, or 
 | `orientation`                    | the orientations the app supports                                                                      |
 | `shortcuts`                      | the quick actions you get when you press and hold the app icon                                         |
 | `protocol_handlers`              | URL schemes that open the app at the handler's URL                                                     |
+| `share_target`                   | the app's entry in the share sheet, and the page that receives what people share                       |
+| `file_handlers`                  | the file types the app opens, and the page that opens them                                             |
+| `launch_handler`                 | with `focus-existing`, a share or a file reaches the open page instead of loading a new one            |
+
+Shares reach the page the same way they do in Chrome on Android. A `GET` share target opens its `action` URL with the shared title and text in the query. A `POST` share target sends a form with the shared title, text, and files to its `action`, which your service worker answers, usually with a redirect. When the app opens a file, the page at the file handler's `action` gets it from `window.launchQueue` as a `FileSystemFileHandle`. On iOS, the build adds a share extension for the share target and document types for the file handlers.
 
 When the scope is an `https` URL, links to it open the app once your site allows it with an `apple-app-site-association` file and an `assetlinks.json` file. The app can also use the site's passkeys, under that same condition. If the manifest and the `app` option set the same thing to different values, the build stops and names both files.
 

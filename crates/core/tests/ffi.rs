@@ -6,11 +6,12 @@ use nativium_core::ffi::{
 use std::ffi::c_void;
 
 use nativium_core::ffi::{
-    SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_core_a11y_changes, sn_core_a11y_tree,
-    sn_core_animations, sn_core_apply, sn_core_background_color, sn_core_computed, sn_core_free,
+    SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_commit_a11y, sn_commit_a11y_full,
+    sn_core_a11y_tree, sn_core_animations, sn_core_apply, sn_core_computed, sn_core_free,
     sn_core_hit_test, sn_core_hit_test_surface, sn_core_invalidate_fonts, sn_core_new,
     sn_core_press, sn_core_query, sn_core_rect, sn_core_scroll_size, sn_core_set_env,
-    sn_core_set_scroll, sn_core_set_surface, sn_core_svg_image, sn_core_tick,
+    sn_core_set_reader, sn_core_set_scroll, sn_core_set_surface, sn_core_svg_image, sn_core_tick,
+    sn_svg_image_free, sn_svg_image_svg,
 };
 use nativium_core::op;
 
@@ -176,9 +177,6 @@ fn host_drives_the_core_through_the_c_abi() {
             ffi_strings.len(),
         ));
         assert_eq!(sn_core_hit_test(core, 8.0 + 4.0, 8.0 + 4.0), 0);
-        let background = sn_core_background_color(core, 2);
-        assert_eq!((background.r, background.g, background.a), (1.0, 0.0, 1.0));
-        assert_eq!(sn_core_background_color(core, 99).a, 0.0);
         sn_core_free(core);
     }
 }
@@ -344,7 +342,6 @@ fn stale_ids_are_ignored_across_the_c_abi() {
             sn_core_press(core, id);
             sn_core_press(core, u32::MAX);
             assert_eq!(sn_core_computed(core, id, str_of(strings[5])).len, 0);
-            assert_eq!(sn_core_background_color(core, id).a, 0.0);
             assert_eq!(
                 sn_node_data_attribute(committed_data(core, id), str_of(strings[2])).len,
                 0
@@ -352,13 +349,25 @@ fn stale_ids_are_ignored_across_the_c_abi() {
             assert_eq!(sn_core_query(core, id, str_of(strings[6])).len, 0);
             assert_eq!(sn_node_data_paint(committed_data(core, id)).layer_count, 0);
             assert_eq!(sn_node_data_svg(committed_data(core, id)).count, 0);
-            assert_eq!(sn_core_svg_image(core, id, 10.0, 10.0).count, 0);
+            let image = sn_core_svg_image(core, id, 10.0, 10.0);
+            assert_eq!(sn_svg_image_svg(image).count, 0);
+            sn_svg_image_free(image);
         }
         sn_core_a11y_tree(core);
-        sn_core_a11y_changes(core);
-        let changes = sn_commit_changes(sn_core_commit(core, true, false));
+        sn_core_set_reader(core, true);
+        let commit = sn_core_commit(core, true, false);
+        let changes = sn_commit_changes(commit);
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         assert!(nodes.iter().all(|node| node.id != 2 && node.id != 3));
+        assert!(sn_commit_a11y_full(commit) && sn_commit_a11y(commit).len > 0);
+        sn_commit_free(commit);
+        let commit = sn_core_commit(core, true, false);
+        assert!(!sn_commit_a11y_full(commit));
+        sn_commit_free(commit);
+        sn_core_set_reader(core, false);
+        let commit = sn_core_commit(core, true, false);
+        assert_eq!(sn_commit_a11y(commit).len, 0);
+        sn_commit_free(commit);
         sn_core_free(core);
     }
 }
@@ -1249,7 +1258,7 @@ extern "C" fn reentrant_measure(
     measure((&raw mut calls).cast(), text, font)
 }
 
-fn reenter_from_measure(reenter: unsafe extern "C" fn(*mut SnCore)) {
+fn reenter_from_measure(reenter: unsafe extern "C" fn(*mut SnCore)) -> [u32; 2] {
     let strings = [
         "p",
         "span",
@@ -1319,19 +1328,21 @@ fn reenter_from_measure(reenter: unsafe extern "C" fn(*mut SnCore)) {
         let first = host.fonts;
         assert!(first >= 3);
         sn_commit_free(sn_core_commit(core, true, false));
-        assert!(host.fonts > first);
         sn_core_free(core);
+        [first, host.fonts]
     }
 }
 
 #[test]
 fn a_measure_that_invalidates_fonts_defers_the_reset_until_layout_ends() {
-    reenter_from_measure(sn_core_invalidate_fonts);
+    let [first, after] = reenter_from_measure(sn_core_invalidate_fonts);
+    assert!(after > first);
 }
 
 #[test]
 fn a_measure_that_updates_the_core_skips_the_nested_update() {
-    reenter_from_measure(update);
+    let [first, after] = reenter_from_measure(update);
+    assert_eq!(after, first);
 }
 
 #[test]
@@ -1483,6 +1494,145 @@ fn a_commit_shares_the_parts_whose_keys_did_not_change() {
         let title = sn_node_data_attribute(committed_data(core, 2), str_of("title"));
         assert_eq!(std::slice::from_raw_parts(title.ptr, title.len), b"b");
         assert_eq!(sn_node_data_paint(committed_data(core, 2)).shadows, before);
+        sn_commit_free(commit);
+        sn_core_free(core);
+    }
+}
+
+static INVALIDATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+unsafe extern "C" fn invalidate_once(core: *mut SnCore) {
+    if !INVALIDATED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        unsafe { sn_core_invalidate_fonts(core) };
+    }
+}
+
+#[test]
+fn texts_survive_a_font_swap_during_the_commit() {
+    let words_text: Vec<String> = (0..24)
+        .map(|index| format!("Words of line {index}"))
+        .collect();
+    let mut strings: Vec<&str> = vec!["div", "div { text-decoration: underline; }"];
+    strings.extend(words_text.iter().map(String::as_str));
+    let mut words = vec![op::ADD_SHEET, 1, 1];
+    for index in 0..words_text.len() as u32 {
+        let element = 2 + 2 * index;
+        words.extend([
+            op::CREATE_ELEMENT,
+            element,
+            0,
+            op::CREATE_TEXT,
+            element + 1,
+            2 + index,
+            op::INSERT,
+            element,
+            element + 1,
+            op::NONE,
+            op::INSERT,
+            1,
+            element,
+            op::NONE,
+        ]);
+    }
+    let mut host = Reentrant {
+        core: std::ptr::null_mut(),
+        reenter: None,
+        fonts: 0,
+    };
+    unsafe {
+        let core = sn_core_new((&raw mut host).cast(), reentrant_measure, None);
+        host.core = core;
+        assert!(apply(core, &words, &strings));
+        host.reenter = Some(invalidate_once);
+        let commit = sn_core_commit(core, true, false);
+        host.reenter = None;
+        let changes = sn_commit_changes(commit);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let mut texts: Vec<String> = nodes
+            .iter()
+            .filter(|node| node.text.len > 0)
+            .map(|node| {
+                String::from_utf8_lossy(std::slice::from_raw_parts(node.text.ptr, node.text.len))
+                    .into_owned()
+            })
+            .collect();
+        texts.sort();
+        let mut expected = words_text.clone();
+        expected.sort();
+        assert!(host.fonts > 0 && INVALIDATED.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(texts, expected);
+        sn_commit_free(commit);
+        sn_core_free(core);
+    }
+}
+
+struct Swapping {
+    core: *mut SnCore,
+    swapped: bool,
+}
+
+extern "C" fn swapping_measure(
+    context: *mut c_void,
+    text: SnStr,
+    font: *const SnFont,
+) -> SnMeasured {
+    let host = unsafe { &mut *context.cast::<Swapping>() };
+    let scale = if host.swapped { 2.0 } else { 1.0 };
+    if text.len > 0 && !host.swapped {
+        host.swapped = true;
+        unsafe { sn_core_invalidate_fonts(host.core) };
+    }
+    let mut calls = 0u32;
+    let measured = measure((&raw mut calls).cast(), text, font);
+    SnMeasured {
+        width: measured.width * scale,
+        ..measured
+    }
+}
+
+#[test]
+fn a_commit_settles_a_font_swap_before_it_collects_frames() {
+    let words_text = ["one", "two", "six", "ten"];
+    let mut strings = vec!["div", "div { font-size: 10px; width: max-content; }"];
+    strings.extend(words_text);
+    let mut words = vec![op::ADD_SHEET, 1, 1];
+    for index in 0..words_text.len() as u32 {
+        let element = 2 + 2 * index;
+        words.extend([
+            op::CREATE_ELEMENT,
+            element,
+            0,
+            op::CREATE_TEXT,
+            element + 1,
+            2 + index,
+            op::INSERT,
+            element,
+            element + 1,
+            op::NONE,
+            op::INSERT,
+            1,
+            element,
+            op::NONE,
+        ]);
+    }
+    let mut host = Swapping {
+        core: std::ptr::null_mut(),
+        swapped: false,
+    };
+    unsafe {
+        let core = sn_core_new((&raw mut host).cast(), swapping_measure, None);
+        host.core = core;
+        assert!(apply(core, &words, &strings));
+        let commit = sn_core_commit(core, true, false);
+        let changes = sn_commit_changes(commit);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let widths: Vec<f32> = nodes
+            .iter()
+            .filter(|node| node.text.len > 0)
+            .map(|node| node.width)
+            .collect();
+        assert!(host.swapped);
+        assert_eq!(widths, vec![60.0; 4]);
         sn_commit_free(commit);
         sn_core_free(core);
     }

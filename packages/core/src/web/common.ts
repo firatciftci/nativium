@@ -3,7 +3,7 @@ import "./early-globals.ts";
 import "core-js/modules/es.array.from-async.js";
 import { hasFamily } from "#native/linked";
 import { installObjectURLs } from "./blob-url.ts";
-import { canvasGlobals } from "./canvas.ts";
+import { defineCanvas } from "./canvas-globals.ts";
 import { structuredClone } from "./clone.ts";
 import { installConsole } from "./console.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
@@ -17,8 +17,24 @@ import {
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
+import {
+  DOMMatrix,
+  DOMMatrixReadOnly,
+  DOMPoint,
+  DOMPointReadOnly,
+  DOMQuad,
+  DOMRect,
+  DOMRectList,
+  DOMRectReadOnly,
+} from "./geometry.ts";
 import { registerLazyHostType } from "./host-types.ts";
 import { Lock, LockManager } from "./locks.ts";
+import {
+  CanvasCaptureMediaStreamTrack,
+  MediaStream,
+  MediaStreamTrack,
+  MediaStreamTrackEvent,
+} from "./mediastream.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { part } from "./parts.ts";
 import { installPerformance } from "./performance.ts";
@@ -117,79 +133,87 @@ define("Blob", Blob);
 define("File", File);
 define("FormData", FormData);
 define("FileReader", FileReader);
-for (const [name, value] of Object.entries(canvasGlobals)) define(name, value);
-defineFrom("webgl", [
-  "WebGLRenderingContext",
-  "WebGL2RenderingContext",
-  "WebGLActiveInfo",
-  "WebGLBuffer",
-  "WebGLContextEvent",
-  "WebGLFramebuffer",
-  "WebGLObject",
-  "WebGLProgram",
-  "WebGLQuery",
-  "WebGLRenderbuffer",
-  "WebGLSampler",
-  "WebGLShader",
-  "WebGLShaderPrecisionFormat",
-  "WebGLSync",
-  "WebGLTexture",
-  "WebGLTransformFeedback",
-  "WebGLUniformLocation",
-  "WebGLVertexArrayObject",
-]);
+defineCanvas();
+define("DOMMatrix", DOMMatrix);
+define("DOMMatrixReadOnly", DOMMatrixReadOnly);
+define("DOMPoint", DOMPoint);
+define("DOMPointReadOnly", DOMPointReadOnly);
+define("DOMQuad", DOMQuad);
+define("DOMRect", DOMRect);
+define("DOMRectList", DOMRectList);
+define("DOMRectReadOnly", DOMRectReadOnly);
+if (hasFamily("gl"))
+  defineFrom("webgl", [
+    "WebGLRenderingContext",
+    "WebGL2RenderingContext",
+    "WebGLActiveInfo",
+    "WebGLBuffer",
+    "WebGLContextEvent",
+    "WebGLFramebuffer",
+    "WebGLObject",
+    "WebGLProgram",
+    "WebGLQuery",
+    "WebGLRenderbuffer",
+    "WebGLSampler",
+    "WebGLShader",
+    "WebGLShaderPrecisionFormat",
+    "WebGLSync",
+    "WebGLTexture",
+    "WebGLTransformFeedback",
+    "WebGLUniformLocation",
+    "WebGLVertexArrayObject",
+  ]);
 
-defineFrom("webgpu", [
-  "GPU",
-  "GPUAdapter",
-  "GPUAdapterInfo",
-  "GPUBindGroup",
-  "GPUBindGroupLayout",
-  "GPUBuffer",
-  "GPUBufferUsage",
-  "GPUCanvasContext",
-  "GPUColorWrite",
-  "GPUCommandBuffer",
-  "GPUCommandEncoder",
-  "GPUCompilationInfo",
-  "GPUCompilationMessage",
-  "GPUComputePassEncoder",
-  "GPUComputePipeline",
-  "GPUDevice",
-  "GPUDeviceLostInfo",
-  "GPUError",
-  "GPUExternalTexture",
-  "GPUInternalError",
-  "GPUMapMode",
-  "GPUOutOfMemoryError",
-  "GPUPipelineError",
-  "GPUPipelineLayout",
-  "GPUQuerySet",
-  "GPUQueue",
-  "GPURenderBundle",
-  "GPURenderBundleEncoder",
-  "GPURenderPassEncoder",
-  "GPURenderPipeline",
-  "GPUSampler",
-  "GPUShaderModule",
-  "GPUShaderStage",
-  "GPUSupportedFeatures",
-  "GPUSupportedLimits",
-  "GPUTexture",
-  "GPUTextureUsage",
-  "GPUTextureView",
-  "GPUUncapturedErrorEvent",
-  "GPUValidationError",
-  "WGSLLanguageFeatures",
-]);
+if (hasFamily("webgpu"))
+  defineFrom("webgpu", [
+    "GPU",
+    "GPUAdapter",
+    "GPUAdapterInfo",
+    "GPUBindGroup",
+    "GPUBindGroupLayout",
+    "GPUBuffer",
+    "GPUBufferUsage",
+    "GPUCanvasContext",
+    "GPUColorWrite",
+    "GPUCommandBuffer",
+    "GPUCommandEncoder",
+    "GPUCompilationInfo",
+    "GPUCompilationMessage",
+    "GPUComputePassEncoder",
+    "GPUComputePipeline",
+    "GPUDevice",
+    "GPUDeviceLostInfo",
+    "GPUError",
+    "GPUExternalTexture",
+    "GPUInternalError",
+    "GPUMapMode",
+    "GPUOutOfMemoryError",
+    "GPUPipelineError",
+    "GPUPipelineLayout",
+    "GPUQuerySet",
+    "GPUQueue",
+    "GPURenderBundle",
+    "GPURenderBundleEncoder",
+    "GPURenderPassEncoder",
+    "GPURenderPipeline",
+    "GPUSampler",
+    "GPUShaderModule",
+    "GPUShaderStage",
+    "GPUSupportedFeatures",
+    "GPUSupportedLimits",
+    "GPUTexture",
+    "GPUTextureUsage",
+    "GPUTextureView",
+    "GPUUncapturedErrorEvent",
+    "GPUValidationError",
+    "WGSLLanguageFeatures",
+  ]);
 
 if (native?.tracks != null) {
-  defineFrom("mediastream", [
-    "CanvasCaptureMediaStreamTrack",
-    "MediaStream",
-    "MediaStreamTrack",
-    "MediaStreamTrackEvent",
-  ]);
+  define("CanvasCaptureMediaStreamTrack", CanvasCaptureMediaStreamTrack);
+  define("MediaStream", MediaStream);
+  define("MediaStreamTrack", MediaStreamTrack);
+  define("MediaStreamTrackEvent", MediaStreamTrackEvent);
   defineFrom("capture", [
     "InputDeviceInfo",
     "MediaDeviceInfo",

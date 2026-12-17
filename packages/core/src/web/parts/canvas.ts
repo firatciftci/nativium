@@ -1,0 +1,17 @@
+export {
+  bitmapRenderer,
+  CanvasGradient,
+  CanvasPattern,
+  CanvasRenderingContext2D,
+  createImageBitmap,
+  ImageBitmap,
+  ImageBitmapRenderingContext,
+  ImageData,
+  OffscreenCanvas,
+  OffscreenCanvasRenderingContext2D,
+  Path2D,
+  Surface,
+  TextMetrics,
+  webglContext,
+  webgpuContext,
+} from "./canvas/canvas.ts";

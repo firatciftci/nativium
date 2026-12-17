@@ -7,6 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
 #import <mach/mach.h>
+#import <malloc/malloc.h>
 #import <os/log.h>
 
 #include <NativiumCore/nativium.h>
@@ -343,11 +344,10 @@ static void wakePorts(void *context) {
   uint32_t _nextFrame;
   std::map<uint32_t, std::pair<double, double>> _pendingScroll;
   std::vector<uint32_t> _pendingScrollEnd;
-  std::unordered_map<uint32_t, std::pair<float, float>> _scroll;
+  std::map<uint32_t, std::pair<float, float>> _scrolls;
   CADisplayLink *_link;
   uint64_t _dueGeneration;
   double _frameLag;
-  bool _following;
   int _depth;
   int _taskDepth;
   bool _batching;
@@ -409,6 +409,17 @@ static void settle(SNEngine *engine) {
   engine->_settling = false;
 }
 
+static void applied(SNEngine *engine);
+
+static void takeScrolls(SNEngine *engine) {
+  if (engine->_scrolls.empty() || engine->_core == nullptr) return;
+  auto scrolls = std::move(engine->_scrolls);
+  engine->_scrolls.clear();
+  bool moved = false;
+  for (const auto &[id, offset] : scrolls) moved |= sn_core_set_scroll(engine->_core, id, offset.first, offset.second);
+  if (moved) applied(engine);
+}
+
 template <typename Body>
 static bool enter(SNEngine *engine, Body &&body) {
   jsi::Runtime &rt = *engine->_runtime;
@@ -417,6 +428,7 @@ static bool enter(SNEngine *engine, Body &&body) {
   double start = isTask ? CACurrentMediaTime() * 1000 : 0;
   if (isTask && engine->_core != nullptr && (engine->_link == nil || engine->_link.paused)) sn_core_observe(engine->_core, start);
   engine->_depth++;
+  if (isTask) takeScrolls(engine);
   attempt(rt, [&] { body(rt); }, ok);
   if (engine->_depth > 1) {
     engine->_depth--;
@@ -679,9 +691,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       });
     });
     _runtime = nativium::makeRuntime();
+    _runtime->registerForProfiling();
 #ifdef NATIVIUM_CDP
     _cdp = facebook::hermes::cdp::CDPDebugAPI::create(*_runtime);
-    _runtime->registerForProfiling();
 #endif
     [self installGlobals:name baseURL:baseURL url:url];
   }
@@ -699,8 +711,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 #ifdef NATIVIUM_CDP
   _agents.clear();
   _cdp.reset();
-  if (_runtime != nullptr) _runtime->unregisterForProfiling();
 #endif
+  if (_runtime != nullptr) _runtime->unregisterForProfiling();
   _runtime.reset();
   _workers.reset();
 }
@@ -973,13 +985,6 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     args[0].asObject(rt).setExternalMemoryPressure(rt, static_cast<size_t>(args[1].asNumber()));
     return jsi::Value::undefined();
   });
-  method(host, "native", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    NSString *result = [engine->_delegate engineNative:args[0].asNumber()
-                                                  name:string(rt, args[1])
-                                                method:string(rt, args[2])
-                                                 props:string(rt, args[3])];
-    return jsi::Value(jsString(rt, result));
-  });
   method(host, "setEnv", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     jsi::Object env = args[0].asObject(rt);
     NSMutableDictionary<NSString *, NSNumber *> *values = [NSMutableDictionary dictionary];
@@ -1060,7 +1065,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return jsi::Value::undefined();
   });
   method(host, "scrollTo", 3, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    [engine->_delegate engineScrollTo:target(rt, args[0]) x:args[1].asNumber() y:args[2].asNumber()];
+    uint32_t id = target(rt, args[0]);
+    engine->_scrolls.erase(id);
+    sn_core_request_scroll(engine->_core, id, static_cast<float>(args[1].asNumber()), static_cast<float>(args[2].asNumber()));
+    applied(engine);
     return jsi::Value::undefined();
   });
   method(host, "scrollBy", 3, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1245,7 +1253,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 
 - (void)frame:(CADisplayLink *)link {
   if (_dialogPaused) {
-    [self advance:link.timestamp * 1000 scrolled:NO];
+    [self advance:link.timestamp * 1000];
     return;
   }
   auto scrolls = std::move(_pendingScroll);
@@ -1257,7 +1265,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _cancelledFrames.clear();
   double now = link.timestamp * 1000;
   _frameLag = link.targetTimestamp - link.timestamp;
-  [self advance:now scrolled:NO];
+  [self advance:now];
   for (const auto &[id, offset] : scrolls) {
     enter(self, [&](jsi::Runtime &rt) {
       callHost(rt, "scrolled", static_cast<double>(id), offset.first, offset.second);
@@ -1289,8 +1297,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
 }
 
-- (void)advance:(double)now scrolled:(BOOL)scrolled {
-  uint32_t flags = scrolled ? sn_core_tick_scrolled(_core, now) : sn_core_tick(_core, now);
+- (void)advance:(double)now {
+  takeScrolls(self);
+  uint32_t flags = sn_core_tick(_core, now);
   if (flags & TickEvents) {
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
   }
@@ -1374,15 +1383,6 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
       auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
       out = [NSData dataWithBytes:_scratch->data() length:size];
     }
-  });
-  return out;
-}
-
-- (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail {
-  NSString *out = @"";
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "nativeEvent", handle, jsString(rt, type), jsString(rt, detail));
-    if (result.isString()) out = string(rt, result);
   });
   return out;
 }
@@ -1489,15 +1489,12 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y {
-  bool follows = sn_core_set_scroll(_core, target, static_cast<float>(x), static_cast<float>(y));
-  if (x == 0 && y == 0) _scroll.erase(target);
-  else _scroll[target] = {static_cast<float>(x), static_cast<float>(y)};
-  if (follows && !_following && _depth == 0) {
-    _following = true;
-    [self advance:CACurrentMediaTime() * 1000 scrolled:YES];
-    _following = false;
-  }
-  if (sn_core_animating(_core)) [self wake];
+  _scrolls[target] = {static_cast<float>(x), static_cast<float>(y)};
+  [self wake];
+}
+
+- (void)takeScrolls {
+  takeScrolls(self);
 }
 
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y {
@@ -1517,6 +1514,12 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (void)receive:(NSString *)text {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "receive", jsString(rt, text)); });
+}
+
+- (void)purge {
+  enter(self, [&](jsi::Runtime &rt) { rt.instrumentation().collectGarbage("memory pressure"); });
+  _workers->purge();
+  malloc_zone_pressure_relief(nullptr, 0);
 }
 
 #ifndef NATIVIUM_CDP
@@ -1666,6 +1669,19 @@ static SNWorkerNatives workerNatives{};
 extern "C" void SNSetWorkerNatives(SNWorkerNatives natives) { workerNatives = natives; }
 
 extern "C" void SNSetCanvasWindow(uint32_t canvas, void *window) { nativium::setUnitWindow(canvas, window); }
+
+static void pingJavaScriptThread() {
+  dispatch_async_f(dispatch_get_main_queue(), nullptr, [](void *) { nativium::HealthWatch::answer(); });
+}
+
+extern "C" void SNWatchHealth(NSString *directory) {
+#ifdef NATIVIUM_CDP
+  bool isSampled = false;
+#else
+  bool isSampled = true;
+#endif
+  nativium::HealthWatch::start(directory.fileSystemRepresentation, pingJavaScriptThread, isSampled);
+}
 
 static nativium::NativeOutcome outcomeOf(const SNValue &value) {
   using Kind = nativium::NativeOutcome::Kind;

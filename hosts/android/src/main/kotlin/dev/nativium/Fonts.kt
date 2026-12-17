@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -221,6 +222,7 @@ internal class Fonts(
     if (source.format !in FORMATS) return attempt(face, index + 1)
     val url = resolve(source.url)
     if (!host().allowsLoad("font-src", url)) return attempt(face, index + 1)
+    if (url.startsWith("data:", ignoreCase = true)) return register(face, index, url, runCatching { Base64.decode(url.substringAfter(','), Base64.DEFAULT) }.getOrNull())
     val request = runCatching { Request.Builder().url(url).build() }.getOrNull() ?: return attempt(face, index + 1)
     http.newCall(request).enqueue(
       object : Callback {

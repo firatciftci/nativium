@@ -427,7 +427,16 @@ final class NodeView: UIView {
     scroller == nil && clipper == nil ? frame : frame.offsetBy(dx: -inset.left, dy: -inset.top)
   }
 
-  func embed(_ view: UIView?, accent: CGColor? = nil, isDark: Bool = false) {
+  static func scaleText(of view: UIView, to fontSize: CGFloat) {
+    let category = NativiumView.category(for: Float(fontSize / 16))
+    if !view.traitOverrides.contains(UITraitPreferredContentSizeCategory.self)
+      || view.traitOverrides.preferredContentSizeCategory != category
+    {
+      view.traitOverrides.preferredContentSizeCategory = category
+    }
+  }
+
+  func embed(_ view: UIView?, accent: CGColor? = nil, isDark: Bool = false, fontSize: CGFloat = 16) {
     if embedded !== view {
       if embedded?.superview === self || embedded?.superview === clipper { embedded?.removeFromSuperview() }
       embedded = view
@@ -437,6 +446,7 @@ final class NodeView: UIView {
     guard let view else { return }
     let style: UIUserInterfaceStyle = isDark ? .dark : .light
     if view.overrideUserInterfaceStyle != style { view.overrideUserInterfaceStyle = style }
+    Self.scaleText(of: view, to: fontSize)
     if embeddedAccent != accent {
       embeddedAccent = accent
       view.tintColor = accent.map { UIColor(cgColor: $0) }
@@ -966,7 +976,9 @@ final class NodeView: UIView {
     return bounds.insetBy(dx: -reach, dy: -reach)
   }
 
-  static var isTicking: Bool { clock != nil }
+  static var ticking: Array<NodeView> {
+    clock == nil ? [] : snapshotted.allObjects.filter(\.isAnimating)
+  }
 
   func clearPieces() {
     pieces = []

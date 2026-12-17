@@ -1,92 +1,77 @@
-import type { Host } from "./host.ts";
-import type { NativeDetail, NativeListener } from "./native-types.ts";
-import { flushFrameworks } from "./hooks.ts";
-import { flush, nativeHost, slots, SNElement } from "./renderer.ts";
+import type { MenuEntry } from "./native-types.ts";
+import type { MenuItem } from "./web/menu.native.ts";
+import { slots, SNElement } from "./renderer.ts";
 
 export function nodeIdOf(element: object | null): number | null {
   return element instanceof SNElement ? slots(element).nodeId : null;
 }
 
 export const VIEW_ATTRIBUTE = "data-nativium-view";
+export const SURFACE_ATTRIBUTE = "data-nativium-surface";
 
-const listeners = new Map<number, NativeListener>();
-const views = new Map<number, NativeView>();
-const connected = new WeakSet<Host>();
-const handles = { next: 0 };
-
-function settle(): void {
-  flushFrameworks();
-  flush();
-}
-
-function connect(): Host | null {
-  const host = nativeHost();
-  if (host?.native == null) return null;
-  if (!connected.has(host)) {
-    connected.add(host);
-    host.nativeEvent = (handle, type, detail) => {
-      const listener = listeners.get(handle);
-      if (listener == null) return "";
-      const result = listener(
-        type,
-        detail === "" ? {} : (JSON.parse(detail) as NativeDetail),
-      );
-      settle();
-      return result == null ? "" : JSON.stringify(result);
-    };
-  }
-  return host;
-}
-
-function nextHandle(): number {
-  handles.next += 1;
-  return handles.next;
-}
-
-export function nativeViews(): Array<NativeView> {
-  return [...views.values()];
-}
-
-export class NativeView {
-  private isDestroyed = false;
-  readonly handle: number;
+export type PresentedView = {
   readonly name: string;
-  readonly created: unknown;
-  props: NativeDetail;
+  readonly surface: HTMLElement | null;
+  readonly anchor: Element | null;
+  readonly mode: string | null;
+  isOpen: () => boolean;
+  userDismiss: (reason: string) => boolean;
+  userOpen?: () => void;
+  userSelect?: (id: string, title: string) => void;
+};
 
-  constructor(name: string, props: NativeDetail, listener: NativeListener) {
-    this.handle = nextHandle();
-    this.name = name;
-    this.props = props;
-    listeners.set(this.handle, listener);
-    views.set(this.handle, this);
-    this.created = this.call("create", props);
-  }
+const presented = new Set<PresentedView>();
 
-  call(method: string, props: NativeDetail = {}): unknown {
-    if (this.isDestroyed) return null;
-    const result =
-      connect()?.native?.(
-        this.handle,
-        this.name,
-        method,
-        JSON.stringify(props),
-      ) ?? "";
-    return result === "" ? null : (JSON.parse(result) as unknown);
-  }
-
-  update(props: NativeDetail): unknown {
-    this.props = { ...this.props, ...props };
-    return this.call("update", props);
-  }
-
-  destroy(): void {
-    if (this.isDestroyed) return;
-    this.call("destroy");
-    this.isDestroyed = true;
-    listeners.delete(this.handle);
-    views.delete(this.handle);
-  }
+export function trackView(view: PresentedView): () => void {
+  presented.add(view);
+  return () => {
+    presented.delete(view);
+  };
 }
 
-export type { MenuEntry, NativeDetail } from "./native-types.ts";
+export function raiseView(view: PresentedView): void {
+  if (!presented.delete(view)) return;
+  presented.add(view);
+}
+
+export function presentedViews(): Array<PresentedView> {
+  return [...presented];
+}
+
+export function menuItems(entries: Array<MenuEntry>): Array<MenuItem> {
+  const items: Array<MenuItem> = [];
+  const add = (list: Array<MenuEntry>, parent: number): void => {
+    for (const entry of list) {
+      const index = items.length;
+      items.push({
+        kind: entry.kind,
+        id: entry.kind === "section" ? "" : entry.id,
+        title: entry.title ?? "",
+        parent,
+        disabled: entry.kind !== "section" && entry.disabled === true,
+        destructive:
+          entry.kind !== "section" &&
+          entry.kind !== "submenu" &&
+          entry.destructive === true,
+        checked:
+          entry.kind !== "section" &&
+          entry.kind !== "submenu" &&
+          entry.checked === true,
+        shortcut:
+          entry.kind === "section" || entry.kind === "submenu"
+            ? ""
+            : (entry.shortcut ?? ""),
+        icon: entry.kind === "section" ? null : (entry.icon ?? null),
+      });
+      if (entry.kind === "section" || entry.kind === "submenu")
+        add(entry.children, index);
+    }
+  };
+  add(entries, -1);
+  return items;
+}
+
+export type { MenuEntry } from "./native-types.ts";
+export { mountView } from "./native/view.ts";
+export { default as MenuView } from "./web/menu.native.ts";
+export type { MenuItem, MenuReply } from "./web/menu.native.ts";

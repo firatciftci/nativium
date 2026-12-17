@@ -1,8 +1,8 @@
-import type { MediaStreamTrack } from "#web/parts/mediastream";
+import type { MediaStreamTrack } from "#web/mediastream";
 import { missingArguments } from "#web/events";
 import { idl, illegal } from "#web/idl";
 import { mediaTaps } from "#web/media-tap";
-import { hostTrack, MediaStream, trackFromHost } from "#web/parts/mediastream";
+import { hostTrack, MediaStream, trackFromHost } from "#web/mediastream";
 import {
   constructing,
   invalidState,

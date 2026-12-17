@@ -1098,7 +1098,7 @@ final class SnMediaViewModule: SnMediaSpec {
   init() {}
 }
 
-final class SnMediaInstance: NativeObject, SnMediaInstanceSpec {
+final class SnMediaInstance: NativeObject, SnMediaInstanceSpec, NativeViewInstance {
   private let node: Int
   private var view: SnMediaView?
   private lazy var events = SnMediaEvents(self)

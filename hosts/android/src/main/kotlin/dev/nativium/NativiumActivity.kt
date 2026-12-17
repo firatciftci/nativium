@@ -36,6 +36,7 @@ public open class NativiumActivity : ComponentActivity() {
     }
   }
   internal val isFullscreenApp by lazy { metaData?.getString(DISPLAY) == "fullscreen" }
+  private val launchConfig by lazy { LaunchConfig(metaData) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -44,7 +45,14 @@ public open class NativiumActivity : ComponentActivity() {
     if (isFullscreenApp) hideSystemBars()
     Restoration.begin(this, savedInstanceState)
     if (metaData?.getBoolean(DRIVER) == true) DeviceName.take(intent)
-    load(target(intent))
+    if (savedInstanceState != null) {
+      load(target(intent))
+      return
+    }
+    Launches.reset(this)
+    val launch = launchOf(intent) ?: PendingLaunch(start ?: "$origin/")
+    Launches.queue(launch)
+    load(launch.url)
   }
 
   override fun onSaveInstanceState(outState: Bundle) {
@@ -57,8 +65,17 @@ public open class NativiumActivity : ComponentActivity() {
     if (AuthSessions.take(intent)) return
     NotificationResponses.take(this, intent)
     BackgroundFetches.take(intent)
-    target(intent)?.let(::load)
+    val launch = launchOf(intent) ?: return
+    if (launchConfig.isFocusExisting && prerenders.active != null) {
+      Launches.focus(launch)
+      return
+    }
+    Launches.queue(launch)
+    load(launch.url)
   }
+
+  private fun launchOf(intent: Intent): PendingLaunch? =
+    launchConfig.shared(intent) ?: launchConfig.opened(this, intent) ?: target(intent)?.let(::PendingLaunch)
 
   override fun onPause() {
     super.onPause()

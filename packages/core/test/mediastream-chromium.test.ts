@@ -5,8 +5,8 @@ import { canvasRun } from "#headless-canvas";
 import { headlessTracks, trackBinding } from "#headless-tracks";
 import { connectCanvas } from "#web/canvas-commands";
 import { ConstructedDOMException } from "#web/events";
+import * as mediastream from "#web/mediastream";
 import * as capture from "#web/parts/capture";
-import * as mediastream from "#web/parts/mediastream";
 import {
   capture as canvasCapture,
   devices,

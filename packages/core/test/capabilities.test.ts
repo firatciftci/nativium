@@ -72,7 +72,18 @@ it("finds biometrics through the secure storage option that asks for them", () =
 
 it("finds in-app review through the native call that the module makes", () => {
   expect(families("await Native.requestReview();")).toEqual(["review"]);
+  expect(families("await appReview.request();")).toEqual(["review"]);
   expect(families("appReview.supported;")).toEqual([]);
+});
+
+it("finds Sign in with Apple where the app signs in", () => {
+  expect(families('await appleSignIn.signIn({ scope: "email" });')).toEqual([
+    "apple-sign-in",
+  ]);
+  expect(families("appleSignIn.supported;")).toEqual([]);
+  expect(
+    families('import { appleSignIn } from "@nativium/core/native";'),
+  ).toEqual([]);
 });
 
 it("finds in-app purchases through the Digital Goods API, not Payment Request alone", () => {

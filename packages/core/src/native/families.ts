@@ -185,7 +185,14 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "credentials",
-    globals: ["navigator.credentials", "PublicKeyCredential", "OTPCredential"],
+    globals: [
+      "navigator.credentials",
+      "navigator.login",
+      "PublicKeyCredential",
+      "OTPCredential",
+      "IdentityCredential",
+      "IdentityProvider",
+    ],
     elements: [],
     purposes: [],
     native: {},
@@ -197,12 +204,22 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "review",
-    globals: [],
+    globals: ["appReview.request"],
     members: ["requestReview"],
     elements: [],
     purposes: [],
     native: {},
     units: { ios: "NativiumReview", android: "review", hasModules: true },
+  },
+  {
+    name: "apple-sign-in",
+    globals: ["appleSignIn.signIn"],
+    elements: [],
+    purposes: [],
+    native: {
+      ios: { entitlements: { "com.apple.developer.applesignin": ["Default"] } },
+    },
+    units: { ios: "NativiumAppleSignIn", hasModules: true },
   },
   {
     name: "digital-goods",

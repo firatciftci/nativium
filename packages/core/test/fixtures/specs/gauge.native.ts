@@ -13,6 +13,8 @@ export interface Gauge {
     level: Bindable<number, "settle">;
     tone: GaugeTone;
     caption?: string;
+    legend: HTMLElement | null;
+    pointer: Element | null;
   };
   events: {
     settle: Event<GaugeChange>;

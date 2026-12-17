@@ -43,6 +43,9 @@ public object AuthSessions {
     return true
   }
 
+  internal val isPending: Boolean
+    get() = pending != null
+
   public fun paused() {
     pending?.wasPaused = true
   }
@@ -53,7 +56,7 @@ public object AuthSessions {
   }
 
   private fun matches(uri: Uri, callback: String): Boolean {
-    if (callback.endsWith(":")) return uri.scheme == callback.dropLast(1)
+    if (callback.endsWith(":")) return uri.scheme.equals(callback.dropLast(1), ignoreCase = true)
     val expected = Uri.parse(callback)
     return uri.scheme == expected.scheme && uri.host == expected.host && uri.port == expected.port && uri.path == expected.path
   }
@@ -96,7 +99,14 @@ internal class AuthHost : SnAuthSpec() {
     return result?.await() ?: ""
   }
 
+  override fun scheme(): String = "${context.packageName.lowercase()}.auth"
+
   override fun cancel() {
+    if (!AuthSessions.isPending) return
     AuthSessions.finish("")
+    val host = activity ?: return
+    host.runOnUiThread {
+      host.startActivity(Intent(host, host.javaClass).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    }
   }
 }

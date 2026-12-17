@@ -98,7 +98,14 @@ it("links nothing for an app that uses no family", async () => {
   expect(app.linked.families).toEqual([]);
   const parts = readdirSync(path.join(app.bundle, "__nativium"));
   expect(parts).toContain("streams.js");
-  for (const name of ["recorder", "wasm", "webaudio", "webrtc"])
+  for (const name of [
+    "recorder",
+    "wasm",
+    "webaudio",
+    "webgl",
+    "webgpu",
+    "webrtc",
+  ])
     expect(parts).not.toContain(`${name}.js`);
   const { info, manifest, dependencies } = declarations(app);
   expect(dependencies).not.toContain("NativiumGeolocation");
@@ -185,6 +192,30 @@ it("asks for READ_CONTACTS only below Android 17 for an app that uses the Contac
   expect(merged.match(/READ_CONTACTS/g)).toHaveLength(1);
   expect(merged).toContain(
     '<uses-permission android:name="android.permission.READ_CONTACTS" />',
+  );
+}, 60_000);
+
+it("links Sign in with Apple with its entitlement on iOS and its callback scheme on Android", async () => {
+  const app = await build("apple-sign-in");
+  expect(app.linked.families).toEqual(["apple-sign-in"]);
+  const project = iosProject(app, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  });
+  expect(project.plists[app.product]?.entitlements).toEqual({
+    "com.apple.developer.applesignin": ["Default"],
+  });
+  const { manifest, dependencies } = declarations(app);
+  expect(dependencies).toContain('{"product-name":"NativiumAppleSignIn"');
+  expect(manifest).toContain(
+    `<data android:scheme="${app.id.toLowerCase()}.auth" />`,
+  );
+  expect(manifest).toContain(
+    '<activity android:name="dev.nativium.NativiumActivity" android:exported="true">',
+  );
+  const unused = await build("unused");
+  expect(manifestOverlay(unused, androidProject(unused))).not.toContain(
+    ".auth",
   );
 }, 60_000);
 

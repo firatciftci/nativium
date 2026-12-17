@@ -24,6 +24,7 @@
     "./alert-dialog": "./src/alert-dialog.ts",
     "./element": "./src/native-element.ts",
     "./elements.css": "./src/elements.css",
+    "./baseline.css": "./src/baseline.css",
     "./svelte": {
       "types": "./src/svelte.d.ts"
     },
@@ -50,8 +51,17 @@
     }
   },
   "files": [
+    "android",
+    "ios",
     "src"
   ],
+  "nativium": {
+    "android": {
+      "dependencies": [
+        "com.google.android.material:material:1.14.0"
+      ]
+    }
+  },
   "publishConfig": {
     "directory": "dist",
     "linkDirectory": false

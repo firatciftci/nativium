@@ -6,12 +6,13 @@ import Foundation
 protocol SnAuthSpec: NativeModule {
   @concurrent func start(url: String, callback: String) async throws -> String
   func cancel() throws
+  func scheme() throws -> String
 }
 
 extension SnAuthSpec {
   static var nativeName: String { "sn.auth" }
 
-  static var nativeHash: String { "1b1384e69b5b2982" }
+  static var nativeHash: String { "6e0333ab95b5577e" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -25,6 +26,9 @@ extension SnAuthSpec {
     .sync { a in
       try self.cancel()
       return .void
+    },
+    .sync { a in
+      return .string(try self.scheme())
     },
     ]
   }

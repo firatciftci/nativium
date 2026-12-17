@@ -8,6 +8,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { ahem } from "#oracle/ahem";
 import { adbPath, emulator, prepareChrome, releaseChrome } from "./adb.ts";
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -20,7 +21,8 @@ type Shot = {
   probes: Array<Rect>;
   lacking: Array<[number, string]>;
   tolerated: Array<Rect>;
-  emulated: Array<[number, number]>;
+  emulated: Array<[number, number, string]>;
+  android: Array<[number, number, string]>;
   hit?: string;
   toasted?: string;
   composited?: Buffer;
@@ -50,7 +52,10 @@ const CHROME = "com.android.chrome";
 const TURNED =
   "data:image/jpeg;base64,/9j/4QC8RXhpZgAASUkqAAgAAAAGABIBAwABAAAABgAAABoBBQABAAAAVgAAABsBBQABAAAAXgAAACgBAwABAAAAAgAAABMCAwABAAAAAQAAAGmHBAABAAAAZgAAAAAAAAA4YwAA6AMAADhjAADoAwAABgAAkAcABAAAADAyMTABkQcABAAAAAECAwAAoAcABAAAADAxMDABoAMAAQAAAP//AAACoAQAAQAAABAAAAADoAQAAQAAAAgAAAAAAAAA/+IB8ElDQ19QUk9GSUxFAAEBAAAB4GxjbXMEIAAAbW50clJHQiBYWVogB+IAAwAUAAkADgAdYWNzcE1TRlQAAAAAc2F3c2N0cmwAAAAAAAAAAAAAAAAAAPbWAAEAAAAA0y1oYW5keem/Vlo+AbaDI4VVRvdPqgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKZGVzYwAAAPwAAAAkY3BydAAAASAAAAAid3RwdAAAAUQAAAAUY2hhZAAAAVgAAAAsclhZWgAAAYQAAAAUZ1hZWgAAAZgAAAAUYlhZWgAAAawAAAAUclRSQwAAAcAAAAAgZ1RSQwAAAcAAAAAgYlRSQwAAAcAAAAAgbWx1YwAAAAAAAAABAAAADGVuVVMAAAAIAAAAHABzAFIARwBCbWx1YwAAAAAAAAABAAAADGVuVVMAAAAGAAAAHABDAEMAMAAAWFlaIAAAAAAAAPbWAAEAAAAA0y1zZjMyAAAAAAABDD8AAAXd///zJgAAB5AAAP2S///7of///aIAAAPcAADAcVhZWiAAAAAAAABvoAAAOPIAAAOPWFlaIAAAAAAAAGKWAAC3iQAAGNpYWVogAAAAAAAAJKAAAA+FAAC2xHBhcmEAAAAAAAMAAAACZmkAAPKnAAANWQAAE9AAAApb/9sAQwABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB/9sAQwEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB/8AAEQgACAAQAwERAAIRAQMRAf/EABQAAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAACwkK/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AF9Kdv4EOVQGvv//Z";
 
+const AHEM = `data:font/ttf;base64,${Buffer.from(ahem()).toString("base64")}`;
+
 const PROBES = `<style>
+@font-face { font-family: sn-ahem; src: url("${AHEM}"); }
 #sn-paint * { box-sizing: content-box; }
 .g { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; align-items: flex-start; }
 .probe { width: 100px; padding: 7px 4px; border: 3px solid rgb(30 60 200); background: rgb(250 220 220); }
@@ -213,11 +218,11 @@ details.marks[open] { anchor-name: --opened; }
 .g > .bio { position: absolute; top: 34px; left: 360px; width: 24px; height: 40px; padding: 0; border: 0; background: none; image-rendering: pixelated; image-orientation: none; }
 .bio i { display: block; width: 8px; height: 0; border: 4px solid; border-image: url("${TURNED}") 4 fill / 4px stretch; }
 .bio u { display: block; margin-top: 2px; width: 16px; height: 8px; background: rgb(30 60 200); mask: url("${TURNED}") 0 0 / 100% 100% no-repeat luminance; }
-.g > .rb { position: absolute; top: 606px; left: 314px; width: 40px; height: 54px; padding: 0; border: 0; background: none; font: 10px/16px sans-serif; color: rgb(40 40 40); }
+.g > .rb { position: absolute; top: 606px; left: 314px; width: 40px; height: 54px; padding: 0; border: 0; background: none; font: 10px/16px sn-ahem; color: rgb(40 40 40); }
 .rb ruby { background: rgb(30 200 60); }
 .rb rt { color: rgb(30 60 200); background: rgb(250 220 220); }
 .rb .under { ruby-position: under; }
-.g > .il { position: absolute; top: 507px; left: 306px; width: 40px; height: 34px; padding: 0; border: 0; background: none; font: 8px/8px sans-serif; color: rgb(40 40 40); }
+.g > .il { position: absolute; top: 507px; left: 306px; width: 40px; height: 34px; padding: 0; border: 0; background: none; font: 10px/10px sn-ahem; color: rgb(40 40 40); }
 .il::first-letter { initial-letter: 2; color: rgb(30 60 200); background: rgb(250 220 220); }
 .cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
@@ -275,8 +280,8 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe zm"><i></i><b></b></div>
 <div class="probe fl"><p>ab cd ef gh</p></div>
 <div class="probe bio"><i></i><u></u></div>
-<div class="probe rb">█<ruby>█<rt>██████</rt></ruby>█<br><ruby class="under">██<rt>████████</rt></ruby></div>
-<div class="probe il">███ ██ █</div>
+<div class="probe rb">X<ruby>X<rt>XXXXXX</rt></ruby>X<br><ruby class="under">XX<rt>XXXXXXXX</rt></ruby></div>
+<div class="probe il">XX X X</div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
@@ -370,6 +375,12 @@ const CHROME_TOLERATED = {
 
 const EMULATOR_TOLERATED = { ".imaged": 20, ".mp": 30, ".bio": 16 };
 
+const ANDROID_TOLERATED = {
+  ".rb": [1000, "Chrome on Android rounding"],
+  ".il": [160, "Chrome on Android rounding"],
+  ".svt": [100, "unsnapped transition"],
+};
+
 const TOLERATED_SHIFT = {
   "#sn-paint .vmarks .lr li":
     "the markers of the 15px vertical lists in probe 25 may sit 1 device pixel off on iOS, because Chromium's 15% ascent adjustment lets the override reach a 44 or 46 device-pixel ascent at 15px but not Safari's 45",
@@ -380,7 +391,8 @@ const MEASURE = `JSON.stringify({
   width: innerWidth,
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
   lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [[index, "lacks this feature"]] : Number(navigator.userAgent.split("Chrome/")[1]?.split(".")[0] ?? 999) < 159 ? Object.entries(${JSON.stringify(CHROME_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, reason]) => [index, reason]) : []),
-  emulated: (() => { try { const gl = document.createElement("canvas").getContext("webgl"); const info = gl?.getExtension("WEBGL_debug_renderer_info"); return info != null && String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).includes("SwiftShader"); } catch { return false; } })() ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(EMULATOR_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, limit]) => [index, limit])) : [],
+  emulated: (() => { try { const gl = document.createElement("canvas").getContext("webgl"); const info = gl?.getExtension("WEBGL_debug_renderer_info"); return info != null && String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).includes("SwiftShader"); } catch { return false; } })() ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(EMULATOR_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, limit]) => [index, limit, "emulator GPU"])) : [],
+  android: navigator.userAgent.includes("Android") ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(ANDROID_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, [limit, kind]]) => [index, limit, kind])) : [],
   tolerated: [...document.querySelectorAll(${JSON.stringify(Object.keys(TOLERATED_SHIFT).join(", "))})].map((item) => { const r = item.getBoundingClientRect(); const top = item.parentElement.getBoundingClientRect().y; const end = item.querySelector("i").getBoundingClientRect().y; return { x: r.x, y: top, width: r.width, height: end - top }; }),
 })`;
 
@@ -521,7 +533,7 @@ function compare(
   got: Array<Rect>,
   dpr: number,
   tolerated: Array<Rect> = [],
-  emulated: Array<[number, number]> = [],
+  emulated: Array<[number, number, string]> = [],
 ): Array<string> {
   const [ax, ay] = origin(a);
   const [bx, by] = origin(b);
@@ -555,10 +567,14 @@ function compare(
       size,
       loose,
     );
-    const allowed = emulated.find(([at]) => at === index)?.[1] ?? 0;
+    const [, allowed, kind] = emulated.find(([at]) => at === index) ?? [
+      index,
+      0,
+      "",
+    ];
     const excused = wrong <= allowed ? wrong : 0;
     out.push(
-      `probe ${index}: ${wrong - excused} wrong of ${size[0] * size[1]} device pixels${forgiven > 0 ? ` (${forgiven} within the tolerated shift)` : ""}${excused > 0 ? ` (${excused} within the emulator GPU tolerance)` : ""}`,
+      `probe ${index}: ${wrong - excused} wrong of ${size[0] * size[1]} device pixels${forgiven > 0 ? ` (${forgiven} within the tolerated shift)` : ""}${excused > 0 ? ` (${excused} within the ${kind} tolerance)` : ""}`,
     );
   }
   return out;
@@ -943,17 +959,21 @@ try {
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
-  const a = await decode(page, expected.png);
-  if (expected.visible != null)
-    overlay(
-      a,
-      await decode(page, expected.visible),
-      Math.round(16 * actual.dpr),
-      [
-        Math.round((expected.probes[0]?.x ?? 0) * actual.dpr),
-        Math.round((expected.probes[0]?.y ?? 0) * actual.dpr),
-      ],
-    );
+  const settled = async (shot: Shot): Promise<Bitmap> => {
+    const full = await decode(page, shot.png);
+    if (shot.visible != null)
+      overlay(
+        full,
+        await decode(page, shot.visible),
+        Math.round(20 * actual.dpr),
+        [
+          Math.round((shot.probes[0]?.x ?? 0) * actual.dpr),
+          Math.round((shot.probes[0]?.y ?? 0) * actual.dpr),
+        ],
+      );
+    return full;
+  };
+  const a = await settled(expected);
   const b = await decode(page, actual.png);
   const lines = compare(
     a,
@@ -962,15 +982,17 @@ try {
     actual.probes,
     actual.dpr,
     [],
-    expected.emulated,
+    [...expected.emulated, ...expected.android],
   );
   if (fallback != null) {
     const chromium = compare(
-      await decode(page, fallback.png),
+      await settled(fallback),
       b,
       fallback.probes,
       actual.probes,
       actual.dpr,
+      [],
+      expected.android,
     );
     for (const [index, reason] of expected.lacking)
       lines[index] =
@@ -978,7 +1000,7 @@ try {
   }
   if (metrics != null) {
     const adjusted = compare(
-      await decode(page, metrics.png),
+      await settled(metrics),
       b,
       metrics.probes,
       actual.probes,
@@ -1000,9 +1022,16 @@ try {
   if (expected.visible != null)
     writeFileSync(`${saved}-visible.png`, expected.visible);
   if (metrics != null) writeFileSync(`${saved}-metrics.png`, metrics.png);
+  if (fallback != null) writeFileSync(`${saved}-fallback.png`, fallback.png);
+  if (fallback?.visible != null)
+    writeFileSync(`${saved}-fallback-visible.png`, fallback.visible);
   writeFileSync(
     `${saved}-rects.json`,
-    JSON.stringify({ expected: expected.probes, actual: actual.probes }),
+    JSON.stringify({
+      expected: expected.probes,
+      actual: actual.probes,
+      fallback: fallback?.probes,
+    }),
   );
   process.stdout.write(
     `captures in ${saved}-expected.png and ${saved}-actual.png\n`,

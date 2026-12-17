@@ -71,6 +71,12 @@ export function swiftType(type: SpecType): string {
     case "file": {
       return "BlobRef";
     }
+    case "element": {
+      return "NativeSurface";
+    }
+    case "node": {
+      return "NativeNode";
+    }
     case "buffer": {
       return "Data";
     }
@@ -137,6 +143,12 @@ function read(type: SpecType): string {
     }
     case "object": {
       return `r.object(${type.name}.self)`;
+    }
+    case "element": {
+      return `r.surface()`;
+    }
+    case "node": {
+      return `r.node()`;
     }
     case "buffer": {
       return `r.buffer()`;
@@ -219,7 +231,33 @@ function write(type: SpecType, value: string): string {
       return `try w.optional(${value}) { (w: inout NativeWriter, x) throws in ${write(type.inner, "x")} }`;
     }
     default: {
-      return `w.unsupported()`;
+      return `try w.unsupported()`;
+    }
+  }
+}
+
+function hasView(type: SpecType): boolean {
+  let current = type;
+  for (;;) {
+    switch (current.kind) {
+      case "element": {
+        return true;
+      }
+      case "optional": {
+        current = current.inner;
+        break;
+      }
+      case "array": {
+        current = current.item;
+        break;
+      }
+      case "map": {
+        current = current.value;
+        break;
+      }
+      default: {
+        return false;
+      }
     }
   }
 }
@@ -467,7 +505,7 @@ function records(spec: Spec): Array<string> {
       .map((field) => `    ${write(field.type, `self.${name(field.name)}`)}`)
       .join("\n");
     out.push(
-      `${comment(record.doc)}struct ${record.name}: Sendable, Equatable {\n${fields}${fields === "" ? "" : "\n\n"}  init(${params}) {\n${assigns}\n  }\n}`,
+      `${comment(record.doc)}struct ${record.name}: ${record.fields.some((field) => hasView(field.type)) ? "@unchecked " : ""}Sendable, Equatable {\n${fields}${fields === "" ? "" : "\n\n"}  init(${params}) {\n${assigns}\n  }\n}`,
       `extension ${record.name}: NativeRecord {\n  init(reading r: inout NativeReader) throws {\n${reads}\n  }\n\n  func write(to w: inout NativeWriter) throws {\n${writes}\n  }\n}`,
     );
   }
@@ -625,7 +663,7 @@ function viewParts(spec: Spec, chosen?: SwiftView): Array<string> {
     `extension ${type}ViewSpec {\n  func close() {}\n}`,
     `${comment(spec.doc)}@MainActor\nprotocol ${type}ContentSpec: View {\n${[`  init(${context})`, ...contentMethods].join("\n")}\n}`,
     `final class ${type}ViewModule: ${type}Spec {\n  init() {}\n}`,
-    `final class ${instance}: NativeObject, ${instance}Spec {\n  private let node: Int\n${stored}\n  private lazy var events = ${type}Events(self)\n\n  init(node: Int, props: ${props}) throws {\n    self.node = node\n  }\n\n  func update(changed: Int, props: ${props}) throws -> ${size} {\n${apply}\n    return measured()\n  }\n\n  func close() throws {\n    nativeEmbed(nil, node: node)\n${released}\n  }\n\n  func invalidateSize() {\n    emitResize(measured())\n  }\n\n  private func measured() -> ${size} {\n    guard let view else { return ${size}(width: 0, height: 0) }\n    let size = nativeMeasure(view)\n    return ${size}(width: size.width, height: size.height)\n  }\n\n${[mounted, ...forwarded].join("\n\n")}\n}`,
+    `final class ${instance}: NativeObject, ${instance}Spec, NativeViewInstance {\n  private let node: Int\n${stored}\n  private lazy var events = ${type}Events(self)\n\n  init(node: Int, props: ${props}) throws {\n    self.node = node\n  }\n\n  func update(changed: Int, props: ${props}) throws -> ${size} {\n${apply}\n    return measured()\n  }\n\n  func close() throws {\n    nativeEmbed(nil, node: node)\n${released}\n  }\n\n  func invalidateSize() {\n    emitResize(measured())\n  }\n\n  private func measured() -> ${size} {\n    guard let view else { return ${size}(width: 0, height: 0) }\n    let size = nativeMeasure(view)\n    return ${size}(width: size.width, height: size.height)\n  }\n\n${[mounted, ...forwarded].join("\n\n")}\n}`,
   ];
 }
 

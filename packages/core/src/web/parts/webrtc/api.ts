@@ -12,11 +12,7 @@ import {
 import { Blob, blobBytes, bytesOfView } from "#web/form-data";
 import { registerHostType } from "#web/host-types";
 import { idl } from "#web/idl";
-import {
-  hostTrack,
-  MediaStream,
-  MediaStreamTrack,
-} from "#web/parts/mediastream";
+import { hostTrack, MediaStream, MediaStreamTrack } from "#web/mediastream";
 import type { RTCCertificate } from "./certificate.ts";
 import type { Dict } from "./convert.ts";
 import type {

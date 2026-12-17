@@ -1,5 +1,5 @@
 import type { ClosedBy } from "./dialog.ts";
-import type { Overlay } from "./present/overlay.ts";
+import type { Overlay, OverlayProps } from "./present/overlay.ts";
 import { NvDialog } from "./dialog.ts";
 import { adopt, define } from "./element.ts";
 
@@ -8,8 +8,6 @@ const STYLE = `
   width: 100%;
   max-width: 100%;
   max-height: calc(100% - 2em);
-  border: none;
-  border-radius: 12px 12px 0 0;
   box-sizing: border-box;
 }
 dialog {
@@ -28,17 +26,8 @@ dialog.dragging {
   height: 5px;
   margin: -0.5em auto 0.5em;
   padding: 0.5em 2em;
-  background: currentColor content-box;
-  border-radius: 999px;
-  opacity: 0.3;
   touch-action: none;
   cursor: grab;
-}
-.shade {
-  position: fixed;
-  width: 0;
-  height: 0;
-  background: var(--nv-backdrop, rgb(0 0 0 / 0.1));
 }
 dialog[data-nativium-surface] .handle {
   display: none;
@@ -74,7 +63,6 @@ export class NvSheet extends NvDialog {
     "backdrop-from",
   ];
 
-  #shade = document.createElement("div");
   #drag: {
     y: number;
     height: number;
@@ -89,8 +77,6 @@ export class NvSheet extends NvDialog {
     const root = this.shadowRoot;
     if (root == null) return;
     adopt(root, STYLE);
-    this.#shade.className = "shade";
-    root.prepend(this.#shade);
     const handle = document.createElement("div");
     handle.className = "handle";
     handle.part.add("handle");
@@ -215,26 +201,26 @@ export class NvSheet extends NvDialog {
     return this.getAttribute("modal") !== "false";
   }
 
-  protected override props(): Record<string, unknown> {
+  protected override props(): OverlayProps {
     const points = this.#points();
     return {
       detents: points.map((point) => detentOf(point)),
       selected: this.#selected(),
       modal: this.isModal(),
-      overlay: this.#shade,
+      backdrop: Array.from(
+        getComputedStyle(this.dialog, "::backdrop").backgroundColor.match(
+          /[\d.]+/g,
+        ) ?? [],
+        Number,
+      ),
       fade: Number(this.getAttribute("backdrop-from") ?? points.length - 1),
       grabber: true,
       dismissible: this.closedBy !== "none",
     };
   }
 
-  protected override nativeEvent(
-    type: string,
-    detail: Record<string, unknown>,
-  ): unknown {
-    if (type === "detent" && typeof detail.index === "number")
-      this.#snap(detail.index);
-    return null;
+  protected override snapped(index: number): void {
+    this.#snap(index);
   }
 
   protected override updated(): void {

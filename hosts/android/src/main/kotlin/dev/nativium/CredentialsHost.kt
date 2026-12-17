@@ -19,6 +19,14 @@ public interface CredentialsProvider {
   public suspend fun get(activity: Activity, request: String, isConditional: Boolean): String
 
   public suspend fun receiveSms(activity: Activity): SmsOutcome
+
+  public suspend fun googleIdToken(
+    activity: Activity,
+    clientId: String,
+    nonce: String,
+    isAutoSelect: Boolean,
+    isAuthorizedOnly: Boolean,
+  ): String
 }
 
 public class PasskeyOffer(public val attach: (View) -> Unit, public val detach: (View) -> Unit)
@@ -81,6 +89,9 @@ internal class CredentialsHost : SnCredentialsSpec() {
   override fun cancel() {
     running?.cancel()
   }
+
+  override suspend fun googleIdToken(clientId: String, nonce: String, isAutoSelect: Boolean, isAuthorizedOnly: Boolean): String =
+    track { linked().googleIdToken(present(), clientId, nonce, isAutoSelect, isAuthorizedOnly) }
 
   @Volatile private var listening: Job? = null
 

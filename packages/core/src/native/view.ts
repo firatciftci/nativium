@@ -1,4 +1,4 @@
-import { nodeIdOf, VIEW_ATTRIBUTE } from "#native-bridge";
+import { nodeIdOf, SURFACE_ATTRIBUTE, VIEW_ATTRIBUTE } from "#native-bridge";
 import { flush, setNaturalSize } from "#renderer";
 import type {
   Descriptor,
@@ -11,6 +11,9 @@ import type {
 import { ModuleState } from "./module.ts";
 import { recordShape } from "./shape.ts";
 import { webView } from "./web-view.ts";
+import { nodes } from "./wire.ts";
+
+nodes.id = (value) => nodeIdOf(value as object | null);
 
 type Props = Record<string, unknown>;
 type Size = { width: number; height: number };
@@ -81,6 +84,22 @@ export function defineView<Spec extends ViewSpec>(
       out[prop.name] = Reflect.get(props, prop.name);
     return out;
   };
+  const surfaces = view.props
+    .filter((prop) => prop.surface === true)
+    .map((prop) => prop.name);
+  const mark = (previous: Props, next: Props): void => {
+    let isMarked = false;
+    for (const name of surfaces) {
+      const before = previous[name];
+      const after = next[name];
+      if (before === after) continue;
+      if (before instanceof Element) before.removeAttribute(SURFACE_ATTRIBUTE);
+      if (after instanceof Element && !after.hasAttribute(SURFACE_ATTRIBUTE))
+        after.setAttribute(SURFACE_ATTRIBUTE, "fill");
+      isMarked = true;
+    }
+    if (isMarked) flush();
+  };
   const changes = (previous: Props, next: Props): number => {
     let mask = 0;
     for (const [index, prop] of view.props.entries())
@@ -112,6 +131,7 @@ export function defineView<Spec extends ViewSpec>(
       }),
     );
     stops.push(instance.on("resize", (next) => resize(next as Size, true)));
+    mark({}, sent);
     resize(instance.update(0, sent));
     const methods: Record<string, unknown> = {};
     for (const method of view.methods)
@@ -127,12 +147,14 @@ export function defineView<Spec extends ViewSpec>(
         current = next;
         const plain = pick(next);
         const changed = changes(sent, plain);
+        mark(sent, plain);
         sent = plain;
         if (changed !== 0) resize(instance.update(changed, plain), true);
       },
       close: () => {
         for (const stop of stops) stop();
         instance.close();
+        mark(sent, {});
         resize({ width: 0, height: 0 });
       },
     };

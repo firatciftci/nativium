@@ -1,5 +1,5 @@
 import { present } from "#present";
-import type { Presented } from "./present/overlay.ts";
+import type { OverlayProps, Presented } from "./present/overlay.ts";
 import { adopt, Base, BOX, forward, upgrade } from "./element.ts";
 
 const STYLE = `
@@ -7,10 +7,6 @@ const STYLE = `
   display: contents !important;
   width: fit-content;
   height: fit-content;
-  padding: 0.25em;
-  border: solid;
-  background-color: Canvas;
-  color: CanvasText;
   overflow: auto;
 }
 [popover] {
@@ -165,6 +161,7 @@ export class NvAnchored extends Base {
     }
     this.#presented = present({
       name: "popover",
+      host: this,
       surface: this.#surface,
       props: () => this.#props(),
       request: () => {
@@ -203,7 +200,7 @@ export class NvAnchored extends Base {
         : `0 ${skidding}px`;
   }
 
-  #props(): Record<string, unknown> {
+  #props(): OverlayProps {
     const { side, align } = this.#placement();
     return {
       anchor: this.#anchor,
@@ -211,7 +208,6 @@ export class NvAnchored extends Base {
       align,
       sideOffset: this.#number("distance"),
       alignOffset: this.#number("skidding"),
-      arrow: this.hasAttribute("arrow"),
       haptic: this.kind !== "popover",
     };
   }

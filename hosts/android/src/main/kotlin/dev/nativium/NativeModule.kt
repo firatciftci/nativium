@@ -9,6 +9,7 @@ import androidx.annotation.Keep
 import dev.nativium.specs.SnCanvasViewModule
 import dev.nativium.specs.SnFrameViewModule
 import dev.nativium.specs.SnMediaViewModule
+import dev.nativium.specs.SnMenuViewModule
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.coroutines.cancellation.CancellationException
@@ -34,8 +35,29 @@ public data class NativeStyle(
   public val fontScale: Float = 1f,
 )
 
+public interface NativePage {
+  public val view: View
+  public val density: Float
+  public val isDark: Boolean
+  public val isCanvasDark: Boolean
+  public val reducedMotion: Boolean
+  public val safeArea: FloatArray
+
+  public fun screenWidth(): Float
+
+  public fun screenHeight(): Int
+}
+
 public interface NativeStyled {
   public fun nativeStyle(style: NativeStyle)
+}
+
+public interface NativeSizing {
+  public fun nativeMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int)
+}
+
+internal fun View.measureNative(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+  if (this is NativeSizing) nativeMeasure(widthMeasureSpec, heightMeasureSpec) else measure(widthMeasureSpec, heightMeasureSpec)
 }
 
 public open class DOMException(public val name: String, message: String) : Exception(message) {
@@ -99,6 +121,19 @@ public class NativeReader internal constructor(private val buffer: ByteBuffer, p
     val handle = f64()
     val modules = owner ?: throw DOMException.invalidState("a native object can only cross during a module call")
     return modules.objectOf(handle) ?: throw DOMException.invalidState("the native object was released")
+  }
+
+  public fun surface(): NativeSurface {
+    val id = f64()
+    val modules = owner ?: throw DOMException.invalidState("an element can only cross during a module call")
+    if (id < 0) throw DOMException.data("the element isn't in this document")
+    return modules.view.surface(id.toInt())
+  }
+
+  public fun node(): NativeNode {
+    val id = f64()
+    if (id < 0) throw DOMException.data("the element isn't in this document")
+    return NativeNode(id.toInt())
   }
 
   public inline fun <reified T : NativeObject> obj(): T =
@@ -342,6 +377,16 @@ public class BlobRef(
     BlobRef(type, data, name, lastModified)
 }
 
+public data class NativeNode(val id: Int)
+
+public interface NativeViewInstance {
+  public fun close()
+}
+
+public interface NativeFrameObserver {
+  public fun nativeFrame()
+}
+
 public abstract class NativeObject {
   internal var nativeHandle = 0.0
   internal var nativeBase = 0
@@ -389,10 +434,31 @@ public abstract class NativeObject {
   protected fun nativeMeasure(view: View): Pair<Double, Double> {
     if (!view.isAttachedToWindow) return 0.0 to 0.0
     val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-    view.measure(unspecified, unspecified)
+    view.measureNative(unspecified, unspecified)
     view.requestLayout()
     val density = view.resources.displayMetrics.density.toDouble()
     return view.measuredWidth / density to view.measuredHeight / density
+  }
+
+  public fun nativePresenter(): android.app.Activity? {
+    var context = nativeOwner?.view?.context
+    while (context is android.content.ContextWrapper) {
+      if (context is android.app.Activity) return context
+      context = context.baseContext
+    }
+    return null
+  }
+
+  public fun nativeAnchor(node: NativeNode): Pair<android.graphics.Rect, View>? {
+    val view = nativeOwner?.view?.nodeView(node.id) ?: return null
+    if (!view.isAttachedToWindow) return null
+    val origin = IntArray(2)
+    view.getLocationInWindow(origin)
+    return android.graphics.Rect(origin[0], origin[1], origin[0] + view.width, origin[1] + view.height) to view
+  }
+
+  public fun nativeLongPress(node: NativeNode, handler: ((IntArray) -> Unit)?) {
+    nativeOwner?.view?.longPresses?.set(node.id, handler)
   }
 
   protected fun nativeFailed(error: Throwable) {
@@ -520,14 +586,17 @@ internal class NativeModules(
         "sn.haptics" to ::HapticsHost,
         "sn.appReview" to ::AppReviewHost,
         "sn.auth" to ::AuthHost,
+        "sn.identity" to ::IdentityHost,
         "sn.digitalGoods" to ::DigitalGoodsHost,
         "sn.extensionStorage" to ::ExtensionStorageHost,
         "sn.crashReports" to ::CrashReportsHost,
+        "sn.launch" to ::LaunchHost,
         "sn.forms" to ::FormsHost,
         "sn.editor" to ::EditorHost,
         "sn.frame" to ::SnFrameViewModule,
         "sn.canvas" to ::SnCanvasViewModule,
         "sn.media" to ::SnMediaViewModule,
+        "sn.menu" to ::SnMenuViewModule,
       )
     private val nextObject = java.util.concurrent.atomic.AtomicLong()
   }
@@ -678,6 +747,7 @@ internal class NativeModules(
     jobs.clear()
     streams.clear()
     val released = synchronized(objects) { objects.values.map { it.first }.also { objects.clear() } }
+    for (value in released) (value as? NativeViewInstance)?.close()
     for (value in released) value.onRelease()
     generation += 1
     next = 0

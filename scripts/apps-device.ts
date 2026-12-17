@@ -325,23 +325,35 @@ const APPS: Record<string, App> = {
   feed: ladder("feed", "Feed", 5364, [
     shows('document.querySelectorAll("article.post").length > 0', "true"),
   ]),
-  notes: ladder("notes", "Notes", 5366, [
-    async (target) => {
-      await target.act(["type", ".new", "Milk"]);
-      await target.act(["tap", ".add"]);
-      return isShowing(target, listsMilk("li.note p"), "true");
-    },
-  ]),
+  notes: {
+    ...ladder("notes", "Notes", 5366, [
+      async (target) => {
+        await target.act(["type", ".new", "Milk"]);
+        await target.act(["tap", ".add"]);
+        return isShowing(target, listsMilk("li.note p"), "true");
+      },
+    ]),
+    hasNativeCode: true,
+  },
   examples: ladder("examples", "Lisbon", 5368, [
     shows('document.querySelector("time").textContent.length > 0', "true"),
   ]),
-  lab: ladder("lab", "Lab", 5370, [
-    acts(
-      ["tap", ".dialog-trigger"],
-      'document.querySelector("#edit-profile").open === true',
-      "true",
-    ),
-  ]),
+  lab: {
+    ...ladder("lab", "Lab", 5370, [
+      acts(
+        ["tap", ".dialog-trigger"],
+        'document.querySelector("#edit-profile").open === true',
+        "true",
+      ),
+      reads(/Change your name/),
+      acts(
+        ["eval", 'document.querySelector("#edit-profile").close()'],
+        'document.querySelector("#edit-profile").open',
+        "false",
+      ),
+    ]),
+    hasNativeCode: true,
+  },
   native: {
     ...ladder("native", "", 5372),
     hasNativeCode: true,
@@ -365,7 +377,16 @@ const APPS: Record<string, App> = {
               "true",
             ),
             shows('document.querySelector("native-volume").label', "Volume"),
+            shows(
+              '(() => { const action = document.querySelector("native-action"); action.style.fontSize = ""; action.text = "Send"; const before = action.getBoundingClientRect(); action.style.fontSize = "32px"; const larger = action.getBoundingClientRect(); action.text = "Send the message"; const longer = action.getBoundingClientRect(); return larger.width > before.width + 20 && larger.height > before.height && longer.width > larger.width ? true : JSON.stringify([before, larger, longer].map((box) => [box.width, box.height])); })()',
+              "true",
+            ),
             reads(platform === "android" ? /"Volume"/ : /"embedded"/),
+            shows(
+              '(() => { const card = document.querySelector("native-card").getBoundingClientRect(); return document.querySelector("#note").dataset.nativiumSurface === "fill" && card.height > 40 ? true : JSON.stringify([card.width, card.height]); })()',
+              "true",
+            ),
+            reads(/Notes from the page/),
             acts(
               ["eval", 'document.querySelector("native-volume").reset()'],
               'document.querySelector(".volume").textContent',

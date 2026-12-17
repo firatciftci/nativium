@@ -3,6 +3,7 @@ import type { Profile } from "#profile";
 import type { SNElement } from "#renderer";
 import type { ScreenOrientation } from "#web/device";
 import type { BrowserIdentity, DeviceSystem } from "#web/user-agent";
+import { hasFamily } from "#native/linked";
 import { permissionsChanged, setPermissionControls } from "#native/permissions";
 import { installUpdates } from "#native/updates";
 import { profile } from "#profile";
@@ -123,6 +124,7 @@ import {
 import { DOMRectReadOnly } from "#web/geometry";
 import { exposeInterfaces, idl, replaceable, slotted } from "#web/idl";
 import { installCrossOriginIsolated } from "#web/isolation";
+import { installLaunch } from "#web/launch";
 import { lockManager } from "#web/locks";
 import {
   installMediaSession,
@@ -130,7 +132,6 @@ import {
 } from "#web/media-session";
 import { tellWorkers } from "#web/messaging";
 import { part } from "#web/parts";
-import { installMediaDevices } from "#web/parts/capture";
 import {
   installWindowPerformance,
   rawTime,
@@ -590,6 +591,15 @@ export function getComputedStyle(
   });
 }
 
+function mediaDevicesMember(): object {
+  if (!hasFamily("media-capture")) return {};
+  return {
+    get mediaDevices() {
+      return part("capture").getMediaDevices();
+    },
+  };
+}
+
 function interfaceGlobals(): Record<string, unknown> {
   return {
     ...Object.fromEntries(interfaces.byName),
@@ -767,7 +777,7 @@ function navigatorGPU(
   kind: Profile,
 ): Record<string, unknown> {
   const load = host?.webgpu;
-  if (load == null) return {};
+  if (load == null || !hasFamily("webgpu")) return {};
   const fields = {};
   Object.defineProperty(fields, "gpu", {
     get: () => {
@@ -1036,6 +1046,7 @@ export function installWindow(): void {
     "SourceBuffer",
     "SourceBufferList",
   ]);
+  defineFrom("xpath", ["XPathEvaluator", "XPathExpression", "XPathResult"]);
   installReferrerPolicy();
   installPolicies();
   installScripts();
@@ -1155,7 +1166,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
-    ...Object.getOwnPropertyDescriptors(installMediaDevices()),
+    ...Object.getOwnPropertyDescriptors(mediaDevicesMember()),
     ...Object.getOwnPropertyDescriptors(installCredentials()),
     ...Object.getOwnPropertyDescriptors(installServiceWorkers()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
@@ -1338,6 +1349,7 @@ export function installWindow(): void {
     ...contactsInterfaces(),
     ...credentialsInterfaces(),
     ...installDigitalGoods(),
+    ...installLaunch(),
     ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
     ...audioSessionInterfaces,

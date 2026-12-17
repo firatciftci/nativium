@@ -2776,7 +2776,8 @@ fn border_image_edge_widths_snap_like_blink() {
 #[test]
 fn background_attachment_places_layers_against_the_viewport_and_the_scrolled_content() {
     use nativium_core::ffi::{
-        sn_core_apply, sn_core_free, sn_core_new, sn_core_set_scroll, sn_core_tick_scrolled,
+        sn_commit_scroll, sn_commit_scroll_count, sn_core_apply, sn_core_free, sn_core_new,
+        sn_core_request_scroll, sn_core_set_scroll, sn_core_tick,
     };
     let css = "body { margin: 0; }
                .fixed { margin: 50px 0 0 20px; width: 100px; height: 100px;
@@ -2828,7 +2829,7 @@ fn background_attachment_places_layers_against_the_viewport_and_the_scrolled_con
         let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
         assert_eq!((layer.origin, layer.clip), ([15.0, 15.0, 100.0, 300.0], 2));
         assert!(sn_core_set_scroll(core, local, 0.0, 30.0));
-        sn_core_tick_scrolled(core, 0.0);
+        sn_core_tick(core, 0.0);
         let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         assert!(nodes.iter().any(|node| node.id == local));
@@ -2844,13 +2845,26 @@ fn background_attachment_places_layers_against_the_viewport_and_the_scrolled_con
             0.0,
             40.0
         ));
-        sn_core_tick_scrolled(core, 0.0);
+        sn_core_tick(core, 0.0);
         let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         assert!(nodes.iter().any(|node| node.id == fixed));
         let paint = sn_node_data_paint(committed_data(core, fixed));
         let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
         assert_eq!(layer.origin[..2], [-20.0, -10.0]);
+        sn_core_request_scroll(core, local, 0.0, 50.0);
+        let commit = sn_core_commit(core, true, false);
+        assert_eq!(sn_commit_scroll_count(commit), 1);
+        let (mut id, mut offset) = (0, [0.0f32; 2]);
+        sn_commit_scroll(commit, 0, &raw mut id, offset.as_mut_ptr());
+        assert_eq!((id, offset), (local, [0.0, 50.0]));
+        let paint = sn_node_data_paint(committed_data(core, local));
+        let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
+        assert_eq!(layer.origin, [15.0, -35.0, 100.0, 300.0]);
+        sn_commit_free(commit);
+        let commit = sn_core_commit(core, true, false);
+        assert_eq!(sn_commit_scroll_count(commit), 0);
+        sn_commit_free(commit);
         sn_core_free(core);
     }
 }

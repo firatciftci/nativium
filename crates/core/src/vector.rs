@@ -305,7 +305,7 @@ fn paint_attributes(out: &mut String, name: &str, paint: &SvgPaint, opacity: f32
 
 struct Writer<'a> {
     tree: &'a Tree,
-    styles: &'a crate::tree::NodeVec<Option<ComputedStyle>>,
+    styles: &'a crate::tree::NodeVec<Option<std::rc::Rc<ComputedStyle>>>,
     measurer: &'a dyn TextMeasurer,
     root: NodeId,
     reference: [f32; 2],
@@ -480,7 +480,7 @@ impl Writer<'_> {
         }
         let [x, y, width, height] = bounds.unwrap_or_default();
         for owner in owners {
-            let Some(style) = self.styles.get(owner).and_then(Option::as_ref) else {
+            let Some(style) = self.styles.get(owner).and_then(Option::as_deref) else {
                 continue;
             };
             let svg = &style.svg;
@@ -566,7 +566,7 @@ impl Writer<'_> {
         let effect = self.effect;
         if let (Some(element), Some(style)) = (
             self.tree.element(id),
-            self.styles.get(id).and_then(Option::as_ref),
+            self.styles.get(id).and_then(Option::as_deref),
         ) {
             self.effect |= matches!(element.tag.as_str(), "mask" | "pattern")
                 || (size.is_none()
@@ -586,7 +586,7 @@ impl Writer<'_> {
         let Some(element) = self.tree.element(id) else {
             return;
         };
-        let Some(style) = self.styles.get(id).and_then(Option::as_ref) else {
+        let Some(style) = self.styles.get(id).and_then(Option::as_deref) else {
             return;
         };
         if !element.svg || SKIPPED.contains(&element.tag.as_str()) {
@@ -988,7 +988,7 @@ pub fn empty_viewport([width, height]: [f32; 2]) -> bool {
 
 pub fn markup(
     tree: &Tree,
-    styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
+    styles: &crate::tree::NodeVec<Option<std::rc::Rc<ComputedStyle>>>,
     root: NodeId,
     size: [f32; 2],
     measurer: &dyn TextMeasurer,
@@ -1050,7 +1050,7 @@ pub enum ClipSource<'a> {
 
 pub fn clip(
     tree: &Tree,
-    styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
+    styles: &crate::tree::NodeVec<Option<std::rc::Rc<ComputedStyle>>>,
     measurer: &dyn TextMeasurer,
     source: &ClipSource,
     [width, height]: [f32; 2],
@@ -1097,7 +1097,7 @@ pub fn clip(
 
 fn defs(
     tree: &Tree,
-    styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
+    styles: &crate::tree::NodeVec<Option<std::rc::Rc<ComputedStyle>>>,
     measurer: &dyn TextMeasurer,
     owner: NodeId,
     open: String,
@@ -1133,7 +1133,7 @@ fn defs(
 
 pub fn reference_markup(
     tree: &Tree,
-    styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
+    styles: &crate::tree::NodeVec<Option<std::rc::Rc<ComputedStyle>>>,
     measurer: &dyn TextMeasurer,
     owner: NodeId,
     (attribute, id): (&str, &str),

@@ -17,7 +17,7 @@ impl Core {
             sizes: &self.containers,
             rem: if parent.is_some() {
                 self.styles[HTML]
-                    .as_ref()
+                    .as_deref()
                     .map_or(self.env.medium(), |style| style.font_size)
             } else {
                 self.env.medium()
