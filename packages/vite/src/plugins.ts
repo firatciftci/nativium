@@ -928,6 +928,7 @@ function native(
                 new NativeDevEnvironment(name, config, {
                   hot: true,
                   transport: hub.channel,
+                  remoteRunner: { inlineSourceMap: false },
                 }),
             },
             build: {
