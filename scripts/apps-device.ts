@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -26,6 +27,7 @@ import { HeadlessHost } from "#core/dev/index";
 import { phone, PHONE_ARGS } from "#oracle/phone";
 import { Hub } from "#vite/hub";
 import { adbPath, emulator } from "./adb.ts";
+import { packedApp, packedCli } from "./packed-app.ts";
 import { simctl } from "./simctl.ts";
 
 type Platform = "ios" | "android" | "headless" | "web";
@@ -38,6 +40,7 @@ type Origin = {
 type Target = {
   read: (code: string) => Promise<string>;
   act: (args: Array<string>) => Promise<void>;
+  reader?: () => Promise<string>;
 };
 type Step = (target: Target) => Promise<boolean>;
 type App = {
@@ -48,6 +51,7 @@ type App = {
   release: Release;
   steps?: Array<Step>;
   hasNativeCode?: boolean;
+  isPacked?: boolean;
 };
 type Server = { drive: number; close: () => Promise<void> };
 
@@ -82,6 +86,18 @@ if (isPhone && (device == null || (serial == null && udid == null)))
 const on = device ?? platform;
 const OFFSET = { ios: 0, android: 1000, headless: 2000, web: 3000 }[platform];
 const logs = path.join(tmpdir(), "nativium-apps-device", on);
+const PACKED_SIDE = {
+  ios: "iOS",
+  android: "Android",
+  headless: "the web",
+  web: "the web",
+}[platform];
+const PACKED_APP = path.join(
+  realpathSync(tmpdir()),
+  "nativium-packed-app",
+  on,
+  "app",
+);
 mkdirSync(logs, { recursive: true });
 
 function run(command: string, args: Array<string>, cwd = root): string {
@@ -124,6 +140,18 @@ function driven(port: number): Target {
     },
     act: async (args) => {
       await drive(port, args);
+    },
+    reader: async () => {
+      if (platform !== "android") return drive(port, ["reader"]);
+      const { stdout } = await execFileAsync(adb, [
+        "-s",
+        serial ?? "",
+        "exec-out",
+        "uiautomator",
+        "dump",
+        "/dev/tty",
+      ]);
+      return stdout;
     },
   };
 }
@@ -193,6 +221,19 @@ function acts(args: Array<string>, code: string, expected: string): Step {
 }
 
 const CLICKED = "nativium-apps-device-clicked";
+
+function reads(pattern: RegExp): Step {
+  return async (target) => {
+    let tree = "";
+    for (let attempt = 0; attempt < 10; attempt++) {
+      tree = (await target.reader?.()) ?? "";
+      if (pattern.test(tree)) return true;
+      await delay(1000);
+    }
+    say(`  the screen reader has no match for ${pattern}:\n${tree}`);
+    return false;
+  };
+}
 
 function navigates(selector: string, code: string, expected: string): Step {
   return async (target) => {
@@ -312,6 +353,29 @@ const APPS: Record<string, App> = {
       ...(platform === "headless"
         ? []
         : [
+            shows(
+              '(({ width, height }) => width > 200 && height > 10)(document.querySelector("native-volume").getBoundingClientRect())',
+              "true",
+            ),
+          ]),
+      ...(platform === "ios" || platform === "android"
+        ? [
+            shows(
+              'document.querySelector("native-volume").hasAttribute("data-nativium-view")',
+              "true",
+            ),
+            shows('document.querySelector("native-volume").label', "Volume"),
+            reads(platform === "android" ? /"Volume"/ : /"embedded"/),
+            acts(
+              ["eval", 'document.querySelector("native-volume").reset()'],
+              'document.querySelector(".volume").textContent',
+              "Volume 0",
+            ),
+          ]
+        : []),
+      ...(platform === "headless"
+        ? []
+        : [
             acts(
               [
                 "eval",
@@ -324,7 +388,26 @@ const APPS: Record<string, App> = {
     ],
   },
   kit: { ...ladder("kit", "Items", 5881), release: "preview" },
+  packed: {
+    folder: PACKED_APP,
+    title: "Welcome to Nativium",
+    routes: false,
+    port: 5374,
+    release: "hub",
+    isPacked: true,
+    hasNativeCode: true,
+    steps: [
+      shows(text("h1"), "Welcome to Nativium"),
+      shows(text("#greeting"), `Hello, Ada, from ${PACKED_SIDE}`),
+      shows(text("#inline"), `Hello, Bo, from ${PACKED_SIDE}`),
+      acts(["tap", "button"], text("button"), "Count: 1"),
+    ],
+  },
 };
+
+function cliOf(app: App): string {
+  return app.isPacked === true ? packedCli(app.folder) : CLI;
+}
 
 const GROUPS: Record<string, Array<string>> = {
   frameworks: Object.keys(APPS).filter((name) =>
@@ -420,15 +503,12 @@ function driverLogs(port: number): () => Promise<Array<string>> {
   };
 }
 
-async function devServer(
-  name: string,
-  cwd: string,
-  port: number,
-): Promise<Server> {
+async function devServer(name: string, app: App, cwd: string): Promise<Server> {
+  const port = app.port + OFFSET;
   const child = await start(
     name,
     [
-      CLI,
+      cliOf(app),
       "dev",
       platform,
       ...(device == null ? [] : ["--on", device]),
@@ -470,6 +550,7 @@ async function hub(name: string, port: number): Promise<Server> {
     () => ({ channel: "start", entry: "", root: "", driver: "", globals: "" }),
     () => logger,
     () => new Set(),
+    () => ({ root: "", cacheDir: "" }),
   );
   const server = createServer((_, response) => {
     response.statusCode = 404;
@@ -805,13 +886,43 @@ async function isWorkingOnWeb(
 }
 
 function scope(name: string, app: App): "all" | "dev" | "none" {
+  if (app.isPacked === true) return isPhone ? "all" : "dev";
   if (isPhone || !app.folder.startsWith("frameworks/") || app.release === "hub")
     return "all";
   return platform === "headless" && positionals.includes(name) ? "dev" : "none";
 }
 
+function isPrepared(name: string, app: App, cwd: string): boolean {
+  if (app.isPacked === true)
+    try {
+      packedApp(path.dirname(cwd));
+    } catch (error) {
+      say(`${name} packing FAILED\n${String(error).slice(-2000)}`);
+      return false;
+    }
+  if (!isPhone) return true;
+  try {
+    run(
+      process.execPath,
+      [
+        cliOf(app),
+        "build",
+        platform,
+        ...(platform === "ios" ? ["--simulator"] : []),
+        "--driver",
+      ],
+      cwd,
+    );
+    buildDevApp(app);
+    return true;
+  } catch (error) {
+    say(`${name} build FAILED\n${String(error).slice(-2000)}`);
+    return false;
+  }
+}
+
 async function runApp(name: string, app: App): Promise<Array<boolean>> {
-  const cwd = path.join(root, app.folder);
+  const cwd = path.resolve(root, app.folder);
   say(`== ${name}`);
   const runs = scope(name, app);
   if (runs === "none") {
@@ -820,26 +931,9 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
     );
     return [];
   }
-  if (isPhone)
-    try {
-      run(
-        process.execPath,
-        [
-          CLI,
-          "build",
-          platform,
-          ...(platform === "ios" ? ["--simulator"] : []),
-          "--driver",
-        ],
-        cwd,
-      );
-      buildDevApp(app);
-    } catch (error) {
-      say(`${name} build FAILED\n${String(error).slice(-2000)}`);
-      return [false];
-    }
+  if (!isPrepared(name, app, cwd)) return [false];
   const results: Array<boolean> = [];
-  const dev = await devServer(`${name}-dev`, cwd, app.port + OFFSET);
+  const dev = await devServer(`${name}-dev`, app, cwd);
   try {
     const isDevWorking = await isWorking(
       app,

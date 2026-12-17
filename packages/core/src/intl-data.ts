@@ -84,6 +84,7 @@ type Context = {
   zone: (zone: string) => unknown;
   calendar: (type: string) => unknown;
   days: (table: DayTable) => number;
+  isSafari: boolean;
 };
 
 export const SYNTHESIZED = new Set([
@@ -150,23 +151,13 @@ export function pluralData(tables: Tables, tag: string): unknown {
   return lookup(tables.plurals(), tag) ?? null;
 }
 
-const WITHOUT_BROWSER_RULES = new Set([
-  "cv",
-  "ie",
-  "kok",
-  "kok-Latn",
-  "sgs",
-  "tg",
-  "und",
-]);
-
 function rulesFor(
   plurals: Lookup<unknown>,
   tag: string,
 ): LocaleEntry | undefined {
   for (const candidate of chain(tag)) {
     const index = plurals.locales[candidate];
-    if (index != null && !WITHOUT_BROWSER_RULES.has(candidate))
+    if (index != null && candidate !== "und")
       return { data: plurals.entries[index], locale: candidate };
   }
   return undefined;
@@ -210,6 +201,18 @@ const INTERVAL_SKELETONS =
   "Bh Bhm Bhms Gy GyM GyMEd GyMMM GyMMMEEEEd GyMMMEd GyMMMM GyMMMMEd GyMMMMd GyMMMd GyMd H HHmm HHmmO HHmmOOOO HHmmss HHmmssO HHmmssOOOO HHmmssv HHmmssvvvv HHmmssz HHmmsszzzz HHmmv HHmmvvvv HHmmz HHmmzzzz Hm Hmm HmmO HmmOOOO Hmmss HmmssO HmmssOOOO Hmmssv Hmmssvvvv Hmmssz Hmmsszzzz Hmmv Hmmvvvv Hmmz Hmmzzzz Hms Hmsv Hmsvvvv Hmv Hmvvvv Hv Hvvvv Kmm Kmmss Kmmssz Kmmsszzzz M MEd MMM MMMEEEEd MMMEd MMMM MMMMEd MMMMd MMMd Md S SS SSS d h hm hmm hmmO hmmOOOO hmmss hmmssO hmmssOOOO hmmssv hmmssvvvv hmmssz hmmsszzzz hmmv hmmvvvv hmmz hmmzzzz hms hmsv hmsvvvv hmv hmvvvv hv hvvvv m mmss ms s y yM yMEd yMMM yMMMEEEEd yMMMEd yMMMM yMMMMEEEEd yMMMMEd yMMMMd yMMMd yMd".split(
     " ",
   );
+
+const HOUR_CYCLES: Record<string, string> = {
+  h: "h12",
+  H: "h23",
+  K: "h11",
+  k: "h24",
+};
+
+function styleCycle(styles: Styles): string | undefined {
+  const hour = /[hHkK]/u.exec(styles.short)?.[0];
+  return hour == null ? undefined : HOUR_CYCLES[hour];
+}
 
 const PATTERN_FIELD = /'(?:[^']|'')*'|([A-Za-z])\1*|[^A-Za-z']+/gu;
 
@@ -319,6 +322,7 @@ export type FormatSource = {
   >;
   times: Array<Entry>;
   timeStyles: Styles;
+  hasOtherCycle: boolean;
 };
 
 export type FormatRequest =
@@ -349,6 +353,7 @@ function formatSource(facts: DateFacts): FormatSource {
     dates: [],
     times: [],
     timeStyles: facts.timeStyles,
+    hasOtherCycle: styleCycle(facts.timeStyles) !== facts.hourCycle,
   };
   for (const [key, pattern, mask] of entries) {
     const fields = skeletonOf(key);
@@ -445,7 +450,11 @@ function styleMask(
   request: FormatRequest,
 ): number | null {
   if ("mask" in request) return request.mask;
-  if (request.timeStyle == null || !request.hasHourCycle) return null;
+  if (
+    request.timeStyle == null ||
+    (!request.hasHourCycle && !source.hasOtherCycle)
+  )
+    return null;
   return maskOf(source.timeStyles[request.timeStyle as keyof Styles]);
 }
 
@@ -958,7 +967,10 @@ function markedDays(
     if (isNamed(facts, names, token.length))
       marks.set(
         token,
-        dayMark(token, register({ digits: facts.digits, names })),
+        dayMark(
+          token.length > 2 ? "d" : token,
+          register({ digits: facts.digits, names }),
+        ),
       );
   if (marks.size === 0) return styledDays(facts, register);
   return rewritten(facts, (pattern) =>
@@ -1023,11 +1035,166 @@ function leapPatterns(facts: DateFacts): unknown {
   };
 }
 
-function calendarFields(facts: DateFacts): Record<string, unknown> {
+const ISO_FORMATS: Record<string, string> = {
+  Bh: "h B",
+  Bhm: "h:mm B",
+  Bhms: "h:mm:ss B",
+  E: "ccc",
+  EBh: "E, h B",
+  EBhm: "E h:mm B",
+  EBhms: "E h:mm:ss B",
+  EEEEd: "d, EEEE",
+  EHm: "E HH:mm",
+  EHms: "E HH:mm:ss",
+  Ed: "d, E",
+  Eh: "E, h a",
+  Ehm: "E h:mm a",
+  Ehms: "E h:mm:ss a",
+  Gy: "G y",
+  GyM: "G y MMM",
+  GyMEd: "G y MMM d, E",
+  GyMMM: "G y MMM",
+  GyMMMEEEEd: "G y MMM d, EEEE",
+  GyMMMEd: "G y MMM d, E",
+  GyMMMM: "G y MMMM",
+  GyMMMMEd: "G y MMMM d, E",
+  GyMMMMd: "G y MMMM d",
+  GyMMMd: "G y MMM d",
+  GyMd: "G y-MM-dd",
+  H: "HH",
+  HHmm: "HH:mm",
+  HHmmO: "HH:mm O",
+  HHmmOOOO: "HH:mm OOOO",
+  HHmmss: "HH:mm:ss",
+  HHmmssO: "HH:mm:ss O",
+  HHmmssOOOO: "HH:mm:ss OOOO",
+  HHmmssv: "HH:mm:ss v",
+  HHmmssvvvv: "HH:mm:ss vvvv",
+  HHmmssz: "HH:mm:ss z",
+  HHmmsszzzz: "HH:mm:ss zzzz",
+  HHmmv: "HH:mm v",
+  HHmmvvvv: "HH:mm vvvv",
+  HHmmz: "HH:mm z",
+  HHmmzzzz: "HH:mm zzzz",
+  Hm: "HH:mm",
+  HmmO: "HH:mm O",
+  HmmOOOO: "HH:mm OOOO",
+  HmmssO: "H:mm:ss O",
+  HmmssOOOO: "H:mm:ss OOOO",
+  Hmmssv: "HH:mm:ss v",
+  Hmmssvvvv: "HH:mm:ss vvvv",
+  Hmmssz: "H:mm:ss z",
+  Hmmsszzzz: "H:mm:ss zzzz",
+  Hmmv: "HH:mm v",
+  Hmmvvvv: "HH:mm vvvv",
+  Hmmz: "HH:mm z",
+  Hmmzzzz: "HH:mm zzzz",
+  Hms: "HH:mm:ss",
+  Hmsv: "HH:mm:ss v",
+  Hmsvvvv: "HH:mm:ss vvvv",
+  Hmv: "HH:mm v",
+  Hmvvvv: "HH:mm vvvv",
+  Hv: "HH v",
+  M: "L",
+  MEEEEd: "MM-dd, EEEE",
+  MEd: "MM-dd, E",
+  MMM: "LLL",
+  MMMEEEEd: "MMM d, EEEE",
+  MMMEd: "MMM d, E",
+  MMMM: "LLLL",
+  MMMMEEEEd: "MMMM d, EEEE",
+  MMMMEd: "MMMM d, E",
+  MMMMd: "MMMM d",
+  MMMMdd: "MMMM dd",
+  MMMd: "MMM d",
+  MMMdd: "MMM dd",
+  MMd: "MM-dd",
+  MMdd: "MM-dd",
+  Md: "MM-dd",
+  Mdd: "MM-dd",
+  S: "S",
+  SS: "SS",
+  SSS: "SSS",
+  d: "d",
+  h: "h a",
+  hm: "h:mm a",
+  hmmO: "h:mm a O",
+  hmmOOOO: "h:mm a OOOO",
+  hmmssO: "h:mm:ss a O",
+  hmmssOOOO: "h:mm:ss a OOOO",
+  hmmssv: "h:mm:ss a v",
+  hmmssvvvv: "h:mm:ss a vvvv",
+  hmmssz: "h:mm:ss a z",
+  hmmsszzzz: "h:mm:ss a zzzz",
+  hmmv: "h:mm a v",
+  hmmvvvv: "h:mm a vvvv",
+  hmmz: "h:mm a z",
+  hmmzzzz: "h:mm a zzzz",
+  hms: "h:mm:ss a",
+  hmsv: "h:mm:ss a v",
+  hmsvvvv: "h:mm:ss a vvvv",
+  hmv: "h:mm a v",
+  hmvvvv: "h:mm a vvvv",
+  hv: "h a v",
+  m: "m",
+  mmss: "mm:ss",
+  ms: "mm:ss",
+  s: "s",
+  y: "y",
+  yM: "y-MM",
+  yMEEEEd: "y-MM-dd, EEEE",
+  yMEd: "y-MM-dd, E",
+  yMM: "y-MM",
+  yMMM: "y MMM",
+  yMMMEEEEd: "y MMM d, EEEE",
+  yMMMEd: "y MMM d, E",
+  yMMMM: "y MMMM",
+  yMMMMEEEEd: "y MMMM d, EEEE",
+  yMMMMEd: "y MMMM d, E",
+  yMMMMd: "y MMMM d",
+  yMMMd: "y MMM d",
+  yMMdd: "y-MM-dd",
+  yMd: "y-MM-dd",
+  yy: "yy",
+  yyMMM: "yy MMM",
+  yyMMMd: "yy MMM d",
+};
+
+export function isoFacts(raw: unknown): DateFacts {
+  const facts = raw as DateFacts;
   return {
+    ...facts,
+    dateStyles: {
+      full: "y MMMM d, EEEE",
+      long: "y MMMM d",
+      medium: "y MMM d",
+      short: "y-MM-dd",
+    },
+    timeStyles: {
+      full: "HH:mm:ss zzzz",
+      long: "HH:mm:ss z",
+      medium: "HH:mm:ss",
+      short: "HH:mm",
+    },
+    formats: ISO_FORMATS,
+  };
+}
+
+function calendarFields(
+  facts: DateFacts,
+  isGregorian: boolean,
+  isSafari: boolean,
+): Record<string, unknown> {
+  const [narrow, short, long] = facts.eras;
+  const cycle = styleCycle(facts.timeStyles);
+  const eras: Widths<Record<string, string> | Array<string>> = isGregorian
+    ? [gregorianEras(narrow), gregorianEras(short), gregorianEras(long)]
+    : facts.eras;
+  return {
+    ...(isSafari && cycle != null && { hourCycle: cycle }),
     yearNames: facts.yearNames,
     leapMonthPatterns: leapPatterns(facts),
-    era: named(facts.eras),
+    era: named(eras),
     month: named(facts.months),
     monthStandalone: named(facts.standaloneMonths),
     dateFormat: facts.dateStyles,
@@ -1053,7 +1220,16 @@ function dateData(raw: DateFacts, context: Context): unknown {
   const type = facts.calendar ?? "gregorian";
   const key = calendarKey(type);
   const overlay = type === "gregorian" ? null : context.calendar(type);
-  const patch = overlay == null ? null : calendarPatch(overlay, context.days);
+  const patch =
+    overlay == null
+      ? null
+      : calendarPatch(
+          overlay,
+          context.days,
+          type,
+          context.tag,
+          context.isSafari,
+        );
   return {
     am: facts.am,
     pm: facts.pm,
@@ -1105,11 +1281,19 @@ function gannen(
 export function calendarPatch(
   raw: unknown,
   register: (table: DayTable) => number,
-  hasGannen = false,
+  type: string,
+  tag: string,
+  isSafari: boolean,
 ): { formats: FormatSource; data: Record<string, unknown> } {
   const marked = markedDays(spacedFacts(raw as DateFacts), register);
-  const facts = hasGannen ? gannen(marked, register) : marked;
-  return { formats: formatSource(facts), data: calendarFields(facts) };
+  const facts =
+    type === "japanese" && tag.split("-", 1)[0] === "ja"
+      ? gannen(marked, register)
+      : marked;
+  return {
+    formats: formatSource(facts),
+    data: calendarFields(facts, type === "iso8601", isSafari),
+  };
 }
 
 export const HOSTED = new Set([

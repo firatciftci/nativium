@@ -12,7 +12,7 @@ pnpm nativium dev ios
 
 ## nativium dev
 
-Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator.
+Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator. To install and launch the dev app on a phone, name the phone with `--on`: an iPhone paired with Xcode over USB or Wi-Fi, or an Android phone that `adb devices` lists.
 
 ```sh
 nativium dev [platforms...]
@@ -20,8 +20,10 @@ nativium dev [platforms...]
 
 Options:
 
-- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
+- `--on <device>`: Picks one device by its simulator name or UDID, its emulator AVD name or `adb` serial, or, for a phone, its name, UDID, model, or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
+- `--team <id>`: Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`. In `dev`, it signs the dev app for the iPhone you name with `--on`. Without it, `dev` takes `DEVELOPMENT_TEAM` from `native.ios.settings`, or else the only team with an Apple Development certificate in your keychain.
+- `--lan`: Serves the app on the local network and prints a QR code. When you scan the code with the camera of a phone that has the dev app, the dev app connects to this dev server over Wi-Fi instead of a cable.
 
 ## nativium devices
 
@@ -45,7 +47,7 @@ nativium drive <op> [args...]
 
 Options:
 
-- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
+- `--on <device>`: Picks one device by its simulator name or UDID, its emulator AVD name or `adb` serial, or, for a phone, its name, UDID, model, or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
 - `--out <file>`: Writes the screenshot to this file, which defaults to `screenshot.png`.
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
 
@@ -60,7 +62,7 @@ nativium build <ios|android>
 Options:
 
 - `--simulator`: Builds for the iOS simulator instead of a device.
-- `--team <id>`: Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`.
+- `--team <id>`: Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`. In `dev`, it signs the dev app for the iPhone you name with `--on`. Without it, `dev` takes `DEVELOPMENT_TEAM` from `native.ios.settings`, or else the only team with an Apple Development certificate in your keychain.
 - `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android.
 
 ## nativium update
@@ -100,7 +102,7 @@ nativium verify
 
 Options:
 
-- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
+- `--on <device>`: Picks one device by its simulator name or UDID, its emulator AVD name or `adb` serial, or, for a phone, its name, UDID, model, or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
 
 <!-- end generated -->

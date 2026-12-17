@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { parseSync } from "vite";
+import { parseSync, transformWithOxc } from "vite";
 
 export type BufferView =
   | "ArrayBuffer"
@@ -1463,4 +1463,54 @@ function hashOf(spec: Spec): string {
     key === "doc" ? undefined : value,
   );
   return createHash("sha256").update(normalized).digest("hex").slice(0, 16);
+}
+
+export const SPEC_SOURCES = "native-specs";
+
+export type SpecModule = {
+  file: string;
+  code: string;
+  spec: ParsedSpec;
+  isCompiled: boolean;
+};
+
+function specSource(file: string): string | null {
+  let directory = path.dirname(file);
+  while (!existsSync(path.join(directory, "package.json"))) {
+    const parent = path.dirname(directory);
+    if (parent === directory) return null;
+    directory = parent;
+  }
+  const source = path.join(
+    directory,
+    SPEC_SOURCES,
+    path.relative(directory, file).replace(/\.js$/, ".ts"),
+  );
+  return existsSync(source) ? source : null;
+}
+
+export function specModule(id: string, code: string): SpecModule | null {
+  const file = id.split("?", 1)[0] ?? id;
+  const isCompiled = file.endsWith(".native.js");
+  const source = isCompiled ? specSource(file) : file;
+  if (isCompiled && source == null && code.includes("defineModule"))
+    throw new Error(
+      `${file} is a compiled native module spec; publish its .native.ts file in the package and point the package's exports at it`,
+    );
+  if (source?.endsWith(".native.ts") !== true) return null;
+  const text = isCompiled ? readFileSync(source, "utf8") : code;
+  const spec = parseSpec(source, text);
+  return spec == null ? null : { file: source, code: text, spec, isCompiled };
+}
+
+export async function specOutput(
+  module: SpecModule,
+  output: string,
+): Promise<string> {
+  if (!module.isCompiled) return output;
+  const { code } = await transformWithOxc(output, module.file, {
+    lang: "ts",
+    typescript: { rewriteImportExtensions: "rewrite" },
+  });
+  return code;
 }

@@ -1540,6 +1540,51 @@ fn shadow_of(shadow: &paint::Shadow, current: Rgba) -> SnShadow {
     }
 }
 
+pub type SnMeasureView = Option<
+    extern "C" fn(
+        context: *mut c_void,
+        node: u32,
+        known_width: f32,
+        known_height: f32,
+        available_width: f32,
+        available_height: f32,
+        out: *mut f32,
+    ) -> bool,
+>;
+
+/// Sets the function that measures native views during layout. `known_width` and
+/// `known_height` are negative when unknown, and an available size is infinite for max-content.
+/// The function writes the width and height to `out` and returns false when it has no view
+/// for `node`, in which case the core uses the natural size.
+///
+/// # Safety
+/// `core` must come from `sn_core_new`, and `measure` must stay callable with `context` until it
+/// is replaced or the core is freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_view_measure(
+    core: *mut SnCore,
+    context: *mut c_void,
+    measure: SnMeasureView,
+) {
+    let core = unsafe { &mut (*core).core };
+    let context = context as usize;
+    core.set_view_measure(measure.map(|measure| -> crate::ViewMeasure {
+        Box::new(move |node, known, available| {
+            let mut out = [0.0f32; 2];
+            measure(
+                context as *mut c_void,
+                node,
+                known[0].unwrap_or(-1.0),
+                known[1].unwrap_or(-1.0),
+                available[0],
+                available[1],
+                out.as_mut_ptr(),
+            )
+            .then_some(out)
+        })
+    }));
+}
+
 /// # Safety
 /// `measure` and `carets` must stay callable with `context` for the lifetime of the returned core.
 #[unsafe(no_mangle)]
@@ -2638,6 +2683,41 @@ pub unsafe extern "C" fn sn_font_data(url: SnStr, out: *mut u8, capacity: usize)
         unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), out, data.len()) };
     }
     data.len()
+}
+
+pub type SnLocalFontLookup = unsafe extern "C" fn(name: SnStr) -> bool;
+
+/// # Safety
+/// `lookup` must be safe to call from any thread for the life of the process. It answers whether
+/// a system font has `name` as its full name or PostScript name, ignoring case.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_set_local_fonts(lookup: SnLocalFontLookup) {
+    crate::local_fonts::install(Box::new(move |name| unsafe { lookup(SnStr::of(name)) }));
+}
+
+/// # Safety
+/// `name` must be valid, and `out` must point to `capacity` writable bytes or be null. Finds the
+/// system font file whose full name or PostScript name is `name`, ignoring case, as `local()`
+/// matches it; returns the path's length (0 when there is none), copies the path into `out` when
+/// it fits, and writes the face's index in the file to `face`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_local_font(
+    name: SnStr,
+    out: *mut u8,
+    capacity: usize,
+    face: *mut u32,
+) -> usize {
+    let name = unsafe { name.to_string() };
+    let Some((path, index)) = crate::local_fonts::find(&name) else {
+        return 0;
+    };
+    if !face.is_null() {
+        unsafe { *face = index };
+    }
+    if !out.is_null() && capacity >= path.len() {
+        unsafe { std::ptr::copy_nonoverlapping(path.as_ptr(), out, path.len()) };
+    }
+    path.len()
 }
 
 /// # Safety

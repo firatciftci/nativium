@@ -1,3 +1,4 @@
+import { scheduleFlush } from "#renderer";
 import {
   AbortSignal,
   activationHooks,
@@ -53,6 +54,7 @@ export function establish(
     manager.groups.push([watcher]);
   else last.push(watcher);
   manager.isNextAllowed = true;
+  scheduleFlush();
   return watcher;
 }
 
@@ -62,6 +64,7 @@ export function destroy(watcher: Watcher): void {
   group.splice(group.indexOf(watcher), 1);
   if (group.length === 0)
     manager.groups.splice(manager.groups.indexOf(group), 1);
+  scheduleFlush();
 }
 
 export function closeWatcher(watcher: Watcher): void {
@@ -91,6 +94,10 @@ export function didRequestClose(
   }
   closeWatcher(watcher);
   return true;
+}
+
+export function hasCloseWatcher(): boolean {
+  return manager.groups.at(-1)?.some((watcher) => watcher.isEnabled()) ?? false;
 }
 
 export function didProcessCloseWatchers(): boolean {

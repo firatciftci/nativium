@@ -16,6 +16,7 @@ public class HubSocket(
   private val onMessage: (String) -> Unit,
   private val onDrop: (String) -> Unit,
   private val onOpen: () -> Unit = {},
+  private val onInspect: (String) -> Boolean = { false },
 ) {
   private val main = Handler(Looper.getMainLooper())
   private val pending = ArrayList<String>()
@@ -33,7 +34,9 @@ public class HubSocket(
             onOpen()
           }
 
-        override fun onMessage(webSocket: WebSocket, text: String) = onMain { onMessage(text) }
+        override fun onMessage(webSocket: WebSocket, text: String) {
+          if (!onInspect(text)) onMain { onMessage(text) }
+        }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = onMain { drop("closed: $code") }
 
@@ -43,6 +46,10 @@ public class HubSocket(
 
   public fun send(text: String) {
     if (isOpen) socket.send(text) else pending.add(text)
+  }
+
+  public fun sendNow(text: String) {
+    socket.send(text)
   }
 
   public fun close() {

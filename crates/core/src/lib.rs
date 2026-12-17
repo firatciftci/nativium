@@ -25,6 +25,7 @@ mod invalidation;
 pub mod layout;
 mod letter;
 mod line;
+pub mod local_fonts;
 mod markup;
 pub mod mask;
 pub mod motion;
@@ -108,6 +109,8 @@ pub mod op {
 
 pub const SURFACE: &str = "data-nativium-surface";
 pub const NATIVE_VIEW: &str = "data-nativium-view";
+
+pub type ViewMeasure = Box<dyn Fn(NodeId, [Option<f32>; 2], [f32; 2]) -> Option<[f32; 2]>>;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Surface {
@@ -484,6 +487,7 @@ pub struct Core {
     veiled: bool,
     synced: Synced,
     measurer: Box<dyn TextMeasurer>,
+    views: Option<ViewMeasure>,
     rlh: f32,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     snapping: rustc_hash::FxHashMap<NodeId, snap::State>,
@@ -541,6 +545,11 @@ struct HitPlan {
 }
 
 impl Core {
+    pub fn set_view_measure(&mut self, views: Option<ViewMeasure>) {
+        self.views = views;
+        self.layout.reset(true);
+    }
+
     pub fn new(measurer: Box<dyn TextMeasurer>) -> Self {
         Self {
             tree: Tree::new(),
@@ -599,6 +608,7 @@ impl Core {
             veiled: false,
             synced: Synced::default(),
             measurer,
+            views: None,
             rlh: 16.0,
             scroll: rustc_hash::FxHashMap::default(),
             snapping: rustc_hash::FxHashMap::default(),
@@ -2895,6 +2905,7 @@ impl Core {
                     &self.styles,
                     &mut self.layout,
                     self.measurer.as_ref(),
+                    self.views.as_ref(),
                     self.env.profile,
                 )
                 .run(

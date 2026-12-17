@@ -853,3 +853,77 @@ it("puts accessibility focus on a focused control inside a shadow root", async (
   expect(a11yChanges(app).focus).toBe(nodeIdOf(button));
   await app.destroy();
 });
+
+function editors(body: HTMLElement): () => void {
+  body.innerHTML = `<div contenteditable="true" role="textbox"><div>// sum</div><div style="white-space: pre">  return a;</div><div>}<br>end</div></div><div contenteditable="true"><h2>Title</h2><ul><li><p>one</p></li></ul><p>two</p></div>`;
+  return stop;
+}
+
+it("gives an editing host the value Chromium's innerText gives it", async () => {
+  const app = launch(editors);
+  const values = [...walk(app.a11y())]
+    .filter((node) => node.editable === true)
+    .map((node) => node.value);
+  expect(values).toEqual([
+    "// sum\n  return a;\n}\nend",
+    "Title\n\n• one\n\ntwo",
+  ]);
+  await app.destroy();
+});
+
+it("presents an empty focusable generic as a reading stop when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      { id: 2, role: "generic", name: "", focusable: true, children: [] },
+      { id: 3, role: "generic", name: "", children: [] },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [{ id: 2, kind: "none", label: "", frame: [0, 0, 0, 0] }],
+        next: [2],
+        previous: [2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+  const container = reader.containers[0];
+  if (container != null) container.elements = [];
+  expect(readerMismatches(root, reader)).toEqual([
+    ' "" is missing from the screen reader tree',
+  ]);
+});
+
+it("leaves an unnamed graphics symbol out of a screen reader that collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      { id: 2, role: "graphics-symbol", kind: "image", name: "", children: [] },
+      { id: 3, role: "StaticText", kind: "text", name: "End" },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [{ id: 3, kind: "text", label: "End", frame: [0, 0, 0, 0] }],
+        next: [3],
+        previous: [3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});

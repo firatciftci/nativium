@@ -1,6 +1,10 @@
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
 #include <hermes/hermes.h>
+#ifdef NATIVIUM_CDP
+#include <hermes/cdp/CDPAgent.h>
+#include <hermes/cdp/CDPDebugAPI.h>
+#endif
 #include <jni.h>
 #include <jsi/jsi.h>
 #include <nativium.h>
@@ -997,7 +1001,8 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared
   platform->name = "android";
   platform->units = {{"webgpu", "libnativium_gpu.so"},
                      {"wasm", "libnativium_wasm.so"},
-                     {"audio", "libnativium_audio.so"}};
+                     {"audio", "libnativium_audio.so"},
+                     {"webrtc", "libnativium_webrtc.so"}};
   platform->fetch = [scripts](const std::string& url) -> std::shared_ptr<const facebook::jsi::Buffer> {
     std::optional<std::vector<uint8_t>> bytes = scripts->fetch(url);
     return bytes ? std::make_shared<nativium::detail::Bytes>(std::move(*bytes)) : nullptr;
@@ -1036,6 +1041,8 @@ struct Host {
   std::mutex policyLock;
   std::string loadPolicy;
   jfloatArray measured;
+  jfloatArray viewSize;
+  jmethodID measureView;
   jmethodID measure;
   jmethodID carets;
   jmethodID render;
@@ -1055,6 +1062,8 @@ struct Host {
   jmethodID cookieList;
   jmethodID setCookie;
   jmethodID openURL;
+  jmethodID setHistory;
+  jmethodID commitAutofill;
   jmethodID dialog;
   jmethodID wantImages;
   jmethodID wordBreaks;
@@ -1092,6 +1101,11 @@ struct Host {
   std::string languages;
   SnCore* core = nullptr;
   std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
+#ifdef NATIVIUM_CDP
+  std::unique_ptr<facebook::hermes::cdp::CDPDebugAPI> cdp;
+  std::map<int, std::unique_ptr<facebook::hermes::cdp::CDPAgent>> agents;
+  jmethodID inspected = nullptr;
+#endif
   ALooper* looper = nullptr;
   int portsFd = -1;
   int unitsFd = -1;
@@ -2352,6 +2366,14 @@ struct Host {
       e->DeleteLocalRef(answer);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
+    bridge.setProperty(rt, "setHistory", hostFunction("setHistory", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      call(rt, setHistory, static_cast<jint>(args[0].asNumber()), static_cast<jint>(args[1].asNumber()));
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "commitAutofill", hostFunction("commitAutofill", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      call(rt, commitAutofill);
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "openURL", hostFunction("openURL", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring target = javaString(e, args[0].asString(rt).utf16(rt));
@@ -2754,10 +2776,10 @@ struct Host {
     enter([&] { callBridge("focused", static_cast<double>(id)); });
   }
 
-  bool back() {
+  bool back(bool animated) {
     bool result = false;
     enter([&] {
-      jsi::Value value = callBridge("back");
+      jsi::Value value = callBridge("back", animated);
       result = value.isBool() && value.getBool();
     });
     return result;
@@ -2877,6 +2899,17 @@ SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
           out[11], out[7], out[8], out[9], out[10], {out[12], out[13]}, {out[14], out[15]}};
 }
 
+bool measureNativeView(void* context, uint32_t node, float knownWidth, float knownHeight, float availableWidth,
+                       float availableHeight, float* out) {
+  auto* host = static_cast<Host*>(context);
+  JNIEnv* e = host->env();
+  bool found = e->CallBooleanMethod(host->owner, host->measureView, static_cast<jint>(node), knownWidth, knownHeight,
+                                    availableWidth, availableHeight, host->viewSize);
+  if (!found) return false;
+  e->GetFloatArrayRegion(host->viewSize, 0, 2, out);
+  return true;
+}
+
 void caretsText(void* context, SnStr text, const SnFont* font, bool rtl, float* out, size_t count) {
   auto* host = static_cast<Host*>(context);
   JNIEnv* e = host->env();
@@ -2933,6 +2966,42 @@ int drainPorts(int fd, int, void* data) {
 
 }  // namespace
 
+#ifdef NATIVIUM_CDP
+void runInspectorTask(void* runtime, void* data) {
+  std::unique_ptr<facebook::hermes::debugger::RuntimeTask> task(static_cast<facebook::hermes::debugger::RuntimeTask*>(data));
+  if (runtime != nullptr) (*task)(*static_cast<facebook::hermes::HermesRuntime*>(static_cast<jsi::Runtime*>(runtime)));
+}
+
+void sendInspected(Host* host, int session, const std::string& message) {
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (host->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+    if (host->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+    attached = true;
+  }
+  jbyteArray bytes = env->NewByteArray(static_cast<jsize>(message.size()));
+  env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(message.size()), reinterpret_cast<const jbyte*>(message.data()));
+  env->CallVoidMethod(host->owner, host->inspected, session, bytes);
+  env->DeleteLocalRef(bytes);
+  if (attached) host->vm->DetachCurrentThread();
+}
+
+facebook::hermes::cdp::CDPAgent& inspectorAgent(Host* host, int session) {
+  auto found = host->agents.find(session);
+  if (found != host->agents.end()) return *found->second;
+  auto agent = facebook::hermes::cdp::CDPAgent::create(
+      1,
+      *host->cdp,
+      [host](facebook::hermes::debugger::RuntimeTask task) {
+        host->units->post(runInspectorTask, new facebook::hermes::debugger::RuntimeTask(std::move(task)));
+      },
+      [host, session](const std::string& message) { sendInspected(host, session, message); });
+  auto& result = *agent;
+  host->agents[session] = std::move(agent);
+  return result;
+}
+#endif
+
 extern "C" {
 
 JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, jobject owner, jfloatArray measured,
@@ -2955,6 +3024,9 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   env->ReleaseStringUTFChars(languages, chars);
   host->owner = env->NewGlobalRef(owner);
   host->measured = static_cast<jfloatArray>(env->NewGlobalRef(measured));
+  jfloatArray viewSize = env->NewFloatArray(2);
+  host->viewSize = static_cast<jfloatArray>(env->NewGlobalRef(viewSize));
+  env->DeleteLocalRef(viewSize);
   jclass type = env->GetObjectClass(owner);
   host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;[F)V");
   host->carets = env->GetMethodID(type, "carets", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;Z[F)V");
@@ -2977,6 +3049,8 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->cookieList = env->GetMethodID(type, "cookieList", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
+  host->setHistory = env->GetMethodID(type, "setHistory", "(II)V");
+  host->commitAutofill = env->GetMethodID(type, "commitAutofill", "()V");
   host->dialog = env->GetMethodID(type, "dialog", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->wantImages = env->GetMethodID(type, "wantImages", "(Ljava/lang/String;)V");
   host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
@@ -2998,6 +3072,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
                                    "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
   host->printPaper = env->GetMethodID(type, "printPaper", "()[F");
+  host->measureView = env->GetMethodID(type, "measureView", "(IFFFF[F)Z");
   host->snapshot = env->GetMethodID(type, "snapshot", "(Ljava/lang/String;)V");
   host->printPages = env->GetMethodID(type, "printPages", "([F[I[FLjava/lang/String;[F[Ljava/lang/String;)V");
   host->dateFormats = env->GetMethodID(type, "dateFormats", "()Ljava/lang/String;");
@@ -3009,6 +3084,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   env->DeleteLocalRef(moduleType);
   host->link = std::make_unique<NativeLink>(env, owner, nativeObserve);
   host->core = sn_core_new(host, measureText, caretsText);
+  sn_core_set_view_measure(host->core, host, measureNativeView);
   host->looper = ALooper_forThread();
   ALooper_acquire(host->looper);
   host->portsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -3020,6 +3096,11 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->fetches = std::make_shared<BlockingFetch>(env, owner);
   host->workers = std::make_unique<nativium::Workers>(workerPlatform(host->fetches), host->ports);
   host->runtime = nativium::makeRuntime();
+#ifdef NATIVIUM_CDP
+  host->cdp = facebook::hermes::cdp::CDPDebugAPI::create(*host->runtime);
+  host->runtime->registerForProfiling();
+  host->inspected = env->GetMethodID(env->GetObjectClass(owner), "inspected", "(I[B)V");
+#endif
   host->install();
   return reinterpret_cast<jlong>(host);
 }
@@ -3072,6 +3153,29 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeEvaluate(JNIEnv* env, 
   std::string code(static_cast<size_t>(env->GetArrayLength(source)), '\0');
   env->GetByteArrayRegion(source, 0, static_cast<jsize>(code.size()), reinterpret_cast<jbyte*>(code.data()));
   from(handle)->evaluate(std::make_shared<jsi::StringBuffer>(std::move(code)), name);
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeIsInspectable(JNIEnv*, jobject) {
+#ifdef NATIVIUM_CDP
+  return JNI_TRUE;
+#else
+  return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeInspect(JNIEnv* env, jobject, jlong handle, jint session,
+                                                                      jbyteArray message) {
+#ifdef NATIVIUM_CDP
+  std::string text(static_cast<size_t>(env->GetArrayLength(message)), '\0');
+  env->GetByteArrayRegion(message, 0, static_cast<jsize>(text.size()), reinterpret_cast<jbyte*>(text.data()));
+  inspectorAgent(from(handle), session).handleCommand(text);
+#endif
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeCloseInspector(JNIEnv*, jobject, jlong handle, jint session) {
+#ifdef NATIVIUM_CDP
+  from(handle)->agents.erase(session);
+#endif
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReceive(JNIEnv* env, jobject, jlong handle, jstring text) {
@@ -3167,8 +3271,8 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFocused(JNIEnv*, jobje
   from(handle)->focused(id);
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeBack(JNIEnv*, jobject, jlong handle) {
-  return from(handle)->back();
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeBack(JNIEnv*, jobject, jlong handle, jboolean animated) {
+  return from(handle)->back(animated);
 }
 
 static std::string utf8(JNIEnv* env, jstring text) {
@@ -3443,6 +3547,23 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeScriptFont(JNIEn
   return out;
 }
 
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeLocalFont(JNIEnv* env, jobject, jstring name) {
+  const char* chars = env->GetStringUTFChars(name, nullptr);
+  SnStr key{reinterpret_cast<const uint8_t*>(chars), std::strlen(chars)};
+  uint32_t face = 0;
+  size_t size = sn_local_font(key, nullptr, 0, &face);
+  jstring out = nullptr;
+  if (size > 0) {
+    std::string path(size, '\0');
+    if (sn_local_font(key, reinterpret_cast<uint8_t*>(path.data()), size, &face) == size) {
+      std::string encoded = std::to_string(face) + ":" + path;
+      out = env->NewStringUTF(encoded.c_str());
+    }
+  }
+  env->ReleaseStringUTFChars(name, chars);
+  return out;
+}
+
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeDecodeFont(JNIEnv* env, jobject, jlong handle,
                                                                                jbyteArray data) {
   jsize length = env->GetArrayLength(data);
@@ -3701,12 +3822,18 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, j
   host->running.clear();
   host->swept.reset();
   host->shot.reset();
+#ifdef NATIVIUM_CDP
+  host->agents.clear();
+  host->cdp.reset();
+  host->runtime->unregisterForProfiling();
+#endif
   host->runtime.reset();
   host->workers.reset();
   host->link->release(env);
   sn_core_free(host->core);
   env->DeleteGlobalRef(host->owner);
   env->DeleteGlobalRef(host->measured);
+  env->DeleteGlobalRef(host->viewSize);
   delete host;
 }
 

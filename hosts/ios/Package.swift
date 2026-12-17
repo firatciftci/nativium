@@ -11,6 +11,8 @@ let optional = ["NativiumAudio", "NativiumGPU", "NativiumRecorder", "NativiumWas
   FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/\($0).xcframework")
 }
 
+let cdp = FileManager.default.fileExists(atPath: Context.packageDirectory + "/CDP")
+
 let package = Package(
   name: "Nativium",
   platforms: [.iOS(.v26)],
@@ -18,6 +20,7 @@ let package = Package(
     .library(name: "Nativium", targets: ["Nativium"]),
     .library(name: "NativiumGeolocation", targets: ["NativiumGeolocation"]),
     .library(name: "NativiumSpeech", targets: ["NativiumSpeech"]),
+    .library(name: "NativiumCapture", targets: ["NativiumCapture"]),
     .library(name: "NativiumContacts", targets: ["NativiumContacts"]),
     .library(name: "NativiumCredentials", targets: ["NativiumCredentials"]),
     .library(name: "NativiumReview", targets: ["NativiumReview"]),
@@ -29,14 +32,17 @@ let package = Package(
   ],
   targets: [
     .binaryTarget(name: "NativiumCore", path: "Frameworks/NativiumCore.xcframework"),
-    .binaryTarget(name: "hermesvm", path: "Frameworks/hermesvm.xcframework"),
+    .binaryTarget(
+      name: "hermesvm",
+      path: cdp ? "Frameworks/hermes-cdp/hermesvm.xcframework" : "Frameworks/hermesvm.xcframework"
+    ),
     .binaryTarget(name: "NativiumGL", path: "Frameworks/NativiumGL.xcframework"),
     .target(name: "NativiumCrypto"),
     .target(
       name: "NativiumEngine",
       dependencies: ["NativiumCore", "NativiumCrypto", "hermesvm"],
       cSettings: [.define("SN_TOUCHES", .when(configuration: .debug))],
-      cxxSettings: [.headerSearchPath("../../Frameworks/hermes/include")],
+      cxxSettings: [.headerSearchPath("../../Frameworks/hermes/include")] + (cdp ? [.define("NATIVIUM_CDP")] : []),
       linkerSettings: [.linkedFramework("Security"), .linkedLibrary("compression"), .linkedLibrary("icucore")]
     ),
     .target(
@@ -62,6 +68,12 @@ let package = Package(
       dependencies: ["Nativium"],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedFramework("Speech")]
+    ),
+    .target(
+      name: "NativiumCapture",
+      dependencies: ["Nativium", "NativiumCore"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedFramework("AVFoundation"), .linkedFramework("CoreMedia"), .linkedFramework("CoreVideo")]
     ),
     .target(
       name: "NativiumContacts",

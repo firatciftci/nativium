@@ -49,6 +49,14 @@ typedef struct {
   float rect[4];
 } SnMask;
 
+typedef bool (*SnMeasureView)(void *context,
+                              uint32_t node,
+                              float known_width,
+                              float known_height,
+                              float available_width,
+                              float available_height,
+                              float *out);
+
 typedef struct {
   float width;
   float ascent;
@@ -249,6 +257,8 @@ typedef struct {
   size_t count;
   uint32_t generation;
 } SnFontFaces;
+
+typedef bool (*SnLocalFontLookup)(SnStr name);
 
 typedef struct {
   float x;
@@ -596,6 +606,8 @@ SnClip sn_core_clip(SnCore *core, uint32_t id);
 
 SnMask sn_core_mask(SnCore *core, uint32_t id);
 
+void sn_core_set_view_measure(SnCore *core, void *context, SnMeasureView measure);
+
 SnCore *sn_core_new(void *context, SnMeasure measure, SnCarets carets);
 
 void sn_core_free(SnCore *core);
@@ -705,6 +717,10 @@ void sn_core_invalidate_fonts(SnCore *core);
 SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
 
 size_t sn_font_data(SnStr url, uint8_t *out, size_t capacity);
+
+void sn_set_local_fonts(SnLocalFontLookup lookup);
+
+size_t sn_local_font(SnStr name, uint8_t *out, size_t capacity, uint32_t *face);
 
 SnIds sn_core_font_coverage(SnCore *core, const uint8_t *data, size_t len);
 

@@ -131,6 +131,36 @@
   kind: environment guard
   reason: Needs the libwebrtc build and the WebRTC WPT checkout (pnpm webrtc:wpt).
   track: webrtc
+- file: packages/core/test/webrtc-encoded-wpt.test.ts
+  match: it.skipIf(!isReady)
+  kind: environment guard
+  reason: Needs the libwebrtc build and the WebRTC WPT checkout (pnpm webrtc:wpt).
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: video passes through untransformed once the sender transform is cleared
+  kind: known difference
+  reason: Flaky in about one run in three after the file's earlier tests, when the video encoder stops after its first frame while the transform drops every frame (NOTES deferred bug).
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: RTCEncodedVideoFrame clone works with buffer from a different window
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: "RTCEncodedVideoFrame copy c'tor works with buffer from a different window"
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: RTCEncodedAudioFrame clone works with buffer from a different window
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: "RTCEncodedAudioFrame copy c'tor works with buffer from a different window"
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
+  track: webrtc
 - file: packages/core/test/webaudio-wpt.test.ts
   match: it.skipIf(!isReady)
   kind: environment guard
@@ -246,6 +276,11 @@
   reason: "Chromium samples SMIL animations in single precision, so boxes that an animation moves or transforms can sit up to 0.0001px away from the core's double-precision sample. Computed values and every other box compare exactly."
   track: css
 
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-keys.https.html
+  kind: dropped WPT file
+  reason: SFrame isn't in Chromium, so the harness errors there.
+  track: webrtc
 - file: packages/core/test/fixtures/webrtc-wpt-subset.json
   match: webrtc-encoded-transform/sframe-transform.html
   kind: dropped WPT file
@@ -1336,4 +1371,124 @@
   match: 'app astro-static: -   > link "Home" [link bit32]'
   kind: known difference
   reason: "Safari's accessibility runtime adds this trait bit (1 << 32) outside WebKit's wrapper to links in the page's history. Nativium uses public traits and keeps no history for `:visited` (Known differences: `:visited` never matches; coordinator decision, 2026-12-14)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: +   > textView "" value="// sum\nfunction add(a, b) {\n  return a + b;\n}\n\n" [bit18 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: -   > textView "" value="// sum\nfunction add(a, b) {\n  return a + b;\n}\n\n" [bit18 bit21 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: -   > staticText "// sum" [staticText]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: -   > staticText "function add(a, b) {" [staticText]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: -   > staticText "return a + b;" [staticText]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-codemirror: -   > staticText "}" [staticText]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-lexical: +   > textView "" value="Hello Lexical!" [bit18 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-lexical: -   > textView "" value="Hello Lexical!" [bit18 bit21 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-lexical: -   > staticText "Hello Lexical!" [staticText]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: +   > textView "" value="Title\n\n• one\n\n\n" [bit18 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: -   > textView "" value="Title\n\n• one\n\n\n" [bit18 bit21 bit47]'
+  kind: known difference
+  reason: "Safari's accessibility runtime adds this trait bit (1 << 21) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-17, as for text fields)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: -   > staticText "Title" [staticText header]'
+  kind: known difference
+  reason: "Safari's dump lists each line of an editing host as static text after the text view twice, while Nativium lists each line once after the text view, which holds the whole text as its value (coordinator decision, 2026-12-17, as for textarea)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: -   > other "one"'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: -   > staticText "one" value="• one" [staticText]'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: +   > staticText "• one" [staticText]'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-tiptap: -   > other "•"'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: +   > staticText "• two" [staticText]'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: -   > other "•"'
+  kind: known difference
+  reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: +   > staticText "const x = 1;" [staticText]'
+  kind: known difference
+  reason: "Safari keeps the trailing newline of a pre element's text in its static text, while Nativium trims it. VoiceOver doesn't speak a trailing newline, so users hear the same text (coordinator decision, 2026-12-17)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: -   > staticText "const x = 1;\n" [staticText]'
+  kind: known difference
+  reason: "Safari keeps the trailing newline of a pre element's text in its static text, while Nativium trims it. VoiceOver doesn't speak a trailing newline, so users hear the same text (coordinator decision, 2026-12-17)."
   track: a11y

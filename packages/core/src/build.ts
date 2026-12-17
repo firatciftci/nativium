@@ -4,7 +4,9 @@ export {
   ENGINE_GLOBAL,
   ENGINE_URL,
   HUB_PATH,
+  INSPECTOR_PATH,
   RELEASE_DRIVER,
+  SOURCE_MAP_PATH,
 } from "./dev/protocol.ts";
 export type { Device, Message } from "./dev/protocol.ts";
 export { SMIL_TAGS, timeList } from "./dom/smil-timing.ts";

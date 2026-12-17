@@ -17,6 +17,22 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     .carets(text, font.pointee, rtl, UnsafeMutableBufferPointer(start: out, count: count))
 }
 
+private let measureView: SnMeasureView = { context, node, knownWidth, knownHeight, availableWidth, availableHeight, out in
+  guard let context, let out else { return false }
+  let owner = Unmanaged<NativiumView>.fromOpaque(context).takeUnretainedValue()
+  let size = MainActor.assumeIsolated {
+    owner.measureEmbedded(
+      node,
+      width: knownWidth >= 0 ? knownWidth : availableWidth,
+      height: knownHeight >= 0 ? knownHeight : availableHeight,
+      isWidthKnown: knownWidth >= 0)
+  }
+  guard let size else { return false }
+  out[0] = Float(size.width)
+  out[1] = Float(size.height)
+  return true
+}
+
 @MainActor
 @_spi(Dev) public final class NativiumView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate,
   UIGestureRecognizerDelegate
@@ -35,7 +51,9 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   private var fontGeneration = UInt32(0)
   private let stores: [Storage]
   let data: DataStore
-  private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+  private let name =
+    UserDefaults.standard.string(forKey: "nativiumDevice") ?? ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]
+    ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
   private let grip = ResizeGrip()
@@ -43,6 +61,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   let selectionOverlay = TextSelectionOverlay()
   let contentEditor = ContentEditor()
   private let edge = UIScreenEdgePanGestureRecognizer()
+  private lazy var swipe = BackSwipe(owner: self) { [unowned self] animated in engine?.back(animated) ?? false }
   let transport = Transport()
   private var renderer: Renderer!
   private lazy var overlays = Overlays(owner: self)
@@ -56,7 +75,10 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   private var sweep: FrameProbe?
   private var core: OpaquePointer
   private var staleCaptures: Set<UInt32> = []
-  private var engine: SNEngine?
+  private var engine: SNEngine? {
+    didSet { inspector.engine = engine }
+  }
+  nonisolated let inspector = Inspector()
   private var script: (data: Data, sourceURL: String)?
   private var isEvaluated = false
   private var isDrawn = false
@@ -89,6 +111,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     fonts = FontLoader(base: baseURL)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     super.init(frame: .zero)
+    sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     textEngine.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
@@ -249,6 +272,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     engine = nil
     sn_core_free(core)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
+    sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     engine = makeEngine()
     renderer.reset()
     accessibility.reset()
@@ -295,6 +319,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
 
   override public func layoutSubviews() {
     super.layoutSubviews()
+    if swipe.layout() { return }
     if root.frame != bounds { root.frame = bounds }
     if renderer.transitions.layer.frame != bounds { renderer.transitions.layer.frame = bounds }
     if selectionOverlay.frame != bounds { selectionOverlay.frame = bounds }
@@ -793,12 +818,22 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   @objc private func edgeSwiped(_ pan: UIScreenEdgePanGestureRecognizer) {
     switch pan.state {
     case .began:
-      guard let target = pressed else { return }
-      pressed = nil
-      release(target, at: nil)
+      if let target = pressed {
+        pressed = nil
+        release(target, at: nil)
+      }
+      _ = swipe.begin()
+    case .changed:
+      swipe.move(pan.translation(in: self).x)
+    case .ended where swipe.isActive:
+      swipe.end(velocity: pan.velocity(in: self).x)
     case .ended:
-      guard pan.translation(in: self).x > bounds.width / 3 || pan.velocity(in: self).x > 500 else { return }
-      _ = engine?.back()
+      guard swipe.action == .close,
+        pan.translation(in: self).x > bounds.width / 3 || pan.velocity(in: self).x > 500
+      else { return }
+      _ = engine?.back(false)
+    case .cancelled, .failed:
+      swipe.cancel()
     default:
       break
     }
@@ -906,6 +941,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     render()
     renderer.transitions.refresh(renderer: renderer, stale: staleCaptures)
     staleCaptures.removeAll()
+    swipe.didApply()
     if !isDrawn, renderer.entries.count > 3 {
       isDrawn = true
       DispatchQueue.main.async { [self] in
@@ -982,6 +1018,11 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
 
   public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     !(touch.view is ResizeGrip)
+  }
+
+  override public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    guard gestureRecognizer === edge else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+    return swipe.action != .none
   }
 
   public func engineLoadFont(_ index: UInt32) {
@@ -1268,6 +1309,17 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     modules.view(for: node)
   }
 
+  func measureEmbedded(_ node: UInt32, width: Float, height: Float, isWidthKnown: Bool) -> CGSize? {
+    guard let view = modules.view(for: node) else { return nil }
+    let proposal = CGSize(
+      width: width.isFinite ? CGFloat(width) : .infinity, height: height.isFinite ? CGFloat(height) : .infinity)
+    if let sizing = view as? NativeSizing { return sizing.nativeSize(fitting: proposal) }
+    return view.systemLayoutSizeFitting(
+      CGSize(width: width.isFinite ? CGFloat(width) : 0, height: 0),
+      withHorizontalFittingPriority: isWidthKnown ? .required : .fittingSizeLevel,
+      verticalFittingPriority: .fittingSizeLevel)
+  }
+
   public func engineTap(x: Double, y: Double, surface: UInt32) {
     let point = CGPoint(x: x, y: y)
     let space: UIView? = surface == noNode ? self : overlays.container(surface)
@@ -1409,6 +1461,10 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
       _ = CFRunLoopRunInMode(.defaultMode, 0.1, true)
     }
     return state.answer
+  }
+
+  public func engineSetHistory(step: Int32, action: Int32) {
+    swipe.report(step: step, action: action)
   }
 
   public func engineOpenURL(_ url: String) {

@@ -4,18 +4,25 @@ import { engineTable } from "@nativium/vite/internal/engine";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { afterAll, expect, it, vi } from "vitest";
 
-type Answer = { url?: string; code?: string; key?: string };
+const INTEGRATION = fileURLToPath(
+  import.meta.resolve("@nativium/core/integration"),
+);
+const CORE = path.join(path.dirname(INTEGRATION), path.sep);
+
+type Answer = { url?: string; id?: string; code?: string; key?: string };
 
 const temporary = (name: string): string =>
   realpathSync(mkdtempSync(path.join(tmpdir(), name)));
 const root = temporary("sn-dev-engine-app-");
 const shell = temporary("sn-dev-engine-shell-");
+writeFileSync(path.join(root, "style.css"), "p { color: green; }\n");
 writeFileSync(
   path.join(root, "main.js"),
-  `document.body.textContent = String(document.createElement("p").localName);\n`,
+  `import "/@vite/client";\nimport "./style.css";\nimport { serverData } from ${JSON.stringify(INTEGRATION)};\ndocument.body.textContent = typeof serverData === "function" ? String(document.createElement("p").localName) : "";\n`,
 );
 
 const answers: Array<Answer> = [];
@@ -81,8 +88,18 @@ it("runs the engine modules a dev app embeds without receiving their code", asyn
       ({ code, key }) => code == null && key != null && keys.has(key),
     );
     expect(skipped.length).toBeGreaterThan(300);
+    for (const name of ["/core/src/renderer.ts", "virtual:nativium/intl"]) {
+      const answer = answers.find(({ id }) => id?.endsWith(name) === true);
+      expect(answer?.key).toBeTypeOf("string");
+      expect(answer?.code).toBeUndefined();
+    }
     expect(
       answers.filter(({ code, key = "" }) => code != null && keys.has(key)),
+    ).toEqual([]);
+    expect(
+      answers
+        .filter(({ code, id = "" }) => code != null && id.includes(CORE))
+        .map(({ id }) => id),
     ).toEqual([]);
   } finally {
     host.close();

@@ -453,6 +453,7 @@ type FaceSlot = Record<Descriptor, string> & {
   status: FontFaceStatus;
   sources: Array<Source> | null;
   bytes: ArrayBuffer | null;
+  local: string | null;
   load: ((face: FontFace) => void) | null;
   sets: Set<FaceList>;
   isCSS: boolean;
@@ -479,28 +480,50 @@ export function settle(
   for (const list of slot.sets) list.observe(face, status);
 }
 
+function hasLocalFont(name: string): boolean {
+  try {
+    return commands.query(OP.fontLocal, [commands.string(name)])[0] === 1;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchSource(
+  source: Source,
+  base: string,
+): Promise<ArrayBuffer | null> {
+  if (!LOADABLE.has(source.format)) return null;
+  let href: string;
+  try {
+    href = new URL(source.url, base).href;
+  } catch {
+    return null;
+  }
+  if (!isAllowedURL(policyState.current(), "font-src", href)) return null;
+  try {
+    const response = await internalFetch(href, {
+      mode: "cors",
+      credentials: "same-origin",
+    });
+    if (!response.ok) return null;
+    const bytes = await response.arrayBuffer();
+    return isFont(bytes) ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchFont(
   sources: Array<Source>,
   base: string,
-): Promise<ArrayBuffer | null> {
+): Promise<ArrayBuffer | string | null> {
   for (const source of sources) {
-    if (source.isLocal || !LOADABLE.has(source.format)) continue;
-    let href: string;
-    try {
-      href = new URL(source.url, base).href;
-    } catch {
+    if (source.isLocal) {
+      if (hasLocalFont(source.url)) return source.url;
       continue;
     }
-    if (!isAllowedURL(policyState.current(), "font-src", href)) continue;
-    try {
-      const response = await internalFetch(href, {
-        mode: "cors",
-        credentials: "same-origin",
-      });
-      if (!response.ok) continue;
-      const bytes = await response.arrayBuffer();
-      if (isFont(bytes)) return bytes;
-    } catch {}
+    const bytes = await fetchSource(source, base);
+    if (bytes != null) return bytes;
   }
   return null;
 }
@@ -509,9 +532,10 @@ function scriptLoader(base: () => string): (face: FontFace) => void {
   return (face) => {
     const slot = faceSlots.slot(face);
     settle(face, "loading");
-    void fetchFont(slot.sources ?? [], base()).then((bytes) => {
-      slot.bytes = bytes;
-      settle(face, bytes == null ? "error" : "loaded");
+    void fetchFont(slot.sources ?? [], base()).then((found) => {
+      if (typeof found === "string") slot.local = found;
+      else slot.bytes = found;
+      settle(face, found == null ? "error" : "loaded");
     });
   };
 }
@@ -630,6 +654,7 @@ export class FontFace {
       status: "unloaded",
       sources: null,
       bytes: null,
+      local: null,
       load: null,
       sets: new Set(),
       isCSS: args[0] === CREATE,
@@ -824,6 +849,7 @@ export function scriptFace(face: FontFace): {
   name: string;
   status: FontFaceStatus;
   bytes: ArrayBuffer | null;
+  local: string | null;
   descriptors: Record<Descriptor, string>;
 } {
   const slot = faceSlots.slot(face);
@@ -834,6 +860,7 @@ export function scriptFace(face: FontFace): {
     name: slot.name,
     status: slot.status,
     bytes: slot.bytes,
+    local: slot.local,
     descriptors,
   };
 }

@@ -606,16 +606,16 @@ function viewParts(spec: Spec, chosen?: SwiftView): Array<string> {
     return `  func ${name(method.name)}(${params}) ${effects}${returns} {\n    try ${method.isAsync ? "await " : ""}${call}\n  }`;
   });
   const stored = isSwiftUI
-    ? `  private var model: ${type}ObservableProps?\n  private var view: HostingView<${implementer.type}>?`
+    ? `  @MainActor private static var pool: Array<(${type}ObservableProps, HostingView<${implementer.type}>)> = []\n  private var model: ${type}ObservableProps?\n  private var view: HostingView<${implementer.type}>?`
     : `  private var view: ${implementer.type}?`;
   const mounted = isSwiftUI
     ? `  private func mounted() throws -> ${type}ObservableProps {\n    guard let model else { throw DOMError.invalidState(${missing}) }\n    return model\n  }`
     : `  private func mounted() throws -> ${implementer.type} {\n    guard let view else { throw DOMError.invalidState(${missing}) }\n    return view\n  }`;
   const apply = isSwiftUI
-    ? `    if let model {\n      model.update(props, changed: ${props}.Changed(rawValue: changed))\n    } else {\n      let model = ${type}ObservableProps(props)\n      let created = HostingView(${implementer.type}(props: model, events: events))\n      self.model = model\n      view = created\n      nativeEmbed(created, node: node)\n    }`
+    ? `    if let model {\n      model.update(props, changed: ${props}.Changed(rawValue: changed))\n    } else if let (model, created) = Self.pool.popLast() {\n      model.update(props, changed: .all)\n      created.rootView = ${implementer.type}(props: model, events: events)\n      self.model = model\n      view = created\n      nativeEmbed(created, node: node)\n    } else {\n      let model = ${type}ObservableProps(props)\n      let created = HostingView(${implementer.type}(props: model, events: events))\n      self.model = model\n      view = created\n      nativeEmbed(created, node: node)\n    }`
     : `    if let view {\n      view.update(props, changed: ${props}.Changed(rawValue: changed))\n    } else {\n      let created = ${implementer.type}(events: events)\n      created.update(props, changed: .all)\n      view = created\n      nativeEmbed(created, node: node)\n    }`;
   const released = isSwiftUI
-    ? "    model = nil\n    view = nil"
+    ? "    if let model, let view, Self.pool.count < 8 { Self.pool.append((model, view)) }\n    model = nil\n    view = nil"
     : "    view?.close()\n    view = nil";
   return [
     `extension ${props} {\n  struct Changed: OptionSet, Sendable {\n    let rawValue: Int\n\n${changed.join("\n")}\n    static let all = Changed(rawValue: ${2 ** view.props.length - 1})\n  }\n}`,

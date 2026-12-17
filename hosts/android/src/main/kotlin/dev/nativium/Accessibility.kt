@@ -269,6 +269,7 @@ internal class Accessibility(
     isActive = true
     apply(read(true), true)
     val _ = read(false)
+    root.post { if (isActive && accessibilityFocus == HOST && (items[focus]?.flags ?: 0) and EDITABLE != 0) followFocus() }
   }
 
   private fun deactivate() {
@@ -326,16 +327,19 @@ internal class Accessibility(
       provider.send(HOST, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
     }
     for (provider in providers.values) provider.changed()
-    if (focus != previousFocus && focus != rootId) {
-      val focused = target(focus)
-      providerFor(focus)?.let { provider ->
-        provider.send(focused, AccessibilityEvent.TYPE_VIEW_FOCUSED)
-        if (focused != HOST && field(focused) == null) {
-          provider.performAction(focused, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-        }
+    if (focus != previousFocus) followFocus()
+    for ((text, _) in announcements(live)) root.announceForAccessibility(text)
+  }
+
+  private fun followFocus() {
+    if (focus == rootId) return
+    val focused = target(focus)
+    providerFor(focus)?.let { provider ->
+      provider.send(focused, AccessibilityEvent.TYPE_VIEW_FOCUSED)
+      if (focused != HOST && field(focused) == null) {
+        provider.performAction(focused, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
       }
     }
-    for ((text, _) in announcements(live)) root.announceForAccessibility(text)
   }
 
   private fun surfaces(): Set<Int> = items.filterValues { it.flags and SURFACE != 0 }.keys
@@ -508,7 +512,7 @@ internal class Accessibility(
     var current: Int? = id
     while (current != null) {
       val item = items[current] ?: break
-      if (item.kind != 0) return current
+      if (item.kind != 0 || item.flags and EDITABLE != 0) return current
       current = parents[current]
     }
     return HOST
@@ -706,7 +710,8 @@ internal class Accessibility(
         if (item.kind == TEXT && item.label.isEmpty()) return
         into.add(id)
         out.parents[id] = parent
-        if (quiet) out.quiet.add(id) else out.leaves.add(id)
+        val unnamedSymbol = item.label.isBlank() && item.actions and FOCUS == 0 && roleName(item.role) == "graphics-symbol"
+        if (quiet || unnamedSymbol) out.quiet.add(id) else out.leaves.add(id)
         if (owner != HOST) out.owners[id] = owner
         if (item.kind == EMBEDDED) for (child in item.children) walk(child, into, parent, owner, hushed, linked)
         if (isOpenLeaf(item)) {
@@ -716,7 +721,16 @@ internal class Accessibility(
         }
         return
       }
-      if (id != start && isGroup(item)) {
+      if (id != start && item.flags and EDITABLE != 0) {
+        val inner = ArrayList<Int>()
+        for (child in item.children) walk(child, inner, id, owner, true, linked)
+        into.add(id)
+        out.parents[id] = parent
+        if (inner.isNotEmpty()) out.children[id] = inner.toIntArray()
+        if (quiet) out.quiet.add(id) else out.stops.add(id)
+        return
+      }
+      if (id != start && (isGroup(item) || item.kind == 0 && item.actions and FOCUS != 0 && item.children.isNotEmpty())) {
         val inner = ArrayList<Int>()
         for (child in item.children) walk(child, inner, id, owner, hushed, linked)
         if (inner.isEmpty() && item.label.isEmpty()) return
@@ -733,7 +747,7 @@ internal class Accessibility(
       if (id != start && item.kind == 0 && item.children.isEmpty() && roleOf(item) in TEXT_VIEW_ROLES) {
         into.add(id)
         out.parents[id] = parent
-        out.quiet.add(id)
+        if (quiet || item.actions and FOCUS == 0) out.quiet.add(id) else out.leaves.add(id)
         return
       }
       for (child in item.children) walk(child, into, parent, owner, hushed, linked)

@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 
 enum class GaugeTone(val value: String) {
   Calm("calm"),
@@ -218,10 +219,15 @@ interface GaugeContentSpec {
 private class GaugeCompose(
   context: Context,
   private val content: GaugeContentSpec,
-  private val events: GaugeEvents,
+  events: GaugeEvents,
   props: GaugeProps,
 ) : AbstractComposeView(context) {
   var props by mutableStateOf(props)
+  var events by mutableStateOf(events)
+
+  init {
+    setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+  }
 
   @Composable
   override fun Content() {
@@ -241,7 +247,10 @@ class GaugeInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: 
     if (current != null) {
       current.props = props
     } else {
-      val created = GaugeCompose(nativeContext(), content, events, props)
+      val created = pool.removeLastOrNull()?.takeIf { it.context === nativeContext() }?.also {
+        it.events = events
+        it.props = props
+      } ?: GaugeCompose(nativeContext(), content, events, props)
       view = created
       nativeEmbed(created, node) { invalidateSize() }
     }
@@ -250,6 +259,7 @@ class GaugeInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: 
 
   override fun close() {
     nativeEmbed(null, node) {}
+    view?.let { if (pool.size < 8) pool.add(it) }
     view = null
   }
 
@@ -268,4 +278,8 @@ class GaugeInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: 
   override fun nudge(by: Int) = content.nudge(mounted().props, events, by)
 
   override suspend fun measure(): Double = withContext(Dispatchers.Main.immediate) { content.measure(mounted().props, events) }
+
+  private companion object {
+    val pool = ArrayList<GaugeCompose>()
+  }
 }

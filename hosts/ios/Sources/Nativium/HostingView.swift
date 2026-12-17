@@ -2,7 +2,12 @@ import SwiftUI
 import UIKit
 
 @MainActor
-public final class HostingView<Content: SwiftUI.View>: UIView {
+protocol NativeSizing {
+  func nativeSize(fitting proposal: CGSize) -> CGSize
+}
+
+@MainActor
+public final class HostingView<Content: SwiftUI.View>: UIView, NativeSizing {
   public let controller: UIHostingController<Content>
 
   public var rootView: Content {
@@ -26,6 +31,10 @@ public final class HostingView<Content: SwiftUI.View>: UIView {
 
   override public var intrinsicContentSize: CGSize {
     controller.view.intrinsicContentSize
+  }
+
+  func nativeSize(fitting proposal: CGSize) -> CGSize {
+    controller.sizeThatFits(in: proposal)
   }
 
   override public func layoutSubviews() {
