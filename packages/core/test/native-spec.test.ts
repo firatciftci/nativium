@@ -89,6 +89,34 @@ describe("the generators", () => {
     expect(`${swift}${kotlin}`).not.toMatch(/sn\.status[A-Z]/);
   });
 
+  it("escapes props named after Swift and Kotlin keywords and keeps them out of the Observable macro", () => {
+    const found = view(
+      "props: { open: boolean; default: string; in: number; object: boolean; when: string }; events: { is: Event<{ val: string }> }",
+    );
+    if (found == null) throw new Error("no spec");
+    const swift = generateSwift(found, "inline.native.ts");
+    const observable = swift.slice(
+      swift.indexOf("final class VObservableProps"),
+    );
+    expect(observable.slice(0, observable.indexOf("\n}\n"))).not.toMatch(
+      /^ {2}var `\w+`: [^{\n]+$/m,
+    );
+    expect(swift).toContain(
+      "  var __open: Bool\n  var `open`: Bool {\n    get { __open }\n    set { __open = newValue }\n  }",
+    );
+    expect(swift).toContain("    __in = props.`in`");
+    expect(swift).toContain(
+      "    if changed.contains(.`default`) { `default` = props.`default` }",
+    );
+    expect(swift).toContain("  var object: Bool\n");
+    expect(swift).toContain("  case `is`");
+    const kotlin = generateKotlin(found, "inline.native.ts");
+    expect(kotlin).toContain("  val `in`: Double,");
+    expect(kotlin).toContain("  val `object`: Boolean get() = bits and 8 != 0");
+    expect(kotlin).toContain("`when` = r.string()");
+    expect(kotlin).toContain("  fun `is`(detail: VIsDetail)");
+  });
+
   it("matches the golden files for every kind of view", async () => {
     const name = "gauge.native.ts";
     const spec = load(name);

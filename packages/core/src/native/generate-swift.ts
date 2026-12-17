@@ -22,6 +22,10 @@ function name(text: string): string {
   return RESERVED.has(text) ? `\`${text}\`` : text;
 }
 
+function backing(text: string): string {
+  return RESERVED.has(text) ? `__${text}` : text;
+}
+
 function caseName(value: string): string {
   return name(camel(value) || "empty");
 }
@@ -603,9 +607,11 @@ function viewParts(spec: Spec, chosen?: SwiftView): Array<string> {
     (prop, index) =>
       `    static let ${name(prop.name)} = Changed(rawValue: ${1 << index})`,
   );
-  const observable = view.props.map(
-    (prop) => `  var ${name(prop.name)}: ${swiftType(prop.type)}`,
-  );
+  const observable = view.props.map((prop) => {
+    const swift = swiftType(prop.type);
+    if (!RESERVED.has(prop.name)) return `  var ${prop.name}: ${swift}`;
+    return `  var ${backing(prop.name)}: ${swift}\n  var ${name(prop.name)}: ${swift} {\n    get { ${backing(prop.name)} }\n    set { ${backing(prop.name)} = newValue }\n  }`;
+  });
   const events = view.events.map((event) => {
     const hasDetail = event.detail.kind !== "void";
     const param = hasDetail ? `_ detail: ${swiftType(event.detail)}` : "";
@@ -657,7 +663,7 @@ function viewParts(spec: Spec, chosen?: SwiftView): Array<string> {
     : "    view?.close()\n    view = nil";
   return [
     `extension ${props} {\n  struct Changed: OptionSet, Sendable {\n    let rawValue: Int\n\n${changed.join("\n")}\n    static let all = Changed(rawValue: ${2 ** view.props.length - 1})\n  }\n}`,
-    `@MainActor\n@Observable\nfinal class ${type}ObservableProps {\n${observable.join("\n")}\n\n  init(_ props: ${props}) {\n${view.props.map((prop) => `    ${name(prop.name)} = props.${name(prop.name)}`).join("\n")}\n  }\n\n  func update(_ props: ${props}, changed: ${props}.Changed) {\n${view.props.map((prop) => `    if changed.contains(.${name(prop.name)}) { ${name(prop.name)} = props.${name(prop.name)} }`).join("\n")}\n  }\n}`,
+    `@MainActor\n@Observable\nfinal class ${type}ObservableProps {\n${observable.join("\n")}\n\n  init(_ props: ${props}) {\n${view.props.map((prop) => `    ${backing(prop.name)} = props.${name(prop.name)}`).join("\n")}\n  }\n\n  func update(_ props: ${props}, changed: ${props}.Changed) {\n${view.props.map((prop) => `    if changed.contains(.${name(prop.name)}) { ${name(prop.name)} = props.${name(prop.name)} }`).join("\n")}\n  }\n}`,
     `@MainActor\nfinal class ${type}Events {\n  weak var instance: ${instance}?\n\n  init(_ instance: ${instance}) {\n    self.instance = instance\n  }\n\n${[...events, "  func invalidateSize() {\n    instance?.invalidateSize()\n  }"].join("\n\n")}\n}`,
     `${comment(spec.doc)}@MainActor\nprotocol ${type}ViewSpec: UIView {\n${[`  init(events: ${type}Events)`, `  func update(_ props: ${props}, changed: ${props}.Changed)`, "  func close()", ...view.methods.map((method) => requirement(method, true))].join("\n")}\n}`,
     `extension ${type}ViewSpec {\n  func close() {}\n}`,
