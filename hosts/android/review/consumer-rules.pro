@@ -1,0 +1,1 @@
+-keep class dev.nativium.review.PlayReviewProvider { public <init>(); }

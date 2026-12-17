@@ -77,6 +77,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
+    CrashMonitor.begin()
     storageOrigin = origin
     stores = [Storage.of(origin: origin), Storage.of(origin: "\(origin) cache", isShared: true)]
     data = DataStore.of(origin: "\(origin) data")

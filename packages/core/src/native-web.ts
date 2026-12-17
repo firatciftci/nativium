@@ -23,6 +23,12 @@ export type {
   WebModule,
   WebValue,
 } from "./native/types.ts";
+export { AppReview, appReview } from "./native/web-app-review.ts";
+export { Haptics, haptics } from "./native/web-haptics.ts";
+export type {
+  HapticImpactStyle,
+  HapticNotificationType,
+} from "./native/web-haptics.ts";
 export { defineModule } from "./native/web-module.ts";
 export {
   openPermissionSettings,

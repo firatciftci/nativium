@@ -1,3 +1,9 @@
+export { AppReview, appReview } from "./native/app-review.ts";
+export { Haptics, haptics } from "./native/haptics.ts";
+export type {
+  HapticImpactStyle,
+  HapticNotificationType,
+} from "./native/haptics.ts";
 export { defineModule } from "./native/module.ts";
 export { NativeObject } from "./native/object.ts";
 export type {
