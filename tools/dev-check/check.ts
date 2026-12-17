@@ -326,6 +326,15 @@ async function devtools({ send, next }: Inspector): Promise<string> {
   })) as { documents?: Array<{ layout: { nodeIndex: Array<number> } }> };
   if ((documents?.[0]?.layout.nodeIndex.length ?? 0) === 0)
     return "DOMSnapshot has no layout";
+  const frame = next("Page.screencastFrame");
+  await send("Page.startScreencast", { format: "png" });
+  const { data = "", sessionId } = (await frame) as {
+    data?: string;
+    sessionId?: number;
+  };
+  await send("Page.screencastFrameAck", { sessionId });
+  await send("Page.stopScreencast");
+  if (data.length === 0) return "the screencast sent no frame";
   await send("Network.enable");
   const finished = next("Network.loadingFinished");
   await send("Runtime.evaluate", {

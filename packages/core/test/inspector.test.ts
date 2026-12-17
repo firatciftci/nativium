@@ -100,6 +100,16 @@ function find(node: Described, name: string): Described | undefined {
   return undefined;
 }
 
+function byNodeId(node: Described, id: number): Described | undefined {
+  if (node.nodeId === id) return node;
+  const children = node.children ?? [];
+  for (const child of children) {
+    const found = byNodeId(child, id);
+    if (found != null) return found;
+  }
+  return undefined;
+}
+
 async function json<T>(path: string): Promise<T> {
   const response = await fetch(new URL(path, url));
   return (await response.json()) as T;
@@ -202,6 +212,23 @@ async function panels(
   const { result: evaluated } = (await send("Runtime.evaluate", {
     expression: "({ a: 1 })",
   })) as { result: Record<string, unknown> };
+  const { nodeIds: flexIds } = (await send("DOM.getNodesForSubtreeByStyle", {
+    nodeId: documentNode.nodeId,
+    computedStyles: [
+      { name: "display", value: "flex" },
+      { name: "display", value: "grid" },
+    ],
+  })) as { nodeIds: Array<number> };
+  const flex = flexIds.map((id) => byNodeId(documentNode, id)?.localName);
+  await send("Overlay.setShowFlexOverlays", {
+    flexNodeHighlightConfigs: flexIds.map((nodeId) => ({
+      nodeId,
+      flexContainerHighlightConfig: {
+        containerBorder: { color: { r: 1, g: 2, b: 3 } },
+      },
+    })),
+  });
+  await send("Overlay.setShowFlexOverlays", { flexNodeHighlightConfigs: [] });
   const snapshot = (await send("DOMSnapshot.captureSnapshot", {
     computedStyles: ["display", "color"],
   })) as {
@@ -246,6 +273,7 @@ async function panels(
       edge("padding", "content"),
     ],
     object: [evaluated.type, evaluated.className, evaluated.description],
+    flex,
     snapshot: [
       layouts
         .filter(({ type }) => type === 1)
@@ -285,6 +313,7 @@ it("matches Chrome's answers for the same page", async () => {
       session.send(method as "DOM.enable", params),
     );
     expect(headless).toEqual(chrome);
+    expect(headless.flex).toEqual(["section"]);
   } finally {
     await browser.close();
   }
