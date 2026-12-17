@@ -36,6 +36,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
+import android.widget.FrameLayout
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcher
@@ -82,6 +83,11 @@ public class NativiumView @JvmOverloads public constructor(
   private var isShowPressPending = false
   private val showPress = Runnable { showTapHighlight() }
   private val fadeTapHighlight = Runnable { tapHighlight.fade() }
+  private val parking =
+    FrameLayout(context).apply {
+      visibility = INVISIBLE
+      importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
   private var lastScale = density
   private var isHandleDrag = false
   private var resizing = NodeView.NONE
@@ -279,6 +285,7 @@ public class NativiumView @JvmOverloads public constructor(
     addView(tapHighlight)
     addView(editor)
     addView(selection)
+    addView(parking)
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
       applyInsets(insets)
       insets
@@ -614,7 +621,7 @@ public class NativiumView @JvmOverloads public constructor(
     fontSize: Float,
     out: FloatArray,
   ): Boolean {
-    val view = nativeViews[id]?.takeIf { it.isAttachedToWindow } ?: return false
+    val view = nativeViews[id]?.also(::park)?.takeIf { it.isAttachedToWindow } ?: return false
     styleNative(id, (nativeStyles[id] ?: NativeStyle()).copy(fontScale = fontSize / 16f))
     fun spec(known: Float, available: Float): Int =
       when {
@@ -631,8 +638,14 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun embedNative(id: Int, view: View?) {
     nativeStyles.remove(id)
+    nativeViews[id]?.takeIf { it !== view && it.parent === parking }?.let(parking::removeView)
     if (view == null) nativeViews.remove(id) else nativeViews[id] = view
     embed(id)
+    view?.let(::park)
+  }
+
+  private fun park(view: View) {
+    if (view.parent == null) parking.addView(view)
   }
 
   override val isDark: Boolean get() = views[0]?.isDark == true

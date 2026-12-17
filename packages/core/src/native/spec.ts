@@ -884,7 +884,7 @@ function viewOf(
           { name: "changed", type: { kind: "int" }, optional: false },
           { name: "props", type: recordType(`${type}Props`), optional: false },
         ],
-        returns: recordType(`${type}Size`),
+        returns: { kind: "void" },
         isAsync: false,
         requires: [],
         doc: "",

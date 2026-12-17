@@ -2,12 +2,17 @@ import type { PresentedView } from "@nativium/core/internal/native";
 import type { ViewProps } from "@nativium/core/native";
 import { mountView, trackView } from "@nativium/core/internal/native";
 import type { NvDialog } from "./dialog.native.ts";
-import type { Overlay, Present, Presented } from "./overlay.ts";
+import type { AttachMenu, Overlay, Present, Presented } from "./overlay.ts";
 import type { NvPopover } from "./popover.native.ts";
 import DialogView from "./dialog.native.ts";
+import { attachMenu as attach } from "./menu.ts";
 import PopoverView from "./popover.native.ts";
 
 const FALLBACK = 1000;
+
+function isBase(element: Element): boolean {
+  return getComputedStyle(element).appearance === "base";
+}
 
 type Mounted = {
   methods: { dismiss: () => void; userDismiss: (reason: string) => boolean };
@@ -61,6 +66,7 @@ function mount(overlay: Overlay, handlers: Handlers): Mounted | null {
 }
 
 function open(overlay: Overlay): Presented | null {
+  if (isBase(overlay.host)) return null;
   const { surface } = overlay;
   surface.dataset.nativiumSurface =
     overlay.name === "alert" || overlay.name === "popover" ? "fit" : "fill";
@@ -118,4 +124,5 @@ function open(overlay: Overlay): Presented | null {
 
 export const present: Present = open;
 
-export { attachMenu } from "./menu.ts";
+export const attachMenu: AttachMenu = (host) =>
+  isBase(host.root) ? null : attach(host);

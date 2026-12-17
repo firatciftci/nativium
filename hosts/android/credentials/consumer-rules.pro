@@ -1,1 +1,2 @@
 -keep class dev.nativium.credentials.CredentialManagerProvider { public <init>(); }
+-keep class dev.nativium.credentials.MaterialIdentitySheet { public <init>(); }
