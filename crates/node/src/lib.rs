@@ -1206,6 +1206,11 @@ pub mod tracks {
     }
 
     #[napi]
+    pub fn track_fake_reconfigure(track: u32, width: u32, height: u32, frame_rate: f64) -> bool {
+        core::sn_fake_reconfigure(track, width, height, frame_rate)
+    }
+
+    #[napi]
     pub fn track_create(source: u32) -> u32 {
         core::sn_track_create(source)
     }

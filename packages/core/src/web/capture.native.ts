@@ -19,6 +19,8 @@ export interface CaptureSource {
 export interface CaptureRequest {
   width: Int;
   height: Int;
+  sourceWidth: Int;
+  sourceHeight: Int;
   frameRate: number;
   sampleRate: Int;
   channelCount: Int;
@@ -28,6 +30,7 @@ export interface CaptureRequest {
 export interface CaptureHost {
   sources(): Array<CaptureSource>;
   open(id: string, request: CaptureRequest): Int;
+  reconfigure(track: Int, request: CaptureRequest): boolean;
   permission(name: CapturePermission, isAsking: boolean): Promise<CaptureState>;
   changed: Event<Int>;
 }
