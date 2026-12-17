@@ -1081,7 +1081,7 @@ async function receiveOtp(signal: AbortSignal | null): Promise<OTPCredential> {
 }
 
 function isLinked(): boolean {
-  return Native.supported && hasFamily("credentials");
+  return hasFamily("credentials") && Native.supported;
 }
 
 export function installCredentials(): Record<string, unknown> {

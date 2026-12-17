@@ -45,6 +45,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   let selectionOverlay = TextSelectionOverlay()
   let contentEditor = ContentEditor()
   private let edge = UIScreenEdgePanGestureRecognizer()
+  private lazy var swipe = BackSwipe(owner: self) { [unowned self] animated in engine?.back(animated) ?? false }
   let transport = Transport()
   private var renderer: Renderer!
   private lazy var overlays = Overlays(owner: self)
@@ -300,6 +301,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
 
   override public func layoutSubviews() {
     super.layoutSubviews()
+    if swipe.layout() { return }
     if root.frame != bounds { root.frame = bounds }
     if renderer.transitions.layer.frame != bounds { renderer.transitions.layer.frame = bounds }
     if selectionOverlay.frame != bounds { selectionOverlay.frame = bounds }
@@ -314,13 +316,17 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     syncEnv()
   }
 
+  private var scriptSpan = (-1, -1)
+
   private func evaluateIfReady() {
     guard !isEvaluated, let script, bounds.width > 0, bounds.height > 0 else { return }
     isEvaluated = true
     syncEnv()
+    let started = Self.sinceLaunch()
     if engine?.evaluate(script.data, sourceURL: script.sourceURL) != true {
       log.error("evaluating \(script.sourceURL, privacy: .public) failed")
     }
+    scriptSpan = (started, Self.sinceLaunch())
   }
 
   private func syncEnv() {
@@ -794,12 +800,22 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   @objc private func edgeSwiped(_ pan: UIScreenEdgePanGestureRecognizer) {
     switch pan.state {
     case .began:
-      guard let target = pressed else { return }
-      pressed = nil
-      release(target, at: nil)
+      if let target = pressed {
+        pressed = nil
+        release(target, at: nil)
+      }
+      _ = swipe.begin()
+    case .changed:
+      swipe.move(pan.translation(in: self).x)
+    case .ended where swipe.isActive:
+      swipe.end(velocity: pan.velocity(in: self).x)
     case .ended:
-      guard pan.translation(in: self).x > bounds.width / 3 || pan.velocity(in: self).x > 500 else { return }
-      _ = engine?.back()
+      guard swipe.action == .close,
+        pan.translation(in: self).x > bounds.width / 3 || pan.velocity(in: self).x > 500
+      else { return }
+      _ = engine?.back(false)
+    case .cancelled, .failed:
+      swipe.cancel()
     default:
       break
     }
@@ -907,9 +923,13 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     render()
     renderer.transitions.refresh(renderer: renderer, stale: staleCaptures)
     staleCaptures.removeAll()
+    swipe.didApply()
     if !isDrawn, renderer.entries.count > 3 {
       isDrawn = true
-      DispatchQueue.main.async { log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms") }
+      DispatchQueue.main.async { [self] in
+        let (started, ended) = scriptSpan
+        log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms, script \(started, privacy: .public) to \(ended, privacy: .public) ms")
+      }
     }
   }
 
@@ -980,6 +1000,11 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
 
   public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     !(touch.view is ResizeGrip)
+  }
+
+  override public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    guard gestureRecognizer === edge else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+    return swipe.action != .none
   }
 
   public func engineLoadFont(_ index: UInt32) {
@@ -1407,6 +1432,10 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
       _ = CFRunLoopRunInMode(.defaultMode, 0.1, true)
     }
     return state.answer
+  }
+
+  public func engineSetHistory(step: Int32, action: Int32) {
+    swipe.report(step: step, action: action)
   }
 
   public func engineOpenURL(_ url: String) {

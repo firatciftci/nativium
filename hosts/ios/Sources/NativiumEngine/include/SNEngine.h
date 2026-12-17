@@ -78,6 +78,7 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)engineCookieList:(NSString *)url;
 - (void)engineSetCookie:(NSString *)cookie url:(NSString *)url NS_SWIFT_NAME(engineSetCookie(_:url:));
 - (void)engineOpenURL:(NSString *)url;
+- (void)engineSetHistory:(int32_t)step action:(int32_t)action NS_SWIFT_NAME(engineSetHistory(step:action:));
 - (nullable NSString *)engineDialog:(NSInteger)kind
                             message:(NSString *)message
                               value:(NSString *)value
@@ -150,7 +151,7 @@ NS_SWIFT_UI_ACTOR
 - (BOOL)hardwareKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat
     NS_SWIFT_NAME(hardwareKey(_:key:down:modifiers:repeat:));
 - (void)focused:(int32_t)target;
-- (BOOL)back;
+- (BOOL)back:(BOOL)animated;
 - (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url NS_SWIFT_NAME(allowsLoad(_:url:));
 - (void)visibility:(BOOL)hidden;
 - (void)markPrerendering;

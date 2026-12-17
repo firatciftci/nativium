@@ -20,6 +20,9 @@ let package = Package(
     .library(name: "Nativium", targets: ["Nativium"]),
     .library(name: "NativiumGeolocation", targets: ["NativiumGeolocation"]),
     .library(name: "NativiumSpeech", targets: ["NativiumSpeech"]),
+    .library(name: "NativiumContacts", targets: ["NativiumContacts"]),
+    .library(name: "NativiumCredentials", targets: ["NativiumCredentials"]),
+    .library(name: "NativiumReview", targets: ["NativiumReview"]),
     .library(name: "NativiumServiceExtension", targets: ["NativiumServiceExtension"]),
     .library(name: "NativiumGL", targets: ["NativiumGL"] + angle),
   ] + optional.map { .library(name: $0, targets: [$0]) },
@@ -64,6 +67,24 @@ let package = Package(
       dependencies: ["Nativium"],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedFramework("Speech")]
+    ),
+    .target(
+      name: "NativiumContacts",
+      dependencies: ["Nativium"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedFramework("Contacts"), .linkedFramework("ContactsUI")]
+    ),
+    .target(
+      name: "NativiumCredentials",
+      dependencies: ["Nativium"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedFramework("AuthenticationServices")]
+    ),
+    .target(
+      name: "NativiumReview",
+      dependencies: ["Nativium"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedFramework("StoreKit")]
     ),
   ] + (angle + optional).map { .binaryTarget(name: $0, path: "Frameworks/\($0).xcframework") },
   cxxLanguageStandard: .cxx20

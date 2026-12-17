@@ -17,11 +17,13 @@ import {
   trackFromHost,
 } from "#web/parts/mediastream";
 import type { RTCDTMFSender } from "./dtmf.ts";
+import type { RTCRtpScriptTransform } from "./encoded.ts";
 import type { RTCStatsReport } from "./stats.ts";
 import type { RTCDtlsTransport, TransportSet } from "./transport.ts";
 import type { Reader, Wire } from "./wire.ts";
 import { dictionary, enumValue, member, unsignedShort } from "./convert.ts";
 import { createDtmf, tonePlayed } from "./dtmf.ts";
+import { assignTransform, transformOf } from "./encoded.ts";
 import { emptyStats } from "./stats.ts";
 import { readDtls } from "./transport.ts";
 import { OP } from "./wire.ts";
@@ -267,6 +269,24 @@ export class RTCRtpSender {
     return null;
   }
 
+  get transform(): RTCRtpScriptTransform | null {
+    slotOf(senderSlots, this);
+    return transformOf(this);
+  }
+
+  set transform(value: unknown) {
+    const owner = slotOf(senderSlots, this).transceiver;
+    const prefix = "Failed to set the 'transform' property on 'RTCRtpSender': ";
+    assignTransform(this, value, prefix, (id) =>
+      owner?.control.rtp(
+        owner.id,
+        OP.attachTransform,
+        (wire) => wire.flag(true).number(id),
+        prefix,
+      ),
+    );
+  }
+
   get dtmf(): RTCDTMFSender | null {
     const slot = slotOf(senderSlots, this);
     const owner = slot.transceiver;
@@ -399,6 +419,26 @@ export class RTCRtpReceiver {
   get rtcpTransport(): RTCDtlsTransport | null {
     slotOf(receiverTracks, this);
     return null;
+  }
+
+  get transform(): RTCRtpScriptTransform | null {
+    slotOf(receiverTracks, this);
+    return transformOf(this);
+  }
+
+  set transform(value: unknown) {
+    slotOf(receiverTracks, this);
+    const owner = receiverOwners.get(this);
+    const prefix =
+      "Failed to set the 'transform' property on 'RTCRtpReceiver': ";
+    assignTransform(this, value, prefix, (id) =>
+      owner?.control.rtp(
+        owner.id,
+        OP.attachTransform,
+        (wire) => wire.flag(false).number(id),
+        prefix,
+      ),
+    );
   }
 
   get jitterBufferTarget(): number | null {

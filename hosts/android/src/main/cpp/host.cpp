@@ -1001,7 +1001,8 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared
   platform->name = "android";
   platform->units = {{"webgpu", "libnativium_gpu.so"},
                      {"wasm", "libnativium_wasm.so"},
-                     {"audio", "libnativium_audio.so"}};
+                     {"audio", "libnativium_audio.so"},
+                     {"webrtc", "libnativium_webrtc.so"}};
   platform->fetch = [scripts](const std::string& url) -> std::shared_ptr<const facebook::jsi::Buffer> {
     std::optional<std::vector<uint8_t>> bytes = scripts->fetch(url);
     return bytes ? std::make_shared<nativium::detail::Bytes>(std::move(*bytes)) : nullptr;
@@ -1059,6 +1060,8 @@ struct Host {
   jmethodID cookieList;
   jmethodID setCookie;
   jmethodID openURL;
+  jmethodID setHistory;
+  jmethodID commitAutofill;
   jmethodID dialog;
   jmethodID wantImages;
   jmethodID wordBreaks;
@@ -2361,6 +2364,14 @@ struct Host {
       e->DeleteLocalRef(answer);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
+    bridge.setProperty(rt, "setHistory", hostFunction("setHistory", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      call(rt, setHistory, static_cast<jint>(args[0].asNumber()), static_cast<jint>(args[1].asNumber()));
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "commitAutofill", hostFunction("commitAutofill", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      call(rt, commitAutofill);
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "openURL", hostFunction("openURL", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring target = javaString(e, args[0].asString(rt).utf16(rt));
@@ -2763,10 +2774,10 @@ struct Host {
     enter([&] { callBridge("focused", static_cast<double>(id)); });
   }
 
-  bool back() {
+  bool back(bool animated) {
     bool result = false;
     enter([&] {
-      jsi::Value value = callBridge("back");
+      jsi::Value value = callBridge("back", animated);
       result = value.isBool() && value.getBool();
     });
     return result;
@@ -3022,6 +3033,8 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->cookieList = env->GetMethodID(type, "cookieList", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
+  host->setHistory = env->GetMethodID(type, "setHistory", "(II)V");
+  host->commitAutofill = env->GetMethodID(type, "commitAutofill", "()V");
   host->dialog = env->GetMethodID(type, "dialog", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->wantImages = env->GetMethodID(type, "wantImages", "(Ljava/lang/String;)V");
   host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
@@ -3240,8 +3253,8 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFocused(JNIEnv*, jobje
   from(handle)->focused(id);
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeBack(JNIEnv*, jobject, jlong handle) {
-  return from(handle)->back();
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeBack(JNIEnv*, jobject, jlong handle, jboolean animated) {
+  return from(handle)->back(animated);
 }
 
 static std::string utf8(JNIEnv* env, jstring text) {

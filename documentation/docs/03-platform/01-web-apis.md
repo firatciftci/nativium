@@ -54,6 +54,25 @@ If a link points to a page of your app, it navigates the app. A link to another 
 
 Clicking a link with `download` opens the platform's save dialog.
 
+## Back gestures
+
+On iOS, swiping from the left edge of the screen takes the app back, the way Safari does. The page follows your finger, with a picture of the previous page underneath it. If you let go before the page has moved halfway, or flick it back toward the edge, the page returns and nothing fires. If you let go past halfway, or flick toward the right, the page slides off with the system's spring and the app goes back one entry in its session history.
+
+On Android, the back gesture is predictive. If the app has an entry to go back to, the page follows the gesture over a picture of the previous page, and the app goes back when the gesture ends. If it has none, Android shows its own preview of the home screen and closes the app.
+
+An open `<dialog>`, popover, fullscreen element, or `CloseWatcher` takes the gesture first, the way the Android back button does in Chrome. The gesture then closes it instead of going back.
+
+When the gesture animated the change, the `navigate` event and the `popstate` event that it fires have `hasUAVisualTransition` set to `true`, as in Safari and Chrome. If your app starts a view transition on navigation, skip it when that flag is set, so that the page doesn't animate twice:
+
+```js
+navigation.addEventListener("navigate", (event) => {
+  if (event.hasUAVisualTransition) return;
+  // start your view transition
+});
+```
+
+The flag is `false` for `history.back()`, for the Android back button with three-button navigation, and for a back gesture at a dialog.
+
 ## Iframes
 
 An `<iframe>` that loads a URL on another origin is a real web view, placed in the page like any other element; use it for an embedded video or a payment form. `postMessage()` works in both directions, and the frame shares its cookies with `fetch`.

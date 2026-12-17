@@ -467,6 +467,23 @@
       "TextView \"\" text=\"Dialog body\"",
       "Button \"\" text=\"Close\" [clickable focusable]"
     ],
+    "dialogs": [
+      "android.app.AlertDialog \"\" [focusable]",
+      "TextView \"\" text=\"Heading first\"",
+      "TextView \"\" text=\"Body text\"",
+      "Button \"\" text=\"Close\" [clickable focusable]",
+      "android.app.AlertDialog \"\" [focusable]",
+      "TextView \"\" text=\"Text first\"",
+      "TextView \"\" text=\"Heading second\"",
+      "android.app.AlertDialog \"\" [focusable]",
+      "Button \"\" text=\"Only a button\" [clickable focusable]",
+      "android.app.AlertDialog \"\"",
+      "TextView \"\" text=\"Only text\"",
+      "android.app.AlertDialog \"\"",
+      "TextView \"\" text=\"Alert heading\"",
+      "TextView \"\" text=\"Alert body\"",
+      "TextView \"\" text=\"End\""
+    ],
     "parts": [
       "TextView \"\" text=\"Parts\"",
       "EditText \"\" [clickable focusable]",

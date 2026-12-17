@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.LocaleList
 import android.os.Looper
 import android.view.WindowManager
+import android.view.autofill.AutofillManager
 import android.widget.EditText
 import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
@@ -245,7 +246,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
       else IntlCollation.data(kind, tag, request) ?: IntlData.data(view.context, kind, tag, request)
     }
 
-  fun back(): Boolean = handle != 0L && nativeBack(handle)
+  fun back(animated: Boolean = false): Boolean = handle != 0L && nativeBack(handle, animated)
 
   fun allowsLoad(directive: String, url: String): Boolean {
     if (handle == 0L) return true
@@ -517,6 +518,14 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     return answer
   }
 
+  fun setHistory(step: Int, action: Int) {
+    view.historyChanged(step, action)
+  }
+
+  fun commitAutofill() {
+    view.context.getSystemService(AutofillManager::class.java)?.commit()
+  }
+
   fun openURL(url: String) {
     val _ = runCatching {
       view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -666,7 +675,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeBrokenImage(): String
   private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
   private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
-  private external fun nativeBack(handle: Long): Boolean
+  private external fun nativeBack(handle: Long, animated: Boolean): Boolean
 
   private external fun nativeCheckLoad(handle: Long, directive: String, url: String): Int
 

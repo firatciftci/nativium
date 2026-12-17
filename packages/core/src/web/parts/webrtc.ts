@@ -15,6 +15,14 @@ export {
 export { RTCCertificate } from "./webrtc/certificate.ts";
 export { RTCDTMFSender, RTCDTMFToneChangeEvent } from "./webrtc/dtmf.ts";
 export {
+  RTCEncodedAudioFrame,
+  RTCEncodedVideoFrame,
+  RTCRtpScriptTransform,
+  RTCRtpScriptTransformer,
+  RTCTransformEvent,
+  startTransformer,
+} from "./webrtc/encoded.ts";
+export {
   RTCRtpReceiver,
   RTCRtpSender,
   RTCRtpTransceiver,

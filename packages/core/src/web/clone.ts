@@ -318,6 +318,8 @@ class Writer {
     if (hook == null) return false;
     const refusal = hook.refuse?.(value);
     if (refusal != null) throw cloneError(this.prefix, refusal);
+    if (this.sharing === "storage" && hook.unstorable != null)
+      throw cloneError(this.prefix, hook.unstorable);
     const encode = this.hosts.has(value) ? hook.transfer : hook.clone;
     if (encode == null)
       throw cloneError(

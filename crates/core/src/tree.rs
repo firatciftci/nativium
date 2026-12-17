@@ -186,6 +186,7 @@ impl State {
     pub const DISABLED: u32 = 33554432;
     pub const TARGET: u32 = 67108864;
     pub const CLICK_LISTENER: u32 = 134217728;
+    pub const AUTOFILL: u32 = 268435456;
 
     pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0

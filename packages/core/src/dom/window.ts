@@ -7,6 +7,8 @@ import { permissionsChanged, setPermissionControls } from "#native/permissions";
 import { installUpdates } from "#native/updates";
 import { profile } from "#profile";
 import {
+  beforeFlush,
+  canRequestClose,
   didBeginFrame,
   didRequestClose,
   document,
@@ -192,8 +194,10 @@ import {
 } from "./named-properties.ts";
 import {
   didNavigateBack,
+  hasHistoryEntry,
   history,
   History,
+  historyStep,
   installNavigation,
   Location,
   location,
@@ -1365,7 +1369,9 @@ export function installWindow(): void {
     slots(document).visibilityState = "hidden";
     familiesVisibility(true);
   }
-  host.back = () => didRequestClose() || didNavigateBack();
+  host.back = (isAnimated = false) =>
+    didRequestClose() || didNavigateBack(isAnimated);
+  reportHistory(host);
   host.allowsLoad = canLoad;
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
@@ -1411,4 +1417,18 @@ function setHidden(isHidden: boolean): void {
 function print(): void {
   if (isPrerendering()) return;
   printDocument(document);
+}
+
+function reportHistory(host: Host): void {
+  const { setHistory } = host;
+  if (setHistory == null) return;
+  let reported = "";
+  beforeFlush(() => {
+    const step = historyStep();
+    const action = canRequestClose() ? 1 : hasHistoryEntry(-1) ? 2 : 0;
+    const key = `${step} ${action}`;
+    if (key === reported) return;
+    reported = key;
+    setHistory(step, action);
+  });
 }

@@ -12,6 +12,7 @@ import {
   nativeHost,
   navigationHooks,
   ownerOf,
+  scheduleFlush,
   scrollToFragment,
   setFragmentTarget,
 } from "#renderer";
@@ -420,6 +421,7 @@ class SessionHistory {
   }
 
   save(): void {
+    scheduleFlush();
     if (!this.isTop || this.isPrivate || this.hasLeft) return;
     rememberCrashURL(this.current.url.href);
     const saved: Saved = {
@@ -1574,6 +1576,7 @@ type NavigateParams = {
   natural: ((isDeferred: boolean) => void) | null;
   crossDocument: (() => void) | null;
   isStaying?: boolean;
+  hasUAVisualTransition?: boolean;
 };
 
 function navigateFrom(
@@ -1643,6 +1646,7 @@ function runNavigation(owner: SessionHistory, params: NavigateParams): void {
     info: tracker?.info,
     sourceElement: params.sourceElement,
     cancelable: params.cancelable,
+    hasUAVisualTransition: params.hasUAVisualTransition === true,
   });
   navigates.of(event).navigable = owner;
   const ongoing: Ongoing = { event, tracker, controller, transition: null };
@@ -1809,6 +1813,7 @@ function commitTraverse(
   target: Entry,
   step: number,
   isDeferred: boolean,
+  hasUAVisualTransition: boolean,
 ): void {
   if (!owner.entries.includes(target)) return;
   const previous = owner.current;
@@ -1822,7 +1827,12 @@ function commitTraverse(
     previous.url.hash !== target.url.hash;
   if (isHashChange) setFragmentTarget(fragmentOf(owner, target.url)[1]);
   const finish = (): void => {
-    owner.host.fire(new PopStateEvent("popstate", { state: target.state }));
+    owner.host.fire(
+      new PopStateEvent("popstate", {
+        state: target.state,
+        hasUAVisualTransition,
+      }),
+    );
     if (isHashChange) queueHashChange(owner, previous.url, target.url);
   };
   if (isDeferred) finish();
@@ -2094,13 +2104,18 @@ function changesAt(step: number): Array<[SessionHistory, Entry]> {
   return changes;
 }
 
-function traverseStep(step: number, isUser: boolean): void {
+function traverseStep(
+  step: number,
+  isUser: boolean,
+  hasUAVisualTransition = false,
+): void {
   const changes = changesAt(step);
   if (changes.length === 0 && joint.steps[step] != null) {
     joint.step = step;
     topSession().save();
   }
-  for (const [owner, entry] of changes) traverse(owner, entry, step, isUser);
+  for (const [owner, entry] of changes)
+    traverse(owner, entry, step, isUser, hasUAVisualTransition);
 }
 
 function traverse(
@@ -2108,13 +2123,14 @@ function traverse(
   target: Entry,
   step: number,
   isUser: boolean,
+  hasUAVisualTransition = false,
 ): void {
   const { view } = owner;
   if (!owner.entries.includes(target) || target === owner.current) return;
   if (view.ongoing != null) {
     abortOngoing(view);
     microtask(() => {
-      traverse(owner, target, step, isUser);
+      traverse(owner, target, step, isUser, hasUAVisualTransition);
     });
     return;
   }
@@ -2136,6 +2152,7 @@ function traverse(
     sourceElement: null,
     formData: null,
     downloadRequest: null,
+    hasUAVisualTransition,
   };
   if (!destination.sameDocument) {
     if (owner.isTop) beforeUnload(owner);
@@ -2161,7 +2178,7 @@ function traverse(
     return;
   }
   const commit = (isDeferred: boolean): void => {
-    commitTraverse(owner, target, step, isDeferred);
+    commitTraverse(owner, target, step, isDeferred, hasUAVisualTransition);
   };
   runNavigation(owner, {
     ...base,
@@ -2173,9 +2190,13 @@ function traverse(
   });
 }
 
-function traverseBy(delta: number, isUser = false): void {
+function traverseBy(
+  delta: number,
+  isUser = false,
+  hasUAVisualTransition = false,
+): void {
   setTimeout(() => {
-    traverseStep(joint.step + delta, isUser);
+    traverseStep(joint.step + delta, isUser, hasUAVisualTransition);
   }, 0);
 }
 
@@ -2537,10 +2558,14 @@ export function hasHistoryEntry(delta: number): boolean {
   return joint.steps[joint.step + delta] != null;
 }
 
-export function didNavigateBack(): boolean {
+export function didNavigateBack(hasUAVisualTransition = false): boolean {
   if (joint.step === 0) return false;
-  traverseBy(-1, true);
+  traverseBy(-1, true, hasUAVisualTransition);
   return true;
+}
+
+export function historyStep(): number {
+  return joint.step;
 }
 
 function navigableOf(source: SNElement): SessionHistory {

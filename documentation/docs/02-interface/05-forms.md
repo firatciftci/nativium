@@ -25,6 +25,8 @@ Forms are HTML forms whose fields, pickers, and keyboard come from the platform:
 - `autocomplete` says what to fill in
 - `autocapitalize`, `autocorrect`, and `spellcheck` turn the corrections on and off
 
+On Android, submitting a form tells the system's autofill service that the user is done, which lets the service offer to save a new password. If your app cancels the `submit` event and signs in with `fetch`, the service learns about it once the form leaves the page or the URL changes, as in Chrome. `:autofill` matches a field the autofill service has filled, until its value changes. iOS doesn't tell apps when it fills a field, so `:autofill` never matches there.
+
 ## Pickers
 
 - `<select>` opens a menu on iOS and a list dialog on Android. With `multiple`, it stays a list in the page.

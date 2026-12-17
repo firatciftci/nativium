@@ -68,6 +68,12 @@ if (globalThis.URL !== URL) installObjectURLs(globalThis.URL);
 define("URLSearchParams", URLSearchParams);
 defineFrom("urlpattern", ["URLPattern"]);
 registerLazyHostType("MediaSourceHandle", () => part("mse"));
+for (const name of [
+  "RTCDataChannel",
+  "RTCEncodedAudioFrame",
+  "RTCEncodedVideoFrame",
+])
+  registerLazyHostType(name, () => part("webrtc"));
 define("structuredClone", structuredClone);
 define("Headers", Headers);
 define("Request", Request);
@@ -240,7 +246,7 @@ if (native?.audio != null && hasFamily("audio"))
     "Worklet",
   ]);
 
-if (native?.webrtc != null && hasFamily("webrtc"))
+if (native?.webrtc != null && native.worker == null && hasFamily("webrtc"))
   defineFrom("webrtc", [
     "RTCCertificate",
     "RTCDTMFSender",
@@ -248,6 +254,8 @@ if (native?.webrtc != null && hasFamily("webrtc"))
     "RTCDataChannel",
     "RTCDataChannelEvent",
     "RTCDtlsTransport",
+    "RTCEncodedAudioFrame",
+    "RTCEncodedVideoFrame",
     "RTCError",
     "RTCErrorEvent",
     "RTCIceCandidate",
@@ -256,6 +264,7 @@ if (native?.webrtc != null && hasFamily("webrtc"))
     "RTCPeerConnectionIceErrorEvent",
     "RTCPeerConnectionIceEvent",
     "RTCRtpReceiver",
+    "RTCRtpScriptTransform",
     "RTCRtpSender",
     "RTCRtpTransceiver",
     "RTCSctpTransport",

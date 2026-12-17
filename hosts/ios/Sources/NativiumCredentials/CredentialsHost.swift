@@ -1,5 +1,11 @@
 import AuthenticationServices
+import Nativium
 import UIKit
+
+@MainActor
+public func registerNativiumCredentials() {
+  registerNativeModules(CredentialsHost.self)
+}
 
 final class CredentialsHost: SnCredentialsSpec {
   private var active: (controller: ASAuthorizationController, delegate: CredentialsDelegate)?
@@ -34,7 +40,7 @@ final class CredentialsHost: SnCredentialsSpec {
     guard !requests.isEmpty else { throw DOMError.named("NotAllowedError", "") }
     active?.controller.cancel()
     let controller = ASAuthorizationController(authorizationRequests: requests)
-    guard let anchor = nativeView?.window else { throw DOMError.named("NotAllowedError", "The app is not in front") }
+    guard let anchor = nativeWindow else { throw DOMError.named("NotAllowedError", "The app is not in front") }
     return try await withCheckedThrowingContinuation { continuation in
       let delegate = CredentialsDelegate(anchor: anchor) { [weak self, weak controller] result in
         if let self, self.active?.controller === controller { self.active = nil }
