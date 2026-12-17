@@ -5,6 +5,7 @@ import type {
   IntentFilter,
 } from "@nativium/core/internal/specs";
 import { generateComposeSupport } from "@nativium/core/internal/specs";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -12,6 +13,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -99,6 +101,46 @@ tasks.register("nativiumLicenses") {
   }
 }
 `;
+
+function buildScripts(android: Host, project: string): Array<string> {
+  const scripts = [
+    path.join(project, "settings.gradle.kts"),
+    path.join(project, "app", "build.gradle.kts"),
+  ];
+  if (android.checkout == null) return scripts;
+  const units = readdirSync(android.directory, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) =>
+      path.join(android.directory, entry.name, "build.gradle.kts"),
+    );
+  return [
+    ...scripts,
+    path.join(android.directory, "build.gradle.kts"),
+    ...units.filter((script) => existsSync(script)),
+  ];
+}
+
+function collectMavenLicenses(android: Host, project: string): void {
+  const hash = createHash("sha256");
+  for (const script of buildScripts(android, project))
+    hash.update(script).update(readFileSync(script));
+  const key = hash.digest("hex");
+  const stamp = path.join(
+    project,
+    "app",
+    "build",
+    "nativium",
+    "maven-licenses.key",
+  );
+  if (
+    existsSync(stamp) &&
+    readFileSync(stamp, "utf8") === key &&
+    existsSync(path.join(path.dirname(stamp), "maven-licenses.json"))
+  )
+    return;
+  gradle(android, project, [":app:nativiumLicenses"]);
+  writeFileSync(stamp, key);
+}
 
 function mavenLicenses(project: string): Array<License> {
   const entries = JSON.parse(
@@ -571,7 +613,7 @@ function buildAndroidApp(app: App): Array<string> {
   generate(app, android, project);
   const assets = path.join(project, "app", "src", "main", "assets", "app");
   stage(app.bundle, assets, "android");
-  gradle(android, project, [":app:nativiumLicenses"]);
+  collectMavenLicenses(android, project);
   stageLicenses(
     app.bundle,
     assets,

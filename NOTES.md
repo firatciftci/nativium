@@ -113,6 +113,40 @@ A photo's pixels are freed only after a Java collection finds its `Bitmap` unrea
 
 On `sn-android-28` with the low-RAM profile, total PSS 45 seconds into the feed is unchanged over three rounds each (182.4, 182.5, and 173.3 MB before, 181.1, 180.1, and 182.1 MB after). Chrome on a 2 GB device would show the same. After a `RUNNING_CRITICAL` trim, PSS drops to 127.7, 128.0, and 127.5 MB, where it used to stay at 171.0, 171.1, and 171.4 MB. For comparison, the Compose twin uses between 37.4 and 37.7 MB before the trim and between 36.6 and 36.9 MB after it.
 
+### 2026-12-17: Build time beside a blank Expo app
+
+We timed release builds of the counter with `nativium build` against a blank Expo app (Expo 58.1.3, React Native 0.88.2, with the counter screen in `App.js`). Each case ran three times on this Mac, which other agents were also using, so the load average varied between 7 and 78. Dependency caches (Gradle, CocoaPods, and SwiftPM downloads) were warm. A clean build deletes the project's build outputs (DerivedData, or the Gradle build folders), an edit build follows a one-line change to the app's JavaScript, and a no-op build changes nothing. The table shows medians in seconds, with both Android builds running Gradle without a daemon.
+
+| Build | Nativium iOS | Expo iOS | Nativium Android | Expo Android |
+| ----- | ------------ | -------- | ---------------- | ------------ |
+| Clean | 35.6         | 27.1     | 47.2             | 78.6         |
+| Edit  | 42.0         | 15.7     | 27.9, now 20.2   | 16.0         |
+| No-op | 39.3         | 10.9     | 37.0, now 19.3   | 12.4         |
+
+The iOS numbers come from the repository checkout, where every build first rebuilds the host's XCFrameworks (the core, GL, and the units), a step that takes 21 to 29 seconds. A project that installs Nativium from npm gets those frameworks prebuilt and skips the step. Without it, a no-op iOS build takes about 15 seconds: 9.5 for the JavaScript bundle, 0.8 to resolve Swift packages, and 4.0 in `xcodebuild`. An edit build takes about 12 seconds. A clean iOS build takes about 14 seconds when Xcode's compilation cache is warm. With an empty compilation cache, it takes 68 to 70 seconds, 57 of them in `xcodebuild`, because the Swift host (30,600 lines in 13 targets) and Nuke compile from source in every app. Every project pays that on its first build and again after a Nativium update.
+
+An Android build used to run Gradle twice, once to collect the Maven licenses and once to assemble the app. Each run starts a new JVM and configures the project. The CLI now keeps the license list with a hash of the build scripts it came from and runs the license task only when a script changed. That cut the edit build from 27.9 to 20.2 seconds and the no-op build from 37.0 to 19.3 seconds.
+
+The JavaScript bundle takes 7 to 10 seconds of every build on both platforms. Inside it, building the Intl polyfills takes 2.9 seconds even when nothing changed, and compiling `main.js` with `hermesc` takes 3 to 4 seconds.
+
+Next, in order: ship the Swift host as prebuilt XCFrameworks so that an app compiles only its own code, cache the Intl polyfill build, and skip rebuilding an XCFramework in the checkout when its inputs haven't changed, which only saves time for contributors and the gate.
+
+### 2026-12-17: Baseline Profile for the Android host
+
+The host now ships `hosts/android/src/main/baseline-prof.txt`. AGP packs it into the host's AAR and merges it into every app's binary profile. It has 4,668 rules for the host and the libraries it brings in (Coil, OkHttp, Okio, Kotlin, and coroutines). AndroidX rules are left out because AndroidX ships its own. We collected the rules on `sn-android` (API 37) from unminified release builds of the counter and the feed: four cold launches of each, with three swipes and a tap in the feed, then `pm dump-profiles --dump-classes-and-methods`. To refresh the profile, build an app with `isMinifyEnabled = false`, repeat those launches, and keep only the rules outside `com.example`, `androidx`, `android`, `java`, and `dalvik`. In the counter, the binary profile grows from 1.8 KB to 3.1 KB, and the merged profile has 2,773 rules after R8. The dex size doesn't change.
+
+Startup doesn't depend on how the Java code is compiled. On `sn-android-2`, with 18 cold launches each (after dropping the page cache), the counter's median time to first frame was 443 ms when interpreted (`verify`) and 466 ms when fully compiled (`speed`). With `speed-profile`, it was 362 ms with only the AndroidX profile and 383 ms with the host profile added. The time goes to loading the native libraries, starting Hermes, and running the app's JavaScript, not to the host's Kotlin. The spread between rounds (380 to 705 ms) is larger than any of these differences. The profile is meant for the first minutes after an install, when the code that scrolls and loads images would otherwise run in the interpreter. We haven't measured that.
+
+We didn't take the per-app startup profile (`src/main/baselineProfiles/startup-prof.txt`). With it, R8 lays out the dex for startup and splits it in two, which makes the counter's dex 2.11 MB to 2.28 MB. Startup didn't change on `sn-android` (three rounds of five launches each for the counter and the feed).
+
+### 2026-12-17: Long tasks on Android, per thread
+
+We profiled a release build of `tools/long-tasks` on `sn-android` with simpleperf (`-e cpu-clock -g`, 4,000 samples a second, three rounds of each action). Symbols come from the unstripped `libhermesvm.so` and `libnativium.so`, with the same build IDs as the ones in the APK. The earlier comparison with Chrome used the process's CPU time from `/proc`, which includes the RenderThread. On this emulator the RenderThread does most of the work: about 1.9 seconds of CPU per route change and about 435 ms per dialog open. Chrome's numbers count only its main thread, so the earlier ratios (2.6 times on the route, 4.4 times on the list, and 1.8 times on the dialog) overstated our side.
+
+Counted the same way as Chrome, our UI thread spends about 5 ms on a list insert (Chrome 8 ms) and about 3 ms on a dialog open (Chrome 28 ms), with no long task in either. A route change takes about 135 ms of UI-thread time (Chrome 108 ms, 1.25 times), with one long task of 93 to 111 ms. Of that time, the core takes 59 percent (`Core::run_update` 22 ms a route in its own code, `paint_tree` 9 ms, `Frames::collect` 8 ms, `frame_timed` 8 ms, `commit` 6 ms, and `device_frames` 5 ms), Hermes takes 18 percent (mostly the interpreter loop), and the host takes 17 percent (`Host::visit` and the view updates).
+
+The next cuts on the route are in the core. Because `run_update` inlines most of the update, finding its parts needs a profile that resolves inlined frames. The paint tree is rebuilt and then dropped on the route (7 ms in `drop_glue` for `PaintTree` over three routes).
+
 ### 2026-12-17: App size beside a native twin, React Native, and Flutter
 
 `pnpm size` now lists the share of each part of the iOS app and of the arm64-v8a APK, after the totals. A part is a framework, a native library, the dex files, the resources, or a single file of the app's assets (parts under 0.1 percent of the total are counted together in one line). It's a report, not a budget.
