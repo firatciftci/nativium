@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: `nativium submit`
+
+- `nativium submit ios` uploads the signed `.ipa` through App Store Connect's build upload API (`buildUploads` and `buildUploadFiles`, API 4.1) instead of altool or Transporter, so it runs on any OS and needs nothing from Xcode. It signs an ES256 token with the API key and takes the key ID from Apple's file name (`AuthKey_<key ID>.p8`). It reads the bundle ID and versions from the `Info.plist` inside the `.ipa` (binary or XML), finds the app by bundle ID, sends the parts that App Store Connect asks for, commits the file with its MD5 checksum, and polls the upload for up to 30 minutes until it is `COMPLETE` or `FAILED`. A failed upload reports Apple's validation errors.
+- `nativium submit android` uploads the `.aab` through the Play Developer API, using a service account: an edit, `edits.bundles.upload`, a `completed` release on the internal track, and a commit. It reads the package name from the protocol buffer manifest in the bundle. If Play refuses a completed release because the app was never published, it creates a draft release instead and says so.
+- The command reads the artifacts, not the app config, so it works with every integration and with a build from another machine.
+- `packages/cli/test/submit.test.ts` runs both flows against a local server that answers with the response shapes from Apple's and Google's documentation, and it checks the token signatures, the request bodies, the uploaded bytes, and the error messages. Agents never use the owner's store accounts. `pnpm store:check ios --submit` and `pnpm store:check android --submit` build the store check app and upload it with the owner's keys from `~/.nativium/asc/` and `~/.nativium/play/service-account.json`.
+- Prior art checked: Apple's build upload API docs and WWDC25 session 324, the Play Developer API's edits flow, EAS Submit (an App Store Connect API key or a service account key, and the internal track by default), and fastlane's pilot and supply (which read the `.ipa`'s `Info.plist` and take the release status as an option).
+
 ### 2026-12-17: Store privacy drafts and export compliance
 
 - Each release build writes `dist/<platform>/privacy.md`, a draft of Apple's App Privacy answers or Play's Data safety form. `packages/cli/src/privacy.ts` reads the family locations in `nativium.json`, maps each API family that reads personal data to the store's data types, and lists the lines that call it. Families that read nothing personal, such as notifications and WebGPU, don't appear. The draft says the stores only ask about data that leaves the device, which the build can't know.
