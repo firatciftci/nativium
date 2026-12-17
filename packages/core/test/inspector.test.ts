@@ -202,6 +202,32 @@ async function panels(
   const { result: evaluated } = (await send("Runtime.evaluate", {
     expression: "({ a: 1 })",
   })) as { result: Record<string, unknown> };
+  const snapshot = (await send("DOMSnapshot.captureSnapshot", {
+    computedStyles: ["display", "color"],
+  })) as {
+    strings: Array<string>;
+    documents: Array<{
+      nodes: { nodeName: Array<number>; nodeType: Array<number> };
+      layout: {
+        nodeIndex: Array<number>;
+        bounds: Array<Array<number>>;
+        styles: Array<Array<number>>;
+        text: Array<number>;
+      };
+    }>;
+  };
+  const [captured] = snapshot.documents;
+  const text = (index: number | undefined): string | undefined =>
+    index == null || index < 0 ? undefined : snapshot.strings[index];
+  const layouts = (captured?.layout.nodeIndex ?? []).map((node, index) => ({
+    type: captured?.nodes.nodeType[node],
+    name: text(captured?.nodes.nodeName[node]),
+    bounds: (captured?.layout.bounds[index] ?? []).map((value) =>
+      Math.round(value),
+    ),
+    styles: (captured?.layout.styles[index] ?? []).map((value) => text(value)),
+    text: text(captured?.layout.text[index]),
+  }));
   return {
     tree: shape(body),
     computed: COMPARED.map((name) => [
@@ -220,6 +246,17 @@ async function panels(
       edge("padding", "content"),
     ],
     object: [evaluated.type, evaluated.className, evaluated.description],
+    snapshot: [
+      layouts
+        .filter(({ type }) => type === 1)
+        .map(({ name, bounds, styles }) => [
+          name,
+          bounds[0],
+          bounds[2],
+          styles,
+        ]),
+      layouts.filter(({ type }) => type === 3).map(({ text: value }) => value),
+    ],
   };
 }
 
@@ -240,7 +277,7 @@ it("matches Chrome's answers for the same page", async () => {
       "",
     );
     await page.setContent(
-      "<!doctype html><html><head></head><body></body></html>",
+      '<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body></body></html>',
     );
     await page.evaluate(source);
     const session = await context.newCDPSession(page);
@@ -248,6 +285,79 @@ it("matches Chrome's answers for the same page", async () => {
       session.send(method as "DOM.enable", params),
     );
     expect(headless).toEqual(chrome);
+  } finally {
+    await browser.close();
+  }
+}, 60_000);
+
+type Sent = (
+  method: string,
+  params?: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
+
+async function fetched(send: Sent, events: () => Array<Reply>) {
+  await send("Network.enable");
+  await send("Runtime.evaluate", {
+    expression: "fetch('/data.json').then((response) => response.text())",
+    awaitPromise: true,
+  });
+  const of = (method: string, requestId?: unknown): Reply | undefined =>
+    events().find(
+      ({ method: name, params }) =>
+        name === method &&
+        (requestId == null
+          ? String(
+              (params?.request as { url?: string } | undefined)?.url,
+            ).endsWith("/data.json")
+          : params?.requestId === requestId),
+    );
+  const sent = of("Network.requestWillBeSent");
+  const requestId = sent?.params?.requestId;
+  for (
+    const deadline = Date.now() + 10_000;
+    of("Network.loadingFinished", requestId) == null && Date.now() < deadline;
+  )
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  const response = of("Network.responseReceived", requestId)?.params
+    ?.response as { status?: number; mimeType?: string } | undefined;
+  const { body } = await send("Network.getResponseBody", { requestId });
+  await send("Network.disable");
+  return {
+    type: sent?.params?.type,
+    method: (sent?.params?.request as { method?: string } | undefined)?.method,
+    status: response?.status,
+    mimeType: response?.mimeType,
+    isFinished: of("Network.loadingFinished", requestId) != null,
+    body: JSON.parse(String(body)) as unknown,
+  };
+}
+
+it("shows the app's requests in the Network panel as Chrome does", async () => {
+  const headless = await fetched(
+    async (method, params) => client.send(method, params),
+    () => client.events,
+  );
+  const browser = await sharedChromium({ channel: "chromium" });
+  try {
+    const page = await browser.newPage();
+    await page.goto(new URL("data.json", url).href);
+    const session = await page.context().newCDPSession(page);
+    const events: Array<Reply> = [];
+    for (const method of [
+      "Network.requestWillBeSent",
+      "Network.responseReceived",
+      "Network.loadingFinished",
+    ] as const)
+      session.on(method, (params) => {
+        events.push({ method, params });
+      });
+    const chrome = await fetched(
+      async (method, params) =>
+        session.send(method as "Network.enable", params),
+      () => events,
+    );
+    expect(headless).toEqual(chrome);
+    expect(headless.isFinished).toBe(true);
   } finally {
     await browser.close();
   }

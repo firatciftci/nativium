@@ -30,6 +30,7 @@ import { isPartLoaded, part } from "./parts.ts";
 import {
   currentTime,
   finishResource,
+  resources,
   respondResource,
   startResource,
 } from "./performance.ts";
@@ -1839,6 +1840,7 @@ export function createFetch(
     const entry = pending.get(id);
     if (entry == null) return;
     entry.resource.size += chunk.byteLength;
+    resources.watcher?.received(entry.resource, chunk);
     entry.controller?.enqueue(new Uint8Array(chunk));
   };
   native.completed = (id, error) => {
@@ -1850,6 +1852,7 @@ export function createFetch(
       entry.controller?.close();
       return;
     }
+    resources.watcher?.failed(entry.resource, error);
     if (entry.controller == null)
       entry.reject(new TypeError("Failed to fetch", { cause: error }));
     else
@@ -1940,6 +1943,7 @@ export function createFetch(
       const headers = outgoing(hop.headers);
       return new Promise<Wire>((resolve, reject) => {
         resource.requestStart = currentTime();
+        resources.watcher?.sent(resource, hop.method, hop.url, headers);
         pending.set(id, { resolve, reject, controller: null, resource });
         if (hop.stream != null) {
           upload(id, hop, headers, hop.stream);
