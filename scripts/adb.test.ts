@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { adb, avdSerial, emulator } from "./adb.ts";
+import { adb, avdSerial, emulator, phone } from "./adb.ts";
 
 const sdks: Array<string> = [];
 
@@ -23,7 +23,7 @@ beforeEach(() => {
     [
       "#!/bin/sh",
       'if [ "$1" = "devices" ]; then',
-      String.raw`  printf 'List of devices attached\nemulator-5584\tdevice\nemulator-5582\tdevice\nemulator-5580\tdevice\n'`,
+      String.raw`  printf 'List of devices attached\nemulator-5584\tdevice\nemulator-5582\tdevice\nemulator-5580\tdevice\n26101JEGR03178\tdevice\n'`,
       "  exit 0",
       "fi",
       'if [ "$3" = "emu" ]; then',
@@ -86,4 +86,14 @@ describe.skipIf(process.platform === "win32")("adb", () => {
       expect(() => emulator("26101JEGR03178")).toThrow("physical device");
     },
   );
+
+  it("lets a perf script use only the connected phone it names", () => {
+    expect(() => phone("33151JEGR32228")).toThrow(
+      "no connected device has the serial 33151JEGR32228",
+    );
+    expect(phone("26101JEGR03178")).toBe("26101JEGR03178");
+    expect(adb("26101JEGR03178", ["shell", "true"]).trim()).toBe(
+      "ran -s 26101JEGR03178 shell true",
+    );
+  });
 });

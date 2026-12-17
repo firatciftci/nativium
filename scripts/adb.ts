@@ -1,13 +1,15 @@
 import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 
 type Options = Omit<ExecFileSyncOptionsWithStringEncoding, "encoding">;
 
-const emulators = new Set<string>();
+const allowed = new Set<string>();
 
 export function adbPath(): string {
   const sdk =
@@ -47,16 +49,16 @@ export function emulator(
     throw new Error(
       "no Android serial: run this under heavy.ts with --device so that ANDROID_SERIAL names an emulator",
     );
-  if (emulators.has(serial) || isOwnerRun()) return serial;
+  if (allowed.has(serial) || isOwnerRun()) return serial;
   const qemu = run(["-s", serial, "shell", "getprop", "ro.kernel.qemu"], {
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 60_000,
   }).trim();
   if (qemu !== "1")
     throw new Error(
-      `${serial} is a physical device (ro.kernel.qemu is ${JSON.stringify(qemu)}): repo scripts drive emulators only, and only the owner's pnpm push:check, pnpm store:check, pnpm verify:device, and pnpm dev:check may use a phone`,
+      `${serial} is a physical device (ro.kernel.qemu is ${JSON.stringify(qemu)}): repo scripts drive emulators only, unless a perf script names the phone with --serial, and only the owner's pnpm push:check, pnpm store:check, pnpm verify:device, and pnpm dev:check may use a phone otherwise`,
     );
-  emulators.add(serial);
+  allowed.add(serial);
   return serial;
 }
 
@@ -66,6 +68,67 @@ export function adb(
   options: Options = {},
 ): string {
   return run(["-s", emulator(serial), ...args], options);
+}
+
+export function phone(serial: string): string {
+  if (!devices().includes(serial))
+    throw new Error(`no connected device has the serial ${serial}`);
+  allowed.add(serial);
+  return serial;
+}
+
+const PROTECT_PROMPT = "/data/local/tmp/nativium-prompt.xml";
+
+function answerProtectPrompt(serial: string): void {
+  if (
+    !adb(serial, ["shell", "dumpsys", "window"]).includes(
+      "PlayProtectDialogsActivity",
+    )
+  )
+    return;
+  adb(serial, ["shell", "uiautomator", "dump", PROTECT_PROMPT]);
+  const screen = adb(serial, ["shell", "cat", PROTECT_PROMPT]);
+  adb(serial, ["shell", "rm", "-f", PROTECT_PROMPT]);
+  const bounds =
+    /text="Don't send"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(
+      screen,
+    );
+  if (bounds == null) return;
+  const [left, top, right, bottom] = bounds.slice(1).map(Number) as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  adb(serial, [
+    "shell",
+    "input",
+    "tap",
+    String(Math.round((left + right) / 2)),
+    String(Math.round((top + bottom) / 2)),
+  ]);
+}
+
+export async function install(serial: string, apk: string): Promise<void> {
+  const target = emulator(serial);
+  const installing = (async (): Promise<boolean> => {
+    await promisify(execFile)(adbPath(), ["-s", target, "install", "-r", apk], {
+      timeout: 300_000,
+    });
+    return true;
+  })();
+  const isTicked = async (): Promise<boolean> => {
+    await delay(1000);
+    return false;
+  };
+  while (!(await Promise.race([installing, isTicked()])))
+    answerProtectPrompt(target);
+}
+
+export function uninstall(serial: string, name: string): void {
+  try {
+    adb(serial, ["uninstall", name], { stdio: "ignore" });
+  } catch {}
 }
 
 export function devices(): Array<string> {

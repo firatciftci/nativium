@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Perf scripts that take a phone
+
+Three scripts measure a release build on a device: `scripts/cold-start.ts` (launch phases), `scripts/memory.ts` (the `dumpsys meminfo` rows after a scroll and a rest), and `scripts/long-tasks.ts` (long tasks and UI-thread time for the route change, list insert, and dialog of `tools/long-tasks`, with an optional simpleperf profile at a low rate and frame-pointer call graphs). Each one runs from the app's folder and builds the app itself. If you use `--device=<name>`, the whole run goes through `heavy.ts` on that emulator or simulator. With `--serial=<serial>`, it runs on a connected Android phone. `scripts/adb.ts` refuses phones unless a script names one through `phone()`, so a phone is never picked up by accident. When they finish, the scripts uninstall the app and remove their `adb reverse` rule. They read logcat from the launch time onward rather than clearing it.
+
+On a phone, Google Play Protect may ask whether to send an unknown app for a security check. The install waits until someone answers. `install()` in `scripts/adb.ts` answers "Don't send", which shares nothing and changes no setting.
+
 ### 2026-12-17: The feed's native heap on the Pixel 6a
 
 We broke down the photo feed's memory on the Pixel 6a with heapprofd (Perfetto v59.1, `trace_processor_shell` and `traceconv` from the project's GitHub release, Apache 2.0, used only as tools on this Mac). We sampled every 4 KB on a release build marked profileable for the run. The scenario is the one from the earlier memory entries: scroll to 400 posts, open and close a dialog, and measure 45 seconds after launch. Before the cuts, total PSS was 266.8 to 271.1 MB, of which the native heap held 116 MB and the Hermes heap 19.5 MB. The Compose twin takes 150 to 156 MB.
