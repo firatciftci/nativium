@@ -191,6 +191,9 @@ public class NativiumView @JvmOverloads public constructor(
   public var url: String = url
     private set
   public var onSend: ((String) -> Unit)? = null
+
+  @Volatile
+  public var onInspected: ((String) -> Unit)? = null
   public var onReload: (() -> Unit)? = null
   public var onPrerender: ((String) -> Unit)? = null
   public var onCancelPrerender: ((String) -> Unit)? = null
@@ -277,17 +280,25 @@ public class NativiumView @JvmOverloads public constructor(
 
   public fun run() {
     prepare()
+    val started = sinceLaunch()
     when (bundle) {
       null -> host.run(context.assets, "main.hbc")
       is BundleSource.Assets -> host.run(context.assets, "${bundle.root}/main.hbc")
       is BundleSource.Folder -> bundle.open("main.hbc")?.let { host.evaluate(it, "$files/main.hbc") }
     }
+    scriptSpan = started to sinceLaunch()
   }
+
+  private var scriptSpan = -1L to -1L
+
+  private fun sinceLaunch() = SystemClock.uptimeMillis() - Process.getStartUptimeMillis()
 
   public fun evaluate(source: String, url: String) {
     prepare()
     host.evaluate(source, url)
   }
+
+  public fun inspect(text: String): Boolean = host.inspect(text)
 
   public fun receive(text: String) {
     host.receive(text)
@@ -637,7 +648,7 @@ public class NativiumView @JvmOverloads public constructor(
       drawn = true
       Choreographer.getInstance().postFrameCallback {
         Handler(Looper.getMainLooper()).postAtFrontOfQueue {
-          Log.i(TAG, "first frame ${SystemClock.uptimeMillis() - Process.getStartUptimeMillis()} ms")
+          Log.i(TAG, "first frame ${sinceLaunch()} ms, script ${scriptSpan.first} to ${scriptSpan.second} ms")
         }
       }
     }

@@ -502,15 +502,20 @@ fn svg_implicit(tree: &Tree, id: NodeId, element: &Element) -> Option<Role> {
     if element.tag == "text" && has_text(Some(&name::text_content(tree, id))) {
         return Some(Role::GenericContainer);
     }
+    let is_shape = matches!(
+        element.tag.as_str(),
+        "circle" | "ellipse" | "line" | "path" | "polygon" | "polyline" | "rect" | "use"
+    );
+    if is_shape && element.state.has(State::CLICK_LISTENER) {
+        return Some(Role::GraphicsSymbol);
+    }
     if !svg_titled(tree, id, element) {
         return None;
     }
     match element.tag.as_str() {
         "g" => Some(Role::Group),
         "image" => Some(Role::Image),
-        "circle" | "ellipse" | "line" | "path" | "polygon" | "polyline" | "rect" | "use" => {
-            Some(Role::GraphicsSymbol)
-        }
+        _ if is_shape => Some(Role::GraphicsSymbol),
         _ => None,
     }
 }

@@ -169,6 +169,7 @@ export default antfu(
       "packages/core/test/wasm-wpt.test.ts",
       "packages/core/test/webrtc-wpt.ts",
       "packages/core/test/webrtc-wpt.test.ts",
+      "packages/core/test/webrtc-encoded-wpt.test.ts",
       "packages/core/test/webaudio-wpt.ts",
       "packages/core/test/webaudio-wpt.test.ts",
       "packages/core/test/cts.test.ts",

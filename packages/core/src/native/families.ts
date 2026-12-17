@@ -60,6 +60,7 @@ export const FAMILIES: Array<Family> = [
       { permission: "camera", key: "NSCameraUsageDescription" },
       { permission: "microphone", key: "NSMicrophoneUsageDescription" },
     ],
+    units: { ios: "NativiumCapture", hasModules: true },
     native: {
       android: {
         manifest: {

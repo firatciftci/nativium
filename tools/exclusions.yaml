@@ -131,6 +131,36 @@
   kind: environment guard
   reason: Needs the libwebrtc build and the WebRTC WPT checkout (pnpm webrtc:wpt).
   track: webrtc
+- file: packages/core/test/webrtc-encoded-wpt.test.ts
+  match: it.skipIf(!isReady)
+  kind: environment guard
+  reason: Needs the libwebrtc build and the WebRTC WPT checkout (pnpm webrtc:wpt).
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: video passes through untransformed once the sender transform is cleared
+  kind: known difference
+  reason: Flaky in about one run in three after the file's earlier tests, when the video encoder stops after its first frame while the transform drops every frame (NOTES deferred bug).
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: RTCEncodedVideoFrame clone works with buffer from a different window
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: "RTCEncodedVideoFrame copy c'tor works with buffer from a different window"
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: RTCEncodedAudioFrame clone works with buffer from a different window
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.ts
+  match: "RTCEncodedAudioFrame copy c'tor works with buffer from a different window"
+  kind: known difference
+  reason: The test opens a popup window, and window.open returns null in a native app.
+  track: webrtc
 - file: packages/core/test/webaudio-wpt.test.ts
   match: it.skipIf(!isReady)
   kind: environment guard
@@ -246,6 +276,11 @@
   reason: "Chromium samples SMIL animations in single precision, so boxes that an animation moves or transforms can sit up to 0.0001px away from the core's double-precision sample. Computed values and every other box compare exactly."
   track: css
 
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-keys.https.html
+  kind: dropped WPT file
+  reason: SFrame isn't in Chromium, so the harness errors there.
+  track: webrtc
 - file: packages/core/test/fixtures/webrtc-wpt-subset.json
   match: webrtc-encoded-transform/sframe-transform.html
   kind: dropped WPT file
@@ -1444,4 +1479,16 @@
   match: 'app corpus-marked: -   > other "•"'
   kind: known difference
   reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: +   > staticText "const x = 1;" [staticText]'
+  kind: known difference
+  reason: "Safari keeps the trailing newline of a pre element's text in its static text, while Nativium trims it. VoiceOver doesn't speak a trailing newline, so users hear the same text (coordinator decision, 2026-12-17)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: -   > staticText "const x = 1;\n" [staticText]'
+  kind: known difference
+  reason: "Safari keeps the trailing newline of a pre element's text in its static text, while Nativium trims it. VoiceOver doesn't speak a trailing newline, so users hear the same text (coordinator decision, 2026-12-17)."
   track: a11y

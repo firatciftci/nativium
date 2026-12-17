@@ -710,7 +710,8 @@ internal class Accessibility(
         if (item.kind == TEXT && item.label.isEmpty()) return
         into.add(id)
         out.parents[id] = parent
-        if (quiet) out.quiet.add(id) else out.leaves.add(id)
+        val unnamedSymbol = item.label.isBlank() && item.actions and FOCUS == 0 && roleName(item.role) == "graphics-symbol"
+        if (quiet || unnamedSymbol) out.quiet.add(id) else out.leaves.add(id)
         if (owner != HOST) out.owners[id] = owner
         if (item.kind == EMBEDDED) for (child in item.children) walk(child, into, parent, owner, hushed, linked)
         if (isOpenLeaf(item)) {

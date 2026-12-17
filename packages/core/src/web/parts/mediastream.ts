@@ -40,13 +40,6 @@ export type TrackHost = {
     sampleRate: number,
     channels: number,
   ) => number;
-  captureDevices?: () => Array<CaptureDevice>;
-  captureOpen?: (device: string, request: CaptureRequest) => number;
-  capturePermission?: (
-    name: string,
-    isAsking: boolean,
-  ) => Promise<"granted" | "denied" | "prompt">;
-  watchDevices?: (changed: () => void) => void;
 };
 
 export type CaptureDevice = {
@@ -85,7 +78,14 @@ const STATE_ENDED = 1;
 const STATE_MUTED = 2;
 const EVENT_ENDED = 0;
 const EVENT_MUTE = 1;
-const INHERENT = ["deviceId", "facingMode", "groupId"];
+const LIVE_VIDEO = new Set([
+  "width",
+  "height",
+  "aspectRatio",
+  "frameRate",
+  "resizeMode",
+  "facingMode",
+]);
 const AUDIO_HINTS = ["speech", "speech-recognition", "music"];
 const VIDEO_HINTS = ["motion", "detail", "text"];
 
@@ -97,6 +97,7 @@ type TrackSlot = {
   enabled: boolean;
   muted: boolean;
   ended: boolean;
+  final: Record<string, unknown> | null;
   contentHint: string;
   constraints: Record<string, unknown>;
   init: TrackInit;
@@ -158,12 +159,32 @@ function refreshActive(stream: MediaStream): void {
   if (!isNowActive) queueMicrotask(() => fire(stream, new Event("inactive")));
 }
 
+function liveSettings(slot: TrackSlot): Record<string, unknown> {
+  const extra = slot.init.settings?.() ?? {};
+  const settings = tracks().settings(slot.id);
+  const measured: Record<string, unknown> = {};
+  if (slot.kind === "video") {
+    if (settings.width > 0 && settings.height > 0) {
+      measured.width = settings.width;
+      measured.height = settings.height;
+      measured.aspectRatio = settings.width / settings.height;
+    }
+    if (settings.frameRate > 0) measured.frameRate = settings.frameRate;
+  } else {
+    if (settings.sampleRate > 0) measured.sampleRate = settings.sampleRate;
+    if (settings.channelCount > 0)
+      measured.channelCount = settings.channelCount;
+  }
+  return { ...measured, ...extra };
+}
+
 function ended(
   track: MediaStreamTrack,
   slot: TrackSlot,
   shouldFire: boolean,
 ): void {
   if (slot.ended) return;
+  slot.final ??= liveSettings(slot);
   slot.ended = true;
   if (shouldFire) fire(track, new Event("ended"));
   for (const stream of slot.streams) {
@@ -282,6 +303,7 @@ export class MediaStreamTrack extends EventTarget {
       enabled: true,
       muted: (state & STATE_MUTED) !== 0,
       ended: (state & STATE_ENDED) !== 0,
+      final: null,
       contentHint: "",
       constraints: init?.constraints ?? {},
       init: init ?? {},
@@ -357,6 +379,7 @@ export class MediaStreamTrack extends EventTarget {
     copied.enabled = slot.enabled;
     copied.muted = slot.muted;
     copied.ended = slot.ended;
+    copied.final = slot.final;
     copied.contentHint = slot.contentHint;
     copied.constraints = structuredClone(slot.constraints);
     return copy;
@@ -365,6 +388,7 @@ export class MediaStreamTrack extends EventTarget {
   stop(): void {
     const slot = trackSlot(this);
     if (slot.ended) return;
+    slot.final = liveSettings(slot);
     tracks().stop(slot.id);
     ended(this, slot, false);
   }
@@ -379,29 +403,12 @@ export class MediaStreamTrack extends EventTarget {
 
   getSettings(): Record<string, unknown> {
     const slot = trackSlot(this);
-    const extra = slot.init.settings?.() ?? {};
-    if (slot.ended) {
-      const inherent: Record<string, unknown> = {};
-      for (const key of INHERENT)
-        if (extra[key] !== undefined) inherent[key] = extra[key];
-      return inherent;
-    }
-    const settings = tracks().settings(slot.id);
-    if (slot.kind === "video") {
-      const measured: Record<string, unknown> = {};
-      if (settings.width > 0 && settings.height > 0) {
-        measured.width = settings.width;
-        measured.height = settings.height;
-        measured.aspectRatio = settings.width / settings.height;
-      }
-      if (settings.frameRate > 0) measured.frameRate = settings.frameRate;
-      return { ...measured, ...extra };
-    }
-    const measured: Record<string, unknown> = {};
-    if (settings.sampleRate > 0) measured.sampleRate = settings.sampleRate;
-    if (settings.channelCount > 0)
-      measured.channelCount = settings.channelCount;
-    return { ...measured, ...extra };
+    if (!slot.ended) return liveSettings(slot);
+    const settings = slot.final ?? liveSettings(slot);
+    if (slot.kind !== "video") return { ...settings };
+    return Object.fromEntries(
+      Object.entries(settings).filter(([key]) => !LIVE_VIDEO.has(key)),
+    );
   }
 
   async applyConstraints(constraints?: unknown): Promise<undefined> {
