@@ -151,23 +151,13 @@ export function pluralData(tables: Tables, tag: string): unknown {
   return lookup(tables.plurals(), tag) ?? null;
 }
 
-const WITHOUT_BROWSER_RULES = new Set([
-  "cv",
-  "ie",
-  "kok",
-  "kok-Latn",
-  "sgs",
-  "tg",
-  "und",
-]);
-
 function rulesFor(
   plurals: Lookup<unknown>,
   tag: string,
 ): LocaleEntry | undefined {
   for (const candidate of chain(tag)) {
     const index = plurals.locales[candidate];
-    if (index != null && !WITHOUT_BROWSER_RULES.has(candidate))
+    if (index != null && candidate !== "und")
       return { data: plurals.entries[index], locale: candidate };
   }
   return undefined;

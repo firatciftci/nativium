@@ -45,7 +45,26 @@ int32_t uloc_forLanguageTag(const char *tag, char *locale, int32_t capacity, int
 const char *uloc_toUnicodeLocaleType(const char *keyword, const char *value);
 const char *uloc_toLegacyType(const char *keyword, const char *value);
 
+typedef struct UPluralRules UPluralRules;
+typedef struct UNumberFormatter UNumberFormatter;
+typedef struct UFormattedNumber UFormattedNumber;
+
+typedef enum {
+  UPLURAL_TYPE_CARDINAL = 0,
+  UPLURAL_TYPE_ORDINAL = 1,
+} UPluralType;
+
+UPluralRules *uplrules_openForType(const char *locale, UPluralType type, UErrorCode *status);
+UEnumeration *uplrules_getKeywords(const UPluralRules *rules, UErrorCode *status);
+int32_t uplrules_selectFormatted(const UPluralRules *rules, const UFormattedNumber *number, UChar *keyword, int32_t capacity, UErrorCode *status);
+UNumberFormatter *unumf_openForSkeletonAndLocale(const UChar *skeleton, int32_t length, const char *locale, UErrorCode *status);
+UFormattedNumber *unumf_openResult(UErrorCode *status);
+void unumf_formatDecimal(const UNumberFormatter *formatter, const char *value, int32_t length, UFormattedNumber *result, UErrorCode *status);
+
 static NSMutableArray<NSValue *> *collators;
+static NSMutableDictionary<NSString *, NSValue *> *pluralRules;
+static NSMutableDictionary<NSString *, NSValue *> *pluralFormatters;
+static UFormattedNumber *pluralNumber;
 static NSMutableDictionary<NSString *, NSString *> *opened;
 
 static NSString *availableLocales(int32_t (*countAvailable)(void), const char *(*getAvailable)(int32_t)) {
@@ -159,11 +178,81 @@ static NSString *sortKey(const UCollator *collator, NSString *text) {
   return [[NSString alloc] initWithCharactersNoCopy:out length:count freeWhenDone:YES];
 }
 
+static void *_Nullable cached(NSMutableDictionary<NSString *, NSValue *> *cache, NSString *key, void *_Nullable (^open)(void)) {
+  NSValue *value = cache[key];
+  if (value == nil) {
+    value = [NSValue valueWithPointer:open()];
+    cache[key] = value;
+  }
+  return value.pointerValue;
+}
+
+static UPluralRules *_Nullable pluralRulesFor(NSString *tag, BOOL isOrdinal) {
+  NSString *key = [NSString stringWithFormat:@"%@ %d", tag, isOrdinal];
+  return cached(pluralRules, key, ^void *(void) {
+    char locale[LOCALE_CAPACITY];
+    UErrorCode status = U_ZERO_ERROR;
+    uloc_forLanguageTag(tag.UTF8String, locale, sizeof locale, NULL, &status);
+    UPluralRules *rules = uplrules_openForType(locale, isOrdinal ? UPLURAL_TYPE_ORDINAL : UPLURAL_TYPE_CARDINAL, &status);
+    return U_SUCCESS(status) ? rules : NULL;
+  });
+}
+
+static NSString *pluralKeywords(NSString *tag, NSString *type) {
+  UPluralRules *rules = pluralRulesFor(tag, [type isEqualToString:@"o"]);
+  if (rules == NULL) return @"";
+  NSMutableArray<NSString *> *keywords = [NSMutableArray array];
+  UErrorCode status = U_ZERO_ERROR;
+  UEnumeration *values = uplrules_getKeywords(rules, &status);
+  for (;;) {
+    const char *value = U_SUCCESS(status) ? uenum_next(values, NULL, &status) : NULL;
+    if (value == NULL) break;
+    [keywords addObject:@(value)];
+  }
+  if (values != NULL) uenum_close(values);
+  NSData *data = [NSJSONSerialization dataWithJSONObject:keywords options:0 error:nil];
+  return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+static NSString *pluralCategory(NSString *tag, NSString *request) {
+  NSArray<NSString *> *parts = [request componentsSeparatedByString:@" "];
+  if (parts.count != 3) return @"";
+  UPluralRules *rules = pluralRulesFor(tag, [parts[0] isEqualToString:@"o"]);
+  NSString *value = parts[2];
+  NSRange point = [value rangeOfString:@"."];
+  NSUInteger digits = point.location == NSNotFound ? 0 : value.length - NSMaxRange(point);
+  NSString *skeleton = [parts[1] integerValue] > 0 ? @"compact-short"
+                       : digits == 0               ? @"precision-integer"
+                                                   : [@"." stringByPaddingToLength:digits + 1 withString:@"0" startingAtIndex:0];
+  UNumberFormatter *formatter = cached(pluralFormatters, [NSString stringWithFormat:@"%@ %@", tag, skeleton], ^void *(void) {
+    char locale[LOCALE_CAPACITY];
+    UErrorCode status = U_ZERO_ERROR;
+    uloc_forLanguageTag(tag.UTF8String, locale, sizeof locale, NULL, &status);
+    unichar wide[32];
+    [skeleton getCharacters:wide range:NSMakeRange(0, MIN(skeleton.length, 32))];
+    UNumberFormatter *opened = unumf_openForSkeletonAndLocale(wide, (int32_t)MIN(skeleton.length, 32), locale, &status);
+    return U_SUCCESS(status) ? opened : NULL;
+  });
+  if (rules == NULL || formatter == NULL) return @"";
+  UErrorCode status = U_ZERO_ERROR;
+  if (pluralNumber == NULL) pluralNumber = unumf_openResult(&status);
+  const char *decimal = value.UTF8String;
+  unumf_formatDecimal(formatter, decimal, (int32_t)strlen(decimal), pluralNumber, &status);
+  UChar keyword[16];
+  int32_t length = uplrules_selectFormatted(rules, pluralNumber, keyword, 16, &status);
+  if (U_FAILURE(status)) return @"";
+  return [NSString stringWithCharacters:keyword length:(NSUInteger)length];
+}
+
 NSString *_Nullable SNIntlICUData(NSString *kind, NSString *tag, NSString *request) {
   if (collators == nil) {
     collators = [NSMutableArray array];
     opened = [NSMutableDictionary dictionary];
+    pluralRules = [NSMutableDictionary dictionary];
+    pluralFormatters = [NSMutableDictionary dictionary];
   }
+  if ([kind isEqualToString:@"pluralKeywords"]) return pluralKeywords(tag, request);
+  if ([kind isEqualToString:@"plural"]) return pluralCategory(tag, request);
   if ([kind isEqualToString:@"collatorLocales"]) return availableLocales(ucol_countAvailable, ucol_getAvailable);
   if ([kind isEqualToString:@"locales"]) return availableLocales(uloc_countAvailable, uloc_getAvailable);
   if ([kind isEqualToString:@"collator"]) {
