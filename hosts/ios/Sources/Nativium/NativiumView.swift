@@ -59,7 +59,10 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   private var sweep: FrameProbe?
   private var core: OpaquePointer
   private var staleCaptures: Set<UInt32> = []
-  private var engine: SNEngine?
+  private var engine: SNEngine? {
+    didSet { inspector.engine = engine }
+  }
+  nonisolated let inspector = Inspector()
   private var script: (data: Data, sourceURL: String)?
   private var isEvaluated = false
   private var isDrawn = false

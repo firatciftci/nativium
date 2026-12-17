@@ -7,7 +7,15 @@ import type {
   XcodegenTarget,
 } from "@nativium/core/internal/specs";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
@@ -807,12 +815,33 @@ export function devBuildSettings(phone?: Phone): Array<string> {
       ];
 }
 
+export function debuggerPackage(directory: string, project: string): string {
+  if (
+    !existsSync(
+      path.join(directory, "Frameworks", "hermes-cdp", "hermesvm.xcframework"),
+    )
+  )
+    return directory;
+  const overlay = path.join(project, "package");
+  rmSync(overlay, { recursive: true, force: true });
+  mkdirSync(overlay, { recursive: true });
+  for (const entry of readdirSync(directory))
+    if (entry !== ".build" && entry !== ".swiftpm")
+      symlinkSync(path.join(directory, entry), path.join(overlay, entry));
+  writeFileSync(path.join(overlay, "CDP"), "");
+  return overlay;
+}
+
 async function buildIosDevShell(shell: Shell, phone?: Phone): Promise<string> {
   const ios = host("ios");
   await prepare(ios, shell);
   const project = path.join(shell.root, ".nativium", "dev-ios");
   await devEngine(path.join(project, "engine"));
-  generate(shell, ios, project);
+  generate(
+    shell,
+    { ...ios, directory: debuggerPackage(ios.directory, project) },
+    project,
+  );
   xcodebuild(shell, project, "Debug", [...devBuildSettings(phone), "build"]);
   return path.join(
     project,

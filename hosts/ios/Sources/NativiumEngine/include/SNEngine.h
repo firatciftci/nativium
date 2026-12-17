@@ -163,6 +163,7 @@ NS_SWIFT_UI_ACTOR
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolledNow(_:x:y:));
 - (void)scrollEnded:(uint32_t)target NS_SWIFT_NAME(scrollEnded(_:));
 - (void)receive:(NSString *)text;
+- (BOOL)inspect:(NSString *)text;
 - (void)wake;
 - (void)setViewportWidth:(double)width height:(double)height NS_SWIFT_NAME(setViewport(width:height:));
 - (void)resized;
