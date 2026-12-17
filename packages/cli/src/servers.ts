@@ -100,9 +100,7 @@ export function projectServers(from: string): {
 } {
   let current = from;
   for (;;) {
-    const servers = liveServers(current).toSorted(
-      (a, b) => b.started - a.started,
-    );
+    const servers = liveServers(current).toReversed();
     if (servers.length > 0) return { root: current, servers };
     const parent = path.dirname(current);
     if (parent === current) return { root: from, servers: [] };

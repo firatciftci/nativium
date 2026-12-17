@@ -23,6 +23,7 @@ type Shot = {
   tolerated: Array<Rect>;
   emulated: Array<[number, number, string]>;
   android: Array<[number, number, string]>;
+  safari: Array<number>;
   hit?: string;
   toasted?: string;
   composited?: Buffer;
@@ -279,7 +280,6 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe mp"><i></i><b></b></div>
 <div class="probe pix"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=" alt=""><i></i><b></b></div>
 <div class="probe crisp"><svg width="24" height="24"><defs><marker id="sn-dot" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse"><rect width="4" height="4" fill="rgb(200 30 30)" /></marker></defs><rect x="1.3" y="1.6" width="9.4" height="9.2" fill="rgb(40 40 40)" shape-rendering="crispEdges" /><polyline points="13 4 21 4 21 12" fill="none" stroke="rgb(30 60 200)" stroke-width="2" marker-mid="url(#sn-dot)" /><rect x="3" y="14" width="18" height="7" fill="rgb(30 200 60)" stroke="rgb(40 40 40)" stroke-width="3" style="paint-order: stroke" /></svg></div>
-<div class="probe cs"><b class="squircle"></b><b class="bevel"></b><b class="scoop"></b><b class="clip"><i></i></b></div>
 <div class="probe ocm"><i><b></b></i><u><b></b></u></div>
 <div class="probe lsi"><ul><li></li></ul></div>
 <div class="probe bga"><i></i><u id="sn-local"><b></b></u></div>
@@ -290,6 +290,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe bio"><i></i><u></u></div>
 <div class="probe rb">X<ruby>X<rt>XXXXXX</rt></ruby>X<br><ruby class="under">XX<rt>XXXXXXXX</rt></ruby></div>
 <div class="probe il">XX X X</div>
+<div class="probe cs"><b class="squircle"></b><b class="bevel"></b><b class="scoop"></b><b class="clip"><i></i></b></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
@@ -395,6 +396,15 @@ const TOLERATED_SHIFT = {
     "the markers of the 15px vertical lists in probe 25 may sit 1 device pixel off on iOS, because Chromium's 15% ascent adjustment lets the override reach a 44 or 46 device-pixel ascent at 15px but not Safari's 45",
 };
 
+const SAFARI_METRICS = [
+  ".lines",
+  ".marks",
+  ".scrolled",
+  ".vmarks",
+  ".lsi",
+  ".fl",
+];
+
 const MEASURE = `JSON.stringify({
   dpr: devicePixelRatio,
   width: innerWidth,
@@ -402,26 +412,15 @@ const MEASURE = `JSON.stringify({
   lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [[index, "lacks this feature"]] : Number(navigator.userAgent.split("Chrome/")[1]?.split(".")[0] ?? 999) < 159 ? Object.entries(${JSON.stringify(CHROME_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, reason]) => [index, reason]) : []),
   emulated: (() => { try { const gl = document.createElement("canvas").getContext("webgl"); const info = gl?.getExtension("WEBGL_debug_renderer_info"); return info != null && String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).includes("SwiftShader"); } catch { return false; } })() ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(EMULATOR_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, limit]) => [index, limit, "emulator GPU"])) : [],
   android: navigator.userAgent.includes("Android") ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(ANDROID_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, [limit, kind]]) => [index, limit, kind])) : [],
+  safari: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(${JSON.stringify(SAFARI_METRICS.join(", "))}) ? [index] : []),
   tolerated: [...document.querySelectorAll(${JSON.stringify(Object.keys(TOLERATED_SHIFT).join(", "))})].map((item) => { const r = item.getBoundingClientRect(); const top = item.parentElement.getBoundingClientRect().y; const end = item.querySelector("i").getBoundingClientRect().y; return { x: r.x, y: top, width: r.width, height: end - top }; }),
 })`;
-
-const SAFARI_METRICS = new Map<number, string>([
-  [5, "text metrics: Safari on iOS"],
-  [10, "text metrics: Safari on iOS"],
-  [11, "text metrics: Safari on iOS"],
-  [12, "text metrics: Safari on iOS"],
-  [13, "text metrics: Safari on iOS"],
-  [25, "text metrics: Safari on iOS"],
-  [26, "text metrics: Safari on iOS"],
-  [46, "text metrics: Safari on iOS"],
-  [51, "text metrics: Safari on iOS"],
-]);
 
 const withSafariMetrics = (dpr: number): string => String.raw`(() => {
   const probes = [...document.querySelectorAll("#sn-paint .probe")];
   const sizes = new Set();
-  for (const index of ${JSON.stringify([...SAFARI_METRICS.keys()])}) {
-    for (const element of [probes[index], ...probes[index].querySelectorAll("*")]) {
+  for (const probe of probes.filter((element) => element.matches(${JSON.stringify(SAFARI_METRICS.join(", "))}))) {
+    for (const element of [probe, ...probe.querySelectorAll("*")]) {
       const style = getComputedStyle(element);
       if (!style.fontFamily.includes("sans-serif")) continue;
       const size = parseFloat(style.fontSize);
@@ -1017,9 +1016,9 @@ try {
       actual.dpr,
       metrics.tolerated,
     );
-    for (const [index, reason] of SAFARI_METRICS)
+    for (const index of metrics.safari)
       lines[index] =
-        `${adjusted[index]} against Chromium with ${reason} (${lines[index]} without)`;
+        `${adjusted[index]} against Chromium with text metrics: Safari on iOS (${lines[index]} without)`;
   }
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
