@@ -1,9 +1,11 @@
+import { reportFamily } from "#native/linked";
 import type { IndexedDBGlobals } from "./parts/indexeddb/indexeddb.ts";
 import "./early-globals.ts";
 import { Cache, CacheStorage, createCacheStorage } from "./caches.ts";
 import { native } from "./common.ts";
 import { define, defineLazily } from "./define.ts";
 import { exposeInterfaces } from "./idl.ts";
+import { hasPart } from "./part-loader.ts";
 import { part } from "./parts.ts";
 import { serveEngine } from "./storage-server.ts";
 import {
@@ -59,10 +61,12 @@ if (native?.baseURL != null)
 const dataStore = hostDataStore(origin);
 if (dataStore != null) {
   const engine: { indexedDB: IndexedDBGlobals | null } = { indexedDB: null };
-  const indexedDB = (): IndexedDBGlobals =>
-    (engine.indexedDB ??= part("indexeddb").createIndexedDB(dataStore));
+  const indexedDB = (): IndexedDBGlobals => {
+    reportFamily("indexeddb");
+    return (engine.indexedDB ??= part("indexeddb").createIndexedDB(dataStore));
+  };
   const caches = createCacheStorage(dataStore);
-  defineLazily(INDEXEDDB_GLOBALS, indexedDB);
+  if (hasPart("indexeddb")) defineLazily(INDEXEDDB_GLOBALS, indexedDB);
   define("caches", caches);
   serveEngine({ indexedDB, caches });
   define("CacheStorage", CacheStorage);

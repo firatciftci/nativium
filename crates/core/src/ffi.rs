@@ -3314,7 +3314,38 @@ pub unsafe extern "C" fn sn_rounded_dashes(
 ) -> SnRoundedDashes {
     let rect = unsafe { std::ptr::read(rect.cast::<[f32; 4]>()) };
     let radii = unsafe { std::ptr::read(radii.cast::<[f32; 8]>()) };
-    let Some(dashes) = paint::rounded_dashes(dotted, thickness, rect, radii, scale) else {
+    dashes_out(paint::rounded_dashes(dotted, thickness, rect, radii, scale))
+}
+
+/// The dashes or dots of a dashed or dotted border whose corners have a `corner-shape` other than
+/// `round`, laid along the border's contour inset by `insets`, as `sn_rounded_dashes` returns them.
+///
+/// # Safety
+/// `rect` must point to four floats (x, y, width, height of the border box), `radii` to eight
+/// (its corner radii, x then y, from the top left clockwise), `shapes` to four (each corner's
+/// superellipse curvature), and `insets` to four (top, right, bottom, left), in units that `scale`
+/// turns into device pixels.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_contoured_dashes(
+    dotted: bool,
+    thickness: f32,
+    rect: *const f32,
+    radii: *const f32,
+    shapes: *const f32,
+    insets: *const f32,
+    scale: f32,
+) -> SnRoundedDashes {
+    let rect = unsafe { std::ptr::read(rect.cast::<[f32; 4]>()) };
+    let radii = unsafe { std::ptr::read(radii.cast::<[f32; 8]>()) };
+    let shapes = unsafe { std::ptr::read(shapes.cast::<[f32; 4]>()) };
+    let insets = unsafe { std::ptr::read(insets.cast::<[f32; 4]>()) };
+    dashes_out(paint::contoured_dashes(
+        dotted, thickness, rect, radii, shapes, insets, scale,
+    ))
+}
+
+fn dashes_out(dashes: Option<paint::RoundedDashes>) -> SnRoundedDashes {
+    let Some(dashes) = dashes else {
         return SnRoundedDashes {
             kind: 0,
             data: std::ptr::null(),

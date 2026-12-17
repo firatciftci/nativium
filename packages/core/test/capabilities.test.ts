@@ -50,6 +50,30 @@ it("finds WebGL through getContext and its globals", () => {
   expect(families("canvas.getContext(`experimental-webgl`);")).toEqual(["gl"]);
   expect(families("x instanceof WebGLRenderingContext;")).toEqual(["gl"]);
   expect(families('canvas.getContext("2d"); canvas.getContext(kind);')).toEqual(
+    ["canvas"],
+  );
+});
+
+function found(code: string): Array<string> {
+  return [...new Set(families(code))];
+}
+
+it("finds canvas, IndexedDB, Web Crypto, and XPath through their globals, members, and elements", () => {
+  expect(found('document.createElement("canvas");')).toEqual(["canvas"]);
+  expect(found("var root = $.from_html(`<canvas></canvas>`);")).toEqual([
+    "canvas",
+  ]);
+  expect(found("new OffscreenCanvas(1, 1);")).toEqual(["canvas"]);
+  expect(found('indexedDB.open("db");')).toEqual(["indexeddb"]);
+  expect(found("IDBKeyRange.only(1);")).toEqual(["indexeddb"]);
+  expect(found('crypto.subtle.digest("SHA-256", data);')).toEqual([
+    "web-crypto",
+  ]);
+  expect(found("const { subtle } = globalThis.crypto;")).toEqual([
+    "web-crypto",
+  ]);
+  expect(found('document.evaluate("//p", document);')).toEqual(["xpath"]);
+  expect(found("crypto.getRandomValues(bytes); crypto.randomUUID();")).toEqual(
     [],
   );
 });
@@ -140,5 +164,9 @@ it("names the family when a release build left out a part it never linked", () =
     /add "audio" to capabilities\.include in nativium\(\)/,
   );
   expect(() => part("urlpattern")).toThrow(/could not load/);
+  expect(() => part("subtle")).toThrow(/could not load/);
+  expect(() => part("canvas")).toThrow(
+    /add "canvas" to capabilities\.include in nativium\(\)/,
+  );
   Reflect.deleteProperty(globalThis, "__nativium");
 });

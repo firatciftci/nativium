@@ -3308,6 +3308,7 @@ pub fn dashed_side_clips(side: usize, widths: [f32; 4], styles: [u8; 4], colors:
 enum Piece {
     Line([f32; 2], [f32; 2]),
     Conic([f32; 2], [f32; 2], [f32; 2]),
+    Cubic([f32; 2], [f32; 2], [f32; 2], [f32; 2]),
 }
 
 impl Piece {
@@ -3322,6 +3323,14 @@ impl Piece {
                 [
                     (wa * a[0] + wb * b[0] + wc * c[0]) / denominator,
                     (wa * a[1] + wb * b[1] + wc * c[1]) / denominator,
+                ]
+            }
+            Piece::Cubic(a, b, c, d) => {
+                let s = 1.0 - t;
+                let (wa, wb, wc, wd) = (s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t);
+                [
+                    wa * a[0] + wb * b[0] + wc * c[0] + wd * d[0],
+                    wa * a[1] + wb * b[1] + wc * c[1] + wd * d[1],
                 ]
             }
         }
@@ -3366,7 +3375,7 @@ impl Measured {
                 Piece::Line(a, b) => {
                     split(piece, index, (0.0, a), (1.0, b), &mut spans, &mut length)
                 }
-                Piece::Conic(a, _, c) => {
+                Piece::Conic(a, _, c) | Piece::Cubic(a, _, _, c) => {
                     split(piece, index, (0.0, a), (1.0, c), &mut spans, &mut length);
                 }
             }
@@ -3407,20 +3416,78 @@ pub fn rounded_dashes(
     let [x, y, width, height] = rect.map(|value| value * scale);
     let [tlx, tly, trx, try_, brx, bry, blx, bly] = radii.map(|value| value * scale);
     let (right, bottom) = (x + width, y + height);
-    let measured = Measured::new(vec![
-        Piece::Line([x + tlx, y], [right - trx, y]),
-        Piece::Conic([right - trx, y], [right, y], [right, y + try_]),
-        Piece::Line([right, y + try_], [right, bottom - bry]),
-        Piece::Conic(
-            [right, bottom - bry],
-            [right, bottom],
-            [right - brx, bottom],
-        ),
-        Piece::Line([right - brx, bottom], [x + blx, bottom]),
-        Piece::Conic([x + blx, bottom], [x, bottom], [x, bottom - bly]),
-        Piece::Line([x, bottom - bly], [x, y + tly]),
-        Piece::Conic([x, y + tly], [x, y], [x + tlx, y]),
-    ]);
+    dashes_along(
+        dotted,
+        thickness,
+        scale,
+        vec![
+            Piece::Line([x + tlx, y], [right - trx, y]),
+            Piece::Conic([right - trx, y], [right, y], [right, y + try_]),
+            Piece::Line([right, y + try_], [right, bottom - bry]),
+            Piece::Conic(
+                [right, bottom - bry],
+                [right, bottom],
+                [right - brx, bottom],
+            ),
+            Piece::Line([right - brx, bottom], [x + blx, bottom]),
+            Piece::Conic([x + blx, bottom], [x, bottom], [x, bottom - bly]),
+            Piece::Line([x, bottom - bly], [x, y + tly]),
+            Piece::Conic([x, y + tly], [x, y], [x + tlx, y]),
+        ],
+    )
+}
+
+pub fn contoured_dashes(
+    dotted: bool,
+    thickness: f32,
+    rect: [f32; 4],
+    radii: [f32; 8],
+    shapes: [f32; 4],
+    insets: [f32; 4],
+    scale: f32,
+) -> Option<RoundedDashes> {
+    let device = |point: [f32; 2]| point.map(|value| value * scale);
+    let mut pieces = Vec::new();
+    let (mut start, mut at) = ([0.0; 2], [0.0; 2]);
+    for segment in crate::contour::path_from(rect, radii, shapes, insets, 0) {
+        match segment {
+            crate::contour::Segment::Move(point) => {
+                start = device(point);
+                at = start;
+            }
+            crate::contour::Segment::Line(point) => {
+                pieces.push(Piece::Line(at, device(point)));
+                at = device(point);
+            }
+            crate::contour::Segment::Cubic(b, c, d) => {
+                pieces.push(Piece::Cubic(at, device(b), device(c), device(d)));
+                at = device(d);
+            }
+            crate::contour::Segment::Close => {
+                pieces.push(Piece::Line(at, start));
+                at = start;
+            }
+        }
+    }
+    let reversed = pieces
+        .into_iter()
+        .rev()
+        .map(|piece| match piece {
+            Piece::Line(a, b) => Piece::Line(b, a),
+            Piece::Conic(a, b, c) => Piece::Conic(c, b, a),
+            Piece::Cubic(a, b, c, d) => Piece::Cubic(d, c, b, a),
+        })
+        .collect();
+    dashes_along(dotted, thickness, scale, reversed)
+}
+
+fn dashes_along(
+    dotted: bool,
+    thickness: f32,
+    scale: f32,
+    pieces: Vec<Piece>,
+) -> Option<RoundedDashes> {
+    let measured = Measured::new(pieces);
     let length = measured.length;
     let dash = device_dash(dotted, (thickness * scale).round(), length.trunc(), true)?;
     let [on, off] = dash.intervals;

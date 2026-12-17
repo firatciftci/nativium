@@ -1,6 +1,7 @@
 import type { Parts } from "./parts.ts";
 import { markPlatform } from "./clone.ts";
 import { exposeInterfaces } from "./idl.ts";
+import { hasPart } from "./part-loader.ts";
 import { isPartLoaded, part, whenPartLoads } from "./parts.ts";
 
 export function define(name: string, value: unknown): void {
@@ -54,6 +55,7 @@ export function defineFrom<Name extends keyof Parts>(
   globals: Array<keyof Parts[Name]>,
   shouldReplace = false,
 ): void {
+  if (!hasPart(name)) return;
   const names = shouldReplace
     ? globals
     : globals.filter((key) => !Reflect.has(globalThis, key));
