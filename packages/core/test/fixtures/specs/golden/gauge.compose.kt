@@ -7,10 +7,12 @@ import dev.nativium.DOMException
 import dev.nativium.JSFunction
 import dev.nativium.JSONValue
 import dev.nativium.NativeModule
+import dev.nativium.NativeNode
 import dev.nativium.NativeObject
 import dev.nativium.NativeReader
 import dev.nativium.NativeRecord
 import dev.nativium.NativeResult
+import dev.nativium.NativeSurface
 import dev.nativium.NativeWriter
 import dev.nativium.nativeEnum
 import kotlinx.coroutines.flow.Flow
@@ -48,15 +50,19 @@ data class GaugeProps(
   val level: Double,
   val tone: GaugeTone,
   val caption: String? = null,
+  val legend: NativeSurface? = null,
+  val pointer: NativeNode? = null,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.f64(this.level)
     w.u8(this.tone.ordinal)
     w.optional(this.caption) { x1 -> this.string(x1) }
+    w.optional(this.legend) { x1 -> this.unsupported() }
+    w.optional(this.pointer) { x1 -> this.unsupported() }
   }
 
   companion object {
-    fun read(r: NativeReader): GaugeProps = GaugeProps(level = r.f64(), tone = nativeEnum(GaugeTone.entries, r.u8()), caption = r.optional { this.string() })
+    fun read(r: NativeReader): GaugeProps = GaugeProps(level = r.f64(), tone = nativeEnum(GaugeTone.entries, r.u8()), caption = r.optional { this.string() }, legend = r.optional { this.surface() }, pointer = r.optional { this.node() })
   }
 }
 
@@ -75,7 +81,7 @@ data class GaugeSize(
 }
 
 /** A gauge drawn by the platform. */
-abstract class GaugeSpec : NativeModule("Gauge", "0fed3394241b7661") {
+abstract class GaugeSpec : NativeModule("Gauge", "dafb5219e2678fc4") {
   final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(DI)V", "(DD)V", "", "", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
@@ -191,9 +197,11 @@ value class GaugeChanges(val bits: Int) {
   val level: Boolean get() = bits and 1 != 0
   val tone: Boolean get() = bits and 2 != 0
   val caption: Boolean get() = bits and 4 != 0
+  val legend: Boolean get() = bits and 8 != 0
+  val pointer: Boolean get() = bits and 16 != 0
 
   companion object {
-    val All = GaugeChanges(7)
+    val All = GaugeChanges(31)
   }
 }
 

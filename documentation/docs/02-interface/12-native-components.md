@@ -28,7 +28,7 @@ import "@nativium/ui/baseline.css";
 | `<nv-popover>`, `<nv-tooltip>`, `<nv-link-preview>` | a popover            | a popup window  | a popover                                |
 | `<nv-combobox>`                                     | a popover            | a popover       | a popover                                |
 
-You style each element with your own classes; they win over the baseline because its selectors have no specificity. If you leave the baseline out, the elements keep their behavior and draw nothing of their own. The platform draws the container, with its corners and shadow, and the dim behind it. The element's background color fills the container, but its own position, margins, borders, and shadow don't apply. You style the pieces inside an element, such as the sheet's handle, with `::part()` (for example, `nv-sheet::part(handle)`).
+You style each element with your own classes; they win over the baseline because its selectors have no specificity. If you leave the baseline out, the elements keep their behavior and draw nothing of their own. The platform draws the container, with its corners and shadow, and the dim behind it. The element's background color fills the container, but its own position, margins, borders, and shadow don't apply. You style the pieces inside an element, such as the sheet's handle, with `::part()` (for example, `nv-sheet::part(handle)`). The dim behind a dialog or a sheet is its `::backdrop`, so you style it with `nv-dialog::part(dialog)::backdrop` or `nv-sheet::part(dialog)::backdrop`.
 
 ## Dialogs and sheets
 

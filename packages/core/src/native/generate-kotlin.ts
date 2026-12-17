@@ -65,6 +65,12 @@ export function kotlinType(type: SpecType): string {
     case "file": {
       return "BlobRef";
     }
+    case "element": {
+      return "NativeSurface";
+    }
+    case "node": {
+      return "NativeNode";
+    }
     case "object": {
       return `${type.name}Spec`;
     }
@@ -136,6 +142,12 @@ function read(type: SpecType, r = "r"): string {
     }
     case "object": {
       return `${r}.obj<${type.name}Spec>()`;
+    }
+    case "element": {
+      return `${r}.surface()`;
+    }
+    case "node": {
+      return `${r}.node()`;
     }
     case "enum": {
       return `nativeEnum(${type.name}.entries, ${r}.u8())`;
@@ -779,7 +791,7 @@ export function generateKotlin(
   const parts = [
     `// Generated from ${source} by Nativium. Edits are overwritten.\npackage ${KOTLIN_PACKAGE}`,
     [
-      "import androidx.annotation.Keep\nimport dev.nativium.BlobRef\nimport dev.nativium.DOMException\nimport dev.nativium.JSFunction\nimport dev.nativium.JSONValue\nimport dev.nativium.NativeModule\nimport dev.nativium.NativeObject\nimport dev.nativium.NativeReader\nimport dev.nativium.NativeRecord\nimport dev.nativium.NativeResult\nimport dev.nativium.NativeWriter\nimport dev.nativium.nativeEnum\nimport kotlinx.coroutines.flow.Flow",
+      "import androidx.annotation.Keep\nimport dev.nativium.BlobRef\nimport dev.nativium.DOMException\nimport dev.nativium.JSFunction\nimport dev.nativium.JSONValue\nimport dev.nativium.NativeModule\nimport dev.nativium.NativeNode\nimport dev.nativium.NativeObject\nimport dev.nativium.NativeReader\nimport dev.nativium.NativeRecord\nimport dev.nativium.NativeResult\nimport dev.nativium.NativeSurface\nimport dev.nativium.NativeWriter\nimport dev.nativium.nativeEnum\nimport kotlinx.coroutines.flow.Flow",
       ...(spec.view == null ? [] : [VIEW_IMPORTS]),
       ...(implementer?.kind === "compose" ? [COMPOSE_IMPORTS] : []),
     ].join("\n"),

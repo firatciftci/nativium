@@ -109,6 +109,19 @@ public class NativeReader internal constructor(private val buffer: ByteBuffer, p
     return modules.objectOf(handle) ?: throw DOMException.invalidState("the native object was released")
   }
 
+  public fun surface(): NativeSurface {
+    val id = f64()
+    val modules = owner ?: throw DOMException.invalidState("an element can only cross during a module call")
+    if (id < 0) throw DOMException.data("the element isn't in this document")
+    return modules.view.surface(id.toInt())
+  }
+
+  public fun node(): NativeNode {
+    val id = f64()
+    if (id < 0) throw DOMException.data("the element isn't in this document")
+    return NativeNode(id.toInt())
+  }
+
   public inline fun <reified T : NativeObject> obj(): T =
     objectAt() as? T ?: throw DOMException.data("expected a ${T::class.java.simpleName}")
 
@@ -350,6 +363,8 @@ public class BlobRef(
     BlobRef(type, data, name, lastModified)
 }
 
+public data class NativeNode(val id: Int)
+
 public abstract class NativeObject {
   internal var nativeHandle = 0.0
   internal var nativeBase = 0
@@ -401,6 +416,23 @@ public abstract class NativeObject {
     view.requestLayout()
     val density = view.resources.displayMetrics.density.toDouble()
     return view.measuredWidth / density to view.measuredHeight / density
+  }
+
+  protected fun nativePresenter(): android.app.Activity? {
+    var context = nativeOwner?.view?.context
+    while (context is android.content.ContextWrapper) {
+      if (context is android.app.Activity) return context
+      context = context.baseContext
+    }
+    return null
+  }
+
+  protected fun nativeAnchor(node: NativeNode): Pair<android.graphics.Rect, View>? {
+    val view = nativeOwner?.view?.nodeView(node.id) ?: return null
+    if (!view.isAttachedToWindow) return null
+    val origin = IntArray(2)
+    view.getLocationInWindow(origin)
+    return android.graphics.Rect(origin[0], origin[1], origin[0] + view.width, origin[1] + view.height) to view
   }
 
   protected fun nativeFailed(error: Throwable) {

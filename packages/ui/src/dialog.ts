@@ -15,9 +15,6 @@ dialog {
   color: inherit;
   ${BOX.map((property) => `${property}: inherit;`).join("\n  ")}
 }
-dialog::backdrop {
-  background: var(--nv-backdrop, rgb(0 0 0 / 0.1));
-}
 dialog[data-nativium-surface] {
   width: auto;
   height: auto;

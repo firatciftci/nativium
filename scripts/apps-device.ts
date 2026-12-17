@@ -370,6 +370,11 @@ const APPS: Record<string, App> = {
               "true",
             ),
             reads(platform === "android" ? /"Volume"/ : /"embedded"/),
+            shows(
+              '(() => { const card = document.querySelector("native-card").getBoundingClientRect(); return document.querySelector("#note").dataset.nativiumSurface === "fill" && card.height > 40 ? true : JSON.stringify([card.width, card.height]); })()',
+              "true",
+            ),
+            reads(/Notes from the page/),
             acts(
               ["eval", 'document.querySelector("native-volume").reset()'],
               'document.querySelector(".volume").textContent',

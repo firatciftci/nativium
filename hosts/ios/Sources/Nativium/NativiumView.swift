@@ -73,10 +73,11 @@ private let measureView: SnMeasureView = {
     control: { [unowned self] in renderer.view($0)?.control },
     keep: { [unowned self] in renderer.keep($0) },
     embedded: { [unowned self] in embedded($0) },
-    container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
+    container: { [unowned self] surface in surface == noNode ? self : surfaceContainer(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
   private var staleCaptures: Set<UInt32> = []
+  private let embeddedSurfaces = NSMapTable<NSNumber, NativeSurface>.strongToWeakObjects()
   private var engine: SNEngine? {
     didSet { inspector.engine = engine }
   }
@@ -515,6 +516,7 @@ private let measureView: SnMeasureView = {
       pendingFocus = nil
       focusKeepingSelection(control)
     }
+    for surface in embeddedSurfaces.objectEnumerator()?.allObjects ?? [] { (surface as? NativeSurface)?.rendered() }
     if overlays.didRender() || loadWanted() { render() }
     accessibility.refresh()
     if sn_core_animating(core) { engine?.wake() }
@@ -542,7 +544,14 @@ private let measureView: SnMeasureView = {
   }
 
   func surfaceContainer(_ id: UInt32) -> UIView? {
-    overlays.container(id)
+    overlays.container(id) ?? embeddedSurfaces.object(forKey: NSNumber(value: id))
+  }
+
+  func surface(for id: UInt32) -> NativeSurface {
+    if let found = embeddedSurfaces.object(forKey: NSNumber(value: id)) { return found }
+    let created = NativeSurface(surface: id, owner: self, isEmbedded: true)
+    embeddedSurfaces.setObject(created, forKey: NSNumber(value: id))
+    return created
   }
 
   func setSurface(_ id: UInt32, width: CGFloat, insets: Array<Float>?) {
@@ -611,7 +620,7 @@ private let measureView: SnMeasureView = {
 
   func hitView(at point: CGPoint, surface: UInt32) -> UIView? {
     if !grip.isDragging, isResizer(at: point, surface: surface),
-      let space = surface == noNode ? self : overlays.container(surface)
+      let space = surface == noNode ? self : surfaceContainer(surface)
     {
       grip.surface = surface
       if grip.superview !== space { space.addSubview(grip) }
@@ -1277,7 +1286,7 @@ private let measureView: SnMeasureView = {
 
   public func engineTap(x: Double, y: Double, surface: UInt32) {
     let point = CGPoint(x: x, y: y)
-    let space: UIView? = surface == noNode ? self : overlays.container(surface)
+    let space: UIView? = surface == noNode ? self : surfaceContainer(surface)
     if SNTouches.isAvailable, renderer.view(hit(at: point, surface: surface))?.embedded != nil, let space,
       let window = space.window
     {

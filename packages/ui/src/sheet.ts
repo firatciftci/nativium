@@ -29,12 +29,6 @@ dialog.dragging {
   touch-action: none;
   cursor: grab;
 }
-.shade {
-  position: fixed;
-  width: 0;
-  height: 0;
-  background: var(--nv-backdrop, rgb(0 0 0 / 0.1));
-}
 dialog[data-nativium-surface] .handle {
   display: none;
 }
@@ -69,7 +63,6 @@ export class NvSheet extends NvDialog {
     "backdrop-from",
   ];
 
-  #shade = document.createElement("div");
   #drag: {
     y: number;
     height: number;
@@ -84,8 +77,6 @@ export class NvSheet extends NvDialog {
     const root = this.shadowRoot;
     if (root == null) return;
     adopt(root, STYLE);
-    this.#shade.className = "shade";
-    root.prepend(this.#shade);
     const handle = document.createElement("div");
     handle.className = "handle";
     handle.part.add("handle");
@@ -216,7 +207,12 @@ export class NvSheet extends NvDialog {
       detents: points.map((point) => detentOf(point)),
       selected: this.#selected(),
       modal: this.isModal(),
-      overlay: this.#shade,
+      backdrop: Array.from(
+        getComputedStyle(this.dialog, "::backdrop").backgroundColor.match(
+          /[\d.]+/g,
+        ) ?? [],
+        Number,
+      ),
       fade: Number(this.getAttribute("backdrop-from") ?? points.length - 1),
       grabber: true,
       dismissible: this.closedBy !== "none",

@@ -200,6 +200,41 @@ Because the page measures the native view during layout, with the width that the
 
 Everything in a view runs on the main thread, its asynchronous methods included.
 
+## HTML inside a native view
+
+A prop typed `HTMLElement | null` hands an element from the page to the native view, which draws that element and everything inside it. Native code gets a `NativeSurface`, which is a `UIView` on iOS and a `View` on Android. The element leaves the page's flow while the view holds it, and taps, focus, and the screen reader reach it inside the view as they do on the page. The surface takes the width that the native layout gives it and is as tall as the element's content. When that height changes, it calls `onResize`; pass it `events.invalidateSize()`.
+
+```ts
+/// file: src/card.native.ts
+import { defineView } from "@nativium/core/native";
+
+export interface Card {
+  props: { content: HTMLElement | null };
+}
+
+export default defineView<Card>("Card");
+```
+
+```kotlin
+/// file: android/com/example/CardContent.kt
+object CardContent : CardContentSpec {
+  @Composable
+  override fun Content(props: CardProps, events: CardEvents) {
+    val surface = props.content ?: return
+    Card {
+      AndroidView(
+        factory = { surface.apply { onResize = { events.invalidateSize() } } },
+        modifier = Modifier.fillMaxWidth().padding(12.dp),
+      )
+    }
+  }
+}
+```
+
+In `NativeElement`, a prop whose default is `null` holds an element. Its attribute takes an id, as `popovertarget` does, so `<app-card content="note">` draws the element whose id is `note`.
+
+A prop typed `Element | null` points at an element without taking it out of the page. Native code gets a `NativeNode`, and `nativeAnchor(node)` returns the element's frame in window coordinates and the view it's drawn in, for a popover or a menu to point at. `nativePresenter()` returns the view controller on iOS, or the activity on Android, from which a view presents its own controller, dialog, or popup window.
+
 ## On the web
 
 A view that you show with `mount()` needs a web version, because a browser has no native code to run. An element's skeleton takes that role, so a view that you only use in an element can leave out `web`. Export a function that fills the element and returns the same three things as `mount()`:

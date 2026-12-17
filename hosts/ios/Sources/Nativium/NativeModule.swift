@@ -62,9 +62,22 @@ open class NativeObject: Equatable {
     return (max(0, size.width), max(0, size.height))
   }
 
+  public func nativePresenter() -> UIViewController? {
+    nativeView?.presenter()
+  }
+
+  public func nativeAnchor(_ node: NativeNode) -> (frame: CGRect, view: UIView)? {
+    guard let view = nativeView?.nodeView(node.id), view.window != nil else { return nil }
+    return (view.convert(view.bounds, to: nil), view)
+  }
+
   public func nativeFailed(_ error: Error) {
     log.error("\(String(describing: Self.self), privacy: .public) failed to encode an event: \(String(describing: error), privacy: .public)")
   }
+}
+
+public struct NativeNode: Sendable, Hashable {
+  public let id: UInt32
 }
 
 public struct BlobRef: Sendable, Equatable {
@@ -401,6 +414,23 @@ public struct NativeReader {
       throw DOMError.data("a native object is null")
     }
     return found
+  }
+
+  public mutating func surface() throws -> NativeSurface {
+    let id = try f64()
+    guard Thread.isMainThread, let modules else {
+      throw DOMError.invalidState("an element can only cross on the main thread during a module call")
+    }
+    guard id >= 0, let surface = MainActor.assumeIsolated({ modules.host?.surface(for: UInt32(id)) }) else {
+      throw DOMError.data("the element isn't in this document")
+    }
+    return surface
+  }
+
+  public mutating func node() throws -> NativeNode {
+    let id = try f64()
+    guard id >= 0 else { throw DOMError.data("the element isn't in this document") }
+    return NativeNode(id: UInt32(id))
   }
 
   private mutating func take(_ size: Int) throws -> Int {

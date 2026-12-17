@@ -9,7 +9,8 @@ import { viewShape } from "@nativium/core/internal/view-shape";
 import { platform } from "#platform";
 import { adopt, Base, upgrade } from "./element.ts";
 
-type Value = string | number | boolean;
+type Default = string | number | boolean | null;
+type Value = Default | Element;
 
 type AnyView = {
   readonly supported: boolean;
@@ -18,7 +19,7 @@ type AnyView = {
 
 type Constructor = {
   readonly view: AnyView;
-  readonly props: Record<string, Value>;
+  readonly props: Record<string, Default>;
 };
 
 const LABEL = "label";
@@ -28,7 +29,10 @@ function kebab(name: string): string {
   return name.replaceAll(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 }
 
-function convert(fallback: Value, attribute: string | null): Value {
+function convert(
+  fallback: string | number | boolean,
+  attribute: string | null,
+): Value {
   if (typeof fallback === "boolean") return attribute != null;
   if (attribute == null) return fallback;
   if (typeof fallback === "number") {
@@ -68,7 +72,7 @@ function install(target: Constructor & { prototype: object }): void {
 
 export abstract class NativeElement<Spec extends ViewSpec> extends Base {
   static readonly view: AnyView;
-  static readonly props: Record<string, Value> = {};
+  static readonly props: Record<string, Default> = {};
 
   static get observedAttributes(): Array<string> {
     return [
@@ -201,6 +205,13 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
     this.updated(name);
   }
 
+  #reference(id: string | null): Element | null {
+    const root = this.getRootNode();
+    if (id == null || !(root instanceof Document || root instanceof ShadowRoot))
+      return null;
+    return root.querySelector(`#${CSS.escape(id)}`);
+  }
+
   protected get mounted(): MountedView<Spec> | null {
     return this.#mounted;
   }
@@ -214,17 +225,25 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
   }
 
   protected getProp(name: string): Value {
-    const fallback = this.#type.props[name];
-    if (fallback == null) return "";
+    if (!Object.hasOwn(this.#type.props, name)) return "";
+    const fallback = this.#type.props[name] ?? null;
     const value = this.#values.get(name);
     if (value != null) return value;
     if (name === LABEL && !this.hasAttribute(LABEL)) return this.#label();
-    return convert(fallback, this.getAttribute(kebab(name)));
+    const attribute = this.getAttribute(kebab(name));
+    if (fallback === null) return this.#reference(attribute);
+    return convert(fallback, attribute);
   }
 
   protected setProp(name: string, value: Value): void {
-    const fallback = this.#type.props[name];
-    if (fallback == null) return;
+    if (!Object.hasOwn(this.#type.props, name)) return;
+    const fallback = this.#type.props[name] ?? null;
+    if (fallback === null) {
+      if (value instanceof Element) this.#values.set(name, value);
+      else this.#values.delete(name);
+      this.#changed(name);
+      return;
+    }
     const next =
       typeof fallback === "number"
         ? Number(value)
