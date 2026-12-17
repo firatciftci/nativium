@@ -18,6 +18,7 @@ import type { HeadlessExtensionStorage } from "./headless-extension-storage.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
 import type { HeadlessHaptics } from "./headless-haptics.ts";
+import type { HeadlessIdentity } from "./headless-identity.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
 import type { HeadlessLaunch } from "./headless-launch.ts";
 import type { HeadlessMediaSession } from "./headless-media-session.ts";
@@ -480,6 +481,7 @@ class Headless {
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
+  readonly identity: HeadlessIdentity;
   readonly gamepads: HeadlessGamepads;
 
   constructor(
@@ -661,6 +663,7 @@ class Headless {
     this.contacts = web.contacts;
     this.speech = web.speech;
     this.credentials = web.credentials;
+    this.identity = web.identity;
     this.gamepads = web.gamepads;
     expose(this, this.internal);
     Object.assign(host, workers.host());
@@ -1441,6 +1444,11 @@ export type {
   HeadlessPosition,
 } from "./headless-geolocation.ts";
 export type { HeadlessHaptics } from "./headless-haptics.ts";
+export type {
+  HeadlessIdentity,
+  HeadlessIdentityAnswer,
+  HeadlessIdentitySheet,
+} from "./headless-identity.ts";
 export type {
   HeadlessLaunch,
   HeadlessLaunchFile,

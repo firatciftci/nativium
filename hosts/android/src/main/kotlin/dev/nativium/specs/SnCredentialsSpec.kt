@@ -39,7 +39,7 @@ internal data class OtpReceipt(
   }
 }
 
-internal abstract class SnCredentialsSpec : NativeModule("sn.credentials", "ee07825c3e376903") {
+internal abstract class SnCredentialsSpec : NativeModule("sn.credentials", "7e04773c80375e34") {
   abstract suspend fun isAvailable(): Boolean
 
   abstract suspend fun create(request: String): String
@@ -48,11 +48,13 @@ internal abstract class SnCredentialsSpec : NativeModule("sn.credentials", "ee07
 
   abstract fun cancel()
 
+  abstract suspend fun googleIdToken(clientId: String, nonce: String, isAutoSelect: Boolean, isAuthorizedOnly: Boolean): String
+
   abstract suspend fun receiveOtp(): OtpReceipt
 
   abstract fun stopOtp()
 
-  final override val nativeSignatures: Array<String> = arrayOf("(D)V", "(DLjava/lang/String;)V", "(DLjava/lang/String;)V", "()V", "(D)V", "()V")
+  final override val nativeSignatures: Array<String> = arrayOf("(D)V", "(DLjava/lang/String;)V", "(DLjava/lang/String;)V", "()V", "(DLjava/lang/String;Ljava/lang/String;ZZ)V", "(D)V", "()V")
 
   @Keep
   protected fun __sn0(call: Double) {
@@ -81,7 +83,14 @@ internal abstract class SnCredentialsSpec : NativeModule("sn.credentials", "ee07
   }
 
   @Keep
-  protected fun __sn4(call: Double) {
+  protected fun __sn4(call: Double, a0: String, a1: String, a2: Boolean, a3: Boolean) {
+    nativeLaunch(call) {
+      NativeResult.Text(googleIdToken(a0, a1, a2, a3))
+    }
+  }
+
+  @Keep
+  protected fun __sn5(call: Double) {
     nativeLaunch(call) {
       val value = receiveOtp()
       val w = nativeWriter()
@@ -91,7 +100,7 @@ internal abstract class SnCredentialsSpec : NativeModule("sn.credentials", "ee07
   }
 
   @Keep
-  protected fun __sn5() {
+  protected fun __sn6() {
     stopOtp()
   }
 }

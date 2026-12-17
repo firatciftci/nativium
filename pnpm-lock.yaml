@@ -1087,6 +1087,9 @@ importers:
       rolldown:
         specifier: ~1.4.0
         version: 1.4.0
+      tldts:
+        specifier: 7.6.6
+        version: 7.6.6
       tough-cookie:
         specifier: 6.1.0
         version: 6.1.0

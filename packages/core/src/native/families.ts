@@ -185,7 +185,14 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "credentials",
-    globals: ["navigator.credentials", "PublicKeyCredential", "OTPCredential"],
+    globals: [
+      "navigator.credentials",
+      "navigator.login",
+      "PublicKeyCredential",
+      "OTPCredential",
+      "IdentityCredential",
+      "IdentityProvider",
+    ],
     elements: [],
     purposes: [],
     native: {},

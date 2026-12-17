@@ -16,6 +16,7 @@ const DOM_PARTS_MODULE = modulePath("web/dom-parts");
 const PART_NAMES = [
   "canvas",
   "capture",
+  "domains",
   "eventsource",
   "indexeddb",
   "mse",
