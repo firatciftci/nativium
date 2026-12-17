@@ -518,6 +518,34 @@ func drawShadow(_ context: CGContext, _ path: CGPath, color: SnColor, offset: CG
   context.restoreGState()
 }
 
+let roundShapes: Array<CGFloat> = [1, 1, 1, 1]
+
+func shapedPath(_ box: CGRect, radii: Array<CGSize>, shapes: Array<CGFloat>, insets: Array<CGFloat>) -> CGPath? {
+  guard shapes.contains(where: { $0 != 1 }) else { return nil }
+  let rect = [box.minX, box.minY, box.width, box.height].map { Float($0) }
+  let corners = radii.flatMap { [Float($0.width), Float($0.height)] }
+  let curves = shapes.map { Float($0) }
+  let edges = insets.map { Float($0) }
+  let contour = sn_contour(rect, corners, curves, edges)
+  let path = CGMutablePath()
+  var at = 0
+  func point() -> CGPoint {
+    defer { at += 2 }
+    return CGPoint(x: CGFloat(contour.points[at]), y: CGFloat(contour.points[at + 1]))
+  }
+  for index in 0..<contour.verb_count {
+    switch contour.verbs[index] {
+    case 0: path.move(to: point())
+    case 1: path.addLine(to: point())
+    case 3:
+      let (first, second, end) = (point(), point(), point())
+      path.addCurve(to: end, control1: first, control2: second)
+    default: path.closeSubpath()
+    }
+  }
+  return path
+}
+
 func grow(_ radii: Array<CGSize>, by amount: CGFloat) -> Array<CGSize> {
   radii.map {
     $0.width > 0 && $0.height > 0
@@ -541,7 +569,7 @@ func shrink(_ radii: Array<CGSize>, by edges: UIEdgeInsets) -> Array<CGSize> {
 final class ShadowLayer: CALayer {
   nonisolated(unsafe) private static let patches = NSCache<NSString, CGImage>()
 
-  func show(_ shadows: Array<Shadow>, area: CGRect, radii: Array<CGSize>) {
+  func show(_ shadows: Array<Shadow>, area: CGRect, radii: Array<CGSize>, shapes: Array<CGFloat> = roundShapes) {
     let reach = ceil((shadows.map(\.reach).max() ?? 0) * contentsScale - 0.001) / contentsScale
     frame = area.insetBy(dx: -reach, dy: -reach)
     let runs = Self.runs(shadows, full: contentsScale)
@@ -549,7 +577,7 @@ final class ShadowLayer: CALayer {
       sublayers = nil
       mask = nil
       shouldRasterize = false
-      Self.place(self, shadows, size: area.size, radii: radii, reach: reach, isClipped: true)
+      Self.place(self, shadows, size: area.size, radii: radii, shapes: shapes, reach: reach, isClipped: true)
       return
     }
     contents = nil
@@ -562,12 +590,14 @@ final class ShadowLayer: CALayer {
     while layers.count > runs.count { layers.removeLast().removeFromSuperlayer() }
     for (layer, run) in zip(layers, runs) {
       layer.contentsScale = run.scale
-      Self.place(layer, run.shadows, size: area.size, radii: radii, reach: reach, isClipped: false)
+      Self.place(layer, run.shadows, size: area.size, radii: radii, shapes: shapes, reach: reach, isClipped: false)
     }
     let cutout = mask as? CAShapeLayer ?? CAShapeLayer()
     let outline = CGMutablePath()
     outline.addRect(bounds.insetBy(dx: -bounds.width, dy: -bounds.height))
-    outline.addPath(roundedPath(CGRect(origin: CGPoint(x: reach, y: reach), size: area.size), radii: radii))
+    let box = CGRect(origin: CGPoint(x: reach, y: reach), size: area.size)
+    outline.addPath(
+      shapedPath(box, radii: radii, shapes: shapes, insets: [0, 0, 0, 0]) ?? roundedPath(box, radii: radii))
     cutout.frame = bounds
     cutout.fillRule = .evenOdd
     cutout.path = outline
@@ -590,8 +620,8 @@ final class ShadowLayer: CALayer {
   }
 
   private static func place(
-    _ layer: CALayer, _ shadows: Array<Shadow>, size area: CGSize, radii: Array<CGSize>, reach: CGFloat,
-    isClipped: Bool
+    _ layer: CALayer, _ shadows: Array<Shadow>, size area: CGSize, radii: Array<CGSize>, shapes: Array<CGFloat>,
+    reach: CGFloat, isClipped: Bool
   ) {
     let scale = layer.contentsScale
     let corner = radii.map { max($0.width, $0.height) }.max() ?? 0
@@ -611,41 +641,45 @@ final class ShadowLayer: CALayer {
         x: 0, y: 0, width: parent.bounds.width + bounds.width - natural.width,
         height: parent.bounds.height + bounds.height - natural.height)
     }
-    layer.contents = patch(shadows, radii: radii, box: box, bounds: bounds, scale: scale, isClipped: isClipped)
+    layer.contents = patch(
+      shadows, radii: radii, shapes: shapes, box: box, bounds: bounds, scale: scale, isClipped: isClipped)
     layer.contentsCenter = CGRect(
       x: stretchesX ? (reach + edge) / bounds.width : 0, y: stretchesY ? (reach + edge) / bounds.height : 0,
       width: stretchesX ? middle / bounds.width : 1, height: stretchesY ? middle / bounds.height : 1)
   }
 
   private static func patch(
-    _ shadows: Array<Shadow>, radii: Array<CGSize>, box: CGRect, bounds: CGRect, scale: CGFloat, isClipped: Bool
+    _ shadows: Array<Shadow>, radii: Array<CGSize>, shapes: Array<CGFloat>, box: CGRect, bounds: CGRect,
+    scale: CGFloat, isClipped: Bool
   ) -> CGImage? {
-    let key = "\(shadows) \(radii) \(box) \(bounds.size) \(scale) \(isClipped)" as NSString
+    let key = "\(shadows) \(radii) \(shapes) \(box) \(bounds.size) \(scale) \(isClipped)" as NSString
     if let image = patches.object(forKey: key) { return image }
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
     format.opaque = false
     format.preferredRange = .standard
     let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { renderer in
-      paint(renderer.cgContext, shadows, radii: radii, box: box, bounds: bounds, isClipped: isClipped)
+      paint(renderer.cgContext, shadows, radii: radii, shapes: shapes, box: box, bounds: bounds, isClipped: isClipped)
     }.cgImage
     if let image { patches.setObject(image, forKey: key) }
     return image
   }
 
   private static func paint(
-    _ context: CGContext, _ shadows: Array<Shadow>, radii: Array<CGSize>, box: CGRect, bounds: CGRect,
-    isClipped: Bool
+    _ context: CGContext, _ shadows: Array<Shadow>, radii: Array<CGSize>, shapes: Array<CGFloat>, box: CGRect,
+    bounds: CGRect, isClipped: Bool
   ) {
     if isClipped {
       context.addRect(bounds)
-      context.addPath(roundedPath(box, radii: radii))
+      context.addPath(shapedPath(box, radii: radii, shapes: shapes, insets: [0, 0, 0, 0]) ?? roundedPath(box, radii: radii))
       context.clip(using: .evenOdd)
     }
     for shadow in shadows.reversed() {
-      let shape = roundedPath(
-        box.insetBy(dx: -shadow.spread, dy: -shadow.spread).offsetBy(dx: shadow.offset.width, dy: shadow.offset.height),
-        radii: grow(radii, by: shadow.spread))
+      let moved = box.offsetBy(dx: shadow.offset.width, dy: shadow.offset.height)
+      let spread = -shadow.spread
+      let shape =
+        shapedPath(moved, radii: radii, shapes: shapes, insets: [spread, spread, spread, spread])
+        ?? roundedPath(moved.insetBy(dx: spread, dy: spread), radii: grow(radii, by: shadow.spread))
       if shadow.blur <= 0 {
         guard let color = shadow.color.cgColor else { continue }
         context.addPath(shape)
@@ -658,17 +692,29 @@ final class ShadowLayer: CALayer {
   }
 }
 
-func drawInsetShadows(_ context: CGContext, _ shadows: Array<Shadow>, padding box: CGRect, radii: Array<CGSize>) {
+func drawInsetShadows(
+  _ context: CGContext, _ shadows: Array<Shadow>, padding box: CGRect, radii: Array<CGSize>,
+  contour: (box: CGRect, radii: Array<CGSize>, shapes: Array<CGFloat>, insets: Array<CGFloat>)? = nil
+) {
   guard !shadows.isEmpty else { return }
   context.saveGState()
-  context.addPath(roundedPath(box, radii: radii))
+  context.addPath(
+    contour.flatMap { shapedPath($0.box, radii: $0.radii, shapes: $0.shapes, insets: $0.insets) }
+      ?? roundedPath(box, radii: radii))
   context.clip()
   for shadow in shadows.reversed() {
     let hole = box.insetBy(dx: shadow.spread, dy: shadow.spread).offsetBy(dx: shadow.offset.width, dy: shadow.offset.height)
     let holeRadii = grow(radii, by: -shadow.spread)
     let path = CGMutablePath()
     path.addRect(box.insetBy(dx: -shadow.reach - 8, dy: -shadow.reach - 8))
-    if hole.width > 0, hole.height > 0 { path.addPath(roundedPath(hole, radii: holeRadii)) }
+    if hole.width > 0, hole.height > 0 {
+      let shaped = contour.flatMap {
+        shapedPath(
+          $0.box.offsetBy(dx: shadow.offset.width, dy: shadow.offset.height), radii: $0.radii, shapes: $0.shapes,
+          insets: $0.insets.map { $0 + shadow.spread })
+      }
+      path.addPath(shaped ?? roundedPath(hole, radii: holeRadii))
+    }
     if shadow.blur <= 0 {
       guard let color = shadow.color.cgColor else { continue }
       context.addPath(path)
@@ -828,17 +874,24 @@ func drawTableEdges(_ context: CGContext, _ edges: Array<TableEdge>, bounds: CGR
   }
 }
 
-func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ edges: Edges) {
+func drawBorders(
+  _ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, shapes: Array<CGFloat> = roundShapes, _ edges: Edges
+) {
   let w = edges.widths
   let device = context.userSpaceToDeviceSpaceTransform
   let scale = max(1, hypot(device.a, device.b))
   guard w.contains(where: { $0 > 0 }) else { return }
-  let outer = roundedPath(rect, radii: radii)
-  let (inner, innerRadii) = insetBox(rect, radii, w)
+  func ring(_ insets: Array<CGFloat>) -> CGPath {
+    if let path = shapedPath(rect, radii: radii, shapes: shapes, insets: insets) { return path }
+    let (frame, frameRadii) = insetBox(rect, radii, insets)
+    return roundedPath(frame, radii: frameRadii)
+  }
+  let outer = ring([0, 0, 0, 0])
+  let inner = ring(w)
   context.saveGState()
   defer { context.restoreGState() }
   context.addPath(outer)
-  context.addPath(roundedPath(inner, radii: innerRadii))
+  context.addPath(inner)
   let sides = (0..<4).filter { w[$0] > 0 }
   if let first = edges.colors[sides[0]],
     sides.allSatisfy({ edges.styles[$0] == 0 && edges.colors[$0].map { $0 == first } ?? false })
@@ -885,7 +938,7 @@ func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ e
         let data = dashes.len > 0 ? Array(UnsafeBufferPointer(start: dashes.data, count: dashes.len)) : []
         let widest = max(width, w[(side + 1) % 4], w[(side + 3) % 4])
         if dashes.kind == 0 {
-          context.addPath(roundedPath(middle, radii: middleRadii))
+          context.addPath(ring(w.map { ($0 * scale / 2).rounded(.down) / scale }))
         }
         var index = 0
         while index < data.count {
@@ -928,20 +981,17 @@ func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ e
         }
       }
     case 3:
-      let (outerThird, outerRadii) = insetBox(rect, radii, w.map { ($0 * scale / 3).rounded() / scale })
-      let (innerThird, innerThirdRadii) = insetBox(rect, radii, w.map { ($0 * scale * 2 / 3).rounded() / scale })
       context.addPath(outer)
-      context.addPath(roundedPath(outerThird, radii: outerRadii))
-      context.addPath(roundedPath(innerThird, radii: innerThirdRadii))
-      context.addPath(roundedPath(inner, radii: innerRadii))
+      context.addPath(ring(w.map { ($0 * scale / 3).rounded() / scale }))
+      context.addPath(ring(w.map { ($0 * scale * 2 / 3).rounded() / scale }))
+      context.addPath(inner)
       context.setFillColor(color)
       context.fillPath(using: .evenOdd)
     case 4:
       context.setFillColor(color)
       context.fill(rect)
       if let innerColor = edges.inner[side] {
-        let (middle, middleRadii) = insetBox(rect, radii, w.map { ($0 * scale / 2).rounded(.up) / scale })
-        context.addPath(roundedPath(middle, radii: middleRadii))
+        context.addPath(ring(w.map { ($0 * scale / 2).rounded(.up) / scale }))
         context.setFillColor(innerColor)
         context.fillPath()
       }

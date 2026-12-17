@@ -96,10 +96,27 @@ These properties are not supported:
 | `border-top-width`           | `<line-width>`                                                                                                                                                                       |               |
 | `border-width`               | Shorthand for `border-top-width`, `border-right-width`, `border-bottom-width`, `border-left-width`                                                                                   |               |
 | `box-shadow`                 | `1px 1px`                                                                                                                                                                            |               |
+| `corner-block-end-shape`     | Shorthand for `corner-end-start-shape`, `corner-end-end-shape`                                                                                                                       |               |
+| `corner-block-start-shape`   | Shorthand for `corner-start-start-shape`, `corner-start-end-shape`                                                                                                                   |               |
+| `corner-bottom-left-shape`   | `<corner-shape-value>`                                                                                                                                                               |               |
+| `corner-bottom-right-shape`  | `<corner-shape-value>`                                                                                                                                                               |               |
+| `corner-bottom-shape`        | Shorthand for `corner-bottom-left-shape`, `corner-bottom-right-shape`                                                                                                                |               |
+| `corner-end-end-shape`       | `<corner-shape-value>`                                                                                                                                                               |               |
+| `corner-end-start-shape`     | `<corner-shape-value>`                                                                                                                                                               |               |
+| `corner-inline-end-shape`    | Shorthand for `corner-start-end-shape`, `corner-end-end-shape`                                                                                                                       |               |
+| `corner-inline-start-shape`  | Shorthand for `corner-start-start-shape`, `corner-end-start-shape`                                                                                                                   |               |
+| `corner-left-shape`          | Shorthand for `corner-top-left-shape`, `corner-bottom-left-shape`                                                                                                                    |               |
+| `corner-right-shape`         | Shorthand for `corner-top-right-shape`, `corner-bottom-right-shape`                                                                                                                  |               |
+| `corner-shape`               | Shorthand for `corner-top-left-shape`, `corner-top-right-shape`, `corner-bottom-right-shape`, `corner-bottom-left-shape`                                                             |               |
+| `corner-start-end-shape`     | `<corner-shape-value>`                                                                                                                                                               |               |
+| `corner-start-start-shape`   | `<corner-shape-value>`                                                                                                                                                               |               |
+| `corner-top-left-shape`      | `<corner-shape-value>`                                                                                                                                                               |               |
+| `corner-top-right-shape`     | `<corner-shape-value>`                                                                                                                                                               |               |
+| `corner-top-shape`           | Shorthand for `corner-top-left-shape`, `corner-top-right-shape`                                                                                                                      |               |
 
 These properties are not supported:
 
-`border-shape`, `corner-block-end-shape`, `corner-block-start-shape`, `corner-bottom-left-shape`, `corner-bottom-right-shape`, `corner-bottom-shape`, `corner-end-end-shape`, `corner-end-start-shape`, `corner-inline-end-shape`, `corner-inline-start-shape`, `corner-left-shape`, `corner-right-shape`, `corner-shape`, `corner-start-end-shape`, `corner-start-start-shape`, `corner-top-left-shape`, `corner-top-right-shape`, `corner-top-shape`
+`border-shape`
 
 ## CSS Basic User Interface
 

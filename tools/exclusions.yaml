@@ -291,6 +291,11 @@
   reason: "On Android, the scoped view transition probe (31) allows up to 100 wrong pixels. It compares against Chromium because Chrome on the device lacks element.startViewTransition(). Halfway through the transition at 2.625x, Chromium draws the moving snapshot at a fractional device position with antialiased edges, while the Android host snaps it to whole pixels, so the box's edges land 1 device pixel apart. At 3x (sn-ios) the position is whole and the probe compares exactly."
   track: css
 - file: scripts/device-paint.ts
+  match: .cs
+  kind: tolerance
+  reason: "On Android, the corner-shape probe (45) allows up to 8 wrong pixels. Its scoop cell has an inset box shadow offset by 2px 3px, which lands at 5.25 and 7.875 device pixels at 2.625x. Along the edge of the shadow's hole, about 5 device pixels land on the other side of the antialiased edge than they do in Chrome. The probe's other cells, and the same cell on iOS at 3x, compare exactly. The difference is likely in how Chrome positions a fractional inset shadow offset, not in the corner shapes."
+  track: css
+- file: scripts/device-paint.ts
   match: .mp
   kind: tolerance
   reason: "On Android emulators whose Chrome draws through SwiftShader, the motion path probe allows up to 30 wrong pixels. Chrome there draws the box that offset-rotate turns by 90 degrees at a fractional device position with antialiased edges, while the Android host draws it on whole pixels. The translated box in the same probe, and every other renderer, compare exactly."
