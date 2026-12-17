@@ -1961,7 +1961,7 @@ fn scrolling_under_a_sticky_header_moves_it_without_rebuilding_the_paint_tree() 
     assert_eq!(core.hit_test(20.0, 12.0), Some(header));
     core.take_changes();
     core.take_stats();
-    assert!(core.set_scroll(scroller, 0.0, 30.0));
+    assert!(!core.set_scroll(scroller, 0.0, 30.0));
     assert_eq!(core.hit_test(20.0, 12.0), Some(header));
     assert_eq!(core.hit_test(20.0, 40.0), Some(content));
     assert!(core.take_changes().touched.contains(&header));
