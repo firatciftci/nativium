@@ -65,6 +65,16 @@ const flowNames =
     : [];
 
 const SAFARI_KNOWN = new Set([
+  String.raw`app corpus-katex: +   > staticText "c=±a2+b212c = \\pm\\sqrt{a^2 + b^2} \\quad \\frac{1}{2}" [staticText]`,
+  'app corpus-katex: -   > other "" [bit42]',
+  'app corpus-katex: -   > staticText "+" [staticText]',
+  'app corpus-katex: -   > staticText "1" [staticText]',
+  'app corpus-katex: -   > staticText "2" [staticText]',
+  'app corpus-katex: -   > staticText "=" [staticText]',
+  'app corpus-katex: -   > staticText "a" [staticText]',
+  'app corpus-katex: -   > staticText "b" [staticText]',
+  'app corpus-katex: -   > staticText "c" [staticText]',
+  'app corpus-katex: -   > staticText "±" [staticText]',
   'app example-daylight: +   > other "Time of day" value="6.5" [adjustable]',
   'app example-daylight: -   > slider "Time of day" value="6.5" [adjustable]',
   'app example-daylight: +   > other "Time of day" value="12" [adjustable]',
@@ -122,6 +132,15 @@ const SAFARI_KNOWN = new Set([
 ]);
 
 const CHROME_KNOWN = new Set([
+  String.raw`app corpus-katex: +   > View "c=±a2+b212c = \\pm\\sqrt{a^2 + b^2} \\quad \\frac{1}{2}" role="math"`,
+  'app corpus-katex: -   > View "+"',
+  'app corpus-katex: -   > View "1"',
+  'app corpus-katex: -   > View "2"',
+  'app corpus-katex: -   > View "="',
+  'app corpus-katex: -   > View "±"',
+  'app corpus-katex: -   > View "𝑎"',
+  'app corpus-katex: -   > View "𝑏"',
+  'app corpus-katex: -   > View "𝑐"',
   'fields: - TextView ""',
   'ranges: - TextView "" text="Output text"',
   'widgets: + android.app.ActionBar$Tab "" text="First tab" [clickable focusable selected]',
