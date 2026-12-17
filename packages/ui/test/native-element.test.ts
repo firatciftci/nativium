@@ -137,3 +137,29 @@ it("calls the view's methods", () => {
     args: [],
   });
 });
+
+it("draws the skeleton on every platform with appearance: base", () => {
+  const app = start(`
+    <style>.custom { appearance: base; }</style>
+    <nv-probe class="custom" style="display: block"></nv-probe>`);
+  const probe = probeOf(app);
+  const parts = (): Array<string | null> =>
+    [...(probe.shadowRoot?.querySelectorAll("[part]") ?? [])].map((part) =>
+      part.getAttribute("part"),
+    );
+  expect(getComputedStyle(probe).appearance).toBe("base");
+  expect(() => app.natives.view("Probe")).toThrow();
+  expect(parts()).toEqual(["track"]);
+  probe.classList.remove("custom");
+  app.settle();
+  expect(app.natives.view("Probe").props.max).toBe(10);
+  expect(parts()).toEqual([]);
+  probe.style.appearance = "base";
+  app.settle();
+  expect(app.natives.log).toContainEqual({
+    name: "Probe",
+    method: "close",
+    args: [],
+  });
+  expect(parts()).toEqual(["track"]);
+});

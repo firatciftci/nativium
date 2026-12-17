@@ -951,7 +951,7 @@
     "value:animation-timing-function <easing-function>": {"chromium":true,"bcd":null,"core":true,"status":"supported","example":"linear","parent":"property:animation-timing-function"},
     "value:appearance none": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"none","parent":"property:appearance"},
     "value:appearance auto": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"auto","parent":"property:appearance"},
-    "value:appearance base": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"base","parent":"property:appearance"},
+    "value:appearance base": {"chromium":false,"bcd":null,"core":true,"status":"BEYOND","example":"base","parent":"property:appearance"},
     "value:appearance base-select": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"base-select","parent":"property:appearance"},
     "value:appearance searchfield": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"searchfield","parent":"property:appearance"},
     "value:appearance textarea": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"textarea","parent":"property:appearance"},

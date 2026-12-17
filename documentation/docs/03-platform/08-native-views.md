@@ -170,7 +170,7 @@ customElements.define("volume-slider", VolumeSlider);
 
 Each event fires on the element as a DOM event, with the detail in `event.detail`, after `value` has taken the new value. An event whose result is `boolean` can be canceled: when a listener calls `preventDefault()`, the native side gets `false`. A `label` prop gets the text of `aria-label` or `aria-labelledby` unless you set it.
 
-On iOS and Android, the element shows the native view. On the web, it calls `skeleton()` to build its content in its shadow root (`emit()` fires an event as the native side would). `updated()` runs after each change of a prop. Because the element is `inline-block`, give it `display: block` to fill its row.
+On iOS and Android, the element shows the native view. On the web, it calls `skeleton()` to build its content in its shadow root (`emit()` fires an event as the native side would). Give the element `appearance: base` in CSS to use the skeleton on iOS and Android too, so that the design looks the same everywhere. The element reads `appearance` when it enters the page and when its `class` or `style` attribute changes. `updated()` runs each time a prop changes. Because the element is `inline-block`, give it `display: block` to fill its row.
 
 ## Size and methods
 

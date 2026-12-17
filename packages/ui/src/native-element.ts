@@ -7,7 +7,7 @@ import type {
 } from "@nativium/core/native";
 import { viewShape } from "@nativium/core/internal/view-shape";
 import { platform } from "#platform";
-import { adopt, Base } from "./element.ts";
+import { adopt, Base, upgrade } from "./element.ts";
 
 type Value = string | number | boolean;
 
@@ -75,6 +75,8 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
       ...Object.keys(this.props).map((name) => kebab(name)),
       "aria-label",
       "aria-labelledby",
+      "class",
+      "style",
     ];
   }
 
@@ -168,6 +170,32 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
     return isCancelable ? isAllowed : undefined;
   }
 
+  #render(): void {
+    const root = this.shadowRoot;
+    if (root == null || !this.isConnected) return;
+    const isNative =
+      platform === "native" &&
+      this.#type.view.supported &&
+      getComputedStyle(this).appearance !== "base";
+    if (isNative ? this.#mounted != null : this.#isSkeleton) return;
+    this.#mounted?.close();
+    this.#mounted = null;
+    this.#isSkeleton = false;
+    root.replaceChildren();
+    if (isNative) {
+      const mount = this.#type.view.mount as (
+        element: HTMLElement,
+        props: ViewProps<Spec>,
+      ) => MountedView<Spec> | null;
+      this.#mounted = mount(this, this.#props());
+    }
+    if (this.#mounted == null) {
+      this.#isSkeleton = true;
+      this.skeleton(root);
+    }
+    this.updated(null);
+  }
+
   #changed(name: string): void {
     this.#mounted?.update(this.#props());
     this.updated(name);
@@ -217,27 +245,8 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
   }
 
   connectedCallback(): void {
-    for (const name of Object.keys(this.#type.props)) {
-      if (!Object.hasOwn(this, name)) continue;
-      const value: unknown = Reflect.get(this, name);
-      Reflect.deleteProperty(this, name);
-      Reflect.set(this, name, value);
-    }
-    if (this.#mounted != null || this.#isSkeleton) return;
-    const root = this.shadowRoot;
-    if (root != null && platform === "native" && this.#type.view.supported) {
-      root.replaceChildren();
-      const mount = this.#type.view.mount as (
-        element: HTMLElement,
-        props: ViewProps<Spec>,
-      ) => MountedView<Spec> | null;
-      this.#mounted = mount(this, this.#props());
-    }
-    if (root != null && this.#mounted == null) {
-      this.#isSkeleton = true;
-      this.skeleton(root);
-    }
-    this.updated(null);
+    upgrade(this, Object.keys(this.#type.props));
+    this.#render();
   }
 
   disconnectedCallback(): void {
@@ -251,6 +260,10 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
     next: string | null,
   ): void {
     if (previous === next || this.#isApplying) return;
+    if (name === "class" || name === "style") {
+      this.#render();
+      return;
+    }
     const prop = Object.keys(this.#type.props).find(
       (each) => kebab(each) === name,
     );

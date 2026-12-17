@@ -97,7 +97,7 @@ Defines a native view from its spec, the interface you pass as `Spec`. Call it i
 ```ts
 export function defineView<Spec extends ViewSpec>(
   name: string,
-  options: ViewOptions<Spec>,
+  options?: ViewOptions<Spec>,
 ): NativeView<Spec>;
 ```
 
@@ -540,7 +540,7 @@ What you pass to `defineView`. `web` loads a module whose default export mounts 
 
 ```ts
 export type ViewOptions<Spec extends ViewSpec> = {
-  web: () => Promise<{
+  web?: () => Promise<{
     default: (
       element: HTMLElement,
       props: ViewProps<Spec>,

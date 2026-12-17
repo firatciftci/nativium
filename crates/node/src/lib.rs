@@ -243,6 +243,7 @@ impl Core {
         }
     }
 
+    #[allow(clippy::type_complexity)]
     #[napi]
     pub fn set_view_measure(
         &mut self,
