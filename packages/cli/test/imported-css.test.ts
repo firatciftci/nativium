@@ -68,7 +68,6 @@ afterAll(async () => {
   await browser.close();
   await server.close();
   rmSync(out, { recursive: true, force: true });
-  rmSync(path.join(root, "dist"), { recursive: true, force: true });
 }, 60_000);
 
 async function serve(directory: string): Promise<Server> {
@@ -169,7 +168,7 @@ it("puts CSS that the app's JS imports into the head as style elements, in devel
 
 it("links the CSS that the app's JS imports from the head of a release build", async () => {
   const { bundle } = await built;
-  const web = await serve(path.join(root, "dist", "web"));
+  const web = await serve(path.join(out, "web"));
   const native = await serve(bundle);
   try {
     const chromiumResult = await inChromium(origin(web));

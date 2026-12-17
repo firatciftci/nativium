@@ -866,7 +866,7 @@ final class Accessibility {
     }
     if let text = listItemText(item) {
       out.append(element(id, in: container))
-      guard childText(item, skipping: "ListMarker") != nil else {
+      guard item.children.allSatisfy({ isPhrasing($0, skipping: "ListMarker") }) else {
         for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
         closeRun()
         return
@@ -930,7 +930,10 @@ final class Accessibility {
         collect(child, start: start, container: list, owner: owner, into: &inner)
       }
       closeRun()
-      guard !inner.isEmpty else { return }
+      guard !inner.isEmpty else {
+        if roleName(item.role) == "generic", item.source != nameFromContents { out.append(element(id, in: container)) }
+        return
+      }
       list.elements = inner
       out.append(list)
       return
@@ -1002,14 +1005,18 @@ final class Accessibility {
     var parts: Array<String> = []
     func visit(_ id: UInt32) {
       guard let child = items[id], roleName(child.role) != "ListMarker", child.actions & actionFocus == 0 else { return }
-      if child.kind == Kind.text.rawValue || !child.label.isEmpty && child.source != nameFromContents {
-        parts.append(child.label)
+      if child.kind == Kind.text.rawValue {
+        parts.append(child.raw)
+        return
+      }
+      if !child.label.isEmpty && child.source != nameFromContents {
+        parts.append(" \(child.label) ")
         return
       }
       for next in child.children { visit(next) }
     }
     for child in item.children { visit(child) }
-    let text = collapse(parts.joined(separator: " "))
+    let text = collapse(parts.joined())
     return text.isEmpty ? nil : text
   }
 
@@ -1080,6 +1087,13 @@ final class Accessibility {
     }
     return texts.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
       .joined(separator: " ")
+  }
+
+  private func isPhrasing(_ id: UInt32, skipping skipped: String? = nil) -> Bool {
+    guard let item = items[id] else { return false }
+    if roleName(item.role) == skipped || item.kind == Kind.text.rawValue { return true }
+    return item.kind == Kind.none.rawValue && item.flags & flagInline != 0 && item.actions & actionFocus == 0
+      && item.children.allSatisfy { isPhrasing($0) }
   }
 
   fileprivate func isPopupList(_ item: AXItem) -> Bool {

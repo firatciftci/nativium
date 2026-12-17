@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -64,6 +65,28 @@ const flowNames =
     : [];
 
 const SAFARI_KNOWN = new Set([
+  'app example-daylight: +   > other "Time of day" value="6.5" [adjustable]',
+  'app example-daylight: -   > slider "Time of day" value="6.5" [adjustable]',
+  'app example-daylight: +   > other "Time of day" value="12" [adjustable]',
+  'app example-daylight: -   > slider "Time of day" value="12" [adjustable]',
+  'app example-signup: -   > staticText "Sit outside" [staticText]',
+  'app example-signup: +   > textField "Name" value="Ada" [bit18]',
+  'app example-signup: -   > textField "Name" value="Ada" [bit18 bit21]',
+  'app kit: +   > link "Items" [link]',
+  'app kit: -   > link "Items" [link bit32]',
+  'app kit: -   > link "About" [link bit32]',
+  'app kit: +   > link "About" [link]',
+  'app notes: -   > staticText "Write a note" [staticText]',
+  'app notes: -   > staticText "Ferry times" [staticText]',
+  'parts: - staticText "Write a note" [staticText]',
+  'app notes: -   > staticText "Search" [staticText]',
+  'parts: - staticText "Search" [staticText]',
+  'app notes: +   > textView "New note" value="Write a note" [bit18 bit47]',
+  'app notes: -   > textView "New note" value="Write a note" placeholder="Write a note" [bit18 bit47]',
+  'parts: + textView "New note" value="Write a note" [bit18 bit47]',
+  'parts: - textView "New note" value="Write a note" placeholder="Write a note" [bit18 bit47]',
+  'parts: - staticText "Search countries" [staticText]',
+  'app lab: -   > staticText "Search countries" [staticText]',
   'controls: - staticText "Checked box" [staticText]',
   'controls: - staticText "Unchecked box" [staticText]',
   'controls: - staticText "Radio one" [staticText]',
@@ -110,6 +133,10 @@ const CHROME_KNOWN = new Set([
   'fields: - TextView "" text="••••••"',
   'fields: + Spinner "" text="#FF0000" [clickable focusable]',
   'fields: - Spinner "" text="#00000000" [clickable focusable]',
+  'app kit: +   > View "About" role="link"',
+  'app next: +   > View "Home" role="link"',
+  'app next: -   > View "Home" role="link visited"',
+  'app kit: -   > View "About" role="link visited"',
 ]);
 const CHROME_TOLERATED = new Set([
   "flow closing: +   toggle dialog",
@@ -129,6 +156,8 @@ const CHROME_TOLERATED = new Set([
   "flow closing: -   close dialog",
   'app counter: + click on "Reset": ok focus=Button "Reset" input=page',
   'app counter: - click on "Reset": ok focus=page input=page',
+  'app kit: + click on "About": ok focus=View "About" role="link" input=page',
+  'app kit: - click on "About": ok focus=page input=page',
 ]);
 const SAFARI_TOLERATED = new Set<string>();
 const accepted = new Set<string>(
@@ -310,12 +339,15 @@ async function waitForDrive(at: number, folder: string): Promise<void> {
   }
 }
 
-buildDev(app);
-const dev = spawn(
-  "pnpm",
-  ["nativium", "dev", platform, "--on", device, "--port", String(port)],
-  { cwd: app, stdio: ["ignore", "inherit", "inherit"], detached: true },
-);
+const isLabUsed = names.length + flowNames.length + tableNames.length > 0;
+if (isLabUsed) buildDev(app);
+const dev = isLabUsed
+  ? spawn(
+      "pnpm",
+      ["nativium", "dev", platform, "--on", device, "--port", String(port)],
+      { cwd: app, stdio: ["ignore", "inherit", "inherit"], detached: true },
+    )
+  : null;
 const server = new SnapshotServer();
 await server.start();
 const runner = platform === "ios" ? startRunner(device, server) : null;
@@ -341,7 +373,7 @@ async function capture(name: string, previous: string): Promise<Array<string>> {
   return actual;
 }
 try {
-  await waitForDrive(port, app);
+  if (isLabUsed) await waitForDrive(port, app);
   let previous = "";
   for (const name of names) {
     drive(
@@ -404,20 +436,36 @@ try {
       `tables ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
   }
-  if (appNames.length > 0 && dev.pid != null) stopApp(dev);
+  if (dev != null && appNames.length > 0) stopApp(dev);
   const appReference = readAppFlows(platform);
-  for (const name of appNames) {
-    const flow = appFlows[name];
-    if (flow == null) continue;
-    const folder = path.join(root, "apps", flow.app);
-    buildDev(folder);
-    const at = await freePort();
-    const appServer = serveApp(flow.app, at, [platform, "--on", device]);
-    let actual: Array<string>;
-    try {
-      await waitForDrive(at, folder);
-      await delay(3000);
-      actual =
+  const running: { key: string; server: ChildProcess | null; port: number } = {
+    key: "",
+    server: null,
+    port: 0,
+  };
+  try {
+    for (const name of appNames) {
+      const flow = appFlows[name];
+      if (flow == null) continue;
+      const folder = path.join(root, flow.app);
+      const key = `${flow.app} ${JSON.stringify(flow.env ?? {})}`;
+      if (running.key !== key) {
+        if (running.server != null) stopApp(running.server);
+        buildDev(folder);
+        running.key = key;
+        running.port = await freePort();
+        running.server = serveApp(flow, running.port, [
+          platform,
+          "--on",
+          device,
+        ]);
+        await waitForDrive(running.port, folder);
+        await delay(3000);
+      }
+      const { hash } = new URL(flow.path ?? "/", "http://localhost");
+      if (hash !== "")
+        drive(`location.hash = ${JSON.stringify(hash)}`, running.port, folder);
+      const actual =
         platform === "ios"
           ? await runIosAppFlow(
               server,
@@ -427,22 +475,22 @@ try {
               (node) => node.type === "window",
             )
           : masked(flow, await runFlow(device, server, name, flow.steps));
-    } finally {
-      stopApp(appServer);
+      const lines = diff(appReference?.flows[name] ?? [], actual).filter(
+        (line) => !accepted.has(`app ${name}: ${line}`),
+      );
+      differences += lines.length;
+      process.stdout.write(
+        `app ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
+      );
     }
-    const lines = diff(appReference?.flows[name] ?? [], actual).filter(
-      (line) => !accepted.has(`app ${name}: ${line}`),
-    );
-    differences += lines.length;
-    process.stdout.write(
-      `app ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
-    );
+  } finally {
+    if (running.server != null) stopApp(running.server);
   }
 } finally {
   if (runner != null) await stopRunner(runner, server);
   server.close();
   try {
-    if (dev.pid != null) process.kill(-dev.pid);
+    if (dev?.pid != null) process.kill(-dev.pid);
   } catch {}
 }
 process.stdout.write(

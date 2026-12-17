@@ -381,6 +381,14 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
 
   var isUsable: Bool { config?.isDisabled != true }
 
+  override var accessibilityValue: String? {
+    get {
+      guard text.isEmpty, let placeholder = config?.placeholder, !placeholder.isEmpty else { return super.accessibilityValue }
+      return placeholder
+    }
+    set { super.accessibilityValue = newValue }
+  }
+
   override var automationElements: Array<Any>? {
     get { [] }
     set {}

@@ -10,6 +10,7 @@ import {
   missingArguments,
   MouseEvent,
   userActivation,
+  withEventHandlers,
 } from "./events.ts";
 import { Blob, File, FileList } from "./form-data.ts";
 import { idl } from "./idl.ts";
@@ -308,12 +309,15 @@ function failure(
   );
 }
 
+const clipboards = new WeakSet<object>();
+
 class Clipboard extends EventTarget {
   readonly #context: Context;
 
   constructor(context: Context) {
     super();
     this.#context = context;
+    clipboards.add(this);
   }
 
   #check(method: string): void {
@@ -406,7 +410,42 @@ class Clipboard extends EventTarget {
   }
 }
 
+withEventHandlers(Clipboard, ["clipboardchange"]);
+for (const [key, length] of [
+  ["read", 0],
+  ["readText", 0],
+  ["write", 1],
+  ["writeText", 1],
+] as const) {
+  const method = Reflect.get(Clipboard.prototype, key) as (
+    ...args: Array<unknown>
+  ) => Promise<unknown>;
+  const checked = {
+    async [key](this: unknown, ...args: Array<unknown>): Promise<unknown> {
+      if (typeof this !== "object" || this == null || !clipboards.has(this))
+        throw new TypeError(
+          `Failed to execute '${key}' on 'Clipboard': Illegal invocation`,
+        );
+      return Reflect.apply(method, this, args);
+    },
+  }[key];
+  Object.defineProperty(checked, "length", { value: length });
+  Reflect.deleteProperty(Clipboard.prototype, key);
+  Object.defineProperty(Clipboard.prototype, key, {
+    value: checked,
+    writable: true,
+    configurable: true,
+  });
+}
+const constructor = Object.getOwnPropertyDescriptor(
+  Clipboard.prototype,
+  "constructor",
+);
+Reflect.deleteProperty(Clipboard.prototype, "constructor");
+Object.defineProperty(Clipboard.prototype, "constructor", constructor ?? {});
 idl(Clipboard);
+
+export { Clipboard };
 
 function itemsToWrite(args: Array<unknown>): Array<ClipboardItem> {
   if (args.length === 0)
@@ -518,6 +557,11 @@ export class DataTransferItem {
 
   getAsFile(): File | null {
     return this.#entry.kind === "file" ? this.#entry.file : null;
+  }
+
+  webkitGetAsEntry(): null {
+    if (!(#entry in this)) throw new TypeError("Illegal invocation");
+    return null;
   }
 }
 

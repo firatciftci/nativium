@@ -130,6 +130,7 @@ import Device from "./web/device.native.ts";
 import Editor from "./web/editor.native.ts";
 import {
   accelerator,
+  BeforeUnloadEvent,
   CompositionEvent,
   consumeActivation,
   ContentVisibilityAutoStateChangeEvent,
@@ -149,6 +150,7 @@ import {
   int32,
   isHandlerProperty,
   KeyboardEvent,
+  legacyEvent,
   LISTENER_CHANGED,
   MessageEvent,
   MouseEvent,
@@ -158,6 +160,7 @@ import {
   scroll,
   setShadows,
   SubmitEvent,
+  TextEvent,
   ToggleEvent,
   Touch,
   TouchEvent,
@@ -181,8 +184,8 @@ import Storage from "./web/storage.native.ts";
 import System from "./web/system.native.ts";
 import { trustedString } from "./web/trusted-types.ts";
 
-const LEGACY_EVENTS = new Map<string, typeof Event | string>([
-  ["beforeunloadevent", "BeforeUnloadEvent"],
+const LEGACY_EVENTS = new Map<string, object | string>([
+  ["beforeunloadevent", BeforeUnloadEvent],
   ["compositionevent", CompositionEvent],
   ["customevent", CustomEvent],
   ["devicemotionevent", "DeviceMotionEvent"],
@@ -200,7 +203,7 @@ const LEGACY_EVENTS = new Map<string, typeof Event | string>([
   ["mouseevents", MouseEvent],
   ["storageevent", "StorageEvent"],
   ["svgevents", Event],
-  ["textevent", "TextEvent"],
+  ["textevent", TextEvent],
   ["touchevent", TouchEvent],
   ["transitionevent", "TransitionEvent"],
   ["uievent", UIEvent],
@@ -800,8 +803,7 @@ class Bridge {
     }
     if (!isQuery && this.isUnsettled) {
       this.isUnsettled = false;
-      settle(isScheduled);
-      resnap(isScheduled);
+      resnap(isScheduled, settle(isScheduled));
     }
     for (const listener of flushEnding) listener();
   }
@@ -5133,7 +5135,8 @@ export class SNDocument extends EventTarget {
         `Failed to execute 'createEvent' on 'Document': The provided event type ('${text}') is invalid.`,
         "NotSupportedError",
       );
-    const event = Reflect.construct(type, [""]) as Event;
+    const event =
+      legacyEvent(found) ?? (Reflect.construct(type, [""]) as Event);
     eventSlot(event).isInitialized = false;
     return event;
   }
@@ -6508,6 +6511,7 @@ function resnapScroller(
   landing: Landing,
   at: number,
   scrollAt: number,
+  anchoredAt?: number,
 ): void {
   if (landing.removed === true) {
     snapEvents.delete(scroller);
@@ -6519,7 +6523,16 @@ function resnapScroller(
       changing: landing.x == null ? null : `${landing.block} ${landing.inline}`,
       change: null,
     });
-  const isMoving = didSnapTo(scroller, landing);
+  const isMoving = didSnapTo(scroller, landing) || anchoredAt != null;
+  if (anchoredAt != null) {
+    const target = scrollTarget(scroller);
+    frames.queue = frames.queue.filter(
+      (queued) =>
+        queued.at !== anchoredAt ||
+        queued.target !== target ||
+        queued.event.type !== "scroll",
+    );
+  }
   if (landing.deferred === true) snapChange(scroller, landing, at);
   else snapChanging(scroller, landing, at);
   if (isMoving) queueScroll(scroller, "scroll", scrollAt);
@@ -6553,16 +6566,17 @@ async function shapeAccess(url: string): Promise<void> {
   }
 }
 
-function settle(isScheduled: boolean): void {
+function settle(isScheduled: boolean): Map<SNElement, number> {
   const settled = askCore({ op: "settled" }) as {
     anchored: Array<{ id: number; x: number; y: number }>;
     shapes: Array<string>;
     skips: Skips;
   } | null;
-  if (settled == null) return;
+  if (settled == null) return new Map();
   for (const url of settled.shapes) void shapeAccess(url);
-  applyAnchoring(isScheduled, settled.anchored);
+  const anchored = applyAnchoring(isScheduled, settled.anchored);
   dispatchSkips(settled.skips);
+  return anchored;
 }
 
 type Skips = { watching: boolean; changes: Array<[number, boolean]> };
@@ -6583,8 +6597,9 @@ function dispatchSkips({ watching, changes }: Skips): void {
 function applyAnchoring(
   isScheduled: boolean,
   adjusted: Array<{ id: number; x: number; y: number }>,
-): void {
-  if (adjusted.length === 0) return;
+): Map<SNElement, number> {
+  const anchored = new Map<SNElement, number>();
+  if (adjusted.length === 0) return anchored;
   const at =
     isScheduled || frames.isInside
       ? frames.index + (isScheduled && !frames.isInside ? 2 : 1)
@@ -6595,10 +6610,12 @@ function applyAnchoring(
     slots(scroller).scrollPosition = { x, y };
     nativeHost()?.scrollTo?.(slots(scroller).nodeId, x, y);
     queueScroll(scroller, "scroll", at);
+    anchored.set(scroller, at);
   }
+  return anchored;
 }
 
-function resnap(isScheduled: boolean): void {
+function resnap(isScheduled: boolean, anchored: Map<SNElement, number>): void {
   const landings = askCore({ op: "resnap" });
   if (!Array.isArray(landings)) return;
   const at = frames.index + (isScheduled && !frames.isInside ? 2 : 1);
@@ -6611,6 +6628,7 @@ function resnap(isScheduled: boolean): void {
         landing,
         at,
         landing.deferred === true ? deferredAt : at,
+        anchored.get(scroller),
       );
   }
 }
@@ -9278,10 +9296,13 @@ function createEvent(type: string, fired: FireInit): Event {
       });
     }
     case "pointer": {
+      const pointerInit = { ...init, pointerType: "touch", isPrimary: true };
+      if (type !== "pointermove") return new PointerEvent(type, pointerInit);
+      const coalesced = new PointerEvent(type, pointerInit);
+      trust(coalesced);
       return new PointerEvent(type, {
-        ...init,
-        pointerType: "touch",
-        isPrimary: true,
+        ...pointerInit,
+        coalescedEvents: [coalesced],
       });
     }
     case "mouse": {
@@ -10934,7 +10955,12 @@ function accessibilityClick(target: SNElement): void {
 }
 
 function setControlValue(element: SNElement, value: string): void {
-  element.value = value;
+  Reflect.set(
+    Object.getPrototypeOf(element) as object,
+    "value",
+    value,
+    element,
+  );
   slots(element).isUserEdited = true;
   fire(element, "input", { bubbles: true });
   fireChange(element);

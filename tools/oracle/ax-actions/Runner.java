@@ -226,7 +226,7 @@ public final class Runner extends Instrumentation {
     return String.join(" ", parts);
   }
 
-  private JSONArray read(int limit) throws JSONException {
+  private JSONArray read(int limit, String find) throws JSONException {
     automation.clearCache();
     AccessibilityNodeInfo window = automation.getRootInActiveWindow();
     JSONArray out = new JSONArray();
@@ -235,6 +235,13 @@ public final class Runner extends Instrumentation {
     if (focused != null) focused.performAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS);
     AccessibilityNodeInfo carrier = search(window, node -> node.getExtras().containsKey(ELEMENTS));
     AccessibilityNodeInfo pivot = carrier == null ? window : carrier;
+    if (!find.isEmpty()) {
+      pivot = named(find, false);
+      if (pivot == null) return out;
+      JSONObject first = (JSONObject) describe(pivot);
+      first.put("spoken", spoken(pivot));
+      out.put(first);
+    }
     while (out.length() < limit) {
       Bundle bundle = new Bundle();
       bundle.putString(AccessibilityNodeInfo.ACTION_ARGUMENT_HTML_ELEMENT_STRING, "");
@@ -269,14 +276,14 @@ public final class Runner extends Instrumentation {
     return out;
   }
 
-  private AccessibilityNodeInfo named(String find) {
+  private AccessibilityNodeInfo named(String find, boolean editable) {
     long deadline = SystemClock.uptimeMillis() + 8000;
     while (true) {
       automation.clearCache();
       AccessibilityNodeInfo root = automation.getRootInActiveWindow();
-      AccessibilityNodeInfo found = root == null ? null : search(root, node -> find.equals(text(node.getText()))
+      AccessibilityNodeInfo found = root == null ? null : search(root, node -> (!editable || node.isEditable()) && (find.equals(text(node.getText()))
           || find.equals(text(node.getContentDescription())) || find.equals(text(node.getHintText()))
-          || (text(node.getHintText()) + " ").startsWith(find + " "));
+          || (text(node.getHintText()) + " ").startsWith(find + " ")));
       if (found != null || SystemClock.uptimeMillis() > deadline) return found;
       SystemClock.sleep(250);
     }
@@ -284,10 +291,11 @@ public final class Runner extends Instrumentation {
 
   private AccessibilityNodeInfo target(JSONObject step) {
     String find = step.optString("find", "");
-    if (!find.isEmpty()) return named(find);
+    if (!find.isEmpty()) return named(find, step.optString("action").equals("setText"));
     automation.clearCache();
     AccessibilityNodeInfo root = automation.getRootInActiveWindow();
     if (root == null) return null;
+    if (step.optString("action").equals("setText")) return search(root, AccessibilityNodeInfo::isEditable);
     AccessibilityNodeInfo focused = search(root, AccessibilityNodeInfo::isAccessibilityFocused);
     if (focused != null) return focused;
     AccessibilityNodeInfo carrier = search(root, node -> node.getExtras().containsKey(ELEMENTS));
@@ -357,7 +365,7 @@ public final class Runner extends Instrumentation {
           if (carrier != null && action.equals("roles")) collectRoles(carrier, listed);
           if (carrier != null && action.equals("collections")) collectCollections(carrier, listed);
         } else {
-          listed = read(step.optInt("arg", 100));
+          listed = read(step.optInt("arg", 100), step.optString("find", ""));
         }
         entry.put("read", listed);
         entry.put("focus", JSONObject.NULL);
@@ -367,11 +375,12 @@ public final class Runner extends Instrumentation {
         out.put(entry);
         continue;
       }
-      boolean global = action.equals("observe") || action.equals("back");
+      if (action.equals("wait")) SystemClock.sleep(step.optInt("arg", 1000));
+      boolean global = action.equals("observe") || action.equals("back") || action.equals("wait");
       AccessibilityNodeInfo node = global ? null : target(step);
       JSONObject entry = new JSONObject();
       entry.put("target", describe(node));
-      boolean done = action.equals("observe")
+      boolean done = action.equals("observe") || action.equals("wait")
           || (action.equals("back") && automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
           || (node != null && perform(node, step));
       entry.put("ok", done);

@@ -47,10 +47,11 @@ With a hardware keyboard, Tab moves through the page in Chromium's order. Keep a
 
 ## Where Nativium differs from Safari
 
-On iOS, VoiceOver gets what Safari gives it for the same page. On Android, TalkBack gets what Chrome gives it. There are two exceptions, both places where Safari makes VoiceOver read a name twice. In both, Nativium follows Chrome:
+On iOS, VoiceOver gets what Safari gives it for the same page. On Android, TalkBack gets what Chrome gives it. There are three exceptions, all places where Safari makes VoiceOver read a name twice. In each, Nativium follows Chrome:
 
 - A `<label>` around a checkbox, radio button, or switch names the control once, unlike Safari, which also exposes the label's text again after the control.
 - A `<summary>` is one button with its name said once, unlike Safari, which puts the name in the button's label twice and adds an inner button for the disclosure triangle.
+- An `<input role="combobox">` reads its placeholder once, unlike Safari, which also exposes the placeholder as static text after the field.
 
 ## Checking it
 

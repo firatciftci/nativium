@@ -4453,8 +4453,6 @@ for (const [type, constants] of [
     for (const [key, value] of Object.entries(constants))
       Object.defineProperty(target, key, { value, enumerable: true });
 
-export type ContextOptions = Record<string, unknown>;
-
 function attributesOf(options: unknown): Attributes {
   const isObject = typeof options === "object" && options !== null;
   const isSet = (key: string, isDefault: boolean): boolean => {

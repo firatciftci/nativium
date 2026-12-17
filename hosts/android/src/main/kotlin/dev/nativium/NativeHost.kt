@@ -667,10 +667,12 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
     private val deviceName: String by lazy {
       val avd =
-        runCatching {
-          ProcessBuilder("getprop", "ro.boot.qemu.avd_name").start().inputStream.bufferedReader().use { it.readText().trim() }
-        }.getOrDefault("")
-      avd.ifEmpty { Build.MODEL }
+        listOf("ro.boot.qemu.avd_name", "ro.kernel.qemu.avd_name").firstNotNullOfOrNull { property ->
+          runCatching {
+            ProcessBuilder("getprop", property).start().inputStream.bufferedReader().use { it.readText().trim() }
+          }.getOrNull()?.ifEmpty { null }
+        }
+      avd ?: Build.MODEL
     }
   }
 }

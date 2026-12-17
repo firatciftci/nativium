@@ -14,6 +14,7 @@ import {
 import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
 import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
 import { findIntegrations } from "@nativium/vite/internal/integrations";
+import { WEB_OUT_DIR } from "@nativium/vite/internal/plugins";
 import {
   appendFileSync,
   existsSync,
@@ -263,15 +264,18 @@ async function buildVite(
         {
           name: "nativium:out-dir",
           enforce: "post",
-          config: (config) => ({
-            environments: {
-              ...(config.build?.outDir == null &&
-                config.environments?.client?.build?.outDir == null && {
-                  client: { build: { outDir: path.join(outDir, "web") } },
-                }),
-              native: { build: { outDir: path.join(outDir, "native") } },
-            },
-          }),
+          config: (config) => {
+            const web = config.environments?.client?.build?.outDir;
+            return {
+              environments: {
+                ...(config.build?.outDir == null &&
+                  (web == null || web === WEB_OUT_DIR) && {
+                    client: { build: { outDir: path.join(outDir, "web") } },
+                  }),
+                native: { build: { outDir: path.join(outDir, "native") } },
+              },
+            };
+          },
         },
       ],
     }),
