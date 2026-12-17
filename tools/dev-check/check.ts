@@ -335,6 +335,18 @@ async function devtools({ send, next }: Inspector): Promise<string> {
   await send("Page.screencastFrameAck", { sessionId });
   await send("Page.stopScreencast");
   if (data.length === 0) return "the screencast sent no frame";
+  const dark = async (scheme: string): Promise<unknown> => {
+    await send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: scheme }],
+    });
+    const { result: matched } = (await send("Runtime.evaluate", {
+      expression: "matchMedia('(prefers-color-scheme: dark)').matches",
+    })) as { result?: { value?: unknown } };
+    return matched?.value;
+  };
+  if ((await dark("dark")) !== true || (await dark("light")) !== false)
+    return "the Rendering panel can't emulate prefers-color-scheme";
+  await dark("");
   await send("Network.enable");
   const finished = next("Network.loadingFinished");
   await send("Runtime.evaluate", {

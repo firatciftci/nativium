@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Emulated media from the Rendering panel
+
+- The Rendering panel's "Emulate CSS media feature prefers-color-scheme" and "prefers-reduced-motion" menus now change the app on the device. DevTools sends `Emulation.setEmulatedMedia` with every feature at once. The inspector turns `dark`/`light` and `reduce`/`no-preference` into the host's `setEnv` (the same call the driver's `prefer` operation makes), so media queries and `matchMedia` listeners update as they do in Chrome.
+- When DevTools sends an empty value to stop emulating a feature, the inspector restores the value the device had before the first override, which it reads with `matchMedia` at that first override, rather than keeping a copy of the host's settings. Other features, the `media` type (such as `print`), and vision deficiencies still get an empty answer.
+- `packages/core/test/inspector.test.ts` sends the same three requests (dark with reduced motion, light without, then reset) to the headless device and to Chromium through Playwright's CDP session, and compares the `matchMedia` results.
+- Prior art checked: Chrome DevTools' Rendering panel and Playwright's `emulateMedia` both use `Emulation.setEmulatedMedia` with a `features` list, and an empty value resets a feature. React Native DevTools has no Rendering panel. Expo's dev menu, by contrast, toggles the color scheme on the device.
+
 ### 2026-12-17: `nativium ps` and `nativium events`
 
 - Agents and scripts need to know what is running and what just happened without scraping the dev server's terminal. `nativium ps` lists the dev servers recorded in `.nativium/dev.json` for the nearest project that has one running, newest first, with each server's URL, process ID, start time, and connected devices. `--json` prints `{ root, servers }`. The command exits with 0 when nothing runs, which lets a script tell "not running" from a failure.
@@ -922,6 +929,7 @@ A staging build installs beside the production one when its app ID differs. The 
 ### 2026-12-16: Hermes builds on the Mac and on Karger
 
 - `pnpm hermes` builds the Apple slices and the Linux and Windows `hermesc` on the Mac that runs it, and the Android artifacts on Karger. muktedir no longer builds Hermes.
+- When `pnpm hermes` finishes a build, it copies the build into Karger's `~/.cache/nativium/hermes/<key>` and writes `DONE` last, so that a fresh clone on Karger can install Hermes without anyone copying it by hand. If the build already exists on the Mac, `pnpm hermes` only copies it, so running `pnpm hermes` again fixes a Karger that lacks main's key.
 - The Linux `hermesc` is cross-compiled with zig for `x86_64-linux-musl` and linked statically. The build has to define `_LARGEFILE64_SOURCE` because musl 1.2.4 hides the `lseek64` family that LLVM's support library calls. Because there is no ICU to link, the build sets `HERMES_UNICODE_LITE`, which only changes the runtime.
 - We checked the zig `hermesc` on muktedir against the 524 files of Hermes's own tests that compile. Its bytecode is byte-identical to that of the glibc `hermesc` muktedir built before. Against the Mac's `hermesc`, 522 files match, and two differ in the same way the glibc build did: a constant-folded NaN keeps its sign bit, and the register choice changes. The bytecode fixtures in `hermes/bytecode` avoid a constant-folded NaN, so their hashes in `hermes/bytecode.json` match on every compiler.
 - The Windows `hermesc` for x64 and arm64 is cross-compiled with zig for the `windows-gnu` targets and linked statically against the UCRT. The build defines `_WINDOWS` and `WIN32`, as MSVC's CMake defaults do, because Hermes picks its Windows code by those macros. It also adds LLVM's support folder to the include path, because clang doesn't search the folders of the including files as MSVC does. LLVM's `call_once` falls back to `llvh::sys::CompareAndSwap` and `MemoryFence` when neither `_MSC_VER` nor `LLVM_ON_UNIX` is defined. `hermes/windows/atomic.cpp` supplies both, because Hermes no longer has the file that defined them. Because Boost.Context has only armasm sources for arm64 Windows, the arm64 build turns it off with `HERMES_ALLOW_BOOST_CONTEXT=0`. The compiler doesn't need it.
