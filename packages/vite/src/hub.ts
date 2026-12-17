@@ -1,4 +1,9 @@
-import type { Device, Log, Message } from "@nativium/core/internal/build";
+import type {
+  DevEvent,
+  Device,
+  Log,
+  Message,
+} from "@nativium/core/internal/build";
 import type { Buffer } from "node:buffer";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
@@ -179,6 +184,7 @@ class Connection {
 export class Hub {
   private readonly connections = new Map<WebSocket, Connection>();
   private readonly controllers = new Set<WebSocket>();
+  private readonly subscribers = new Set<WebSocket>();
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly pending = new Map<
     number,
@@ -224,6 +230,19 @@ export class Hub {
         for (const [socket, connection] of this.connections) {
           connection.update(payload);
           this.post(socket, { channel: "vite", payload });
+          if (payload.type === "update" || payload.type === "full-reload")
+            this.notify({
+              type: "update",
+              time: Date.now(),
+              device: connection.device,
+              kind: payload.type,
+              paths:
+                payload.type === "update"
+                  ? payload.updates.map((update) => update.path)
+                  : payload.path == null
+                    ? []
+                    : [payload.path],
+            });
         }
       },
       on: (event: string, listener: HotChannelListener) => {
@@ -251,6 +270,7 @@ export class Hub {
       const connection = this.connections.get(socket);
       this.connections.delete(socket);
       this.controllers.delete(socket);
+      this.subscribers.delete(socket);
       if (connection == null) return;
       this.inspectors.disconnect(socket);
       for (const [id, pending] of this.pending) {
@@ -263,6 +283,11 @@ export class Hub {
         });
       }
       this.logger().info(`${connection.device.name} disconnected`);
+      this.notify({
+        type: "disconnect",
+        time: Date.now(),
+        device: connection.device,
+      });
       this.emit("vite:client:disconnect", undefined, connection.client);
     });
   }
@@ -287,6 +312,7 @@ export class Hub {
     );
     this.connections.set(socket, connection);
     this.logger().info(`${message.device.name} connected`);
+    this.notify({ type: "connect", time: Date.now(), device });
     this.emit("vite:client:connect", undefined, connection.client);
     this.post(socket, this.start());
   }
@@ -321,6 +347,13 @@ export class Hub {
             connection.request(payload.data),
             connection.client,
           );
+        return;
+      }
+      case "subscribe": {
+        this.subscribers.add(socket);
+        return;
+      }
+      case "event": {
         return;
       }
       case "devices": {
@@ -371,12 +404,26 @@ export class Hub {
     }
   }
 
+  private notify(event: DevEvent): void {
+    for (const socket of this.subscribers)
+      this.post(socket, { channel: "event", event });
+  }
+
   private log(socket: WebSocket, log: Log): void {
-    const name = this.connections.get(socket)?.device.name ?? "device";
+    const device = this.connections.get(socket)?.device;
+    const name = device?.name ?? "device";
     if (log.level === "error") {
       void this.reportError(socket, name, log);
       return;
     }
+    if (device != null)
+      this.notify({
+        type: "log",
+        time: log.time,
+        device,
+        level: log.level,
+        text: log.text,
+      });
     const line = `[${name}] ${log.text}`;
     if (log.level === "warn") this.logger().warn(line);
     else this.logger().info(line);
@@ -392,6 +439,16 @@ export class Hub {
       mapped = await this.mapped(log.text);
     } catch {}
     const { text, frame } = mapped;
+    const device = this.connections.get(socket)?.device;
+    if (device != null)
+      this.notify({
+        type: "log",
+        time: log.time,
+        device,
+        level: log.level,
+        text,
+        ...(frame != null && { frame }),
+      });
     this.logger().error(
       [`[${name}] ${text}`, frame].filter((part) => part != null).join("\n"),
     );

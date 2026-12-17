@@ -1,0 +1,25 @@
+From 35ca3cb46da7057f000cf4434921e179edde3016 Mon Sep 17 00:00:00 2001
+From: Nativium <hermes@nativium.dev>
+Date: Thu, 17 Dec 2026 10:04:10 -0500
+Subject: [PATCH] Name the script of a sampled frame without debug info, as
+ Error.stack does
+
+---
+ lib/VM/Profiler/TraceSerializer.cpp | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/lib/VM/Profiler/TraceSerializer.cpp b/lib/VM/Profiler/TraceSerializer.cpp
+index 2c9f405a..d2ee0455 100644
+--- a/lib/VM/Profiler/TraceSerializer.cpp
++++ b/lib/VM/Profiler/TraceSerializer.cpp
+@@ -278,6 +278,7 @@ void TraceryTraceSerializer::serializeStackFrames(JSONEmitter &json) const {
+               bcProvider->getVirtualOffsetForFunction(frame.jsFrame.functionId);
+           json.emitKeyValue("funcVirtAddr", std::to_string(funcVirtAddr));
+           json.emitKeyValue("offset", std::to_string(frame.jsFrame.offset));
++          json.emitKeyValue("url", module->getSourceURL());
+         }
+         break;
+       }
+-- 
+2.56.0
+

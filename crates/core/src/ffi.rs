@@ -977,7 +977,7 @@ fn node_of(
     if is_box && let Some(table) = core.table_paint(node.id) {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         effects_key.hash(&mut hasher);
-        format!("{table:?}").hash(&mut hasher);
+        table.hash_into(&mut hasher);
         placed.subpixel.map(f32::to_bits).hash(&mut hasher);
         effects |= SN_EFFECT_TABLE;
         effects_key = hasher.finish();

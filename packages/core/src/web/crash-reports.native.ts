@@ -8,6 +8,7 @@ export interface CrashRecord {
   url: string;
   data: string;
   time: number;
+  trace: string;
 }
 
 export interface CrashReportsHost {

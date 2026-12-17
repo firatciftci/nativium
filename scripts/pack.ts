@@ -3,6 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import { forgetMovedBuild } from "#cli/android";
 import { run } from "#cli/hosts";
+import { writeHostSpecs } from "#cli/specs";
 import { prepareFrameworks } from "./ios-frameworks.ts";
 import { writeHostLicenses } from "./licenses.ts";
 import {
@@ -90,6 +91,7 @@ for (const compiler of COMPILERS)
     throw new Error(
       `packages/cli/hermesc/${compiler} is missing; run pnpm hermes on a Mac`,
     );
+writeHostSpecs(root);
 const android = path.join(root, "hosts", "android");
 rmSync(path.join(android, "maven"), { recursive: true, force: true });
 forgetMovedBuild(android);

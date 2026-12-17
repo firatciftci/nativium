@@ -463,9 +463,19 @@ function iosFramework(out: string, device: string, simulator: string): void {
   rmSync(path.dirname(framework), { recursive: true, force: true });
 }
 
+function share(out: string): void {
+  const remote = `.cache/nativium/hermes/${path.basename(out)}`;
+  ssh([`mkdir -p ~/${remote}`]);
+  run("rsync", ["-a", "--exclude", "DONE", `${out}/`, `${REMOTE}:${remote}/`]);
+  run("scp", ["-q", path.join(out, "DONE"), `${REMOTE}:${remote}/DONE`]);
+}
+
 function buildCdp(): void {
   const out = path.join(cache, cdpKey());
-  if (existsSync(path.join(out, "DONE"))) return;
+  if (existsSync(path.join(out, "DONE"))) {
+    share(out);
+    return;
+  }
   prepareSource();
   const host = hostCompilers();
   for (const slice of SLICES) {
@@ -475,6 +485,7 @@ function buildCdp(): void {
   }
   iosFramework(out, "iphoneos-cdp", "iphonesimulator-cdp");
   writeFileSync(path.join(out, "DONE"), `${cdpKey()}\n`);
+  share(out);
 }
 
 function buildApple(out: string): void {
@@ -595,7 +606,10 @@ function collectRemote(out: string): void {
 
 async function build(): Promise<void> {
   const out = artifacts();
-  if (existsSync(path.join(out, "DONE"))) return;
+  if (existsSync(path.join(out, "DONE"))) {
+    share(out);
+    return;
+  }
   prepareSource();
   const android = startRemote(out);
   try {
@@ -611,6 +625,7 @@ async function build(): Promise<void> {
     `${JSON.stringify({ key: hermesKey(), hashes: bytecodeHashes(path.join(out, "macos", "bin", "hermesc")) }, null, 2)}\n`,
   );
   writeFileSync(path.join(out, "DONE"), `${hermesKey()}\n`);
+  share(out);
 }
 
 function installAndPrune(): void {

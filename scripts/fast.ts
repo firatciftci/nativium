@@ -187,31 +187,6 @@ const results = await Promise.all([
         args: ["scripts/gpu/generate-gl.ts", "--check"],
         limit: 300,
       }),
-      didPassInOrder([
-        { name: "specs", command: "node", args: ["scripts/specs.ts", scratch] },
-        ...[
-          "hosts/ios/Sources/Nativium/Specs",
-          "hosts/ios/Sources/NativiumAppleSignIn/Specs",
-          "hosts/ios/Sources/NativiumCapture/Specs",
-          "hosts/ios/Sources/NativiumContacts/Specs",
-          "hosts/ios/Sources/NativiumCredentials/Specs",
-          "hosts/ios/Sources/NativiumGeolocation/Specs",
-          "hosts/ios/Sources/NativiumPurchases/Specs",
-          "hosts/ios/Sources/NativiumReview/Specs",
-          "hosts/ios/Sources/NativiumSpeech/Specs",
-          "hosts/android/src/main/kotlin/dev/nativium/specs",
-        ].map((folder) => ({
-          name: `specs match in ${folder.split("/", 2)[1] ?? folder}`,
-          command: "git",
-          args: [
-            "diff",
-            "--no-index",
-            "--exit-code",
-            folder,
-            path.join(scratch, folder),
-          ],
-        })),
-      ]),
     ]);
     return steps.every(Boolean);
   })(),

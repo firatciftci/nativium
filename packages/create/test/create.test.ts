@@ -36,6 +36,7 @@ it("creates the files that the project structure page lists", () => {
     .toSorted((a, b) => a.localeCompare(b));
   expect(files).toEqual([
     ".gitignore",
+    "AGENTS.md",
     "index.html",
     "package.json",
     "pnpm-workspace.yaml",

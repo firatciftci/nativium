@@ -4,6 +4,7 @@ export type HeadlessCrash = {
   url: string;
   data: string;
   time: number;
+  trace: string;
 };
 
 export class HeadlessCrashReports {
@@ -14,13 +15,19 @@ export class HeadlessCrashReports {
   crash({
     reason = "",
     visible = true,
-  }: { reason?: HeadlessCrash["reason"]; visible?: boolean } = {}): void {
+    trace = "",
+  }: {
+    reason?: HeadlessCrash["reason"];
+    visible?: boolean;
+    trace?: string;
+  } = {}): void {
     this.crashes.push({
       reason,
       visible,
       url: this.url,
       data: this.data,
       time: Date.now(),
+      trace,
     });
   }
 

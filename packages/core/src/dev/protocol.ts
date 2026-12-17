@@ -168,6 +168,24 @@ export type Log = {
   isUncaught?: boolean;
 };
 
+export type DevEvent =
+  | { type: "connect" | "disconnect"; time: number; device: Device }
+  | {
+      type: "log";
+      time: number;
+      device: Device;
+      level: string;
+      text: string;
+      frame?: string;
+    }
+  | {
+      type: "update";
+      time: number;
+      device: Device;
+      kind: "update" | "full-reload";
+      paths: Array<string>;
+    };
+
 export const MODULE_CONTEXT = [
   "__vite_ssr_exports__",
   "__vite_ssr_import_meta__",
@@ -210,7 +228,9 @@ export type Message =
   | { channel: "auth"; callback: string }
   | { channel: "inspect"; session: number; message?: string }
   | { channel: "overlay"; text: string; frame?: string | undefined }
-  | { channel: "activated" };
+  | { channel: "activated" }
+  | { channel: "subscribe" }
+  | { channel: "event"; event: DevEvent };
 
 export function isOp(name: string): name is Op {
   return Object.hasOwn(OPERATIONS, name);
