@@ -370,6 +370,44 @@ async function debugs({ send, next }: Inspector): Promise<string> {
   return returned.result?.value === 42 ? "" : "the app didn't resume";
 }
 
+async function overlay(
+  controller: Controller,
+  device: Device,
+): Promise<string | null> {
+  const shown = await controller.drive(
+    "eval",
+    ["document.querySelector('[role=alert]')?.textContent ?? null"],
+    device.id,
+  );
+  return typeof shown === "string" ? shown : null;
+}
+
+async function crashes(
+  controller: Controller,
+  device: Device,
+  output: () => string,
+): Promise<string> {
+  writeFileSync(
+    MESSAGE,
+    'export const message = "after";\nexport function fail(): void {\n  throw new Error("dev check");\n}\nsetTimeout(fail, 0);\n',
+  );
+  const shown = await until(async () => overlay(controller, device), 30);
+  if (shown == null) return "no overlay";
+  if (!shown.includes("src/message.ts:3:"))
+    return `the overlay's stack isn't mapped: ${shown}`;
+  const printed = output();
+  if (!printed.includes(`[${device.name}] Uncaught Error: dev check`))
+    return "the terminal didn't print the error with the device's name";
+  if (!printed.includes("> 3 |   throw new Error"))
+    return "the terminal didn't print a code frame";
+  writeFileSync(MESSAGE, 'export const message = "after";\n');
+  const cleared = await until(
+    async () => ((await overlay(controller, device)) == null ? true : null),
+    30,
+  );
+  return cleared === true ? "" : "the next hot update didn't close the overlay";
+}
+
 const original = readFileSync(MESSAGE, "utf8");
 const device = target();
 let dev: ChildProcessByStdio<null, Readable, Readable> | null = null;
@@ -378,9 +416,10 @@ try {
   buildDevApp(device);
   dev = startDev(device);
   let output = "";
-  dev.stdout.on("data", (chunk: Buffer) => {
-    output += chunk.toString("utf8");
-  });
+  for (const stream of [dev.stdout, dev.stderr])
+    stream.on("data", (chunk: Buffer) => {
+      output += chunk.toString("utf8");
+    });
   controller = await until(async () => Controller.connect(LOCAL), 120);
   if (controller == null) throw new Error("the dev server didn't start");
   const hub = controller;
@@ -415,6 +454,8 @@ try {
     updated === true && kept === 1,
     updated === true ? `mark ${String(kept)}` : "the text didn't change",
   );
+  const shown = await crashes(hub, first, () => output);
+  report("an uncaught error shows the overlay", shown === "", shown);
   const session = await inspector(first);
   try {
     const inspected =
