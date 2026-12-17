@@ -28,12 +28,17 @@ function format(value: unknown): string {
 
 const logs: Array<Log> = [];
 
-export function record(level: string, values: Array<unknown>): void {
-  const log = {
+export function record(
+  level: string,
+  values: Array<unknown>,
+  isUncaught = false,
+): void {
+  const log: Log = {
     level,
     text: values.map((value) => format(value)).join(" "),
     time: Date.now(),
   };
+  if (isUncaught) log.isUncaught = true;
   logs.push(log);
   if (logs.length > 500) logs.shift();
   send({ channel: "log", log });
@@ -43,13 +48,15 @@ Reflect.set(globalThis, FAMILY_REPORTER, (name: string) =>
   send({ channel: "family", name }),
 );
 
+const UNCAUGHT = new Set<unknown>(["Uncaught", "Uncaught (in promise)"]);
+
 for (const level of ["log", "info", "warn", "error", "debug"]) {
   const original = Reflect.get(console, level) as
     | ((...values: Array<unknown>) => void)
     | undefined;
   Reflect.set(console, level, (...values: Array<unknown>) => {
     original?.(...values);
-    record(level, values);
+    record(level, values, level === "error" && UNCAUGHT.has(values[0]));
   });
 }
 
