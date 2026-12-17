@@ -273,7 +273,12 @@ function holds(selector: string, code: string, expected: string): Step {
       `(() => { const box = ${element}.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2].map(Math.round).join(" "); })()`,
     );
     const [x = "", y = ""] = at.split(" ", 2);
-    await target.act(["drag", x, y, x, y, "800"]);
+    const held = (await target.run?.(["drag", x, y, x, y, "800"])) ?? "";
+    if (
+      held.includes('"touches": false') &&
+      (await target.read(code)) !== expected
+    )
+      await target.act(["longpress", selector]);
     if (await isShowing(target, code, expected)) return true;
     const hit = await target.read(
       `document.elementFromPoint(${x}, ${y})?.outerHTML.slice(0, 120) ?? "nothing"`,
