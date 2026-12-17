@@ -334,8 +334,13 @@ const APPS: Record<string, App> = {
     port: 5374,
     release: "hub",
     isPacked: true,
+    hasNativeCode: true,
     steps: [
       shows(text("h1"), "Welcome to Nativium"),
+      shows(
+        text("#greeting"),
+        `Hello, Ada, from ${{ ios: "iOS", android: "Android", headless: "the web", web: "the web" }[platform]}`,
+      ),
       acts(["tap", "button"], text("button"), "Count: 1"),
     ],
   },

@@ -1493,6 +1493,10 @@ export function specModule(id: string, code: string): SpecModule | null {
   const file = id.split("?", 1)[0] ?? id;
   const isCompiled = file.endsWith(".native.js");
   const source = isCompiled ? specSource(file) : file;
+  if (isCompiled && source == null && code.includes("defineModule"))
+    throw new Error(
+      `${file} is a compiled native module spec; publish its .native.ts file in the package and point the package's exports at it`,
+    );
   if (source?.endsWith(".native.ts") !== true) return null;
   const text = isCompiled ? readFileSync(source, "utf8") : code;
   const spec = parseSpec(source, text);

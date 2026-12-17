@@ -592,6 +592,16 @@ function nativeSource(source: Source): Array<Plugin> {
   ];
 }
 
+const optimizedSpecs = optimizerPlugin(import.meta.filename, {
+  name: "nativium:optimized-specs",
+  transform: async (code, id) => {
+    const module = specModule(id, code);
+    return module == null
+      ? null
+      : specOutput(module, transformSpec(module.code, module.spec, "native"));
+  },
+});
+
 function nativeSpecs(): Plugin {
   let isTest = false;
   let isDev = true;
@@ -870,7 +880,9 @@ function native(
             ],
           },
         },
-        optimizeDeps: { rolldownOptions: { plugins: [originalMetaURL] } },
+        optimizeDeps: {
+          rolldownOptions: { plugins: [originalMetaURL, optimizedSpecs] },
+        },
         ...(userConfig.worker?.format == null && { worker: { format: "es" } }),
         ...(isBuildsWeb && {
           builder: {
@@ -916,6 +928,7 @@ function native(
                               : null,
                         }),
                         originalMetaURL,
+                        optimizedSpecs,
                         optimizerPlugin(import.meta.filename, {
                           name: "nativium:runtime-shims",
                           transform: (code, id) => {
