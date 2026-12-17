@@ -704,6 +704,8 @@ void sn_core_invalidate_fonts(SnCore *core);
 
 SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
 
+size_t sn_font_data(SnStr url, uint8_t *out, size_t capacity);
+
 SnIds sn_core_font_coverage(SnCore *core, const uint8_t *data, size_t len);
 
 bool sn_core_svg_filter(SnCore *core,

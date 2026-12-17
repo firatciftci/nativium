@@ -8,6 +8,7 @@ type FontCore = {
 };
 
 const TAGS = new Set(["\0\u{1}\0\0", "OTTO", "true", "wOFF", "wOF2", "ttcf"]);
+const SCRIPT_FONT = "nativium-font:";
 const BLOCKED = 1;
 const VIOLATED = 2;
 
@@ -43,6 +44,7 @@ export async function loadFontFace(
   const face = core.fontFaces()[index];
   if (face == null) return;
   core.setFontStatus(index, 1);
+  if (face.sources.some((source) => source.url.startsWith(SCRIPT_FONT))) return;
   let status = 3;
   for (const source of face.sources) {
     if (source.local) continue;

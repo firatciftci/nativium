@@ -212,6 +212,10 @@ internal class Fonts(
       loaded(face)
       return
     }
+    if (source.url.startsWith("nativium-font:")) {
+      val data = host().scriptFont(source.url) ?: return
+      return register(face, index, source.url, data, decode = false)
+    }
     if (source.format !in FORMATS) return attempt(face, index + 1)
     val url = resolve(source.url)
     if (!host().allowsLoad("font-src", url)) return attempt(face, index + 1)
@@ -230,8 +234,8 @@ internal class Fonts(
     )
   }
 
-  private fun register(face: WebFace, index: Int, url: String, body: ByteArray?) {
-    val decoded = body?.let { host().decodeFont(it) }
+  private fun register(face: WebFace, index: Int, url: String, body: ByteArray?, decode: Boolean = true) {
+    val decoded = if (decode) body?.let { host().decodeFont(it) } else body
     if (decoded == null || decoded.isEmpty()) return attempt(face, index + 1)
     val file = directory.resolve(digest(url) + ".ttf")
     val written = runCatching {
