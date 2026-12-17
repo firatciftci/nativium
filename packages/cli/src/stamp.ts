@@ -6,6 +6,7 @@ import type { NativePlatform } from "./hosts.ts";
 import type { Linked } from "./link.ts";
 import { host } from "./hosts.ts";
 import { hasNativeCode } from "./link.ts";
+import { hostSpecs } from "./specs.ts";
 
 export function sourceStamp(platform: NativePlatform): string {
   const { checkout, version } = host(platform);
@@ -46,6 +47,13 @@ export function sourceStamp(platform: NativePlatform): string {
     hash.update(file);
     hash.update("\0");
     hash.update(readFileSync(path.join(checkout, file)));
+    hash.update("\0");
+  }
+  for (const [file, text] of hostSpecs(checkout)) {
+    if (!file.startsWith(path.join("hosts", platform, path.sep))) continue;
+    hash.update(file);
+    hash.update("\0");
+    hash.update(text);
     hash.update("\0");
   }
   return hash.digest("hex").slice(0, 16);

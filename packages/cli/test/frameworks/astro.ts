@@ -1,8 +1,6 @@
 import type { Controller as Connected } from "@nativium/core/internal/dev";
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
-import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,19 +31,7 @@ async function hydrated(run: (code: string) => unknown): Promise<void> {
   );
 }
 
-async function freePort(): Promise<number> {
-  const probe = createServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const address = probe.address();
-  probe.close();
-  await once(probe, "close");
-  return typeof address === "object" && address != null ? address.port : 0;
-}
-
-export type AstroOrigin = {
-  script: string;
-  args: (port: number) => Array<string>;
-};
+export type AstroOrigin = { script: string; args: Array<string> };
 
 export function testAstro(name: string, origin: AstroOrigin): void {
   const root = fileURLToPath(
@@ -89,14 +75,14 @@ export function testAstro(name: string, origin: AstroOrigin): void {
     const out = mkdtempSync(path.join(tmpdir(), "nativium-astro-"));
     const { app, bundle } = await releaseBundle(root, out);
     await rendersWithoutOrigin(bundle, "Astro");
-    const port = await freePort();
-    const { child, output } = webServer(app, origin.args(port), {
+    const { child, output, started } = webServer(app, origin.args, {
       script: path.join(app, origin.script),
-      variables: { PORT: String(port), HOST: "127.0.0.1" },
+      variables: { PORT: "0", HOST: "127.0.0.1" },
+      isAnnounced: true,
     });
-    const url = `http://127.0.0.1:${port}/`;
     let host: HeadlessHost | null = null;
     try {
+      const url = new URL("/", await started).href;
       await vi.waitFor(
         async () => {
           const response = await fetch(url);

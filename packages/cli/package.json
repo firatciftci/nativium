@@ -18,6 +18,7 @@
     "./internal/hosts": "./src/hosts.ts",
     "./internal/ios": "./src/ios.ts",
     "./internal/servers": "./src/servers.ts",
+    "./internal/specs": "./src/specs.ts",
     "./internal/stamp": "./src/stamp.ts",
     "./internal/symbolicate": "./src/symbolicate.ts"
   },

@@ -32,6 +32,7 @@ import {
   write,
 } from "./hosts.ts";
 import { kotlinSpecs } from "./link.ts";
+import { writeHostSpecs } from "./specs.ts";
 import { precompileAndroidWasm } from "./wasm.ts";
 
 const ABIS =
@@ -489,7 +490,10 @@ export function resources(shell: Shell): Record<string, string> {
 }
 
 function generate(shell: Shell, android: Host, project: string): void {
-  if (android.checkout != null) installHermes(android.checkout);
+  if (android.checkout != null) {
+    installHermes(android.checkout);
+    writeHostSpecs(android.checkout);
+  }
   const properties = readFileSync(
     path.join(android.directory, "gradle.properties"),
     "utf8",

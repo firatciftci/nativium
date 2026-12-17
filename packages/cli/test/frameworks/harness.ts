@@ -125,16 +125,26 @@ export function devServer(
   return { child, output, started };
 }
 
+const ANNOUNCE = `data:text/javascript,${encodeURIComponent(
+  'import { Server } from "node:net"; const { listen } = Server.prototype; Server.prototype.listen = function (...args) { this.once("listening", () => { console.log("Listening on http://127.0.0.1:" + this.address().port + "/"); }); return listen.apply(this, args); };',
+)}`;
+
 export function webServer(
   root: string,
   args: Array<string>,
   {
     script = VITE,
     variables = {},
-  }: { script?: string; variables?: Record<string, string> } = {},
+    isAnnounced = false,
+  }: {
+    script?: string;
+    variables?: Record<string, string>;
+    isAnnounced?: boolean;
+  } = {},
 ): { child: ChildProcess; output: Array<string>; started: Promise<string> } {
   const output: Array<string> = [];
-  const child = spawn(process.execPath, [script, ...args], {
+  const announce = isAnnounced ? ["--import", ANNOUNCE] : [];
+  const child = spawn(process.execPath, [...announce, script, ...args], {
     cwd: root,
     env: { ...ENV, ...variables },
     stdio: ["ignore", "pipe", "pipe"],
@@ -146,9 +156,10 @@ export function webServer(
   const started = vi.waitFor(
     () => {
       expect(child.exitCode, output.join("")).toBeNull();
-      const url = /(?:Local:|Listening on|running at)\s+(http:\/\/\S+)/.exec(
-        stripVTControlCharacters(output.join("")),
-      )?.[1];
+      const url =
+        /(?:Local:?|[Ll]istening on|running at)\s+(http:\/\/\S+)/.exec(
+          stripVTControlCharacters(output.join("")),
+        )?.[1];
       expect(url).toBeDefined();
       return url ?? "";
     },

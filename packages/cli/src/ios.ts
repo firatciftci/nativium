@@ -40,6 +40,7 @@ import {
 } from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
 import { DEV_SCHEME } from "./phones.ts";
+import { writeHostSpecs } from "./specs.ts";
 import { embedNativeWasm, precompileWasm } from "./wasm.ts";
 
 const OPTIONAL_UNITS = new Set([
@@ -70,6 +71,7 @@ function checkXcode(): void {
 async function prepare(ios: Host, shell: Shell): Promise<void> {
   checkXcode();
   if (ios.checkout != null) {
+    writeHostSpecs(ios.checkout);
     const { prepareFrameworks } = (await import(
       pathToFileURL(path.join(ios.checkout, "scripts", "ios-frameworks.ts"))
         .href
