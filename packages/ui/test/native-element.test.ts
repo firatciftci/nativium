@@ -11,7 +11,10 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.destroy();
 });
 
+const measures: Array<number> = [];
+
 function start(markup: string): Headless {
+  measures.length = 0;
   const app = launch(
     (body) => {
       body.innerHTML = markup;
@@ -20,6 +23,7 @@ function start(markup: string): Headless {
       views: {
         Probe: {
           measure(width: number) {
+            measures.push(width);
             const used = Number.isFinite(width) ? width : 200;
             return { width: used, height: used < 150 ? 88 : 44 };
           },
@@ -162,4 +166,21 @@ it("draws the skeleton on every platform with appearance: base", () => {
     args: [],
   });
   expect(parts()).toEqual(["track"]);
+});
+
+it("measures the view again only after a change to it", () => {
+  const app = start(
+    `<div style="width: 300px"><nv-probe style="display: block"></nv-probe><p>One</p></div>`,
+  );
+  const probe = probeOf(app);
+  const text = app.find((element) => element.localName === "p");
+  expect(probe.getBoundingClientRect().height).toBe(44);
+  const first = measures.length;
+  expect(first).toBeGreaterThan(0);
+  text.textContent = "Two";
+  expect(text.getBoundingClientRect().height).toBeGreaterThan(0);
+  expect(measures).toHaveLength(first);
+  probe.max = 5;
+  expect(probe.getBoundingClientRect().height).toBe(44);
+  expect(measures.length).toBeGreaterThan(first);
 });
