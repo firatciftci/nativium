@@ -4015,6 +4015,15 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_PaintKt_contour(JNIEnv* env, jcl
   return out;
 }
 
+static jfloatArray dashesArray(JNIEnv* env, SnRoundedDashes dashes) {
+  if (dashes.kind == 0) return env->NewFloatArray(0);
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(dashes.len + 1));
+  float kind = dashes.kind;
+  env->SetFloatArrayRegion(out, 0, 1, &kind);
+  env->SetFloatArrayRegion(out, 1, static_cast<jsize>(dashes.len), dashes.data);
+  return out;
+}
+
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_PaintKt_roundedDashes(JNIEnv* env, jclass, jboolean dotted,
                                                                           jfloat thickness, jfloatArray rect,
                                                                           jfloatArray radii) {
@@ -4022,13 +4031,22 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_PaintKt_roundedDashes(JNIEnv* en
   float corners[8];
   env->GetFloatArrayRegion(rect, 0, 4, frame);
   env->GetFloatArrayRegion(radii, 0, 8, corners);
-  SnRoundedDashes dashes = sn_rounded_dashes(dotted, thickness, frame, corners, 1);
-  if (dashes.kind == 0) return env->NewFloatArray(0);
-  jfloatArray out = env->NewFloatArray(static_cast<jsize>(dashes.len + 1));
-  float kind = dashes.kind;
-  env->SetFloatArrayRegion(out, 0, 1, &kind);
-  env->SetFloatArrayRegion(out, 1, static_cast<jsize>(dashes.len), dashes.data);
-  return out;
+  return dashesArray(env, sn_rounded_dashes(dotted, thickness, frame, corners, 1));
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_PaintKt_contouredDashes(JNIEnv* env, jclass, jboolean dotted,
+                                                                            jfloat thickness, jfloatArray rect,
+                                                                            jfloatArray radii, jfloatArray shapes,
+                                                                            jfloatArray insets) {
+  float frame[4];
+  float corners[8];
+  float curvatures[4];
+  float inner[4];
+  env->GetFloatArrayRegion(rect, 0, 4, frame);
+  env->GetFloatArrayRegion(radii, 0, 8, corners);
+  env->GetFloatArrayRegion(shapes, 0, 4, curvatures);
+  env->GetFloatArrayRegion(insets, 0, 4, inner);
+  return dashesArray(env, sn_contoured_dashes(dotted, thickness, frame, corners, curvatures, inner, 1));
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_nativium_PaintKt_borderLine(JNIEnv* env, jclass, jboolean dotted, jfloatArray rect,
