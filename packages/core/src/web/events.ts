@@ -2247,13 +2247,19 @@ export class CommandEvent extends Event {
   }
 }
 
-const popState = family<{ state: unknown }>("state");
+const popState = family<{ state: unknown; hasUAVisualTransition: boolean }>(
+  "state",
+);
 
 export class PopStateEvent extends Event {
-  constructor(type: string, init: EventInit & { state?: unknown } = {}) {
+  constructor(
+    type: string,
+    init: EventInit & { state?: unknown; hasUAVisualTransition?: boolean } = {},
+  ) {
     if (arguments.length === 0) throw missingArguments("PopStateEvent", 1, 0);
     super(type, init);
-    popState.init(this, { state: init.state ?? null });
+    const hasUAVisualTransition = Boolean(init.hasUAVisualTransition);
+    popState.init(this, { state: init.state ?? null, hasUAVisualTransition });
   }
 
   get state(): unknown {
@@ -2261,8 +2267,7 @@ export class PopStateEvent extends Event {
   }
 
   get hasUAVisualTransition(): boolean {
-    popState.of(this);
-    return false;
+    return popState.of(this).hasUAVisualTransition;
   }
 }
 

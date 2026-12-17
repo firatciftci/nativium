@@ -430,6 +430,7 @@ export type DialogHooks = {
   isBlocked: (element: SNElement) => boolean;
   didInvoke: (button: SNElement) => boolean;
   didRequestClose: () => boolean;
+  canRequestClose: () => boolean;
   pointerDown: (target: SNElement, point: Point) => void;
   pointerUp: (target: SNElement, point: Point) => void;
   submitDialog: (form: SNElement, submitter: SNElement | null) => void;
@@ -470,6 +471,10 @@ export const capabilityHooks: {
 
 export function didRequestClose(): boolean {
   return dialogs.hooks?.didRequestClose() ?? false;
+}
+
+export function canRequestClose(): boolean {
+  return dialogs.hooks?.canRequestClose() ?? false;
 }
 
 export const frameHooks = {
@@ -931,7 +936,8 @@ function emitState(element: SNElement): void {
       slots(element).selectedState |
       slots(element).expandedState |
       slots(element).rootState |
-      slots(element).grantedState,
+      slots(element).grantedState |
+      slots(element).autofillState,
   );
 }
 
@@ -1218,6 +1224,7 @@ class ElementSlots extends NodeSlots {
   definedState = 0;
   layerState = 0;
   grantedState = 0;
+  autofillState = 0;
   customName: string | null = null;
   registry: object | null | undefined = undefined;
   association: FormAssociation | null = null;
@@ -2733,6 +2740,7 @@ export class SNElement extends SNNode {
   }
 
   submit(): void {
+    commitAutofill();
     formSubmitted(this, null);
   }
 
@@ -7495,8 +7503,16 @@ function rawValueOf(element: SNElement): string {
   return slots(element).attributes.get("value") ?? "";
 }
 
+const AUTOFILL_STATE = 268_435_456;
+const autofill: {
+  isFilling: boolean;
+  awaited: { form: SNElement; url: string } | null;
+} = { isFilling: false, awaited: null };
+
 function setLiveValue(element: SNElement, text: string): void {
   const previous = rawValueOf(element);
+  if (previous !== text || autofill.isFilling)
+    setAutofilled(element, autofill.isFilling);
   slots(element).isValueDirty = true;
   slots(element).dirtyValue = text;
   if (previous === text) return;
@@ -9633,7 +9649,34 @@ function submit(form: SNElement, submitter: SNElement | null): void {
     composed: submitter != null,
     submitter,
   });
-  if (!event.defaultPrevented) formSubmitted(form, submitter);
+  if (event.defaultPrevented) {
+    awaitSubmission(form);
+    return;
+  }
+  commitAutofill();
+  formSubmitted(form, submitter);
+}
+
+function commitAutofill(): void {
+  autofill.awaited = null;
+  nativeHost()?.commitAutofill?.();
+}
+
+function awaitSubmission(form: SNElement): void {
+  if (nativeHost()?.commitAutofill == null) return;
+  if (autofill.awaited == null)
+    beforeFlush(function check() {
+      const { awaited } = autofill;
+      if (awaited == null) {
+        flushStarting.delete(check);
+        return;
+      }
+      if (awaited.form.isConnected && awaited.url === roots().document.URL)
+        return;
+      flushStarting.delete(check);
+      commitAutofill();
+    });
+  autofill.awaited = { form, url: roots().document.URL };
 }
 
 function resetControl(element: SNElement): void {
@@ -9667,6 +9710,7 @@ function reset(form: SNElement): void {
       continue;
     }
     resetControl(element);
+    setAutofilled(element, false);
     slots(element).isUserEdited = false;
     slots(element).hasUserValidity = false;
   }
@@ -10954,13 +10998,22 @@ function accessibilityClick(target: SNElement): void {
   click(target, true, { ...at, pointerId: 1, pointerType: "touch" });
 }
 
-function setControlValue(element: SNElement, value: string): void {
-  Reflect.set(
-    Object.getPrototypeOf(element) as object,
-    "value",
-    value,
-    element,
-  );
+function setControlValue(
+  element: SNElement,
+  value: string,
+  isAutofill = false,
+): void {
+  autofill.isFilling = isAutofill;
+  try {
+    Reflect.set(
+      Object.getPrototypeOf(element) as object,
+      "value",
+      value,
+      element,
+    );
+  } finally {
+    autofill.isFilling = false;
+  }
   slots(element).isUserEdited = true;
   fire(element, "input", { bubbles: true });
   fireChange(element);
@@ -11056,7 +11109,18 @@ function didToggle(element: SNElement): boolean {
   return true;
 }
 
-function didSetValue(element: SNElement, value: string): boolean {
+function setAutofilled(element: SNElement, isAutofilled: boolean): void {
+  const state = isAutofilled ? AUTOFILL_STATE : 0;
+  if (slots(element).autofillState === state) return;
+  slots(element).autofillState = state;
+  emitState(element);
+}
+
+function didSetValue(
+  element: SNElement,
+  value: string,
+  isAutofill = false,
+): boolean {
   if (
     element.disabled ||
     slots(element).attributes.has("readonly") ||
@@ -11067,7 +11131,7 @@ function didSetValue(element: SNElement, value: string): boolean {
     )
   )
     return false;
-  setControlValue(element, value);
+  setControlValue(element, value, isAutofill);
   return true;
 }
 
@@ -11084,7 +11148,8 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     decrement: (element) => didStepRange(element, -1),
     expand: didToggle,
     collapse: didToggle,
-    setValue: didSetValue,
+    setValue: (element, value) => didSetValue(element, value),
+    autofill: (element, value) => didSetValue(element, value, true),
     paste: didPaste,
     history: didChangeHistory,
     scrollUp: (element, share) => didScrollPage(element, 0, -1, share),
