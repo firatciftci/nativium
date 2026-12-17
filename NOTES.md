@@ -4,6 +4,32 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Native components
+
+- Tier 2 elements render each platform's stock controls (SwiftUI or UIKit on iOS, Compose or Views on Android). Each idea gets one element, with platform attributes where a platform needs them. An element that exists on only one platform says so in its name.
+- No layer mirrors SwiftUI or Compose as elements, since axiom 1 rules out native-named elements. Apps reach any other native view through the authoring API, which our own elements are also built on.
+- Styling uses standard CSS only. Each element's docs list the properties it honors: the ones its stock control supports (`accent-color`, `color-scheme`, `font-size` with Dynamic Type, `color`, and `background-color` where the platform allows it). We invent no custom properties.
+- `appearance` picks the rendering. With `auto` (the default), iOS and Android show the stock control, and the web gets a headless skeleton: behavior, ARIA, keyboard, focus, and state, with parts exposed through `::part()` and `data-state` attributes and a baseline stylesheet that apps can drop. With `appearance: base`, the element is headless on every platform and the engine draws it from its HTML parts, so a custom design looks the same everywhere. The design follows the customizable select's `appearance: base-select`.
+- Native owns the chrome and HTML owns the content. Bars, swipe actions, and pull to refresh wrap ordinary HTML or attach to it instead of replacing it. Native views, which draw from pooled hosts, size themselves synchronously in the core's layout pass. Each element is linked only when an app uses it.
+- HTML that mobile browsers already draw as native UI gets no new element, because we match the browser instead. That covers the switch, `<select>`, the date and time inputs, color, file, `<progress>`, `<meter>`, `<details>`, `<dialog>`, and popovers.
+- For 1.0:
+  - a navigation bar with large titles, the back button's history menu, bar items, and search.
+  - a tab bar with badges, minimize on scroll, the bottom accessory, a search tab, and a navigation rail on wide Android screens.
+  - a toolbar, a search field, and a split view.
+  - list styles and form rows, swipe actions, pull to refresh, and context menus with a preview.
+  - stock buttons and icon buttons, a segmented control, a stepper, and a confirmation dialog.
+  - toasts and snackbars (iOS uses a documented `base` rendering, since it has no stock toast).
+  - icons from SF Symbols and Material Symbols.
+  - the Android floating action button and the Sign in with Apple button.
+  - glass and Material surfaces.
+- After 1.0, as apps ask for them:
+  - a pager with a page indicator, a keyboard toolbar, list edit mode, chips, split and toggle button groups, and a carousel.
+  - date picker styles, a calendar view, a wheel picker, a gauge, tips, a paste button, and payment buttons.
+  - an inspector, a full-screen cover, a navigation drawer, and a section index.
+  - maps, charts, a camera preview, a PDF view, 3D, and Live Text.
+  - system surfaces: widgets, Live Activities, quick actions, App Intents, and notification actions.
+- Prior art checked: Expo UI (https://docs.expo.dev/versions/latest/sdk/ui/), which has SwiftUI, Jetpack Compose, and universal layers that each need a `Host`. The others are Exact (https://exact.expo.dev/), Calf (https://github.com/MohamedRejeb/Calf), NativeComposeKit, Skip (https://skip.dev/docs/modules/skip-ui/), Lynx, Valdi, Zeego, and Expo Router's native tabs.
+
 ### 2026-12-17: Interactive back gestures
 
 - The iOS left-edge swipe is interactive. `BackSwipe` moves the page's views with the finger over a snapshot of the previous entry, which sits 30 percent of the width to the left and slides in, with a dimming layer and an edge shadow as in UINavigationController's pop. Letting go past halfway, or flicking right faster than 250 points a second, calls `back` with `isAnimated` and settles with UIKit's default spring (`springDuration: 0.5, bounce: 0`) at the finger's speed. Anything else settles back and fires nothing. The host takes a snapshot of each entry with `snapshotView(afterScreenUpdates:)` as the history step changes, keeps the six newest, and drops them on a memory warning. Without one, it shows the page's canvas color, as Safari does when it has no usable snapshot. The snapshot stays until the next frame the engine applies after the swipe, with a 3-second limit.
