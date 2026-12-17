@@ -668,6 +668,8 @@ int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector, uint32_t scop
 
 SnColor sn_core_background_color(SnCore *core, uint32_t id);
 
+SnColor sn_core_theme_color(SnCore *core);
+
 SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 
 uint32_t sn_core_resizer_at(SnCore *core, uint32_t surface, float x, float y);

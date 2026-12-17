@@ -23,6 +23,7 @@ import { HeadlessGeolocation } from "./headless-geolocation.ts";
 import { HeadlessMediaSession } from "./headless-media-session.ts";
 import { HeadlessNotifications } from "./headless-notifications.ts";
 import { HeadlessPush } from "./headless-push.ts";
+import { HeadlessSecureStorage } from "./headless-secure-storage.ts";
 import { HeadlessSensors } from "./headless-sensors.ts";
 import { HeadlessSpeech } from "./headless-speech.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
@@ -153,6 +154,8 @@ export class HeadlessWeb {
   readonly audioSession = new HeadlessAudioSession((state) =>
     this.emit("sn.audiosession", "state", { state }),
   );
+
+  readonly secureStorage = new HeadlessSecureStorage();
 
   readonly push = new HeadlessPush((event, detail) => {
     this.emit("sn.push", event, detail);
@@ -490,6 +493,7 @@ export class HeadlessWeb {
       "sn.backgroundFetch": this.backgroundFetch.stubs(),
       "sn.mediasession": this.mediaSession.stubs(),
       "sn.audiosession": this.audioSession.stubs(),
+      "sn.secureStorage": this.secureStorage.stubs(),
       "sn.contacts": this.contacts.stubs(),
       "sn.speech": this.speech.speechStubs(),
       "sn.recognition": this.speech.recognitionStubs(),

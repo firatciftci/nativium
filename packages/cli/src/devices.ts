@@ -88,11 +88,11 @@ async function emulators(run: Run): Promise<Array<NativeDevice>> {
     .map((line) => line.split("\t"))
     .filter(([, state]) => state?.trim() === "device")
     .map(([serial = ""]) => serial);
-  const devices: Array<NativeDevice> = [];
+  const names = new Map<string, string>();
   for (const serial of serials) {
-    const name = leased.get(serial);
-    if (name != null) {
-      devices.push({ platform: "android", name, id: serial, running: true });
+    const lease = leased.get(serial);
+    if (lease != null) {
+      names.set(serial, lease);
       continue;
     }
     const output = await attempt(run, "adb", [
@@ -102,15 +102,20 @@ async function emulators(run: Run): Promise<Array<NativeDevice>> {
       "avd",
       "name",
     ]);
-    const avd = output.split(/\r?\n/, 1)[0]?.trim() ?? "";
-    devices.push({
+    names.set(serial, output.split(/\r?\n/, 1)[0]?.trim() ?? "");
+  }
+  const isShared = (name: string): boolean =>
+    [...names.values()].filter((other) => other === name).length > 1;
+  return serials.map((serial) => {
+    const name = names.get(serial) ?? "";
+    return {
       platform: "android",
-      name: avd === "" ? serial : avd,
+      name:
+        leased.has(serial) || (name !== "" && !isShared(name)) ? name : serial,
       id: serial,
       running: true,
-    });
-  }
-  return devices;
+    };
+  });
 }
 
 export async function nativeDevices(

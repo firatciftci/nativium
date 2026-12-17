@@ -1,4 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { Run } from "#devices";
 import { client, launches, nativeDevices, targets } from "#devices";
 
@@ -195,5 +206,63 @@ describe("client", () => {
     expect(client(mixed, undefined, [ours])).toBeUndefined();
     expect(client(mixed, "android", [ours])).toBe("2");
     expect(client(mixed, "sn-ios", [ours])).toBe("sn-ios");
+  });
+});
+
+describe("leased emulators", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "nativium-devices-"));
+  mkdirSync(path.join(home, ".config", "nativium"), { recursive: true });
+  writeFileSync(
+    path.join(home, ".config", "nativium", "emulators.json"),
+    JSON.stringify({ ports: { "sn-android": 5584, "sn-android-2": 5582 } }),
+  );
+  const asked: Array<string> = [];
+  const shared: Run = async (command, args) => {
+    const line = [command, ...args].join(" ");
+    asked.push(line);
+    if (line === "adb devices")
+      return "List of devices attached\nemulator-5584\tdevice\nemulator-5582\tdevice\nemulator-5590\tdevice\nemulator-5592\tdevice\n";
+    if (line.endsWith("emu avd name")) return "sn-android\r\nOK\r\n";
+    throw new Error(`unexpected ${line}`);
+  };
+
+  beforeEach(() => {
+    asked.length = 0;
+    vi.stubEnv("HOME", home);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  afterAll(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it("names leased emulators by lease and the others by serial when they share an AVD", async () => {
+    const found = await nativeDevices(shared, ["android"]);
+    expect(found.map((device) => [device.name, device.id])).toEqual([
+      ["sn-android", "emulator-5584"],
+      ["sn-android-2", "emulator-5582"],
+      ["emulator-5590", "emulator-5590"],
+      ["emulator-5592", "emulator-5592"],
+    ]);
+    expect(asked).not.toContain("adb -s emulator-5582 emu avd name");
+    expect(ids(launches(found, [], ["sn-android-2"]))).toEqual([
+      "emulator-5582",
+    ]);
+    expect(() => launches(found, [], ["sn-android-"])).toThrow(
+      "no simulator or emulator matches sn-android-",
+    );
+    expect(
+      await targets(
+        ["emulator-5582"],
+        [
+          { name: "sn-android", platform: "android" },
+          { name: "sn-android-2", platform: "android" },
+        ],
+        shared,
+      ),
+    ).toEqual(["sn-android-2"]);
   });
 });

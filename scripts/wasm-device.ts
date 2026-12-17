@@ -370,6 +370,9 @@ async function releaseAndroid(): Promise<number> {
       "--es",
       "nativiumServer",
       `http://localhost:${PORT}/`,
+      "--es",
+      "nativiumDevice",
+      device ?? "",
     );
   launch();
   try {

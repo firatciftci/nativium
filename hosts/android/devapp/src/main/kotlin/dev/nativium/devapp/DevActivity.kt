@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import dev.nativium.Clients
 import dev.nativium.DevApi
+import dev.nativium.DeviceName
 import dev.nativium.HubSocket
 import dev.nativium.NativiumView
 import dev.nativium.Prerenders
@@ -31,6 +32,7 @@ class DevActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     server = (intent.getStringExtra("nativiumServer") ?: "http://localhost:5173").toHttpUrl()
+    DeviceName.take(intent)
     load(null)
   }
 

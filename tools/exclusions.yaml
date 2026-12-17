@@ -502,6 +502,120 @@
   track: a11y
 
 - file: scripts/device-a11y.ts
+  match: 'app corpus-katex: +   > View "c=±a2+b212c = \\pm\\sqrt{a^2 + b^2} \\quad \\frac{1}{2}" role="math"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "+"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "1"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "2"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "="'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "±"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "𝑎"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "𝑏"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > View "𝑐"'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: +   > staticText "c=±a2+b212c = \\pm\\sqrt{a^2 + b^2} \\quad \\frac{1}{2}" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > other "" [bit42]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "+" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "1" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "2" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "=" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "a" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "b" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "c" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-katex: -   > staticText "±" [staticText]'
+  kind: known difference
+  reason: "KaTeX renders MathML, and MathML accessibility is after 1.0 (owner decision, 2026-12-14; gaps.yaml and scope.yaml): Nativium exposes the math element as one node with its text, while the browser exposes each token."
+  track: a11y
+
+- file: scripts/device-a11y.ts
   match: 'controls: - staticText "Checked box" [staticText]'
   kind: known difference
   reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).

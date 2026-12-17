@@ -627,6 +627,9 @@ function launchAndroid(cwd: string, ports: Array<number>): () => void {
     "--es",
     "nativiumServer",
     `http://localhost:${ports.at(-1)}/`,
+    "--es",
+    "nativiumDevice",
+    on,
   );
   return () => {
     shell("shell", "am", "force-stop", id);

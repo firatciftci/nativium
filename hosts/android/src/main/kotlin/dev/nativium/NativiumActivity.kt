@@ -43,6 +43,7 @@ public open class NativiumActivity : ComponentActivity() {
     BackgroundFetches.take(intent)
     if (isFullscreenApp) hideSystemBars()
     Restoration.begin(this, savedInstanceState)
+    if (metaData?.getBoolean(DRIVER) == true) DeviceName.take(intent)
     load(target(intent))
   }
 

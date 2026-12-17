@@ -4,6 +4,9 @@ pub const BLOCKED: u32 = 1;
 pub const VIOLATED: u32 = 2;
 
 pub fn check(policy: &str, directive: &str, href: &str) -> u32 {
+    if href == crate::parts::BROKEN_IMAGE {
+        return 0;
+    }
     let mut lines = policy.lines();
     let own = lines.next().and_then(|line| Url::parse(line).ok());
     let Ok(url) = Url::parse(href) else {
@@ -264,6 +267,15 @@ mod tests {
             BLOCKED | VIOLATED
         );
         assert_eq!(check(POLICY, "media-src", "https://else.test/a.mp4"), 0);
+    }
+
+    #[test]
+    fn exempts_the_broken_image_icon() {
+        assert_eq!(check(POLICY, "img-src", crate::parts::BROKEN_IMAGE), 0);
+        assert_eq!(
+            check(POLICY, "img-src", "data:image/png;base64,AA"),
+            BLOCKED | VIOLATED
+        );
     }
 
     #[test]
