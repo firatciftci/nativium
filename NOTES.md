@@ -171,6 +171,23 @@ Startup doesn't depend on how the Java code is compiled. On `sn-android-2`, with
 
 We didn't take the per-app startup profile (`src/main/baselineProfiles/startup-prof.txt`). With it, R8 lays out the dex for startup and splits it in two, which makes the counter's dex 2.11 MB to 2.28 MB. Startup didn't change on `sn-android` (three rounds of five launches each for the counter and the feed).
 
+### 2026-12-17: Repaint-only frames on the route change
+
+We profiled `tools/long-tasks` again on `sn-android-2` with simpleperf, this time with line tables in the Rust core (`CARGO_PROFILE_MOBILE_DEBUG=line-tables-only`), three rounds of each action. The route change has two parts. The route task itself takes about 100 ms of UI-thread time in the first 200 ms. After it, the page's 90 `.sheen` elements run an infinite `background-position` animation. Every frame of that animation used to redo the work of a layout change: `sync_masks` rebuilt the whole paint tree and the device frames of every masked element, `sync_clips` parsed the SvelteKit announcer's clip with usvg, `restyle` measured the initial line height through JNI, and `Frames::collect` recomputed placements and paint ordinals for every node. Over the 3 seconds after the tap, those frames took 192 ms of the UI thread's 296 ms.
+
+An animation of `background-position` only repaints, as it does in Blink, where it invalidates paint and leaves layout alone. The core now keeps its paint trees across an update unless a style change can affect more than paint (`style::repaints_only` allows changes to colors, backgrounds, shadows, and the outline color, as long as the background's opacity doesn't flip), layout ran, the ids changed, the members changed, or a view transition is running. A debug assertion checks that a kept tree equals a rebuilt one, which runs in every headless test. When the paint tree is kept and no scroll offset changed (a new counter in `Core` tracks scroll changes), `Frames::collect` reuses its placements and ordinals and places only the pending nodes. `sync_masks`, `sync_clips`, `sync_containers`, and `sync_relevance` revisit only the elements whose style changed. `vector::clip` skips usvg when the markup is unchanged, and the initial style and line height are computed once per environment.
+
+UI-thread time per route change on `sn-android-2` (three rounds each):
+
+| Build  | Rounds                 | Route task (first 200 ms) | Animation frames after it |
+| ------ | ---------------------- | ------------------------- | ------------------------- |
+| Before | 299.2, 293.8, 298.5 ms | 105.3 ms                  | 191.8 ms                  |
+| After  | 211.5, 196.2, 204.0 ms | 103.6 ms                  | 100.3 ms                  |
+
+The kept paint tree and the reused placements account for the whole change. The container, relevance, shape-clip, and initial-style cuts didn't change the totals beyond the spread between rounds. Chrome's main thread takes 108 ms on the same route change. The list insert didn't change (33.0, 31.2, and 24.8 ms before, 26.2, 31.5, and 28.8 ms after, against Chrome's 8 ms).
+
+Where the rest goes, per route change: in the animation frames, the host delivers the commit to Java (16.3 ms), runs `commit` (12.2 ms), and culls (4.9 ms). The core's `frame_update` takes 18 ms, 10.8 of them in `restyle`. Another 37 ms of the frames runs in Java and `libhwui`, outside `nativeFrame`. In the route task, Hermes takes about half. In the list insert, Hermes takes 10 ms, the core's update 5.2 ms (layout 3.1 ms, 2.4 of it in `measureText` through JNI), `commit` 3.4 ms, and the delivery to Java 3.8 ms.
+
 ### 2026-12-17: Long tasks on Android, per thread
 
 We profiled a release build of `tools/long-tasks` on `sn-android` with simpleperf (`-e cpu-clock -g`, 4,000 samples a second, three rounds of each action, 3 seconds from the action). Symbols come from the unstripped `libhermesvm.so` and `libnativium.so`, with the same build IDs as the ones in the APK. The profile confirms the earlier UI-thread numbers: each route change takes 281 ms of UI-thread time (Chrome's main thread 108 ms), each list insert 40 ms (Chrome 8 ms), and each dialog open 50 ms (Chrome 28 ms). The RenderThread comes on top of that: about 1.9 seconds of CPU per route change and about 490 ms per dialog open on this emulator, which renders without a GPU.
