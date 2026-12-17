@@ -527,7 +527,7 @@ pub unsafe extern "C" fn sn_core_commit(
         ..
     } = unsafe { &mut *core };
     let mut out = commit(core, frames, Some(&mut *committed), changes, tracks);
-    if changes {
+    if changes && !core.is_updating() {
         out.scrolls = std::mem::take(&mut committed.requests);
     }
     Box::into_raw(Box::new(out))
