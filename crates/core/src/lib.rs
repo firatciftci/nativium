@@ -4614,7 +4614,12 @@ impl Core {
     }
 
     fn sync_relevance(&mut self) -> bool {
-        for node in &self.render[..self.main_len] {
+        let nodes = if self.paint_changed {
+            &self.render[..self.main_len]
+        } else {
+            &[]
+        };
+        for node in nodes {
             if node.id != node.style_of || node.paint != layout::Paint::Box {
                 continue;
             }
@@ -4767,6 +4772,9 @@ impl Core {
     }
 
     fn sync_containers(&mut self) -> bool {
+        if !self.paint_changed && self.deferred.is_empty() {
+            return false;
+        }
         let mut sizes = rustc_hash::FxHashMap::default();
         for node in &self.render {
             let Some(style) = self.style(node.id).filter(|style| {
