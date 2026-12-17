@@ -48,6 +48,55 @@ export default defineConfig({
 
 Each report is a `POST` of `application/reports+json`, with the body that Chrome sends. On Android, `reason` is `oom` when the phone ran out of memory while the app was in front, and `unresponsive` when the app stopped responding. Because iOS doesn't tell the app why it ended, Nativium sends a report without a reason when the system ends the app while it's in front.
 
+## In-app purchases
+
+To sell digital items, such as coins, a premium unlock, or a subscription, use the Digital Goods API. It's the API that Chrome gives web apps installed through Google Play. On iOS the App Store sells the items through StoreKit, and on Android Google Play sells them through Google Play Billing. You create the items in App Store Connect and in the Play Console, with the same IDs in both.
+
+Each store has its own provider, and `getDigitalGoodsService()` rejects the other store's provider, so try both:
+
+```ts
+const providers = [
+  "https://apps.apple.com/billing",
+  "https://play.google.com/billing",
+];
+
+async function connect() {
+  for (const provider of providers) {
+    try {
+      return { provider, store: await window.getDigitalGoodsService(provider) };
+    } catch {}
+  }
+  return null;
+}
+```
+
+`store.getDetails(ids)` gives you each item's title, description, and price, which you show in your own UI. To buy an item, show a `PaymentRequest` for the store's provider, with the item's ID as `sku`. After the store shows its purchase sheet, the response carries a purchase token:
+
+```ts
+const request = new PaymentRequest(
+  [{ supportedMethods: provider, data: { sku: "coins" } }],
+  { total: { label: "Total", amount: { currency: "USD", value: "0" } } },
+);
+const response = await request.show();
+await response.complete("success");
+const { purchaseToken } = response.details;
+```
+
+Send the token to your server, and grant the item only after the server checks it with the store. On iOS the token is the transaction signed by the App Store as a JWS; on Android it's the Google Play purchase token. Google Play refunds a purchase that your server doesn't acknowledge within three days.
+
+When the user has used up a consumable item, call `store.consume(purchaseToken)` so that they can buy it again. Call `store.listPurchases()` at launch to restore purchases, because it lists what the user owns. `store.listPurchaseHistory()` lists the latest purchase of each item on iOS, but on Android it's empty, as in Chrome.
+
+To try purchases on a simulator without an App Store Connect account, create a StoreKit configuration file in Xcode and name it in your Vite config. `nativium dev` then hands that file to the app, and purchases go through the file's items instead of the App Store:
+
+```ts
+/// file: vite.config.ts
+export default defineConfig({
+  plugins: [nativium({ native: { ios: { storeKit: "Products.storekit" } } })],
+});
+```
+
+Because purchases on Android need an app that Google Play knows, try them with a build from an internal testing track and a license tester's account. In headless tests, `app.digitalGoods` stands in for the store.
+
 ## Links and windows
 
 If a link points to a page of your app, it navigates the app. A link to another origin opens in the app that handles that address, or in the browser. `window.open()` does the same.

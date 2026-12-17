@@ -28,5 +28,9 @@
     "class": "PLATFORM",
     "reason": "Native apps have no WebXR DOM overlay.",
     "fallback": "It never matches."
+  },
+  "value:appearance base": {
+    "class": "BEYOND",
+    "reason": "Chromium has it only behind its experimental web platform features flag. Nativium uses it to draw its native components from their HTML parts on every platform (see NOTES.md)."
   }
 }

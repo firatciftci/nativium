@@ -495,7 +495,14 @@ export function iosProject(
           "Assets.xcassets",
           specFiles.modules,
           ...(specFiles.specs == null ? [] : [specFiles.specs]),
-          ...native.sources,
+          ...native.sources.map((directory) => {
+            const excludes = linked.excluded
+              .filter((file) => file.startsWith(`${directory}${path.sep}`))
+              .map((file) => path.relative(directory, file));
+            return excludes.length === 0
+              ? directory
+              : { path: directory, excludes };
+          }),
           {
             path: path.join(generated, "PrivacyInfo.xcprivacy"),
             buildPhase: "resources",

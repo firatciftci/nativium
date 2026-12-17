@@ -18,6 +18,4 @@ export interface Slider {
   methods: { reset(): void };
 }
 
-export default defineView<Slider>("Slider", {
-  web: async () => import("./slider.web.ts"),
-});
+export default defineView<Slider>("Slider");

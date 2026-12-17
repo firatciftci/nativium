@@ -9,6 +9,7 @@ import type {
   ViewSpec,
 } from "./types.ts";
 import { ModuleState } from "./module.ts";
+import { recordShape } from "./shape.ts";
 import { webView } from "./web-view.ts";
 
 type Props = Record<string, unknown>;
@@ -49,11 +50,11 @@ function isSame(left: unknown, right: unknown): boolean {
 
 export function defineView<Spec extends ViewSpec>(
   name: string,
-  options: ViewOptions<Spec>,
+  options?: ViewOptions<Spec>,
 ): NativeView<Spec>;
 export function defineView<Spec extends ViewSpec>(
   name: string,
-  options: ViewOptions<Spec>,
+  options: ViewOptions<Spec> = {},
   descriptor?: Descriptor,
 ): NativeView<Spec> {
   if (descriptor?.view == null)
@@ -92,8 +93,9 @@ export function defineView<Spec extends ViewSpec>(
     let current = props;
     let sent = pick(props);
     let size: Size = { width: -1, height: -1 };
-    const resize = (next: Size): void => {
-      if (next.width === size.width && next.height === size.height) return;
+    const resize = (next: Size, isForced = false): void => {
+      if (!isForced && next.width === size.width && next.height === size.height)
+        return;
       size = next;
       setNaturalSize(node, next.width, next.height);
     };
@@ -109,7 +111,7 @@ export function defineView<Spec extends ViewSpec>(
           : undefined;
       }),
     );
-    stops.push(instance.on("resize", (next) => resize(next as Size)));
+    stops.push(instance.on("resize", (next) => resize(next as Size, true)));
     resize(instance.update(0, sent));
     const methods: Record<string, unknown> = {};
     for (const method of view.methods)
@@ -126,7 +128,7 @@ export function defineView<Spec extends ViewSpec>(
         const plain = pick(next);
         const changed = changes(sent, plain);
         sent = plain;
-        if (changed !== 0) resize(instance.update(changed, plain));
+        if (changed !== 0) resize(instance.update(changed, plain), true);
       },
       close: () => {
         for (const stop of stops) stop();
@@ -161,6 +163,7 @@ export function defineView<Spec extends ViewSpec>(
     },
   };
   mounts.set(defined, mount);
+  recordShape(defined, descriptor);
   return defined;
 }
 
