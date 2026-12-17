@@ -4,6 +4,23 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Unwind tables on Android, the FedCM sheet in the credentials unit, and the first runs on a Pixel 6a
+
+The Android core now builds with `-C force-unwind-tables=no -C force-frame-pointers=yes`. With `panic=abort`, the core never unwinds, so its tables only served crash reports, which frame pointers serve too. On arm64, `.eh_frame` and `.eh_frame_hdr` in `libnativium.so` went from 0.61 MB to 0.34 MB. The tables that remain belong to the C++ host and to Rust's prebuilt standard library. The wasm, audio, and recorder units keep theirs, because they unwind. Because the arm64 target already kept frame pointers in every function that calls another, forcing them only adds them to leaf functions: the core's code grew by 41 KB (0.55%). Chromium's `exclude_unwind_tables` is the prior art.
+
+To check the crash reports, we added a temporary panic to the core's `set_attr` and set the attribute from a release app. On the Pixel 6a (arm64) and on `sn-android-2` (x86_64), the tombstone unwound through the whole stack: 58 and 60 frames, from `abort` through the core, the host, and Hermes into Java. `llvm-symbolizer` named `Element::set_attr`, `Core::apply`, `sn_core_apply`, and the host's JSI lambda, in order, with the unstripped library. On the Pixel, the long-tasks fixture with and without forced frame pointers (6 rounds each, alternating) gave long-task sums of 314 and 300 ms on the route, 212 and 206 on the list insert, and 205 and 191 on the dialog, all well inside the spread between rounds.
+
+The FedCM account sheet (a Material `BottomSheetDialog` with a `MaterialButton`) moved from the host into the credentials unit as `MaterialIdentitySheet`, which the host loads by reflection like `CredentialManagerProvider`. Without the unit, `choose()` returns -1, as it does with no activity. The WebView sign-in stays in the host. Because the host keeps view Material for its menus, only the sheet's classes leave a counter's dex.
+
+For the counter, the arm64 APK went from 19.30 MB to 18.71 MB: `libnativium.so` from 7.89 to 7.66 MB, `classes.dex` from 2.01 to 1.72 MB, and resources from 1.00 to 0.94 MB.
+
+The first runs on a real phone, the owner's Pixel 6a (Android 17), next to the emulator:
+
+- The release counter's cold start (9 launches): first frame 144 ms and `am` TotalTime 187 ms, against 312 and 356 ms on `sn-android-2`. On the Pixel, the Flutter counter takes 171 ms and the Compose twin 104 ms (`am` TotalTime medians).
+- The RenderThread over a route change of the long-tasks fixture (simpleperf, 3 rounds, 3 s windows) takes 598 ms on the Pixel, against 1,719 ms on the emulator. The gap shows that the emulator's excess comes from the QEMU GPU pipe. On the Pixel, the RenderThread's time goes to the Mali driver's job submission (145 ms in `ioctl`), hwui's tree preparation and drawing, and 18 ms of `GrVkGpu::onReadPixels` for the view-transition capture.
+- The UI thread's long tasks are longer on the Pixel than on the emulator: unsampled medians of 300 to 314 ms on the route (emulator 104), 206 to 212 ms on the list insert (emulator 26 to 33), and 191 to 205 ms on the dialog (emulator 50). Because the emulator runs on a desktop CPU, the Pixel is the device to measure long tasks on from now on.
+- The photo feed at rest (total PSS 45 s after launch, 3 rounds, no `ro.config.low_ram`): 271, 268, and 285 MB, against 152, 156, and 150 MB for the Compose twin. In the second round, the native heap holds 119 MB (the twin's holds 19 MB) and graphics 100 MB (the twin's 121 MB).
+
 ### 2026-12-17: The counter's size, parts that follow their API family
 
 A release build now leaves out the parts of API families that the app never reaches, as it already did for the WebRTC, Wasm, Web Audio, and MediaRecorder parts. Four new families cover parts that carry no native code: `canvas` (the `<canvas>` element, the 2D and bitmap contexts, `OffscreenCanvas`, `createImageBitmap`, and the other canvas interfaces), `indexeddb` (`indexedDB` and the `IDB*` interfaces), `web-crypto` (`crypto.subtle`, `SubtleCrypto`, and `CryptoKey`), and `xpath` (`document.evaluate`, `createExpression`, and the XPath interfaces). Three more parts now go with existing families: FedCM's public suffix list (`domains`, 0.24 MB) goes with `credentials`, `getUserMedia`'s part goes with `media-capture`, and the MediaSource part goes with `media`, which now also covers `MediaSource`, `ManagedMediaSource`, `SourceBuffer`, and `navigator.mediaCapabilities`.
