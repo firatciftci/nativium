@@ -1,11 +1,18 @@
-import { readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { runInThisContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { descriptor, transformSpec } from "#native/generate-js";
 import { generateKotlin } from "#native/generate-kotlin";
 import { generateSwift } from "#native/generate-swift";
-import { parseSpec, SpecError } from "#native/spec";
+import { parseSpec, SPEC_SOURCES, SpecError, specModule } from "#native/spec";
 import { problem } from "#native/validate";
 import { Reader, Writer } from "#native/wire";
 import { File as WebFile } from "#web/form-data";
@@ -425,5 +432,31 @@ describe("the development validators", () => {
     expect(problem(types, { kind: "int" }, 1.5)).toBe(
       "must be a 32-bit integer, got 1.5",
     );
+  });
+});
+
+describe("compiled specs in a package", () => {
+  const compiled = `import { defineModule } from "@nativium/core/native";\nexport default defineModule("A", {});\n`;
+
+  it("reads the spec from native-specs and refuses a compiled spec without it", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "sn-spec-"));
+    try {
+      const file = path.join(directory, "src", "a.native.js");
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(path.join(directory, "package.json"), "{}");
+      writeFileSync(file, compiled);
+      expect(() => specModule(file, compiled)).toThrow(
+        `${file} is a compiled native module spec; publish its .native.ts file in the package and point the package's exports at it`,
+      );
+      const source = path.join(directory, SPEC_SOURCES, "src", "a.native.ts");
+      mkdirSync(path.dirname(source), { recursive: true });
+      writeFileSync(
+        source,
+        `import { defineModule } from "@nativium/core/native";\nexport interface A { ping(): void }\nexport default defineModule<A>("A", {});\n`,
+      );
+      expect(specModule(file, compiled)?.file).toBe(source);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

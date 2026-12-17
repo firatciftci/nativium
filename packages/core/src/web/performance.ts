@@ -40,6 +40,26 @@ export type ResourceRecord = Base & {
   serverTiming: string;
 };
 
+export type ResourceWatcher = {
+  started: (record: ResourceRecord) => void;
+  sent: (
+    record: ResourceRecord,
+    method: string,
+    url: string,
+    headers: Array<[string, string]>,
+  ) => void;
+  responded: (
+    record: ResourceRecord,
+    url: string,
+    headers: Array<[string, string]>,
+  ) => void;
+  received: (record: ResourceRecord, chunk: ArrayBuffer) => void;
+  finished: (record: ResourceRecord) => void;
+  failed: (record: ResourceRecord, error: string) => void;
+};
+
+export const resources: { watcher: ResourceWatcher | null } = { watcher: null };
+
 export type EventRecord = Base & {
   entryType: "event" | "first-input";
   processingStart: number;
@@ -334,7 +354,7 @@ export function startResource(
   initiatorType: string,
 ): ResourceRecord {
   const now = currentTime();
-  return {
+  const record: ResourceRecord = {
     entryType: "resource",
     name,
     startTime: now,
@@ -351,6 +371,8 @@ export function startResource(
     contentType: "",
     serverTiming: "",
   };
+  resources.watcher?.started(record);
+  return record;
 }
 
 export function respondResource(
@@ -382,6 +404,7 @@ export function respondResource(
     (values("content-type")[0] ?? "").split(";", 1)[0]?.trim().toLowerCase() ??
     "";
   record.serverTiming = values("server-timing").join(",");
+  resources.watcher?.responded(record, url, headers);
 }
 
 export function finishResource(record: ResourceRecord): void {
@@ -391,6 +414,7 @@ export function finishResource(record: ResourceRecord): void {
   record.responseEnd = end;
   record.duration = span(record.startTime, end);
   queueEntry(record);
+  resources.watcher?.finished(record);
 }
 
 export function loadedResource(
@@ -409,6 +433,7 @@ export function loadedResource(
   record.responseEnd = end;
   record.duration = span(start, end);
   queueEntry(record);
+  resources.watcher?.finished(record);
 }
 
 export function startImage(url: string): ResourceRecord | null {

@@ -26,7 +26,6 @@ export const WEBRTC_SUBSET = SUBSET.filter((name) => !isEncoded(name));
 export const WEBRTC_ENCODED = SUBSET.filter((name) => isEncoded(name));
 const TIMEOUT = 20_000;
 const DIFFERENT = new Set([
-  "video metadata: captureTime",
   "video passes through untransformed once the sender transform is cleared",
   "RTCEncodedVideoFrame clone works with buffer from a different window",
   "RTCEncodedVideoFrame copy c'tor works with buffer from a different window",

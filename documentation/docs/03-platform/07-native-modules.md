@@ -191,3 +191,5 @@ pnpm dlx nativium create module my-greeter
 ```
 
 The package it writes holds a module named `MyGreeter`, which has two methods. The spec is in `src` with the web version, the Swift is in `ios`, and the Kotlin is in `android`. There's a fake in `test`. A test runs the same checks on the web version and on the fake. `pnpm test` runs that test in Node, without a device.
+
+Publish the `.native.ts` file itself, and point the package's `exports` at it instead of at JavaScript compiled from it. The Nativium Vite plugin compiles the spec inside each app, in the dev server and in release builds, so it doesn't matter which tool builds the rest of your package. If an app imports a compiled spec whose source isn't in the package, the build stops with an error that says so. The package that `nativium create module` writes already lists `src` in `files` and points `exports` at the spec.

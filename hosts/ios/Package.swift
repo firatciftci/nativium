@@ -20,6 +20,7 @@ let package = Package(
     .library(name: "Nativium", targets: ["Nativium"]),
     .library(name: "NativiumGeolocation", targets: ["NativiumGeolocation"]),
     .library(name: "NativiumSpeech", targets: ["NativiumSpeech"]),
+    .library(name: "NativiumCapture", targets: ["NativiumCapture"]),
     .library(name: "NativiumContacts", targets: ["NativiumContacts"]),
     .library(name: "NativiumCredentials", targets: ["NativiumCredentials"]),
     .library(name: "NativiumReview", targets: ["NativiumReview"]),
@@ -67,6 +68,12 @@ let package = Package(
       dependencies: ["Nativium"],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedFramework("Speech")]
+    ),
+    .target(
+      name: "NativiumCapture",
+      dependencies: ["Nativium", "NativiumCore"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedFramework("AVFoundation"), .linkedFramework("CoreMedia"), .linkedFramework("CoreVideo")]
     ),
     .target(
       name: "NativiumContacts",

@@ -305,7 +305,7 @@ async function inspector(device: Device): Promise<Inspector | null> {
   };
 }
 
-async function devtools({ send }: Inspector): Promise<string> {
+async function devtools({ send, next }: Inspector): Promise<string> {
   const { root } = (await send("DOM.getDocument", { depth: -1 })) as {
     root: Described;
   };
@@ -320,7 +320,23 @@ async function devtools({ send }: Inspector): Promise<string> {
   const { result } = (await send("Runtime.evaluate", {
     expression: "document.querySelector('#message').textContent",
   })) as { result?: { value?: unknown } };
-  return result?.value === "after" ? "" : "the console can't read the page";
+  if (result?.value !== "after") return "the console can't read the page";
+  const { documents } = (await send("DOMSnapshot.captureSnapshot", {
+    computedStyles: ["display"],
+  })) as { documents?: Array<{ layout: { nodeIndex: Array<number> } }> };
+  if ((documents?.[0]?.layout.nodeIndex.length ?? 0) === 0)
+    return "DOMSnapshot has no layout";
+  await send("Network.enable");
+  const finished = next("Network.loadingFinished");
+  await send("Runtime.evaluate", {
+    expression: "fetch(location.href).then((response) => response.status)",
+    awaitPromise: true,
+  });
+  const { encodedDataLength = 0 } = (await finished) as {
+    encodedDataLength?: number;
+  };
+  await send("Network.disable");
+  return encodedDataLength > 0 ? "" : "the Network panel missed a fetch";
 }
 
 async function debugs({ send, next }: Inspector): Promise<string> {
