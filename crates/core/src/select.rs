@@ -90,6 +90,7 @@ pub enum PseudoClass {
     TargetBefore,
     TargetAfter,
     ActiveViewTransition,
+    Autofill,
     ActiveViewTransitionType(Box<[Box<str>]>),
     Node(crate::tree::NodeId),
     Dir(bool),
@@ -118,6 +119,7 @@ impl PseudoClass {
             Self::TargetCurrent => State::TARGET_CURRENT,
             Self::TargetBefore => State::TARGET_BEFORE,
             Self::TargetAfter => State::TARGET_AFTER,
+            Self::Autofill => State::AUTOFILL,
             _ => 0,
         }
     }
@@ -169,8 +171,6 @@ pub fn rewrite_host_context(text: &str) -> std::borrow::Cow<'_, str> {
 const NEVER_PSEUDO_CLASSES: &[&str] = &[
     "visited",
     "target-within",
-    "autofill",
-    "-webkit-autofill",
     "picture-in-picture",
     "playing",
     "paused",
@@ -236,6 +236,7 @@ impl ToCss for PseudoClass {
             }
             Self::State(name) => return write!(dest, ":state({})", name.0),
             Self::ActiveViewTransition => ":active-view-transition",
+            Self::Autofill => ":autofill",
             Self::Node(scope) => return write!(dest, ":-sn-node({scope})"),
             Self::ActiveViewTransitionType(types) => {
                 dest.write_str(":active-view-transition-type(")?;
@@ -804,6 +805,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "target-before" => PseudoClass::TargetBefore,
             "target-after" => PseudoClass::TargetAfter,
             "active-view-transition" => PseudoClass::ActiveViewTransition,
+            "autofill" | "-webkit-autofill" => PseudoClass::Autofill,
             other => {
                 if let Some(name) = NEVER_PSEUDO_CLASSES.iter().find(|name| **name == other) {
                     return Ok(PseudoClass::Never(name));
@@ -1362,6 +1364,7 @@ impl selectors::Element for El<'_> {
             PseudoClass::Fullscreen => data.state.has(State::FULLSCREEN),
             PseudoClass::PopoverOpen => data.state.has(State::POPOVER_OPEN),
             PseudoClass::Granted => data.state.has(State::GRANTED),
+            PseudoClass::Autofill => data.state.has(State::AUTOFILL),
             PseudoClass::Indeterminate => {
                 data.state.has(State::INDETERMINATE)
                     || data.tag == "progress" && data.attr("value").is_none()

@@ -36,6 +36,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
+import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
@@ -208,15 +209,34 @@ public class NativiumView @JvmOverloads public constructor(
 
   private var contrastListener: Any? = null
 
+  private val preview = BackPreview(this) { canvasColor }
+
   private val backCallback =
-    object : OnBackPressedCallback(true) {
+    object : OnBackPressedCallback(false) {
+      override fun handleOnBackStarted(backEvent: BackEventCompat) {
+        preview.start()
+      }
+
+      override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+        preview.progress(backEvent)
+      }
+
+      override fun handleOnBackCancelled() {
+        preview.cancel()
+      }
+
       override fun handleOnBackPressed() {
-        if (host.back()) return
+        if (preview.commit { host.back(true) } || host.back()) return
         isEnabled = false
         backDispatcher?.onBackPressed()
-        isEnabled = true
+        isEnabled = preview.action != BackPreview.NONE
       }
     }
+
+  internal fun historyChanged(step: Int, action: Int) {
+    preview.report(step, action)
+    backCallback.isEnabled = action != BackPreview.NONE
+  }
   private val frameCallback = Choreographer.FrameCallback(::frame)
   private var probe: FrameProbe? = null
   internal val focusListener =
@@ -542,7 +562,7 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun paste(id: Int, value: String): Boolean = host.action(id, "paste", value)
 
-  internal fun autofill(id: Int, value: String): Boolean = host.action(id, "setValue", value)
+  internal fun autofill(id: Int, value: String): Boolean = host.action(id, "autofill", value)
 
   internal fun nodeView(id: Int): NodeView? = views[id]
 
@@ -735,6 +755,7 @@ public class NativiumView @JvmOverloads public constructor(
     unordered.clear()
     placeViewport()
     updateBars()
+    preview.didApply()
   }
 
   private fun obtain(kind: Int, id: Int): NodeView =
@@ -802,6 +823,10 @@ public class NativiumView @JvmOverloads public constructor(
     val controller = WindowCompat.getInsetsController(window, this)
     if (controller.isAppearanceLightStatusBars != isStatusLight) controller.isAppearanceLightStatusBars = isStatusLight
     if (controller.isAppearanceLightNavigationBars != isLight) controller.isAppearanceLightNavigationBars = isLight
+  }
+
+  override fun draw(canvas: Canvas) {
+    if (preview.isActive) preview.draw(canvas) { super.draw(it) } else super.draw(canvas)
   }
 
   override fun dispatchDraw(canvas: Canvas) {

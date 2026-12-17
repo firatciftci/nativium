@@ -135,6 +135,8 @@ export interface Headless {
     path: Array<{ x: number; y: number }>,
   ): void;
   activate(): void;
+  back(options?: { animated?: boolean }): boolean;
+  backAction(): { step: number; action: "none" | "close" | "history" };
   setHidden(isHidden: boolean): void;
   setOnline(isOnline: boolean): void;
   setLanguages(languages: Array<string>): void;

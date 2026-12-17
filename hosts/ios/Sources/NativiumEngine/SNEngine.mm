@@ -1023,6 +1023,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineOpenURL:string(rt, args[0])];
     return jsi::Value::undefined();
   });
+  method(host, "setHistory", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineSetHistory:static_cast<int32_t>(args[0].asNumber())
+                                 action:static_cast<int32_t>(args[1].asNumber())];
+    return jsi::Value::undefined();
+  });
   method(host, "wordBreaks", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return wordBreaks(rt, string(rt, args[0]));
   });
@@ -1415,10 +1420,10 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "focused", static_cast<double>(target)); });
 }
 
-- (BOOL)back {
+- (BOOL)back:(BOOL)animated {
   bool handled = false;
   enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "back");
+    jsi::Value result = callHost(rt, "back", static_cast<bool>(animated));
     handled = result.isBool() && result.getBool();
   });
   return handled;
