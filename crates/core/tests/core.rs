@@ -3547,3 +3547,57 @@ fn native_views_measure_in_the_layout_pass() {
     assert_eq!(core.absolute_frame(item), frame(8.0, 140.0, 200.0, 44.0));
     assert_eq!(core.absolute_frame(plain), frame(8.0, 184.0, 384.0, 0.0));
 }
+
+#[test]
+fn committed_snap_data_lands_where_the_live_core_does() {
+    use nativium_core::ffi::{
+        Committed, Frames, commit, sn_commit_snap, sn_commit_snap_count, sn_snap_land,
+        sn_snap_release,
+    };
+    let mut b = Builder::new();
+    b.sheet(
+        ".s { width: 300px; height: 100px; overflow-x: auto; display: flex; \
+         scroll-snap-type: x mandatory } .s > div { flex: none; width: 300px; height: 100px; \
+         scroll-snap-align: start }",
+    );
+    let scroller = b.element(BODY, "div", &[("class", "s")]);
+    for _ in 0..4 {
+        b.element(scroller, "div", &[]);
+    }
+    let mut core = b.core();
+    let mut frames = Frames::default();
+    let mut committed = Committed::default();
+    let snapshot = commit(&mut core, &mut frames, Some(&mut committed), true, false);
+    unsafe {
+        let mut snap = std::ptr::null();
+        for index in 0..sn_commit_snap_count(&snapshot) {
+            let mut id = 0;
+            let found = sn_commit_snap(&snapshot, index, &mut id);
+            if id == scroller {
+                snap = found;
+            } else {
+                sn_snap_release(found);
+            }
+        }
+        assert!(!snap.is_null());
+        for (x, dx) in [(200.0, 0.0), (100.0, 0.0), (310.0, 80.0), (590.0, -40.0)] {
+            let mut out = [0.0f32; 2];
+            let mut targets = [0u32; 2];
+            let landed = sn_snap_land(
+                snap,
+                x,
+                0.0,
+                dx,
+                0.0,
+                targets.as_mut_ptr(),
+                out.as_mut_ptr(),
+            );
+            core.snapped(scroller, [None, None]);
+            let live = core.snap_release(scroller, [x, 0.0], [dx, 0.0]);
+            assert_eq!(landed.then_some(out), live, "{x} {dx}");
+            assert!(live.is_some());
+            assert_ne!(targets[0], u32::MAX);
+        }
+        sn_snap_release(snap);
+    }
+}

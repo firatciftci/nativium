@@ -5974,6 +5974,38 @@ impl Core {
             .map(|(landing, _)| landing)
     }
 
+    pub fn snap_ids(&self) -> Vec<NodeId> {
+        let mut ids: Vec<NodeId> = self.snap_containers.iter().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub fn snap_data(&mut self, id: NodeId) -> Option<snap::Data> {
+        self.update();
+        let (container, min, page) = self.snap_container(id)?;
+        let targets = self
+            .snapping
+            .get(&id)
+            .map(|state| state.targets)
+            .unwrap_or_default();
+        Some(snap::Data {
+            container,
+            min,
+            page,
+            targets,
+        })
+    }
+
+    pub fn snapped(&mut self, id: NodeId, targets: [Option<NodeId>; 2]) {
+        self.update();
+        let container = self.snap_container(id).map(|(container, ..)| container);
+        let state = self.snapping.entry(id).or_default();
+        state.targets = targets;
+        if container.is_some() {
+            state.container = container;
+        }
+    }
+
     pub fn snap_release(
         &mut self,
         id: NodeId,

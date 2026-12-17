@@ -77,6 +77,7 @@ private let measureView: SnMeasureView = {
   private var sweep: FrameProbe?
   private var core: OpaquePointer
   private var staleCaptures: Set<UInt32> = []
+  private var snaps: Dictionary<UInt32, Snap> = [:]
   private var engine: SNEngine? {
     didSet { inspector.engine = engine }
   }
@@ -501,6 +502,11 @@ private let measureView: SnMeasureView = {
       }
     }
     accessibility.take(commit)
+    for index in 0..<sn_commit_snap_count(commit) {
+      var id: UInt32 = 0
+      let snap = sn_commit_snap(commit, index, &id)
+      snaps[id] = snap.map(Snap.init)
+    }
     if let id = pendingFocus, let control = renderer.view(id)?.control {
       pendingFocus = nil
       focusKeepingSelection(control)
@@ -832,12 +838,9 @@ private let measureView: SnMeasureView = {
     let fling = CGPoint(
       x: targetContentOffset.pointee.x - scroller.contentOffset.x,
       y: targetContentOffset.pointee.y - scroller.contentOffset.y)
-    var snapped: [Float] = [0, 0]
-    guard
-      sn_core_snap(
-        core, scroller.nodeID, Float(position.x), Float(position.y), Float(fling.x), Float(fling.y), &snapped)
-    else { return }
-    let target = scroller.offset(for: CGPoint(x: CGFloat(snapped[0]), y: CGFloat(snapped[1])))
+    guard let landing = snaps[scroller.nodeID]?.land(at: position, fling: fling) else { return }
+    sn_core_snapped(core, scroller.nodeID, landing.areas)
+    let target = scroller.offset(for: landing.target)
     guard velocity == .zero else {
       targetContentOffset.pointee = target
       return

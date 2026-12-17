@@ -287,6 +287,14 @@ pub struct Container {
     pub targeted: Option<NodeId>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Data {
+    pub container: Container,
+    pub min: [f32; 2],
+    pub page: [f32; 2],
+    pub targets: [Option<NodeId>; 2],
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Strategy {
     End {
