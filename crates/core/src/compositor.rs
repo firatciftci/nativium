@@ -142,7 +142,7 @@ impl Core {
     fn in_3d_context(&self, id: NodeId) -> bool {
         let preserves = |id: NodeId| {
             self.styles[id]
-                .as_ref()
+                .as_deref()
                 .is_some_and(|style| style.paint.preserve_3d)
         };
         preserves(id) || self.tree.node(id).parent.is_some_and(preserves)
@@ -179,7 +179,7 @@ impl Core {
         let mut current: Vec<((NodeId, u8), Exported, Span)> = Vec::new();
         if !self.animation.frozen() {
             for id in self.animation.targets() {
-                if self.styles[id].as_ref().is_some_and(|style| {
+                if self.styles[id].as_deref().is_some_and(|style| {
                     !style.paint.filters.is_empty() || !style.paint.backdrop.is_empty()
                 }) {
                     continue;
@@ -259,7 +259,7 @@ impl Core {
         let parent = self.tree.node(id).parent.filter(|_| id != HTML);
         let initial;
         let parent_style = match parent {
-            Some(parent) => self.styles[parent].as_ref()?,
+            Some(parent) => self.styles[parent].as_deref()?,
             None => {
                 initial = ComputedStyle::initial(&self.env);
                 &initial

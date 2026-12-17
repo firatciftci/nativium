@@ -7,6 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
 #import <mach/mach.h>
+#import <malloc/malloc.h>
 #import <os/log.h>
 
 #include <NativiumCore/nativium.h>
@@ -1517,6 +1518,12 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (void)receive:(NSString *)text {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "receive", jsString(rt, text)); });
+}
+
+- (void)purge {
+  enter(self, [&](jsi::Runtime &rt) { rt.instrumentation().collectGarbage("memory pressure"); });
+  _workers->purge();
+  malloc_zone_pressure_relief(nullptr, 0);
 }
 
 #ifndef NATIVIUM_CDP

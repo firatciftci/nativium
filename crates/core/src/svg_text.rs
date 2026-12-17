@@ -46,7 +46,7 @@ pub fn is_upright(ch: char) -> bool {
 
 pub fn addressable(
     tree: &Tree,
-    styles: &NodeVec<Option<ComputedStyle>>,
+    styles: &NodeVec<Option<std::rc::Rc<ComputedStyle>>>,
     root: NodeId,
 ) -> (Vec<char>, Vec<(NodeId, usize, usize)>) {
     let mut collector = Collector {
@@ -87,7 +87,7 @@ struct Char {
 
 struct Collector<'a> {
     tree: &'a Tree,
-    styles: &'a NodeVec<Option<ComputedStyle>>,
+    styles: &'a NodeVec<Option<std::rc::Rc<ComputedStyle>>>,
     chars: Vec<Char>,
     ranges: Vec<(NodeId, usize, usize)>,
     space: bool,
@@ -579,12 +579,12 @@ fn turned(item: &Placed) -> (Option<[f32; 6]>, Option<[f32; 6]>) {
 
 pub fn layout(
     tree: &Tree,
-    styles: &NodeVec<Option<ComputedStyle>>,
+    styles: &NodeVec<Option<std::rc::Rc<ComputedStyle>>>,
     id: NodeId,
     viewport: [f32; 2],
     measurer: &dyn TextMeasurer,
 ) -> Vec<Run> {
-    let style_of = |id: NodeId| styles.get(id).and_then(Option::as_ref);
+    let style_of = |id: NodeId| styles.get(id).and_then(Option::as_deref);
     let mode = style_of(id).map_or(0, |style| style.svg.writing_mode);
     let flow = match mode {
         0 => Flow { axis: 0, sign: 1.0 },

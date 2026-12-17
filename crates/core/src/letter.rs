@@ -177,7 +177,7 @@ pub(crate) fn is_container(style: &ComputedStyle) -> bool {
 impl Core {
     pub(crate) fn track_letter(&mut self, id: NodeId, rem: f32, initial: &ComputedStyle) {
         let wanted = self.styler.has_first_letter()
-            && self.styles[id].as_ref().is_some_and(is_container)
+            && self.styles[id].as_deref().is_some_and(is_container)
             && self
                 .tree
                 .element(id)
@@ -197,7 +197,7 @@ impl Core {
         rem: f32,
         initial: &ComputedStyle,
     ) -> Option<(ComputedStyle, ComputedStyle)> {
-        let parent = self.styles[parent].as_ref()?;
+        let parent = self.styles[parent].as_deref()?;
         let lookup = container::Lookup {
             tree: &self.tree,
             styles: &self.styles,
@@ -219,7 +219,7 @@ impl Core {
         if style.initial_letter.is_some() {
             style.float = Float::Left;
             if self.styles[block]
-                .as_ref()
+                .as_deref()
                 .is_some_and(|paragraph| paragraph.rtl)
             {
                 style.float = Float::Right;
@@ -238,7 +238,7 @@ impl Core {
         let Some(mut letter) = style.initial_letter else {
             return;
         };
-        let Some(paragraph) = self.styles[block].as_ref() else {
+        let Some(paragraph) = self.styles[block].as_deref() else {
             return;
         };
         let measurer = self.measurer.as_ref();
@@ -312,7 +312,7 @@ impl Core {
                     if element.tag == FIRST_LETTER || element.tag == "::marker" {
                         continue;
                     }
-                    let Some(style) = self.styles[id].as_ref() else {
+                    let Some(style) = self.styles[id].as_deref() else {
                         continue;
                     };
                     if style.display == Display::None
@@ -424,10 +424,10 @@ impl Core {
                 self.letter_specified.remove(&pseudo);
             }
             self.size_initial_letter(block, &prefix, &mut style);
-            if self.styles[pseudo].as_ref() != Some(&style) {
+            if self.styles[pseudo].as_deref() != Some(&style) {
                 style.settle_flow();
                 self.changes.styles.push(pseudo);
-                self.styles[pseudo] = Some(style);
+                self.styles[pseudo] = Some(std::rc::Rc::new(style));
                 self.pseudo_changed(pseudo);
             }
             self.set_pseudo_texts(pseudo, vec![prefix]);
