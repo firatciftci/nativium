@@ -22,7 +22,7 @@ export type Runner = {
   ) => Promise<DevServer>;
   build: (
     root: string,
-    options: { outDir: string | undefined },
+    options: { outDir: string | undefined; mode: string | undefined },
   ) => Promise<Build>;
 };
 export type Origin = { url: string; close: () => Promise<void> };

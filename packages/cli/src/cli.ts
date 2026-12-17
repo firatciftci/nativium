@@ -518,6 +518,7 @@ async function main(): Promise<number> {
         simulator: values.simulator,
         team: values.team,
         driver: values.driver,
+        mode: values.mode,
       });
       for (const output of outputs) print(output);
       return exit();
@@ -525,7 +526,13 @@ async function main(): Promise<number> {
     case "update": {
       if (values.key == null)
         throw new Error("usage: nativium update --key <file>");
-      print(await update(readFileSync(values.key, "utf8"), values.driver));
+      print(
+        await update(
+          readFileSync(values.key, "utf8"),
+          values.driver,
+          values.mode,
+        ),
+      );
       return exit();
     }
     case "submit": {

@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Build variants are Vite modes
+
+A staging build installs beside the production one when its app ID differs. The `app` option already takes any ID, name, and icon. What was missing was a way to pick the variant from the command line, because `nativium build` and `nativium update` always built in the `production` mode. Both now take `--mode`, which reaches Vite's `createBuilder`, Astro's `build({ mode })`, and Nuxt's `loadNuxt({ envName })`. A config function picks the variant from `mode`.
+
+- Prior art checked: Vite modes (`--mode` and `.env.[mode]`), Astro's `--mode` (since 5.0), Nuxt's `--envName` with `$env` overrides, and Expo's `APP_VARIANT` read in `app.config.js`. An environment variable read by the config already works with any of them, so we add no variant setting of our own.
+- Everything else that must differ between two installed apps follows the ID: the Android `applicationId`, the clipboard provider's authority (`${applicationId}.nativium.clipboard`), and the default iOS app group (`group.<id>`). Because URL schemes and associated domains come from the config, a variant sets its own.
+- `packages/cli/test/variants.test.ts` builds one fixture in two modes and checks the ID, the name, and the `.env.[mode]` value in each bundle.
+
 ### 2026-12-17: `nativium submit`
 
 - `nativium submit ios` uploads the signed `.ipa` through App Store Connect's build upload API (`buildUploads` and `buildUploadFiles`, API 4.1) instead of altool or Transporter, so it runs on any OS and needs nothing from Xcode. It signs an ES256 token with the API key and takes the key ID from Apple's file name (`AuthKey_<key ID>.p8`). It reads the bundle ID and versions from the `Info.plist` inside the `.ipa` (binary or XML), finds the app by bundle ID, sends the parts that App Store Connect asks for, commits the file with its MD5 checksum, and polls the upload for up to 30 minutes until it is `COMPLETE` or `FAILED`. A failed upload reports Apple's validation errors.
@@ -131,6 +139,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Prior art checked: Chrome's Digital Goods implementation and android-browser-helper's Play Billing service (the method data fields, result codes, and price format above), react-native-iap and expo-iap on OpenIAP (one `purchaseToken` across stores, with the JWS on iOS), RevenueCat's SDK (offerings, packages, and entitlements, checked on a server, which apps can build on top of this API), and the Microsoft Store's provider `https://store.microsoft.com/billing`.
 
 ### 2026-12-17: Native styling in CSS
+
 ### 2026-12-17: Hosting cost picks UIKit on iOS and Compose on Android
 
 - Native styling uses standard CSS and the browsers' own extensions, with no CSS functions or properties of our own. NativeWind adds `platformColor()`, `hairlineWidth()`, `pixelRatio()`, `fontScale()`, `elevation-*`, `ripple-*`, and corner utilities because React Native has no CSS engine. Each of those has a standard form here: semantic colors, `0.5px` borders, `resolution` media queries, `rem` that follows the system text size, `box-shadow` and Material surfaces, the stock controls of native components, and `corner-shape`.
@@ -141,6 +150,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Prior art checked: NativeWind v5 (https://www.nativewind.dev/v5/core-concepts/functions-and-directives and https://www.nativewind.dev/v5/customization/theme).
 
 ### 2026-12-17: Platform detection
+
 - The measurement mounts 200 instances of one native element in a scrolling list and takes the median of five rounds in a release build. It records the time from the first `append` to the end of layout, the time to the second animation frame, and the growth in the app's memory (`phys_footprint` on iOS, PSS after a garbage collection on Android). Each control has two twins with the same spec: one built from the platform's views and one from its declarative toolkit. The patch and the logs are in the track's handoff folder.
 - On sn-ios, a UIKit control costs 1.5 to 1.7 ms and 38 to 74 KB per instance, while the same control in SwiftUI under a `UIHostingController` costs 2.1 to 2.8 ms and 59 to 92 KB. Hosting in SwiftUI therefore adds 0.6 to 1 ms and about 20 to 25 KB to every instance. `UIHostingConfiguration` mounts as fast as UIKit (1.5 to 1.7 ms) but takes about 100 KB per instance.
 - On sn-android-2, the Compose control costs 0.9 to 1.3 ms and 32 to 51 KB per instance. The Material Components view costs 1.1 to 1.4 ms and 81 to 191 KB. Compose is faster and lighter for every control measured (switch, button, segmented control, stepper, and checkbox). The gap grows with the control's view count.
@@ -155,6 +165,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The docs teach this order: feature detection, then native components, then container and viewport-segment queries, then native versus web. The OS check comes last and is for store rules and copy that names the platform.
 
 ### 2026-12-17: Plural rules from the CLDR that Chrome ships and from libicucore on iOS
+
 ### 2026-12-17: CSS that native views follow
 
 - A native view follows its element's `accent-color` and `color-scheme`, which the host applies when the frame commits. On iOS, the host sets the view's `tintColor` and `overrideUserInterfaceStyle`, which UIKit controls and SwiftUI views in a `UIHostingController` follow on their own. On Android, a view that implements `NativeStyled` gets a `NativeStyle` carrying the accent (`null` for `auto`), whether its used color scheme is dark, and a font scale. The generated Compose wrapper sets the night bits of `LocalConfiguration` so that `isSystemInDarkTheme()` follows the element and provides the style as `LocalNativeStyle`. Compose content passes the accent on to `MaterialTheme`, as the example slider does, because Material 3 controls don't read it on their own.

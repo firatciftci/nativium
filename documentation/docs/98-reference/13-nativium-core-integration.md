@@ -123,12 +123,12 @@ type Runner = {
   ) => Promise<DevServer>;
   build: (
     root: string,
-    options: { outDir: string | undefined },
+    options: { outDir: string | undefined; mode: string | undefined },
   ) => Promise<Build>;
 };
 ```
 
-`dev` starts the framework's dev server with `nativium()` among its Vite plugins. It returns its `origin`, a `close` function, and the `api` of the Nativium plugin, which `nativeApi(config.plugins)` finds in the resolved Vite config. The server must also serve the WebSocket that the plugin attaches to Vite's HTTP server. `build` runs the framework's production build, including the native build. It returns the Vite `root`, the native `outDir`, and the `hooks` from the app's config (`api.config.hooks`), which are functions and so can't go in the build output. When no integration has a `runner`, the CLI starts Vite from `vite.config.ts`.
+`dev` starts the framework's dev server with `nativium()` among its Vite plugins. It returns its `origin`, a `close` function, and the `api` of the Nativium plugin, which `nativeApi(config.plugins)` finds in the resolved Vite config. The server must also serve the WebSocket that the plugin attaches to Vite's HTTP server. `build` runs the framework's production build, including the native build. Its `mode` is the value of `--mode`, or `undefined` without the flag, and the runner passes it to the framework as the Vite mode (or the framework's closest setting, such as Nuxt's environment name). It returns the Vite `root`, the native `outDir`, and the `hooks` from the app's config (`api.config.hooks`), which are functions and so can't go in the build output. When no integration has a `runner`, the CLI starts Vite from `vite.config.ts`.
 
 ## The build output
 
