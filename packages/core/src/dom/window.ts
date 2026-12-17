@@ -20,6 +20,7 @@ import {
   interfaces,
   keyboardMoved,
   nativeHost,
+  navigationHooks,
   nextNodeId,
   onFlush,
   onLayout,
@@ -216,6 +217,7 @@ import {
   PluginArray,
   VirtualKeyboard,
 } from "./navigator-members.ts";
+import { openWindow } from "./popup.ts";
 import { onPrintMedia, printDocument } from "./print.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
@@ -244,12 +246,6 @@ import {
   windowTarget,
 } from "./window-target.ts";
 import { xmlGlobals } from "./xml.ts";
-
-function connected(): Host {
-  const host = nativeHost();
-  if (host == null) throw new Error("the DOM needs a connected host");
-  return host;
-}
 
 const framed = new WeakSet<(callback: FrameRequestCallback) => number>();
 
@@ -1249,11 +1245,12 @@ export function installWindow(): void {
       configurable: true,
     });
   if (host != null) installDialogHost(host);
-  define("open", (url: string) => {
-    if (!isPrerendering())
-      connected().openURL?.(new URL(url, location.href).href);
-    return null;
-  });
+  navigationHooks.open = (href, target) => {
+    openWindow(href, target, "noopener");
+  };
+  define("open", (url?: unknown, target?: unknown, features?: unknown) =>
+    isPrerendering() ? null : openWindow(url, target, features),
+  );
   for (const [name, axis] of [
     ["scrollX", "x"],
     ["pageXOffset", "x"],

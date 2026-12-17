@@ -3532,7 +3532,7 @@ fn native_views_measure_in_the_layout_pass() {
     let item = b.element(row, "div", &[("data-nativium-view", "Probe")]);
     let plain = b.element(BODY, "div", &[("data-nativium-view", "Probe")]);
     let mut core = b.core();
-    core.set_view_measure(Some(Box::new(move |node, known, available| {
+    core.set_view_measure(Some(Box::new(move |node, known, available, _| {
         if node == plain {
             return None;
         }

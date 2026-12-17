@@ -23,6 +23,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import dev.nativium.NativeStyle
+import dev.nativium.NativeStyled
 
 enum class GaugeTone(val value: String) {
   Calm("calm"),
@@ -221,17 +223,22 @@ private class GaugeCompose(
   private val content: GaugeContentSpec,
   events: GaugeEvents,
   props: GaugeProps,
-) : AbstractComposeView(context) {
+) : AbstractComposeView(context), NativeStyled {
   var props by mutableStateOf(props)
   var events by mutableStateOf(events)
+  private var style by mutableStateOf(NativeStyle())
 
   init {
     setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
   }
 
+  override fun nativeStyle(style: NativeStyle) {
+    this.style = style
+  }
+
   @Composable
   override fun Content() {
-    content.Content(props, events)
+    ProvideNativeStyle(style) { content.Content(props, events) }
   }
 }
 

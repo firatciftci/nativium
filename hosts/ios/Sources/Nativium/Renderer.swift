@@ -327,7 +327,12 @@ final class Renderer {
   }
 
   func embed(_ id: UInt32) {
-    entries[id]?.view?.embed(owner.embedded(id))
+    guard let entry = entries[id], let view = entry.view else { return }
+    embed(view, entry.node)
+  }
+
+  private func embed(_ view: NodeView, _ node: Node) {
+    view.embed(owner.embedded(node.id), accent: node.accent.cgColor, isDark: node.isDark)
   }
 
   func attachSurface(_ id: UInt32) {
@@ -558,7 +563,7 @@ final class Renderer {
     view.update(
       node, effects: effects, frame: frame, scale: scale, tint: tint, text: text, field: field, value: value,
       owner: owner)
-    view.embed(owner.embedded(node.id))
+    embed(view, node)
     view.clipOffset = offsets[node.id] ?? .zero
     if let scroller = view.scroller, let offset = offsets[node.id] {
       let next = scroller.offset(for: offset)

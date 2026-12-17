@@ -384,6 +384,7 @@ final class NodeView: UIView {
     didSet { if let clipper, scroller == nil, clipper.bounds.origin != clipOffset { clipper.bounds.origin = clipOffset } }
   }
   private(set) var embedded: UIView?
+  private var embeddedAccent: CGColor?
   private var contentBox = CGRect.zero
   private(set) var inset = UIEdgeInsets.zero
   private(set) var contentRadii = Array(repeating: CGSize.zero, count: 4)
@@ -426,12 +427,20 @@ final class NodeView: UIView {
     scroller == nil && clipper == nil ? frame : frame.offsetBy(dx: -inset.left, dy: -inset.top)
   }
 
-  func embed(_ view: UIView?) {
+  func embed(_ view: UIView?, accent: CGColor? = nil, isDark: Bool = false) {
     if embedded !== view {
       if embedded?.superview === self || embedded?.superview === clipper { embedded?.removeFromSuperview() }
       embedded = view
+      embeddedAccent = nil
+      view?.tintColor = nil
     }
     guard let view else { return }
+    let style: UIUserInterfaceStyle = isDark ? .dark : .light
+    if view.overrideUserInterfaceStyle != style { view.overrideUserInterfaceStyle = style }
+    if embeddedAccent != accent {
+      embeddedAccent = accent
+      view.tintColor = accent.map { UIColor(cgColor: $0) }
+    }
     let host = clipper ?? self
     if view.superview !== host { host.insertSubview(view, at: 0) }
     let frame = host === self ? contentBox : contentBox.offsetBy(dx: -inset.left, dy: -inset.top)

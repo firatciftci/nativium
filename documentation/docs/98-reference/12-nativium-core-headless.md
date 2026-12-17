@@ -78,6 +78,7 @@ export interface Headless {
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
   readonly appReview: HeadlessAppReview;
+  readonly auth: HeadlessAuth;
   readonly digitalGoods: HeadlessDigitalGoods;
   readonly extensionStorage: HeadlessExtensionStorage;
   readonly crashReports: HeadlessCrashReports;
@@ -651,6 +652,41 @@ export interface HeadlessAppReview {
   requests;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
+```
+
+<!-- end generated -->
+
+### HeadlessAuth
+
+`app.auth` stands in for the system's sign-in browser in a headless test. Each sign-in that the app starts appears in `sessions`. The browser follows the provider's HTTP redirects until it reaches the redirect URL, so a local OAuth or OpenID Connect server that approves the request at once completes the sign-in by itself. To stop at the provider's page instead, set `followsRedirects` to `false`, then call `finish()` with the redirect URL or `cancel()` on the session.
+
+<!-- generated: headless-HeadlessAuth -->
+
+```ts
+export interface HeadlessAuth {
+  readonly sessions: Array<HeadlessAuthSession>;
+  followsRedirects;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessAuthSession
+
+One sign-in in `app.auth.sessions`. `url` is the page the app opened, `callback` is the redirect that ends the sign-in, `visited` lists the URLs that the browser loaded, and `state` is `"pending"`, `"done"`, or `"canceled"`.
+
+<!-- generated: headless-HeadlessAuthSession -->
+
+```ts
+export type HeadlessAuthSession = {
+  readonly url: string;
+  readonly callback: string;
+  readonly visited: Array<string>;
+  state: "pending" | "done" | "canceled";
+  finish: (url: string) => void;
+  cancel: () => void;
+};
 ```
 
 <!-- end generated -->

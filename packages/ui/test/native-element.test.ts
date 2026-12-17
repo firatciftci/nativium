@@ -12,9 +12,11 @@ afterEach(async () => {
 });
 
 const measures: Array<number> = [];
+const sizes: Array<number> = [];
 
 function start(markup: string): Headless {
   measures.length = 0;
+  sizes.length = 0;
   const app = launch(
     (body) => {
       body.innerHTML = markup;
@@ -22,8 +24,9 @@ function start(markup: string): Headless {
     {
       views: {
         Probe: {
-          measure(width: number) {
+          measure(width: number, _height: number, fontSize: number) {
             measures.push(width);
+            sizes.push(fontSize);
             const used = Number.isFinite(width) ? width : 200;
             return { width: used, height: used < 150 ? 88 : 44 };
           },
@@ -183,4 +186,16 @@ it("measures the view again only after a change to it", () => {
   probe.max = 5;
   expect(probe.getBoundingClientRect().height).toBe(44);
   expect(measures.length).toBeGreaterThan(first);
+});
+
+it("measures the view at the element's own font size, which doesn't inherit", () => {
+  const app = start(
+    `<div style="font-size: 12px"><nv-probe style="display: block"></nv-probe></div>`,
+  );
+  const probe = probeOf(app);
+  expect(probe.getBoundingClientRect().height).toBe(44);
+  expect(sizes.at(-1)).toBe(16);
+  probe.style.fontSize = "20px";
+  expect(probe.getBoundingClientRect().height).toBe(44);
+  expect(sizes.at(-1)).toBe(20);
 });

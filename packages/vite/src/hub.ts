@@ -1,6 +1,6 @@
-import type { Device, Message } from "@nativium/core/internal/build";
+import type { Device, Log, Message } from "@nativium/core/internal/build";
 import type { Buffer } from "node:buffer";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import type {
   HotChannel,
@@ -11,9 +11,10 @@ import type {
   ViteDevServer,
 } from "vite";
 import type { WebSocket } from "ws";
-import { HUB_PATH } from "@nativium/core/internal/build";
+import { DEV_AUTH_SCHEME, HUB_PATH } from "@nativium/core/internal/build";
 import { createHash } from "node:crypto";
 import { WebSocketServer } from "ws";
+import type { Mapped } from "./stack.ts";
 import { Inspectors } from "./inspector.ts";
 
 type Listener = (data: unknown, client: HotChannelClient) => void;
@@ -190,8 +191,10 @@ export class Hub {
   private readonly logger: () => Logger;
   private readonly detected: () => ReadonlySet<string>;
   private readonly missed = new Set<string>();
+  private readonly signIns = new Set<string>();
   private readonly keys = new Map<string, { code: string; keyed: Keyed }>();
   private readonly folders: () => Folders;
+  private readonly mapped: (text: string) => Promise<Mapped>;
   readonly channel: HotChannel;
   readonly inspectors = new Inspectors({
     list: () =>
@@ -209,8 +212,10 @@ export class Hub {
     logger: () => Logger,
     detected: () => ReadonlySet<string>,
     folders: () => Folders,
+    mapped: (text: string) => Promise<Mapped> = async (text) => ({ text }),
   ) {
     this.start = start;
+    this.mapped = mapped;
     this.folders = folders;
     this.logger = logger;
     this.detected = detected;
@@ -288,7 +293,8 @@ export class Hub {
 
   private receive(socket: WebSocket, message: Message): void {
     switch (message.channel) {
-      case "start": {
+      case "start":
+      case "overlay": {
         return;
       }
       case "activated": {
@@ -348,21 +354,49 @@ export class Hub {
         return;
       }
       case "log": {
-        const name = this.connections.get(socket)?.device.name ?? "device";
-        const line = `[${name}] ${message.log.text}`;
-        if (message.log.level === "error") this.logger().error(line);
-        else if (message.log.level === "warn") this.logger().warn(line);
-        else this.logger().info(line);
+        this.log(socket, message.log);
         return;
       }
       case "family": {
         this.family(message.name);
         return;
       }
+      case "auth": {
+        this.signIns.add(new URL(message.callback).pathname);
+        return;
+      }
       case "inspect": {
         this.inspectors.receive(message);
       }
     }
+  }
+
+  private log(socket: WebSocket, log: Log): void {
+    const name = this.connections.get(socket)?.device.name ?? "device";
+    if (log.level === "error") {
+      void this.reportError(socket, name, log);
+      return;
+    }
+    const line = `[${name}] ${log.text}`;
+    if (log.level === "warn") this.logger().warn(line);
+    else this.logger().info(line);
+  }
+
+  private async reportError(
+    socket: WebSocket,
+    name: string,
+    log: Log,
+  ): Promise<void> {
+    let mapped: Mapped = { text: log.text };
+    try {
+      mapped = await this.mapped(log.text);
+    } catch {}
+    const { text, frame } = mapped;
+    this.logger().error(
+      [`[${name}] ${text}`, frame].filter((part) => part != null).join("\n"),
+    );
+    if (log.isUncaught === true)
+      this.post(socket, { channel: "overlay", text, frame });
   }
 
   private family(name: string): void {
@@ -414,6 +448,18 @@ export class Hub {
 
   private post(socket: WebSocket, message: Message): void {
     socket.send(JSON.stringify(message));
+  }
+
+  bounceSignIn(request: IncomingMessage, response: ServerResponse): boolean {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    if (request.method !== "GET" || !this.signIns.delete(url.pathname))
+      return false;
+    const target = `${url.pathname}${url.search}`;
+    response.writeHead(302, {
+      location: `${DEV_AUTH_SCHEME}://callback?url=${encodeURIComponent(target)}`,
+    });
+    response.end();
+    return true;
   }
 
   attach(http: NonNullable<ViteDevServer["httpServer"]>): void {

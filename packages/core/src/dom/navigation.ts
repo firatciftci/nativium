@@ -16,6 +16,7 @@ import {
   scrollToFragment,
   setFragmentTarget,
 } from "#renderer";
+import { leaveApp } from "#web/auth";
 import { runClassicScript } from "#web/classic-script";
 import { deserialize, serialize, serializeMessage } from "#web/clone";
 import { deliverCrashReports, rememberCrashURL } from "#web/crash-reporting";
@@ -2535,7 +2536,9 @@ const session = new SessionHistory(
     },
     leave: () => {},
     open: (url) => {
-      connected().openURL?.(url.href);
+      leaveApp(url, (arrival) => {
+        navigateTo(session, arrival, { handling: "auto" });
+      });
     },
     isInitial: () => false,
     isLoaded: () => true,
@@ -2619,6 +2622,9 @@ export function installNavigation(): void {
         link,
         referrer: referrerOf(ownerOf(link.source)),
       });
+  };
+  navigationHooks.leave = (href) => {
+    session.host.open(new URL(href));
   };
   navigationHooks.focusChanged = () => {
     for (const owner of [session, ...openFrames])

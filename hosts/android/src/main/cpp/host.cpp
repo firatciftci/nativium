@@ -2900,11 +2900,11 @@ SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
 }
 
 bool measureNativeView(void* context, uint32_t node, float knownWidth, float knownHeight, float availableWidth,
-                       float availableHeight, float* out) {
+                       float availableHeight, float fontSize, float* out) {
   auto* host = static_cast<Host*>(context);
   JNIEnv* e = host->env();
   bool found = e->CallBooleanMethod(host->owner, host->measureView, static_cast<jint>(node), knownWidth, knownHeight,
-                                    availableWidth, availableHeight, host->viewSize);
+                                    availableWidth, availableHeight, fontSize, host->viewSize);
   if (!found) return false;
   e->GetFloatArrayRegion(host->viewSize, 0, 2, out);
   return true;
@@ -3072,7 +3072,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
                                    "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
   host->printPaper = env->GetMethodID(type, "printPaper", "()[F");
-  host->measureView = env->GetMethodID(type, "measureView", "(IFFFF[F)Z");
+  host->measureView = env->GetMethodID(type, "measureView", "(IFFFFF[F)Z");
   host->snapshot = env->GetMethodID(type, "snapshot", "(Ljava/lang/String;)V");
   host->printPages = env->GetMethodID(type, "printPages", "([F[I[FLjava/lang/String;[F[Ljava/lang/String;)V");
   host->dateFormats = env->GetMethodID(type, "dateFormats", "()Ljava/lang/String;");

@@ -114,9 +114,22 @@ Because purchases on Android need an app that Google Play knows, try them with a
 
 ## Links and windows
 
-If a link points to a page of your app, it navigates the app. A link to another origin opens in the app that handles that address, or in the browser. `window.open()` does the same.
+A link to a page of your app navigates the app. A link to another origin opens either in the app that handles that address or in the browser. `window.open()` does the same, except for sign-in pages.
 
 Clicking a link with `download` opens the platform's save dialog.
+
+### Sign-in popups and redirects
+
+OAuth and OpenID Connect sign-ins work in a popup or with a redirect, as they do in a browser. When the app opens a page on another origin whose query has a `client_id` and a `redirect_uri` on the app's origin, the system's sign-in browser shows that page. On iOS, it's `ASWebAuthenticationSession`. On Android, it's Chrome's Auth Tab, or a Custom Tab when the browser has no Auth Tab. The sign-in ends when the provider redirects back to the app:
+
+- `window.open()` returns the popup's window. When the provider redirects, the popup loads the redirect page with `window.opener` set to the app. The page's script can then post the result back with `postMessage()` and close itself. The app can also read the popup's location instead. If the person closes the sign-in sheet, the popup closes too (on iOS, `popup.close()` also closes the sheet). Libraries such as oidc-client-ts and MSAL work unchanged.
+- A navigation to the sign-in page, such as `location.assign()`, navigates the app to the redirect URL when the sign-in ends.
+
+A person who is already signed in to the provider in Safari on iOS or Chrome on Android doesn't have to sign in again, because the sign-in browser shares their cookies. Because of that, iOS first asks the person whether the app may use the provider's domain to sign in. The provider's cookies stay in the browser and aren't sent with the app's own `fetch()` requests.
+
+A release app can catch the redirect only on a domain it's associated with. When the web app manifest has an `https` scope, the build adds the `webcredentials` associated domain on iOS and a verified app link on Android, so your domain has to serve the matching `apple-app-site-association` and `assetlinks.json` files. On the dev server, sign-in works at the dev server's own address without either file.
+
+Some providers post the result to `window.opener` from their own page instead of redirecting. That never reaches the app, since the system's sign-in browser has no opener. Auth0's popup mode, the popup mode of Google Identity Services, and Firebase's `signInWithPopup()` work this way, so use their redirect modes instead. In headless tests, `app.auth` stands in for the sign-in browser.
 
 ## Back gestures
 
