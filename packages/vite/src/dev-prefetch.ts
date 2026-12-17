@@ -15,6 +15,7 @@ type Answer =
 
 const IMPORT = /__vite_ssr_import__\("([^"]+)"/g;
 const PREFIX = "sn-prefetch-";
+export const WARM = "sn:warm";
 
 function invokeOf(payload: HotPayload): Invoke | null {
   if (payload.type !== "custom" || payload.event !== "vite:invoke") return null;
@@ -153,6 +154,16 @@ export class Prefetcher {
     if (payload.type === "full-reload" || payload.type === "update") {
       this.reset();
       return false;
+    }
+    if (payload.type === "custom" && payload.event === WARM) {
+      const modules = payload.data as Array<[string, string]>;
+      for (const [url, importer] of modules) {
+        if (this.seen.has(url) || this.isKnown(url)) continue;
+        this.seen.add(url);
+        this.queue.push({ url, importer });
+      }
+      this.pump();
+      return true;
     }
     const invoke = invokeOf(payload);
     if (!invoke?.id.startsWith("response:")) return false;
