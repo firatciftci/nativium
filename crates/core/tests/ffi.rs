@@ -1258,7 +1258,7 @@ extern "C" fn reentrant_measure(
     measure((&raw mut calls).cast(), text, font)
 }
 
-fn reenter_from_measure(reenter: unsafe extern "C" fn(*mut SnCore)) {
+fn reenter_from_measure(reenter: unsafe extern "C" fn(*mut SnCore)) -> [u32; 2] {
     let strings = [
         "p",
         "span",
@@ -1328,19 +1328,21 @@ fn reenter_from_measure(reenter: unsafe extern "C" fn(*mut SnCore)) {
         let first = host.fonts;
         assert!(first >= 3);
         sn_commit_free(sn_core_commit(core, true, false));
-        assert!(host.fonts > first);
         sn_core_free(core);
+        [first, host.fonts]
     }
 }
 
 #[test]
 fn a_measure_that_invalidates_fonts_defers_the_reset_until_layout_ends() {
-    reenter_from_measure(sn_core_invalidate_fonts);
+    let [first, after] = reenter_from_measure(sn_core_invalidate_fonts);
+    assert!(after > first);
 }
 
 #[test]
 fn a_measure_that_updates_the_core_skips_the_nested_update() {
-    reenter_from_measure(update);
+    let [first, after] = reenter_from_measure(update);
+    assert_eq!(after, first);
 }
 
 #[test]
@@ -1559,6 +1561,78 @@ fn texts_survive_a_font_swap_during_the_commit() {
         expected.sort();
         assert!(host.fonts > 0 && INVALIDATED.load(std::sync::atomic::Ordering::Relaxed));
         assert_eq!(texts, expected);
+        sn_commit_free(commit);
+        sn_core_free(core);
+    }
+}
+
+struct Swapping {
+    core: *mut SnCore,
+    swapped: bool,
+}
+
+extern "C" fn swapping_measure(
+    context: *mut c_void,
+    text: SnStr,
+    font: *const SnFont,
+) -> SnMeasured {
+    let host = unsafe { &mut *context.cast::<Swapping>() };
+    let scale = if host.swapped { 2.0 } else { 1.0 };
+    if text.len > 0 && !host.swapped {
+        host.swapped = true;
+        unsafe { sn_core_invalidate_fonts(host.core) };
+    }
+    let mut calls = 0u32;
+    let measured = measure((&raw mut calls).cast(), text, font);
+    SnMeasured {
+        width: measured.width * scale,
+        ..measured
+    }
+}
+
+#[test]
+fn a_commit_settles_a_font_swap_before_it_collects_frames() {
+    let words_text = ["one", "two", "six", "ten"];
+    let mut strings = vec!["div", "div { font-size: 10px; width: max-content; }"];
+    strings.extend(words_text);
+    let mut words = vec![op::ADD_SHEET, 1, 1];
+    for index in 0..words_text.len() as u32 {
+        let element = 2 + 2 * index;
+        words.extend([
+            op::CREATE_ELEMENT,
+            element,
+            0,
+            op::CREATE_TEXT,
+            element + 1,
+            2 + index,
+            op::INSERT,
+            element,
+            element + 1,
+            op::NONE,
+            op::INSERT,
+            1,
+            element,
+            op::NONE,
+        ]);
+    }
+    let mut host = Swapping {
+        core: std::ptr::null_mut(),
+        swapped: false,
+    };
+    unsafe {
+        let core = sn_core_new((&raw mut host).cast(), swapping_measure, None);
+        host.core = core;
+        assert!(apply(core, &words, &strings));
+        let commit = sn_core_commit(core, true, false);
+        let changes = sn_commit_changes(commit);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let widths: Vec<f32> = nodes
+            .iter()
+            .filter(|node| node.text.len > 0)
+            .map(|node| node.width)
+            .collect();
+        assert!(host.swapped);
+        assert_eq!(widths, vec![60.0; 4]);
         sn_commit_free(commit);
         sn_core_free(core);
     }
