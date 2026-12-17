@@ -551,6 +551,9 @@ async function android(): Promise<void> {
       "--es",
       "nativiumServer",
       url,
+      "--es",
+      "nativiumDevice",
+      serial,
     ]);
     const drive = (code: string): string =>
       spawnSync("node", [CLI, "drive", "eval", code, "--on", serial], {
