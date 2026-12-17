@@ -2664,9 +2664,16 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 .map(|k| (k.to_owned(), value.to_owned()))
                 .collect();
             }
+            let text_style = match parts[..] {
+                [single] => crate::apple::text_style(single),
+                _ => None,
+            };
             let mut out = vec![
                 ("font-style".to_owned(), "normal".to_owned()),
-                ("font-weight".to_owned(), "normal".to_owned()),
+                (
+                    "font-weight".to_owned(),
+                    text_style.map_or("normal".to_owned(), |(_, weight)| weight.to_string()),
+                ),
                 ("line-height".to_owned(), "normal".to_owned()),
                 ("font-stretch".to_owned(), "normal".to_owned()),
             ];
@@ -2675,6 +2682,11 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                     .iter()
                     .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
             );
+            if let Some((family, _)) = text_style {
+                out.push(("font-size".to_owned(), value.trim().to_ascii_lowercase()));
+                out.push(("font-family".to_owned(), family.to_owned()));
+                return out;
+            }
             let caps = out.len() - 1;
             let mut tokens: Vec<String> = Vec::with_capacity(parts.len());
             for part in &parts {
@@ -2724,6 +2736,9 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 [size, line] if !line.is_empty() => (size, Some(line)),
                 _ => return Vec::new(),
             };
+            if crate::apple::text_style(size).is_some() {
+                return Vec::new();
+            }
             out.push(("font-size".to_owned(), size.to_owned()));
             if let Some(line) = line {
                 out[2].1 = line.to_owned();
@@ -2731,6 +2746,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             out.push(("font-family".to_owned(), family));
             out
         }
+        "font-size" if crate::apple::text_style(value.trim()).is_some() => Vec::new(),
         "border-spacing" => {
             let pair = match parts.as_slice() {
                 _ if keyword => Some([value, value]),
@@ -3949,6 +3965,7 @@ impl ComputedStyle {
                         ),
                         _ => None,
                     })
+                    .or_else(|| crate::apple::text_style_size(value).map(|size| size * units.zoom))
                     .or_else(|| {
                         let font_units = Units {
                             em: parent_size,
