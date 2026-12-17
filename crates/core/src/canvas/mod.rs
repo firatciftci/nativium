@@ -83,6 +83,7 @@ pub mod op {
     pub const FONT_CHECK: u32 = 81;
     pub const FONT_RESERVE: u32 = 82;
     pub const FONT_RELEASE: u32 = 83;
+    pub const FONT_LOCAL: u32 = 84;
 }
 
 const COMPOSITES: [BlendMode; 26] = [
@@ -1011,6 +1012,7 @@ const ARGUMENTS: &[(u32, usize)] = &[
     (op::FONT_CHECK, 0),
     (op::FONT_RESERVE, 0),
     (op::FONT_RELEASE, 1),
+    (op::FONT_LOCAL, 1),
 ];
 
 fn arity(code: u32) -> Option<usize> {
@@ -1181,6 +1183,12 @@ fn execute(
         }
         op::FONT_RELEASE => {
             crate::script_fonts::release(args[0] as u64);
+            return;
+        }
+        op::FONT_LOCAL => {
+            out.push(u8::from(crate::local_fonts::exists(string(
+                strings, args[0],
+            ))));
             return;
         }
         op::PARSE_FILTER => {

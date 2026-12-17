@@ -3443,6 +3443,23 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeScriptFont(JNIEn
   return out;
 }
 
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeLocalFont(JNIEnv* env, jobject, jstring name) {
+  const char* chars = env->GetStringUTFChars(name, nullptr);
+  SnStr key{reinterpret_cast<const uint8_t*>(chars), std::strlen(chars)};
+  uint32_t face = 0;
+  size_t size = sn_local_font(key, nullptr, 0, &face);
+  jstring out = nullptr;
+  if (size > 0) {
+    std::string path(size, '\0');
+    if (sn_local_font(key, reinterpret_cast<uint8_t*>(path.data()), size, &face) == size) {
+      std::string encoded = std::to_string(face) + ":" + path;
+      out = env->NewStringUTF(encoded.c_str());
+    }
+  }
+  env->ReleaseStringUTFChars(name, chars);
+  return out;
+}
+
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeDecodeFont(JNIEnv* env, jobject, jlong handle,
                                                                                jbyteArray data) {
   jsize length = env->GetArrayLength(data);

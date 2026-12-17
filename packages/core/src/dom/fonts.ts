@@ -30,7 +30,7 @@ type Described = CSSFace & {
   end?: number;
 };
 
-type Placed = { id: number; sheet: number; rule: string; hasData: boolean };
+type Placed = { id: number; sheet: number; rule: string; isLoaded: boolean };
 
 const SCHEME = "nativium-font:";
 const NO_FACE = 0x7f_ff_ff_ff;
@@ -108,7 +108,8 @@ class DocumentFonts {
       this.remove(face);
       return;
     }
-    const hasData = info.status === "loaded" && info.bytes != null;
+    const isLoaded = info.status === "loaded";
+    const local = isLoaded ? info.local : null;
     const { descriptors } = info;
     const rule = [
       `font-family: ${quoted(info.name)}`,
@@ -119,14 +120,18 @@ class DocumentFonts {
       `font-display: ${descriptors.display}`,
     ].join("; ");
     const known = this.placed.get(face);
-    if (known?.rule === rule && known.hasData === hasData) return;
+    if (known?.rule === rule && known.isLoaded === isLoaded) return;
     this.unplace(face);
-    const id = storeFont(hasData ? info.bytes : null);
+    const id = storeFont(isLoaded && local == null ? info.bytes : null);
     if (id === 0) return;
     const url = `${SCHEME}${id}`;
-    const sheet = addStyle(`@font-face { ${rule}; src: url("${url}"); }`);
-    this.placed.set(face, { id, sheet, rule, hasData });
-    if (!hasData) return;
+    const src =
+      local == null
+        ? `url("${url}")`
+        : `local(${quoted(local)}), url("${url}")`;
+    const sheet = addStyle(`@font-face { ${rule}; src: ${src}; }`);
+    this.placed.set(face, { id, sheet, rule, isLoaded });
+    if (!isLoaded) return;
     this.sync();
     const index = this.described.findIndex((entry) => entry.url === url);
     if (index !== -1) nativeHost()?.loadFont?.(index);
