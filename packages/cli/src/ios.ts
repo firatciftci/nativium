@@ -4,9 +4,13 @@ import type {
   PlistValue,
   PrivacyConfig,
   SwiftPackage,
-  XcodegenTarget,
+  XcodeFile,
+  XcodeProject,
+  XcodeSettings,
+  XcodeTarget,
 } from "@nativium/core/internal/specs";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -27,6 +31,7 @@ import {
   lockHost,
   run,
   stage,
+  stageLicenses,
   write,
   xcodeCache,
 } from "./hosts.ts";
@@ -42,7 +47,19 @@ const OPTIONAL_UNITS = new Set([
   "NativiumWebRTC",
 ]);
 
+function checkXcode(): void {
+  const version = /Xcode (\d+)\.(\d+)/.exec(
+    execFileSync("xcodebuild", ["-version"], { encoding: "utf8" }),
+  );
+  const major = Number(version?.[1] ?? 0);
+  if (major > 27 || (major === 27 && Number(version?.[2] ?? 0) >= 2)) return;
+  throw new Error(
+    `building for iOS needs Xcode 27.2 or later, which reads Xcode's JSON project format; this Mac has ${version?.[0] ?? "no Xcode"}`,
+  );
+}
+
 async function prepare(ios: Host, shell: Shell): Promise<void> {
+  checkXcode();
   if (ios.checkout != null) {
     const { prepareFrameworks } = (await import(
       pathToFileURL(path.join(ios.checkout, "scripts", "ios-frameworks.ts"))
@@ -313,50 +330,116 @@ function overlay(
   return out;
 }
 
+type Phase = "compile-sources" | "resources" | "frameworks";
+
+type TargetSpec = {
+  name: string;
+  type: string;
+  folders: Array<{ path: string; exclusions?: Array<string> }>;
+  files: Array<{ path: string; phase: Phase; type?: string }>;
+  products: Array<{ package?: string; product: string }>;
+  settings: XcodeSettings;
+  info: Record<string, PlistValue>;
+  entitlements?: Record<string, PlistValue>;
+};
+
+const EMBED: Record<
+  string,
+  { name: string; "bundle-base-path": string; "relative-path"?: string }
+> = {
+  "app-extension": {
+    name: "Embed Foundation Extensions",
+    "bundle-base-path": "plugins-directory",
+  },
+  "extensionkit-extension": {
+    name: "Embed ExtensionKit Extensions",
+    "bundle-base-path": "build-products-directory",
+    "relative-path": "$(EXTENSIONS_FOLDER_PATH)",
+  },
+};
+
+const BUNDLE_INFO: Record<string, PlistValue> = {
+  CFBundleDevelopmentRegion: "$(DEVELOPMENT_LANGUAGE)",
+  CFBundleExecutable: "$(EXECUTABLE_NAME)",
+  CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)",
+  CFBundleInfoDictionaryVersion: "6.0",
+  CFBundleName: "$(PRODUCT_NAME)",
+  CFBundlePackageType: "$(PRODUCT_BUNDLE_PACKAGE_TYPE)",
+};
+
+const PROJECT_SETTINGS: XcodeSettings = {
+  ALWAYS_SEARCH_USER_PATHS: "NO",
+  CLANG_ENABLE_MODULES: "YES",
+  CLANG_ENABLE_OBJC_ARC: "YES",
+  COPY_PHASE_STRIP: "NO",
+  "DEBUG_INFORMATION_FORMAT[config=Debug]": "dwarf",
+  "DEBUG_INFORMATION_FORMAT[config=Release]": "dwarf-with-dsym",
+  "ENABLE_NS_ASSERTIONS[config=Release]": "NO",
+  "ENABLE_TESTABILITY[config=Debug]": "YES",
+  "GCC_OPTIMIZATION_LEVEL[config=Debug]": "0",
+  "GCC_PREPROCESSOR_DEFINITIONS[config=Debug]": ["DEBUG=1", "$(inherited)"],
+  IPHONEOS_DEPLOYMENT_TARGET: "26.0",
+  LD_RUNPATH_SEARCH_PATHS: [
+    "$(inherited)",
+    "@executable_path/Frameworks",
+    "@executable_path/../../Frameworks",
+  ],
+  "ONLY_ACTIVE_ARCH[config=Debug]": "YES",
+  SDKROOT: "iphoneos",
+  "SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]": "DEBUG $(inherited)",
+  "SWIFT_COMPILATION_MODE[config=Release]": "wholemodule",
+  "SWIFT_OPTIMIZATION_LEVEL[config=Debug]": "-Onone",
+  "SWIFT_OPTIMIZATION_LEVEL[config=Release]": "-O",
+  SWIFT_VERSION: "6.0",
+  TARGETED_DEVICE_FAMILY: "1,2",
+};
+
+function objectId(kind: string, name: string): string {
+  return createHash("sha256")
+    .update(`${kind}:${name}`)
+    .digest("hex")
+    .slice(0, 24)
+    .toUpperCase();
+}
+
+function projectPath(project: string, file: string): string {
+  const absolute = path.resolve(project, file);
+  const relative = path.relative(project, absolute);
+  return relative.startsWith("..") ? absolute : relative;
+}
+
 function extensionTarget(
   shell: Shell,
-  project: string,
   extension: IosExtension,
   group: string,
-): [string, XcodegenTarget] {
+): TargetSpec {
   const name = extension.name ?? path.basename(extension.sources);
   const kind = EXTENSIONS[extension.kind];
-  return [
+  return {
     name,
-    {
-      type: kind.type,
-      platform: "iOS",
-      sources: [extension.sources],
-      dependencies: [],
-      info: {
-        path: path.join(project, "Generated", name, "Info.plist"),
-        properties: overlay(
-          {
-            CFBundleDisplayName: name,
-            CFBundleShortVersionString: shell.version,
-            CFBundleVersion: String(shell.build),
-            ...kind.info,
-            nativiumAppGroup: group,
-          },
-          extension.info ?? {},
-        ),
-      },
-      entitlements: {
-        path: path.join(project, "Generated", name, `${name}.entitlements`),
-        properties: {
-          ...extension.entitlements,
-          "com.apple.security.application-groups": [group],
-        },
-      },
-      settings: {
-        base: {
-          PRODUCT_NAME: name,
-          PRODUCT_BUNDLE_IDENTIFIER: `${shell.id}.${name}`,
-          SWIFT_VERSION: "6.0",
-        },
-      },
+    type: kind.type,
+    folders: [{ path: extension.sources }],
+    files: [],
+    products: [],
+    settings: {
+      PRODUCT_NAME: name,
+      PRODUCT_BUNDLE_IDENTIFIER: `${shell.id}.${name}`,
     },
-  ];
+    info: overlay(
+      {
+        CFBundleDisplayName: name,
+        CFBundleShortVersionString: shell.version,
+        CFBundleVersion: String(shell.build),
+        ...kind.info,
+        nativiumAppGroup: group,
+      },
+      extension.info ?? {},
+    ),
+    entitlements: {
+      ...extension.entitlements,
+      "com.apple.security.application-groups": [group],
+    },
+  };
 }
 
 const PUSH_SERVICE = "NativiumPush";
@@ -367,69 +450,55 @@ function pushService(
   project: string,
   group: string,
   isLocal: boolean,
-): [string, XcodegenTarget] {
-  const folder = path.join(project, "Generated", PUSH_SERVICE);
-  return [
-    PUSH_SERVICE,
-    {
-      type: "app-extension",
-      platform: "iOS",
-      sources: [path.join(folder, "Sources")],
-      dependencies: [
-        { package: "Nativium", product: "NativiumServiceExtension" },
-      ],
-      info: {
-        path: path.join(folder, "Info.plist"),
-        properties: {
-          CFBundleDisplayName: PUSH_SERVICE,
-          CFBundleShortVersionString: shell.version,
-          CFBundleVersion: String(shell.build),
-          ...EXTENSIONS["notification-service"].info,
-          nativiumAppGroup: group,
-          ...(isLocal && {
-            NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
-          }),
-        },
-      },
-      entitlements: {
-        path: path.join(folder, `${PUSH_SERVICE}.entitlements`),
-        properties: { "com.apple.security.application-groups": [group] },
-      },
-      settings: {
-        base: {
-          PRODUCT_NAME: PUSH_SERVICE,
-          PRODUCT_BUNDLE_IDENTIFIER: `${shell.id}.${PUSH_SERVICE}`,
-          SWIFT_VERSION: "6.0",
-        },
-      },
+): TargetSpec {
+  return {
+    name: PUSH_SERVICE,
+    type: "app-extension",
+    folders: [
+      { path: path.join(project, "Generated", PUSH_SERVICE, "Sources") },
+    ],
+    files: [],
+    products: [{ product: "NativiumServiceExtension" }],
+    settings: {
+      PRODUCT_NAME: PUSH_SERVICE,
+      PRODUCT_BUNDLE_IDENTIFIER: `${shell.id}.${PUSH_SERVICE}`,
     },
-  ];
+    info: {
+      CFBundleDisplayName: PUSH_SERVICE,
+      CFBundleShortVersionString: shell.version,
+      CFBundleVersion: String(shell.build),
+      ...EXTENSIONS["notification-service"].info,
+      nativiumAppGroup: group,
+      ...(isLocal && {
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
+      }),
+    },
+    entitlements: { "com.apple.security.application-groups": [group] },
+  };
 }
 
-function swiftPackages(packages: Array<SwiftPackage>): IosProject["packages"] {
-  const out: IosProject["packages"] = {};
+function swiftPackages(
+  packages: Array<SwiftPackage>,
+): XcodeProject["packages"] {
+  const out = new Map<string, XcodeProject["packages"][number]>();
   for (const item of packages) {
     const name = packageName(item.url);
-    const entry =
-      item.exact == null
-        ? { url: item.url, from: item.from ?? "1.0.0" }
-        : { url: item.url, exactVersion: item.exact };
-    const existing = out[name];
+    const entry = {
+      kind: "remote" as const,
+      repository: item.url,
+      version:
+        item.exact == null
+          ? { "up-to-next-major-version": item.from ?? "1.0.0" }
+          : { version: item.exact },
+    };
+    const existing = out.get(name);
     if (existing != null && JSON.stringify(existing) !== JSON.stringify(entry))
       throw new Error(
         `the Swift package ${name} is linked twice with different versions (${JSON.stringify(existing)} and ${JSON.stringify(entry)}); ask for one version`,
       );
-    out[name] = entry;
+    out.set(name, entry);
   }
-  return out;
-}
-
-function wasmSources(
-  project: string,
-): Array<{ path: string; buildPhase: string }> {
-  return existsSync(path.join(project, "wasm", "code.s"))
-    ? [{ path: "wasm/code.s", buildPhase: "sources" }]
-    : [];
+  return [...out.values()];
 }
 
 function linkProperties(
@@ -449,6 +518,127 @@ function linkProperties(
   };
 }
 
+function xcodeProject(
+  project: string,
+  [app, ...extensions]: [TargetSpec, ...Array<TargetSpec>],
+  packages: XcodeProject["packages"],
+  locales: Array<string>,
+): XcodeProject {
+  const files: Array<XcodeFile> = [];
+  const products: Array<XcodeFile> = [];
+  const targets: Array<XcodeTarget> = [];
+  const copies = Object.entries(EMBED)
+    .filter(([type]) => extensions.some((target) => target.type === type))
+    .map(([, phase]) => ({ kind: "copy" as const, ...phase }));
+  for (const target of [app, ...extensions]) {
+    const isApp = target === app;
+    const product = `${target.name}.${isApp ? "app" : "appex"}`;
+    const embed = EMBED[target.type];
+    for (const folder of target.folders)
+      files.push({
+        kind: "folder",
+        path: projectPath(project, folder.path),
+        "target-membership": [target.name],
+        ...((folder.exclusions?.length ?? 0) > 0 && {
+          "membership-exceptions": [
+            { target: target.name, exclusions: folder.exclusions ?? [] },
+          ],
+        }),
+      });
+    for (const file of target.files)
+      files.push({
+        path: projectPath(project, file.path),
+        ...(file.type != null && { type: file.type }),
+        "target-membership": [`${target.name}/${file.phase}`],
+      });
+    products.push({
+      path: `<PRODUCTS>/${product}`,
+      id: objectId("product", target.name),
+      index: false,
+      ...(!isApp &&
+        embed != null && {
+          "target-membership": [
+            {
+              "build-phase": `${app.name}/copy/${embed.name}`,
+              "code-sign-on-copy": true,
+              "header-preservation": "remove-on-copy",
+            },
+          ],
+        }),
+    });
+    targets.push({
+      name: target.name,
+      id: objectId("target", target.name),
+      product: `Products/${product}`,
+      "product-type": target.type,
+      ...(isApp &&
+        extensions.length > 0 && {
+          dependencies: extensions.map(({ name }) => name),
+        }),
+      "build-phases": [
+        "compile-sources",
+        "resources",
+        "frameworks",
+        ...(isApp ? copies : []),
+      ],
+      "package-product-members": target.products.map((item) => ({
+        ...(item.package != null && { package: item.package }),
+        "product-name": item.product,
+        "build-phase": { "build-phase": "frameworks" },
+      })),
+      "build-settings": target.settings,
+    });
+  }
+  return {
+    "default-configuration": "Release",
+    configurations: ["Debug", "Release"],
+    localizations: { development: "en", supported: ["Base", ...locales] },
+    packages,
+    files: [...files, { kind: "group", name: "Products", children: products }],
+    targets,
+    "build-settings": { ...PROJECT_SETTINGS },
+  };
+}
+
+function appInfo(
+  shell: Shell,
+  group: string | null,
+): Record<string, PlistValue> {
+  const isDev = shell.stamp != null;
+  const native = shell.linked.ios;
+  return {
+    CFBundleDisplayName: shell.name,
+    CFBundleShortVersionString: shell.version,
+    CFBundleVersion: String(shell.build),
+    CADisableMinimumFrameDurationOnPhone: true,
+    UILaunchScreen: {
+      UIColorName: "LaunchBackground",
+      UIImageName: "LaunchImage",
+    },
+    UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false },
+    UISupportedInterfaceOrientations: [
+      "UIInterfaceOrientationPortrait",
+      "UIInterfaceOrientationLandscapeLeft",
+      "UIInterfaceOrientationLandscapeRight",
+    ],
+    ...(native.backgroundModes != null && {
+      UIBackgroundModes: native.backgroundModes,
+    }),
+    ...linkProperties(shell.id, native.urlSchemes, isDev),
+    ITSAppUsesNonExemptEncryption: false,
+    ...native.info,
+    NSUserActivityTypes: activityTypes(native.info),
+    ...(group != null && { nativiumAppGroup: group }),
+    ...(shell.origin != null && { nativiumOrigin: shell.origin }),
+    ...(shell.updates != null && { nativiumUpdates: shell.updates }),
+    ...(shell.stamp != null && { nativiumSourceStamp: shell.stamp }),
+    ...(shell.driver && { nativiumDriver: true }),
+    ...((isDev || shell.driver) && {
+      NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
+    }),
+  };
+}
+
 export function iosProject(
   shell: Shell,
   ios: Host,
@@ -459,7 +649,7 @@ export function iosProject(
   const { linked } = shell;
   const native = linked.ios;
   const generated = path.join(project, "Generated");
-  const isLocalized = Object.keys(linked.localized).length > 0;
+  const locales = Object.keys(linked.localized);
   const group = native.appGroup ?? `group.${shell.id}`;
   const isGrouped =
     native.pushService === true ||
@@ -467,7 +657,7 @@ export function iosProject(
     (native.extensions?.length ?? 0) > 0;
   const extensions = [
     ...(native.extensions ?? []).map((extension) =>
-      extensionTarget(shell, project, extension, group),
+      extensionTarget(shell, extension, group),
     ),
     ...(native.pushService === true
       ? [pushService(shell, project, group, isDev || shell.driver)]
@@ -480,152 +670,137 @@ export function iosProject(
       }
     : native.entitlements;
   const packages = native.packages ?? [];
-  const spec: IosProject = {
+  const app: TargetSpec = {
     name: shell.product,
-    options: {
-      bundleIdPrefix: shell.id.split(".").slice(0, -1).join("."),
-      deploymentTarget: { iOS: "26.0" },
-    },
-    packages: { Nativium: { path: ios.directory }, ...swiftPackages(packages) },
-    targets: {
-      [shell.product]: {
-        type: "application",
-        platform: "iOS",
-        sources: [
-          "Assets.xcassets",
-          specFiles.modules,
-          ...(specFiles.specs == null ? [] : [specFiles.specs]),
-          ...native.sources.map((directory) => {
-            const excludes = linked.excluded
-              .filter((file) => file.startsWith(`${directory}${path.sep}`))
-              .map((file) => path.relative(directory, file));
-            return excludes.length === 0
-              ? directory
-              : { path: directory, excludes };
-          }),
-          {
-            path: path.join(generated, "PrivacyInfo.xcprivacy"),
-            buildPhase: "resources",
-          },
-          ...(isLocalized
-            ? [
-                {
-                  path: path.join(generated, "Localized"),
-                  buildPhase: "resources",
-                },
-              ]
-            : []),
-          ...(native.resources ?? []).map((resource) => ({
-            path: resource,
-            buildPhase: "resources",
-          })),
-          ...(isDev
-            ? [
-                path.join(ios.directory, "DevApp", "App"),
-                ...[path.join(project, "engine", DEV_ENGINE)]
-                  .filter((file) => existsSync(file))
-                  .map((file) => ({ path: file, buildPhase: "resources" })),
-              ]
-            : [
-                "Sources",
-                {
-                  path: BUNDLE_FOLDER,
-                  type: "folder",
-                  buildPhase: "resources",
-                },
-                ...wasmSources(project),
-              ]),
-        ],
-        dependencies: [
-          { package: "Nativium" },
-          ...linked.units.ios
-            .filter(
-              (product) =>
-                !OPTIONAL_UNITS.has(product) ||
-                existsSync(
-                  path.join(
-                    ios.directory,
-                    "Frameworks",
-                    `${product}.xcframework`,
-                  ),
-                ),
-            )
-            .map((product) => ({ package: "Nativium", product })),
-          ...packages.flatMap((item) =>
-            item.products.map((product) => ({
-              package: packageName(item.url),
-              product,
-            })),
-          ),
-          ...(native.frameworks ?? []).map((framework) => ({
-            sdk: framework.endsWith(".framework")
-              ? framework
-              : `${framework}.framework`,
-          })),
-          ...extensions.map(([name]) => ({ target: name })),
-        ],
-        info: {
-          path: path.join(generated, "Info.plist"),
-          properties: {
-            CFBundleDisplayName: shell.name,
-            CFBundleShortVersionString: shell.version,
-            CFBundleVersion: String(shell.build),
-            CADisableMinimumFrameDurationOnPhone: true,
-            UILaunchScreen: {
-              UIColorName: "LaunchBackground",
-              UIImageName: "LaunchImage",
-            },
-            UIApplicationSceneManifest: {
-              UIApplicationSupportsMultipleScenes: false,
-            },
-            UISupportedInterfaceOrientations: [
-              "UIInterfaceOrientationPortrait",
-              "UIInterfaceOrientationLandscapeLeft",
-              "UIInterfaceOrientationLandscapeRight",
-            ],
-            ...(native.backgroundModes != null && {
-              UIBackgroundModes: native.backgroundModes,
-            }),
-            ...linkProperties(shell.id, native.urlSchemes, isDev),
-            ...native.info,
-            NSUserActivityTypes: activityTypes(native.info),
-            ...(isGrouped && { nativiumAppGroup: group }),
-            ...(shell.origin != null && { nativiumOrigin: shell.origin }),
-            ...(shell.updates != null && { nativiumUpdates: shell.updates }),
-            ...(shell.stamp != null && { nativiumSourceStamp: shell.stamp }),
-            ...(shell.driver && { nativiumDriver: true }),
-            ...((isDev || shell.driver) && {
-              NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
-            }),
-          },
-        },
-        ...(entitlements != null && {
-          entitlements: {
-            path: path.join(generated, `${shell.product}.entitlements`),
-            properties: entitlements,
-          },
-        }),
-        settings: {
-          base: {
-            PRODUCT_NAME: shell.product,
-            ...(shell.product.toLowerCase() === BUNDLE_FOLDER && {
-              EXECUTABLE_NAME: `${shell.product}Main`,
-            }),
-            PRODUCT_BUNDLE_IDENTIFIER: shell.id,
-            SWIFT_VERSION: "6.0",
-            ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon",
-            ...native.settings,
-          },
-        },
+    type: "application",
+    folders: [
+      ...(specFiles.specs == null ? [] : [{ path: specFiles.specs }]),
+      ...native.sources.map((directory) => ({
+        path: directory,
+        exclusions: linked.excluded
+          .filter((file) => file.startsWith(`${directory}${path.sep}`))
+          .map((file) => path.relative(directory, file)),
+      })),
+      ...(locales.length > 0
+        ? [{ path: path.join(generated, "Localized") }]
+        : []),
+      { path: isDev ? path.join(ios.directory, "DevApp", "App") : "Sources" },
+    ],
+    files: [
+      { path: "Assets.xcassets", phase: "resources" },
+      { path: specFiles.modules, phase: "compile-sources" },
+      {
+        path: path.join(generated, "PrivacyInfo.xcprivacy"),
+        phase: "resources",
       },
-      ...Object.fromEntries(extensions),
+      ...(native.resources ?? []).map((resource) => ({
+        path: resource,
+        phase: "resources" as const,
+      })),
+      ...(isDev
+        ? [path.join(project, "engine", DEV_ENGINE)]
+            .filter((file) => existsSync(file))
+            .map((file) => ({ path: file, phase: "resources" as const }))
+        : [
+            {
+              path: BUNDLE_FOLDER,
+              phase: "resources" as const,
+              type: "folder",
+            },
+            ...(existsSync(path.join(project, "wasm", "code.s"))
+              ? [{ path: "wasm/code.s", phase: "compile-sources" as const }]
+              : []),
+          ]),
+      ...(native.frameworks ?? []).map((framework) => ({
+        path: `<SDK>/System/Library/Frameworks/${framework.endsWith(".framework") ? framework : `${framework}.framework`}`,
+        phase: "frameworks" as const,
+      })),
+    ],
+    products: [
+      { product: "Nativium" },
+      ...linked.units.ios
+        .filter(
+          (product) =>
+            !OPTIONAL_UNITS.has(product) ||
+            existsSync(
+              path.join(ios.directory, "Frameworks", `${product}.xcframework`),
+            ),
+        )
+        .map((product) => ({ product })),
+      ...packages.flatMap((item) =>
+        item.products.map((product) => ({
+          package: packageName(item.url),
+          product,
+        })),
+      ),
+    ],
+    settings: {
+      PRODUCT_NAME: shell.product,
+      ...(shell.product.toLowerCase() === BUNDLE_FOLDER && {
+        EXECUTABLE_NAME: `${shell.product}Main`,
+      }),
+      PRODUCT_BUNDLE_IDENTIFIER: shell.id,
+      ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon",
+      ...native.settings,
     },
+    info: appInfo(shell, isGrouped ? group : null),
+    ...(entitlements != null && { entitlements }),
+  };
+  const spec: IosProject = {
+    project: xcodeProject(
+      project,
+      [app, ...extensions],
+      [{ kind: "local", path: ios.directory }, ...swiftPackages(packages)],
+      locales,
+    ),
+    plists: Object.fromEntries(
+      [app, ...extensions].map((target) => [
+        target.name,
+        {
+          info: target.info,
+          ...(target.entitlements != null && {
+            entitlements: target.entitlements,
+          }),
+        },
+      ]),
+    ),
   };
   shell.hooks?.ios?.(spec);
   return spec;
 }
 
-function generate(shell: Shell, ios: Host, project: string): void {
+function writeProject(shell: Shell, project: string, spec: IosProject): void {
+  const generated = path.join(project, "Generated");
+  for (const [name, { info, entitlements }] of Object.entries(spec.plists)) {
+    const target = spec.project.targets.find((item) => item.name === name);
+    if (target == null)
+      throw new Error(
+        `hooks.ios left plists for ${name}, which is not a target of the project`,
+      );
+    const folder = path.join(generated, "Targets", name);
+    write(path.join(folder, "Info.plist"), plist({ ...BUNDLE_INFO, ...info }));
+    target["build-settings"].INFOPLIST_FILE = path.join(folder, "Info.plist");
+    if (entitlements == null) continue;
+    write(path.join(folder, `${name}.entitlements`), plist(entitlements));
+    target["build-settings"].CODE_SIGN_ENTITLEMENTS = path.join(
+      folder,
+      `${name}.entitlements`,
+    );
+  }
+  const xcodeproj = path.join(project, `${shell.product}.xcodeproj`);
+  for (const stale of ["project.pbxproj", "xcshareddata"])
+    rmSync(path.join(xcodeproj, stale), { recursive: true, force: true });
+  write(
+    path.join(xcodeproj, "project.xcproj"),
+    `${JSON.stringify(spec.project, null, 2)}\n`,
+  );
+}
+
+export function generateIosProject(
+  shell: Shell,
+  ios: Host,
+  project: string,
+): void {
   const { linked } = shell;
   catalog(shell, project);
   const generated = path.join(project, "Generated");
@@ -662,9 +837,7 @@ function generate(shell: Shell, ios: Host, project: string): void {
     modules,
     specs: specs.length > 0 ? specDirectory : null,
   });
-  const file = path.join(project, "project.json");
-  write(file, JSON.stringify(spec, null, 2));
-  run("xcodegen", ["generate", "--quiet", "--spec", file], project);
+  writeProject(shell, project, spec);
 }
 
 function xcodebuild(
@@ -718,6 +891,12 @@ async function buildIosApp(
   await prepare(ios, app);
   const project = path.join(app.root, ".nativium", "ios");
   stage(app.bundle, path.join(project, BUNDLE_FOLDER), "ios");
+  stageLicenses(
+    app.bundle,
+    path.join(project, BUNDLE_FOLDER),
+    "ios",
+    app.linked.units.ios,
+  );
   if (app.linked.families.includes("wasm")) {
     precompileWasm(app.bundle, path.join(project, BUNDLE_FOLDER));
     embedNativeWasm(
@@ -730,7 +909,7 @@ async function buildIosApp(
     path.join(project, "Sources", "main.swift"),
     "import Nativium\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(NativiumAppDelegate.self))\n",
   );
-  generate(app, ios, project);
+  generateIosProject(app, ios, project);
   const out = path.join(app.root, "dist", "ios");
   const derived = path.join(project, "build");
   if (team != null && !simulator) {
@@ -844,7 +1023,7 @@ async function buildIosDevShell(shell: Shell, phone?: Phone): Promise<string> {
   await prepare(ios, shell);
   const project = path.join(shell.root, ".nativium", "dev-ios");
   await devEngine(path.join(project, "engine"));
-  generate(
+  generateIosProject(
     shell,
     { ...ios, directory: debuggerPackage(ios.directory, project) },
     project,

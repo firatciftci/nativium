@@ -3,6 +3,7 @@ import { FAMILY_REPORTER } from "#native/linked";
 import { beforeActivation, isPrerendering } from "#web/prerender";
 import type { Log, Message, Platform } from "./protocol.ts";
 import type { Clock, DevState } from "./state.ts";
+import { AUTH_REPORTER } from "./protocol.ts";
 import { setDevState } from "./state.ts";
 
 type Timer = { due: number; callback: () => void; handle?: unknown };
@@ -41,6 +42,9 @@ export function record(level: string, values: Array<unknown>): void {
 
 Reflect.set(globalThis, FAMILY_REPORTER, (name: string) =>
   send({ channel: "family", name }),
+);
+Reflect.set(globalThis, AUTH_REPORTER, (callback: string) =>
+  send({ channel: "auth", callback }),
 );
 
 for (const level of ["log", "info", "warn", "error", "debug"]) {

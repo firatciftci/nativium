@@ -226,5 +226,13 @@
   "member:Navigator.audioSession": {
     "class": "BEYOND",
     "reason": "Safari ships the Audio Session API and Chrome does not; Nativium implements it on iOS and Android (see NOTES.md)."
+  },
+  "interface:DigitalGoodsService": {
+    "class": "BEYOND",
+    "reason": "Chrome ships the Digital Goods API only to web apps that Google Play installs; Nativium backs it with StoreKit on iOS and Google Play Billing on Android (see NOTES.md)."
+  },
+  "member:Window.getDigitalGoodsService": {
+    "class": "BEYOND",
+    "reason": "Chrome ships the Digital Goods API only to web apps that Google Play installs; Nativium backs it with StoreKit on iOS and Google Play Billing on Android (see NOTES.md)."
   }
 }

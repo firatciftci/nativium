@@ -1,11 +1,13 @@
 export { binding } from "./binding.ts";
 export {
   CLIENT_PATH,
+  DEV_AUTH_SCHEME,
   ENGINE_GLOBAL,
   ENGINE_URL,
   HUB_PATH,
   INSPECTOR_PATH,
   RELEASE_DRIVER,
+  RELEASE_PLATFORM,
   SOURCE_MAP_PATH,
 } from "./dev/protocol.ts";
 export type { Device, Message } from "./dev/protocol.ts";
@@ -15,6 +17,7 @@ export { INTL_APIS, INTL_SCRIPT } from "./intl-specs.ts";
 export { modulePath, SOURCE_ROOT } from "./modules.ts";
 export * from "./native/codegen.ts";
 export { transformSpec } from "./native/generate-js.ts";
+export * from "./native/output.ts";
 export {
   buildScript,
   cached,

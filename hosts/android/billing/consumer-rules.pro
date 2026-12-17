@@ -1,0 +1,1 @@
+-keep class dev.nativium.billing.PlayBillingProvider { public <init>(); }

@@ -1,25 +1,23 @@
 import type { SourceMapInput } from "@jridgewell/trace-mapping";
-import type { CapabilitiesConfig } from "@nativium/core/internal/build";
+import type {
+  BuildManifest,
+  Capabilities,
+  Location,
+} from "@nativium/core/internal/build";
 import type { Plugin, Rolldown } from "vite";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import {
+  BUILD_MANIFEST,
   FAMILIES,
   SOURCE_ROOT,
   specModule,
 } from "@nativium/core/internal/build";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { normalizePath, parseSync } from "vite";
+import type { NativeApi } from "./plugins.ts";
 
 export type Use = { family: string; offset: number };
-
-export type Location = { file: string; line: number; column: number };
-
-export type Capabilities = {
-  families: Record<string, Array<Location>>;
-  linked: Array<string>;
-  specs: Array<string>;
-};
 
 const ROOTS = new Set(["window", "globalThis", "self"]);
 
@@ -182,8 +180,6 @@ export function scanCapabilities(code: string, file: string): Array<Use> {
   return uses;
 }
 
-export const CAPABILITIES_FILE = ".nativium/capabilities.json";
-
 function lineAt(
   code: string,
   offset: number,
@@ -254,12 +250,12 @@ function bundleCapabilities(
   return { families, specs: [...specs].toSorted((a, b) => a.localeCompare(b)) };
 }
 
-export function capabilitiesPlugin(capabilities: CapabilitiesConfig = {}): {
+export function capabilitiesPlugin({ app, config }: NativeApi): {
   plugin: Plugin;
   detected: () => ReadonlySet<string>;
 } {
-  const include = familyNames(capabilities.include, "include");
-  const exclude = new Set(familyNames(capabilities.exclude, "exclude"));
+  const include = familyNames(config.capabilities?.include, "include");
+  const exclude = new Set(familyNames(config.capabilities?.exclude, "exclude"));
   const found: Found = new Map();
   let root = "";
   let isWorker = false;
@@ -309,16 +305,25 @@ export function capabilitiesPlugin(capabilities: CapabilitiesConfig = {}): {
       WORKER_FAMILIES.delete(root);
       for (const [family, locations] of Object.entries(fromWorkers))
         (families[family] ??= []).push(...locations);
-      const manifest: Capabilities = {
+      const capabilities: Capabilities = {
         families,
         linked: [...new Set([...Object.keys(families), ...include])]
           .filter((name) => !exclude.has(name))
           .toSorted((a, b) => a.localeCompare(b)),
         specs,
       };
-      const target = path.join(root, CAPABILITIES_FILE);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, `${JSON.stringify(manifest, null, 2)}\n`);
+      const { hooks, ...data } = config;
+      const manifest: BuildManifest = {
+        version: 1,
+        app,
+        config: data,
+        capabilities,
+      };
+      this.emitFile({
+        type: "asset",
+        fileName: BUILD_MANIFEST,
+        source: `${JSON.stringify(manifest, null, 2)}\n`,
+      });
     },
   };
   return {

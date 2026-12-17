@@ -1,0 +1,63 @@
+<div class="box web"></div>
+<div class="box native"></div>
+<div class="box ios"></div>
+<div class="box android"></div>
+<div class="box not-native"></div>
+<div class="box web-portrait"></div>
+<div class="box native-or-portrait"></div>
+<div class="box either"></div>
+
+<style>
+  .box {
+    width: 10px;
+    height: 10px;
+  }
+
+  @media (width >= 0) {
+    .web {
+      width: 20px;
+    }
+  }
+
+  @media (width < 0) {
+    .native {
+      width: 20px;
+    }
+  }
+
+  @media (width < 0) {
+    .ios {
+      width: 20px;
+    }
+  }
+
+  @media (width < 0) {
+    .android {
+      width: 20px;
+    }
+  }
+
+  @media (width >= 0) {
+    .not-native {
+      width: 20px;
+    }
+  }
+
+  @media (width >= 0) and (orientation: portrait) {
+    .web-portrait {
+      width: 20px;
+    }
+  }
+
+  @media (width < 0) or (orientation: portrait) {
+    .native-or-portrait {
+      width: 20px;
+    }
+  }
+
+  @media (width < 0), (width < 0) {
+    .either {
+      width: 20px;
+    }
+  }
+</style>

@@ -109,6 +109,34 @@ adb shell am start -n com.example.todos/dev.nativium.NativiumActivity --es nativ
 
 Don't upload a build with `--driver`, because it also allows connections without encryption.
 
+## Store privacy answers
+
+Apple asks what data your app collects in the App Privacy section of App Store Connect, and Google asks the same question in the Data safety form of Play Console. For each release build, `nativium build` writes a draft of those answers (`privacy.md` in `dist/ios` or `dist/android`) from the web APIs that your app's code calls. For each API that reads personal data, such as `navigator.geolocation` or `getUserMedia()`, the draft lists the store's data types and the lines that call it. Because the stores only ask about data that leaves the device, keep the data types that your app sends to a server and answer the rest of the form yourself.
+
+On iOS, the app's `Info.plist` sets `ITSAppUsesNonExemptEncryption` to `false`, so App Store Connect doesn't ask about export compliance for each build. HTTPS and the Web Crypto API are exempt. If your app uses other encryption, set the key to `true` in `ios.info`.
+
+## Open-source licenses
+
+The build writes `licenses.json` next to your app's other files. It lists the npm packages in your bundle, which Vite's [`build.license`](https://vite.dev/config/build-options#build-license) collects. On iOS and Android, it also lists the native parts of Nativium that the app links: Nativium itself, Hermes, and the Rust crates of the engine, such as Taffy and Wasmtime. Each entry has the shape of Vite's license metadata:
+
+```json
+{
+  "name": "taffy",
+  "version": "0.16.1",
+  "identifier": "MIT",
+  "text": "MIT License\n\nCopyright (c) 2018 Visly Inc. ..."
+}
+```
+
+The app serves the file at its origin, so one piece of code shows the licenses on every platform:
+
+```ts
+const response = await fetch(`${import.meta.env.BASE_URL}licenses.json`);
+const licenses = await response.json();
+```
+
+To name the file differently on the web, set `build.license` in your Vite config. Native builds always write `licenses.json`, which dev servers don't serve.
+
 ## Over-the-air updates
 
 An update replaces the app's code, styles, and files without a new store release. Set the URL that serves updates and the public key that signs them:

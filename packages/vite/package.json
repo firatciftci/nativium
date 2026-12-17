@@ -15,6 +15,9 @@
     "./package.json": "./package.json",
     ".": "./src/index.ts",
     "./integration": "./src/integration.ts",
+    "./client": {
+      "types": "./client.d.ts"
+    },
     "./schema.json": "./schema.json",
     "./internal/*": "./src/*.ts"
   },
@@ -51,6 +54,7 @@
     "#*": "./src/*.ts"
   },
   "files": [
+    "client.d.ts",
     "schema.json",
     "src"
   ],

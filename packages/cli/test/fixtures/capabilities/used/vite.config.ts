@@ -24,7 +24,8 @@ export default defineConfig({
       },
       hooks: {
         ios: (project) => {
-          project.options.createIntermediateGroups = true;
+          project.project["build-settings"].SWIFT_STRICT_CONCURRENCY =
+            "complete";
         },
         android: (project) => {
           project.manifest.features = [

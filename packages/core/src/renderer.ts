@@ -461,7 +461,9 @@ export type LinkNavigation = {
 export const navigationHooks: {
   navigate: ((href: string, navigation: LinkNavigation) => void) | null;
   focusChanged: (() => void) | null;
-} = { navigate: null, focusChanged: null };
+  open: ((href: string, target: string) => void) | null;
+  leave: ((href: string) => void) | null;
+} = { navigate: null, focusChanged: null, open: null, leave: null };
 
 export const capabilityHooks: {
   activate: ((element: SNElement, event: MouseEvent) => void) | null;
@@ -8370,7 +8372,7 @@ function followLink(anchor: SNElement, isUser: boolean): void {
       url.protocol === "data:" ||
       url.origin === here.origin);
   if (!isDownload && target !== "" && target !== "_self") {
-    nativeHost()?.openURL?.(url.href);
+    navigationHooks.open?.(url.href, target);
     return;
   }
   navigationHooks.navigate?.(url.href, {
@@ -8388,7 +8390,7 @@ function followLink(anchor: SNElement, isUser: boolean): void {
       : url.origin === here.origin
         ? null
         : () => {
-            nativeHost()?.openURL?.(url.href);
+            navigationHooks.leave?.(url.href);
             return null;
           },
   });

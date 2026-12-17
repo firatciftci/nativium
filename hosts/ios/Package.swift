@@ -24,6 +24,7 @@ let package = Package(
     .library(name: "NativiumContacts", targets: ["NativiumContacts"]),
     .library(name: "NativiumCredentials", targets: ["NativiumCredentials"]),
     .library(name: "NativiumReview", targets: ["NativiumReview"]),
+    .library(name: "NativiumPurchases", targets: ["NativiumPurchases"]),
     .library(name: "NativiumServiceExtension", targets: ["NativiumServiceExtension"]),
     .library(name: "NativiumGL", targets: ["NativiumGL"] + angle),
   ] + optional.map { .library(name: $0, targets: [$0]) },
@@ -89,6 +90,12 @@ let package = Package(
     ),
     .target(
       name: "NativiumReview",
+      dependencies: ["Nativium"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedFramework("StoreKit")]
+    ),
+    .target(
+      name: "NativiumPurchases",
       dependencies: ["Nativium"],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedFramework("StoreKit")]

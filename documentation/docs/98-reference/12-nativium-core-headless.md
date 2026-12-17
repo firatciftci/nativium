@@ -78,6 +78,8 @@ export interface Headless {
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
   readonly appReview: HeadlessAppReview;
+  readonly auth: HeadlessAuth;
+  readonly digitalGoods: HeadlessDigitalGoods;
   readonly extensionStorage: HeadlessExtensionStorage;
   readonly crashReports: HeadlessCrashReports;
   readonly contacts: HeadlessContacts;
@@ -650,6 +652,96 @@ export interface HeadlessAppReview {
   requests;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
+```
+
+<!-- end generated -->
+
+### HeadlessAuth
+
+`app.auth` stands in for the system's sign-in browser in a headless test. Each sign-in that the app starts appears in `sessions`. The browser follows the provider's HTTP redirects until it reaches the redirect URL, so a local OAuth or OpenID Connect server that approves the request at once completes the sign-in by itself. To stop at the provider's page instead, set `followsRedirects` to `false`, then call `finish()` with the redirect URL or `cancel()` on the session.
+
+<!-- generated: headless-HeadlessAuth -->
+
+```ts
+export interface HeadlessAuth {
+  readonly sessions: Array<HeadlessAuthSession>;
+  followsRedirects;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessAuthSession
+
+One sign-in in `app.auth.sessions`. `url` is the page the app opened, `callback` is the redirect that ends the sign-in, `visited` lists the URLs that the browser loaded, and `state` is `"pending"`, `"done"`, or `"canceled"`.
+
+<!-- generated: headless-HeadlessAuthSession -->
+
+```ts
+export type HeadlessAuthSession = {
+  readonly url: string;
+  readonly callback: string;
+  readonly visited: Array<string>;
+  state: "pending" | "done" | "canceled";
+  finish: (url: string) => void;
+  cancel: () => void;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessDigitalGoods
+
+`app.digitalGoods` stands in for the store in a headless test. Put the items for sale in `items`. When the app shows a `PaymentRequest`, `isOpen` turns `true` and `request` holds the item and the options the app asked for. `approve()` completes the purchase and returns its token, which then appears in `owned` and `history`, and `cancel()` closes the sheet the way a user does (so `show()` rejects with `AbortError`). To test a failing store, set `failure` to a result name such as `"clientAppUnavailable"`, and to test the App Store, set `provider` to `"https://apps.apple.com/billing"`.
+
+<!-- generated: headless-HeadlessDigitalGoods -->
+
+```ts
+export interface HeadlessDigitalGoods {
+  provider;
+  isAvailable;
+  failure: string | null;
+  items: Array<HeadlessItem>;
+  readonly owned: Array<{ itemId: string; purchaseToken: string }>;
+  readonly history: Array<{ itemId: string; purchaseToken: string }>;
+  request: {
+    itemId: string;
+    oldItemId: string | null;
+    oldPurchaseToken: string | null;
+    replacementMode: string | null;
+    accountId: string | null;
+    profileId: string | null;
+  } | null;
+  readonly isOpen: boolean;
+  approve(): string;
+  cancel(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessItem
+
+If you set an optional field on an item for sale in `app.digitalGoods.items`, it shows up in `getDetails()`. Otherwise it doesn't.
+
+<!-- generated: headless-HeadlessItem -->
+
+```ts
+export type HeadlessItem = {
+  itemId: string;
+  title: string;
+  price: { currency: string; value: string };
+  type?: "product" | "subscription";
+  description?: string;
+  subscriptionPeriod?: string;
+  freeTrialPeriod?: string;
+  introductoryPrice?: { currency: string; value: string };
+  introductoryPricePeriod?: string;
+  introductoryPriceCycles?: number;
+  iconURLs?: Array<string>;
+};
 ```
 
 <!-- end generated -->

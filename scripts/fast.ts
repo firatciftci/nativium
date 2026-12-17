@@ -195,6 +195,7 @@ const results = await Promise.all([
           "hosts/ios/Sources/NativiumContacts/Specs",
           "hosts/ios/Sources/NativiumCredentials/Specs",
           "hosts/ios/Sources/NativiumGeolocation/Specs",
+          "hosts/ios/Sources/NativiumPurchases/Specs",
           "hosts/ios/Sources/NativiumReview/Specs",
           "hosts/ios/Sources/NativiumSpeech/Specs",
           "hosts/android/src/main/kotlin/dev/nativium/specs",

@@ -6,7 +6,8 @@
     "DevApp/App",
     "Frameworks",
     "Package.swift",
-    "Sources"
+    "Sources",
+    "licenses.json"
   ],
   "repository": {
     "type": "git",

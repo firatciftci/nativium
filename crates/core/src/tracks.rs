@@ -654,28 +654,63 @@ pub extern "C" fn sn_fake_capture(
     );
     let track = sn_track_create(source);
     let is_video = kind == KIND_VIDEO;
-    let period = if is_video {
-        Duration::from_secs_f64(1.0 / frame_rate.max(1.0))
-    } else {
-        Duration::from_millis(10)
-    };
     std::thread::spawn(move || {
         let start = Instant::now();
+        let mut due = start;
         let mut tick: u64 = 0;
         while !fake.is_stopped.load(Ordering::Acquire) {
             let timestamp_us = start.elapsed().as_micros() as i64;
+            let current = registry()
+                .sources
+                .get(&source)
+                .map_or(NO_SETTINGS, |found| found.settings);
             if is_video {
-                fake_push_video(source, width, height, (tick * 7) as u32, timestamp_us);
+                fake_push_video(
+                    source,
+                    current.width,
+                    current.height,
+                    (tick * 7) as u32,
+                    timestamp_us,
+                );
+                due += Duration::from_secs_f64(1.0 / current.frame_rate.max(1.0));
             } else {
                 fake_push_audio(source, sample_rate, channels, tick, timestamp_us);
+                due += Duration::from_millis(10);
             }
             tick += 1;
-            if let Some(wait) =
-                (start + period.mul_f64(tick as f64)).checked_duration_since(Instant::now())
-            {
+            if let Some(wait) = due.checked_duration_since(Instant::now()) {
                 std::thread::sleep(wait);
             }
         }
     });
     track
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_fake_reconfigure(
+    track: u32,
+    width: u32,
+    height: u32,
+    frame_rate: f64,
+) -> bool {
+    let source = {
+        let registry = registry();
+        let Some(found) = registry.tracks.get(&track) else {
+            return false;
+        };
+        found.source
+    };
+    let Some(current) = registry().sources.get(&source).map(|found| found.settings) else {
+        return false;
+    };
+    sn_source_set_settings(
+        source,
+        SnTrackSettings {
+            width,
+            height,
+            frame_rate,
+            ..current
+        },
+    );
+    true
 }
