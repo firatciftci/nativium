@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: maplibre-gl measured against Safari
+
+- The measurement used maplibre-gl 6.22.0, unmodified, in a 360 by 600 map with 3000 hexagons, 600 lines, and 4000 circles from generated GeoJSON. It timed the load to the first `idle`, a 4-second `easeTo` with zoom, bearing, and pitch (the gaps between `render` events), the settle to `idle` after it, and a `setData` with new data to `idle`. The page ran as a scratch corpus route, in Safari from the web build and in Nativium from a release build (`pnpm verify:device`). It isn't in the repo, because the corpus checks behavior, not speed.
+- On sn-ios, Safari loaded in 204 to 226 ms (2375 ms cold), animated at 60 fps (95th percentile 17 ms, no frame over 25 ms), settled in 316 to 333 ms, and ran `setData` in 67 to 100 ms. Nativium loaded in 1004 ms, animated at 60 fps (95th percentile 17.9 ms, longest 20.4 ms, no frame over 25 ms), settled in 335 ms, and ran `setData` in 645 ms. Desktop Chromium, in the corpus's own lane, loaded in 456 ms and ran `setData` in 50 ms.
+- Drawing matches Safari, and the GL path keeps up at 60 fps. The gap is in MapLibre's worker, which tiles the GeoJSON in JavaScript: Hermes interprets it, while Safari and Chrome compile it with a JIT (an iOS app other than WebKit may not JIT). If a map loads vector tiles, it does less of that work than one that tiles a large GeoJSON source on the phone.
+- On sn-android, Nativium loaded in 1405 ms, animated at 14 fps, and ran `setData` in 1288 ms. The emulator draws GL with SwiftShader on the CPU, so these numbers say little about a phone. Chrome on sn-android stops at its first-run screen. Because getting past it means accepting Chrome's terms on a shared emulator, there is no Chrome number yet. A comparison on a real Android phone is for the owner to run.
+- Prior art checked: Apple's rule that only WebKit may JIT on iOS, and maplibre-gl 6.22.0's GeoJSON worker, which runs geojson-vt and supercluster inside it.
+
 ### 2026-12-16: extensionStorage and the App Group of extension targets
 
 - `extensionStorage` in `@nativium/core/native` keeps strings, finite numbers, and booleans where the app's extensions can read them, with `get()`, `set()`, `delete()`, `keys()`, and `reloadWidgets(kind)`. The calls are synchronous, like `localStorage`, because both stores keep their values in memory and write them to disk later. Other values throw a `TypeError`, since `@AppStorage` and `SharedPreferences` have no type for them. No JavaScript runs in an extension.
