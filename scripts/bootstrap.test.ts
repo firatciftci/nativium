@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { expect, it } from "vitest";
 
 const BOOTSTRAP = [
   "heavy.ts",
+  "binding.ts",
   "budget.ts",
   "hermes.ts",
   "build-node.ts",
@@ -48,5 +50,18 @@ it.each(BOOTSTRAP)(
     );
     expect(result.stderr).not.toContain("native binding");
     expect(result.status).toBe(0);
+  },
+);
+
+it.each(["compile-hosts", "dev-app:ios", "dev-app:android"])(
+  "builds the native binding before pnpm %s needs it",
+  (name) => {
+    const { scripts } = JSON.parse(
+      readFileSync(
+        path.join(import.meta.dirname, "..", "package.json"),
+        "utf8",
+      ),
+    ) as { scripts: Record<string, string> };
+    expect(scripts[name]).toMatch(/^node scripts\/binding\.ts && /);
   },
 );
