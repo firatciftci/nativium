@@ -411,14 +411,19 @@ export class HeadlessNatives implements HeadlessNativeTools {
     const view: Surface = {
       handle: this.handles,
       ...this.shown(name, props),
-      phase: name === "sn.menu" ? "idle" : "presenting",
+      phase: "idle",
       items: null,
       emit,
     };
     this.views.set(view.handle, view);
     return {
       update: (_: number, next: Props) => {
+        const before = this.surfaceOf(view);
         Object.assign(view, this.shown(name, next));
+        const after = this.surfaceOf(view);
+        if (before != null && before !== after)
+          this.core.setSurface(before, null, null);
+        if (name !== "sn.menu") this.follow(view, next.presented === true);
         this.place(view);
       },
       close: () => {
@@ -442,6 +447,16 @@ export class HeadlessNatives implements HeadlessNativeTools {
         else this.select(view.handle, id);
       },
     };
+  }
+
+  private follow(view: Surface, isOpen: boolean): void {
+    const isShown = isOpen && this.surfaceOf(view) != null;
+    if (isShown && view.phase === "idle") view.phase = "presenting";
+    else if (
+      !isShown &&
+      (view.phase === "presenting" || view.phase === "presented")
+    )
+      view.phase = "dismissing";
   }
 
   private close(view: Surface): void {

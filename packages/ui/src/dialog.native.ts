@@ -14,10 +14,11 @@ export interface DialogDetentChange {
   index: Int;
 }
 
-/** Presents a dialog, an alert, or a sheet over the page with the platform's own presentation. */
+/** Presents a dialog, an alert, or a sheet over the page with the platform's own presentation while `presented` is true, and dismisses it with its animation when `presented` turns false. */
 export interface NvDialog {
   props: {
     kind: string;
+    presented: boolean;
     content: HTMLElement | null;
     detents: Array<DialogDetent>;
     selected: Int;
@@ -33,8 +34,6 @@ export interface NvDialog {
     detent: Event<DialogDetentChange>;
   };
   methods: {
-    /** Dismisses the presentation with its animation. */
-    dismiss(): void;
     /** Acts out a user's dismissal for the driver, asking the page first. */
     userDismiss(reason: string): boolean;
   };
