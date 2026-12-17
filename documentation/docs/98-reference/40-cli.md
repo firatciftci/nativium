@@ -105,6 +105,14 @@ Options:
 - `--tailwind`: Adds Tailwind CSS.
 - `--ui`: Adds `@nativium/ui`, whose custom elements (dialogs, sheets, menus, and more) use native controls on iOS and Android.
 
+## nativium symbolicate
+
+Maps a stack trace from a release app back to your source files and prints it. It reads the stack from the file or from standard input and maps it with the source maps that `nativium build` wrote to `dist/native`.
+
+```sh
+nativium symbolicate [file]
+```
+
 ## nativium verify
 
 Checks every connected device in light mode, dark mode, and at the largest text size, and exits with an error if it finds problems.

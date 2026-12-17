@@ -109,6 +109,12 @@ export const COMMANDS: Record<
     summary:
       "Creates a new app in the directory, which must be empty or missing. `nativium create module <directory>` creates a package with a native module instead (a spec, Swift, Kotlin, and web versions of the module, a fake, and a test). `pnpm create nativium` runs the same command.",
   },
+  symbolicate: {
+    args: "[file]",
+    flags: [],
+    summary:
+      "Maps a stack trace from a release app back to your source files and prints it. It reads the stack from the file or from standard input and maps it with the source maps that `nativium build` wrote to `dist/native`.",
+  },
   verify: {
     args: "",
     flags: ["on", "port"],

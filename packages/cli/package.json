@@ -18,7 +18,8 @@
     "./internal/hosts": "./src/hosts.ts",
     "./internal/ios": "./src/ios.ts",
     "./internal/servers": "./src/servers.ts",
-    "./internal/stamp": "./src/stamp.ts"
+    "./internal/stamp": "./src/stamp.ts",
+    "./internal/symbolicate": "./src/symbolicate.ts"
   },
   "bin": {
     "nativium": "./src/cli.ts"
@@ -28,6 +29,7 @@
   },
   "dependencies": {
     "@jridgewell/remapping": "2.3.5",
+    "@jridgewell/trace-mapping": "0.3.31",
     "@nativium/android": "workspace:*",
     "@nativium/core": "workspace:*",
     "@nativium/ios": "workspace:*",

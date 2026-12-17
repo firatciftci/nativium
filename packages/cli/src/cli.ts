@@ -50,6 +50,7 @@ import {
 import { findServer, recordServer } from "./servers.ts";
 import { rebuildCommand } from "./stamp.ts";
 import { artifact, submitAndroid, submitIos } from "./submit.ts";
+import { symbolicate } from "./symbolicate.ts";
 import { screenshot, verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
 
@@ -540,6 +541,12 @@ async function main(): Promise<number> {
           ui: values.ui,
         }),
       );
+      return 0;
+    }
+    case "symbolicate": {
+      const [file] = rest;
+      const stack = readFileSync(file ?? 0, "utf8");
+      process.stdout.write(symbolicate(stack, process.cwd()));
       return 0;
     }
     case "verify": {

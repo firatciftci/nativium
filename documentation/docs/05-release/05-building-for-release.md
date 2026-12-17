@@ -152,6 +152,30 @@ const licenses = await response.json();
 
 To name the file differently on the web, set `build.license` in your Vite config. Native builds always write `licenses.json`, which dev servers don't serve.
 
+## Stack traces
+
+A release app runs Hermes bytecode, so `error.stack` gives each frame a bytecode address instead of a source line and column:
+
+```
+Error: empty name
+    at check (address at main.js:1:4821)
+```
+
+The build writes a source map beside each bytecode file in `dist/native`, with `main.hbc.map` for `main.js` and one map for each chunk in `__nativium/chunks`. Use `nativium symbolicate` to map a stack back to your source with these maps. Give it a file that holds the stack, or pipe the stack in:
+
+```sh
+pnpm nativium symbolicate stack.txt
+```
+
+```
+Error: empty name
+    at check (src/lib/check.ts:4:31)
+```
+
+Keep `dist/native` for every build you release, because only the maps from the build that made the app fit its addresses.
+
+To read these stacks in an error service, upload the maps with the service's own tool when you release. Upload each map under the name of the script that the frames show: `main.hbc.map` as the map of `main.js`, and a chunk's map as the map of the chunk's URL. In every frame the line is 1 and the column is the address.
+
 ## Over-the-air updates
 
 An update replaces the app's code, styles, and files without a new store release. Set the URL that serves updates and the public key that signs them:
