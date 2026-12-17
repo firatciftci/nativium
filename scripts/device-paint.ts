@@ -8,6 +8,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { ahem } from "#oracle/ahem";
 import { adbPath, emulator, prepareChrome, releaseChrome } from "./adb.ts";
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -50,7 +51,10 @@ const CHROME = "com.android.chrome";
 const TURNED =
   "data:image/jpeg;base64,/9j/4QC8RXhpZgAASUkqAAgAAAAGABIBAwABAAAABgAAABoBBQABAAAAVgAAABsBBQABAAAAXgAAACgBAwABAAAAAgAAABMCAwABAAAAAQAAAGmHBAABAAAAZgAAAAAAAAA4YwAA6AMAADhjAADoAwAABgAAkAcABAAAADAyMTABkQcABAAAAAECAwAAoAcABAAAADAxMDABoAMAAQAAAP//AAACoAQAAQAAABAAAAADoAQAAQAAAAgAAAAAAAAA/+IB8ElDQ19QUk9GSUxFAAEBAAAB4GxjbXMEIAAAbW50clJHQiBYWVogB+IAAwAUAAkADgAdYWNzcE1TRlQAAAAAc2F3c2N0cmwAAAAAAAAAAAAAAAAAAPbWAAEAAAAA0y1oYW5keem/Vlo+AbaDI4VVRvdPqgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKZGVzYwAAAPwAAAAkY3BydAAAASAAAAAid3RwdAAAAUQAAAAUY2hhZAAAAVgAAAAsclhZWgAAAYQAAAAUZ1hZWgAAAZgAAAAUYlhZWgAAAawAAAAUclRSQwAAAcAAAAAgZ1RSQwAAAcAAAAAgYlRSQwAAAcAAAAAgbWx1YwAAAAAAAAABAAAADGVuVVMAAAAIAAAAHABzAFIARwBCbWx1YwAAAAAAAAABAAAADGVuVVMAAAAGAAAAHABDAEMAMAAAWFlaIAAAAAAAAPbWAAEAAAAA0y1zZjMyAAAAAAABDD8AAAXd///zJgAAB5AAAP2S///7of///aIAAAPcAADAcVhZWiAAAAAAAABvoAAAOPIAAAOPWFlaIAAAAAAAAGKWAAC3iQAAGNpYWVogAAAAAAAAJKAAAA+FAAC2xHBhcmEAAAAAAAMAAAACZmkAAPKnAAANWQAAE9AAAApb/9sAQwABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB/9sAQwEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB/8AAEQgACAAQAwERAAIRAQMRAf/EABQAAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAACwkK/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AF9Kdv4EOVQGvv//Z";
 
+const AHEM = `data:font/ttf;base64,${Buffer.from(ahem()).toString("base64")}`;
+
 const PROBES = `<style>
+@font-face { font-family: sn-ahem; src: url("${AHEM}"); }
 #sn-paint * { box-sizing: content-box; }
 .g { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; align-items: flex-start; }
 .probe { width: 100px; padding: 7px 4px; border: 3px solid rgb(30 60 200); background: rgb(250 220 220); }
@@ -213,11 +217,11 @@ details.marks[open] { anchor-name: --opened; }
 .g > .bio { position: absolute; top: 34px; left: 360px; width: 24px; height: 40px; padding: 0; border: 0; background: none; image-rendering: pixelated; image-orientation: none; }
 .bio i { display: block; width: 8px; height: 0; border: 4px solid; border-image: url("${TURNED}") 4 fill / 4px stretch; }
 .bio u { display: block; margin-top: 2px; width: 16px; height: 8px; background: rgb(30 60 200); mask: url("${TURNED}") 0 0 / 100% 100% no-repeat luminance; }
-.g > .rb { position: absolute; top: 606px; left: 314px; width: 40px; height: 54px; padding: 0; border: 0; background: none; font: 10px/16px sans-serif; color: rgb(40 40 40); }
+.g > .rb { position: absolute; top: 606px; left: 314px; width: 40px; height: 54px; padding: 0; border: 0; background: none; font: 10px/16px sn-ahem; color: rgb(40 40 40); }
 .rb ruby { background: rgb(30 200 60); }
 .rb rt { color: rgb(30 60 200); background: rgb(250 220 220); }
 .rb .under { ruby-position: under; }
-.g > .il { position: absolute; top: 507px; left: 306px; width: 40px; height: 34px; padding: 0; border: 0; background: none; font: 8px/8px sans-serif; color: rgb(40 40 40); }
+.g > .il { position: absolute; top: 507px; left: 306px; width: 40px; height: 34px; padding: 0; border: 0; background: none; font: 10px/10px sn-ahem; color: rgb(40 40 40); }
 .il::first-letter { initial-letter: 2; color: rgb(30 60 200); background: rgb(250 220 220); }
 .cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
@@ -275,8 +279,8 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe zm"><i></i><b></b></div>
 <div class="probe fl"><p>ab cd ef gh</p></div>
 <div class="probe bio"><i></i><u></u></div>
-<div class="probe rb">█<ruby>█<rt>██████</rt></ruby>█<br><ruby class="under">██<rt>████████</rt></ruby></div>
-<div class="probe il">███ ██ █</div>
+<div class="probe rb">X<ruby>X<rt>XXXXXX</rt></ruby>X<br><ruby class="under">XX<rt>XXXXXXXX</rt></ruby></div>
+<div class="probe il">XX X X</div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
