@@ -4,6 +4,21 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: An app with core from npm starts
+
+- An app that create-nativium made from the packed tarballs crashed at startup in two places that the repo tests never saw, because they run core from its sources.
+- svelte-package compiles each native module spec (`*.native.ts`) to `*.native.js`, which carries no types. The plugin transformed only `.native.ts` files. `buildSource()` in `scripts/pack-sources.ts` now copies the source of each spec to `native-specs/` in the package, under the same path. When the plugin sees a `.native.js` module, `specModule()` reads the spec from that tree and parses it. `specOutput()` then strips the types from the generated module and rewrites its `.ts` imports to `.js`. The source sits apart from `src`, so that TypeScript in an app never loads it in place of the declaration file.
+- pnpm applies `patchedDependencies` only inside this workspace, so an app that installed the packages got the unpatched code. The packer now vendors each patched dependency into the package that depends on it, as a `bundleDependencies` entry that carries the patched files and the package's own license: `@acemir/cssom` into `@nativium/core` and the five formatjs packages into `@nativium/vite`, which is where the Intl polyfills are built. The dependencies of a vendored package move up into the package's `dependencies`. The packer throws when a range in `package.json` doesn't match the version that a patch is for.
+- Each patch, so that it can go when upstream fixes it:
+  - `@acemir/cssom`: rule interfaces and parsing for `@container`, `@counter-style`, `@import` conditions, `@layer` blocks, `@page` and its margin boxes, `@position-try`, `@starting-style`, and `@view-transition` as Chromium has them, `type` 0 for the newer rule kinds, and `@keyframes` subclasses that parse as keyframes.
+  - `@formatjs/intl-datetimeformat`: time zone IDs as each browser canonicalizes them, the zero-offset GMT format, and range patterns for cyclic calendars and ranges across years.
+  - `@formatjs/intl-enumerator`: `Intl.supportedValuesOf` is writable, configurable, and not enumerable, as built-ins are, which lets the platform's list replace it.
+  - `@formatjs/intl-locale`: `Intl.Locale` canonicalizes tags through the provider that the runtime registers on `Intl`, which is why deprecated tags map as in each browser.
+  - `@formatjs/intl-numberformat`: `formatToParts` splits bidi marks out of sign and percent parts, and collapses ranges that share units, as ICU does.
+  - `@formatjs/intl-pluralrules`: the device's own tag can resolve to language-level data, as Chrome on Android does. Plural ranges fall back to `other`.
+- `document.createElement` didn't check the tag name; it now throws `InvalidCharacterError` with Chromium's message for an empty name or an invalid one, on every platform. `packages/core/test/create-element-chromium.test.ts` compares the results with Chromium.
+- Proof: `scripts/packed-app.test.ts` in the fast suite packs core, vite, svelte, cli, and create, creates an app with create-nativium from the tarballs, installs it, and runs `nativium dev headless` from the app until the first contentful paint shows the heading. With the old plugin, the test fails. `node scripts/apps-device.ts packed` runs the same app on a device inside a heavy.ts lease (dev and release) and on the headless host (dev).
+
 ### 2026-12-16: The dev app embeds the engine's bytecode
 
 - Each dev document ran the engine's modules again from source: the core globals, the driver, and the DOM, about 335 modules and 4 MB of transformed code, fetched over the hub and compiled by Hermes on every navigation. The dev app now carries them as Hermes bytecode in `nativium-engine.hbc`. When the CLI builds a dev app, `devEngine()` runs the Vite plugin in an empty folder, walks the engine's modules from their entry points, and wraps each module's transformed code in an async function. A table keys each function by `moduleKey()`, the hash of the module's id and code that the hub uses. hermesc compiles the table with the release flags and reads the table's source map (composed with each module's transform map) through `-source-map`. That source map is why a stack frame in embedded code names the source file, line, and column.
