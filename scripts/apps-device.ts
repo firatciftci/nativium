@@ -470,6 +470,7 @@ async function hub(name: string, port: number): Promise<Server> {
     () => ({ channel: "start", entry: "", root: "", driver: "", globals: "" }),
     () => logger,
     () => new Set(),
+    () => ({ root: "", cacheDir: "" }),
   );
   const server = createServer((_, response) => {
     response.statusCode = 404;

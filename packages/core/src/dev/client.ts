@@ -14,6 +14,7 @@ import { ENGINE_GLOBAL, ENGINE_URL } from "./protocol.ts";
 type Payload = { type?: string; err?: { message?: string; stack?: string } };
 type Factory = (...context: Array<unknown>) => Promise<void>;
 type Engine = Record<string, [Factory, Array<string>] | undefined>;
+type Import = (url: unknown, ...rest: Array<unknown>) => unknown;
 
 const native = host();
 const CONTEXT = [
@@ -25,6 +26,20 @@ const CONTEXT = [
   "__vite_ssr_exportName__",
   "__rolldown_runtime__",
 ];
+const IMPORTS = new Set(["__vite_ssr_import__", "__vite_ssr_dynamic_import__"]);
+const IMPORT_CALL = /(__vite_ssr_(?:dynamic_)?import__\()"([^"]+)"/g;
+
+function withURLs(
+  code: string,
+  urls: Record<string, string> | undefined,
+): string {
+  if (urls == null) return code;
+  return code.replaceAll(
+    IMPORT_CALL,
+    (_match, call: string, url: string) =>
+      `${call}${JSON.stringify(urls[url] ?? url)}`,
+  );
+}
 
 function loadEngine(): Engine {
   if (native.load?.(ENGINE_URL) !== true) return {};
@@ -57,7 +72,12 @@ const transport: ModuleRunnerTransport = {
 type Fetched = {
   data?: {
     data?: {
-      result?: { code?: unknown; key?: unknown; imports?: Array<string> };
+      result?: {
+        code?: unknown;
+        key?: unknown;
+        imports?: Array<string>;
+        urls?: Record<string, string>;
+      };
     } | null;
   } | null;
 };
@@ -66,15 +86,17 @@ function restore(payload: Payload): void {
   if (payload.type !== "custom") return;
   const result = (payload as Fetched).data?.data?.result;
   if (typeof result?.key !== "string") return;
+  const { urls } = result;
   if (typeof result.code === "string") {
     fetched.set(result.key, result.code);
     native.keepModule?.(result.key, result.code);
+    result.code = withURLs(result.code, urls);
     return;
   }
   const built = engine[result.key];
   if (built != null) {
     result.code = "";
-    result.imports = built[1];
+    result.imports = built[1].map((url) => urls?.[url] ?? url);
     return;
   }
   const code = fetched.get(result.key) ?? native.moduleCode?.(result.key);
@@ -82,7 +104,7 @@ function restore(payload: Payload): void {
     throw new Error(
       `the dev server skipped module code that the app doesn't hold (${result.key})`,
     );
-  result.code = code;
+  result.code = withURLs(code, urls);
 }
 
 function receiveVite(payload: Payload): void {
@@ -115,16 +137,25 @@ class Evaluator extends ESModulesEvaluator {
     code: string,
     module?: Readonly<EvaluatedModuleNode>,
   ): Promise<void> {
-    const key: unknown =
-      module?.meta == null ? undefined : Reflect.get(module.meta, "key");
+    const meta = module?.meta;
+    const key: unknown = meta == null ? undefined : Reflect.get(meta, "key");
     const built = typeof key === "string" ? engine[key] : undefined;
-    if (built == null) {
+    if (built == null || meta == null) {
       await super.runInlinedModule(context, code);
       return;
     }
+    const urls = Reflect.get(meta, "urls") as
+      | Record<string, string>
+      | undefined;
     const [run] = built;
     await run(
-      ...CONTEXT.map((name): unknown => Reflect.get(context, name) as unknown),
+      ...CONTEXT.map((name): unknown => {
+        const value = Reflect.get(context, name) as unknown;
+        if (urls == null || !IMPORTS.has(name)) return value;
+        const load = value as Import;
+        return (url: unknown, ...rest: Array<unknown>) =>
+          load(typeof url === "string" ? (urls[url] ?? url) : url, ...rest);
+      }),
     );
     Object.seal(context.__vite_ssr_exports__);
   }

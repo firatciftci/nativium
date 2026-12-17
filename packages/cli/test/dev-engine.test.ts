@@ -7,7 +7,7 @@ import path from "node:path";
 import { createServer } from "vite";
 import { afterAll, expect, it, vi } from "vitest";
 
-type Answer = { url?: string; code?: string; key?: string };
+type Answer = { url?: string; id?: string; code?: string; key?: string };
 
 const temporary = (name: string): string =>
   realpathSync(mkdtempSync(path.join(tmpdir(), name)));
@@ -81,6 +81,11 @@ it("runs the engine modules a dev app embeds without receiving their code", asyn
       ({ code, key }) => code == null && key != null && keys.has(key),
     );
     expect(skipped.length).toBeGreaterThan(300);
+    for (const name of ["/core/src/renderer.ts", "virtual:nativium/intl"]) {
+      const answer = answers.find(({ id }) => id?.endsWith(name) === true);
+      expect(answer?.key).toBeTypeOf("string");
+      expect(answer?.code).toBeUndefined();
+    }
     expect(
       answers.filter(({ code, key = "" }) => code != null && keys.has(key)),
     ).toEqual([]);

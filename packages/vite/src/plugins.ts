@@ -820,7 +820,7 @@ function native(
   detected: () => ReadonlySet<string>,
 ): Plugin {
   let logger: Logger | null = null;
-  const project = { root: "" };
+  const project = { root: "", cacheDir: "" };
   const hub = new Hub(
     () => ({
       channel: "start",
@@ -834,6 +834,7 @@ function native(
       return logger;
     },
     detected,
+    () => project,
   );
   return {
     name: "nativium:native",
@@ -1001,6 +1002,7 @@ function native(
     configureServer(server) {
       logger = server.config.logger;
       project.root = normalizePath(server.config.root);
+      project.cacheDir = normalizePath(server.config.cacheDir);
       workers.serve = serveWorkers(
         server,
         searchForWorkspaceRoot(server.config.root),
