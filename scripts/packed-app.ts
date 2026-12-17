@@ -1,16 +1,78 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { buildSource, NATIVE, read, root, versionsOf } from "./pack-sources.ts";
 import { tryPackages } from "./try-packages.ts";
 
+const PUBLISHED = "greeter";
+const INLINE = "clock";
 const PACKED = ["core", "vite", "svelte", "cli", "create"].map((name) =>
   path.join(root, "packages", name),
 );
 
 export function packedCli(project: string): string {
   return path.join(project, "node_modules", "nativium", "src", "cli.js");
+}
+
+function scaffoldModule(project: string, module: string): void {
+  execFileSync(
+    process.execPath,
+    [
+      path.join(`${project}.create`, "package", "src", "bin.js"),
+      "module",
+      module,
+    ],
+    { stdio: "ignore" },
+  );
+}
+
+function addModules(directory: string, project: string): void {
+  const published = path.join(directory, PUBLISHED);
+  const modules = path.join(directory, "modules");
+  scaffoldModule(project, published);
+  mkdirSync(modules);
+  execFileSync("pnpm", ["pack", "--pack-destination", modules], {
+    cwd: published,
+    stdio: "ignore",
+  });
+  const tarball = readdirSync(modules).find((file) => file.endsWith(".tgz"));
+  const manifest = read(project);
+  manifest.dependencies = {
+    ...manifest.dependencies,
+    [PUBLISHED]: `file:${path.join(modules, tarball ?? "")}`,
+  };
+  writeFileSync(
+    path.join(project, "package.json"),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+  );
+  const inline = path.join(directory, INLINE);
+  scaffoldModule(project, inline);
+  for (const folder of ["src", "ios", "android"])
+    cpSync(path.join(inline, folder), path.join(project, folder), {
+      recursive: true,
+    });
+  const page = path.join(project, "src", "App.svelte");
+  writeFileSync(
+    page,
+    readFileSync(page, "utf8")
+      .replace(
+        `<script lang="ts">`,
+        () =>
+          `<script lang="ts">\n  import Greeter from "${PUBLISHED}";\n  import Clock from "./${INLINE}.native.ts";`,
+      )
+      .replace(
+        "</h1>",
+        `</h1>\n  <p id="greeting">{Greeter.hello("Ada")}</p>\n  <p id="inline">{Clock.hello("Bo")}</p>`,
+      ),
+  );
 }
 
 export function packedApp(directory: string): string {
@@ -32,6 +94,7 @@ export function packedApp(directory: string): string {
     project,
     Object.fromEntries(NATIVE.map((native) => [read(native).name, native])),
   );
+  addModules(directory, project);
   execFileSync("pnpm", ["install", "--prefer-offline"], {
     cwd: project,
     stdio: "ignore",

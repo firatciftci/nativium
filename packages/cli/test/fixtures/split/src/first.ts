@@ -1,3 +1,4 @@
+import "./shared.module.css";
 import { label } from "./both.ts";
 import { state } from "./state.ts";
 

@@ -140,6 +140,7 @@ const DOCUMENT_MODULE = "virtual:nativium/document";
 const PREAMBLE_MODULE = "virtual:nativium/preamble";
 const PREAMBLE_PART = `${PREAMBLE_MODULE}-`;
 const SERVED = "\0nativium-served:";
+const INLINE_CSS_MODULE = "\0nativium-css:";
 const NATIVE_CONDITIONS = [
   "nativium",
   "browser",
@@ -593,6 +594,16 @@ function nativeSource(source: Source): Array<Plugin> {
   ];
 }
 
+const optimizedSpecs = optimizerPlugin(import.meta.filename, {
+  name: "nativium:optimized-specs",
+  transform: async (code, id) => {
+    const module = specModule(id, code);
+    return module == null
+      ? null
+      : specOutput(module, transformSpec(module.code, module.spec, "native"));
+  },
+});
+
 function nativeSpecs(): Plugin {
   let isTest = false;
   let isDev = true;
@@ -643,7 +654,8 @@ function nativeModules(): Plugin {
       });
       const request = resolved == null ? null : inlineRequest(resolved.id);
       if (request == null) return null;
-      return `\0nativium-css:${encodeURIComponent(request)}.js`;
+      const file = path.posix.basename(request.split("?", 1)[0] ?? request);
+      return `${INLINE_CSS_MODULE}${encodeURIComponent(request)}/${file}.js`;
     },
     async load(id) {
       if (id.endsWith("/vite/dist/client/client.mjs")) {
@@ -660,9 +672,9 @@ function nativeModules(): Plugin {
           `export * from ${JSON.stringify(VITE_CLIENT)};`,
         ].join("\n");
       }
-      if (!id.startsWith("\0nativium-css:")) return null;
+      if (!id.startsWith(INLINE_CSS_MODULE)) return null;
       const request = decodeURIComponent(
-        id.slice("\0nativium-css:".length, -".js".length),
+        id.slice(INLINE_CSS_MODULE.length, id.lastIndexOf("/")),
       );
       const key = withoutInline(request);
       if (this.environment.config.command !== "build")
@@ -834,9 +846,15 @@ function shareBuilds(option: unknown): void {
 
 export const WEB_OUT_DIR = "dist/web";
 export const ENGINE_MODULES = [
-  ...[GLOBALS, DRIVER, ELEMENT_BASE, DOM].map((file) =>
-    path.posix.join("/@fs", file),
-  ),
+  ...[
+    GLOBALS,
+    DRIVER,
+    ELEMENT_BASE,
+    DOM,
+    IMPORTED_STYLES,
+    VITE_CLIENT,
+    modulePath("integration"),
+  ].map((file) => path.posix.join("/@fs", file)),
   INTL_MODULE,
 ];
 
@@ -894,7 +912,9 @@ function native(
             ],
           },
         },
-        optimizeDeps: { rolldownOptions: { plugins: [originalMetaURL] } },
+        optimizeDeps: {
+          rolldownOptions: { plugins: [originalMetaURL, optimizedSpecs] },
+        },
         ...(userConfig.worker?.format == null && { worker: { format: "es" } }),
         ...(isBuildsWeb && {
           builder: {
@@ -940,6 +960,7 @@ function native(
                               : null,
                         }),
                         originalMetaURL,
+                        optimizedSpecs,
                         optimizerPlugin(import.meta.filename, {
                           name: "nativium:runtime-shims",
                           transform: (code, id) => {

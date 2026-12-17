@@ -147,7 +147,12 @@ it("splits a release bundle into chunks that load when the app imports them", as
   const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
   const app = await bundleApp(split, { outDir: out });
   const chunks = readdirSync(path.join(app.bundle, "__nativium/chunks"));
-  expect(chunks.filter((file) => file.endsWith(".hbc")).length).toBe(3);
+  expect(
+    chunks
+      .filter((file) => file.endsWith(".hbc"))
+      .map((file) => file.replace(/-[\w-]{8}\.hbc$/, ""))
+      .toSorted((left, right) => left.localeCompare(right)),
+  ).toEqual(["first", "second", "shared.module.css"]);
   const main = readFileSync(path.join(app.bundle, "main.js"), "utf8");
   expect(main).not.toMatch(/lazyalpha|lazybeta/);
   const { server, port } = await serve(app.bundle);
@@ -164,6 +169,9 @@ it("splits a release bundle into chunks that load when the app imports them", as
         "lazyalpha chunk 101",
       );
     });
+    expect(
+      host.evaluate('getComputedStyle(document.querySelector("p")).color'),
+    ).toBe("rgb(0, 128, 0)");
     host.evaluate(
       'splitLoad("second").then((text) => { globalThis.splitSecond = text; })',
     );
