@@ -81,6 +81,7 @@ export type NativeCore = {
           knownHeight: number,
           availableWidth: number,
           availableHeight: number,
+          fontSize: number,
         ) => Array<number> | null)
       | null,
   ) => void;

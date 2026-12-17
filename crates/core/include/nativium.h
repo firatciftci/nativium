@@ -55,6 +55,7 @@ typedef bool (*SnMeasureView)(void *context,
                               float known_height,
                               float available_width,
                               float available_height,
+                              float font_size,
                               float *out);
 
 typedef struct {

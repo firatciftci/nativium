@@ -582,9 +582,19 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun snapshot(request: String) = transitions.request(request)
 
   private val nativeViews = HashMap<Int, View>()
+  private val nativeStyles = HashMap<Int, NativeStyle>()
 
   internal fun embed(id: Int) {
-    views[id]?.embed(embedded(id))
+    val view = views[id] ?: return
+    view.embed(embedded(id))
+    styleNative(id, view.nativeStyle)
+  }
+
+  private fun styleNative(id: Int, style: NativeStyle) {
+    val view = nativeViews[id] as? NativeStyled ?: return
+    if (nativeStyles[id] == style) return
+    nativeStyles[id] = style
+    view.nativeStyle(style)
   }
 
   internal fun embedded(id: Int): View? = nativeViews[id]
@@ -595,9 +605,11 @@ public class NativiumView @JvmOverloads public constructor(
     knownHeight: Float,
     availableWidth: Float,
     availableHeight: Float,
+    fontSize: Float,
     out: FloatArray,
   ): Boolean {
     val view = nativeViews[id]?.takeIf { it.isAttachedToWindow } ?: return false
+    styleNative(id, (nativeStyles[id] ?: NativeStyle()).copy(fontScale = fontSize / 16f))
     fun spec(known: Float, available: Float): Int =
       when {
         known >= 0 -> View.MeasureSpec.makeMeasureSpec((known * density).roundToInt(), View.MeasureSpec.EXACTLY)
@@ -612,6 +624,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   internal fun embedNative(id: Int, view: View?) {
+    nativeStyles.remove(id)
     if (view == null) nativeViews.remove(id) else nativeViews[id] = view
     embed(id)
   }
@@ -774,6 +787,7 @@ public class NativiumView @JvmOverloads public constructor(
         parentView,
       )
       view.embed(embedded(id))
+      styleNative(id, view.nativeStyle)
       view.clipOffset(clipOffsets[id])
       if (view.proxies > 0) proxied.add(view) else proxied.remove(view)
       if (view.parent !== container) {
