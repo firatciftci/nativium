@@ -9,7 +9,7 @@ import {
 import path from "node:path";
 import process from "node:process";
 
-type Server = { url: string; pid: number; started: number };
+export type Server = { url: string; pid: number; started: number };
 
 const STATE = path.join(".nativium", "dev.json");
 const LOCK = path.join(".nativium", "dev.lock");
@@ -94,18 +94,26 @@ export function recordServer(
   };
 }
 
-export function findServer(from: string): { root: string; url: string } {
+export function projectServers(from: string): {
+  root: string;
+  servers: Array<Server>;
+} {
   let current = from;
   for (;;) {
-    let newest: Server | null = null;
-    for (const server of liveServers(current))
-      if (newest == null || server.started >= newest.started) newest = server;
-    if (newest != null) return { root: current, url: newest.url };
+    const servers = liveServers(current).toReversed();
+    if (servers.length > 0) return { root: current, servers };
     const parent = path.dirname(current);
-    if (parent === current)
-      throw new Error(
-        "no dev server is running here; start one with `nativium dev`",
-      );
+    if (parent === current) return { root: from, servers: [] };
     current = parent;
   }
+}
+
+export function findServer(from: string): { root: string; url: string } {
+  const { root, servers } = projectServers(from);
+  const newest = servers[0];
+  if (newest == null)
+    throw new Error(
+      "no dev server is running here; start one with `nativium dev`",
+    );
+  return { root, url: newest.url };
 }

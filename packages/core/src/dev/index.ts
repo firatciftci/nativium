@@ -12,4 +12,11 @@ export {
   RELEASE_DRIVER,
   RELEASE_PLATFORM,
 } from "./protocol.ts";
-export type { Device, Log, Message, Op, Platform } from "./protocol.ts";
+export type {
+  DevEvent,
+  Device,
+  Log,
+  Message,
+  Op,
+  Platform,
+} from "./protocol.ts";

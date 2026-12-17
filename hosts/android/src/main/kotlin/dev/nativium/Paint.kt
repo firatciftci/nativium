@@ -417,6 +417,27 @@ internal object Backdrop {
   }
 }
 
+internal val ROUND_SHAPES = floatArrayOf(1f, 1f, 1f, 1f)
+
+internal external fun contour(rect: FloatArray, radii: FloatArray, shapes: FloatArray, insets: FloatArray): FloatArray
+
+internal fun shapedPath(l: Float, t: Float, r: Float, b: Float, radii: FloatArray, shapes: FloatArray, insets: FloatArray): Path? {
+  if (shapes.all { it == 1f }) return null
+  val data = contour(floatArrayOf(l, t, r - l, b - t), radii, shapes, insets)
+  val count = data[0].toInt()
+  var at = 1 + count
+  return Path().apply {
+    for (index in 1..count) {
+      when (data[index].toInt()) {
+        0 -> moveTo(data[at], data[at + 1]).also { at += 2 }
+        1 -> lineTo(data[at], data[at + 1]).also { at += 2 }
+        3 -> cubicTo(data[at], data[at + 1], data[at + 2], data[at + 3], data[at + 4], data[at + 5]).also { at += 6 }
+        else -> close()
+      }
+    }
+  }
+}
+
 internal fun roundedPath(l: Float, t: Float, r: Float, b: Float, radii: FloatArray) =
   Path().apply { addRoundRect(l, t, max(l, r), max(t, b), radii, Path.Direction.CW) }
 
@@ -445,8 +466,16 @@ internal fun insetRadii(outer: FloatArray, edges: FloatArray): FloatArray =
 internal fun blur(sigma: Float): BlurMaskFilter? =
   if (sigma <= 0.5f) null else BlurMaskFilter((sigma - 0.5f) / 0.57735f, BlurMaskFilter.Blur.NORMAL)
 
-internal fun Canvas.drawOuterShadows(shadows: List<Shadow>, w: Float, h: Float, radii: FloatArray, density: Float, paint: Paint) {
-  val box = roundedPath(0f, 0f, w, h, radii)
+internal fun Canvas.drawOuterShadows(
+  shadows: List<Shadow>,
+  w: Float,
+  h: Float,
+  radii: FloatArray,
+  density: Float,
+  paint: Paint,
+  shapes: FloatArray = ROUND_SHAPES,
+) {
+  val box = shapedPath(0f, 0f, w, h, radii, shapes, FloatArray(4)) ?: roundedPath(0f, 0f, w, h, radii)
   for (shadow in shadows.asReversed()) {
     if (shadow.inset || shadow.color ushr 24 == 0) continue
     val spread = shadow.spread * density
@@ -456,16 +485,32 @@ internal fun Canvas.drawOuterShadows(shadows: List<Shadow>, w: Float, h: Float, 
     clipOutPath(box)
     paint.color = shadow.color
     paint.maskFilter = blur(shadow.blur * density / 2f)
-    drawPath(roundedPath(x - spread, y - spread, x + w + spread, y + h + spread, grow(radii, spread)), paint)
+    drawPath(
+      shapedPath(x, y, x + w, y + h, radii, shapes, FloatArray(4) { -spread })
+        ?: roundedPath(x - spread, y - spread, x + w + spread, y + h + spread, grow(radii, spread)),
+      paint,
+    )
     restore()
   }
   paint.maskFilter = null
 }
 
-internal fun Canvas.drawInsetShadows(shadows: List<Shadow>, padding: RectF, radii: FloatArray, density: Float, paint: Paint) {
+internal class Shape(val box: RectF, val radii: FloatArray, val shapes: FloatArray, val edges: FloatArray) {
+  fun path(grow: Float = 0f, dx: Float = 0f, dy: Float = 0f) =
+    shapedPath(box.left + dx, box.top + dy, box.right + dx, box.bottom + dy, radii, shapes, FloatArray(4) { edges[it] + grow })
+}
+
+internal fun Canvas.drawInsetShadows(
+  shadows: List<Shadow>,
+  padding: RectF,
+  radii: FloatArray,
+  density: Float,
+  paint: Paint,
+  shape: Shape? = null,
+) {
   if (shadows.none { it.inset }) return
   save()
-  clipPath(roundedPath(padding.left, padding.top, padding.right, padding.bottom, radii))
+  clipPath(shape?.path() ?: roundedPath(padding.left, padding.top, padding.right, padding.bottom, radii))
   for (shadow in shadows.asReversed()) {
     if (!shadow.inset || shadow.color ushr 24 == 0) continue
     val spread = shadow.spread * density
@@ -477,7 +522,8 @@ internal fun Canvas.drawInsetShadows(shadows: List<Shadow>, padding: RectF, radi
         fillType = Path.FillType.EVEN_ODD
         addRect(padding.left - margin, padding.top - margin, padding.right + margin, padding.bottom + margin, Path.Direction.CW)
         addPath(
-          roundedPath(padding.left + spread + x, padding.top + spread + y, padding.right - spread + x, padding.bottom - spread + y, grow(radii, -spread)),
+          shape?.path(spread, x, y)
+            ?: roundedPath(padding.left + spread + x, padding.top + spread + y, padding.right - spread + x, padding.bottom - spread + y, grow(radii, -spread)),
         )
       }
     paint.color = shadow.color
@@ -565,19 +611,30 @@ internal fun Canvas.drawTableEdges(edges: List<TableEdge>, holes: List<FloatArra
   restoreToCount(count)
 }
 
-internal fun Canvas.drawBorders(l: Float, t: Float, r: Float, b: Float, outer: FloatArray, edges: Edges, fill: Paint) {
+internal fun Canvas.drawBorders(
+  l: Float,
+  t: Float,
+  r: Float,
+  b: Float,
+  outer: FloatArray,
+  edges: Edges,
+  fill: Paint,
+  shapes: FloatArray = ROUND_SHAPES,
+) {
   val border = edges.widths
   if (border.all { it <= 0f }) return
   val (top, right, bottom, left) = border.toList()
-  val ring = roundedPath(l, t, r, b, outer)
-  ring.op(roundedPath(l + left, t + top, r - right, b - bottom, insetRadii(outer, border)), Path.Op.DIFFERENCE)
+  fun inset(amounts: FloatArray) =
+    shapedPath(l, t, r, b, outer, shapes, amounts)
+      ?: roundedPath(l + amounts[3], t + amounts[0], r - amounts[1], b - amounts[2], insetRadii(outer, amounts))
+  val ring = inset(FloatArray(4))
+  ring.op(inset(border), Path.Op.DIFFERENCE)
   if (edges.colors.all { it == edges.colors[0] } && edges.styles.all { it == 0 }) {
     if (edges.colors[0] ushr 24 == 0) return
     fill.color = edges.colors[0]
     drawPath(ring, fill)
     return
   }
-  fun inset(amounts: FloatArray) = roundedPath(l + amounts[3], t + amounts[0], r - amounts[1], b - amounts[2], insetRadii(outer, amounts))
   val reach =
     min(
       if (top + bottom > 0f) (b - t) / (top + bottom) else Float.MAX_VALUE,
@@ -662,7 +719,7 @@ internal fun Canvas.drawBorders(l: Float, t: Float, r: Float, b: Float, outer: F
         restore()
       }
       3 -> {
-        val lines = roundedPath(l, t, r, b, outer)
+        val lines = inset(FloatArray(4))
         lines.op(inset(FloatArray(4) { (border[it] / 3f).roundToInt().toFloat() }), Path.Op.DIFFERENCE)
         val inner = inset(FloatArray(4) { (border[it] * 2f / 3f).roundToInt().toFloat() })
         inner.op(inset(border), Path.Op.DIFFERENCE)

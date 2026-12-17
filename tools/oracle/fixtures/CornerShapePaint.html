@@ -1,0 +1,76 @@
+<div class="grid" data-pixels>
+  <div class="box" style="corner-shape: squircle"></div>
+  <div class="box" style="corner-shape: bevel"></div>
+  <div class="box" style="corner-shape: scoop"></div>
+  <div class="box" style="corner-shape: notch"></div>
+  <div class="box" style="corner-shape: square"></div>
+  <div class="box" style="corner-shape: superellipse(0.5)"></div>
+  <div class="box" style="corner-shape: superellipse(-0.4)"></div>
+  <div class="box" style="corner-shape: superellipse(3.5)"></div>
+  <div class="box" style="corner-shape: squircle bevel scoop notch; border-radius: 14px 6px 18px 10px / 8px 16px 12px 6px"></div>
+</div>
+<div class="grid" data-pixels>
+  <div class="box ring" style="corner-shape: squircle"></div>
+  <div class="box ring" style="corner-shape: bevel"></div>
+  <div class="box ring" style="corner-shape: scoop"></div>
+  <div class="box ring" style="corner-shape: notch"></div>
+  <div class="box ring" style="corner-shape: superellipse(-0.4)"></div>
+  <div class="box ring uneven" style="corner-shape: squircle"></div>
+  <div class="box ring uneven" style="corner-shape: bevel"></div>
+  <div class="box ring uneven" style="corner-shape: scoop"></div>
+  <div class="box ring" style="corner-shape: bevel round"></div>
+</div>
+<div class="grid" data-pixels>
+  <div class="box half" style="corner-shape: scoop"></div>
+  <div class="box half" style="corner-shape: notch"></div>
+  <div class="box ring" style="corner-shape: scoop; border-radius: 30%"></div>
+  <div class="box half" style="corner-shape: superellipse(-3)"></div>
+  <div class="box half" style="corner-shape: squircle"></div>
+</div>
+<div class="grid" data-pixels>
+  <div class="box clip ring" style="corner-shape: squircle"><div></div></div>
+  <div class="box clip ring" style="corner-shape: bevel"><div></div></div>
+  <div class="box clip" style="corner-shape: scoop"><div></div></div>
+  <div class="box ring colors" style="corner-shape: squircle"></div>
+  <div class="box ring colors" style="corner-shape: bevel"></div>
+</div>
+
+<style>
+  html {
+    background: rgb(255 255 255);
+  }
+  .grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px;
+  }
+  .box {
+    width: 60px;
+    height: 36px;
+    background: rgb(40 150 90);
+    border-radius: 14px;
+  }
+  .ring {
+    background: rgb(250 220 160);
+    border: 5px solid rgb(30 60 200);
+  }
+  .uneven {
+    border-width: 2px 8px 4px 6px;
+  }
+  .half {
+    border-radius: 50%;
+  }
+  .clip {
+    overflow: hidden;
+  }
+  .clip > div {
+    width: 80px;
+    height: 50px;
+    margin: -6px;
+    background: rgb(200 40 60);
+  }
+  .colors {
+    border-color: rgb(30 60 200) rgb(200 40 60) rgb(30 160 60) rgb(120 40 160);
+  }
+</style>
