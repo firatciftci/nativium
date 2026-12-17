@@ -11,7 +11,7 @@ export {
   RELEASE_PLATFORM,
   SOURCE_MAP_PATH,
 } from "./dev/protocol.ts";
-export type { Device, Log, Message } from "./dev/protocol.ts";
+export type { DevEvent, Device, Log, Message } from "./dev/protocol.ts";
 export { SMIL_TAGS, timeList } from "./dom/smil-timing.ts";
 export { SVG_INTERFACES } from "./dom/svg-interfaces.ts";
 export { INTL_APIS, INTL_SCRIPT } from "./intl-specs.ts";

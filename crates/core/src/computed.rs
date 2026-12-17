@@ -404,6 +404,47 @@ fn longhands(name: &str) -> Option<(Shape, Vec<String>)> {
                 "border-bottom-left-radius",
             ]),
         ),
+        "corner-shape" => (
+            Shape::Sides,
+            list(&[
+                "corner-top-left-shape",
+                "corner-top-right-shape",
+                "corner-bottom-right-shape",
+                "corner-bottom-left-shape",
+            ]),
+        ),
+        "corner-top-shape" => (
+            Shape::Pair,
+            list(&["corner-top-left-shape", "corner-top-right-shape"]),
+        ),
+        "corner-block-start-shape" => (
+            Shape::Pair,
+            list(&["corner-start-start-shape", "corner-start-end-shape"]),
+        ),
+        "corner-right-shape" => (
+            Shape::Pair,
+            list(&["corner-top-right-shape", "corner-bottom-right-shape"]),
+        ),
+        "corner-inline-end-shape" => (
+            Shape::Pair,
+            list(&["corner-start-end-shape", "corner-end-end-shape"]),
+        ),
+        "corner-bottom-shape" => (
+            Shape::Pair,
+            list(&["corner-bottom-left-shape", "corner-bottom-right-shape"]),
+        ),
+        "corner-block-end-shape" => (
+            Shape::Pair,
+            list(&["corner-end-start-shape", "corner-end-end-shape"]),
+        ),
+        "corner-left-shape" => (
+            Shape::Pair,
+            list(&["corner-top-left-shape", "corner-bottom-left-shape"]),
+        ),
+        "corner-inline-start-shape" => (
+            Shape::Pair,
+            list(&["corner-start-start-shape", "corner-end-start-shape"]),
+        ),
         "gap" => (Shape::Pair, list(&["row-gap", "column-gap"])),
         "contain-intrinsic-size" => (
             Shape::Pair,

@@ -319,6 +319,7 @@ pub struct Paint {
     pub offset_position: OffsetPosition,
     pub offset_anchor: Option<[Len; 2]>,
     pub offset_rotate: (bool, f32),
+    pub corner_shape: [f32; 4],
 }
 
 impl Default for Paint {
@@ -370,6 +371,7 @@ impl Default for Paint {
             offset_position: OffsetPosition::Normal,
             offset_anchor: None,
             offset_rotate: (true, 0.0),
+            corner_shape: [1.0; 4],
         }
     }
 }
@@ -1389,6 +1391,46 @@ pub(crate) fn repeat(value: &str) -> Option<[u8; 2]> {
     }
 }
 
+pub(crate) const CORNER_SHAPES: [&str; 4] = [
+    "corner-top-left-shape",
+    "corner-top-right-shape",
+    "corner-bottom-right-shape",
+    "corner-bottom-left-shape",
+];
+
+pub(crate) fn corner_shape(value: &str, units: &Units) -> Option<f32> {
+    let value = value.trim().to_ascii_lowercase();
+    Some(match value.as_str() {
+        "round" => 1.0,
+        "squircle" => 2.0,
+        "square" => f32::INFINITY,
+        "bevel" => 0.0,
+        "scoop" => -1.0,
+        "notch" => f32::NEG_INFINITY,
+        _ => {
+            let inner = value
+                .strip_prefix("superellipse(")?
+                .strip_suffix(')')?
+                .trim();
+            match inner {
+                "infinity" => f32::INFINITY,
+                "-infinity" => f32::NEG_INFINITY,
+                _ => values::number(inner, units).filter(|number| !number.is_nan())?,
+            }
+        }
+    })
+}
+
+pub(crate) fn corner_shape_css(shape: f32) -> String {
+    if shape == f32::INFINITY {
+        "superellipse(infinity)".to_owned()
+    } else if shape == f32::NEG_INFINITY {
+        "superellipse(-infinity)".to_owned()
+    } else {
+        format!("superellipse({})", values::serialize_number(shape))
+    }
+}
+
 pub(crate) fn keyword(list: &[&str], value: &str) -> Option<u8> {
     list.iter()
         .position(|known| *known == value)
@@ -1438,6 +1480,10 @@ pub fn is_longhand(name: &str) -> bool {
             | "scrollbar-gutter"
             | "scrollbar-width"
             | "scroll-behavior"
+            | "corner-top-left-shape"
+            | "corner-top-right-shape"
+            | "corner-bottom-right-shape"
+            | "corner-bottom-left-shape"
             | "border-image-source"
             | "border-image-slice"
             | "border-image-width"
@@ -1685,6 +1731,15 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
         "scrollbar-width" => keyword(&SCROLLBAR_WIDTH, &value.to_ascii_lowercase())
             .map(|width| paint.scrollbar_width = width)
             .is_some(),
+        "corner-top-left-shape"
+        | "corner-top-right-shape"
+        | "corner-bottom-right-shape"
+        | "corner-bottom-left-shape" => corner_shape(value, units)
+            .map(|shape| {
+                paint.corner_shape[CORNER_SHAPES.iter().position(|n| *n == name).unwrap_or(0)] =
+                    shape
+            })
+            .is_some(),
         "scrollbar-gutter" => {
             let words: Vec<String> = value
                 .split_whitespace()
@@ -1806,6 +1861,13 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "resize" => paint.resize = from.resize,
         "scrollbar-gutter" => paint.scrollbar_gutter = from.scrollbar_gutter,
         "scrollbar-width" => paint.scrollbar_width = from.scrollbar_width,
+        "corner-top-left-shape"
+        | "corner-top-right-shape"
+        | "corner-bottom-right-shape"
+        | "corner-bottom-left-shape" => {
+            let corner = CORNER_SHAPES.iter().position(|n| *n == name).unwrap_or(0);
+            paint.corner_shape[corner] = from.corner_shape[corner];
+        }
         "scroll-behavior" => paint.smooth_scroll = from.smooth_scroll,
         "border-image-source" => paint.border_image.source = from.border_image.source.clone(),
         "border-image-slice" => {
@@ -2380,6 +2442,12 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "resize" => RESIZE[usize::from(paint.resize)].to_owned(),
         "scrollbar-gutter" => SCROLLBAR_GUTTER[usize::from(paint.scrollbar_gutter)].to_owned(),
         "scrollbar-width" => SCROLLBAR_WIDTH[usize::from(paint.scrollbar_width)].to_owned(),
+        "corner-top-left-shape"
+        | "corner-top-right-shape"
+        | "corner-bottom-right-shape"
+        | "corner-bottom-left-shape" => corner_shape_css(
+            paint.corner_shape[CORNER_SHAPES.iter().position(|n| *n == name).unwrap_or(0)],
+        ),
         "scroll-behavior" => SCROLL_BEHAVIOR[usize::from(paint.smooth_scroll)].to_owned(),
         "border-image-source" => image_css(&paint.border_image.source, current),
         "border-image-slice" => border_slice_css(&paint.border_image),

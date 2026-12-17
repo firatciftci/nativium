@@ -1709,6 +1709,8 @@ fn is_flow_relative(name: &str) -> bool {
         || name.contains("block")
         || name.starts_with("border-start-")
         || name.starts_with("border-end-")
+        || name.starts_with("corner-start-")
+        || name.starts_with("corner-end-")
 }
 
 pub(crate) fn orient(name: &str, mode: crate::layout::writing::Mode, rtl: bool) -> String {
@@ -1741,7 +1743,12 @@ pub(crate) fn orient(name: &str, mode: crate::layout::writing::Mode, rtl: bool) 
         Some(["top", "right", "bottom", "left"][mode.side(logical)])
     };
     let parts: Vec<&str> = name.split('-').collect();
-    if let ["border", first, second, "radius"] = parts.as_slice()
+    if let [
+        kind @ ("border" | "corner"),
+        first,
+        second,
+        last @ ("radius" | "shape"),
+    ] = parts.as_slice()
         && let (Some(first), Some(second)) = (side(first), side(second))
     {
         let (vertical, horizontal) = if matches!(first, "top" | "bottom") {
@@ -1749,7 +1756,7 @@ pub(crate) fn orient(name: &str, mode: crate::layout::writing::Mode, rtl: bool) 
         } else {
             (second, first)
         };
-        return format!("border-{vertical}-{horizontal}-radius");
+        return format!("{kind}-{vertical}-{horizontal}-{last}");
     }
     parts
         .iter()
@@ -1839,6 +1846,10 @@ pub(crate) fn logical(name: &str) -> Option<String> {
     }
     Some(
         match name {
+            "corner-start-start-shape" => "corner-top-left-shape",
+            "corner-start-end-shape" => "corner-top-right-shape",
+            "corner-end-start-shape" => "corner-bottom-left-shape",
+            "corner-end-end-shape" => "corner-bottom-right-shape",
             "border-start-start-radius" => "border-top-left-radius",
             "border-start-end-radius" => "border-top-right-radius",
             "border-end-start-radius" => "border-bottom-left-radius",
@@ -2419,6 +2430,33 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 (format!("align-{suffix}"), first),
                 (format!("justify-{suffix}"), second),
             ]
+        }
+        "corner-shape" => {
+            let quad = if keyword {
+                Some([value; 4])
+            } else {
+                four(&parts)
+            };
+            quad.map(|quad| {
+                crate::paint::CORNER_SHAPES
+                    .iter()
+                    .zip(quad)
+                    .map(|(corner, v)| ((*corner).to_owned(), v.to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default()
+        }
+        "corner-top-shape" | "corner-block-start-shape" => {
+            pair("corner-top-left-shape", "corner-top-right-shape")
+        }
+        "corner-right-shape" | "corner-inline-end-shape" => {
+            pair("corner-top-right-shape", "corner-bottom-right-shape")
+        }
+        "corner-bottom-shape" | "corner-block-end-shape" => {
+            pair("corner-bottom-left-shape", "corner-bottom-right-shape")
+        }
+        "corner-left-shape" | "corner-inline-start-shape" => {
+            pair("corner-top-left-shape", "corner-bottom-left-shape")
         }
         "border-radius" => {
             let corners = [
@@ -6193,6 +6231,7 @@ pub struct Styler {
     first_line: bool,
     first_line_only: std::cell::Cell<bool>,
     first_letter_only: std::cell::Cell<bool>,
+    backdrop_only: std::cell::Cell<bool>,
     columns: bool,
     highlight_refs: VarRefs,
     font_generation: u32,
@@ -6988,6 +7027,7 @@ impl Styler {
             first_line: false,
             first_line_only: std::cell::Cell::new(false),
             first_letter_only: std::cell::Cell::new(false),
+            backdrop_only: std::cell::Cell::new(false),
             columns: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
@@ -8053,12 +8093,14 @@ impl Styler {
     ) -> Option<ComputedStyle> {
         let mut matched: Vec<Matched> = Vec::new();
         self.collect(lookup, id, Some(pseudo), None, false, &mut matched);
-        if matched.is_empty() && pseudo != PseudoElement::Marker {
+        if matched.is_empty() && !matches!(pseudo, PseudoElement::Marker | PseudoElement::Backdrop)
+        {
             return None;
         }
         self.first_line_only.set(pseudo == PseudoElement::FirstLine);
         self.first_letter_only
             .set(pseudo == PseudoElement::FirstLetter);
+        self.backdrop_only.set(pseudo == PseudoElement::Backdrop);
         let (style, _) = self.resolve(
             lookup,
             id,
@@ -8071,6 +8113,7 @@ impl Styler {
         );
         self.first_line_only.set(false);
         self.first_letter_only.set(false);
+        self.backdrop_only.set(false);
         Some(style)
     }
 
@@ -8898,6 +8941,11 @@ impl Styler {
                     style.overflow_auto[axis] = true;
                 }
             }
+        }
+        if self.backdrop_only.get()
+            && matches!(style.position, Position::Static | Position::Relative)
+        {
+            style.position = Position::Absolute;
         }
         let is_out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
         if is_out_of_flow {

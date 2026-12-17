@@ -134,6 +134,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val padding = FloatArray(4)
   private val clipInset = FloatArray(4)
   private val clipRadii = FloatArray(8)
+  private val shapes = FloatArray(4) { 1f }
   private var color = 0
   private var family = ""
   private var fontSize = 0f
@@ -291,6 +292,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       clipInset[side] = Float.fromBits(frame[at + 94 + side])
     }
     for (k in 0 until 8) clipRadii[k] = Float.fromBits(frame[at + 98 + k])
+    for (k in 0 until 4) shapes[k] = Float.fromBits(frame[at + 106 + k])
     color = frame[at + 21]
     fontSize = Float.fromBits(frame[at + 22])
     fontWeight = frame[at + 23]
@@ -735,7 +737,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private fun drawBackdrop(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
     val reach = ceil(backdropReach())
     canvas.save()
-    canvas.clipPath(roundRect(0f, 0f, w, h, outerRadii()))
+    canvas.clipPath(box(FloatArray(4), w, h))
     canvas.drawBitmap(image, null, RectF(-reach, -reach, w + reach, h + reach), picture)
     canvas.restore()
   }
@@ -1021,7 +1023,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     val area = if (effects.hasArea) FloatArray(4) { effects.area[it] * density } else floatArrayOf(0f, 0f, w, h)
     val decorated = canvas.save()
     canvas.translate(area[0], area[1])
-    if (effects.shadows.isNotEmpty()) canvas.drawOuterShadows(effects.shadows, area[2], area[3], outerRadii(), density, fill)
+    if (effects.shadows.isNotEmpty()) canvas.drawOuterShadows(effects.shadows, area[2], area[3], outerRadii(), density, fill, shapes)
     val native = flags and APPEARANCE != 0
     when {
       native && isToggle -> drawToggle(canvas, w, h)
@@ -1057,7 +1059,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     if (effects.layers.isEmpty() && effects.shadows.none { it.inset }) {
       if (fillColor ushr 24 != 0) {
         fill.color = fillColor
-        if (outer.all { it == 0f }) canvas.drawRect(0f, 0f, w, h, fill) else canvas.drawPath(roundRect(0f, 0f, w, h, outer), fill)
+        if (outer.all { it == 0f }) canvas.drawRect(0f, 0f, w, h, fill) else canvas.drawPath(box(FloatArray(4), w, h), fill)
       }
     } else {
       drawLayers(canvas, w, h, border, outer)
@@ -1077,7 +1079,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     if (image != null) {
       canvas.drawBorderImage(image, root.density, root::borderImagePieces)
     } else {
-      canvas.drawBorders(0f, 0f, w, h, outer, Edges(border, borderColor, borderInner, borderStyle), fill)
+      canvas.drawBorders(0f, 0f, w, h, outer, Edges(border, borderColor, borderInner, borderStyle), fill, shapes)
     }
     canvas.restoreToCount(clipped)
   }
@@ -1087,7 +1089,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     val count = canvas.saveLayer(bounds, null)
     drawTextMask(canvas)
     canvas.saveLayer(bounds, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) })
-    val box = roundRect(0f, 0f, w, h, outer)
+    val box = box(FloatArray(4), w, h)
     if (fillColor ushr 24 != 0 && effects.layers.lastOrNull()?.clip == CLIP_TEXT) {
       fill.color = fillColor
       canvas.drawPath(box, fill)
@@ -1118,7 +1120,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     fun area(kind: Int): Pair<RectF, Path> {
       val edges = boxes[kind.coerceIn(0, 2)]
       val rect = RectF(edges[3], edges[0], w - edges[1], h - edges[2])
-      return rect to roundRect(rect.left, rect.top, rect.right, rect.bottom, insetRadii(outer, edges))
+      return rect to box(edges, w, h)
     }
     val base = effects.layers.lastOrNull()?.clip ?: 0
     val isolated = if (effects.layers.any { it.blend != 0 }) canvas.saveLayer(null, null) else null
@@ -1132,7 +1134,14 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       canvas.drawLayer(layer, path, rect, density, fill)
     }
     isolated?.let(canvas::restoreToCount)
-    canvas.drawInsetShadows(effects.shadows, area(1).first, insetRadii(outer, border), density, fill)
+    canvas.drawInsetShadows(
+      effects.shadows,
+      area(1).first,
+      insetRadii(outer, border),
+      density,
+      fill,
+      Shape(RectF(0f, 0f, w, h), outer, shapes, border).takeIf { shapes.any { it != 1f } },
+    )
   }
 
   val geometricParent: ViewParent?
@@ -1163,7 +1172,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     val h = (frameBottom - frameTop).toFloat()
     val d = root.density
     val radii = FloatArray(8) { clipRadii[it] * d }
-    canvas.clipPath(roundRect(clipInset[3] * d, clipInset[0] * d, w - clipInset[1] * d, h - clipInset[2] * d, radii))
+    canvas.clipPath(
+      shapedPath(0f, 0f, w, h, outerRadii(), shapes, FloatArray(4) { clipInset[it] * d })
+        ?: roundRect(clipInset[3] * d, clipInset[0] * d, w - clipInset[1] * d, h - clipInset[2] * d, radii),
+    )
   }
 
   private fun offsetIn(view: View, ancestor: View): Pair<Float, Float>? {
@@ -1218,7 +1230,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private fun clipContent(canvas: Canvas, w: Float, h: Float) {
     val border = borders()
     val inset = FloatArray(4) { border[it] + padding[it] * root.density }
-    canvas.clipPath(roundRect(inset[3], inset[0], w - inset[1], h - inset[2], insetRadii(outerRadii(), inset)))
+    canvas.clipPath(box(inset, w, h))
   }
 
   private fun drawImage(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
@@ -1375,6 +1387,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   }
 
   private fun roundRect(l: Float, t: Float, r: Float, b: Float, radii: FloatArray) = roundedPath(l, t, r, b, radii)
+
+  private fun box(edges: FloatArray, w: Float, h: Float): Path {
+    val outer = outerRadii()
+    return shapedPath(0f, 0f, w, h, outer, shapes, edges)
+      ?: roundRect(edges[3], edges[0], w - edges[1], h - edges[2], insetRadii(outer, edges))
+  }
 
   private fun textPaint(): TextPaint =
     root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing, numeric, features)
@@ -1537,7 +1555,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     private const val RESIZER_DARK = 0x99000000.toInt()
     private const val RESIZER_LIGHT = 0x99ffffff.toInt()
     private val resizerPaint = Paint().apply { style = Paint.Style.STROKE }
-    const val STRIDE = 106
+    const val STRIDE = 110
     private const val OPACITY = 7
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6

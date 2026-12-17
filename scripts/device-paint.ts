@@ -224,6 +224,13 @@ details.marks[open] { anchor-name: --opened; }
 .rb .under { ruby-position: under; }
 .g > .il { position: absolute; top: 507px; left: 306px; width: 40px; height: 34px; padding: 0; border: 0; background: none; font: 10px/10px sn-ahem; color: rgb(40 40 40); }
 .il::first-letter { initial-letter: 2; color: rgb(30 60 200); background: rgb(250 220 220); }
+.g > .cs { position: absolute; top: 105px; left: 124px; width: 108px; height: 26px; padding: 0; border: 0; background: none; display: grid; grid-template-columns: repeat(4, 24px); grid-auto-rows: 26px; gap: 4px; }
+.cs > * { box-sizing: border-box; background: rgb(30 200 60); border-radius: 8px; }
+.cs .squircle { corner-shape: squircle; border: 3px solid rgb(30 60 200); }
+.cs .bevel { corner-shape: bevel; }
+.cs .scoop { corner-shape: scoop; border: 2px solid rgb(30 60 200); box-shadow: inset 2px 3px 0 rgb(200 40 60); }
+.cs .clip { corner-shape: superellipse(-0.5) squircle; overflow: hidden; }
+.cs .clip i { display: block; width: 30px; height: 30px; margin: -3px; background: rgb(40 40 40); }
 .cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
 <div class="g">
@@ -272,6 +279,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe mp"><i></i><b></b></div>
 <div class="probe pix"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=" alt=""><i></i><b></b></div>
 <div class="probe crisp"><svg width="24" height="24"><defs><marker id="sn-dot" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse"><rect width="4" height="4" fill="rgb(200 30 30)" /></marker></defs><rect x="1.3" y="1.6" width="9.4" height="9.2" fill="rgb(40 40 40)" shape-rendering="crispEdges" /><polyline points="13 4 21 4 21 12" fill="none" stroke="rgb(30 60 200)" stroke-width="2" marker-mid="url(#sn-dot)" /><rect x="3" y="14" width="18" height="7" fill="rgb(30 200 60)" stroke="rgb(40 40 40)" stroke-width="3" style="paint-order: stroke" /></svg></div>
+<div class="probe cs"><b class="squircle"></b><b class="bevel"></b><b class="scoop"></b><b class="clip"><i></i></b></div>
 <div class="probe ocm"><i><b></b></i><u><b></b></u></div>
 <div class="probe lsi"><ul><li></li></ul></div>
 <div class="probe bga"><i></i><u id="sn-local"><b></b></u></div>
@@ -379,6 +387,7 @@ const ANDROID_TOLERATED = {
   ".rb": [1000, "Chrome on Android rounding"],
   ".il": [160, "Chrome on Android rounding"],
   ".svt": [100, "unsnapped transition"],
+  ".cs": [8, "fractional inset shadow"],
 };
 
 const TOLERATED_SHIFT = {
@@ -937,6 +946,7 @@ try {
       `dev-app:${platform}`,
       "--device",
       platform === "ios" ? (udid ?? "") : (process.env.SN_DEVICE ?? ""),
+      lab,
     ],
     { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
   );

@@ -32,6 +32,7 @@ struct Node {
   var borderInnerColors: Array<SnColor>
   var borderStyles: Array<UInt8>
   var radii: Array<CGSize>
+  var shapes: Array<CGFloat>
   var padding: Array<CGFloat>
   var text: String
   var baseline: CGFloat
@@ -113,6 +114,8 @@ struct Node {
     borderStyles = [styles.0, styles.1, styles.2, styles.3]
     let r = node.border_radius
     radii = [(r.0, r.1), (r.2, r.3), (r.4, r.5), (r.6, r.7)].map { CGSize(width: CGFloat($0.0), height: CGFloat($0.1)) }
+    let cs = node.corner_shape
+    shapes = [cs.0, cs.1, cs.2, cs.3].map { CGFloat($0) }
     let padding = node.padding
     self.padding = [padding.0, padding.1, padding.2, padding.3].map { CGFloat($0) }
     text = String(node.text)
@@ -222,6 +225,7 @@ struct Decoration: Equatable {
   var background: CGColor?
   var edges: Edges
   var radii: Array<CGSize>
+  var shapes: Array<CGFloat> = roundShapes
   var padding: Array<CGFloat> = [0, 0, 0, 0]
   var backgrounds: Array<Background> = []
   var inset: Array<Shadow> = []
@@ -396,6 +400,7 @@ final class NodeView: UIView {
   private var displayAlpha: CGFloat = 1
   private var borderRadii = Array(repeating: CGSize.zero, count: 4)
   private var clipperRadii = Array(repeating: CGSize.zero, count: 4)
+  private var borderShapes = roundShapes
   private var isDirty = false
   var kind = ViewKind.box
   var imageKey: String?
@@ -508,10 +513,15 @@ final class NodeView: UIView {
     let origin = host.convert(frame.origin, to: contentView)
     let shift = CGPoint(x: -origin.x, y: -origin.y)
     if proxy.content.frame.origin != shift { proxy.content.frame.origin = shift }
-    guard proxy.size != frame.size || proxy.radii != radii else { return }
+    let shaped =
+      clipPath == nil
+      ? shapedPath(
+        CGRect(x: -inset.left, y: -inset.top, width: bounds.width, height: bounds.height), radii: borderRadii,
+        shapes: borderShapes, insets: [inset.top, inset.right, inset.bottom, inset.left]) : nil
+    guard proxy.size != frame.size || proxy.radii != radii || shaped != nil else { return }
     proxy.size = frame.size
     proxy.radii = radii
-    proxy.layer.mask = Self.compose(shape: Self.rounded(frame.size, radii: radii))
+    proxy.layer.mask = Self.compose(shape: shaped ?? Self.rounded(frame.size, radii: radii))
   }
 
   func update(
@@ -532,6 +542,7 @@ final class NodeView: UIView {
     let borderStyles = node.borderStyles
     let radii = node.radii
     borderRadii = radii
+    borderShapes = node.shapes
     let background = node.visible ? node.background.cgColor : nil
     let border = node.visible ? effects.borderImage.flatMap { $0.isReady ? $0 : nil } : nil
     let colors = borderColors.map { node.visible && border == nil ? $0.cgColor : nil }
@@ -563,11 +574,14 @@ final class NodeView: UIView {
     if (face != nil) != (backdropLayer != nil) { reface() }
     if let backdropLayer {
       backdropLayer.frame = CGRect(origin: .zero, size: size)
-      Self.round(backdropLayer, radii: radii)
+      Self.round(
+        backdropLayer, radii: radii,
+        shaped: shapedPath(CGRect(origin: .zero, size: size), radii: radii, shapes: node.shapes, insets: [0, 0, 0, 0]))
       backdropLayer.masksToBounds = true
     }
 
-    let circular = radii.allSatisfy { $0 == radii[0] } && radii[0].width == radii[0].height
+    let circular =
+      radii.allSatisfy { $0 == radii[0] } && radii[0].width == radii[0].height && node.shapes == roundShapes
     let uniform =
       Set(widths).count == 1 && circular
       && (widths[0] == 0 || Set(borderColors.map(\.rgba)).count == 1 && borderStyles.allSatisfy { $0 == 0 })
@@ -596,7 +610,7 @@ final class NodeView: UIView {
       target.contentsScale = scale
       target.decoration = Decoration(
         origin: area.origin, size: area.size, background: colorClipsText ? nil : background, edges: edges,
-        radii: radii, padding: node.padding, backgrounds: boxBackgrounds, inset: insetShadows,
+        radii: radii, shapes: node.shapes, padding: node.padding, backgrounds: boxBackgrounds, inset: insetShadows,
         tableEdges: tableEdges, holes: effects.holes, clips: effects.clips)
     }
     target.cornerCurve = .circular
@@ -622,7 +636,7 @@ final class NodeView: UIView {
       clip.frame = CGRect(origin: .zero, size: size)
       clip.decoration = Decoration(
         origin: area.origin, size: area.size, background: colorClipsText ? background : nil, edges: edges, radii: radii,
-        padding: node.padding, backgrounds: textBackgrounds)
+        shapes: node.shapes, padding: node.padding, backgrounds: textBackgrounds)
     }
 
     if let border {
@@ -652,7 +666,7 @@ final class NodeView: UIView {
         shadowLayer = shadows
       }
       shadows.contentsScale = scale
-      shadows.show(outer, area: area, radii: radii)
+      shadows.show(outer, area: area, radii: radii, shapes: node.shapes)
     }
 
     if node.visible, let drop = effects.dropShadow, let color = drop.color.cgColor {
@@ -714,7 +728,11 @@ final class NodeView: UIView {
       inset = node.clipInset
       clipperRadii = node.clipRadii
       clip.frame = CGRect(origin: .zero, size: size).inset(by: inset)
-      clip.layer.mask = Self.compose(shape: Self.rounded(clip.bounds.size, radii: clipperRadii))
+      let border = CGRect(x: -inset.left, y: -inset.top, width: size.width, height: size.height)
+      clip.layer.mask = Self.compose(
+        shape: shapedPath(
+          border, radii: radii, shapes: node.shapes, insets: [inset.top, inset.right, inset.bottom, inset.left])
+          ?? Self.rounded(clip.bounds.size, radii: clipperRadii))
     } else if let clipper {
       clipper.removeFromSuperview()
       self.clipper = nil
@@ -809,7 +827,12 @@ final class NodeView: UIView {
       }
       let content = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
       clip.frame = content
-      Self.round(clip, radii: contentRadii)
+      let ci = node.contentInset
+      Self.round(
+        clip, radii: contentRadii,
+        shaped: shapedPath(
+          CGRect(x: -content.minX, y: -content.minY, width: size.width, height: size.height), radii: radii,
+          shapes: node.shapes, insets: [ci.top, ci.right, ci.bottom, ci.left]))
       let rect = node.imageRect.offsetBy(dx: -content.minX, dy: -content.minY)
       let undo = Self.undo(node.imageOrientation)
       drawn.setAffineTransform(.identity)
@@ -1232,13 +1255,13 @@ final class NodeView: UIView {
     }
   }
 
-  static func round(_ layer: CALayer, radii: Array<CGSize>) {
-    guard radii.contains(where: { $0 != .zero }) else {
+  static func round(_ layer: CALayer, radii: Array<CGSize>, shaped: CGPath? = nil) {
+    guard shaped != nil || radii.contains(where: { $0 != .zero }) else {
       layer.mask = nil
       return
     }
     let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
-    mask.path = roundedPath(CGRect(origin: .zero, size: layer.bounds.size), radii: radii)
+    mask.path = shaped ?? roundedPath(CGRect(origin: .zero, size: layer.bounds.size), radii: radii)
     layer.mask = mask
   }
 
@@ -1321,12 +1344,13 @@ private func drawBox(_ context: CGContext, _ decoration: Decoration) {
   let w = decoration.edges.widths
   let (inner, innerRadii) = insetBox(rect, decoration.radii, w)
   let p = decoration.padding
-  let boxes = [
-    (rect, decoration.radii), (inner, innerRadii), insetBox(rect, decoration.radii, (0..<4).map { w[$0] + p[$0] }),
-  ]
+  let insets = [[0, 0, 0, 0], w, (0..<4).map { w[$0] + p[$0] }]
+  let boxes = insets.map { insetBox(rect, decoration.radii, $0) }
   func clip(_ kind: UInt8) -> (CGRect, CGPath) {
-    let (frame, radii) = boxes[kind >= 3 ? 0 : Int(kind)]
-    return (frame, roundedPath(frame, radii: radii))
+    let index = kind >= 3 ? 0 : Int(kind)
+    let (frame, radii) = boxes[index]
+    let shaped = shapedPath(rect, radii: decoration.radii, shapes: decoration.shapes, insets: insets[index])
+    return (frame, shaped ?? roundedPath(frame, radii: radii))
   }
   context.saveGState()
   if !decoration.clips.isEmpty {
@@ -1341,7 +1365,9 @@ private func drawBox(_ context: CGContext, _ decoration: Decoration) {
     let (area, path) = clip(layer.clip)
     drawBackground(context, layer, clip: path, area: area)
   }
-  drawInsetShadows(context, decoration.inset, padding: inner, radii: innerRadii)
+  drawInsetShadows(
+    context, decoration.inset, padding: inner, radii: innerRadii,
+    contour: (rect, decoration.radii, decoration.shapes, w))
   context.restoreGState()
   context.saveGState()
   if !decoration.holes.isEmpty {
@@ -1351,7 +1377,7 @@ private func drawBox(_ context: CGContext, _ decoration: Decoration) {
     }
     context.clip(using: .evenOdd)
   }
-  drawBorders(context, rect, radii: decoration.radii, decoration.edges)
+  drawBorders(context, rect, radii: decoration.radii, shapes: decoration.shapes, decoration.edges)
   context.restoreGState()
 }
 

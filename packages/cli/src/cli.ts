@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import type { Rect } from "@nativium/core/internal/a11y";
 import type { AppConfig } from "@nativium/core/internal/build";
+import type { DevEvent, Device } from "@nativium/core/internal/dev";
 import type { DevServer } from "@nativium/vite/integration";
 import {
   Controller,
@@ -48,7 +49,7 @@ import {
   qrCode,
   recordInstall,
 } from "./phones.ts";
-import { findServer, recordServer } from "./servers.ts";
+import { findServer, projectServers, recordServer } from "./servers.ts";
 import { rebuildCommand } from "./stamp.ts";
 import { artifact, submitAndroid, submitIos } from "./submit.ts";
 import { symbolicate } from "./symbolicate.ts";
@@ -484,6 +485,68 @@ async function submit(
   return submitIos(upload, { key, issuer }, print);
 }
 
+async function devicesOf(url: string): Promise<Array<Device>> {
+  try {
+    const controller = await Controller.connect(url);
+    const devices = await controller.devices();
+    controller.close();
+    return devices;
+  } catch {
+    return [];
+  }
+}
+
+async function listProcesses(isJson: boolean): Promise<void> {
+  const { root, servers } = projectServers(process.cwd());
+  const listed = await Promise.all(
+    servers.map(async (entry) => ({
+      ...entry,
+      devices: await devicesOf(entry.url),
+    })),
+  );
+  if (isJson) {
+    print(JSON.stringify({ root, servers: listed }, null, 2));
+    return;
+  }
+  if (listed.length === 0) print("no dev server is running here");
+  for (const { url, pid, started, devices } of listed) {
+    print(`${url} (pid ${pid}, started ${new Date(started).toISOString()})`);
+    for (const device of devices)
+      print(`  ${device.name} (${device.platform})`);
+  }
+}
+
+function describeEvent(event: DevEvent): string {
+  const { name } = event.device;
+  switch (event.type) {
+    case "connect":
+    case "disconnect": {
+      return `${name} (${event.device.platform}) ${event.type}ed`;
+    }
+    case "log": {
+      return [`[${name}] ${event.text}`, event.frame]
+        .filter((part) => part != null)
+        .join("\n");
+    }
+    case "update": {
+      return event.kind === "full-reload"
+        ? `[${name}] full reload`
+        : `[${name}] hot update: ${event.paths.join(", ")}`;
+    }
+  }
+}
+
+async function followEvents(
+  port: string | undefined,
+  isJson: boolean,
+): Promise<void> {
+  const controller = await Controller.connect(server(port).url);
+  controller.subscribe((event) => {
+    print(isJson ? JSON.stringify(event) : describeEvent(event));
+  });
+  await controller.closed();
+}
+
 async function checkSetup(
   rest: Array<string>,
   isJson: boolean,
@@ -535,6 +598,14 @@ async function main(): Promise<number> {
     }
     case "doctor": {
       return checkSetup(rest, values.json);
+    }
+    case "ps": {
+      await listProcesses(values.json);
+      return 0;
+    }
+    case "events": {
+      await followEvents(values.port, values.json);
+      return 0;
     }
     case "drive": {
       const [op = "", ...args] = rest;

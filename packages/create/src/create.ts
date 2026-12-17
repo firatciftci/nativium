@@ -382,6 +382,7 @@ function sharedFiles(name: string, options: Options): Record<string, File> {
   return {
     ".gitignore":
       "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.react-router/\n.tanstack/\n.nuxt/\n.output/\n.astro/\n.nativium/\n",
+    "AGENTS.md": { from: "AGENTS.md" },
     "package.json": packageJson(name, options),
     "pnpm-workspace.yaml": workspace(template),
     ...(template === "nuxt"
