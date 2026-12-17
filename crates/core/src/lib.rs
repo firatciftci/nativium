@@ -548,6 +548,8 @@ pub struct Core {
     resizing: Option<resizer::Drag>,
     hits: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Rc<HitPlan>>>,
     trees: std::cell::RefCell<rustc_hash::FxHashMap<(usize, usize), Rc<stack::PaintTree>>>,
+    paint_changed: bool,
+    scrolls: u64,
 }
 
 struct HitPlan {
@@ -670,6 +672,8 @@ impl Core {
             resizing: None,
             hits: std::cell::RefCell::default(),
             trees: std::cell::RefCell::default(),
+            paint_changed: true,
+            scrolls: 0,
         }
     }
 
@@ -2087,6 +2091,7 @@ impl Core {
                     self.a11y.invalidate();
                 }
                 _ => {
+                    self.scrolls = self.scrolls.wrapping_add(1);
                     self.scroll.remove(&args[0]);
                     if self.tree.get(args[0]).is_none() {
                         return Err(OpError::MissingNode(args[0], at));
@@ -2353,7 +2358,7 @@ impl Core {
         let mut main_rem = self.styles[HTML]
             .as_deref()
             .map_or(self.env.medium(), |style| style.font_size);
-        let initial_line = self.initial_line();
+        let mut initial_line = None;
         let has_surfaces = !self.layout.surfaces.is_empty();
         let mut stack = vec![(
             HTML,
@@ -2460,7 +2465,9 @@ impl Core {
                             rlh: if parent.is_some() {
                                 self.rlh
                             } else {
-                                initial_line
+                                *initial_line.get_or_insert_with(|| {
+                                    style::line_unit(&initial, self.measurer.as_ref())
+                                })
                             },
                             viewport,
                             measurer: self.measurer.as_ref(),
@@ -2637,6 +2644,9 @@ impl Core {
                             }
                         }
                         self.changes.styles.push(id);
+                        if !self.paint_changed && !style::repaints_only(previous, &style) {
+                            self.paint_changed = true;
+                        }
                         if anchor::disables(previous, &style) {
                             self.anchor_disabled.insert(id);
                         }
@@ -2907,6 +2917,7 @@ impl Core {
             self.sync_transition();
             self.sync_hoist();
             if self.layout.needs_layout() {
+                self.paint_changed = true;
                 if anchoring.is_none() {
                     anchoring = Some(self.note_anchors());
                 }
@@ -3062,7 +3073,7 @@ impl Core {
         self.sync_clips();
         self.sync_filters();
         let painted = self.sync_masks();
-        self.ids_changed = false;
+        let ids_changed = std::mem::take(&mut self.ids_changed);
         let rebuilt = (!self.split || std::mem::take(&mut self.restructure)) && self.resplit();
         if self.changes.layout && self.changes.styles.len() > self.render.len() + 64 {
             self.changes.styles.clear();
@@ -3074,7 +3085,17 @@ impl Core {
         };
         self.tree.recycle();
         self.hits.get_mut().clear();
-        self.trees.get_mut().clear();
+        let changed = std::mem::take(&mut self.paint_changed)
+            || ids_changed
+            || rebuilt
+            || self.has_view_transitions();
+        if changed {
+            self.trees.get_mut().clear();
+        } else {
+            debug_assert!(self.trees.borrow().iter().all(|(&(start, end), tree)| {
+                format!("{tree:?}") == format!("{:?}", self.paint_tree(start..end))
+            }));
+        }
         if let Some(tree) = painted.filter(|_| !rebuilt) {
             self.trees.get_mut().insert((0, self.render.len()), tree);
         }
@@ -3661,6 +3682,7 @@ impl Core {
             self.changes.layout = true;
         }
         self.members = members;
+        self.paint_changed = true;
         self.split = true;
         self.rebuild_render(main);
         true
@@ -3864,22 +3886,18 @@ impl Core {
                 }
             };
             let id = node.id;
-            let (markup, built) = vector::clip(
+            seen.insert(id);
+            let Some((markup, built)) = vector::clip(
                 &self.tree,
                 &self.styles,
                 self.measurer.as_ref(),
                 &source,
                 [width, height],
                 self.env.scale,
-            );
-            seen.insert(id);
-            if self
-                .html_clips
-                .get(&id)
-                .is_some_and(|clip| clip.markup == markup)
-            {
+                self.html_clips.get(&id).map(|clip| clip.markup.as_str()),
+            ) else {
                 continue;
-            }
+            };
             match built {
                 Some(clip) => {
                     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -4108,12 +4126,26 @@ impl Core {
 
     fn sync_masks(&mut self) -> Option<Rc<stack::PaintTree>> {
         let images = std::mem::take(&mut self.images_changed);
-        if !self.fresh_layout() && self.fresh_styles().is_empty() && !images && !self.ids_changed {
+        let moved = self.fresh_layout() || images || self.ids_changed || self.paint_changed;
+        if !moved && self.fresh_styles().is_empty() {
             return None;
         }
+        let indices: Vec<usize> = if moved {
+            (0..self.main_len).collect()
+        } else {
+            let mut indices: Vec<usize> = self
+                .fresh_styles()
+                .iter()
+                .filter_map(|id| self.render_index.get(id).copied())
+                .filter(|&index| index < self.main_len)
+                .collect();
+            indices.sort_unstable();
+            indices.dedup();
+            indices
+        };
         let mut seen = rustc_hash::FxHashSet::default();
         let mut device_frames = None;
-        for index in 0..self.main_len {
+        for index in indices {
             let node = &self.render[index];
             if node.id != node.style_of || node.paint != layout::Paint::Box {
                 continue;
@@ -4135,13 +4167,20 @@ impl Core {
             let current = style.color;
             let size = [node.frame.width, node.frame.height];
             let areas = [0, 1, 2].map(|reference| self.reference_box(node, style, reference));
-            let (_, frames) = device_frames.get_or_insert_with(|| {
-                let tree = Rc::new(self.paint_tree(0..self.render.len()));
-                let frames = self.device_frames(&tree);
-                (tree, frames)
+            let kept = self
+                .html_masks
+                .get(&id)
+                .filter(|_| !moved)
+                .map(|mask| mask.signature.bounds);
+            let bounds = kept.unwrap_or_else(|| {
+                let (_, frames) = device_frames.get_or_insert_with(|| {
+                    let tree = Rc::new(self.paint_tree(0..self.render.len()));
+                    let frames = self.device_frames(&tree);
+                    (tree, frames)
+                });
+                let ([dx, dy], snapped) = frames.get(&id).copied().unwrap_or(([0.0; 2], size));
+                [-dx, -dy, snapped[0], snapped[1]]
             });
-            let ([dx, dy], snapped) = frames.get(&id).copied().unwrap_or(([0.0; 2], size));
-            let bounds = [-dx, -dy, snapped[0], snapped[1]];
             let unoriented = style.svg.image_orientation == 1;
             let mut sources = String::new();
             let mut decoded = Vec::new();
@@ -4222,12 +4261,15 @@ impl Core {
             }
             self.changes.styles.push(id);
         }
-        let stale: Vec<NodeId> = self
-            .html_masks
-            .keys()
-            .copied()
-            .filter(|id| !seen.contains(id))
-            .collect();
+        let stale: Vec<NodeId> = if moved {
+            self.html_masks
+                .keys()
+                .copied()
+                .filter(|id| !seen.contains(id))
+                .collect()
+        } else {
+            Vec::new()
+        };
         for id in stale {
             self.html_masks.remove(&id);
             if self.tree.get(id).is_some() {
@@ -5665,6 +5707,7 @@ impl Core {
         self.dirty |= restyles;
         self.pins_scrolled |= changed && !self.pins.is_empty() || attached;
         let moves = restyles || attached;
+        self.scrolls = self.scrolls.wrapping_add(1);
         if x == 0.0 && y == 0.0 {
             self.scroll.remove(&id);
             self.layout.scrolled.remove(&id);
@@ -5673,6 +5716,10 @@ impl Core {
             self.layout.scrolled.insert(id, (x, y));
         }
         moves
+    }
+
+    pub(crate) fn scroll_generation(&self) -> u64 {
+        self.scrolls
     }
 
     pub fn scroll_offset(&self, id: NodeId) -> (f32, f32) {

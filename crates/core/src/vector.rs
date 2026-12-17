@@ -1055,7 +1055,8 @@ pub fn clip(
     source: &ClipSource,
     [width, height]: [f32; 2],
     scale: f32,
-) -> (String, Option<Clip>) {
+    previous: Option<&str>,
+) -> Option<(String, Option<Clip>)> {
     let (width, height) = (serialize_number(width), serialize_number(height));
     let open =
         format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\">");
@@ -1075,6 +1076,9 @@ pub fn clip(
         }
         ClipSource::Url { owner, id } => defs(tree, styles, measurer, *owner, open, &rect(id)),
     };
+    if previous == Some(markup.text.as_str()) {
+        return None;
+    }
     let list = build(&markup, [0.0, 0.0], scale);
     let levels: Vec<(usize, usize)> = list
         .commands
@@ -1086,13 +1090,13 @@ pub fn clip(
         .collect();
     let text = markup.text;
     if !levels.is_empty() {
-        return (text, Some(Clip { list, levels }));
+        return Some((text, Some(Clip { list, levels })));
     }
     let levels = vec![(list.clips.len(), 0)];
-    (
+    Some((
         text,
         list.commands.is_empty().then_some(Clip { list, levels }),
-    )
+    ))
 }
 
 fn defs(

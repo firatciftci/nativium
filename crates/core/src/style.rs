@@ -1454,6 +1454,29 @@ impl ComputedStyle {
     }
 }
 
+pub fn repaints_only(previous: &ComputedStyle, next: &ComputedStyle) -> bool {
+    let opaque = |style: &ComputedStyle| style.background_color.resolve(style.color).a >= 1.0;
+    if opaque(previous) != opaque(next) {
+        return false;
+    }
+    let mut probe = previous.clone();
+    probe.color = next.color;
+    probe.background_color = next.background_color;
+    probe.border_color = next.border_color;
+    if probe.paint != next.paint {
+        let paint = Rc::make_mut(&mut probe.paint);
+        paint.shadows.clone_from(&next.paint.shadows);
+        paint.images.clone_from(&next.paint.images);
+        paint.sizes.clone_from(&next.paint.sizes);
+        paint.positions.clone_from(&next.paint.positions);
+        paint.position_counts = next.paint.position_counts;
+        paint.repeats.clone_from(&next.paint.repeats);
+        paint.blends.clone_from(&next.paint.blends);
+        paint.outline_color = next.paint.outline_color;
+    }
+    probe == *next
+}
+
 pub fn line_unit(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer) -> f32 {
     match style.line_height {
         LineHeight::Normal => measurer.measure("", style).line_height,
