@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: The hub sends a new device the modules of the last session
+
+- On sn-android, a warm cold start of apps/kit loads 1,643 modules. With temporary probes in the dev client, we timed where the JavaScript time goes: compiling module source in Hermes took about 150 ms. The dev server spent under 50 ms in `fetchModule`. The JavaScript thread sat idle for 1.0 to 1.4 s of the 1.7 to 2.1 s from the dev client's start to the first render. The idle time was the import waterfall: the Prefetcher learns a module's imports only when the module arrives, so each level of the graph costs another round trip through `adb reverse`.
+- The hub now remembers which modules each platform's last connection fetched, along with their importers. When a device of that platform connects, the hub sends the list in an `sn:warm` message. The Prefetcher then fetches all of them at once, before the runner asks. A module that the app no longer imports costs one extra fetch.
+- Before the change, the seven warm cold starts we timed on sn-android took 3,087 to 4,453 ms. With the list, three took 2,362 to 2,699 ms (median 2,418 ms), with the same probes in place. The time from the dev client's start to the first render went from 1.7 to 2.1 s to 1.1 to 1.4 s. On sn-ios the median stayed at 1,427 ms, because the simulator's round trips are short and JavaScript takes only about 400 ms of the start. Most of the rest, about 950 ms on both platforms, passes before the dev app connects to the hub.
+- We didn't build a cache of compiled modules on the device, since it would save at most the 150 ms of compiling. Vite 8's full bundle mode (`experimental.bundledDev`) would also remove the waterfall, but Vite marks it as highly experimental. The mode targets the browser client environment, and its updates use a different HMR protocol from the module runner's.
+- Prior art checked: Vite's `bundledDev` source and docs, and React Native's Metro, which serves one bundle so that a device never walks the graph over the network.
+
 ### 2026-12-17: Emulated media from the Rendering panel
 
 - The Rendering panel's "Emulate CSS media feature prefers-color-scheme" and "prefers-reduced-motion" menus now change the app on the device. DevTools sends `Emulation.setEmulatedMedia` with every feature at once. The inspector turns `dark`/`light` and `reduce`/`no-preference` into the host's `setEnv` (the same call the driver's `prefer` operation makes), so media queries and `matchMedia` listeners update as they do in Chrome.
@@ -170,6 +178,23 @@ The host now ships `hosts/android/src/main/baseline-prof.txt`. AGP packs it into
 Startup doesn't depend on how the Java code is compiled. On `sn-android-2`, with 18 cold launches each (after dropping the page cache), the counter's median time to first frame was 443 ms when interpreted (`verify`) and 466 ms when fully compiled (`speed`). With `speed-profile`, it was 362 ms with only the AndroidX profile and 383 ms with the host profile added. The time goes to loading the native libraries, starting Hermes, and running the app's JavaScript, not to the host's Kotlin. The spread between rounds (380 to 705 ms) is larger than any of these differences. The profile is meant for the first minutes after an install, when the code that scrolls and loads images would otherwise run in the interpreter. We haven't measured that.
 
 We didn't take the per-app startup profile (`src/main/baselineProfiles/startup-prof.txt`). With it, R8 lays out the dex for startup and splits it in two, which makes the counter's dex 2.11 MB to 2.28 MB. Startup didn't change on `sn-android` (three rounds of five launches each for the counter and the feed).
+
+### 2026-12-17: Repaint-only frames on the route change
+
+We profiled `tools/long-tasks` again on `sn-android-2` with simpleperf, this time with line tables in the Rust core (`CARGO_PROFILE_MOBILE_DEBUG=line-tables-only`), three rounds of each action. The route change has two parts. The route task itself takes about 100 ms of UI-thread time in the first 200 ms. After it, the page's 90 `.sheen` elements run an infinite `background-position` animation. Every frame of that animation used to redo the work of a layout change: `sync_masks` rebuilt the whole paint tree and the device frames of every masked element, `sync_clips` parsed the SvelteKit announcer's clip with usvg, `restyle` measured the initial line height through JNI, and `Frames::collect` recomputed placements and paint ordinals for every node. Over the 3 seconds after the tap, those frames took 192 ms of the UI thread's 296 ms.
+
+An animation of `background-position` only repaints, as it does in Blink, where it invalidates paint and leaves layout alone. The core now keeps its paint trees across an update unless a style change can affect more than paint (`style::repaints_only` allows changes to colors, backgrounds, shadows, and the outline color, as long as the background's opacity doesn't flip), layout ran, the ids changed, the members changed, or a view transition is running. A debug assertion checks that a kept tree equals a rebuilt one, which runs in every headless test. When the paint tree is kept and no scroll offset changed (a new counter in `Core` tracks scroll changes), `Frames::collect` reuses its placements and ordinals and places only the pending nodes. `sync_masks`, `sync_clips`, `sync_containers`, and `sync_relevance` revisit only the elements whose style changed. `vector::clip` skips usvg when the markup is unchanged, and the initial style and line height are computed once per environment.
+
+UI-thread time per route change on `sn-android-2` (three rounds each):
+
+| Build  | Rounds                 | Route task (first 200 ms) | Animation frames after it |
+| ------ | ---------------------- | ------------------------- | ------------------------- |
+| Before | 299.2, 293.8, 298.5 ms | 105.3 ms                  | 191.8 ms                  |
+| After  | 211.5, 196.2, 204.0 ms | 103.6 ms                  | 100.3 ms                  |
+
+The kept paint tree and the reused placements account for the whole change. The container, relevance, shape-clip, and initial-style cuts didn't change the totals beyond the spread between rounds. Chrome's main thread takes 108 ms on the same route change. The list insert didn't change (33.0, 31.2, and 24.8 ms before, 26.2, 31.5, and 28.8 ms after, against Chrome's 8 ms).
+
+Where the rest goes, per route change: in the animation frames, the host delivers the commit to Java (16.3 ms), runs `commit` (12.2 ms), and culls (4.9 ms). The core's `frame_update` takes 18 ms, 10.8 of them in `restyle`. Another 37 ms of the frames runs in Java and `libhwui`, outside `nativeFrame`. In the route task, Hermes takes about half. In the list insert, Hermes takes 10 ms, the core's update 5.2 ms (layout 3.1 ms, 2.4 of it in `measureText` through JNI), `commit` 3.4 ms, and the delivery to Java 3.8 ms.
 
 ### 2026-12-17: Long tasks on Android, per thread
 

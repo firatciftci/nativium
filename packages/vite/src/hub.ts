@@ -20,6 +20,7 @@ import { DEV_AUTH_SCHEME, HUB_PATH } from "@nativium/core/internal/build";
 import { createHash } from "node:crypto";
 import { WebSocketServer } from "ws";
 import type { Mapped } from "./stack.ts";
+import { WARM } from "./dev-prefetch.ts";
 import { Inspectors } from "./inspector.ts";
 
 type Listener = (data: unknown, client: HotChannelClient) => void;
@@ -96,6 +97,7 @@ class Connection {
   private readonly held: Set<string> | null;
   private readonly keys: Map<string, { code: string; keyed: Keyed }>;
   private readonly folders: Folders;
+  readonly requested = new Map<string, string>();
   readonly device: Device;
   readonly client: HotChannelClient;
 
@@ -174,6 +176,8 @@ class Connection {
       url: String(url),
       isCached: options.cached === true,
     });
+    if (typeof url === "string" && url.startsWith("/"))
+      this.requested.set(url, String(importer));
     return {
       ...(data as object),
       data: [url, importer, { ...options, cached: false }],
@@ -185,6 +189,7 @@ export class Hub {
   private readonly connections = new Map<WebSocket, Connection>();
   private readonly controllers = new Set<WebSocket>();
   private readonly subscribers = new Set<WebSocket>();
+  private readonly recent = new Map<string, Map<string, string>>();
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly pending = new Map<
     number,
@@ -311,6 +316,13 @@ export class Hub {
       },
     );
     this.connections.set(socket, connection);
+    const previous = this.recent.get(device.platform);
+    this.recent.set(device.platform, connection.requested);
+    if (previous != null && previous.size > 0)
+      this.post(socket, {
+        channel: "vite",
+        payload: { type: "custom", event: WARM, data: [...previous] },
+      });
     this.logger().info(`${message.device.name} connected`);
     this.notify({ type: "connect", time: Date.now(), device });
     this.emit("vite:client:connect", undefined, connection.client);
