@@ -14,6 +14,7 @@ pub fn set_env(env: &crate::style::Env) {
     });
     taffy::util::set_layout_units(units());
     WHOLE_LINES.set(env.profile == crate::style::Profile::Ios);
+    crate::apple::set_env(env);
 }
 
 pub fn whole_lines() -> bool {

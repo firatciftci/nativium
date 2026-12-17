@@ -115,6 +115,7 @@ private let measureView: SnMeasureView = {
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     super.init(frame: .zero)
     sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
+    AppleColors.apply(to: core)
     textEngine.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
@@ -279,6 +280,7 @@ private let measureView: SnMeasureView = {
     sn_core_free(core)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
+    AppleColors.apply(to: core)
     engine = makeEngine()
     renderer.reset()
     accessibility.reset()
@@ -371,6 +373,7 @@ private let measureView: SnMeasureView = {
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
     textEngine.scale = max(traitCollection.displayScale, 1)
+    textEngine.contentSize = Self.category(for: next.font_scale)
     let previous = env?.scale
     env = next
     sn_core_set_env(core, next)

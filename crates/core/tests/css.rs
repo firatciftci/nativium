@@ -2290,6 +2290,24 @@ fn the_platform_media_feature_follows_the_profile() {
 }
 
 #[test]
+fn ios_reports_a_p3_screen_as_safari_does() {
+    use nativium_core::style::{Profile, media_matches};
+    let ios = Env {
+        profile: Profile::Ios,
+        ..Env::default()
+    };
+    for (query, expected) in [
+        ("(color-gamut)", true),
+        ("(color-gamut: srgb)", true),
+        ("(color-gamut: p3)", true),
+        ("(color-gamut: rec2020)", false),
+        ("(color-gamut: other)", false),
+    ] {
+        assert_eq!(media_matches(query, &ios), expected, "{query}");
+    }
+}
+
+#[test]
 fn internal_media_features_match_only_in_the_user_agent_sheet() {
     use nativium_core::style::media_matches;
     let mut b = Builder::new();
@@ -2867,4 +2885,153 @@ fn background_attachment_places_layers_against_the_viewport_and_the_scrolled_con
         sn_commit_free(commit);
         sn_core_free(core);
     }
+}
+
+fn profiled(b: &Builder, env: Env) -> Core {
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        ..env
+    });
+    core.apply(&b.words, &b.strings).expect("ops apply");
+    core
+}
+
+#[test]
+fn apple_system_colors_resolve_on_ios_as_in_safari() {
+    use nativium_core::style::Profile;
+    let mut b = Builder::new();
+    b.sheet(
+        ".l { color: -apple-system-secondary-label; background-color: -apple-system-opaque-fill; }
+         .d { color-scheme: dark; color: -apple-system-blue; border-top-color: -APPLE-SYSTEM-separator; }
+         .f { color: rgb(1, 2, 3); color: -apple-system-tertiary-fill; background-color: -apple-system-quinary-label; }
+         @supports (color: -apple-system-label) { .s { width: 7px; } }",
+    );
+    let light = b.element(BODY, "div", &[("class", "l")]);
+    let dark = b.element(BODY, "div", &[("class", "d")]);
+    let fill = b.element(BODY, "div", &[("class", "f")]);
+    let supports = b.element(BODY, "div", &[("class", "s")]);
+    let ios = Env {
+        profile: Profile::Ios,
+        ..Env::default()
+    };
+    let mut core = profiled(&b, ios);
+    assert_eq!(value(&mut core, light, "color"), "rgba(60, 60, 67, 0.6)");
+    assert_eq!(
+        value(&mut core, light, "background-color"),
+        "rgb(228, 228, 229)"
+    );
+    assert_eq!(value(&mut core, dark, "color"), "rgb(0, 145, 255)");
+    assert_eq!(
+        value(&mut core, dark, "border-top-color"),
+        "rgba(84, 84, 88, 0.5)"
+    );
+    assert_eq!(value(&mut core, fill, "color"), "rgb(1, 2, 3)");
+    assert_eq!(
+        value(&mut core, fill, "background-color"),
+        "rgba(0, 0, 0, 0)"
+    );
+    assert_eq!(value(&mut core, supports, "width"), "7px");
+    let mut contrast = profiled(
+        &b,
+        Env {
+            more_contrast: true,
+            ..ios
+        },
+    );
+    assert_eq!(
+        value(&mut contrast, light, "color"),
+        "rgba(60, 60, 67, 0.8)"
+    );
+    assert_eq!(value(&mut contrast, dark, "color"), "rgb(92, 184, 255)");
+    let mut android = profiled(
+        &b,
+        Env {
+            profile: Profile::Android,
+            ..Env::default()
+        },
+    );
+    assert_eq!(value(&mut android, light, "color"), "rgb(0, 0, 0)");
+    assert_eq!(value(&mut android, supports, "width"), "384px");
+}
+
+#[test]
+fn apple_text_styles_follow_dynamic_type_on_ios() {
+    use nativium_core::style::Profile;
+    let mut b = Builder::new();
+    b.sheet(
+        ".h { font: bold 30px serif; line-height: 3; font: -apple-system-headline; }
+         .b { font: -apple-system-body; }
+         .t { font: -apple-system-title4; }
+         .x { font: 10px serif; font: -apple-system-body serif; font-size: -apple-system-body; }",
+    );
+    let headline = b.element(BODY, "div", &[("class", "h")]);
+    let body = b.element(BODY, "div", &[("class", "b")]);
+    let title = b.element(BODY, "div", &[("class", "t")]);
+    let invalid = b.element(BODY, "div", &[("class", "x")]);
+    let ios = Env {
+        profile: Profile::Ios,
+        ..Env::default()
+    };
+    let mut core = profiled(&b, ios);
+    assert_eq!(
+        value(&mut core, headline, "font-family"),
+        "UICTFontTextStyleHeadline"
+    );
+    assert_eq!(value(&mut core, headline, "font-size"), "17px");
+    assert_eq!(value(&mut core, headline, "font-weight"), "590");
+    assert_eq!(value(&mut core, headline, "line-height"), "normal");
+    assert_eq!(value(&mut core, body, "font-weight"), "400");
+    assert_eq!(value(&mut core, title, "font-size"), "38px");
+    assert_eq!(value(&mut core, title, "font-weight"), "860");
+    assert_eq!(value(&mut core, invalid, "font-size"), "10px");
+    let mut large = profiled(
+        &b,
+        Env {
+            font_scale: 2.816_667,
+            ..ios
+        },
+    );
+    assert_eq!(value(&mut large, body, "font-size"), "53px");
+    assert_eq!(value(&mut large, title, "font-size"), "38px");
+    let mut small = profiled(
+        &b,
+        Env {
+            font_scale: 0.863_333,
+            ..ios
+        },
+    );
+    assert_eq!(value(&mut small, headline, "font-size"), "14px");
+    let mut android = profiled(
+        &b,
+        Env {
+            profile: Profile::Android,
+            ..Env::default()
+        },
+    );
+    assert_eq!(value(&mut android, body, "font-size"), "16px");
+}
+
+#[test]
+fn the_system_sheet_sets_agent_custom_properties() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".a { color: var(--md-sys-color-primary); } .b { --md-sys-color-primary: rgb(1, 2, 3); }",
+    );
+    let a = b.element(BODY, "div", &[("class", "a")]);
+    let dark = b.element(
+        BODY,
+        "div",
+        &[("class", "a"), ("style", "color-scheme: dark")],
+    );
+    let author = b.element(BODY, "div", &[("class", "a b")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, a, "color"), "rgb(0, 0, 0)");
+    core.set_system_sheet(":root { --md-sys-color-primary: light-dark(#6750a4, #d0bcff); }");
+    assert_eq!(value(&mut core, a, "color"), "rgb(103, 80, 164)");
+    assert_eq!(value(&mut core, dark, "color"), "rgb(208, 188, 255)");
+    assert_eq!(value(&mut core, author, "color"), "rgb(1, 2, 3)");
+    core.set_system_sheet("");
+    assert_eq!(value(&mut core, a, "color"), "rgb(0, 0, 0)");
 }
