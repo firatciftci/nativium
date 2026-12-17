@@ -1166,6 +1166,7 @@ public class NativiumView @JvmOverloads public constructor(
     transitions.scrolled()
     for (view in proxied) (view.parent as? View)?.invalidate()
     host.scroll(box.nodeId, box.cssX(density), box.cssY(density))
+    tracks.scrolled(box.nodeId, box.cssX(density), box.cssY(density))
     accessibility.scrolled(box.nodeId)
     frameObservers()
     if (touching && !programmatic && pressed != NodeView.NONE) release()

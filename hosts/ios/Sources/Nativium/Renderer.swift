@@ -255,7 +255,8 @@ final class Renderer {
     var repinned: Array<UInt32> = []
     for index in 0..<sn_commit_pin_count(commit) {
       var id: UInt32 = 0
-      pins[id] = sn_commit_pin(commit, index, &id).map(Pin.init)
+      let pin = sn_commit_pin(commit, index, &id).map(Pin.init)
+      pins[id] = pin
       repinned.append(id)
     }
 
@@ -388,8 +389,13 @@ final class Renderer {
     isBusy = false
   }
 
+  func scrollOffset(_ id: UInt32) -> CGPoint {
+    scrolls[id] ?? .zero
+  }
+
   func scroll(_ id: UInt32, to offset: CGPoint) {
     if offset == .zero { scrolls[id] = nil } else { scrolls[id] = offset }
+    compositor.scrolled(id, renderer: self)
     guard !isBusy, !pins.isEmpty else { return }
     var moved: Array<Entry> = []
     for id in pins.keys {

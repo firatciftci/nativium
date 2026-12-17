@@ -1,3 +1,10 @@
+import type {
+  CaptureDevice,
+  CaptureRequest,
+  MediaStreamTrack,
+  TrackHost,
+  TrackInit,
+} from "#web/mediastream";
 import { nativeHost } from "#connection";
 import { hasFamily, useFamily } from "#native/linked";
 import {
@@ -15,14 +22,7 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
-import type {
-  CaptureDevice,
-  CaptureRequest,
-  MediaStreamTrack,
-  TrackHost,
-  TrackInit,
-} from "./mediastream.ts";
-import { MediaStream, trackFromHost, tracks } from "./mediastream.ts";
+import { MediaStream, trackFromHost, tracks } from "#web/mediastream";
 
 type Dict = Record<string, unknown>;
 type Kind = "audio" | "video";
@@ -1092,20 +1092,15 @@ function permissions(found: TrackHost): void {
     });
 }
 
-export function installMediaDevices(): Record<string, unknown> {
-  if (!hasFamily("media-capture")) return {};
-  return {
-    get mediaDevices() {
-      if (installed.devices != null) return installed.devices;
-      const made = new MediaDevices(INTERNAL);
-      installed.devices = made;
-      const found = (globalThis as { __nativium?: { tracks?: TrackHost } })
-        .__nativium?.tracks;
-      if (found != null) {
-        permissions(found);
-        watch(made);
-      }
-      return made;
-    },
-  };
+export function getMediaDevices(): MediaDevices {
+  if (installed.devices != null) return installed.devices;
+  const made = new MediaDevices(INTERNAL);
+  installed.devices = made;
+  const found = (globalThis as { __nativium?: { tracks?: TrackHost } })
+    .__nativium?.tracks;
+  if (found != null) {
+    permissions(found);
+    watch(made);
+  }
+  return made;
 }

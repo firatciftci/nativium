@@ -8,7 +8,11 @@ import { emitWorkers } from "#workers";
 type Hooks = {
   buildStart: () => void;
   load: (id: string) => Promise<unknown>;
-  generateBundle: (this: { emitFile: (file: Asset) => void }) => Promise<void>;
+  generateBundle: (
+    this: { emitFile: (file: Asset) => void },
+    options: object,
+    bundle: object,
+  ) => Promise<void>;
 };
 type Asset = { fileName: string; source: string | Uint8Array };
 
@@ -24,7 +28,7 @@ async function emitted(): Promise<Map<string, string>> {
   const plugin = lazyParts("es2024") as Plugin & Hooks;
   plugin.buildStart();
   await plugin.load(PARTS);
-  await plugin.generateBundle.call({ emitFile });
+  await plugin.generateBundle.call({ emitFile }, {}, {});
   await emitWorkers(
     { emitFile },
     {

@@ -1,6 +1,7 @@
 use super::timing::{Direction, Timing};
 use super::{Animation, Base, Engine, Pending};
 use crate::style::ComputedStyle;
+use crate::timeline::Progress;
 use crate::tree::NodeId;
 
 pub const TRANSFORM: u8 = 0;
@@ -79,6 +80,15 @@ pub struct Sampler<'a> {
 }
 
 impl Sampler<'_> {
+    pub fn scrolled(&mut self, now: f64, progress: &[(usize, Option<Progress>)]) -> ComputedStyle {
+        for &(i, at) in progress {
+            if let Some(scroll) = self.engine.animations[i].scroll.as_mut() {
+                scroll.progress = at;
+            }
+        }
+        self.at(now)
+    }
+
     pub fn at(&mut self, now: f64) -> ComputedStyle {
         let mut out = self.base.style.clone();
         self.engine
@@ -186,6 +196,49 @@ impl Engine {
             }
         };
         Some((span, Key(entries)))
+    }
+
+    pub fn scroll_composited(&self, id: NodeId, group_id: u8) -> Option<(Vec<usize>, Key)> {
+        if self.animates_custom(id) {
+            return None;
+        }
+        let mut indices = Vec::new();
+        let mut entries = Vec::new();
+        for (i, a) in self
+            .animations
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.target == Some(id) && !a.removed)
+        {
+            if !a.properties().any(|name| group(name) == Some(group_id)) {
+                continue;
+            }
+            let scroll = a.scroll.as_ref()?;
+            if !a.resolved
+                || a.pending != Pending::None
+                || a.start_time.is_none()
+                || a.hold_time.is_some()
+                || scroll.progress.is_none()
+                || !a.properties().all(|name| group(name).is_some())
+            {
+                return None;
+            }
+            indices.push(i);
+            entries.push(Entry {
+                id: a.id,
+                revision: a.revision,
+                start: a.start_time,
+                hold: a.hold_time,
+                rate: a.rate,
+                pending: a.pending,
+                timing: a.timing.clone(),
+            });
+        }
+        (!indices.is_empty()).then_some((indices, Key(entries)))
+    }
+
+    pub fn scroll_progress(&self, i: usize) -> Option<Progress> {
+        self.animations[i].scroll.as_ref()?.progress
     }
 
     pub fn plays_on_host(&self, id: NodeId, exported: impl Fn(u8) -> bool) -> bool {

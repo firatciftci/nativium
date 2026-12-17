@@ -1,30 +1,27 @@
+import type { CanvasSource, Rgba } from "#web/canvas-sources";
 import { nativeHost } from "#connection";
-import { commands, OP } from "./canvas-commands.ts";
+import { commands, OP } from "#web/canvas-commands";
+import {
+  addImageSource,
+  decodeImage,
+  focusRings,
+  parseColor,
+  resolvers,
+} from "#web/canvas-sources";
 import {
   dispatch,
   DOMException,
   EventTarget,
   trust,
   withEventHandlers,
-} from "./events.ts";
-import { Blob, blobBytes } from "./form-data.ts";
-import {
-  DOMMatrix,
-  DOMMatrixReadOnly,
-  DOMPoint,
-  DOMPointReadOnly,
-  DOMQuad,
-  DOMRect,
-  DOMRectList,
-  DOMRectReadOnly,
-  matrixInit,
-} from "./geometry.ts";
-import { registerHostType } from "./host-types.ts";
-import { idl, illegal, mixin, slotted } from "./idl.ts";
-import { part } from "./parts.ts";
+} from "#web/events";
+import { Blob, blobBytes } from "#web/form-data";
+import { DOMMatrix, matrixInit } from "#web/geometry";
+import { registerHostType } from "#web/host-types";
+import { idl, illegal, mixin, slotted } from "#web/idl";
+import { part } from "#web/parts";
 
 type Matrix = [number, number, number, number, number, number];
-type Rgba = [number, number, number, number];
 type Paint = CanvasGradient | CanvasPattern | { color: string; rgba: Rgba };
 
 const INTERNAL = Symbol("canvas");
@@ -33,21 +30,12 @@ function illegalConstructor(name: string): TypeError {
   return new TypeError(`Failed to construct '${name}': Illegal constructor`);
 }
 
-export type CanvasSource = {
-  kind: "image" | "canvas";
-  id: number;
-  width: number;
-  height: number;
-};
-
 export type SurfaceOwner = {
   fontBase: () => number;
   direction: () => "ltr" | "rtl";
   color: () => string;
   presented?: (isChanged: boolean) => void;
 };
-
-type Resolver = (value: object) => CanvasSource | null | undefined;
 
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 const parsedFonts = new Map<string, string>();
@@ -143,8 +131,6 @@ const SOURCE_TYPES =
 const BASE64 =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-const resolvers: Array<Resolver> = [];
-const colors = new Map<string, Rgba | "current" | null>();
 const releases =
   typeof FinalizationRegistry === "function"
     ? new FinalizationRegistry<[number, number]>(([code, id]) => {
@@ -220,55 +206,6 @@ function encodeBase64(bytes: Uint8Array): string {
   return out;
 }
 
-function decodeBase64(text: string): Uint8Array<ArrayBuffer> {
-  const clean = text.replaceAll(/[^\w+/\-]/g, "");
-  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
-  let length = 0;
-  let buffer = 0;
-  let bits = 0;
-  for (const character of clean) {
-    let value = BASE64.indexOf(character);
-    if (character === "-") value = 62;
-    else if (character === "_") value = 63;
-    buffer = (buffer << 6) | value;
-    bits += 6;
-    if (bits < 8) continue;
-
-    bits -= 8;
-    out[length++] = (buffer >> bits) & 0xff;
-  }
-  return out.slice(0, length);
-}
-
-export function dataURLBytes(url: string): Uint8Array<ArrayBuffer> | null {
-  const comma = url.indexOf(",");
-  if (comma === -1 || !url.startsWith("data:")) return null;
-  const header = url.slice(5, comma);
-  const body = url.slice(comma + 1);
-  if (header.endsWith(";base64")) return decodeBase64(body);
-  return new TextEncoder().encode(decodeURIComponent(body));
-}
-
-export function parseColor(text: string): Rgba | "current" | null {
-  const cached = colors.get(text);
-  if (cached !== undefined) return cached;
-  const values = commands.numbers(OP.parseColor, [commands.string(text)]);
-  const parsed =
-    values[0] === 1
-      ? ([
-          values[1] ?? 0,
-          values[2] ?? 0,
-          values[3] ?? 0,
-          values[4] ?? 1,
-        ] as Rgba)
-      : values[0] === 2
-        ? "current"
-        : null;
-  if (colors.size > 1024) colors.clear();
-  colors.set(text, parsed);
-  return parsed;
-}
-
 function serializeColor([r, g, b, a]: Rgba): string {
   const channel = (value: number): number => Math.round(value * 255);
   const level = Math.round(a * 255);
@@ -290,10 +227,6 @@ function resolveColor(text: string, owner: SurfaceOwner | null): Rgba | null {
   const inherited = owner?.color() ?? "black";
   const resolved = parseColor(inherited);
   return resolved === "current" || resolved == null ? [0, 0, 0, 1] : resolved;
-}
-
-export function addImageSource(resolver: Resolver): void {
-  resolvers.push(resolver);
 }
 
 function resolveSource(
@@ -2057,11 +1990,6 @@ class BaseContext {
   }
 }
 
-export const focusRings = {
-  isElement: (_value: unknown): boolean => false,
-  isFocused: (_element: unknown, _canvas: unknown): boolean => false,
-};
-
 export class CanvasRenderingContext2D {
   constructor(surface?: Surface, settings: Record<string, unknown> = {}) {
     attachPainter(this, surface, settings, "CanvasRenderingContext2D");
@@ -2402,17 +2330,6 @@ async function bytesOf(blob: Blob): Promise<Uint8Array> {
   return blobBytes(blob);
 }
 
-export function decodeImage(
-  bytes: Uint8Array,
-): { id: number; width: number; height: number } | null {
-  const copy = bytes.buffer.slice(
-    bytes.byteOffset,
-    bytes.byteOffset + bytes.byteLength,
-  ) as ArrayBuffer;
-  const [id = 0, width = 0, height = 0] = commands.numbers(OP.decode, [], copy);
-  return id === 0 ? null : { id, width, height };
-}
-
 type BitmapOptions = {
   imageOrientation?: string;
   resizeWidth?: number;
@@ -2509,24 +2426,4 @@ async function createImageBitmap(
   return new ImageBitmap(INTERNAL, id, width, height);
 }
 
-export const canvasGlobals = {
-  CanvasRenderingContext2D,
-  OffscreenCanvasRenderingContext2D,
-  ImageBitmapRenderingContext,
-  CanvasGradient,
-  CanvasPattern,
-  ImageData,
-  ImageBitmap,
-  OffscreenCanvas,
-  Path2D,
-  TextMetrics,
-  DOMMatrix,
-  DOMMatrixReadOnly,
-  DOMPoint,
-  DOMPointReadOnly,
-  DOMQuad,
-  DOMRect,
-  DOMRectList,
-  DOMRectReadOnly,
-  createImageBitmap,
-};
+export { createImageBitmap, Path2D };

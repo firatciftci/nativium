@@ -59,6 +59,7 @@ pub struct Committed {
     nodes: HashMap<u32, Arc<SnNodeData>>,
     snaps: HashMap<u32, Arc<SnSnap>>,
     pins: HashMap<u32, Arc<SnPin>>,
+    requests: Vec<(u32, [f32; 2])>,
     reader: Reader,
 }
 
@@ -88,6 +89,7 @@ pub struct SnCommit {
     a11y_full: bool,
     snaps: Vec<(u32, Option<Arc<SnSnap>>)>,
     pins: Vec<(u32, Option<Arc<SnPin>>)>,
+    scrolls: Vec<(u32, [f32; 2])>,
 }
 
 unsafe impl Send for PaintPart {}
@@ -275,13 +277,7 @@ fn reused<T: ?Sized>(
         .and_then(part)
 }
 
-fn data_of(
-    core: &mut Core,
-    frames: &Frames,
-    node: &mut SnNode,
-    previous: Option<&SnNodeData>,
-) -> SnNodeData {
-    let id = node.id;
+fn own(node: &mut SnNode) -> Vec<Box<str>> {
     let mut strings = Vec::new();
     node.tag = keep(&mut strings, node.tag);
     node.text = keep(&mut strings, node.text);
@@ -290,6 +286,17 @@ fn data_of(
     node.font.features = keep(&mut strings, node.font.features);
     node.placeholder_font.family = keep(&mut strings, node.placeholder_font.family);
     node.placeholder_font.features = keep(&mut strings, node.placeholder_font.features);
+    strings
+}
+
+fn data_of(
+    core: &mut Core,
+    frames: &Frames,
+    node: &SnNode,
+    strings: Vec<Box<str>>,
+    previous: Option<&SnNodeData>,
+) -> SnNodeData {
+    let id = node.id;
     let keys = [
         node.effects_key,
         node.svg,
@@ -446,16 +453,18 @@ pub fn commit(
         a11y_full: false,
         snaps: Vec::new(),
         pins: Vec::new(),
+        scrolls: Vec::new(),
     };
     if changes {
         frames.collect(core);
         out.nodes = frames.nodes.clone();
         out.data.reserve(out.nodes.len());
-        for node in &mut out.nodes {
+        let owned: Vec<Vec<Box<str>>> = out.nodes.iter_mut().map(own).collect();
+        for (node, strings) in out.nodes.iter().zip(owned) {
             let previous = committed
                 .as_deref()
                 .and_then(|committed| committed.nodes.get(&node.id).cloned());
-            let data = Arc::new(data_of(core, frames, node, previous.as_deref()));
+            let data = Arc::new(data_of(core, frames, node, strings, previous.as_deref()));
             if let Some(committed) = committed.as_deref_mut() {
                 committed.nodes.insert(node.id, data.clone());
             }
@@ -484,6 +493,8 @@ pub fn commit(
             .map(|track| SnTrack {
                 node: track.node,
                 property: track.property,
+                scroller: track.scroller,
+                vertical: track.vertical,
                 count: track.times.len() as u32,
                 times: track.times.as_ptr(),
                 values: track.values.as_ptr(),
@@ -515,13 +526,50 @@ pub unsafe extern "C" fn sn_core_commit(
         committed,
         ..
     } = unsafe { &mut *core };
-    Box::into_raw(Box::new(commit(
-        core,
-        frames,
-        Some(committed),
-        changes,
-        tracks,
-    )))
+    let mut out = commit(core, frames, Some(&mut *committed), changes, tracks);
+    if changes {
+        out.scrolls = std::mem::take(&mut committed.requests);
+    }
+    Box::into_raw(Box::new(out))
+}
+
+/// # Safety
+/// `core` must be live. Scrolls `id` to `x`, `y` for script at once, and asks the host to scroll
+/// its view there when it applies the next commit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_request_scroll(core: *mut SnCore, id: u32, x: f32, y: f32) {
+    let SnCore {
+        core, committed, ..
+    } = unsafe { &mut *core };
+    core.set_scroll(id, x, y);
+    committed.requests.retain(|(other, _)| *other != id);
+    committed.requests.push((id, [x, y]));
+}
+
+/// # Safety
+/// `commit` must be live. Counts the scrolls that script asked for since the previous commit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_scroll_count(commit: *const SnCommit) -> usize {
+    unsafe { &*commit }.scrolls.len()
+}
+
+/// # Safety
+/// `commit` must be live, `index` below `sn_commit_scroll_count`, and `id` and `out` writable
+/// (`out` for two values). Writes the scroller's id and the offset script asked for.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_scroll(
+    commit: *const SnCommit,
+    index: usize,
+    id: *mut u32,
+    out: *mut f32,
+) {
+    let Some(&(scroller, offset)) = unsafe { &*commit }.scrolls.get(index) else {
+        return;
+    };
+    unsafe {
+        id.write(scroller);
+        std::slice::from_raw_parts_mut(out, 2).copy_from_slice(&offset);
+    }
 }
 
 /// # Safety

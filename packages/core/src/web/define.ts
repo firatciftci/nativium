@@ -13,31 +13,29 @@ export function define(name: string, value: unknown): void {
   });
 }
 
-export function defineFrom<Name extends keyof Parts>(
-  name: Name,
-  globals: Array<keyof Parts[Name]>,
-  shouldReplace = false,
-): void {
-  const names = shouldReplace
-    ? globals
-    : globals.filter((key) => !Reflect.has(globalThis, key));
-  const install = (): void => {
-    const exports = part(name);
+function installer(
+  globals: ReadonlyArray<PropertyKey>,
+  names: ReadonlyArray<PropertyKey>,
+  load: () => object,
+): () => void {
+  return () => {
+    const exports = load();
     for (const key of globals) {
       if (names.includes(key)) Reflect.deleteProperty(globalThis, key);
-      define(String(key), exports[key]);
+      define(String(key), Reflect.get(exports, key));
     }
     exposeInterfaces();
   };
-  if (isPartLoaded(name)) {
-    install();
-    return;
-  }
-  whenPartLoads(name, install);
+}
+
+function defineAccessors(
+  names: ReadonlyArray<PropertyKey>,
+  load: () => void,
+): void {
   for (const key of names)
     Object.defineProperty(globalThis, key, {
-      get: () => {
-        part(name);
+      get: (): unknown => {
+        load();
         return Reflect.get(globalThis, key);
       },
       set: (value: unknown) => {
@@ -49,4 +47,29 @@ export function defineFrom<Name extends keyof Parts>(
       },
       configurable: true,
     });
+}
+
+export function defineFrom<Name extends keyof Parts>(
+  name: Name,
+  globals: Array<keyof Parts[Name]>,
+  shouldReplace = false,
+): void {
+  const names = shouldReplace
+    ? globals
+    : globals.filter((key) => !Reflect.has(globalThis, key));
+  const install = installer(globals, names, () => part(name));
+  if (isPartLoaded(name)) {
+    install();
+    return;
+  }
+  whenPartLoads(name, install);
+  defineAccessors(names, () => part(name));
+}
+
+export function defineLazily(
+  globals: ReadonlyArray<string>,
+  load: () => object,
+): void {
+  const names = globals.filter((key) => !Reflect.has(globalThis, key));
+  defineAccessors(names, installer(globals, names, load));
 }

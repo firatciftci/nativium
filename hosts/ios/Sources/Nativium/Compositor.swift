@@ -5,6 +5,8 @@ import NativiumCore
 final class Compositor {
   private struct Track {
     var node: UInt32
+    var scroller: UInt32?
+    var isVertical: Bool
     var isTransform: Bool
     var times: Array<NSNumber>
     var values: Array<Array<Float>>
@@ -52,6 +54,13 @@ final class Compositor {
     NodeView.watchAnimations()
   }
 
+  func scrolled(_ id: UInt32, renderer: Renderer) {
+    for (key, track) in tracks where track.scroller == id {
+      guard let layer = installed[key] else { continue }
+      install(track, key: key, on: layer, renderer: renderer)
+    }
+  }
+
   private func layer(for track: Track, _ renderer: Renderer) -> CALayer? {
     renderer.entries[track.node]?.view?.layer
   }
@@ -62,6 +71,21 @@ final class Compositor {
       track.isTransform ? NSValue(caTransform3D: Self.transform(values)) : NSNumber(value: values[0] * scale)
     }
     let keyPath = track.isTransform ? "transform" : "opacity"
+    if let scroller = track.scroller {
+      let offset = renderer.scrollOffset(scroller)
+      let position = Double(abs(track.isVertical ? offset.y : offset.x))
+      let scrub = CAKeyframeAnimation(keyPath: keyPath)
+      scrub.values = track.values.map(value)
+      scrub.keyTimes = track.times
+      scrub.calculationMode = .linear
+      scrub.duration = 1
+      scrub.speed = 0
+      scrub.timeOffset = track.period > 0 ? min(max(position / track.period, 0), 1) : 0
+      scrub.fillMode = .both
+      scrub.isRemovedOnCompletion = false
+      layer.add(scrub, forKey: Self.name(key, "period"))
+      return
+    }
     let begin = layer.convertTime(track.begin + lag, from: nil)
     let now = layer.convertTime(CACurrentMediaTime(), from: nil)
 
@@ -110,10 +134,12 @@ final class Compositor {
     let pad = { (tuple: (Float, Float, Float, Float, Float, Float, Float, Float, Float)) in
       Array([tuple.0, tuple.1, tuple.2, tuple.3, tuple.4, tuple.5, tuple.6, tuple.7, tuple.8].prefix(stride))
     }
+    let scroller = raw.scroller == UInt32.max ? nil : raw.scroller
+    let scale: Double = scroller == nil ? 1000 : 1
     return Track(
-      node: raw.node, isTransform: isTransform, times: times, values: values, before: pad(raw.before),
-      after: raw.has_after ? pad(raw.after) : nil, begin: raw.begin / 1000, period: raw.period / 1000,
-      repeatCount: raw.repeat.isInfinite ? .infinity : Float(raw.repeat))
+      node: raw.node, scroller: scroller, isVertical: raw.vertical, isTransform: isTransform, times: times,
+      values: values, before: pad(raw.before), after: raw.has_after ? pad(raw.after) : nil, begin: raw.begin / scale,
+      period: raw.period / scale, repeatCount: raw.repeat.isInfinite ? .infinity : Float(raw.repeat))
   }
 
   private static func transform(_ m: Array<Float>) -> CATransform3D {

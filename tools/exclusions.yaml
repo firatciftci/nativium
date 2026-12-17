@@ -276,6 +276,16 @@
   reason: "On Android emulators whose Chrome draws through SwiftShader, the probe for image-orientation on border-image and mask images allows up to 16 wrong pixels. Chrome there draws the stretched border-image slices at fractional device positions with jagged edges, while the Android host draws them on whole pixels. The mask in the same probe, and every other renderer, compare exactly."
   track: css
 - file: scripts/device-paint.ts
+  match: .rb
+  kind: tolerance
+  reason: "On Android, the ruby probe (53) allows up to 1000 wrong pixels. Chrome on the device rounds a web font's ascent down when it lands on exactly half a device pixel: 5px and 15px Ahem at 2.625x measure 13 and 39 device pixels tall, where Blink's FontMetrics source (SkScalarRoundToScalar rounds half up) and the Android host give 14 and 40. System fonts and the other Ahem sizes match. The probe's 5px annotations hit that case, so each annotation box is 1 device pixel taller than Chrome's, which moves the ruby boxes next to it by that pixel. The ruby text and the boxes' widths compare exactly, and so does every other renderer."
+  track: css
+- file: scripts/device-paint.ts
+  match: .il
+  kind: tolerance
+  reason: "On Android, the initial-letter probe (54) allows up to 160 wrong pixels. Chrome on the device sizes an initial letter to a whole number of device pixels: 2-line Ahem letters at 8, 10, 12, 16, and 20px come out 48, 60, 71, 95, and 119 device pixels wide, where the sizing rule (and Chromium on the Mac and Linux, and the Android host) gives 47.25, 59.06, 70.875, 94.5, and 118.125. In the probe, the letter comes out under a device pixel wider in Chrome, which moves the text beside it. iOS compares exactly."
+  track: css
+- file: scripts/device-paint.ts
   match: .mp
   kind: tolerance
   reason: "On Android emulators whose Chrome draws through SwiftShader, the motion path probe allows up to 30 wrong pixels. Chrome there draws the box that offset-rotate turns by 90 degrees at a fractional device position with antialiased edges, while the Android host draws it on whole pixels. The translated box in the same probe, and every other renderer, compare exactly."

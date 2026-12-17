@@ -1,5 +1,5 @@
 import { binding } from "#binding";
-import type { TrackHost } from "./web/parts/mediastream.ts";
+import type { TrackHost } from "./web/mediastream.ts";
 
 export const trackBinding = binding as {
   tracksTable: () => number;

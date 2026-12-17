@@ -81,7 +81,6 @@ NS_SWIFT_UI_ACTOR
                               title:(NSString *)title NS_SWIFT_NAME(engineDialog(_:message:value:title:));
 - (void)engineFocus:(uint32_t)target;
 - (void)engineBlur:(uint32_t)target;
-- (void)engineScrollTo:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(engineScrollTo(_:x:y:));
 - (void)engineScrollBy:(uint32_t)target dx:(double)dx dy:(double)dy NS_SWIFT_NAME(engineScrollBy(_:dx:dy:));
 - (void)engineType:(uint32_t)target text:(NSString *)text marked:(NSArray<NSString *> *)marked
     NS_SWIFT_NAME(engineType(_:text:marked:));
@@ -153,6 +152,7 @@ NS_SWIFT_UI_ACTOR
 - (void)keyboard:(double)inset;
 @property(nonatomic, readonly) double frameLag;
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(setScroll(_:x:y:));
+- (void)takeScrolls;
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolled(_:x:y:));
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolledNow(_:x:y:));
 - (void)scrollEnded:(uint32_t)target NS_SWIFT_NAME(scrollEnded(_:));
