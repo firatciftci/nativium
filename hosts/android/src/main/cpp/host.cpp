@@ -1148,6 +1148,7 @@ struct Host {
   std::unordered_set<uint32_t> pinned;
   std::unordered_set<uint32_t> reorder;
   std::unordered_set<uint32_t> stale;
+  std::vector<std::vector<uint8_t>> readerUpdates;
   bool syncing = false;
   bool again = false;
   int32_t sentTheme = 0;
@@ -1369,6 +1370,8 @@ struct Host {
     for (size_t i = 0; i < changes.count; ++i) take(changes.nodes[i], sn_commit_node_data(commit, i), images);
     SnIds captures = sn_commit_stale_captures(commit);
     stale.insert(captures.ptr, captures.ptr + captures.len);
+    SnBytes a11y = sn_commit_a11y(commit);
+    if (a11y.len > 0) readerUpdates.emplace_back(a11y.ptr, a11y.ptr + a11y.len);
     for (uint32_t parent : reorder) {
       auto* children = childrenOf(parent);
       if (children == nullptr) continue;
@@ -3219,13 +3222,28 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeKey(JNIEnv* env, j
   return from(handle)->key(static_cast<uint32_t>(id), name);
 }
 
-JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeA11y(JNIEnv* env, jobject, jlong handle,
-                                                                       jboolean full) {
-  SnCore* core = from(handle)->core;
-  SnBytes bytes = full ? sn_core_a11y_tree(core) : sn_core_a11y_changes(core);
-  jbyteArray out = env->NewByteArray(static_cast<jsize>(bytes.len));
-  if (bytes.len > 0) env->SetByteArrayRegion(out, 0, static_cast<jsize>(bytes.len), reinterpret_cast<const jbyte*>(bytes.ptr));
+JNIEXPORT jobjectArray JNICALL Java_dev_nativium_NativeHost_nativeA11y(JNIEnv* env, jobject, jlong handle) {
+  Host* host = from(handle);
+  jobjectArray out = env->NewObjectArray(static_cast<jsize>(host->readerUpdates.size()), env->FindClass("[B"), nullptr);
+  for (size_t i = 0; i < host->readerUpdates.size(); ++i) {
+    const std::vector<uint8_t>& bytes = host->readerUpdates[i];
+    jbyteArray update = env->NewByteArray(static_cast<jsize>(bytes.size()));
+    env->SetByteArrayRegion(update, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<const jbyte*>(bytes.data()));
+    env->SetObjectArrayElement(out, static_cast<jsize>(i), update);
+    env->DeleteLocalRef(update);
+  }
+  host->readerUpdates.clear();
   return out;
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetReader(JNIEnv*, jobject, jlong handle, jboolean on) {
+  Host* host = from(handle);
+  host->readerUpdates.clear();
+  sn_core_set_reader(host->core, on);
+  if (on) {
+    host->pending = true;
+    host->flush();
+  }
 }
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeA11yFind(JNIEnv* env, jobject, jlong handle, jint start,
@@ -3419,7 +3437,8 @@ JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeThemeColor(JNIEnv*, jo
 }
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
-  return argb(sn_core_background_color(from(handle)->core, static_cast<uint32_t>(id)));
+  Node* node = from(handle)->find(static_cast<uint32_t>(id));
+  return node == nullptr ? 0 : argb(node->data.background);
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePieces(JNIEnv* env, jobject, jlong handle, jint id) {
@@ -3472,17 +3491,18 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeSvgFilter(JNIEnv* 
   size_t size = static_cast<size_t>(pixelWidth) * static_cast<size_t>(pixelHeight) * 4;
   if (pixelWidth <= 0 || pixelHeight <= 0 || static_cast<size_t>(env->GetArrayLength(pixels)) != size) return JNI_FALSE;
   jbyte* bytes = env->GetByteArrayElements(pixels, nullptr);
-  bool done = sn_core_svg_filter(from(handle)->core, static_cast<uint32_t>(id), static_cast<uint32_t>(index), x, y, width,
-                                 height, static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight),
-                                 reinterpret_cast<uint8_t*>(bytes));
+  bool done = sn_node_data_svg_filter(from(handle)->dataOf(static_cast<uint32_t>(id)), static_cast<uint32_t>(index), x, y,
+                                      width, height, static_cast<uint32_t>(pixelWidth),
+                                      static_cast<uint32_t>(pixelHeight), reinterpret_cast<uint8_t*>(bytes));
   env->ReleaseByteArrayElements(pixels, bytes, done ? 0 : JNI_ABORT);
   return done ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSvgImage(JNIEnv* env, jobject, jlong handle, jint id,
                                                                             jfloat width, jfloat height) {
-  std::vector<float> values =
-      encodeSvg(sn_core_svg_image(from(handle)->core, static_cast<uint32_t>(id), width, height));
+  SnSvgImage* image = sn_core_svg_image(from(handle)->core, static_cast<uint32_t>(id), width, height);
+  std::vector<float> values = encodeSvg(sn_svg_image_svg(image));
+  sn_svg_image_free(image);
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;

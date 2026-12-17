@@ -741,10 +741,6 @@ pub struct SnSvg {
 
 pub struct SnCore {
     core: Core,
-    svg_commands: Vec<SnSvgCommand>,
-    svg_clips: Vec<SnSvgPath>,
-    svg_stops: Vec<SnStop>,
-    svg_image: crate::vector::DisplayList,
     frames: Frames,
     screen_frames: Option<Frames>,
     value: String,
@@ -758,6 +754,7 @@ pub struct SnCore {
     font_data: Vec<u8>,
     bytes: Vec<u8>,
     committed: Committed,
+    reader: Reader,
 }
 
 #[repr(C)]
@@ -1508,10 +1505,6 @@ pub unsafe extern "C" fn sn_core_new(
             measure,
             carets,
         })),
-        svg_commands: Vec::new(),
-        svg_clips: Vec::new(),
-        svg_stops: Vec::new(),
-        svg_image: crate::vector::DisplayList::default(),
         frames: Frames::default(),
         screen_frames: None,
         value: String::new(),
@@ -1525,6 +1518,7 @@ pub unsafe extern "C" fn sn_core_new(
         font_data: Vec::new(),
         bytes: Vec::new(),
         committed: HashMap::default(),
+        reader: Reader::Off,
     }))
 }
 
@@ -2249,20 +2243,6 @@ pub unsafe extern "C" fn sn_core_matches(
 }
 
 /// # Safety
-/// `core` must be live. Returns the computed background color of `id` whether or not it is
-/// rendered, transparent when `id` has no style.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_background_color(core: *mut SnCore, id: u32) -> SnColor {
-    let core = unsafe { &mut *core };
-    core.core
-        .computed(id)
-        .map_or(Rgba::TRANSPARENT, |style| {
-            style.background_color.resolve(style.color)
-        })
-        .into()
-}
-
-/// # Safety
 /// `core` must be live. The color is transparent when the document has no opaque theme color.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_theme_color(core: *mut SnCore) -> SnColor {
@@ -2575,32 +2555,6 @@ pub unsafe extern "C" fn sn_core_font_coverage(
         len: core.ids.len(),
         valid,
     }
-}
-
-/// # Safety
-/// `core` must be live and `pixels` must hold `width * height` premultiplied RGBA pixels.
-/// The pixels cover the area at `x`, `y` of size `w` by `h`, in the node's own coordinates.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn sn_core_svg_filter(
-    core: *mut SnCore,
-    id: u32,
-    index: u32,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    width: u32,
-    height: u32,
-    pixels: *mut u8,
-) -> bool {
-    if pixels.is_null() {
-        return false;
-    }
-    let core = unsafe { &(*core).core };
-    let pixels =
-        unsafe { std::slice::from_raw_parts_mut(pixels, width as usize * height as usize * 4) };
-    core.svg_filter(id, index as usize, [x, y, w, h], width, height, pixels)
 }
 
 #[derive(Default)]
@@ -3438,39 +3392,6 @@ pub unsafe extern "C" fn sn_border_line(
     true
 }
 
-/// # Safety
-/// `core` must be live. The result stays valid until the next call on `core`. Draws the `svg`
-/// element `id` into a `width` by `height` box, whether or not it is rendered, so that a host
-/// can turn it into an image. `count` is 0 when `id` is not an `svg` element.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_svg_image(
-    core: *mut SnCore,
-    id: u32,
-    width: f32,
-    height: f32,
-) -> SnSvg {
-    let SnCore {
-        core,
-        svg_commands,
-        svg_clips,
-        svg_stops,
-        svg_image,
-        ..
-    } = unsafe { &mut *core };
-    let list = core.svg_image(id, [width, height]);
-    let key = u64::from(list.is_some());
-    *svg_image = list.unwrap_or_default();
-    export_svg(
-        Some(svg_image),
-        &svg_image.commands,
-        [0.0, 0.0],
-        key,
-        svg_commands,
-        svg_clips,
-        svg_stops,
-    )
-}
-
 pub(crate) fn export_svg(
     list: Option<&crate::vector::DisplayList>,
     commands: &[crate::vector::Command],
@@ -3684,20 +3605,6 @@ pub unsafe extern "C" fn sn_core_a11y_tree(core: *mut SnCore) -> SnBytes {
     let core = unsafe { &mut *core };
     let accessibility = core.core.accessibility();
     crate::a11y::wire::tree(accessibility, &mut core.bytes);
-    SnBytes {
-        ptr: core.bytes.as_ptr(),
-        len: core.bytes.len(),
-    }
-}
-
-/// # Safety
-/// `core` must be live. The result stays valid until the next call on `core`. The first call
-/// returns every node; later calls return the nodes added or changed and the IDs removed since.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_a11y_changes(core: *mut SnCore) -> SnBytes {
-    let core = unsafe { &mut *core };
-    let diff = core.core.accessibility_changes();
-    crate::a11y::wire::diff(core.core.accessibility(), &diff, &mut core.bytes);
     SnBytes {
         ptr: core.bytes.as_ptr(),
         len: core.bytes.len(),
