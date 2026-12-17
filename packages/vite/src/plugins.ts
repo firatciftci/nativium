@@ -139,6 +139,7 @@ const DOCUMENT_MODULE = "virtual:nativium/document";
 const PREAMBLE_MODULE = "virtual:nativium/preamble";
 const PREAMBLE_PART = `${PREAMBLE_MODULE}-`;
 const SERVED = "\0nativium-served:";
+const INLINE_CSS_MODULE = "\0nativium-css:";
 const NATIVE_CONDITIONS = [
   "nativium",
   "browser",
@@ -652,7 +653,8 @@ function nativeModules(): Plugin {
       });
       const request = resolved == null ? null : inlineRequest(resolved.id);
       if (request == null) return null;
-      return `\0nativium-css:${encodeURIComponent(request)}.js`;
+      const file = path.posix.basename(request.split("?", 1)[0] ?? request);
+      return `${INLINE_CSS_MODULE}${encodeURIComponent(request)}/${file}.js`;
     },
     async load(id) {
       if (id.endsWith("/vite/dist/client/client.mjs")) {
@@ -669,9 +671,9 @@ function nativeModules(): Plugin {
           `export * from ${JSON.stringify(VITE_CLIENT)};`,
         ].join("\n");
       }
-      if (!id.startsWith("\0nativium-css:")) return null;
+      if (!id.startsWith(INLINE_CSS_MODULE)) return null;
       const request = decodeURIComponent(
-        id.slice("\0nativium-css:".length, -".js".length),
+        id.slice(INLINE_CSS_MODULE.length, id.lastIndexOf("/")),
       );
       const key = withoutInline(request);
       if (this.environment.config.command !== "build")
