@@ -131,6 +131,39 @@ A release app can catch the redirect only on a domain it's associated with. When
 
 Some providers post the result to `window.opener` from their own page instead of redirecting. That never reaches the app, since the system's sign-in browser has no opener. Auth0's popup mode, the popup mode of Google Identity Services, and Firebase's `signInWithPopup()` work this way, so use their redirect modes instead. In headless tests, `app.auth` stands in for the sign-in browser.
 
+### Sign in with Apple
+
+`appleSignIn` from `@nativium/core/native` signs the person in with their Apple Account. It resolves with the same response as Sign in with Apple JS. `authorization` holds the `code`, the `id_token`, and the `state` you passed. `user` holds the person's name and email the first time they sign in to your app.
+
+```ts
+import { appleSignIn } from "@nativium/core/native";
+
+const { authorization, user } = await appleSignIn.signIn({
+  clientId: "com.example.web",
+  redirectURI: "https://example.com/apple/callback",
+  scope: "name email",
+  nonce,
+});
+```
+
+On iOS, the system's Sign in with Apple sheet shows. The build adds the Sign in with Apple entitlement, which your App ID needs to have turned on. Apple issues that `id_token` for the app's bundle ID. Because your server redeems that `code` with the bundle ID as the client ID, it has to accept both the bundle ID and your Services ID.
+
+The Android sign-in browser opens Apple's sign-in page with your Services ID (`clientId`) and the return URL (`redirectURI`), which you registered for it with Apple. Apple posts the result to the return URL. Your server answers that POST with a 303 redirect to `<app id>.auth://apple?` and passes along the form fields it received. The app reads the result from that redirect:
+
+```ts
+export async function POST(request: Request): Promise<Response> {
+  const fields = new URLSearchParams(await request.text());
+  return new Response(null, {
+    status: 303,
+    headers: { location: `com.example.app.auth://apple?${fields}` },
+  });
+}
+```
+
+On the web, `signIn()` loads Sign in with Apple JS from Apple and opens its popup, which means the page's domain has to be one of the Services ID's domains.
+
+When the person cancels, `signIn()` rejects with an `AbortError`. To cancel a sign-in from your code, pass an `AbortSignal` as `signal`. In headless tests, `app.appleSignIn` stands in for the iOS sheet and `app.auth` for the sign-in browser on Android.
+
 ## Back gestures
 
 On iOS, swiping from the left edge of the screen takes the app back, the way Safari does. The page follows your finger, with a picture of the previous page underneath it. If you let go before the page has moved halfway, or flick it back toward the edge, the page returns and nothing fires. If you let go past halfway, or flick toward the right, the page slides off with the system's spring and the app goes back one entry in its session history.

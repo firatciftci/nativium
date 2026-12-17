@@ -8,6 +8,8 @@ These declare [native modules](native-modules) and [native views](native-views) 
 
 ```ts
 import {
+  appleSignIn,
+  AppleSignIn,
   appReview,
   AppReview,
   BundleUpdates,
@@ -25,6 +27,33 @@ import {
   SecureStorage,
   updates,
 } from "@nativium/core/native";
+```
+
+<!-- end generated -->
+
+## AppleSignIn
+
+The class of `appleSignIn`.
+
+<!-- generated: native-AppleSignIn -->
+
+```ts
+export class AppleSignIn {
+  get supported(): boolean;
+  signIn(options?: AppleSignInOptions): Promise<AppleSignInResponse>;
+}
+```
+
+<!-- end generated -->
+
+## appleSignIn
+
+Signs the person in with Sign in with Apple and resolves with the response from Sign in with Apple JS. iOS shows the system sheet. Android and the web run Apple's web flow with `clientId` and `redirectURI`. `supported` is `false` where neither is available (see [Sign in with Apple](web-apis#sign-in-with-apple)).
+
+<!-- generated: native-appleSignIn -->
+
+```ts
+export const appleSignIn: AppleSignIn;
 ```
 
 <!-- end generated -->
@@ -268,6 +297,40 @@ export const updates: BundleUpdates;
 <!-- end generated -->
 
 ## Types
+
+### AppleSignInOptions
+
+The options of `appleSignIn.signIn()`. `clientId` is the Services ID, and `redirectURI` is its return URL (which Apple's web flow needs and iOS ignores). `scope` lists `name` and `email`, separated by a space. The response includes `state` unchanged, and Apple copies `nonce` into the `id_token`.
+
+<!-- generated: native-AppleSignInOptions -->
+
+```ts
+export type AppleSignInOptions = {
+  clientId?: string;
+  redirectURI?: string;
+  scope?: string;
+  state?: string;
+  nonce?: string;
+  signal?: AbortSignal;
+};
+```
+
+<!-- end generated -->
+
+### AppleSignInResponse
+
+What `appleSignIn.signIn()` resolves with, in the shape of Sign in with Apple JS. `user` is there only on the person's first sign-in to the app, and only for the scopes the app asked for.
+
+<!-- generated: native-AppleSignInResponse -->
+
+```ts
+export type AppleSignInResponse = {
+  authorization: { code: string; id_token: string; state?: string };
+  user?: { email?: string; name?: { firstName?: string; lastName?: string } };
+};
+```
+
+<!-- end generated -->
 
 ### Bindable
 

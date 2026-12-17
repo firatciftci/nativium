@@ -239,6 +239,15 @@ export function androidProject(shell: Shell): AndroidProject {
       proguard: android.proguard ?? [],
     },
   };
+  if (shell.linked.families.includes("apple-sign-in"))
+    (project.manifest.intentFilters ??= []).push({
+      actions: ["android.intent.action.VIEW"],
+      categories: [
+        "android.intent.category.DEFAULT",
+        "android.intent.category.BROWSABLE",
+      ],
+      data: [{ scheme: `${shell.id.toLowerCase()}.auth` }],
+    });
   shell.hooks?.android?.(project);
   return project;
 }
@@ -289,7 +298,7 @@ export function manifestOverlay(
   const activity =
     (manifest.intentFilters ?? []).length === 0
       ? ""
-      : `    <activity android:name="dev.nativium.NativiumActivity">\n${(manifest.intentFilters ?? []).map((filter) => intentFilter(filter, " ".repeat(6))).join("")}    </activity>\n`;
+      : `    <activity android:name="dev.nativium.NativiumActivity" android:exported="true">\n${(manifest.intentFilters ?? []).map((filter) => intentFilter(filter, " ".repeat(6))).join("")}    </activity>\n`;
   const components = [
     ...(manifest.services ?? []).map((item) => component("service", item)),
     ...(manifest.receivers ?? []).map((item) => component("receiver", item)),

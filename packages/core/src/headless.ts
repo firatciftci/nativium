@@ -5,6 +5,7 @@ import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessAppReview } from "./headless-app-review.ts";
+import type { HeadlessAppleSignIn } from "./headless-apple-sign-in.ts";
 import type { HeadlessAudioSession } from "./headless-audio-session.ts";
 import type { HeadlessAuth } from "./headless-auth.ts";
 import type { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
@@ -469,6 +470,7 @@ class Headless {
   readonly audioSession: HeadlessAudioSession;
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
+  readonly appleSignIn: HeadlessAppleSignIn;
   readonly appReview: HeadlessAppReview;
   readonly auth: HeadlessAuth;
   readonly digitalGoods: HeadlessDigitalGoods;
@@ -651,6 +653,7 @@ class Headless {
     this.audioSession = web.audioSession;
     this.secureStorage = web.secureStorage;
     this.haptics = web.haptics;
+    this.appleSignIn = web.appleSignIn;
     this.appReview = web.appReview;
     this.auth = web.auth;
     this.digitalGoods = web.digitalGoods;
@@ -1408,6 +1411,7 @@ export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
 export type { HeadlessAppReview } from "./headless-app-review.ts";
+export type { HeadlessAppleSignIn } from "./headless-apple-sign-in.ts";
 export type {
   HeadlessAudioSession,
   HeadlessAudioSessionState,
