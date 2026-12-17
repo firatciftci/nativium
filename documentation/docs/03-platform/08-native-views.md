@@ -174,12 +174,13 @@ On iOS and Android, the element shows the native view. On the web, it calls `ske
 
 ## Style it
 
-Two CSS properties on the element reach the native view:
+Three CSS properties on the element reach the native view:
 
 - `accent-color` tints the control, but with `auto` the control keeps the platform's tint.
-- `color-scheme` picks the control's light or dark look. Because the view takes the element's used color scheme, the control stays light in dark mode on a page that doesn't set `color-scheme`, the way form controls do in a browser.
+- `color-scheme` picks the light or dark look of the control. Because the view takes the element's used color scheme, the control stays light in dark mode on a page that doesn't set `color-scheme`, the way form controls do in a browser.
+- `font-size` scales the control's text. At `medium` (which follows the system text size), the control matches the system's own controls.
 
-On iOS, the view gets them as its `tintColor` and its `overrideUserInterfaceStyle`, which UIKit controls and SwiftUI views follow without any code of yours. On Android, Compose content gets them from the composition, with `isSystemInDarkTheme()` following the element and `LocalNativeStyle.current.accent` holding the accent color (or `null` for `auto`). Material 3 controls take their colors from `MaterialTheme`, so pass the accent to the theme:
+On iOS, the view gets them as its `tintColor`, its `overrideUserInterfaceStyle`, and the Dynamic Type size nearest to the element's font size, which UIKit controls and SwiftUI views follow without any code of yours. On Android, Compose content gets them from the composition: `isSystemInDarkTheme()` follows the element, `LocalDensity` carries the font scale, and `LocalNativeStyle.current.accent` holds the accent color (or `null` for `auto`). Material 3 controls take their colors from `MaterialTheme`, so pass the accent to the theme:
 
 ```kotlin
 val scheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
@@ -198,6 +199,41 @@ The skeleton names its pieces with the `part` attribute and keeps its state in `
 Because the page measures the native view during layout, with the width that the element gets, a view whose height depends on its width comes out right. A `width` or a `height` in CSS wins over the measured size. If the size changes on its own, the native side calls `events.invalidateSize()`.
 
 Everything in a view runs on the main thread, its asynchronous methods included.
+
+## HTML inside a native view
+
+A prop typed `HTMLElement | null` hands an element from the page to the native view, which draws that element and everything inside it. Native code gets a `NativeSurface`, which is a `UIView` on iOS and a `View` on Android. The element leaves the page's flow while the view holds it, and taps, focus, and the screen reader reach it inside the view as they do on the page. The surface takes the width that the native layout gives it and is as tall as the element's content. When that height changes, it calls `onResize`; pass it `events.invalidateSize()`.
+
+```ts
+/// file: src/card.native.ts
+import { defineView } from "@nativium/core/native";
+
+export interface Card {
+  props: { content: HTMLElement | null };
+}
+
+export default defineView<Card>("Card");
+```
+
+```kotlin
+/// file: android/com/example/CardContent.kt
+object CardContent : CardContentSpec {
+  @Composable
+  override fun Content(props: CardProps, events: CardEvents) {
+    val surface = props.content ?: return
+    Card {
+      AndroidView(
+        factory = { surface.apply { onResize = { events.invalidateSize() } } },
+        modifier = Modifier.fillMaxWidth().padding(12.dp),
+      )
+    }
+  }
+}
+```
+
+In `NativeElement`, a prop whose default is `null` holds an element. Its attribute takes an id, as `popovertarget` does, so `<app-card content="note">` draws the element whose id is `note`.
+
+A prop typed `Element | null` points at an element without taking it out of the page. Native code gets a `NativeNode`, and `nativeAnchor(node)` returns the element's frame in window coordinates and the view it's drawn in, for a popover or a menu to point at. `nativePresenter()` returns the view controller on iOS, or the activity on Android, from which a view presents its own controller, dialog, or popup window.
 
 ## On the web
 

@@ -24,6 +24,10 @@ const VIEWS: Record<string, ViewConstructor | undefined> = {
   DataView,
 };
 
+export const nodes: { id: (value: unknown) => number | null } = {
+  id: () => null,
+};
+
 export type Objects = {
   handle: (value: unknown) => number;
   object: (handle: unknown, name: string) => unknown;
@@ -132,6 +136,10 @@ export class Writer {
 
   obj(value: unknown): void {
     this.f64((this.objects ?? { handle: noObjects }).handle(value));
+  }
+
+  node(value: unknown): void {
+    this.f64(nodes.id(value) ?? -1);
   }
 
   blob(value: WebBlob): void {

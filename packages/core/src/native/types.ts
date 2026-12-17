@@ -154,6 +154,7 @@ export type ViewOptions<Spec extends ViewSpec> = {
 export type WireType =
   | { kind: "number" | "int" | "bigint" | "boolean" | "string" | "void" }
   | { kind: "unknown" | "date" | "url" | "blob" | "file" | "signal" }
+  | { kind: "element" | "node" }
   | { kind: "buffer"; view: string }
   | { kind: "enum" | "record" | "union" | "object"; name: string }
   | { kind: "array"; item: WireType }
@@ -255,7 +256,7 @@ export type Descriptor = {
   external?: Record<string, () => { prototype: unknown }>;
   view?: {
     instance: string;
-    props: Array<{ name: string; bindable: string | null }>;
+    props: Array<{ name: string; bindable: string | null; surface?: true }>;
     events: Array<string>;
     methods: Array<string>;
   };

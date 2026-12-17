@@ -400,8 +400,18 @@ internal class Overlays(private val root: NativiumView) {
 
     private fun shadeColor(): Int {
       if (!isModal) return Color.TRANSPARENT
-      val overlay = props.optInt("overlay", NodeView.NONE)
-      val color = if (overlay == NodeView.NONE) Color.TRANSPARENT else root.computedBackground(overlay)
+      val channels = props.optJSONArray("backdrop")
+      val color =
+        if (channels == null || channels.length() < 3) {
+          Color.TRANSPARENT
+        } else {
+          Color.argb(
+            ((if (channels.length() > 3) channels.optDouble(3, 1.0) else 1.0) * 255).toInt(),
+            channels.optInt(0),
+            channels.optInt(1),
+            channels.optInt(2),
+          )
+        }
       return if (count == 0 || current >= props.optInt("fade", 0)) color else Color.TRANSPARENT
     }
 

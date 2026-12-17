@@ -3502,11 +3502,6 @@ JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeThemeColor(JNIEnv*, jo
   return argb(sn_core_theme_color(from(handle)->core));
 }
 
-JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
-  Node* node = from(handle)->find(static_cast<uint32_t>(id));
-  return node == nullptr ? 0 : argb(node->data.background);
-}
-
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePieces(JNIEnv* env, jobject, jlong handle, jint id) {
   SnFloats pieces = sn_node_data_pieces(from(handle)->dataOf(static_cast<uint32_t>(id)));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(pieces.len));

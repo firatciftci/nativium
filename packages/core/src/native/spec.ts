@@ -30,6 +30,8 @@ export type SpecType =
   | { kind: "url" }
   | { kind: "blob" }
   | { kind: "file" }
+  | { kind: "element" }
+  | { kind: "node" }
   | { kind: "buffer"; view: BufferView }
   | { kind: "enum"; name: string }
   | { kind: "record"; name: string }
@@ -279,6 +281,12 @@ class Parser {
       }
       case "AbortSignal": {
         return { kind: "signal" };
+      }
+      case "HTMLElement": {
+        return { kind: "element" };
+      }
+      case "Element": {
+        return { kind: "node" };
       }
       case "Transfer": {
         return arg(0);

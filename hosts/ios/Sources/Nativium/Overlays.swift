@@ -27,60 +27,6 @@ private func node(_ value: Any?) -> UInt32? {
 }
 
 @MainActor
-final class SurfaceView: UIView {
-  let surface: UInt32
-  private unowned let owner: NativiumView
-  private let touches = TouchRecognizer()
-  private var pressed: UInt32?
-
-  init(surface: UInt32, owner: NativiumView) {
-    self.surface = surface
-    self.owner = owner
-    super.init(frame: .zero)
-    isMultipleTouchEnabled = false
-    clipsToBounds = false
-    touches.onBegan = { [weak self] point in
-      guard let self else { return }
-      pressed = owner.press(at: point, surface: surface)
-    }
-    touches.onMoved = { [weak self] point in
-      guard let self, let target = pressed else { return }
-      owner.move(target, to: point)
-    }
-    touches.onEnded = { [weak self] point in
-      guard let self, let target = pressed else { return }
-      pressed = nil
-      owner.release(target, at: point, surface: surface)
-    }
-    addGestureRecognizer(touches)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) is not supported")
-  }
-
-  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    guard self.point(inside: point, with: event) else { return nil }
-    return owner.hitView(at: point, surface: surface) ?? self
-  }
-
-  override var isAccessibilityElement: Bool {
-    get { false }
-    set {}
-  }
-
-  override var accessibilityElements: Array<Any>? {
-    get { owner.accessibility.list(surface) }
-    set {}
-  }
-
-  override func accessibilityPerformEscape() -> Bool {
-    owner.escape(surface)
-  }
-}
-
-@MainActor
 private class Overlay {
   let handle: Double
   let name: String
@@ -114,11 +60,11 @@ private final class SurfaceController: UIViewController, UIAdaptivePresentationC
   UISheetPresentationControllerDelegate, UIPopoverPresentationControllerDelegate
 {
   weak var overlay: Presented?
-  let container: SurfaceView
+  let container: NativeSurface
   let card = UIView()
   let dim = UIView()
 
-  init(container: SurfaceView) {
+  init(container: NativeSurface) {
     self.container = container
     super.init(nibName: nil, bundle: nil)
   }
@@ -181,7 +127,7 @@ private final class SurfaceController: UIViewController, UIAdaptivePresentationC
 @MainActor
 private final class Presented: Overlay {
   let surface: UInt32
-  let container: SurfaceView
+  let container: NativeSurface
   private var controller: SurfaceController?
   private var phase = Phase.pending
   private var isSized = false
@@ -200,7 +146,7 @@ private final class Presented: Overlay {
 
   init(handle: Double, name: String, props: Props, overlays: Overlays, surface: UInt32) {
     self.surface = surface
-    container = SurfaceView(surface: surface, owner: overlays.owner)
+    container = NativeSurface(surface: surface, owner: overlays.owner, isEmbedded: false)
     super.init(handle: handle, name: name, props: props, overlays: overlays)
   }
 
@@ -269,7 +215,13 @@ private final class Presented: Overlay {
   private var isShaded: Bool { name == "sheet" && props["modal"] as? Bool != false }
 
   private var shadeColor: UIColor {
-    let color = node(props["overlay"]).flatMap { overlays.owner.background($0) } ?? .clear
+    let channels = (props["backdrop"] as? Array<Any> ?? []).compactMap(number)
+    let color =
+      channels.count >= 3
+      ? UIColor(
+        red: channels[0] / 255, green: channels[1] / 255, blue: channels[2] / 255,
+        alpha: channels.count > 3 ? channels[3] : 1)
+      : UIColor.clear
     guard !detents.isEmpty else { return color }
     let selected = max(0, Int(number(props["selected"]) ?? 0))
     return selected >= Int(number(props["fade"]) ?? 0) ? color : .clear
@@ -749,7 +701,7 @@ final class ContextMenus: NSObject, UIContextMenuInteractionDelegate {
   func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
   ) -> UIContextMenuConfiguration? {
-    let surface = (interaction.view as? SurfaceView)?.surface ?? noNode
+    let surface = (interaction.view as? NativeSurface)?.surface ?? noNode
     guard let menu = overlays.contextMenu(at: location, surface: surface) else { return nil }
     return UIContextMenuConfiguration(identifier: NSNumber(value: menu.handle), previewProvider: nil) {
       [weak menu] _ in menu?.request()

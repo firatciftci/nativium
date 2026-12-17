@@ -796,7 +796,7 @@ internal class Accessibility(
     val containers = JSONArray()
     val surfaces = listOf(NodeView.NONE) + surfaces().sorted()
     for (surface in surfaces) {
-      val view = if (surface == NodeView.NONE) root else root.overlays.pane(surface) ?: continue
+      val view = if (surface == NodeView.NONE) root else root.surfaceContainer(surface) ?: continue
       val provider = provider(surface, view) ?: continue
       val elements = JSONArray()
       val layout = layout(surface)
