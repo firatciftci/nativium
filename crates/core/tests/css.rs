@@ -2269,6 +2269,33 @@ fn all_resets_every_property_but_direction() {
 }
 
 #[test]
+fn the_platform_media_feature_follows_the_profile() {
+    use nativium_core::style::{Profile, media_matches};
+    for (profile, name, other) in [
+        (Profile::Ios, "ios", "android"),
+        (Profile::Android, "android", "ios"),
+    ] {
+        let env = Env {
+            profile,
+            ..Env::default()
+        };
+        assert!(media_matches(
+            &format!("(-nativium-platform: {name})"),
+            &env
+        ));
+        assert!(!media_matches(
+            &format!("(-nativium-platform: {other})"),
+            &env
+        ));
+        assert!(media_matches(
+            &format!("(not (-nativium-platform: {other})) and (width >= 0)"),
+            &env
+        ));
+        assert!(!media_matches("(-nativium-platform: web)", &env));
+    }
+}
+
+#[test]
 fn internal_media_features_match_only_in_the_user_agent_sheet() {
     use nativium_core::style::media_matches;
     let mut b = Builder::new();

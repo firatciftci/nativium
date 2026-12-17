@@ -5668,7 +5668,9 @@ fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
         "overflow-block" | "overflow-inline" => (MediaValue::Ident("scroll"), false),
         "display-mode" => (MediaValue::Ident("standalone"), false),
         "scan" => (MediaValue::Ident(""), false),
-        "-internal-profile" => (MediaValue::Ident(env.profile.name()), false),
+        "-internal-profile" | "-nativium-platform" => {
+            (MediaValue::Ident(env.profile.name()), false)
+        }
         _ => return None,
     })
 }

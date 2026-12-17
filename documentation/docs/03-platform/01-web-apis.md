@@ -22,6 +22,21 @@ On a phone, your code gets the `document`, `window`, and `navigator` it gets in 
 
 [Web API support](web-api-support) lists every interface and member that Chromium has and shows whether Nativium has each one.
 
+## Checking the platform
+
+Most code shouldn't ask which platform it runs on. Check for the feature you need first, the way you would in a browser. A [native component](native-components) already looks right on each platform. Container queries and viewport-segment queries fit a layout to the space it has. When the app still has to tell the phone apps from the web, it can read two constants:
+
+```ts
+if (!import.meta.env.NATIVIUM_NATIVE) showInstallBanner();
+if (import.meta.env.NATIVIUM_PLATFORM === "ios") showRestorePurchases();
+```
+
+`NATIVIUM_NATIVE` is `true` in the iOS and Android apps, and `NATIVIUM_PLATFORM` is `"ios"`, `"android"`, or `"web"`. Check the operating system last, for store rules and for text that names the platform.
+
+A release build for one platform and the web build replace the constants with their values, so the code for the other platforms drops out of the build. In development, the app reads the values while it runs, because one dev server serves every device at once. In the headless host, they follow the host's profile.
+
+For the types, add `@nativium/vite/client` to `types` in `tsconfig.json`, next to `vite/client`. Apps that `create-nativium` makes already have it.
+
 ## The document
 
 Elements have the attributes, properties, and methods you know, and lists such as `children` are live. Reading a size with `getBoundingClientRect()` or `getComputedStyle()` gives you an up-to-date answer, at about the same cost as in a browser.
