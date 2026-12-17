@@ -51,6 +51,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - These numbers come from the simulator; the owner's phone will show whether the three frameworks cost as much on a device.
 - Prior art checked: Apple's launch-time guidance (load fewer dynamic libraries and defer work until it's needed), React Native 0.76, which made native modules load lazily, and Expo's guide to startup metrics, which names unused native modules as a launch cost.
 - `pnpm dev:check ios|android` is the owner's check on a real phone. It starts `nativium dev --on <phone> --lan` in `tools/dev-check` and checks that the app renders, that a hot update applies without a reload, that Chrome DevTools can inspect the app, and that the QR link connects over Wi-Fi. It also checks that reopening the app connects again. The same script runs on the simulator or emulator under heavy.ts on sn-ios and sn-android. On iOS, it passes the link to the dev app as the `-nativiumLink` launch argument, because `simctl openurl` stops at an "Open in" prompt. On Android, it opens the link with `am start -a android.intent.action.VIEW`.
+### 2026-12-17: SVG shapes with listeners
+
+- An untitled SVG shape with a click listener (`rect`, `circle`, `path`, and the other basic shapes, or `use`) is a `graphics-symbol` in the core, as in Chromium. iOS exposes it as an image, as Safari does, and Android keeps an unnamed one out of the reading order, as Chrome does.
+- Safari also exposes shapes that have only pointer or mouse listeners, but Chromium doesn't. The core builds one tree for both platforms, which the oracle checks against Chromium, so those shapes stay out on iOS. Revisit this only if a real app shows the difference.
 
 ### 2026-12-16: maplibre-gl measured against Safari
 
