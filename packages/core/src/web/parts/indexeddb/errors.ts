@@ -1,3 +1,4 @@
+import type { IDBErrorCode } from "#web/idb-errors";
 import {
   IDBCursor,
   IDBDatabase,
@@ -9,9 +10,8 @@ import {
   IDBRequest,
   IDBTransaction,
 } from "#vendor/fake-indexeddb/index.js";
-import type { IDBErrorCode } from "./idb-errors.ts";
-import { forStorage } from "./clone.ts";
-import { DOMException } from "./events.ts";
+import { forStorage } from "#web/clone";
+import { DOMException } from "#web/events";
 import {
   checkDurability,
   DIRECTIONS,
@@ -25,7 +25,7 @@ import {
   missingArguments,
   reading,
   setting,
-} from "./idb-errors.ts";
+} from "#web/idb-errors";
 
 type Site = {
   owner: string;

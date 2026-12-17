@@ -15,7 +15,7 @@ import {
   remoteStream,
   removeRemoteTrack,
   trackFromHost,
-} from "#web/parts/mediastream";
+} from "#web/mediastream";
 import type { RTCDTMFSender } from "./dtmf.ts";
 import type { RTCRtpScriptTransform } from "./encoded.ts";
 import type { RTCStatsReport } from "./stats.ts";

@@ -8,6 +8,7 @@ export function nodeIdOf(element: object | null): number | null {
 }
 
 export const VIEW_ATTRIBUTE = "data-nativium-view";
+export const SURFACE_ATTRIBUTE = "data-nativium-surface";
 
 const listeners = new Map<number, NativeListener>();
 const views = new Map<number, NativeView>();

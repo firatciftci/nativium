@@ -1,7 +1,9 @@
+import type * as xpath from "./parts/xpath.ts";
 import "./early-globals.ts";
+import * as canvas from "./parts/canvas.ts";
 import * as capture from "./parts/capture.ts";
 import * as eventsource from "./parts/eventsource.ts";
-import * as mediastream from "./parts/mediastream.ts";
+import * as indexeddb from "./parts/indexeddb.ts";
 import * as mse from "./parts/mse.ts";
 import * as recorder from "./parts/recorder.ts";
 import * as streams from "./parts/streams.ts";
@@ -15,9 +17,10 @@ import * as webgpu from "./parts/webgpu.ts";
 import * as webrtc from "./parts/webrtc.ts";
 
 const PARTS = {
+  canvas,
   capture,
   eventsource,
-  mediastream,
+  indexeddb,
   mse,
   recorder,
   streams,
@@ -31,14 +34,30 @@ const PARTS = {
   webrtc,
 };
 
-export type Parts = typeof PARTS;
+type DomParts = { xpath: typeof xpath };
 
-export function part<Name extends keyof Parts>(name: Name): Parts[Name] {
-  return PARTS[name];
+export type Parts = typeof PARTS & DomParts;
+
+function domParts(): Partial<DomParts> {
+  return (Reflect.get(globalThis, Symbol.for("nativium.domParts")) ??
+    {}) as Partial<DomParts>;
 }
 
-export function isPartLoaded(_name: keyof Parts): boolean {
-  return true;
+export function registerDomParts(parts: DomParts): void {
+  Reflect.set(globalThis, Symbol.for("nativium.domParts"), parts);
+}
+
+export function part<Name extends keyof Parts>(name: Name): Parts[Name] {
+  const parts = (
+    Object.hasOwn(PARTS, name) ? PARTS : domParts()
+  ) as Partial<Parts>;
+  const found = parts[name];
+  if (found == null) throw new Error(`the ${name} part has not loaded`);
+  return found;
+}
+
+export function isPartLoaded(name: keyof Parts): boolean {
+  return Object.hasOwn(PARTS, name) || Object.hasOwn(domParts(), name);
 }
 
 export function whenPartLoads(_name: keyof Parts, _loaded: () => void): void {}

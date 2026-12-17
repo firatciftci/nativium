@@ -463,7 +463,8 @@ final class Renderer {
   }
 
   private func embed(_ view: NodeView, _ node: Node) {
-    view.embed(owner.embedded(node.id), accent: node.accent.cgColor, isDark: node.isDark)
+    view.embed(
+      owner.embedded(node.id), accent: node.accent.cgColor, isDark: node.isDark, fontSize: node.textStyle.size)
   }
 
   func attachSurface(_ id: UInt32) {

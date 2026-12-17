@@ -1,3 +1,5 @@
+import type { DataStore, Entry, StoreOp } from "#web/data-store";
+import type { Key } from "#web/keys";
 import {
   IDBCursor,
   IDBCursorWithValue,
@@ -12,14 +14,12 @@ import {
   IDBTransaction,
   IDBVersionChangeEvent,
 } from "#vendor/fake-indexeddb/index.js";
-import type { DataStore, Entry, StoreOp } from "./data-store.ts";
-import type { Key } from "./keys.ts";
-import { deserialize, serialize } from "./clone.ts";
-import { successor } from "./data-store.ts";
-import { domStringList } from "./dom-string-list.ts";
-import { idbError } from "./idb-errors.ts";
-import { failures, translateErrors } from "./indexeddb-errors.ts";
-import { encodeKey, fromCodeUnits, KeyBuilder, KeyReader } from "./keys.ts";
+import { deserialize, serialize } from "#web/clone";
+import { successor } from "#web/data-store";
+import { domStringList } from "#web/dom-string-list";
+import { idbError } from "#web/idb-errors";
+import { encodeKey, fromCodeUnits, KeyBuilder, KeyReader } from "#web/keys";
+import { failures, translateErrors } from "./errors.ts";
 
 type RawRecord = { key: Key; value: unknown };
 type KeyRange = {

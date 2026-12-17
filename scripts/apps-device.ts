@@ -365,7 +365,16 @@ const APPS: Record<string, App> = {
               "true",
             ),
             shows('document.querySelector("native-volume").label', "Volume"),
+            shows(
+              '(() => { const action = document.querySelector("native-action"); action.style.fontSize = ""; action.text = "Send"; const before = action.getBoundingClientRect(); action.style.fontSize = "32px"; const larger = action.getBoundingClientRect(); action.text = "Send the message"; const longer = action.getBoundingClientRect(); return larger.width > before.width + 20 && larger.height > before.height && longer.width > larger.width ? true : JSON.stringify([before, larger, longer].map((box) => [box.width, box.height])); })()',
+              "true",
+            ),
             reads(platform === "android" ? /"Volume"/ : /"embedded"/),
+            shows(
+              '(() => { const card = document.querySelector("native-card").getBoundingClientRect(); return document.querySelector("#note").dataset.nativiumSurface === "fill" && card.height > 40 ? true : JSON.stringify([card.width, card.height]); })()',
+              "true",
+            ),
+            reads(/Notes from the page/),
             acts(
               ["eval", 'document.querySelector("native-volume").reset()'],
               'document.querySelector(".volume").textContent',

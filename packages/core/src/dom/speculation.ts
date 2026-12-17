@@ -3,7 +3,7 @@ import type { Event } from "#web/events";
 import { nativeHost } from "#connection";
 import { document, onFlush } from "#renderer";
 import { setUserAgentHeader } from "#web/fetch";
-import { URLPattern } from "#web/parts/urlpattern/url-pattern";
+import { part } from "#web/parts";
 import Storage from "#web/storage.native";
 
 type Eagerness = "immediate" | "eager" | "moderate" | "conservative";
@@ -106,10 +106,10 @@ function predicate(value: unknown, base: string): (link: Link) => boolean {
   if (key === "and" || key === "or") {
     if (!Array.isArray(operand))
       throw new TypeError(`"${key}" must be an array.`);
-    const parts = operand.map((part) => predicate(part, base));
+    const parts = operand.map((each) => predicate(each, base));
     return key === "and"
-      ? (link) => parts.every((part) => part(link))
-      : (link) => parts.some((part) => part(link));
+      ? (link) => parts.every((each) => each(link))
+      : (link) => parts.some((each) => each(link));
   }
   if (key === "not") {
     const isMatch = predicate(operand, base);
@@ -117,9 +117,13 @@ function predicate(value: unknown, base: string): (link: Link) => boolean {
   }
   if (key === "href_matches") {
     const patterns = strings(operand).map((pattern) => {
-      if (typeof pattern === "string") return new URLPattern(pattern, base);
+      if (typeof pattern === "string")
+        return new (part("urlpattern").URLPattern)(pattern, base);
       if (isRecord(pattern))
-        return new URLPattern({ baseURL: base, ...pattern });
+        return new (part("urlpattern").URLPattern)({
+          baseURL: base,
+          ...pattern,
+        });
       throw new TypeError('"href_matches" takes strings or objects.');
     });
     return (link) => patterns.some((pattern) => pattern.test(link.href));
