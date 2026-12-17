@@ -870,3 +870,34 @@ it("gives an editing host the value Chromium's innerText gives it", async () => 
   ]);
   await app.destroy();
 });
+
+it("presents an empty focusable generic as a reading stop when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      { id: 2, role: "generic", name: "", focusable: true, children: [] },
+      { id: 3, role: "generic", name: "", children: [] },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [{ id: 2, kind: "none", label: "", frame: [0, 0, 0, 0] }],
+        next: [2],
+        previous: [2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+  const container = reader.containers[0];
+  if (container != null) container.elements = [];
+  expect(readerMismatches(root, reader)).toEqual([
+    ' "" is missing from the screen reader tree',
+  ]);
+});

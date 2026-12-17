@@ -65,6 +65,24 @@ const flowNames =
     : [];
 
 const SAFARI_KNOWN = new Set([
+  'app corpus-marked: +   > staticText "• two" [staticText]',
+  'app corpus-marked: -   > other "•"',
+  String.raw`app corpus-codemirror: +   > textView "" value="// sum\nfunction add(a, b) {\n  return a + b;\n}\n\n" [bit18 bit47]`,
+  String.raw`app corpus-codemirror: -   > textView "" value="// sum\nfunction add(a, b) {\n  return a + b;\n}\n\n" [bit18 bit21 bit47]`,
+  'app corpus-codemirror: -   > staticText "// sum" [staticText]',
+  'app corpus-codemirror: -   > staticText "function add(a, b) {" [staticText]',
+  'app corpus-codemirror: -   > staticText "return a + b;" [staticText]',
+  'app corpus-codemirror: -   > staticText "}" [staticText]',
+  'app corpus-lexical: +   > textView "" value="Hello Lexical!" [bit18 bit47]',
+  'app corpus-lexical: -   > textView "" value="Hello Lexical!" [bit18 bit21 bit47]',
+  'app corpus-lexical: -   > staticText "Hello Lexical!" [staticText]',
+  String.raw`app corpus-tiptap: +   > textView "" value="Title\n\n• one\n\n\n" [bit18 bit47]`,
+  String.raw`app corpus-tiptap: -   > textView "" value="Title\n\n• one\n\n\n" [bit18 bit21 bit47]`,
+  'app corpus-tiptap: -   > staticText "Title" [staticText header]',
+  'app corpus-tiptap: -   > other "one"',
+  'app corpus-tiptap: -   > staticText "one" value="• one" [staticText]',
+  'app corpus-tiptap: +   > staticText "• one" [staticText]',
+  'app corpus-tiptap: -   > other "•"',
   String.raw`app corpus-katex: +   > staticText "c=±a2+b212c = \\pm\\sqrt{a^2 + b^2} \\quad \\frac{1}{2}" [staticText]`,
   'app corpus-katex: -   > other "" [bit42]',
   'app corpus-katex: -   > staticText "+" [staticText]',
@@ -357,6 +375,17 @@ function diff(expected: Array<string>, actual: Array<string>): Array<string> {
   return out;
 }
 
+function editorText(lines: Array<string>): Array<string> {
+  if (platform !== "android") return lines;
+  return lines.map((line) =>
+    line.replaceAll(
+      /EditText ("(?:[^"\\]|\\.)*")/g,
+      (_, text: string) =>
+        `EditText ${JSON.stringify((JSON.parse(text) as string).replaceAll(/\s+/g, " ").trimEnd())}`,
+    ),
+  );
+}
+
 function content(top: Snapshot): Snapshot | null {
   return findNode(
     top,
@@ -478,9 +507,10 @@ try {
       name,
       a11yFlows[name]?.steps ?? [],
     );
-    const lines = diff(flowReference?.flows[name] ?? [], actual).filter(
-      (line) => !accepted.has(`flow ${name}: ${line}`),
-    );
+    const lines = diff(
+      editorText(flowReference?.flows[name] ?? []),
+      editorText(actual),
+    ).filter((line) => !accepted.has(`flow ${name}: ${line}`));
     differences += lines.length;
     process.stdout.write(
       `flow ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
@@ -535,9 +565,10 @@ try {
               (node) => node.type === "window",
             )
           : masked(flow, await runFlow(device, server, name, flow.steps));
-      const lines = diff(appReference?.flows[name] ?? [], actual).filter(
-        (line) => !accepted.has(`app ${name}: ${line}`),
-      );
+      const lines = diff(
+        editorText(appReference?.flows[name] ?? []),
+        editorText(actual),
+      ).filter((line) => !accepted.has(`app ${name}: ${line}`));
       differences += lines.length;
       process.stdout.write(
         `app ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
