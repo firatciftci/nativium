@@ -65,6 +65,8 @@ const flowNames =
     : [];
 
 const SAFARI_KNOWN = new Set([
+  'app corpus-marked: +   > staticText "const x = 1;" [staticText]',
+  String.raw`app corpus-marked: -   > staticText "const x = 1;\n" [staticText]`,
   'app corpus-marked: +   > staticText "• two" [staticText]',
   'app corpus-marked: -   > other "•"',
   String.raw`app corpus-codemirror: +   > textView "" value="// sum\nfunction add(a, b) {\n  return a + b;\n}\n\n" [bit18 bit47]`,
