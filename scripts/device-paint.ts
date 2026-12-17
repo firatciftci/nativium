@@ -432,9 +432,9 @@ const withSafariMetrics = (dpr: number): string => String.raw`(() => {
   }
   const dpr = ${dpr};
   const faces = [...sizes].map((size) => {
-    const ascent = Math.ceil(size * 1577 / 2048);
-    const descent = Math.ceil(size * 471 / 2048);
-    const target = (ascent + Math.ceil((ascent + descent) * 0.15)) * dpr;
+    const [rawAscent, rawDescent] = [size * 1577 / 2048, size * 471 / 2048];
+    const descent = Math.round(rawDescent);
+    const target = Math.round(rawAscent + Math.round((rawAscent + rawDescent) * 0.15)) * dpr;
     let chromium = target;
     while (chromium + Math.floor((chromium + descent * dpr) * 0.15 + 0.5) > target) chromium -= 1;
     return "@font-face { font-family: sn-safari-" + size + "; src: local('Helvetica'); ascent-override: " + chromium / dpr / size * 100 + "%; descent-override: " + descent / size * 100 + "%; line-gap-override: 0%; }";
