@@ -38,6 +38,12 @@ export const trackBinding = binding as {
     sampleRate: number,
     channels: number,
   ) => number;
+  trackFakeReconfigure: (
+    track: number,
+    width: number,
+    height: number,
+    frameRate: number,
+  ) => boolean;
 };
 
 export const headlessTracks: TrackHost = {
@@ -55,4 +61,5 @@ export const headlessTracks: TrackHost = {
   audioSource: trackBinding.trackAudioSource,
   isFakeCapture: true,
   fakeCapture: trackBinding.trackFakeCapture,
+  fakeReconfigure: trackBinding.trackFakeReconfigure,
 };

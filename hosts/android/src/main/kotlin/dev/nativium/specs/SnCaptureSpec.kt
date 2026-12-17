@@ -56,6 +56,8 @@ internal data class CaptureSource(
 internal data class CaptureRequest(
   val width: Int,
   val height: Int,
+  val sourceWidth: Int,
+  val sourceHeight: Int,
   val frameRate: Double,
   val sampleRate: Int,
   val channelCount: Int,
@@ -64,6 +66,8 @@ internal data class CaptureRequest(
   override fun write(w: NativeWriter) {
     w.int(this.width)
     w.int(this.height)
+    w.int(this.sourceWidth)
+    w.int(this.sourceHeight)
     w.f64(this.frameRate)
     w.int(this.sampleRate)
     w.int(this.channelCount)
@@ -71,7 +75,7 @@ internal data class CaptureRequest(
   }
 
   companion object {
-    fun read(r: NativeReader): CaptureRequest = CaptureRequest(width = r.int(), height = r.int(), frameRate = r.f64(), sampleRate = r.int(), channelCount = r.int(), isProcessed = r.bool())
+    fun read(r: NativeReader): CaptureRequest = CaptureRequest(width = r.int(), height = r.int(), sourceWidth = r.int(), sourceHeight = r.int(), frameRate = r.f64(), sampleRate = r.int(), channelCount = r.int(), isProcessed = r.bool())
   }
 }
 
@@ -79,10 +83,12 @@ internal enum class SnCaptureObservable {
   Changed,
 }
 
-internal abstract class SnCaptureSpec : NativeModule("sn.capture", "008893fe7ec3eec4") {
+internal abstract class SnCaptureSpec : NativeModule("sn.capture", "f33148853285bb92") {
   abstract fun sources(): List<CaptureSource>
 
   abstract fun open(id: String, request: CaptureRequest): Int
+
+  abstract fun reconfigure(track: Int, request: CaptureRequest): Boolean
 
   abstract suspend fun permission(name: CapturePermission, isAsking: Boolean): CaptureState
 
@@ -96,14 +102,14 @@ internal abstract class SnCaptureSpec : NativeModule("sn.capture", "008893fe7ec3
       nativeFailed(error)
       return
     }
-    nativeEmit(3, w)
+    nativeEmit(4, w)
   }
 
-  final override val nativeSignatures: Array<String> = arrayOf("()[B", "(Ljava/lang/String;)I", "(DIZ)V", "")
+  final override val nativeSignatures: Array<String> = arrayOf("()[B", "(Ljava/lang/String;)I", "(I)Z", "(DIZ)V", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
-      3 -> observe(SnCaptureObservable.Changed, active)
+      4 -> observe(SnCaptureObservable.Changed, active)
     }
   }
 
@@ -123,7 +129,14 @@ internal abstract class SnCaptureSpec : NativeModule("sn.capture", "008893fe7ec3
   }
 
   @Keep
-  protected fun __sn2(call: Double, a0: Int, a1: Boolean) {
+  protected fun __sn2(a0: Int): Boolean {
+    val r = nativeReader()
+    val a1 = CaptureRequest.read(r)
+    return reconfigure(a0, a1)
+  }
+
+  @Keep
+  protected fun __sn3(call: Double, a0: Int, a1: Boolean) {
     nativeLaunch(call) {
       NativeResult.Number(permission(nativeEnum(CapturePermission.entries, a0), a1).ordinal.toDouble())
     }

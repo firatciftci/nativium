@@ -12,3 +12,12 @@ export function nativeHost(): Host | null {
     null
   );
 }
+
+Object.defineProperty(globalThis, Symbol.for("nativium.platform"), {
+  configurable: true,
+  get: (): "android" | "ios" | undefined => {
+    const host = nativeHost();
+    if (host == null) return undefined;
+    return host.profile ?? (host.platform === "ios" ? "ios" : "android");
+  },
+});

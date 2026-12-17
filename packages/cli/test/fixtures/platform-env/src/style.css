@@ -1,0 +1,21 @@
+body {
+  color: rgb(255, 0, 0);
+}
+
+@media (--ios) {
+  body {
+    color: rgb(0, 0, 255);
+  }
+}
+
+@media (--android) {
+  body {
+    color: rgb(0, 128, 0);
+  }
+}
+
+@media (--web) {
+  body {
+    color: rgb(128, 0, 128);
+  }
+}

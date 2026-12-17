@@ -104,25 +104,75 @@ export type CapabilitiesConfig = {
 
 export type PurposeStrings = Record<string, string | Record<string, string>>;
 
-export type XcodegenSource =
-  | string
-  | { path: string; type?: string; buildPhase?: string };
+export type XcodeSettings = Record<string, string | Array<string>>;
 
-export type XcodegenTarget = {
-  type: string;
-  platform: string;
-  sources: Array<XcodegenSource>;
-  dependencies: Array<Record<string, string | boolean>>;
-  info: { path: string; properties: Record<string, PlistValue> };
-  entitlements?: { path: string; properties: Record<string, PlistValue> };
-  settings: { base: Record<string, string> };
+export type XcodeFile = {
+  kind?: "file-reference" | "group" | "folder";
+  path?: string;
+  name?: string;
+  id?: string;
+  type?: string;
+  index?: boolean;
+  children?: Array<XcodeFile>;
+  "target-membership"?: Array<
+    | string
+    | {
+        "build-phase": string;
+        "code-sign-on-copy"?: boolean;
+        "header-preservation"?: "keep" | "remove-on-copy";
+      }
+  >;
+  "membership-exceptions"?: Array<{
+    target: string;
+    exclusions: Array<string>;
+  }>;
+};
+
+export type XcodeTarget = {
+  name: string;
+  id: string;
+  product: string;
+  "product-type": string;
+  dependencies?: Array<string>;
+  "build-phases": Array<
+    | string
+    | {
+        kind: "copy";
+        name: string;
+        "bundle-base-path": string;
+        "relative-path"?: string;
+      }
+  >;
+  "package-product-members"?: Array<{
+    package?: string;
+    "product-name": string;
+    "build-phase": { "build-phase": string };
+  }>;
+  "build-settings": XcodeSettings;
+};
+
+export type XcodeProject = {
+  "default-configuration": string;
+  configurations: Array<string>;
+  localizations: { development: string; supported: Array<string> };
+  packages: Array<
+    | { kind: "local"; path: string }
+    | { kind: "remote"; repository: string; version: Record<string, string> }
+  >;
+  files: Array<XcodeFile>;
+  targets: Array<XcodeTarget>;
+  "build-settings": XcodeSettings;
 };
 
 export type IosProject = {
-  name: string;
-  options: Record<string, PlistValue>;
-  packages: Record<string, Record<string, string>>;
-  targets: Record<string, XcodegenTarget>;
+  project: XcodeProject;
+  plists: Record<
+    string,
+    {
+      info: Record<string, PlistValue>;
+      entitlements?: Record<string, PlistValue>;
+    }
+  >;
 };
 
 export type AndroidProject = {

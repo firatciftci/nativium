@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { parseSync, transformWithOxc } from "vite";
+import { parseSync, transform } from "rolldown/utils";
 
 export type BufferView =
   | "ArrayBuffer"
@@ -1508,7 +1508,7 @@ export async function specOutput(
   output: string,
 ): Promise<string> {
   if (!module.isCompiled) return output;
-  const { code } = await transformWithOxc(output, module.file, {
+  const { code } = await transform(module.file, output, {
     lang: "ts",
     typescript: { rewriteImportExtensions: "rewrite" },
   });

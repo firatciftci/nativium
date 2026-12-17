@@ -1,0 +1,70 @@
+{
+  "default-configuration": "Debug",
+  "configurations": [
+    "Debug",
+    "Release",
+  ],
+  "localizations": {
+    "development": "en",
+    "supported": [
+      "Base",
+    ],
+  },
+  "files": [
+    { "kind": "folder", "path": "Host", "target-membership": [ "Host" ] },
+    { "kind": "folder", "path": "Snapshot", "target-membership": [ "Snapshot" ] },
+    {
+      "kind": "group",
+      "name": "Products",
+      "children": [
+        { "path": "<PRODUCTS>/Host.app", "id": "4158534E4150534830484F53", "index": false },
+        { "path": "<PRODUCTS>/Snapshot.xctest", "id": "4158534E4150534830534E41", "index": false },
+      ],
+    },
+  ],
+  "targets": [
+    {
+      "name": "Host",
+      "id": "4158534E4150534831484F53",
+      "product": "Products/Host.app",
+      "product-type": "application",
+      "build-phases": [
+        "compile-sources",
+        "resources",
+        "frameworks",
+      ],
+      "build-settings": {
+        "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
+        "PRODUCT_BUNDLE_IDENTIFIER": "dev.nativium.axsnapshot",
+      },
+    }, {
+      "name": "Snapshot",
+      "id": "4158534E4150534831534E41",
+      "product": "Products/Snapshot.xctest",
+      "product-type": "bundle.ui-testing",
+      "dependencies": [
+        "Host",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "resources",
+        "frameworks",
+      ],
+      "build-settings": {
+        "PRODUCT_BUNDLE_IDENTIFIER": "dev.nativium.axsnapshot.tests",
+        "TEST_TARGET_NAME": "Host",
+      },
+    },
+  ],
+  "build-settings": {
+    "ALWAYS_SEARCH_USER_PATHS": "NO",
+    "CODE_SIGN_IDENTITY": "-",
+    "CODE_SIGN_STYLE": "Manual",
+    "GENERATE_INFOPLIST_FILE": "YES",
+    "IPHONEOS_DEPLOYMENT_TARGET": "26.0",
+    "PRODUCT_NAME": "$(TARGET_NAME)",
+    "SDKROOT": "iphoneos",
+    "SWIFT_VERSION": "6.0",
+    "TARGETED_DEVICE_FAMILY": "1,2",
+  },
+}

@@ -1,11 +1,10 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { normalizePath } from "vite";
 
 const EXT = path.extname(import.meta.filename);
 
-export const SOURCE_ROOT = normalizePath(
-  fileURLToPath(new URL(".", import.meta.url)),
+export const SOURCE_ROOT = path.posix.normalize(
+  fileURLToPath(new URL(".", import.meta.url)).replaceAll("\\", "/"),
 );
 
 export function modulePath(name: string): string {

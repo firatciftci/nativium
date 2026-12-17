@@ -1,0 +1,5 @@
+{
+  "name": "platform-env",
+  "private": true,
+  "type": "module"
+}

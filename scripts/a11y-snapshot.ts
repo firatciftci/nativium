@@ -219,18 +219,9 @@ export class SnapshotServer {
 }
 
 function xctestrun(): string {
-  mkdirSync(build, { recursive: true });
-  output("xcodegen", [
-    "generate",
-    "--quiet",
-    "--spec",
-    path.join(tool, "project.yml"),
-    "--project",
-    build,
-  ]);
   output("xcodebuild", [
     "-project",
-    path.join(build, "AXSnapshot.xcodeproj"),
+    path.join(tool, "AXSnapshot.xcodeproj"),
     "-scheme",
     "Snapshot",
     "-destination",

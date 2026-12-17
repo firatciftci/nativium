@@ -44,8 +44,8 @@ it("writes the manifest's settings into the iOS project", () => {
   const target = iosProject(app, HOST, "/project", {
     modules: "/project/Modules.swift",
     specs: null,
-  }).targets[app.product];
-  expect(target?.info.properties).toMatchObject({
+  }).plists[app.product];
+  expect(target?.info).toMatchObject({
     CFBundleDisplayName: "Notes",
     CFBundleDevelopmentRegion: "fr",
     UISupportedInterfaceOrientations: ["UIInterfaceOrientationPortrait"],
@@ -70,7 +70,7 @@ it("writes the manifest's settings into the iOS project", () => {
       },
     ],
   });
-  expect(target?.entitlements?.properties).toEqual({
+  expect(target?.entitlements).toEqual({
     "com.apple.developer.associated-domains": [
       "applinks:app.example.com",
       "webcredentials:app.example.com",
@@ -82,10 +82,8 @@ it("lets an iPhone app animate at a ProMotion display's full rate", () => {
   const target = iosProject(app, HOST, "/project", {
     modules: "/project/Modules.swift",
     specs: null,
-  }).targets[app.product];
-  expect(target?.info.properties.CADisableMinimumFrameDurationOnPhone).toBe(
-    true,
-  );
+  }).plists[app.product];
+  expect(target?.info.CADisableMinimumFrameDurationOnPhone).toBe(true);
 });
 
 it("writes the manifest's settings into the Android project", () => {
