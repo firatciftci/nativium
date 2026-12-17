@@ -332,27 +332,18 @@ export type IntlOptions = false | { locales?: Array<string> };
 
 ### IosProject
 
-`hooks.ios` receives the XcodeGen spec before the build writes it.
+`hooks.ios` receives the Xcode project in [Xcode's JSON project format](https://github.com/apple/xcode-project-format), along with the `Info.plist` keys and entitlements of each target, keyed by target name. The build writes them after the hook returns.
 
 <!-- generated: vite-IosProject -->
 
 ```ts
 export type IosProject = {
-  name: string;
-  options: Record<string, PlistValue>;
-  packages: Record<string, Record<string, string>>;
-  targets: Record<
+  project: XcodeProject;
+  plists: Record<
     string,
     {
-      type: string;
-      platform: string;
-      sources: Array<
-        string | { path: string; type?: string; buildPhase?: string }
-      >;
-      dependencies: Array<Record<string, string | boolean>>;
-      info: { path: string; properties: Record<string, PlistValue> };
-      entitlements?: { path: string; properties: Record<string, PlistValue> };
-      settings: { base: Record<string, string> };
+      info: Record<string, PlistValue>;
+      entitlements?: Record<string, PlistValue>;
     }
   >;
 };
@@ -373,6 +364,82 @@ export type PlistValue =
   | boolean
   | Array<PlistValue>
   | { [key: string]: PlistValue };
+```
+
+<!-- end generated -->
+
+### XcodeFile
+
+An entry in the Xcode project's `files` tree: a file, a group of entries, or a folder whose files Xcode adds to the targets it names.
+
+<!-- generated: vite-XcodeFile -->
+
+```ts
+export type XcodeFile = {
+  kind?: "file-reference" | "group" | "folder";
+  path?: string;
+  name?: string;
+  id?: string;
+  type?: string;
+  index?: boolean;
+  children?: Array<XcodeFile>;
+  "target-membership"?: Array<
+    | string
+    | {
+        "build-phase": string;
+        "code-sign-on-copy"?: boolean;
+        "header-preservation"?: "keep" | "remove-on-copy";
+      }
+  >;
+  "membership-exceptions"?: Array<{
+    target: string;
+    exclusions: Array<string>;
+  }>;
+};
+```
+
+<!-- end generated -->
+
+### XcodeProject
+
+Apple's [`xcode-project-format`](https://github.com/apple/xcode-project-format) package documents each key of the Xcode project that the build writes as `project.xcproj`.
+
+<!-- generated: vite-XcodeProject -->
+
+```ts
+export type XcodeProject = {
+  "default-configuration": string;
+  configurations: Array<string>;
+  localizations: { development: string; supported: Array<string> };
+  packages: Array<
+    | { kind: "local"; path: string }
+    | { kind: "remote"; repository: string; version: Record<string, string> }
+  >;
+  files: Array<XcodeFile>;
+  targets: Array<{
+    name: string;
+    id: string;
+    product: string;
+    "product-type": string;
+    dependencies?: Array<string>;
+    "build-phases": Array<
+      | string
+      | {
+          kind: "copy";
+          name: string;
+          "bundle-base-path": string;
+          "relative-path"?: string;
+        }
+    >;
+    "package-product-members"?: Array<{
+      package?: string;
+      "product-name": string;
+      "build-phase": { "build-phase": string };
+    }>;
+    "build-settings": Record<string, string | Array<string>>;
+  }>;
+  "build-settings": Record<string, string | Array<string>>;
+};
 ```
 
 <!-- end generated -->

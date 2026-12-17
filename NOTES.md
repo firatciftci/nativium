@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: The iOS project in Xcode's JSON format
+
+- The CLI writes the iOS project as `project.xcproj`, the JSON project format that Xcode reads from version 27.2, straight from its own project data. The CLI checks for Xcode 27.2 or later before it generates anything, because iOS builds need that version. XcodeGen is no longer used.
+- Each target's source folders are synchronized folders (`"kind": "folder"`), which Xcode sorts into build phases by file type, the same way XcodeGen did. Files that a package excludes go in `membership-exceptions`. Single files, the bundle folder, and SDK frameworks are file references with a build phase. The app embeds each extension through a copy phase, where Foundation extensions go into `PlugIns` and ExtensionKit extensions go into `$(EXTENSIONS_FOLDER_PATH)`. Target and product IDs are hashes of their names, so the file doesn't change between builds.
+- The CLI writes each target's `Info.plist` and entitlements into `Generated/Targets/<target>/` and points `INFOPLIST_FILE` and `CODE_SIGN_ENTITLEMENTS` at them. It adds the bundle keys that XcodeGen used to add (`CFBundleExecutable`, `CFBundleIdentifier`, `CFBundlePackageType`, and the rest), which take their values from build settings.
+- `hooks.ios` receives `{ project, plists }`: the Xcode project, and the `Info.plist` keys and entitlements of each target (keyed by target name). Because Xcode creates a scheme for each target, the project needs no `xcshareddata`.
+- On macOS, `packages/cli/test/xcode-project.test.ts` generates a project with an ExtensionKit extension and the push service, checks it with `xcrun xcprojformatter`, and lists it with `xcodebuild -list`. The accessibility snapshot runner's project is checked in as JSON in `tools/oracle/ax-snapshot`.
+- Prior art we checked: the schema in Apple's `xcode-project-format` package (file references, synchronized folders and their exception sets, copy phases, package product members, and version constraints), the app project prototype that ships in Xcode 27.3, and the output of `xcodebuild -convert-project` for an XcodeGen project.
+
 ### 2026-12-17: A core without Vite, and the build output
 
 - An ESLint rule on `packages/core/src` keeps `@nativium/core` from importing anything from `vite`. Vite stays a dev dependency for the core's tests.
@@ -17,6 +26,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The core evaluates the author-visible media feature `-nativium-platform` (`ios` or `android`, from the profile). On native, `--ios` and `--android` compile to it. `--native` and `--web` compile to `(width >= 0)` and `(width < 0)` on both sides, and the web build compiles `--ios` and `--android` to `(width < 0)`. We don't use `all` and `not all`, because Lightning CSS substitutes `not all` into a compound query as `not all and (...)`, which negates the whole query.
 - The types live in `@nativium/vite/client`. The Nuxt and Astro integrations add them through their own type hooks, and `create-nativium` adds them to each template.
 - The Tailwind preset is `@nativium/core/tailwind.css`. Its `ios-*` colors map to WebKit's `-apple-system-*` keywords that are enabled on iOS, and its `md-*` colors map to Material's `--md-sys-color-*` tokens (Material Web's token list, without the legacy `background` roles).
+
 ### 2026-12-17: In-app purchases through the Digital Goods API
 
 - Apps sell digital items with the Digital Goods API as Chrome ships it to Trusted Web Activities: `window.getDigitalGoodsService(provider)` returns a `DigitalGoodsService` with `getDetails()`, `listPurchases()`, `listPurchaseHistory()`, and `consume()`, and a purchase goes through `new PaymentRequest([{ supportedMethods: provider, data: { sku } }], details).show()`. The response's `details` are `{ token, purchaseToken }`, as in Chrome. Argument checks, error names, and messages follow Chromium and android-browser-helper: an empty item list or token is a `TypeError`, a store failure rejects with `OperationError` and the Chromium result name (`itemAlreadyOwned`, `itemNotOwned`, `itemUnavailable`, `clientAppUnavailable`, or `error`), and a canceled purchase rejects with `AbortError`.
@@ -27,6 +37,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - On a simulator, `ios.storeKit` names a StoreKit configuration file. `nativium dev` hands its path to the app, which starts a StoreKit test session from it. Because Xcode does this through a private device API that `simctl` can't reach, the host loads StoreKitTest itself. The session's `bundleID` asks XCTest for the bundle, which isn't loaded in an app. Because of that, the host answers with the app's own bundle ID. The launch argument `-nativiumStoreKitTest YES` also turns off the purchase sheet and clears the transactions for automated checks.
 - The headless host has `app.digitalGoods`, which keeps items, owned purchases, and history, and lets a test approve, cancel, or fail the purchase sheet.
 - Prior art checked: Chrome's Digital Goods implementation and android-browser-helper's Play Billing service (the method data fields, result codes, and price format above), react-native-iap and expo-iap on OpenIAP (one `purchaseToken` across stores, with the JWS on iOS), RevenueCat's SDK (offerings, packages, and entitlements, checked on a server, which apps can build on top of this API), and the Microsoft Store's provider `https://store.microsoft.com/billing`.
+
 ### 2026-12-17: JavaScript leaves the UI thread
 
 - JavaScript, the DOM, the core (the tree, the cascade, layout, and paint data), and the op buffer move to a JavaScript thread of their own, the way Blink's main thread is separate from Chromium's compositor thread. The platform UI thread keeps the work a compositor does: it applies commits to the native views, scrolls, plays compositor animations, recognizes gestures and hit-tests for them, and answers the screen reader. The move leaves native views as the drawing layer and Hermes as the engine. The rule is that nothing on the UI thread ever waits on JavaScript. The JavaScript thread may wait on the UI thread, and because waits only go in that direction, the two threads can't deadlock.
