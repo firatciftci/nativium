@@ -39,6 +39,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Can't work: providers whose own page posts the result to `window.opener` (Auth0's `web_message` popup, Google Identity Services' popup mode) and Firebase's `signInWithPopup()`, which relays through an iframe. Because the system's sign-in browser has no opener, these need their redirect modes.
 - Prior art checked: `ASWebAuthenticationSession` and its `Callback` (iOS 17.4), the AuthTabIntent reference in androidx.browser (an https redirect needs Digital Asset Links), AppAuth for iOS and Android, Expo's AuthSession (`ASWebAuthenticationSession` and Custom Tabs, with shared cookies by default), Capacitor's Browser plugin (no redirect catch), and the popup code in oidc-client-ts 3.5.0 (a blank popup, `location.replace()`, polling `closed`, and a BroadcastChannel fallback without an opener).
 
+### 2026-12-17: The counter's size, first cuts
+
+A release build ships the worker runtime (`__nativium/worker-runtime.hbc`, 1.06 MB on iOS and 0.49 MB compressed in the APK) only if the app can reach it. The app can reach it when the build bundles a worker, or when a module outside the engine names `Worker`, `SharedWorker`, `serviceWorker`, or a worklet. Service workers and push notifications reach it through `serviceWorker`. When the check is unsure, it ships the runtime, so an app whose dependencies only mention a worker still gets it.
+
+The merged license list is now stored as `licenses.json.gz` (0.03 MB on iOS, down from 0.29 MB). Nothing in the app reads it at run time.
+
+With both cuts, the counter is 19.18 MB installed on iOS and 20.40 MB for the arm64 APK. What's left is the core and host in one executable (11.23 MB on iOS, 7.83 MB for `libnativium.so`), `main.hbc` (3.33 MB), and Hermes (2.31 MB on iOS, 2.67 MB on Android). Most of `main.hbc` is the engine's DOM and web APIs (1.95 MB of the 2.52 MB of JavaScript), which are spread over many modules. The largest ones an app may never use are XPath (95 KB), IndexedDB (about 100 KB), and canvas (43 KB). The next cut is moving them into parts that load on first use, as streams and WebCrypto already are.
+
 ### 2026-12-17: Memory under pressure beside the native twins
 
 The counter and the feed ran against their SwiftUI and Compose twins on `sn-android-28` (API 28 with `ro.config.low_ram` set, 2 GB of RAM) and on `sn-ios-26`, one round each. The feed scenario scrolls to 400 posts over about 12 seconds, then opens a dialog with 48 checkboxes, which stays open for 3 seconds before it closes. Android numbers are total PSS from `dumpsys meminfo` and iOS numbers are `phys_footprint`, both at 45 seconds after launch.

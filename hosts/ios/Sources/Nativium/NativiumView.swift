@@ -839,7 +839,7 @@ private let measureView: SnMeasureView = {
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard let scroller = scrollView as? Scroller else { return }
     let offset = scroller.position
-    engine?.setScroll(scroller.nodeID, x: offset.x, y: offset.y)
+    setScroll(scroller.nodeID, x: offset.x, y: offset.y)
     renderer.scrolled(scroller)
     modules.frame()
     let position = reportable(scroller)
@@ -1473,7 +1473,7 @@ private let measureView: SnMeasureView = {
   public func engineScrollTo(_ target: UInt32, x: Double, y: Double) {
     guard let scroller = scroller(for: target) else {
       renderer.restore(target, at: CGPoint(x: x, y: y))
-      engine?.setScroll(target, x: x, y: y)
+      setScroll(target, x: x, y: y)
       return
     }
     let next = scroller.offset(for: CGPoint(x: x, y: y))
@@ -1487,8 +1487,13 @@ private let measureView: SnMeasureView = {
     if next != current { scroller.setContentOffset(next, animated: false) }
     let position = reportable(scroller)
     reported[target] = position
-    engine?.setScroll(target, x: next.x - scroller.origin.x, y: next.y - scroller.origin.y)
+    setScroll(target, x: next.x - scroller.origin.x, y: next.y - scroller.origin.y)
     engine?.scrolledNow(target, x: position.x, y: position.y)
+  }
+
+  private func setScroll(_ target: UInt32, x: Double, y: Double) {
+    renderer.scroll(target, to: CGPoint(x: x, y: y))
+    engine?.setScroll(target, x: x, y: y)
   }
 
   public func engineType(_ target: UInt32, text: String, marked: Array<String>) {

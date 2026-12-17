@@ -55,6 +55,34 @@ final class Snap {
   }
 }
 
+final class Pin {
+  let raw: OpaquePointer
+  let scrollers: Array<UInt32>
+
+  init(_ raw: OpaquePointer) {
+    self.raw = raw
+    let ids = sn_pin_scrollers(raw)
+    scrollers = ids.ptr.map { Array(UnsafeBufferPointer(start: $0, count: ids.len)) } ?? []
+  }
+
+  deinit {
+    sn_pin_release(raw)
+  }
+
+  func shift(_ offsets: Dictionary<UInt32, CGPoint>) -> CGPoint {
+    var flat: Array<Float> = []
+    flat.reserveCapacity(scrollers.count * 2)
+    for id in scrollers {
+      let offset = offsets[id] ?? .zero
+      flat.append(Float(offset.x))
+      flat.append(Float(offset.y))
+    }
+    var out: Array<Float> = [0, 0]
+    sn_pin_shift(raw, flat, &out)
+    return CGPoint(x: CGFloat(out[0]), y: CGFloat(out[1]))
+  }
+}
+
 final class Entry {
   var node: Node
   var data: NodeData?
@@ -69,6 +97,7 @@ final class Entry {
   var pieces: (key: UInt64, context: UInt32, list: Array<Piece>) = (0, 0, [])
   var clip: (key: UInt64, path: CGPath?) = (0, nil)
   var mask: (key: UInt64, value: (image: CGImage, rect: CGRect)?) = (0, nil)
+  var shift = CGPoint.zero
 
   init(_ node: Node) {
     self.node = node
@@ -102,6 +131,8 @@ final class Renderer {
   private var masks: Dictionary<URL, Array<String>> = [:]
   private var allowed: Dictionary<String, Bool> = [:]
   private var offsets: Dictionary<UInt32, CGPoint> = [:]
+  private var scrolls: Dictionary<UInt32, CGPoint> = [:]
+  private var pins: Dictionary<UInt32, Pin> = [:]
   private var culled: Dictionary<UInt32, CGPoint> = [:]
   private var pinned: Set<UInt32> = []
   private var kept: Set<UInt32> = []
@@ -221,6 +252,13 @@ final class Renderer {
       culled[id] = nil
     }
 
+    var repinned: Array<UInt32> = []
+    for index in 0..<sn_commit_pin_count(commit) {
+      var id: UInt32 = 0
+      pins[id] = sn_commit_pin(commit, index, &id).map(Pin.init)
+      repinned.append(id)
+    }
+
     var changed: Array<UInt32> = []
     changed.reserveCapacity(changes.count)
     var needsCull = false
@@ -296,6 +334,12 @@ final class Renderer {
         labels.insert(button)
       }
     }
+    for id in repinned {
+      guard let entry = entries[id], let view = entry.view, entry.stamp != stamp, entry.shift != shift(id) else {
+        continue
+      }
+      configure(entry, view)
+    }
     if needsCull, let entry = entries[top] { cull(entry) }
     for id in dirty { reorder(id) }
     for id in labels {
@@ -342,6 +386,31 @@ final class Renderer {
     compositor.reconcile(self)
     CATransaction.commit()
     isBusy = false
+  }
+
+  func scroll(_ id: UInt32, to offset: CGPoint) {
+    if offset == .zero { scrolls[id] = nil } else { scrolls[id] = offset }
+    guard !isBusy, !pins.isEmpty else { return }
+    var moved: Array<Entry> = []
+    for id in pins.keys {
+      guard let entry = entries[id], entry.view != nil, entry.shift != shift(id) else { continue }
+      moved.append(entry)
+    }
+    guard !moved.isEmpty else { return }
+    begin()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for entry in moved {
+      if let view = entry.view { configure(entry, view) }
+    }
+    shapeProxies()
+    NodeView.flush()
+    CATransaction.commit()
+    isBusy = false
+  }
+
+  private func shift(_ id: UInt32) -> CGPoint {
+    pins[id]?.shift(scrolls) ?? .zero
   }
 
   func pin(_ id: UInt32?) {
@@ -516,7 +585,9 @@ final class Renderer {
     let reach = max(
       entry.effects.shadows.map(\.reach).max() ?? 0,
       entry.effects.text?.reach(node.frame.size, baseline: node.baseline) ?? 0)
-    let frame = node.paintedFrame.insetBy(dx: -reach - node.outlineWidth, dy: -reach - node.outlineWidth)
+    let shift = shift(node.id)
+    let frame = node.paintedFrame.offsetBy(dx: shift.x, dy: shift.y).insetBy(
+      dx: -reach - node.outlineWidth, dy: -reach - node.outlineWidth)
     return frame.minX <= region.maxX && frame.maxX >= region.minX && frame.minY <= region.maxY
       && frame.maxY >= region.minY
   }
@@ -535,7 +606,7 @@ final class Renderer {
       } else if let view = entry.view, let scroller = view.scroller {
         visible(scroller, inset: view.inset, axes: node.scroll)
       } else {
-        region(node.parent).offsetBy(dx: -node.frame.minX, dy: -node.frame.minY)
+        region(node.parent).offsetBy(dx: -node.frame.minX - shift(id).x, dy: -node.frame.minY - shift(id).y)
       }
     regions[id] = found
     return found
@@ -602,7 +673,9 @@ final class Renderer {
     let node = entry.node
     entry.stamp = stamp
     configured += 1
-    let frame = entries[node.parent]?.view?.childFrame(node.frame) ?? node.frame
+    entry.shift = shift(node.id)
+    let frame = (entries[node.parent]?.view?.childFrame(node.frame) ?? node.frame).offsetBy(
+      dx: entry.shift.x, dy: entry.shift.y)
     let owner = owner
     let data = entry.data
     let field =
