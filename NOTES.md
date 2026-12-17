@@ -12,6 +12,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Standard CSS that matters most in a native app gets a 1.0 audit, with each feature checked against the platform setting it maps to: `prefers-reduced-transparency`, `prefers-contrast`, `inverted-colors`, `prefers-reduced-motion`, `color-gamut`, `dynamic-range`, `-webkit-touch-callout`, `-webkit-tap-highlight-color`, `overscroll-behavior`, `touch-action`, `env(keyboard-inset-*)`, `linear()` easing, and `@starting-style`.
 - The optional Tailwind preset is plain CSS: `@custom-variant` lines for `ios`, `android`, `native`, and `web` over the platform custom media, and `@theme` tokens for the semantic colors. None of it depends on Tailwind's own code.
 - Prior art checked: NativeWind v5 (https://www.nativewind.dev/v5/core-concepts/functions-and-directives and https://www.nativewind.dev/v5/customization/theme).
+### 2026-12-17: Platform detection
+
+- `import.meta.env.NATIVIUM_PLATFORM` is `"ios"`, `"android"`, or `"web"`, and `import.meta.env.NATIVIUM_NATIVE` is a boolean that, like the others, works the same way in every Vite-based integration. Release builds and the web build replace them with literals, so the unused branches get removed. Because each platform's release is already its own build, the replacement costs nothing. In dev and headless, they read a runtime value from the connected host or the headless profile, because one dev server serves both devices at once.
+- The plugin predefines `@custom-media --ios`, `--android`, `--native`, and `--web` (Media Queries Level 5 syntax). On native, it compiles them to a prefixed media feature that the core evaluates when it matches styles, so that one stylesheet serves both platforms. On the web, it compiles them to `all` or `not all`. Without these, apps would style off an attribute set from JavaScript and show the wrong look in the first frame.
+- There are no per-platform export conditions until a real package needs them. Packages can branch on the constant instead, because dev would need a module graph per platform for them.
+- `navigator.userAgent` keeps Safari's and Chrome's strings with the `Nativium/` suffix, so that web libraries that look for iOS Safari still take the right branch.
+- The docs teach this order: feature detection, then native components, then container and viewport-segment queries, then native versus web. The OS check comes last and is for store rules and copy that names the platform.
 
 ### 2026-12-17: Native components
 
