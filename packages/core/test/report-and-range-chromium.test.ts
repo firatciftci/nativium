@@ -35,6 +35,7 @@ it.each([
     "returns composed StaticRanges across shadow roots as Chromium does",
   ],
   ["observer", "reports CSP violations to ReportingObservers as Chromium does"],
+  ["icons", "keeps engine icons out of CSP reports as Chromium does"],
 ])("%s: %s", async (name) => {
   const SOURCE = source(name);
   await page.goto(ORIGIN);
