@@ -40,9 +40,13 @@ function declarations(app: App): {
     specs: null,
   });
   return {
-    info: JSON.stringify(project.targets[app.product]?.info.properties),
+    info: JSON.stringify(project.plists[app.product]?.info),
     manifest: manifestOverlay(app, androidProject(app)),
-    dependencies: JSON.stringify(project.targets[app.product]?.dependencies),
+    dependencies: JSON.stringify(
+      project.project.targets.find(({ name }) => name === app.product)?.[
+        "package-product-members"
+      ],
+    ),
   };
 }
 
@@ -56,9 +60,7 @@ it("links a family the app uses, with its purpose string and permissions", async
     { file: "src/main.ts", line: 1, column: 0 },
   ]);
   const { info, manifest, dependencies } = declarations(app);
-  expect(dependencies).toContain(
-    '{"package":"Nativium","product":"NativiumGeolocation"}',
-  );
+  expect(dependencies).toContain('{"product-name":"NativiumGeolocation"');
   expect(info).toContain(
     '"NSLocationWhenInUseUsageDescription":"Show nearby stores"',
   );
@@ -115,8 +117,8 @@ it("links the GL unit only for an app that asks for a WebGL context", async () =
     modules: "/project/Modules.swift",
     specs: null,
   });
-  expect(JSON.stringify(project.targets[app.product]?.dependencies)).toContain(
-    '"product":"NativiumGL"',
+  expect(JSON.stringify(project.project.targets[0])).toContain(
+    '"product-name":"NativiumGL"',
   );
   const unused = await build("unused");
   expect(unused.linked.units).toEqual({ ios: [], android: [], modules: [] });
@@ -211,29 +213,41 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
     modules: "/project/Modules.swift",
     specs: null,
   });
-  const target = project.targets[app.product];
-  expect(target?.entitlements?.properties).toEqual({
+  const [target, extension] = project.project.targets;
+  expect(project.plists[app.product]?.entitlements).toEqual({
     "com.apple.developer.associated-domains": ["applinks:example.com"],
     "com.apple.security.application-groups": [`group.${app.id}`],
   });
-  expect(target?.info.properties.nativiumAppGroup).toBe(`group.${app.id}`);
-  expect(target?.dependencies).toContainEqual({
-    target: "NotificationService",
+  expect(project.plists[app.product]?.info.nativiumAppGroup).toBe(
+    `group.${app.id}`,
+  );
+  expect(target?.dependencies).toEqual(["NotificationService"]);
+  expect(target?.["build-phases"]).toContainEqual({
+    kind: "copy",
+    name: "Embed Foundation Extensions",
+    "bundle-base-path": "plugins-directory",
   });
-  expect(project.targets.NotificationService).toMatchObject({
-    type: "app-extension",
-    sources: ["/app/ios/NotificationService"],
-    settings: {
-      base: { PRODUCT_BUNDLE_IDENTIFIER: `${app.id}.NotificationService` },
+  expect(extension).toMatchObject({
+    name: "NotificationService",
+    "product-type": "app-extension",
+    "build-settings": {
+      PRODUCT_BUNDLE_IDENTIFIER: `${app.id}.NotificationService`,
     },
-    info: { properties: { nativiumAppGroup: `group.${app.id}` } },
+  });
+  expect(project.project.files).toContainEqual({
+    kind: "folder",
+    path: "/app/ios/NotificationService",
+    "target-membership": ["NotificationService"],
+  });
+  expect(project.plists.NotificationService).toMatchObject({
+    info: { nativiumAppGroup: `group.${app.id}` },
     entitlements: {
-      properties: {
-        "com.apple.security.application-groups": [`group.${app.id}`],
-      },
+      "com.apple.security.application-groups": [`group.${app.id}`],
     },
   });
-  expect(project.options.createIntermediateGroups).toBe(true);
+  expect(project.project["build-settings"].SWIFT_STRICT_CONCURRENCY).toBe(
+    "complete",
+  );
   const privacy = plist(privacyManifest(app.linked.ios.privacy));
   expect(privacy).toContain("<key>NSPrivacyTracking</key>\n  <false />");
   expect(privacy).toContain(

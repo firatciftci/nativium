@@ -6,4 +6,6 @@ export type {
   AppOptions,
   IosProject,
   PlistValue,
+  XcodeFile,
+  XcodeProject,
 } from "@nativium/core/internal/build";

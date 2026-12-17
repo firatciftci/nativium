@@ -23,3 +23,6 @@ apps/kit/.test/
 .vinext/
 next-env.d.ts
 packages/cli/test/.scaffold-*/
+*.xcodeproj/project.xcworkspace/
+hosts/ios/licenses.json
+hosts/android/licenses.json

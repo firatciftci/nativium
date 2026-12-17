@@ -267,6 +267,8 @@ const MAC = [
   "packages/cli/test/discard.test.ts",
   "packages/cli/test/navigation-documents.test.ts",
   "packages/cli/test/navigation-transitions.test.ts",
+  "packages/cli/test/xcode-project.test.ts",
+  "packages/cli/test/licenses.test.ts",
 ];
 const part = process.env.NATIVIUM_FAST_PART;
 const globbed = await vitest.globTestSpecifications();
