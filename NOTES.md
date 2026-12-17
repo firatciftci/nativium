@@ -87,6 +87,24 @@ A photo's pixels are freed only after a Java collection finds its `Bitmap` unrea
 
 On `sn-android-28` with the low-RAM profile, total PSS 45 seconds into the feed is unchanged over three rounds each (182.4, 182.5, and 173.3 MB before, 181.1, 180.1, and 182.1 MB after). Chrome on a 2 GB device would show the same. After a `RUNNING_CRITICAL` trim, PSS drops to 127.7, 128.0, and 127.5 MB, where it used to stay at 171.0, 171.1, and 171.4 MB. For comparison, the Compose twin uses between 37.4 and 37.7 MB before the trim and between 36.6 and 36.9 MB after it.
 
+### 2026-12-17: Build time beside a blank Expo app
+
+We timed release builds of the counter with `nativium build` against a blank Expo app (Expo 58.1.3, React Native 0.88.2, with the counter screen in `App.js`). Each case ran three times on this Mac, which other agents were also using, so the load average varied between 7 and 78. Dependency caches (Gradle, CocoaPods, and SwiftPM downloads) were warm. A clean build deletes the project's build outputs (DerivedData, or the Gradle build folders), an edit build follows a one-line change to the app's JavaScript, and a no-op build changes nothing. The table shows medians in seconds, with both Android builds running Gradle without a daemon.
+
+| Build | Nativium iOS | Expo iOS | Nativium Android | Expo Android |
+| ----- | ------------ | -------- | ---------------- | ------------ |
+| Clean | 35.6         | 27.1     | 47.2             | 78.6         |
+| Edit  | 42.0         | 15.7     | 27.9, now 20.2   | 16.0         |
+| No-op | 39.3         | 10.9     | 37.0, now 19.3   | 12.4         |
+
+The iOS numbers come from the repository checkout, where every build first rebuilds the host's XCFrameworks (the core, GL, and the units), a step that takes 21 to 29 seconds. A project that installs Nativium from npm gets those frameworks prebuilt and skips the step. Without it, a no-op iOS build takes about 15 seconds: 9.5 for the JavaScript bundle, 0.8 to resolve Swift packages, and 4.0 in `xcodebuild`. An edit build takes about 12 seconds. A clean iOS build takes about 14 seconds when Xcode's compilation cache is warm. With an empty compilation cache, it takes 68 to 70 seconds, 57 of them in `xcodebuild`, because the Swift host (30,600 lines in 13 targets) and Nuke compile from source in every app. Every project pays that on its first build and again after a Nativium update.
+
+An Android build used to run Gradle twice, once to collect the Maven licenses and once to assemble the app. Each run starts a new JVM and configures the project. The CLI now keeps the license list with a hash of the build scripts it came from and runs the license task only when a script changed. That cut the edit build from 27.9 to 20.2 seconds and the no-op build from 37.0 to 19.3 seconds.
+
+The JavaScript bundle takes 7 to 10 seconds of every build on both platforms. Inside it, building the Intl polyfills takes 2.9 seconds even when nothing changed, and compiling `main.js` with `hermesc` takes 3 to 4 seconds.
+
+Next, in order: ship the Swift host as prebuilt XCFrameworks so that an app compiles only its own code, cache the Intl polyfill build, and skip rebuilding an XCFramework in the checkout when its inputs haven't changed, which only saves time for contributors and the gate.
+
 ### 2026-12-17: App size beside a native twin, React Native, and Flutter
 
 `pnpm size` now lists the share of each part of the iOS app and of the arm64-v8a APK, after the totals. A part is a framework, a native library, the dex files, the resources, or a single file of the app's assets (parts under 0.1 percent of the total are counted together in one line). It's a report, not a budget.
