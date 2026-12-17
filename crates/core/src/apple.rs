@@ -10,6 +10,11 @@ thread_local! {
 
 const LARGE: usize = 3;
 
+const SCALES: [f32; 12] = [
+    0.863_333, 0.91, 0.953_333, 1.0, 1.09, 1.183_333, 1.316_667, 1.546_667, 1.816_667, 2.183_333,
+    2.546_667, 2.816_667,
+];
+
 static HOST_COLORS: RwLock<Vec<(&str, [u32; 4])>> = RwLock::new(Vec::new());
 
 const COLORS: [(&str, [u32; 4]); 37] = [
@@ -270,10 +275,9 @@ const TEXT_STYLES: [(&str, &str, u16, [u8; 12]); 17] = [
 pub(crate) fn set_env(env: &crate::style::Env) {
     IOS.set(env.profile == crate::style::Profile::Ios);
     MORE_CONTRAST.set(env.more_contrast);
-    let body = TEXT_STYLES[1].3;
-    let distance = |size: u8| (f32::from(size) / 17.0 - env.font_scale).abs();
-    let category = (0..body.len())
-        .min_by(|a, b| distance(body[*a]).total_cmp(&distance(body[*b])))
+    let distance = |index: usize| (SCALES[index] - env.font_scale).abs();
+    let category = (0..SCALES.len())
+        .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
         .unwrap_or(LARGE);
     CATEGORY.set(category);
 }

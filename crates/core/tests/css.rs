@@ -2290,6 +2290,24 @@ fn the_platform_media_feature_follows_the_profile() {
 }
 
 #[test]
+fn ios_reports_a_p3_screen_as_safari_does() {
+    use nativium_core::style::{Profile, media_matches};
+    let ios = Env {
+        profile: Profile::Ios,
+        ..Env::default()
+    };
+    for (query, expected) in [
+        ("(color-gamut)", true),
+        ("(color-gamut: srgb)", true),
+        ("(color-gamut: p3)", true),
+        ("(color-gamut: rec2020)", false),
+        ("(color-gamut: other)", false),
+    ] {
+        assert_eq!(media_matches(query, &ios), expected, "{query}");
+    }
+}
+
+#[test]
 fn internal_media_features_match_only_in_the_user_agent_sheet() {
     use nativium_core::style::media_matches;
     let mut b = Builder::new();
@@ -2971,16 +2989,16 @@ fn apple_text_styles_follow_dynamic_type_on_ios() {
     let mut large = profiled(
         &b,
         Env {
-            font_scale: 40.0 / 17.0,
+            font_scale: 2.816_667,
             ..ios
         },
     );
-    assert_eq!(value(&mut large, body, "font-size"), "40px");
+    assert_eq!(value(&mut large, body, "font-size"), "53px");
     assert_eq!(value(&mut large, title, "font-size"), "38px");
     let mut small = profiled(
         &b,
         Env {
-            font_scale: 0.82,
+            font_scale: 0.863_333,
             ..ios
         },
     );
