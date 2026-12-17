@@ -12,11 +12,22 @@ import type {
 } from "vite";
 import type { WebSocket } from "ws";
 import { HUB_PATH } from "@nativium/core/internal/build";
+import { createHash } from "node:crypto";
 import { WebSocketServer } from "ws";
 
 type Listener = (data: unknown, client: HotChannelClient) => void;
 type Invoke = { name?: unknown; id?: unknown; data?: unknown };
-type Fetched = { result?: { code?: unknown; invalidate?: boolean } };
+type Fetched = {
+  result?: { code?: unknown; id?: unknown; invalidate?: boolean };
+};
+
+export function moduleKey(id: string, code: string): string {
+  return createHash("sha256")
+    .update(id)
+    .update("\0")
+    .update(code)
+    .digest("base64url");
+}
 
 function fetchModule(
   data: unknown,
@@ -39,12 +50,29 @@ class Connection {
   >();
   private readonly served = new Map<string, string>();
   private readonly updated = new Set<string>();
+  private readonly held: Set<string> | null;
+  private readonly keys: Map<string, { code: string; key: string }>;
   readonly device: Device;
   readonly client: HotChannelClient;
 
-  constructor(device: Device, send: (payload: HotPayload) => void) {
+  constructor(
+    device: Device,
+    held: Array<string> | undefined,
+    keys: Map<string, { code: string; key: string }>,
+    send: (payload: HotPayload) => void,
+  ) {
     this.device = device;
+    this.held = held == null ? null : new Set(held);
+    this.keys = keys;
     this.client = { send: (payload) => send(this.answer(payload)) };
+  }
+
+  private key(id: string, code: string): string {
+    const known = this.keys.get(id);
+    if (known?.code === code) return known.key;
+    const key = moduleKey(id, code);
+    this.keys.set(id, { code, key });
+    return key;
   }
 
   private answer(payload: HotPayload): HotPayload {
@@ -59,10 +87,21 @@ class Connection {
     this.served.set(fetch.url, result.code);
     const wasUpdated = this.updated.delete(fetch.url);
     const isSame = previous === result.code && !wasUpdated;
+    const key =
+      wasUpdated || this.held == null || typeof result.id !== "string"
+        ? null
+        : this.key(result.id, result.code);
+    const isHeld = key != null && this.held?.has(key) === true;
+    if (key != null) this.held?.add(key);
     const answer =
       isSame && fetch.isCached
         ? { cache: true }
-        : { ...result, invalidate: !isSame };
+        : {
+            ...result,
+            invalidate: !isSame,
+            ...(key != null && { key }),
+            ...(isHeld && { code: undefined }),
+          };
     return {
       ...payload,
       data: { ...(payload.data as object), data: { result: answer } },
@@ -108,6 +147,7 @@ export class Hub {
   private readonly logger: () => Logger;
   private readonly detected: () => ReadonlySet<string>;
   private readonly missed = new Set<string>();
+  private readonly keys = new Map<string, { code: string; key: string }>();
   readonly channel: HotChannel;
 
   constructor(
@@ -173,9 +213,14 @@ export class Hub {
       return;
     }
     const device = { ...message.device, id: String(++this.nextClient) };
-    const connection = new Connection(device, (payload) => {
-      this.post(socket, { channel: "vite", payload });
-    });
+    const connection = new Connection(
+      device,
+      message.modules,
+      this.keys,
+      (payload) => {
+        this.post(socket, { channel: "vite", payload });
+      },
+    );
     this.connections.set(socket, connection);
     this.logger().info(`${message.device.name} connected`);
     this.emit("vite:client:connect", undefined, connection.client);

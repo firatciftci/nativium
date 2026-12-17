@@ -1,14 +1,40 @@
 import type { HotPayload } from "vite";
-import type { ModuleRunnerTransport } from "vite/module-runner";
+import type {
+  EvaluatedModuleNode,
+  ModuleRunnerContext,
+  ModuleRunnerTransport,
+} from "vite/module-runner";
 import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner";
 import { host } from "#host";
 import type { DevState } from "./state.ts";
 import { listen, record, send, state } from "./device.ts";
 import { Prefetcher } from "./prefetch.ts";
+import { ENGINE_GLOBAL, ENGINE_URL } from "./protocol.ts";
 
 type Payload = { type?: string; err?: { message?: string; stack?: string } };
+type Factory = (...context: Array<unknown>) => Promise<void>;
+type Engine = Record<string, [Factory, Array<string>] | undefined>;
 
 const native = host();
+const CONTEXT = [
+  "__vite_ssr_exports__",
+  "__vite_ssr_import_meta__",
+  "__vite_ssr_import__",
+  "__vite_ssr_dynamic_import__",
+  "__vite_ssr_exportAll__",
+  "__vite_ssr_exportName__",
+  "__rolldown_runtime__",
+];
+
+function loadEngine(): Engine {
+  if (native.load?.(ENGINE_URL) !== true) return {};
+  const table = Reflect.get(globalThis, ENGINE_GLOBAL) as Engine | undefined;
+  Reflect.deleteProperty(globalThis, ENGINE_GLOBAL);
+  return table ?? {};
+}
+
+const engine = loadEngine();
+const fetched = new Map<string, string>();
 
 const vite: { deliver?: (payload: HotPayload) => void; runner?: ModuleRunner } =
   {};
@@ -28,6 +54,37 @@ const transport: ModuleRunnerTransport = {
   },
 };
 
+type Fetched = {
+  data?: {
+    data?: {
+      result?: { code?: unknown; key?: unknown; imports?: Array<string> };
+    } | null;
+  } | null;
+};
+
+function restore(payload: Payload): void {
+  if (payload.type !== "custom") return;
+  const result = (payload as Fetched).data?.data?.result;
+  if (typeof result?.key !== "string") return;
+  if (typeof result.code === "string") {
+    fetched.set(result.key, result.code);
+    native.keepModule?.(result.key, result.code);
+    return;
+  }
+  const built = engine[result.key];
+  if (built != null) {
+    result.code = "";
+    result.imports = built[1];
+    return;
+  }
+  const code = fetched.get(result.key) ?? native.moduleCode?.(result.key);
+  if (code == null)
+    throw new Error(
+      `the dev server skipped module code that the app doesn't hold (${result.key})`,
+    );
+  result.code = code;
+}
+
 function receiveVite(payload: Payload): void {
   if (payload.type === "full-reload" && native.reload != null) {
     native.reload("location" in globalThis ? location.href : undefined);
@@ -35,6 +92,7 @@ function receiveVite(payload: Payload): void {
   }
   if (payload.type === "error")
     record("error", [payload.err?.stack ?? payload.err?.message]);
+  restore(payload);
   if (prefetcher.receive(payload as HotPayload)) return;
   vite.deliver?.(payload as HotPayload);
 }
@@ -52,6 +110,25 @@ function servedURL(file: string, root: string): string {
 }
 
 class Evaluator extends ESModulesEvaluator {
+  override async runInlinedModule(
+    context: ModuleRunnerContext,
+    code: string,
+    module?: Readonly<EvaluatedModuleNode>,
+  ): Promise<void> {
+    const key: unknown =
+      module?.meta == null ? undefined : Reflect.get(module.meta, "key");
+    const built = typeof key === "string" ? engine[key] : undefined;
+    if (built == null) {
+      await super.runInlinedModule(context, code);
+      return;
+    }
+    const [run] = built;
+    await run(
+      ...CONTEXT.map((name): unknown => Reflect.get(context, name) as unknown),
+    );
+    Object.seal(context.__vite_ssr_exports__);
+  }
+
   override async runExternalModule(file: string): Promise<unknown> {
     const origin =
       native.baseURL == null ? null : new URL(native.baseURL).origin;
@@ -117,8 +194,11 @@ async function boot(
   }
 }
 
-listen((message) => {
-  if (message.channel === "vite") receiveVite(message.payload as Payload);
-  else if (message.channel === "start")
-    void boot(message.entry, message.root, message.driver, message.globals);
-});
+listen(
+  (message) => {
+    if (message.channel === "vite") receiveVite(message.payload as Payload);
+    else if (message.channel === "start")
+      void boot(message.entry, message.root, message.driver, message.globals);
+  },
+  [...(native.heldModules?.() ?? []), ...Object.keys(engine)],
+);

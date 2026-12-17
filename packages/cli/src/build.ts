@@ -32,7 +32,8 @@ import type { Linked } from "./link.ts";
 import type { WebApp } from "./manifest.ts";
 import type { Updates } from "./updates.ts";
 import { buildAndroid } from "./android.ts";
-import { DEV_APP, host, installHermes, run } from "./hosts.ts";
+import { hermesc, HERMESC_FLAGS } from "./engine.ts";
+import { DEV_APP, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
 import { findManifest, webApp } from "./manifest.ts";
@@ -43,6 +44,8 @@ import {
   runtimeVersion,
   writeBundleManifest,
 } from "./updates.ts";
+
+export { hermesc } from "./engine.ts";
 
 export type Shell = {
   root: string;
@@ -66,13 +69,6 @@ export type App = Shell & { bundle: string };
 const ICON = fileURLToPath(new URL("../assets/icon.png", import.meta.url));
 const SPLASH = fileURLToPath(new URL("../assets/splash.png", import.meta.url));
 const PLUGIN = "nativium:native";
-const HERMESC: Partial<Record<string, string>> = {
-  "darwin-arm64": "osx-bin/hermesc",
-  "darwin-x64": "osx-bin/hermesc",
-  "linux-x64": "linux64-bin/hermesc",
-  "win32-x64": "win64-bin/hermesc.exe",
-  "win32-arm64": "win-arm64-bin/hermesc.exe",
-};
 
 function slug(name: string): string {
   return name.replace(/^@[^/]+\//, "").replaceAll(/[^a-z0-9]/gi, "");
@@ -97,25 +93,6 @@ function buildNumber(version: string): number {
   return Math.max(1, major * 1_000_000 + minor * 1000 + patch);
 }
 
-const hermesCheckouts = new Set<string>();
-
-export function hermesc(): string {
-  const platform = `${process.platform}-${process.arch}`;
-  const bin = HERMESC[platform];
-  if (bin == null) throw new Error(`hermesc has no build for ${platform}`);
-  const { checkout } = host("android");
-  if (checkout != null && !hermesCheckouts.has(checkout)) {
-    installHermes(checkout);
-    hermesCheckouts.add(checkout);
-  }
-  const own = fileURLToPath(new URL(`../hermesc/${bin}`, import.meta.url));
-  if (!existsSync(own))
-    throw new Error(
-      `hermesc for ${platform} isn't installed at ${own}; a Mac's pnpm hermes builds it`,
-    );
-  return own;
-}
-
 const WORKERS = "__nativium/workers.json";
 const CHUNKS = "__nativium/chunks";
 
@@ -124,13 +101,7 @@ function compileFile(source: string, flags: Array<string>): void {
   run(
     hermesc(),
     [
-      "-O",
-      "-fno-inline",
-      "-w",
-      "-Xes6-block-scoping",
-      "-Xenable-tdz",
-      "-Xasync-generators",
-      "-emit-binary",
+      ...HERMESC_FLAGS,
       "-output-source-map",
       ...flags,
       `-out=${output}`,
