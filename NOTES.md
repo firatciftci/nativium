@@ -38,6 +38,25 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `app.auth` stands in for the sign-in browser on the headless host and follows the provider's redirects over HTTP. `packages/core/test/auth-popup-chromium.test.ts` compares a postMessage callback, a blank popup whose opener reads the redirect, the cross-origin errors, a redirect sign-in, and oidc-client-ts against a local oauth2-mock-server with Chromium.
 - Can't work: providers whose own page posts the result to `window.opener` (Auth0's `web_message` popup, Google Identity Services' popup mode) and Firebase's `signInWithPopup()`, which relays through an iframe. Because the system's sign-in browser has no opener, these need their redirect modes.
 - Prior art checked: `ASWebAuthenticationSession` and its `Callback` (iOS 17.4), the AuthTabIntent reference in androidx.browser (an https redirect needs Digital Asset Links), AppAuth for iOS and Android, Expo's AuthSession (`ASWebAuthenticationSession` and Custom Tabs, with shared cookies by default), Capacitor's Browser plugin (no redirect catch), and the popup code in oidc-client-ts 3.5.0 (a blank popup, `location.replace()`, polling `closed`, and a BroadcastChannel fallback without an opener).
+### 2026-12-17: Memory under pressure beside the native twins
+
+The counter and the feed ran against their SwiftUI and Compose twins on `sn-android-28` (API 28 with `ro.config.low_ram` set, 2 GB of RAM) and on `sn-ios-26`, one round each. The feed scenario scrolls to 400 posts over about 12 seconds, then opens a dialog with 48 checkboxes, which stays open for 3 seconds before it closes. Android numbers are total PSS from `dumpsys meminfo` and iOS numbers are `phys_footprint`, both at 45 seconds after launch.
+
+| App                          | Before   | After    | After a trim or warning | Native twin |
+| ---------------------------- | -------- | -------- | ----------------------- | ----------- |
+| Feed, Android                | 206.9 MB | 182.6 MB | 171.4 MB                | 36.9 MB     |
+| Feed without photos, Android | 154.5 MB | 132.3 MB | 123.1 MB                |             |
+| Counter, Android             | 51.0 MB  | 51.0 MB  | 51.3 MB                 | 21.3 MB     |
+| Feed, iOS                    | 206.6 MB | 183.3 MB | 183.3 MB                | 256.5 MB    |
+| Counter, iOS                 | 36.6 MB  | 34.8 MB  | 34.8 MB                 | 23.7 MB     |
+
+The SwiftUI feed keeps every decoded photo, which is why it uses more memory than Nativium on iOS. Before this change, neither a trim nor a memory warning freed anything.
+
+A malloc-debug heap dump of the feed without photos showed that the core's computed styles were the largest single cost. Each node held its 2,112-byte `ComputedStyle` inline, and the vector that stored them had grown to 16 MB. The core now stores each style behind an `Rc` and checks a 16-entry cache of recent styles, so elements that compute an equal style share one copy. Code that changes a stored style first copies it with `Rc::make_mut`. The style store dropped from 15.7 MB to 0.3 MB.
+
+The next costs in the photo feed on Android are the decoded photos in `libhwui` (44 MB, from Coil's memory cache and the realized views), the host's mirror of the committed nodes (about 8 MB), the layout state (3 MB), and the Hermes heap (18.7 MB).
+
+Memory pressure now reaches the engine the way it does in Chromium, which maps trim levels in `MemoryPressureMonitor`. On Android, a trim at `TRIM_MEMORY_BACKGROUND` or above, `TRIM_MEMORY_RUNNING_CRITICAL`, and `onLowMemory` all count as pressure. On iOS, the pressure signal is `UIApplication.didReceiveMemoryWarningNotification`. When pressure arrives, the host runs a full Hermes collection on the page and in every worker, then returns free malloc pages to the system (`mallopt(M_PURGE)` on Android, `malloc_zone_pressure_relief` on iOS). As on the web, the page's script gets no event. The simulated iOS warning (`notifyutil -p UISimulatedMemoryWarningNotification`) didn't change the footprint, and it's unverified whether the simulator delivers it to the app.
 
 ### 2026-12-17: App size beside a native twin, React Native, and Flutter
 

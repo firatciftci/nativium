@@ -1358,7 +1358,7 @@ pub fn changes_box(a: &ComputedStyle, b: &ComputedStyle) -> bool {
 
 pub struct Layout<'a> {
     tree: &'a Tree,
-    styles: &'a NodeVec<Option<ComputedStyle>>,
+    styles: &'a NodeVec<Option<Rc<ComputedStyle>>>,
     state: &'a mut LayoutState,
     measurer: &'a dyn TextMeasurer,
     views: Option<&'a crate::ViewMeasure>,
@@ -1377,7 +1377,7 @@ fn is_out_of_flow(style: &ComputedStyle) -> bool {
 impl<'a> Layout<'a> {
     pub fn new(
         tree: &'a Tree,
-        styles: &'a NodeVec<Option<ComputedStyle>>,
+        styles: &'a NodeVec<Option<Rc<ComputedStyle>>>,
         state: &'a mut LayoutState,
         measurer: &'a dyn TextMeasurer,
         views: Option<&'a crate::ViewMeasure>,
@@ -1409,7 +1409,7 @@ impl<'a> Layout<'a> {
         } else {
             id
         };
-        self.styles.get(id).and_then(Option::as_ref)
+        self.styles.get(id).and_then(Option::as_deref)
     }
 
     fn item_style(&self, b: usize) -> &Style {
