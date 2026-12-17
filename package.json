@@ -111,6 +111,7 @@
     "#core-test/*": "./packages/core/test/*.ts",
     "#corpus/*": "./apps/corpus/src/*.ts",
     "#oracle/*": "./tools/oracle/src/*.ts",
+    "#scripts/*": "./scripts/*.ts",
     "#vite/*": "./packages/vite/src/*.ts"
   }
 }
