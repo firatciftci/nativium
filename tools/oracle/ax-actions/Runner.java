@@ -384,6 +384,7 @@ public final class Runner extends Instrumentation {
           || (action.equals("back") && automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
           || (node != null && perform(node, step));
       entry.put("ok", done);
+      if (done && !step.optString("until").isEmpty()) named(step.optString("until"), false);
       settle();
       SystemClock.sleep(800);
       automation.clearCache();

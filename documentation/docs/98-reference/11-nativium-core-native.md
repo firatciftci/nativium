@@ -8,9 +8,15 @@ These declare [native modules](native-modules) and [native views](native-views) 
 
 ```ts
 import {
+  appReview,
+  AppReview,
   BundleUpdates,
   defineModule,
   defineView,
+  extensionStorage,
+  ExtensionStorage,
+  haptics,
+  Haptics,
   NativeObject,
   openPermissionSettings,
   permissionDetails,
@@ -19,6 +25,33 @@ import {
   SecureStorage,
   updates,
 } from "@nativium/core/native";
+```
+
+<!-- end generated -->
+
+## AppReview
+
+The class of `appReview`.
+
+<!-- generated: native-AppReview -->
+
+```ts
+export class AppReview {
+  get supported(): boolean;
+  request(): Promise<void>;
+}
+```
+
+<!-- end generated -->
+
+## appReview
+
+Asks the App Store or Google Play to show its rating and review prompt. The store decides whether the prompt appears and doesn't tell the app, so `request()` resolves either way. Call it after the user finishes something in the app, not in response to a tap. On the web, and on an Android device without Google Play, `supported` is `false`. There, `request()` does nothing.
+
+<!-- generated: native-appReview -->
+
+```ts
+export const appReview: AppReview;
 ```
 
 <!-- end generated -->
@@ -66,6 +99,66 @@ export function defineView<Spec extends ViewSpec>(
   name: string,
   options: ViewOptions<Spec>,
 ): NativeView<Spec>;
+```
+
+<!-- end generated -->
+
+## ExtensionStorage
+
+The class of `extensionStorage`.
+
+<!-- generated: native-ExtensionStorage -->
+
+```ts
+export class ExtensionStorage {
+  get supported(): boolean;
+  get(key: string): ExtensionValue | undefined;
+  set(key: string, value: ExtensionValue): void;
+  delete(key: string): void;
+  keys(): Array<string>;
+  reloadWidgets(kind?: string): void;
+}
+```
+
+<!-- end generated -->
+
+## extensionStorage
+
+Keeps the values that the app's extensions can read, such as a widget's data. On iOS, the values go to the `UserDefaults` of the app's App Group, which the build gives to the app and to each of its extensions. Integers are stored as integers. A widget reads a value with `UserDefaults(suiteName:)` and the group name in the `nativiumAppGroup` key of its `Info.plist`. On Android, the values go to the `SharedPreferences` file named `nativium.extensionStorage`, where integers are stored as `Long` and other numbers as `Float`. `reloadWidgets()` asks the system to draw the app's widgets again; pass a widget's kind on iOS, or its receiver class on Android, to reload only that widget. Values are strings, finite numbers, and booleans; `set()` throws a `TypeError` for any other value. On the web, `supported` is `false` and the values stay in `localStorage`.
+
+<!-- generated: native-extensionStorage -->
+
+```ts
+export const extensionStorage: ExtensionStorage;
+```
+
+<!-- end generated -->
+
+## Haptics
+
+The class of `haptics`.
+
+<!-- generated: native-Haptics -->
+
+```ts
+export class Haptics {
+  get supported(): boolean;
+  impact(style?: HapticImpactStyle): void;
+  notification(type?: HapticNotificationType): void;
+  selection(): void;
+}
+```
+
+<!-- end generated -->
+
+## haptics
+
+Plays the platform's own haptic feedback: an impact, the feedback for a success, a warning, or an error, and the tick of a changing selection. Because iOS uses its feedback generators and Android uses the view's haptic feedback, the feedback follows the user's system settings. On the web, `haptics` falls back to `navigator.vibrate()` with a short pattern for each kind. `supported` is `false` in a browser without vibration, such as Safari.
+
+<!-- generated: native-haptics -->
+
+```ts
+export const haptics: Haptics;
 ```
 
 <!-- end generated -->
@@ -212,6 +305,42 @@ Declares an event in a spec, with the type of its detail.
 export type Event<Detail, Result = void> = {
   readonly [EVENT]: (detail: Detail) => Result;
 };
+```
+
+<!-- end generated -->
+
+### ExtensionValue
+
+A value that `extensionStorage` keeps.
+
+<!-- generated: native-ExtensionValue -->
+
+```ts
+export type ExtensionValue = string | number | boolean;
+```
+
+<!-- end generated -->
+
+### HapticImpactStyle
+
+The weight of `haptics.impact()`, which defaults to `"medium"`.
+
+<!-- generated: native-HapticImpactStyle -->
+
+```ts
+export type HapticImpactStyle = "light" | "medium" | "heavy" | "soft" | "rigid";
+```
+
+<!-- end generated -->
+
+### HapticNotificationType
+
+The kind of `haptics.notification()`, which defaults to `"success"`.
+
+<!-- generated: native-HapticNotificationType -->
+
+```ts
+export type HapticNotificationType = "success" | "warning" | "error";
 ```
 
 <!-- end generated -->

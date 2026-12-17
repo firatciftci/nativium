@@ -1,8 +1,8 @@
-import PhotosUI
+import NativiumEngine
 import UIKit
 import UniformTypeIdentifiers
 
-final class FilesHost: NSObject, SnFilesSpec, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+final class FilesHost: NSObject, SnFilesSpec, UIDocumentPickerDelegate {
   private var picking: Double?
   private weak var picker: UIViewController?
 
@@ -25,13 +25,9 @@ final class FilesHost: NSObject, SnFilesSpec, PHPickerViewControllerDelegate, UI
     let hasImages = tokens.contains { $0.hasPrefix("image/") }
     let hasVideos = tokens.contains { $0.hasPrefix("video/") }
     let controller: UIViewController
-    if !tokens.isEmpty, tokens.allSatisfy({ $0.hasPrefix("image/") || $0.hasPrefix("video/") }) {
-      var configuration = PHPickerConfiguration()
-      configuration.selectionLimit = isMultiple ? 0 : 1
-      configuration.preferredAssetRepresentationMode = .current
-      configuration.filter = hasImages && hasVideos ? .any(of: [.images, .videos]) : hasVideos ? .videos : .images
-      let photos = PHPickerViewController(configuration: configuration)
-      photos.delegate = self
+    if !tokens.isEmpty, tokens.allSatisfy({ $0.hasPrefix("image/") || $0.hasPrefix("video/") }),
+      let photos = SNPhotoPicker.picker(limit: isMultiple ? 0 : 1, images: hasImages, videos: hasVideos, delegate: self)
+    {
       controller = photos
     } else {
       let documents = UIDocumentPickerViewController(forOpeningContentTypes: Self.contentTypes(tokens), asCopy: true)
@@ -81,9 +77,9 @@ final class FilesHost: NSObject, SnFilesSpec, PHPickerViewControllerDelegate, UI
     presenter.present(UIDocumentPickerViewController(forExporting: [url], asCopy: true), animated: true)
   }
 
-  func picker(_ picker: PHPickerViewController, didFinishPicking results: Array<PHPickerResult>) {
+  @objc(picker:didFinishPicking:) func picker(_ picker: UIViewController, didFinishPicking results: Array<NSObject>) {
     picker.dismiss(animated: true)
-    deliver(results.map(\.itemProvider))
+    deliver(results.compactMap { $0.value(forKey: "itemProvider") as? NSItemProvider })
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: Array<URL>) {

@@ -1,3 +1,4 @@
+import { rememberCrashData } from "#web/crash-reporting";
 import { exposeSecureMembers } from "#web/events";
 import { isTrustworthy } from "#web/fetch";
 import { idl, replaceable, slotted } from "#web/idl";
@@ -140,7 +141,10 @@ export class CrashReportContext {
     const value = converted("set", "CrashReportContext", args[1], String);
     const report = readyReport(this, "set");
     report.entries.set(key, value);
-    if (crashReportBytes(report.entries) <= report.limit) return;
+    if (crashReportBytes(report.entries) <= report.limit) {
+      rememberCrashData(report.entries);
+      return;
+    }
     report.entries.delete(key);
     throw new DOMException(
       "Failed to execute 'set' on 'CrashReportContext': The crash report data is too large to be stored in the requested buffer.",
@@ -151,7 +155,8 @@ export class CrashReportContext {
   delete(...args: Array<unknown>): void {
     required("delete", "CrashReportContext", 1, args);
     const key = converted("delete", "CrashReportContext", args[0], String);
-    readyReport(this, "delete").entries.delete(key);
+    const report = readyReport(this, "delete");
+    if (report.entries.delete(key)) rememberCrashData(report.entries);
   }
 }
 

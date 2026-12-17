@@ -86,6 +86,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val placed = Matrix()
   private var trackMatrix: Matrix? = null
   private var trackAlpha: Float? = null
+  var composited = false
+  var isQuiet = false
+    private set
+  private val previous = IntArray(STRIDE)
+  private var previousStrings: List<String?> = emptyList()
+  private var compositing = false
   private var outlineWidth = 0f
   private var outlineStyle = 0
   private var outlineColor = 0
@@ -235,6 +241,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     placeholderFamily: String?,
     parent: NodeView?,
   ) {
+    val strings = listOf(text, family, image, features, placeholderFamily)
+    var isSame = strings == previousStrings
+    for (k in 0 until STRIDE) {
+      val isPlayed = (k == OPACITY && trackAlpha != null) || (trackMatrix != null && (k in 54..59 || k in 73..75))
+      if (frame[at + k] != previous[k] && !isPlayed) isSame = false
+      previous[k] = frame[at + k]
+    }
+    previousStrings = strings
+    isQuiet = isSame
     parentId = frame[at + 1]
     layerParent = frame[at + 91]
     chainId = frame[at + 92]
@@ -345,6 +360,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     place(parent)
     updateImage()
     invalidate()
+    isQuiet = false
   }
 
   private fun readClip(values: FloatArray): List<Path> {
@@ -425,13 +441,37 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     }
     val d = root.density
     matrix.setValues(floatArrayOf(values[0], values[3], values[6] * d, values[1], values[4], values[7] * d, values[2] / d, values[5] / d, values[8]))
+    isQuiet = true
     setAnimationMatrix(matrix)
+    isQuiet = false
   }
 
   fun playOpacity(value: Float?) {
     if (value == trackAlpha) return
     trackAlpha = value
+    isQuiet = true
     applyAlpha()
+    isQuiet = false
+  }
+
+  fun compositedAlpha(track: Float?): Float = (track ?: opacity) * effects.opacity
+
+  fun isComposable(): Boolean =
+    flags and VISIBLE != 0 && proxies == 0 && pieces == null && clipPaths == null && mask == null && blend == 0 && softBlend == 0 &&
+      !effects.needsSoftware && placedTransform() == null && embedded == null && !Backdrop.skips(this)
+
+  fun passesThrough(): Boolean =
+    isComposable() && scroll == null && flags and CLIPS == 0 && groupAlpha == 1f && alpha == 1f && animationMatrix == null && matrix.isIdentity &&
+      resizer == 0 && (outlineStyle == 0 || outlineColor ushr 24 == 0)
+
+  fun recordComposited(canvas: Canvas, dx: Float, dy: Float) {
+    compositing = true
+    try {
+      canvas.translate(dx, dy)
+      draw(canvas)
+    } finally {
+      compositing = false
+    }
   }
 
   fun placedTransform(): Matrix? {
@@ -541,6 +581,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   override fun draw(canvas: Canvas) {
     if (rendering) return super.draw(canvas)
+    if (composited && !compositing && canvas.isHardwareAccelerated) return
     if (Backdrop.skips(this)) return
     if (!isolates) return drawBlended(canvas)
     val isolated = canvas.saveLayer(isolationBounds(), null)
@@ -634,7 +675,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   }
 
   private fun drawFaded(canvas: Canvas, bounds: RectF) {
-    val count = if (groupAlpha < 1f && alpha == 1f) canvas.saveLayerAlpha(bounds, (groupAlpha * 255).roundToInt()) else -1
+    val count = if (groupAlpha < 1f && alpha == 1f && !compositing) canvas.saveLayerAlpha(bounds, (groupAlpha * 255).roundToInt()) else -1
     if (effects.needsSoftware) drawFiltered(canvas) else super.draw(canvas)
     if (count >= 0) canvas.restoreToCount(count)
   }
@@ -1495,6 +1536,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     private const val RESIZER_LIGHT = 0x99ffffff.toInt()
     private val resizerPaint = Paint().apply { style = Paint.Style.STROKE }
     const val STRIDE = 106
+    private const val OPACITY = 7
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

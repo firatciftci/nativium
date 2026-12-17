@@ -833,3 +833,71 @@ it("accepts text that the platform stitches into one element, as Safari does", (
     'swiping forward reaches the end where the document has text "beta"',
   ]);
 });
+
+function stop(): void {}
+
+function shadowButton(body: HTMLElement): () => void {
+  const host = document.createElement("div");
+  body.append(host);
+  host.attachShadow({ mode: "open" }).innerHTML = "<button>Count</button>";
+  return stop;
+}
+
+it("puts accessibility focus on a focused control inside a shadow root", async () => {
+  const app = launch(shadowButton, { profile: "android" });
+  const button = document
+    .querySelector("div")
+    ?.shadowRoot?.querySelector("button");
+  if (button == null) throw new Error("the shadow root has no button");
+  expect(app.act(button, "click")).toBe(true);
+  expect(a11yChanges(app).focus).toBe(nodeIdOf(button));
+  await app.destroy();
+});
+
+function editors(body: HTMLElement): () => void {
+  body.innerHTML = `<div contenteditable="true" role="textbox"><div>// sum</div><div style="white-space: pre">  return a;</div><div>}<br>end</div></div><div contenteditable="true"><h2>Title</h2><ul><li><p>one</p></li></ul><p>two</p></div>`;
+  return stop;
+}
+
+it("gives an editing host the value Chromium's innerText gives it", async () => {
+  const app = launch(editors);
+  const values = [...walk(app.a11y())]
+    .filter((node) => node.editable === true)
+    .map((node) => node.value);
+  expect(values).toEqual([
+    "// sum\n  return a;\n}\nend",
+    "Title\n\n• one\n\ntwo",
+  ]);
+  await app.destroy();
+});
+
+it("presents an empty focusable generic as a reading stop when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      { id: 2, role: "generic", name: "", focusable: true, children: [] },
+      { id: 3, role: "generic", name: "", children: [] },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [{ id: 2, kind: "none", label: "", frame: [0, 0, 0, 0] }],
+        next: [2],
+        previous: [2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+  const container = reader.containers[0];
+  if (container != null) container.elements = [];
+  expect(readerMismatches(root, reader)).toEqual([
+    ' "" is missing from the screen reader tree',
+  ]);
+});

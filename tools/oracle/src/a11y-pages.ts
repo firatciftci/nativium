@@ -270,6 +270,14 @@ lines</textarea></label>
 <dialog aria-labelledby="title"><h2 id="title">Dialog title</h2><p>Dialog body</p><button>Close</button></dialog>`,
     setup: `document.querySelector("dialog").showModal();`,
   },
+  dialogs: {
+    html: `<dialog open style="position: static"><h2>Heading first</h2><p>Body text</p><button>Close</button></dialog>
+<dialog open style="position: static"><p>Text first</p><h3>Heading second</h3></dialog>
+<dialog open style="position: static"><button>Only a button</button></dialog>
+<div role="dialog"><p>Only text</p></div>
+<div role="alertdialog"><h2>Alert heading</h2><p>Alert body</p></div>
+<p>End</p>`,
+  },
   parts: {
     html: `<h1>Parts</h1>
 <div contenteditable="true" style="min-height: 2em"></div>
@@ -282,6 +290,27 @@ lines</textarea></label>
 <ul><li>Water is H<sub>2</sub>O</li></ul>
 <div style="display: contents"><ul><li>Apples</li></ul></div>
 <p>End</p>`,
+  },
+  markers: {
+    html: `<ul><li>Parsed</li></ul>
+<ul><li>Parsed <!-- -->split</li></ul>
+<div id="built"></div>
+<ul id="later"></ul>
+<ul><li id="filled"> </li></ul>
+<p>End</p>`,
+    setup: `const built = document.createElement("ul");
+for (const parts of [["Built"], ["Built ", "split"]]) {
+  const item = document.createElement("li");
+  item.append(...parts);
+  built.append(item);
+}
+document.getElementById("built").append(built);
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  const item = document.createElement("li");
+  item.textContent = "Later";
+  document.getElementById("later").append(item);
+  document.getElementById("filled").firstChild.data = "Filled";
+}));`,
   },
   live: {
     html: `<div aria-live="polite">Polite region</div>
@@ -298,6 +327,7 @@ export type A11yStep = {
   find?: string;
   arg?: string | number;
   repeat?: number;
+  until?: string;
 };
 
 export type A11yFlow = A11yPage & { steps: Array<A11yStep> };
@@ -555,7 +585,10 @@ function frameworkFlow(name: string, isRouted: boolean): AppFlow {
       { action: "setText", arg: "Ada" },
       { action: "read" },
       ...(isRouted
-        ? [{ action: "click", find: "About" }, { action: "read" }]
+        ? [
+            { action: "click", find: "About", until: "From the server" },
+            { action: "read" },
+          ]
         : []),
     ],
   };
@@ -680,8 +713,8 @@ export const appFlows: Record<string, AppFlow> = {
   ]),
   "example-shuffle": exampleFlow("shuffle", []),
   "example-signup": exampleFlow("signup", [
-    { action: "setText", find: "Name", arg: "Ada" },
     { action: "click", find: "Sit outside" },
+    { action: "setText", find: "Name", arg: "Ada" },
     { action: "read" },
   ]),
   ...Object.fromEntries(

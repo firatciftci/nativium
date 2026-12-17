@@ -221,7 +221,7 @@ public enum DOMError: Error, Sendable {
   case quotaExceeded(String)
   case unknown(String)
 
-  static func named(_ name: String, _ message: String) -> DOMError {
+  public static func named(_ name: String, _ message: String) -> DOMError {
     switch name {
     case "NotAllowedError": .notAllowed(message)
     case "NotFoundError": .notFound(message)
@@ -671,6 +671,10 @@ extension NativeModule {
     NativeModules.bindings[ObjectIdentifier(self)]?.owner.host
   }
 
+  @MainActor public var nativeWindow: UIWindow? { nativeView?.window }
+
+  @MainActor public var nativePresenter: UIViewController? { nativeView?.presenter() }
+
   public func nativeFailed(_ error: Error) {
     log.error("\(Self.nativeName, privacy: .public) failed to encode an event: \(String(describing: error), privacy: .public)")
   }
@@ -680,9 +684,9 @@ extension NativeModule {
 final class NativeModules {
   static var registered: Array<any NativeModule.Type> = [
     PermissionsHost.self, SystemHost.self, StorageHost.self, ClipboardHost.self, SocketsHost.self, UploadsHost.self,
-    FilesHost.self, ShareHost.self, ContactsHost.self, CredentialsHost.self, GamepadHost.self, DeviceHost.self, SensorsHost.self, FormsHost.self, EditorHost.self, SnFrameViewModule.self, SnCanvasViewModule.self,
+    FilesHost.self, ShareHost.self, GamepadHost.self, DeviceHost.self, SensorsHost.self, FormsHost.self, EditorHost.self, SnFrameViewModule.self, SnCanvasViewModule.self,
     SnMediaViewModule.self, MediaSessionHost.self, NotificationsHost.self, PushHost.self, BackgroundFetchHost.self, AudioSessionHost.self, SpeechHost.self, UpdatesHost.self,
-    SecureStorageHost.self,
+    SecureStorageHost.self, HapticsHost.self, CrashReportsHost.self, ExtensionStorageHost.self,
   ]
   fileprivate static var bindings: Dictionary<ObjectIdentifier, (owner: NativeModules, base: Int)> = [:]
   private static var nextObject = 0.0

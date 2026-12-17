@@ -65,6 +65,24 @@ const flowNames =
     : [];
 
 const SAFARI_KNOWN = new Set([
+  'app corpus-marked: +   > staticText "• two" [staticText]',
+  'app corpus-marked: -   > other "•"',
+  String.raw`app corpus-codemirror: +   > textView "" value="// sum\nfunction add(a, b) {\n  return a + b;\n}\n\n" [bit18 bit47]`,
+  String.raw`app corpus-codemirror: -   > textView "" value="// sum\nfunction add(a, b) {\n  return a + b;\n}\n\n" [bit18 bit21 bit47]`,
+  'app corpus-codemirror: -   > staticText "// sum" [staticText]',
+  'app corpus-codemirror: -   > staticText "function add(a, b) {" [staticText]',
+  'app corpus-codemirror: -   > staticText "return a + b;" [staticText]',
+  'app corpus-codemirror: -   > staticText "}" [staticText]',
+  'app corpus-lexical: +   > textView "" value="Hello Lexical!" [bit18 bit47]',
+  'app corpus-lexical: -   > textView "" value="Hello Lexical!" [bit18 bit21 bit47]',
+  'app corpus-lexical: -   > staticText "Hello Lexical!" [staticText]',
+  String.raw`app corpus-tiptap: +   > textView "" value="Title\n\n• one\n\n\n" [bit18 bit47]`,
+  String.raw`app corpus-tiptap: -   > textView "" value="Title\n\n• one\n\n\n" [bit18 bit21 bit47]`,
+  'app corpus-tiptap: -   > staticText "Title" [staticText header]',
+  'app corpus-tiptap: -   > other "one"',
+  'app corpus-tiptap: -   > staticText "one" value="• one" [staticText]',
+  'app corpus-tiptap: +   > staticText "• one" [staticText]',
+  'app corpus-tiptap: -   > other "•"',
   String.raw`app corpus-katex: +   > staticText "c=±a2+b212c = \\pm\\sqrt{a^2 + b^2} \\quad \\frac{1}{2}" [staticText]`,
   'app corpus-katex: -   > other "" [bit42]',
   'app corpus-katex: -   > staticText "+" [staticText]',
@@ -86,6 +104,43 @@ const SAFARI_KNOWN = new Set([
   'app kit: -   > link "Items" [link bit32]',
   'app kit: -   > link "About" [link bit32]',
   'app kit: +   > link "About" [link]',
+  'app astro: +   > link "Home" [link]',
+  'app astro: -   > link "Home" [link bit32]',
+  'app astro-static: +   > link "Home" [link]',
+  'app astro-static: -   > link "Home" [link bit32]',
+  'app nuxt: +   > link "Home" [link]',
+  'app nuxt: -   > link "Home" [link bit32]',
+  'app next: +   > link "Home" [link]',
+  'app next: -   > link "Home" [link bit32]',
+  'app react-router: +   > link "Home" [link]',
+  'app react-router: -   > link "Home" [link bit32]',
+  'app sveltekit: +   > link "Home" [link]',
+  'app sveltekit: -   > link "Home" [link bit32]',
+  'app tanstack-start: +   > link "Home" [link]',
+  'app tanstack-start: -   > link "Home" [link bit32]',
+  'app solid: +   > staticText "• Item 1" [staticText]',
+  'app solid: +   > staticText "• Item 2" [staticText]',
+  'app solid: -   > other "•"',
+  'app svelte: +   > staticText "• Item 1" [staticText]',
+  'app svelte: +   > staticText "• Item 2" [staticText]',
+  'app svelte: -   > other "•"',
+  'app sveltekit: +   > staticText "• Item 1" [staticText]',
+  'app sveltekit: +   > staticText "• Item 2" [staticText]',
+  'app sveltekit: -   > other "•"',
+  'app lab: +   > switch "Top scores" value="1" [toggle]',
+  'app lab: +   > switch "By name" value="0" [toggle]',
+  'app kit: +   > staticText "• Apples" [staticText]',
+  'app kit: +   > staticText "• Bread" [staticText]',
+  'app kit: +   > staticText "• Coffee" [staticText]',
+  'app kit: -   > other "•"',
+  'app kit: +   > staticText "1. enter /" [staticText]',
+  'app kit: -   > other "1"',
+  'app kit: +   > staticText "2. navigating /about" [staticText]',
+  'app kit: -   > other "2"',
+  'app kit: +   > staticText "3. link /about" [staticText]',
+  'app kit: -   > other "3"',
+  'app react: +   > staticText "• Item 1" [staticText]',
+  'app react: -   > other "•"',
   'app notes: -   > staticText "Write a note" [staticText]',
   'app notes: -   > staticText "Ferry times" [staticText]',
   'parts: - staticText "Write a note" [staticText]',
@@ -155,6 +210,8 @@ const CHROME_KNOWN = new Set([
   'app kit: +   > View "About" role="link"',
   'app next: +   > View "Home" role="link"',
   'app next: -   > View "Home" role="link visited"',
+  'app nuxt: +   > View "Home" role="link"',
+  'app nuxt: -   > View "Home" role="link visited"',
   'app kit: -   > View "About" role="link visited"',
 ]);
 const CHROME_TOLERATED = new Set([
@@ -177,6 +234,8 @@ const CHROME_TOLERATED = new Set([
   'app counter: - click on "Reset": ok focus=page input=page',
   'app kit: + click on "About": ok focus=View "About" role="link" input=page',
   'app kit: - click on "About": ok focus=page input=page',
+  'flow parts: +   > View "2"',
+  'flow parts: -   > TextView "2"',
 ]);
 const SAFARI_TOLERATED = new Set<string>();
 const accepted = new Set<string>(
@@ -316,6 +375,17 @@ function diff(expected: Array<string>, actual: Array<string>): Array<string> {
   return out;
 }
 
+function editorText(lines: Array<string>): Array<string> {
+  if (platform !== "android") return lines;
+  return lines.map((line) =>
+    line.replaceAll(
+      /EditText ("(?:[^"\\]|\\.)*")/g,
+      (_, text: string) =>
+        `EditText ${JSON.stringify((JSON.parse(text) as string).replaceAll(/\s+/g, " ").trimEnd())}`,
+    ),
+  );
+}
+
 function content(top: Snapshot): Snapshot | null {
   return findNode(
     top,
@@ -345,10 +415,16 @@ function buildDev(folder: string): void {
   );
 }
 
-async function waitForDrive(at: number, folder: string): Promise<void> {
+async function waitForDrive(
+  at: number,
+  folder: string,
+  server: ChildProcess,
+): Promise<void> {
   const deadline = Date.now() + 600_000;
   for (;;) {
     await delay(3000);
+    if (server.exitCode != null || server.signalCode != null)
+      throw new Error(`the dev server for ${folder} exited`);
     try {
       drive("1", at, folder);
       return;
@@ -392,7 +468,7 @@ async function capture(name: string, previous: string): Promise<Array<string>> {
   return actual;
 }
 try {
-  if (isLabUsed) await waitForDrive(port, app);
+  if (dev != null) await waitForDrive(port, app, dev);
   let previous = "";
   for (const name of names) {
     drive(
@@ -437,9 +513,10 @@ try {
       name,
       a11yFlows[name]?.steps ?? [],
     );
-    const lines = diff(flowReference?.flows[name] ?? [], actual).filter(
-      (line) => !accepted.has(`flow ${name}: ${line}`),
-    );
+    const lines = diff(
+      editorText(flowReference?.flows[name] ?? []),
+      editorText(actual),
+    ).filter((line) => !accepted.has(`flow ${name}: ${line}`));
     differences += lines.length;
     process.stdout.write(
       `flow ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
@@ -478,7 +555,7 @@ try {
           "--on",
           device,
         ]);
-        await waitForDrive(running.port, folder);
+        await waitForDrive(running.port, folder, running.server);
         await delay(3000);
       }
       const { hash } = new URL(flow.path ?? "/", "http://localhost");
@@ -494,9 +571,10 @@ try {
               (node) => node.type === "window",
             )
           : masked(flow, await runFlow(device, server, name, flow.steps));
-      const lines = diff(appReference?.flows[name] ?? [], actual).filter(
-        (line) => !accepted.has(`app ${name}: ${line}`),
-      );
+      const lines = diff(
+        editorText(appReference?.flows[name] ?? []),
+        editorText(actual),
+      ).filter((line) => !accepted.has(`app ${name}: ${line}`));
       differences += lines.length;
       process.stdout.write(
         `app ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,

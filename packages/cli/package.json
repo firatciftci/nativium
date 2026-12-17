@@ -36,7 +36,8 @@
     "create-nativium": "workspace:*",
     "cross-spawn": "8.0.0",
     "lightningcss": "^1.33.0",
-    "playwright-core": "^1.65.2"
+    "playwright-core": "^1.65.2",
+    "uqr": "0.1.3"
   },
   "peerDependencies": {
     "vite": "^8.4.2"

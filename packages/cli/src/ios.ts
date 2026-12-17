@@ -23,6 +23,7 @@ import {
   xcodeCache,
 } from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
+import { DEV_SCHEME } from "./phones.ts";
 import { embedNativeWasm, precompileWasm } from "./wasm.ts";
 
 const OPTIONAL_UNITS = new Set([
@@ -308,6 +309,7 @@ function extensionTarget(
   shell: Shell,
   project: string,
   extension: IosExtension,
+  group: string,
 ): [string, XcodegenTarget] {
   const name = extension.name ?? path.basename(extension.sources);
   const kind = EXTENSIONS[extension.kind];
@@ -326,16 +328,18 @@ function extensionTarget(
             CFBundleShortVersionString: shell.version,
             CFBundleVersion: String(shell.build),
             ...kind.info,
+            nativiumAppGroup: group,
           },
           extension.info ?? {},
         ),
       },
-      ...(extension.entitlements != null && {
-        entitlements: {
-          path: path.join(project, "Generated", name, `${name}.entitlements`),
-          properties: extension.entitlements,
+      entitlements: {
+        path: path.join(project, "Generated", name, `${name}.entitlements`),
+        properties: {
+          ...extension.entitlements,
+          "com.apple.security.application-groups": [group],
         },
-      }),
+      },
       settings: {
         base: {
           PRODUCT_NAME: name,
@@ -420,6 +424,23 @@ function wasmSources(
     : [];
 }
 
+function linkProperties(
+  id: string,
+  urlSchemes: Array<string> | undefined,
+  isDev: boolean,
+): Record<string, unknown> {
+  const schemes = [...(urlSchemes ?? []), ...(isDev ? [DEV_SCHEME] : [])];
+  return {
+    ...(schemes.length > 0 && {
+      CFBundleURLTypes: [{ CFBundleURLName: id, CFBundleURLSchemes: schemes }],
+    }),
+    ...(isDev && {
+      NSLocalNetworkUsageDescription:
+        "Nativium connects to the dev server on your computer over your local network.",
+    }),
+  };
+}
+
 export function iosProject(
   shell: Shell,
   ios: Host,
@@ -432,10 +453,13 @@ export function iosProject(
   const generated = path.join(project, "Generated");
   const isLocalized = Object.keys(linked.localized).length > 0;
   const group = native.appGroup ?? `group.${shell.id}`;
-  const isGrouped = native.pushService === true || native.appGroup != null;
+  const isGrouped =
+    native.pushService === true ||
+    native.appGroup != null ||
+    (native.extensions?.length ?? 0) > 0;
   const extensions = [
     ...(native.extensions ?? []).map((extension) =>
-      extensionTarget(shell, project, extension),
+      extensionTarget(shell, project, extension, group),
     ),
     ...(native.pushService === true
       ? [pushService(shell, project, group, isDev || shell.driver)]
@@ -547,14 +571,7 @@ export function iosProject(
             ...(native.backgroundModes != null && {
               UIBackgroundModes: native.backgroundModes,
             }),
-            ...(native.urlSchemes != null && {
-              CFBundleURLTypes: [
-                {
-                  CFBundleURLName: shell.id,
-                  CFBundleURLSchemes: native.urlSchemes,
-                },
-              ],
-            }),
+            ...linkProperties(shell.id, native.urlSchemes, isDev),
             ...native.info,
             NSUserActivityTypes: activityTypes(native.info),
             ...(isGrouped && { nativiumAppGroup: group }),
@@ -759,34 +776,50 @@ async function buildIosApp(
   return [copy];
 }
 
-export async function buildIosDevApp(shell: Shell): Promise<string> {
+export type Phone = { udid: string; team: string };
+
+export async function buildIosDevApp(
+  shell: Shell,
+  phone?: Phone,
+): Promise<string> {
   const release = lockHost("ios");
   try {
-    return await buildIosDevShell(shell);
+    return await buildIosDevShell(shell, phone);
   } finally {
     release();
   }
 }
 
-async function buildIosDevShell(shell: Shell): Promise<string> {
+export function devBuildSettings(phone?: Phone): Array<string> {
+  return phone == null
+    ? [
+        "-destination",
+        "generic/platform=iOS Simulator",
+        "CODE_SIGN_IDENTITY=-",
+        "CODE_SIGN_STYLE=Manual",
+      ]
+    : [
+        "-destination",
+        `id=${phone.udid}`,
+        "-allowProvisioningUpdates",
+        `DEVELOPMENT_TEAM=${phone.team}`,
+        "CODE_SIGN_STYLE=Automatic",
+      ];
+}
+
+async function buildIosDevShell(shell: Shell, phone?: Phone): Promise<string> {
   const ios = host("ios");
   await prepare(ios, shell);
   const project = path.join(shell.root, ".nativium", "dev-ios");
   await devEngine(path.join(project, "engine"));
   generate(shell, ios, project);
-  xcodebuild(shell, project, "Debug", [
-    "-destination",
-    "generic/platform=iOS Simulator",
-    "CODE_SIGN_IDENTITY=-",
-    "CODE_SIGN_STYLE=Manual",
-    "build",
-  ]);
+  xcodebuild(shell, project, "Debug", [...devBuildSettings(phone), "build"]);
   return path.join(
     project,
     "build",
     "Build",
     "Products",
-    "Debug-iphonesimulator",
+    phone == null ? "Debug-iphonesimulator" : "Debug-iphoneos",
     `${shell.product}.app`,
   );
 }

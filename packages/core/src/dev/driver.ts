@@ -874,3 +874,5 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     }
   }
 }
+
+export { inspect } from "./inspector/index.ts";

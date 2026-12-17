@@ -76,6 +76,10 @@ export interface Headless {
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
   readonly secureStorage: HeadlessSecureStorage;
+  readonly haptics: HeadlessHaptics;
+  readonly appReview: HeadlessAppReview;
+  readonly extensionStorage: HeadlessExtensionStorage;
+  readonly crashReports: HeadlessCrashReports;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
@@ -415,6 +419,45 @@ export interface HeadlessContacts {
 
 <!-- end generated -->
 
+### HeadlessCrash
+
+A crash in `app.crashReports.crashes` has the `reason`. Its other details are whether the app was `visible`, the page's `url`, the crash report `data`, and the `time` of the crash (in milliseconds since the epoch).
+
+<!-- generated: headless-HeadlessCrash -->
+
+```ts
+export type HeadlessCrash = {
+  reason: "" | "oom" | "unresponsive";
+  visible: boolean;
+  url: string;
+  data: string;
+  time: number;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessCrashReports
+
+`app.crashReports` stands in for the crash records that the host keeps between launches. `url` and `data` hold what the page last wrote for a crash report. `crash()` records a crash of the current session (with an optional `reason` and `visible`). After its next startup, the page sends it to the endpoint in the `reportingEndpoints` launch option. `crashes` lists the crashes that the page hasn't taken yet.
+
+<!-- generated: headless-HeadlessCrashReports -->
+
+```ts
+export interface HeadlessCrashReports {
+  url;
+  data;
+  readonly crashes: Array<HeadlessCrash>;
+  crash(options?: {
+    reason?: HeadlessCrash["reason"];
+    visible?: boolean;
+  }): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessCredentials
 
 `app.credentials` stands in for the passkey provider and the SMS inbox in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`. For one-time codes, `isWaitingForSms` is `true` while a `get()` with `otp` waits for a message. `sms(message)` hands it an SMS that the user agreed to share, and `declineSms()` declines one. Setting `hasSmsBackend` to `false` makes those requests fail the way they do on a phone without Google Play services.
@@ -543,6 +586,37 @@ export type HeadlessFrame = {
 
 <!-- end generated -->
 
+### HeadlessExtensionStorage
+
+`app.extensionStorage` stands in for the storage that the app shares with its extensions. `values` holds what the app stored. `reloads` lists each `reloadWidgets()` call by the kind it named (an empty string for all widgets).
+
+<!-- generated: headless-HeadlessExtensionStorage -->
+
+```ts
+export interface HeadlessExtensionStorage {
+  readonly values;
+  readonly reloads: Array<string>;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessHaptics
+
+`app.haptics` records the haptic feedback the app plays in a headless test. `played` lists each one in order (for example, `"impact medium"`, `"notification error"`, or `"selection"`).
+
+<!-- generated: headless-HeadlessHaptics -->
+
+```ts
+export interface HeadlessHaptics {
+  readonly played: Array<string>;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessGeolocation
 
 `app.geolocation` stands in for the device's location in a headless test. Once the app starts watching, it reports `position` to the app, and `move(position)` changes the position and reports it again. `fail(message)` sends a `POSITION_UNAVAILABLE` error. `isRunning` and `isHighAccuracy` tell whether the app is watching and whether it asked for high accuracy. The app gets a position only after the `geolocation` permission is granted through `app.permissions`.
@@ -556,6 +630,22 @@ export interface HeadlessGeolocation {
   isHighAccuracy;
   move(position: HeadlessPosition): void;
   fail(message: string, isDenied?: boolean): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessAppReview
+
+`app.appReview` stands in for the store's review prompt in a headless test. `requests` counts the times the app asked for a review. To test a device where the store can't show the prompt, set `available` to `false`.
+
+<!-- generated: headless-HeadlessAppReview -->
+
+```ts
+export interface HeadlessAppReview {
+  available;
+  requests;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
@@ -849,6 +939,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  reportingEndpoints?: string;
   prerendering?: boolean;
 };
 ```

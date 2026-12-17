@@ -216,7 +216,9 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
   const target = project.targets[app.product];
   expect(target?.entitlements?.properties).toEqual({
     "com.apple.developer.associated-domains": ["applinks:example.com"],
+    "com.apple.security.application-groups": [`group.${app.id}`],
   });
+  expect(target?.info.properties.nativiumAppGroup).toBe(`group.${app.id}`);
   expect(target?.dependencies).toContainEqual({
     target: "NotificationService",
   });
@@ -225,6 +227,12 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
     sources: ["/app/ios/NotificationService"],
     settings: {
       base: { PRODUCT_BUNDLE_IDENTIFIER: `${app.id}.NotificationService` },
+    },
+    info: { properties: { nativiumAppGroup: `group.${app.id}` } },
+    entitlements: {
+      properties: {
+        "com.apple.security.application-groups": [`group.${app.id}`],
+      },
     },
   });
   expect(project.options.createIntermediateGroups).toBe(true);

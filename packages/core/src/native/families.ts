@@ -41,6 +41,7 @@ export const FAMILIES: Array<Family> = [
     globals: ["navigator.contacts", "ContactsManager"],
     elements: [],
     purposes: [],
+    units: { ios: "NativiumContacts", hasModules: true },
     native: {
       android: {
         manifest: {
@@ -187,7 +188,20 @@ export const FAMILIES: Array<Family> = [
     elements: [],
     purposes: [],
     native: {},
-    units: { android: "credentials" },
+    units: {
+      ios: "NativiumCredentials",
+      android: "credentials",
+      hasModules: true,
+    },
+  },
+  {
+    name: "review",
+    globals: [],
+    members: ["requestReview"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumReview", android: "review", hasModules: true },
   },
   {
     name: "biometrics",

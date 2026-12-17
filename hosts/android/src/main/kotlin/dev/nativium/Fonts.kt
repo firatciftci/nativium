@@ -206,11 +206,17 @@ internal class Fonts(
       return
     }
     if (source.local) {
-      val typeface = Typeface.create(source.url, Typeface.NORMAL).takeIf { it !== Typeface.DEFAULT }
+      val typeface = host().localFont(source.url)?.let { (file, face) ->
+        runCatching { Typeface.Builder(file).setTtcIndex(face).build() }.getOrNull()
+      }
       if (typeface == null) return attempt(face, index + 1)
       face.state = WebFace.State.Loaded(null, typeface)
       loaded(face)
       return
+    }
+    if (source.url.startsWith("nativium-font:")) {
+      val data = host().scriptFont(source.url) ?: return
+      return register(face, index, source.url, data, decode = false)
     }
     if (source.format !in FORMATS) return attempt(face, index + 1)
     val url = resolve(source.url)
@@ -230,8 +236,8 @@ internal class Fonts(
     )
   }
 
-  private fun register(face: WebFace, index: Int, url: String, body: ByteArray?) {
-    val decoded = body?.let { host().decodeFont(it) }
+  private fun register(face: WebFace, index: Int, url: String, body: ByteArray?, decode: Boolean = true) {
+    val decoded = if (decode) body?.let { host().decodeFont(it) } else body
     if (decoded == null || decoded.isEmpty()) return attempt(face, index + 1)
     val file = directory.resolve(digest(url) + ".ttf")
     val written = runCatching {

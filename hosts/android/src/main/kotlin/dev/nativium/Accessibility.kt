@@ -212,6 +212,7 @@ private class Layout {
   val children = HashMap<Int, IntArray>()
   val parents = HashMap<Int, Int>()
   val leaves = ArrayList<Int>()
+  val stops = HashSet<Int>()
   val owners = HashMap<Int, Int>()
   val quiet = HashSet<Int>()
 }
@@ -243,6 +244,7 @@ internal class Accessibility(
   private var refreshNanos = 0L
   var isForced = false
   var isActive = false
+  private var paneTitle: String? = null
     private set
 
   private val stateListener =
@@ -266,6 +268,8 @@ internal class Accessibility(
     if (isActive) return
     isActive = true
     apply(read(true), true)
+    val _ = read(false)
+    root.post { if (isActive && accessibilityFocus == HOST && (items[focus]?.flags ?: 0) and EDITABLE != 0) followFocus() }
   }
 
   private fun deactivate() {
@@ -323,16 +327,19 @@ internal class Accessibility(
       provider.send(HOST, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
     }
     for (provider in providers.values) provider.changed()
-    if (focus != previousFocus && focus != rootId) {
-      val focused = target(focus)
-      providerFor(focus)?.let { provider ->
-        provider.send(focused, AccessibilityEvent.TYPE_VIEW_FOCUSED)
-        if (focused != HOST && field(focused) == null) {
-          provider.performAction(focused, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-        }
+    if (focus != previousFocus) followFocus()
+    for ((text, _) in announcements(live)) root.announceForAccessibility(text)
+  }
+
+  private fun followFocus() {
+    if (focus == rootId) return
+    val focused = target(focus)
+    providerFor(focus)?.let { provider ->
+      provider.send(focused, AccessibilityEvent.TYPE_VIEW_FOCUSED)
+      if (focused != HOST && field(focused) == null) {
+        provider.performAction(focused, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
       }
     }
-    for ((text, _) in announcements(live)) root.announceForAccessibility(text)
   }
 
   private fun surfaces(): Set<Int> = items.filterValues { it.flags and SURFACE != 0 }.keys
@@ -366,8 +373,7 @@ internal class Accessibility(
       items[id] = item
       for (child in item.children) parents[child] = id
     }
-    val title = items[rootId]?.label?.ifEmpty { null }
-    if (root.accessibilityPaneTitle?.toString() != title) root.accessibilityPaneTitle = title
+    paneTitle = items[rootId]?.label?.ifEmpty { null }
     return Triple(structure, live, moved)
   }
 
@@ -506,7 +512,7 @@ internal class Accessibility(
     var current: Int? = id
     while (current != null) {
       val item = items[current] ?: break
-      if (item.kind != 0) return current
+      if (item.kind != 0 || item.flags and EDITABLE != 0) return current
       current = parents[current]
     }
     return HOST
@@ -714,7 +720,16 @@ internal class Accessibility(
         }
         return
       }
-      if (id != start && isGroup(item)) {
+      if (id != start && item.flags and EDITABLE != 0) {
+        val inner = ArrayList<Int>()
+        for (child in item.children) walk(child, inner, id, owner, true, linked)
+        into.add(id)
+        out.parents[id] = parent
+        if (inner.isNotEmpty()) out.children[id] = inner.toIntArray()
+        if (quiet) out.quiet.add(id) else out.stops.add(id)
+        return
+      }
+      if (id != start && (isGroup(item) || item.kind == 0 && item.actions and FOCUS != 0 && item.children.isNotEmpty())) {
         val inner = ArrayList<Int>()
         for (child in item.children) walk(child, inner, id, owner, hushed, linked)
         if (inner.isEmpty() && item.label.isEmpty()) return
@@ -725,13 +740,13 @@ internal class Accessibility(
           return
         }
         out.children[id] = inner.toIntArray()
-        if (quiet) out.quiet.add(id)
+        if (quiet) out.quiet.add(id) else if (item.actions and FOCUS != 0) out.stops.add(id)
         return
       }
       if (id != start && item.kind == 0 && item.children.isEmpty() && roleOf(item) in TEXT_VIEW_ROLES) {
         into.add(id)
         out.parents[id] = parent
-        out.quiet.add(id)
+        if (quiet || item.actions and FOCUS == 0) out.quiet.add(id) else out.leaves.add(id)
         return
       }
       for (child in item.children) walk(child, into, parent, owner, hushed, linked)
@@ -789,7 +804,7 @@ internal class Accessibility(
     return JSONObject()
       .put("active", isActive)
       .put("collapsesText", true)
-      .put("title", root.accessibilityPaneTitle?.toString() ?: "")
+      .put("title", paneTitle ?: "")
       .put("containers", containers)
       .toString()
   }
@@ -804,15 +819,17 @@ internal class Accessibility(
     return out
   }
 
+  private fun stops(layout: Layout): Set<Int> = layout.stops + layout.leaves
+
   private fun step(layout: Layout, id: Int, forward: Boolean): Int? {
     val all = if (forward) preorder(layout) else preorder(layout).asReversed()
-    val leaves = layout.leaves.toHashSet()
-    return all.drop(all.indexOf(id) + 1).firstOrNull { it in leaves }
+    val stops = stops(layout)
+    return all.drop(all.indexOf(id) + 1).firstOrNull { it in stops }
   }
 
   private fun walk(layout: Layout, forward: Boolean): List<Int> {
-    val leaves = layout.leaves.toHashSet()
-    val all = preorder(layout).filter { it in leaves }
+    val stops = stops(layout)
+    val all = preorder(layout).filter { it in stops }
     return if (forward) all else all.asReversed()
   }
 
@@ -945,7 +962,7 @@ internal class Accessibility(
         info.setBoundsInScreen(Rect(location[0], location[1], location[0] + view.width, location[1] + view.height))
         info.isVisibleToUser = view.isShown
         info.isEnabled = view.isEnabled
-        if (view === root) info.paneTitle = root.accessibilityPaneTitle
+        if (view === root) info.paneTitle = paneTitle
         for (child in layout.children[HOST] ?: IntArray(0)) addChild(info, child)
         val start = if (surface == NodeView.NONE) rootId else surface
         items[start]?.let { scrollActions(info, it) }
@@ -1088,6 +1105,16 @@ internal class Accessibility(
       field(target)?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
         ?: performAction(target, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
 
+    private fun isInsideStop(id: Int): Boolean {
+      val layout = layout(surface)
+      var parent = layout.parents[id]
+      while (parent != null && parent != HOST) {
+        if (parent in layout.stops) return true
+        parent = layout.parents[parent]
+      }
+      return false
+    }
+
     private fun isModal(): Boolean {
       val item = items[surface] ?: return false
       return item.flags and MODAL != 0 || item.children.any { (items[it]?.flags ?: 0) and MODAL != 0 }
@@ -1176,7 +1203,7 @@ internal class Accessibility(
         TEXT_FIELD, SEARCH_FIELD -> {
           info.text = item.value
           fieldHint(item).takeIf { it.isNotEmpty() }?.let { info.hintText = it }
-          info.isEditable = true
+          info.isEditable = roleName(item.role) !in PICKER_CLASSES
         }
         0 ->
           if (isDescribed(item)) {
@@ -1195,7 +1222,7 @@ internal class Accessibility(
       if (item.description.isNotEmpty() && item.kind != TEXT_FIELD && item.kind != SEARCH_FIELD && !isValueShown(item)) info.hintText = item.description
       if (item.kind == HEADING) info.isHeading = true
       roleDescription(id, item).takeIf { it.isNotEmpty() }?.let { info.extras.putCharSequence(ROLE_DESCRIPTION, it) }
-      if ((isLeaf(item) || id !in layout(surface).children) && id !in layout(surface).quiet) info.isScreenReaderFocusable = true
+      if ((isLeaf(item) || id !in layout(surface).children) && id !in layout(surface).quiet && !isInsideStop(id)) info.isScreenReaderFocusable = true
       info.isImportantForAccessibility = true
       if (isCheckable(item)) {
         if (Build.VERSION.SDK_INT >= 36) {

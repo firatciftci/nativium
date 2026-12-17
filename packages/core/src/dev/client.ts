@@ -210,8 +210,11 @@ async function boot(
   };
   try {
     await runner.import(globals);
-    const { drive } =
-      await runner.import<Required<Pick<DevState, "drive">>>(driver);
+    const { drive, inspect } =
+      await runner.import<Required<Pick<DevState, "drive" | "inspect">>>(
+        driver,
+      );
+    state.inspect = inspect;
     try {
       await runner.import(entry);
     } finally {

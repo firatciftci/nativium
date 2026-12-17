@@ -1,0 +1,131 @@
+import type { Emit, Nodes, Quad } from "./dom.ts";
+import type { Objects } from "./objects.ts";
+import { backendIdOf, boxModel, nodeOf, own } from "./dom.ts";
+
+type Color = { r: number; g: number; b: number; a?: number };
+type Config = Partial<
+  Record<"contentColor" | "paddingColor" | "borderColor" | "marginColor", Color>
+>;
+
+const DEFAULTS: Required<Config> = {
+  contentColor: { r: 111, g: 168, b: 220, a: 0.66 },
+  paddingColor: { r: 147, g: 196, b: 125, a: 0.55 },
+  borderColor: { r: 255, g: 229, b: 153, a: 0.66 },
+  marginColor: { r: 246, g: 178, b: 107, a: 0.66 },
+};
+
+function rgba({ r, g, b, a = 1 }: Color): string {
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+function box(quad: Quad, color: Color): HTMLElement {
+  const [left = 0, top = 0, right = 0] = quad;
+  const bottom = quad[5] ?? 0;
+  const element = own(document.createElement("div"));
+  element.style.cssText = `position: fixed; left: ${left - scrollX}px; top: ${top - scrollY}px; width: ${Math.max(0, right - left)}px; height: ${Math.max(0, bottom - top)}px; background: ${rgba(color)}; pointer-events: none; margin: 0; padding: 0; border: 0; box-sizing: border-box;`;
+  return element;
+}
+
+export class Overlay {
+  private layer: HTMLElement | null = null;
+  private isInspecting = false;
+  private config: Config = {};
+  private readonly emit: Emit;
+  private readonly pick = (event: Event): void => {
+    if (!this.isInspecting || !(event.target instanceof Element)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === "pointermove" || event.type === "pointerdown") {
+      this.highlight(event.target, this.config);
+      return;
+    }
+    if (event.type !== "click") return;
+    this.isInspecting = false;
+    this.hide();
+    this.emit("Overlay.inspectNodeRequested", {
+      backendNodeId: backendIdOf(event.target),
+    });
+  };
+
+  constructor(emit: Emit) {
+    this.emit = emit;
+  }
+
+  highlight(element: Element, config: Config): void {
+    this.hide();
+    const model = boxModel(element);
+    const colors = { ...DEFAULTS, ...config };
+    const layer = own(document.createElement("div"));
+    layer.style.cssText =
+      "position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 2147483647; pointer-events: none;";
+    layer.append(
+      box(model.margin, colors.marginColor),
+      box(model.border, colors.borderColor),
+      box(model.padding, colors.paddingColor),
+      box(model.content, colors.contentColor),
+    );
+    document.documentElement.append(layer);
+    this.layer = layer;
+  }
+
+  hide(): void {
+    this.layer?.remove();
+    this.layer = null;
+  }
+
+  inspect(mode: string, config: Config): void {
+    this.isInspecting = mode !== "none";
+    this.config = config;
+    if (!this.isInspecting) this.hide();
+    for (const type of ["pointermove", "pointerdown", "pointerup", "click"])
+      if (this.isInspecting)
+        document.addEventListener(type, this.pick, { capture: true });
+      else document.removeEventListener(type, this.pick, true);
+  }
+
+  close(): void {
+    this.inspect("none", {});
+  }
+}
+
+export function overlayCommand(
+  overlay: Overlay,
+  nodes: Nodes,
+  objects: Objects,
+  method: string,
+  params: Record<string, unknown>,
+): object | undefined {
+  const config = (params.highlightConfig as Config | undefined) ?? {};
+  switch (method) {
+    case "highlightNode": {
+      const node = nodeOf(nodes, objects, params);
+      const element = node instanceof Element ? node : node.parentElement;
+      if (element == null) overlay.hide();
+      else overlay.highlight(element, config);
+      return {};
+    }
+    case "hideHighlight": {
+      overlay.hide();
+      return {};
+    }
+    case "setInspectMode": {
+      overlay.inspect(String(params.mode), config);
+      return {};
+    }
+    case "enable":
+    case "disable":
+    case "setShowViewportSizeOnResize":
+    case "setShowGridOverlays":
+    case "setShowFlexOverlays":
+    case "setShowScrollSnapOverlays":
+    case "setShowContainerQueryOverlays":
+    case "setShowIsolatedElements":
+    case "setPausedInDebuggerMessage":
+    case "highlightRect": {
+      return {};
+    }
+    default: {
+      return undefined;
+    }
+  }
+}

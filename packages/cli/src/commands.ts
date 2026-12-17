@@ -9,6 +9,7 @@ export const OPTIONS = {
   simulator: { type: "boolean", default: false },
   driver: { type: "boolean", default: false },
   team: { type: "string" },
+  lan: { type: "boolean", default: false },
   key: { type: "string" },
   on: { type: "string", multiple: true },
   out: { type: "string" },
@@ -28,7 +29,11 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   team: {
     value: "<id>",
     summary:
-      "Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`.",
+      "Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`. In `dev`, it signs the dev app for the iPhone you name with `--on`. Without it, `dev` takes `DEVELOPMENT_TEAM` from `native.ios.settings`, or else the only team with an Apple Development certificate in your keychain.",
+  },
+  lan: {
+    summary:
+      "Serves the app on the local network and prints a QR code. When you scan the code with the camera of a phone that has the dev app, the dev app connects to this dev server over Wi-Fi instead of a cable.",
   },
   key: {
     value: "<file>",
@@ -38,7 +43,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   on: {
     value: "<device>",
     summary:
-      "Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.",
+      "Picks one device by its simulator name or UDID, its emulator AVD name or `adb` serial, or, for a phone, its name, UDID, model, or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.",
   },
   out: {
     value: "<file>",
@@ -59,9 +64,9 @@ export const COMMANDS: Record<
 > = {
   dev: {
     args: "[platforms...]",
-    flags: ["on", "port"],
+    flags: ["on", "port", "team", "lan"],
     summary:
-      "Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator.",
+      "Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator. To install and launch the dev app on a phone, name the phone with `--on`: an iPhone paired with Xcode over USB or Wi-Fi, or an Android phone that `adb devices` lists.",
   },
   devices: {
     args: "",

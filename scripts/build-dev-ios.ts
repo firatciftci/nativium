@@ -58,4 +58,10 @@ const app =
   readFileSync(builtEngine).equals(readFileSync(engine))
     ? built
     : await buildIosDevApp(shell);
-simctl(["install", device, app]);
+try {
+  simctl(["install", device, app]);
+} catch (error) {
+  if (!String(error).includes("Connection interrupted")) throw error;
+  simctl(["bootstatus", device, "-b"]);
+  simctl(["install", device, app]);
+}
