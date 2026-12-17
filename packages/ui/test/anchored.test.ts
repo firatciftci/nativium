@@ -1,7 +1,7 @@
 import "./setup.ts";
 import type { Headless } from "@nativium/core/headless";
 import { launch } from "@nativium/core/headless";
-import { nodeIdOf } from "@nativium/core/internal/headless";
+import { nodeIdOf, pointer } from "@nativium/core/internal/headless";
 import { afterEach, expect, it } from "vitest";
 import "@nativium/ui/link-preview";
 import "@nativium/ui/popover";
@@ -79,4 +79,20 @@ it("shows a tooltip above its anchor with a haptic", async () => {
     side: "top",
     haptic: true,
   });
+});
+
+it("keeps a tooltip opened by a long press after the release, until the next tap outside", async () => {
+  const app = open();
+  const info = byId(app, "info");
+  pointer(app, info, "pointerdown");
+  await new Promise((resolve) => setTimeout(resolve, 550));
+  app.settle();
+  pointer(app, info, "pointerup");
+  await frame(app);
+  const tooltip = app.find((element) => element.localName === "nv-tooltip");
+  expect(tooltip.hasAttribute("open")).toBe(true);
+  expect(app.surfaces()).toHaveLength(1);
+  app.tap(byId(app, "share"));
+  await frame(app);
+  expect(tooltip.hasAttribute("open")).toBe(false);
 });

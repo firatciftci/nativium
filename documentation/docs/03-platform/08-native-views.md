@@ -235,6 +235,20 @@ In `NativeElement`, a prop whose default is `null` holds an element. Its attribu
 
 A prop typed `Element | null` points at an element without taking it out of the page. Native code gets a `NativeNode`, and `nativeAnchor(node)` returns the element's frame in window coordinates and the view it's drawn in, for a popover or a menu to point at. `nativePresenter()` returns the view controller on iOS, or the activity on Android, from which a view presents its own controller, dialog, or popup window.
 
+## Views that present
+
+A view that presents its content somewhere else, such as a sheet, a popover, or a menu, takes no place in the page. Declare it `NativePresentingView` (a protocol on iOS, an interface on Android). The host never embeds it in its element's box, so the element keeps the look the page gives it. Mount such a view on an element that is `display: contents`, or on one that the page draws itself, as `<select>` does with its picker.
+
+These hooks help a view present, and the host calls each of them on the main thread:
+
+- If the view implements `NativeFrameObserver`, the host calls its `nativeFrame()` after it applies each frame from the page and after a native scroll. On Android, it also calls it after a relayout. In that call, move the view to follow its anchor or lay out its surface again.
+- `layOut(width:insets:)` on a `NativeSurface` (`layOut(width, insets)` on Android) lays the surface out at a width you choose, for a sheet or a popover that no native layout sizes. `detach()` gives the width back to the page. `contentSize` (`contentWidth` and `contentHeight` on Android) and `canvasColor` return the size and the background color of the surface's last frame.
+- A surface's `onEscape` handles the escape gesture and the screen reader's dismiss action. Return `true` when you have handled them.
+- When the app reloads, the host calls `close()` on every view instance, so that a controller or a dialog a view presented goes away with the page.
+- On iOS, the page's long press gives way to any `UIContextMenuInteraction` whose delegate returns a configuration at that point. `nativeHit(at:in:)` returns the node under a point along with its ancestors. On Android, `nativeLongPress(node, handler)` claims the long presses on a node and passes the handler the point in the window.
+- On iOS, `nativeImage(node, size:)` draws an SVG element into an image, for example the icon of a menu item.
+- On Android, a surface's `page` returns a `NativePage`, which gives the page's view, density, dark mode, reduced motion setting, and safe area.
+
 ## On the web
 
 A view that you show with `mount()` needs a web version, because a browser has no native code to run. An element's skeleton takes that role, so a view that you only use in an element can leave out `web`. Export a function that fills the element and returns the same three things as `mount()`:

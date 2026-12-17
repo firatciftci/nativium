@@ -39,7 +39,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import com.google.android.material.R as Material
 
-internal class SnMenuView(context: Context, private val events: SnMenuEvents) : View(context), SnMenuViewSpec {
+internal class SnMenuView(context: Context, private val events: SnMenuEvents) : View(context), SnMenuViewSpec, NativePresentingView {
   private val handler = Handler(Looper.getMainLooper())
   private var anchor: NativeNode? = null
   private var mode = "dropdown"

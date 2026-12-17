@@ -439,6 +439,7 @@ export const PAINT_FIXTURES = [
 ];
 export const SVG_PIXEL_DIFFERENCES: Record<string, Array<number>> = {
   Svg: [1, 2.625],
+  CornerShapeDashes: [1, 2.625, 3],
 };
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };

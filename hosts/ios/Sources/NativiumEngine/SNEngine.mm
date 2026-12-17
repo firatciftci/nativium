@@ -3,6 +3,7 @@
 #import "SNDateFormats.h"
 #import "SNIntlData.h"
 #import "SNImageCodec.h"
+#import "SNTouches.h"
 
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
@@ -946,7 +947,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                                      y:args[3].asNumber()
                               duration:args[4].asNumber()
                                surface:surface];
-    return jsi::Value::undefined();
+    return jsi::Value([SNTouches isAvailable] && surface == UINT32_MAX);
   });
   SNEngine *__unsafe_unretained unretained = self;
   host.setProperty(rt, "nativeCall",

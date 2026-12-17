@@ -22,6 +22,11 @@ function probe(): Array<string> {
   const plain = document.querySelector(".plain");
   if (plain == null || !(closed instanceof HTMLDialogElement)) return out;
   read("closed dialog", closed);
+  const marked = document.querySelector("dialog.marked");
+  if (marked != null) read("dialog open from markup", marked);
+  closed.setAttribute("open", "");
+  read("dialog opened by its attribute", closed);
+  closed.removeAttribute("open");
   read("plain div with an author rule", plain);
   closed.show();
   read("non-modal dialog", closed);
@@ -59,7 +64,7 @@ describe("::backdrop", () => {
     "computes only for elements in the top layer, as Chromium does",
     async () => {
       const expected = await chromium();
-      expect(expected).toHaveLength(7);
+      expect(expected).toHaveLength(9);
       expect(await headless()).toEqual(expected);
     },
     ORACLE_TIMEOUT,

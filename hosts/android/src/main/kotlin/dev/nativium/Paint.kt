@@ -581,6 +581,8 @@ internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Fl
 
 internal external fun roundedDashes(dotted: Boolean, thickness: Float, rect: FloatArray, radii: FloatArray): FloatArray
 
+internal external fun contouredDashes(dotted: Boolean, thickness: Float, rect: FloatArray, radii: FloatArray, shapes: FloatArray, insets: FloatArray): FloatArray
+
 internal external fun borderLine(dotted: Boolean, rect: FloatArray, horizontal: Boolean, out: FloatArray): Boolean
 
 internal external fun dashedSideClips(side: Int, widths: FloatArray, styles: IntArray, colors: IntArray): Boolean
@@ -674,7 +676,9 @@ internal fun Canvas.drawBorders(
           val half = FloatArray(4) { floor(border[it] / 2f) }
           val frame = floatArrayOf(l + half[3], t + half[0], r - l - half[1] - half[3], b - t - half[0] - half[2])
           val radii = insetRadii(outer, half)
-          val pieces = roundedDashes(isDotted, width, frame, radii)
+          val pieces =
+            if (shapes.all { it == 1f }) roundedDashes(isDotted, width, frame, radii)
+            else contouredDashes(isDotted, width, floatArrayOf(l, t, r - l, b - t), outer, shapes, half)
           val kind = if (pieces.isEmpty()) 0 else pieces[0].toInt()
           val path = if (kind == 0) inset(half) else Path()
           var index = 1

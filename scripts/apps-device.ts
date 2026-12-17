@@ -40,6 +40,7 @@ type Origin = {
 type Target = {
   read: (code: string) => Promise<string>;
   act: (args: Array<string>) => Promise<void>;
+  run?: (args: Array<string>) => Promise<string>;
   reader?: () => Promise<string>;
 };
 type Step = (target: Target) => Promise<boolean>;
@@ -141,6 +142,7 @@ function driven(port: number): Target {
     act: async (args) => {
       await drive(port, args);
     },
+    run: async (args) => drive(port, args),
     reader: async () => {
       if (platform !== "android") return drive(port, ["reader"]);
       const { stdout } = await execFileAsync(adb, [
@@ -233,6 +235,149 @@ function reads(pattern: RegExp): Step {
     say(`  the screen reader has no match for ${pattern}:\n${tree}`);
     return false;
   };
+}
+
+const SETTLED = `![...document.querySelectorAll("nv-dialog, nv-alert-dialog, nv-sheet, nv-popover, nv-tooltip, nv-link-preview")].some((each) => each.shadowRoot?.querySelector("[data-nativium-surface]") != null)`;
+
+async function isSettled(target: Target): Promise<boolean> {
+  const hasSettled = await isShowing(target, SETTLED, "true");
+  await delay(1000);
+  return hasSettled;
+}
+
+function picks(title: string, code: string, expected: string): Step {
+  return async (target) => {
+    let actual = "";
+    let answer = "";
+    for (let attempt = 0; attempt < 10; attempt++) {
+      answer = (await target.run?.(["select", title])) ?? "";
+      for (let read = 0; read < 4; read++) {
+        await delay(500);
+        actual = await target.read(code);
+        if (actual === expected) return true;
+      }
+    }
+    say(
+      `  select ${title}: wanted ${expected}, got ${actual}; the driver answered ${answer}; presented: ${(await target.run?.(["surfaces"])) ?? ""}`,
+    );
+    return false;
+  };
+}
+
+function holds(selector: string, code: string, expected: string): Step {
+  return async (target) => {
+    const element = `${FIND}(${JSON.stringify(selector)})`;
+    await target.read(`${element}.scrollIntoView({ block: "center" }), 1`);
+    await delay(1000);
+    const at = await target.read(
+      `(() => { const box = ${element}.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2].map(Math.round).join(" "); })()`,
+    );
+    const [x = "", y = ""] = at.split(" ", 2);
+    const held = (await target.run?.(["drag", x, y, x, y, "800"])) ?? "";
+    if (
+      held.includes('"touches": false') &&
+      (await target.read(code)) !== expected
+    )
+      await target.act(["longpress", selector]);
+    if (await isShowing(target, code, expected)) return true;
+    const hit = await target.read(
+      `document.elementFromPoint(${x}, ${y})?.outerHTML.slice(0, 120) ?? "nothing"`,
+    );
+    say(`  held at ${x} ${y} on ${hit}`);
+    say(`  surfaces: ${(await target.run?.(["surfaces"])) ?? ""}`);
+    return false;
+  };
+}
+
+type Screen = {
+  width: number;
+  height: number;
+  pixel: (x: number, y: number) => Array<number>;
+};
+
+function screen(): Screen {
+  if (platform === "android") {
+    const raw = execFileSync(
+      adb,
+      ["-s", serial ?? "", "exec-out", "screencap"],
+      { maxBuffer: 256 * 1024 * 1024 },
+    );
+    const width = raw.readUInt32LE(0);
+    const height = raw.readUInt32LE(4);
+    const offset = raw.length - width * height * 4;
+    return {
+      width,
+      height,
+      pixel: (x, y) => [
+        ...raw.subarray(offset + (y * width + x) * 4).subarray(0, 3),
+      ],
+    };
+  }
+  const file = path.join(logs, "screen.bmp");
+  simctl(["io", udid ?? "", "screenshot", "--type=bmp", file]);
+  const bitmap = readFileSync(file);
+  const offset = bitmap.readUInt32LE(10);
+  const width = bitmap.readInt32LE(18);
+  const rows = bitmap.readInt32LE(22);
+  const bytes = bitmap.readUInt16LE(28) / 8;
+  const height = Math.abs(rows);
+  const stride = Math.ceil((width * bytes) / 4) * 4;
+  return {
+    width,
+    height,
+    pixel: (x, y) => {
+      const at = offset + (rows > 0 ? height - 1 - y : y) * stride + x * bytes;
+      return [bitmap[at + 2] ?? 0, bitmap[at + 1] ?? 0, bitmap[at] ?? 0];
+    },
+  };
+}
+
+const SHADE = [255, 0, 0, 0.5] as const;
+const SAMPLES = [0.25, 0.5, 0.75].map((x) => [x, 0.3] as const);
+
+async function isShaded(target: Target): Promise<boolean> {
+  await target.read(
+    `(() => { scrollTo(0, 0); const style = document.createElement("style"); style.className = "shade-check"; style.textContent = "#snaps::part(dialog)::backdrop { background-color: rgb(${SHADE.slice(0, 3).join(" ")} / ${SHADE[3]}) }"; document.head.append(style); document.querySelector("#snaps").setAttribute("backdrop-from", "0"); return 1; })()`,
+  );
+  await delay(500);
+  const before = screen();
+  const points = SAMPLES.map(([x, y]) => [
+    Math.round(before.width * x),
+    Math.round(before.height * y),
+  ]);
+  const expected = points.map(([x = 0, y = 0]) =>
+    before
+      .pixel(x, y)
+      .map((value, index) =>
+        Math.round(value * (1 - SHADE[3]) + (SHADE[index] ?? 0) * SHADE[3]),
+      ),
+  );
+  await target.read('document.querySelector("#snaps").show(), 1');
+  let actual: Array<Array<number>> = [];
+  let hasShade = false;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    await delay(500);
+    const after = screen();
+    actual = points.map(([x = 0, y = 0]) => after.pixel(x, y));
+    hasShade = actual.every((pixel, index) =>
+      pixel.every(
+        (value, channel) =>
+          Math.abs(value - (expected[index]?.[channel] ?? 0)) <= 20,
+      ),
+    );
+    if (hasShade) break;
+  }
+  await target.read(
+    'document.querySelector("#snaps").close(), document.querySelector(".shade-check").remove(), document.querySelector("#snaps").removeAttribute("backdrop-from"), 1',
+  );
+  if (!hasShade)
+    say(
+      `  the sheet's backdrop: wanted ${JSON.stringify(expected)} at ${JSON.stringify(points)}, got ${JSON.stringify(actual)}`,
+    );
+  return (
+    hasShade &&
+    (await isShowing(target, 'document.querySelector("#snaps").open', "false"))
+  );
 }
 
 function navigates(selector: string, code: string, expected: string): Step {
@@ -351,6 +496,96 @@ const APPS: Record<string, App> = {
         'document.querySelector("#edit-profile").open',
         "false",
       ),
+      ...(isPhone
+        ? [
+            isSettled,
+            acts(
+              ["tap", "#options"],
+              'document.querySelector("nv-menu[for=options]").open',
+              "true",
+            ),
+            ...(platform === "android" ? [reads(/Sign out/)] : []),
+            picks("Profile", text(".status"), "Last action: Opened profile"),
+            shows(
+              'document.querySelector("nv-menu[for=options]").open',
+              "false",
+            ),
+            isSettled,
+            acts(
+              ["tap", "#options"],
+              'document.querySelector("nv-menu[for=options]").open',
+              "true",
+            ),
+            picks("Bold", text(".formatting"), "Bold: on, size: medium"),
+            shows(
+              'document.querySelector("nv-menu[for=options]").open',
+              "true",
+            ),
+            picks("Large", text(".formatting"), "Bold: on, size: large"),
+            shows(
+              'document.querySelector("nv-menu[for=options]").open',
+              "false",
+            ),
+            isSettled,
+            acts(
+              ["tap", "#options"],
+              'document.querySelector("nv-menu[for=options]").open',
+              "true",
+            ),
+            picks("Email", text(".status"), "Last action: Shared by email"),
+            isSettled,
+            holds(
+              "#press-area",
+              'document.querySelector("nv-menu[for=press-area]").open',
+              "true",
+            ),
+            picks("Copy", text(".status"), "Last action: Copied"),
+            isSettled,
+            acts(
+              ["tap", "#city"],
+              'document.querySelector("nv-select").open',
+              "true",
+            ),
+            picks("Berlin", text(".picked"), "City: Berlin, country: none"),
+            isSettled,
+            acts(
+              ["tap", ".sort"],
+              'document.activeElement === document.querySelector(".sort")',
+              "true",
+            ),
+            picks("Name", 'document.querySelector(".sort").value', "name"),
+            isSettled,
+            holds(
+              "#autosave",
+              'document.querySelector("nv-tooltip").shadowRoot.querySelector("[part=popover]").dataset.nativiumSurface ?? "none"',
+              "fit",
+            ),
+            reads(/Changes save automatically/),
+            acts(
+              ["eval", 'document.querySelector("nv-tooltip").open = false'],
+              'document.querySelector("nv-tooltip").shadowRoot.querySelector("[part=popover]").dataset.nativiumSurface ?? "none"',
+              "none",
+            ),
+            isSettled,
+            holds(
+              "#svelte-link",
+              'document.querySelector("nv-link-preview").shadowRoot.querySelector("[part=popover]").dataset.nativiumSurface ?? "none"',
+              "fit",
+            ),
+            reads(/Web development for the rest of us/),
+            shows('location.hostname === "svelte.dev"', "false"),
+            acts(
+              [
+                "eval",
+                'document.querySelector("nv-link-preview").open = false',
+              ],
+              'document.querySelector("nv-link-preview").shadowRoot.querySelector("[part=popover]").dataset.nativiumSurface ?? "none"',
+              "none",
+            ),
+            isSettled,
+            isShaded,
+          ]
+        : []),
     ]),
     hasNativeCode: true,
   },
@@ -504,9 +739,11 @@ async function isWorking(
       : []),
   ];
   let hasPassed = true;
-  for (const step of steps) {
+  for (const [index, step] of steps.entries()) {
     hasPassed = (await step(target)) && hasPassed;
-    if (!hasPassed) break;
+    if (hasPassed) continue;
+    say(`  step ${index + 1} of ${steps.length} failed`);
+    break;
   }
   const lines = await logged();
   const errors = lines.filter((line) =>

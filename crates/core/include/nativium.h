@@ -741,6 +741,14 @@ SnRoundedDashes sn_rounded_dashes(bool dotted,
                                   const float *radii,
                                   float scale);
 
+SnRoundedDashes sn_contoured_dashes(bool dotted,
+                                    float thickness,
+                                    const float *rect,
+                                    const float *radii,
+                                    const float *shapes,
+                                    const float *insets,
+                                    float scale);
+
 SnContour sn_contour(const float *rect,
                      const float *radii,
                      const float *shapes,
