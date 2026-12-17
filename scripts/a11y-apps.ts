@@ -43,10 +43,14 @@ export async function appTitle(url: string): Promise<string> {
   return /<title>([^<]*)<\/title>/.exec(html)?.[1]?.trim() ?? "";
 }
 
+function isWebArea(node: Snapshot): boolean {
+  return (BigInt(node.traits ?? 0) & (1n << 17n)) !== 0n;
+}
+
 export function safariRoot(title: string): (node: Snapshot) => boolean {
   return (node) =>
     title === ""
-      ? (BigInt(node.traits ?? 0) & (1n << 17n)) !== 0n
+      ? isWebArea(node)
       : node.type === "other" && node.label === title;
 }
 
@@ -139,6 +143,7 @@ async function iosStep(
   const top = await server.snapshot(bundle, key, {
     op: step.action,
     find: step.find ?? "",
+    until: step.until ?? "",
     ...(typeof step.arg === "string" && { text: step.arg }),
     web: bundle === "com.apple.mobilesafari",
   });
@@ -176,7 +181,12 @@ export function iosContent(
   top: Snapshot,
   isRoot: (node: Snapshot) => boolean,
 ): Array<string> {
-  const found = findNode(top, isRoot);
+  const found =
+    findNode(top, isRoot) ??
+    findNode(
+      top,
+      (node) => isWebArea(node) && node.type === "other" && node.label !== "",
+    );
   if (found == null) return [];
   return (found.children ?? []).flatMap((child) => iosEntries(child));
 }

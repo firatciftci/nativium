@@ -488,6 +488,28 @@
       "TextView \"\" text=\"Apples\"",
       "TextView \"\" text=\"End\""
     ],
+    "markers": [
+      "ListView \"\"",
+      "View \"\" text=\"• \"",
+      "TextView \"\" text=\"Parsed\"",
+      "ListView \"\"",
+      "View \"\" text=\"• \"",
+      "TextView \"\" text=\"Parsed \"",
+      "TextView \"\" text=\"split\"",
+      "ListView \"\"",
+      "View \"\" text=\"• \"",
+      "TextView \"\" text=\"Built\"",
+      "View \"\" text=\"• \"",
+      "TextView \"\" text=\"Built \"",
+      "TextView \"\" text=\"split\"",
+      "ListView \"\"",
+      "View \"\" text=\"• \"",
+      "TextView \"\" text=\"Later\"",
+      "ListView \"\"",
+      "View \"\" text=\"• \"",
+      "TextView \"\" text=\"Filled\"",
+      "TextView \"\" text=\"End\""
+    ],
     "live": [
       "TextView \"\" text=\"Polite region\"",
       "TextView \"\" text=\"Assertive region\"",

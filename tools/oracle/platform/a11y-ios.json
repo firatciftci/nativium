@@ -446,6 +446,21 @@
       "staticText \"• Apples\" [staticText]",
       "staticText \"End\" [staticText]"
     ],
+    "markers": [
+      "other \"Parsed\"",
+      "staticText \"• Parsed\" [staticText]",
+      "other \"Parsed split\"",
+      "staticText \"• Parsed split\" [staticText]",
+      "other \"Built\"",
+      "staticText \"• Built\" [staticText]",
+      "other \"Built split\"",
+      "staticText \"• Built split\" [staticText]",
+      "other \"Later\"",
+      "staticText \"• Later\" [staticText]",
+      "other \"Filled\"",
+      "staticText \"• Filled\" [staticText]",
+      "staticText \"End\" [staticText]"
+    ],
     "live": [
       "staticText \"Polite region\" [staticText]",
       "staticText \"Assertive region\" [staticText]",

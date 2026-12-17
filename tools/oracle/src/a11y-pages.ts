@@ -283,6 +283,27 @@ lines</textarea></label>
 <div style="display: contents"><ul><li>Apples</li></ul></div>
 <p>End</p>`,
   },
+  markers: {
+    html: `<ul><li>Parsed</li></ul>
+<ul><li>Parsed <!-- -->split</li></ul>
+<div id="built"></div>
+<ul id="later"></ul>
+<ul><li id="filled"> </li></ul>
+<p>End</p>`,
+    setup: `const built = document.createElement("ul");
+for (const parts of [["Built"], ["Built ", "split"]]) {
+  const item = document.createElement("li");
+  item.append(...parts);
+  built.append(item);
+}
+document.getElementById("built").append(built);
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  const item = document.createElement("li");
+  item.textContent = "Later";
+  document.getElementById("later").append(item);
+  document.getElementById("filled").firstChild.data = "Filled";
+}));`,
+  },
   live: {
     html: `<div aria-live="polite">Polite region</div>
 <div aria-live="assertive">Assertive region</div>
@@ -298,6 +319,7 @@ export type A11yStep = {
   find?: string;
   arg?: string | number;
   repeat?: number;
+  until?: string;
 };
 
 export type A11yFlow = A11yPage & { steps: Array<A11yStep> };
@@ -555,7 +577,10 @@ function frameworkFlow(name: string, isRouted: boolean): AppFlow {
       { action: "setText", arg: "Ada" },
       { action: "read" },
       ...(isRouted
-        ? [{ action: "click", find: "About" }, { action: "read" }]
+        ? [
+            { action: "click", find: "About", until: "From the server" },
+            { action: "read" },
+          ]
         : []),
     ],
   };
