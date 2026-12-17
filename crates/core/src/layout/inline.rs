@@ -2943,7 +2943,7 @@ impl Layout<'_> {
             node.layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
         }
         let ruby = if perform && self.state.boxes[child].part == super::Part::Ruby {
-            self.state.boxes[child].ruby
+            self.state.boxes[child].rare().ruby
         } else {
             [0.0; 4]
         };
@@ -5904,7 +5904,9 @@ impl Layout<'_> {
             claimed.extend(result.hoisted.iter().map(|&node| usize::from(node)));
             rest.append(&mut result.unclaimed);
         }
-        self.state.boxes[b].claimed = claimed;
+        if !claimed.is_empty() || self.state.boxes[b].rare.is_some() {
+            self.state.boxes[b].rare_mut().claimed = claimed;
+        }
         rest
     }
 }

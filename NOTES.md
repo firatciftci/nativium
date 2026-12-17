@@ -4,6 +4,31 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Perf scripts that take a phone
+
+Three scripts measure a release build on a device: `scripts/cold-start.ts` (launch phases), `scripts/memory.ts` (the `dumpsys meminfo` rows after a scroll and a rest), and `scripts/long-tasks.ts` (long tasks and UI-thread time for the route change, list insert, and dialog of `tools/long-tasks`, with an optional simpleperf profile at a low rate and frame-pointer call graphs). Each one runs from the app's folder and builds the app itself. If you use `--device=<name>`, the whole run goes through `heavy.ts` on that emulator or simulator. With `--serial=<serial>`, it runs on a connected Android phone. `scripts/adb.ts` refuses phones unless a script names one through `phone()`, so a phone is never picked up by accident. When they finish, the scripts uninstall the app and remove their `adb reverse` rule. They read logcat from the launch time onward rather than clearing it.
+
+On a phone, Google Play Protect may ask whether to send an unknown app for a security check. The install waits until someone answers. `install()` in `scripts/adb.ts` answers "Don't send", which shares nothing and changes no setting.
+
+### 2026-12-17: The feed's native heap on the Pixel 6a
+
+We broke down the photo feed's memory on the Pixel 6a with heapprofd (Perfetto v59.1, `trace_processor_shell` and `traceconv` from the project's GitHub release, Apache 2.0, used only as tools on this Mac). We sampled every 4 KB on a release build marked profileable for the run. The scenario is the one from the earlier memory entries: scroll to 400 posts, open and close a dialog, and measure 45 seconds after launch. Before the cuts, total PSS was 266.8 to 271.1 MB, of which the native heap held 116 MB and the Hermes heap 19.5 MB. The Compose twin takes 150 to 156 MB.
+
+Decoded photos in `libhwui` took 39.1 MB of the 103.6 MB of live native allocations that heapprofd saw. That is Coil's memory cache, at 15 percent of the memory class, which is 256 MB on this phone. The core and the host took 44.8 MB: the host's mirror of the committed nodes 9.1 MB, the commit's retained node data 7.3 MB, layout boxes 7.5 MB, inline layout 5.7 MB, the element tree 6.4 MB, the paint tree 3.7 MB, and render nodes 2.7 MB. Hermes's own mallocs took 7.5 MB. The twin's native heap is 18 to 19 MB, with 5 to 6 MB of photos.
+
+We measured each cut over three rounds on the Pixel:
+
+- Because an element node in the core's tree held its `Element` inline, every slot in the tree, text nodes included, took 336 bytes. Boxing the element moved the native heap row from 115.7 to 115.1 MB.
+- The rare fields of a layout box (list marker, adopted and claimed boxes, own overflow, table cell shift, grown rows, and ruby overhang) moved into a boxed struct, which only the boxes that use them allocate.
+- The paint tree stored a projection, a plane, and a local transform for every render node, though nearly all of them are empty. Now it stores only the ones that are set.
+- Each element's script state eagerly created two `Set`s for context menu listeners, two point objects, two arrays for slot assignment, and two `Map`s in its attribute map (for `Attr` nodes and namespaces). Now they're created on first use. The feed's allocated JavaScript heap went from 15.2 to 13.9 MB, and Hermes's mallocs went from 7.5 to 4.5 MB.
+
+Together, the cuts took total PSS from 266.4 MB (median of three rounds, range 266.0 to 266.4) to 253.8 MB (253.4 to 254.0). The native heap went from 116.1 to 109.5 MB, and the Hermes heap from 19.5 to 15.6 MB.
+
+We also tried starting Hermes with an 8 MB initial heap instead of the default 32 MB. The feed never reaches 32 MB, so with the default, Hades never collects the old generation and the garbage stays. With 8 MB, Hades collected the old generation 4 or 5 times in the scenario and PSS dropped by another 1.5 to 2 MB, but the route change in `tools/long-tasks` took longer on the Pixel (the median long-task sum over 13 rounds rose from 306 to 347 ms). We kept the default.
+
+The biggest owners left are the photo cache (39 to 41 MB), which follows Chrome's budget for decoded images, and the commit path (the host's mirror and the commit's retained data, 16.4 MB together), which the threading work is restructuring.
+
 ### 2026-12-17: Unwind tables on Android, the FedCM sheet in the credentials unit, and the first runs on a Pixel 6a
 
 The Android core now builds with `-C force-unwind-tables=no -C force-frame-pointers=yes`. With `panic=abort`, the core never unwinds, so its tables only served crash reports, which frame pointers serve too. On arm64, `.eh_frame` and `.eh_frame_hdr` in `libnativium.so` went from 0.61 MB to 0.34 MB. The tables that remain belong to the C++ host and to Rust's prebuilt standard library. The wasm, audio, and recorder units keep theirs, because they unwind. Because the arm64 target already kept frame pointers in every function that calls another, forcing them only adds them to leaf functions: the core's code grew by 41 KB (0.55%). Chromium's `exclude_unwind_tables` is the prior art.

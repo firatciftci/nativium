@@ -2562,7 +2562,7 @@ impl<'a> Layout<'a> {
                             self.part_style(grid.rows[row_index].b)
                                 .and_then(|style| style.height),
                         );
-                        self.state.boxes[cell_box].cell =
+                        self.state.boxes[cell_box].rare_mut().cell =
                             [shift, block.unwrap_or(0.0).max(row_block.unwrap_or(0.0))];
                         let (cell_dx, cell_dy) = self.part_offset(cell_box, section_width);
                         let mut placed = layout_of(

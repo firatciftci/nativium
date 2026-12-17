@@ -180,7 +180,7 @@ impl Layout<'_> {
                 () if spaces => [inset, inset],
                 () => [inset.min(half); 2],
             };
-            self.state.boxes[b].ruby = [
+            self.state.boxes[b].rare_mut().ruby = [
                 (-(y + over)).max(0.0),
                 (y + below - height).max(0.0),
                 overhang[0],

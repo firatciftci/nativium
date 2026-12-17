@@ -22,6 +22,22 @@ pub struct Layer {
     pub lifted: bool,
 }
 
+#[derive(Debug, Default)]
+pub struct Sparse<T>(Vec<(usize, T)>);
+
+impl<T> Sparse<T> {
+    fn push(&mut self, at: usize, value: Option<T>) {
+        if let Some(value) = value {
+            self.0.push((at, value));
+        }
+    }
+
+    pub fn get(&self, at: usize) -> Option<&T> {
+        let found = self.0.binary_search_by_key(&at, |entry| entry.0).ok()?;
+        Some(&self.0[found].1)
+    }
+}
+
 #[derive(Debug)]
 pub struct PaintTree {
     pub start: usize,
@@ -33,9 +49,9 @@ pub struct PaintTree {
     pub references: Vec<Option<usize>>,
     pub steps: Vec<[f32; 2]>,
     pub hidden: Vec<bool>,
-    pub projections: Vec<Option<Projective>>,
-    pub planes: Vec<Option<Matrix>>,
-    pub locals: Vec<Option<Projective>>,
+    pub projections: Sparse<Projective>,
+    pub planes: Sparse<Matrix>,
+    pub locals: Sparse<Projective>,
     pub keys: Vec<usize>,
     pub depths: Vec<f32>,
     pub host_parents: Vec<Option<usize>>,
@@ -80,11 +96,11 @@ impl PaintTree {
     }
 
     pub fn plane(&self, index: usize) -> Option<&Matrix> {
-        self.planes[index - self.start].as_ref()
+        self.planes.get(index - self.start)
     }
 
     pub fn local(&self, index: usize) -> Option<&Projective> {
-        self.locals[index - self.start].as_ref()
+        self.locals.get(index - self.start)
     }
 
     pub fn key(&self, index: usize) -> usize {
@@ -219,7 +235,7 @@ impl PaintTree {
             offset: self.host_offsets[at],
             layer,
             hidden: self.hidden[at],
-            projection: self.projections[at].filter(|_| layer.layered),
+            projection: self.projections.get(at).copied().filter(|_| layer.layered),
             target: self.parents[at].filter(|_| proxies > 0).map(id),
             chain: self.chains[at].map(id),
             proxies,
@@ -524,10 +540,10 @@ impl Core {
         let mut lifting: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut inlines: Vec<Vec<(usize, f32)>> = vec![Vec::new(); length];
         let mut matrices: Vec<Option<Matrix>> = Vec::with_capacity(length);
-        let mut projections: Vec<Option<Projective>> = Vec::with_capacity(length);
-        let mut planes: Vec<Option<Matrix>> = Vec::with_capacity(length);
+        let mut projections = Sparse::default();
+        let mut planes = Sparse::default();
         let mut spaces: Vec<Option<Matrix>> = Vec::with_capacity(length);
-        let mut locals: Vec<Option<Projective>> = Vec::with_capacity(length);
+        let mut locals = Sparse::default();
         let mut anchors: Vec<[f32; 2]> = Vec::with_capacity(length);
         let mut depths: Vec<f32> = Vec::with_capacity(length);
         let mut proxies: Vec<u8> = Vec::with_capacity(length);
@@ -831,9 +847,9 @@ impl Core {
             absolutes.push(absolute);
             fixeds.push(fixed);
             roots3.push(root3);
-            planes.push(matrix.filter(|_| layer.layered));
+            planes.push(local(index), matrix.filter(|_| layer.layered));
             spaces.push(full);
-            locals.push(space_step);
+            locals.push(local(index), space_step);
             matrices.push(matrix);
             let mut proxied = 0u8;
             let mut cursor = clip;
@@ -850,16 +866,19 @@ impl Core {
                 _ => [0.0, 0.0],
             };
             anchors.push(anchor);
-            projections.push(full.zip(root3).map(|(full, root)| {
-                let base = offsets[local(root)];
-                let lift = anchors[local(root)];
-                let base = [base[0] - lift[0], base[1] - lift[1]];
-                let origin = &self.render[root].frame;
-                paint::project(
-                    &paint::shift(base[0] - origin.x, base[1] - origin.y),
-                    &paint::flatten(&full),
-                )
-            }));
+            projections.push(
+                local(index),
+                full.zip(root3).map(|(full, root)| {
+                    let base = offsets[local(root)];
+                    let lift = anchors[local(root)];
+                    let base = [base[0] - lift[0], base[1] - lift[1]];
+                    let origin = &self.render[root].frame;
+                    paint::project(
+                        &paint::shift(base[0] - origin.x, base[1] - origin.y),
+                        &paint::flatten(&full),
+                    )
+                }),
+            );
             depths.push(depth);
             flow_roots.push(flow_root);
             flow_reaches.push(flow_reach);

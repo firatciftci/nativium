@@ -1008,7 +1008,7 @@ impl Core {
     fn attach_pseudo(&mut self, id: NodeId, pseudo: Pseudo) -> NodeId {
         let node = self
             .tree
-            .create_pseudo(Kind::Element(Element::new(pseudo.tag())));
+            .create_pseudo(Kind::Element(Box::new(Element::new(pseudo.tag()))));
         let anchor = match pseudo {
             Pseudo::Marker => self.tree.node(id).first_child,
             Pseudo::Before => match self.tree.pseudo(id, Pseudo::Marker) {
@@ -1074,9 +1074,9 @@ impl Core {
             return;
         };
         let child = existing.unwrap_or_else(|| {
-            let child = self
-                .tree
-                .create_pseudo(Kind::Element(Element::new(crate::tree::GENERATED_IMAGE)));
+            let child = self.tree.create_pseudo(Kind::Element(Box::new(Element::new(
+                crate::tree::GENERATED_IMAGE,
+            ))));
             self.tree.insert_flat(node, child, None);
             self.layout.restructure();
             self.pseudo_changed(node);

@@ -679,19 +679,15 @@ struct BoxNode {
     detailed: DetailedLayoutInfo,
     claim: u32,
     holds: bool,
-    marker: Option<usize>,
     first: Option<f32>,
     up: usize,
     shown: Option<taffy::Layout>,
     emitted: u32,
     inline_nodes: Vec<NodeId>,
     epoch: u32,
-    adopted: Vec<usize>,
     slot: usize,
     queued: u32,
     hidden: bool,
-    claimed: Vec<usize>,
-    own_overflow: Option<taffy::ScrollableOverflow>,
     floats: bool,
     measured: Size<f32>,
     lend: f32,
@@ -699,12 +695,53 @@ struct BoxNode {
     item: Option<Box<Style>>,
     laid_in: usize,
     cross: bool,
+    rare: Option<Box<Rare>>,
+}
+
+struct Rare {
+    marker: Option<usize>,
+    adopted: Vec<usize>,
+    claimed: Vec<usize>,
+    own_overflow: Option<taffy::ScrollableOverflow>,
     cell: [f32; 2],
     grown: Vec<[f32; 2]>,
     ruby: [f32; 4],
 }
 
+const RARE: Rare = Rare {
+    marker: None,
+    adopted: Vec::new(),
+    claimed: Vec::new(),
+    own_overflow: None,
+    cell: [0.0; 2],
+    grown: Vec::new(),
+    ruby: [0.0; 4],
+};
+
+static NO_RARE: Rare = RARE;
+
 impl BoxNode {
+    fn rare(&self) -> &Rare {
+        self.rare.as_deref().unwrap_or(&NO_RARE)
+    }
+
+    fn rare_mut(&mut self) -> &mut Rare {
+        self.rare.get_or_insert_with(|| Box::new(RARE))
+    }
+
+    fn take_adopted(&mut self) -> Vec<usize> {
+        self.rare
+            .as_mut()
+            .map(|rare| std::mem::take(&mut rare.adopted))
+            .unwrap_or_default()
+    }
+
+    fn set_adopted(&mut self, adopted: Vec<usize>) {
+        if !adopted.is_empty() || self.rare.is_some() {
+            self.rare_mut().adopted = adopted;
+        }
+    }
+
     fn stale(&self) -> bool {
         match self.shown {
             Some(shown) if self.element.is_none() => shown.location != self.layout.location,
@@ -729,19 +766,15 @@ impl BoxNode {
             detailed: DetailedLayoutInfo::None,
             claim: 0,
             holds: false,
-            marker: None,
             first: None,
             up: usize::MAX,
             shown: None,
             emitted: 0,
             inline_nodes: Vec::new(),
             epoch: 0,
-            adopted: Vec::new(),
             slot: usize::MAX,
             queued: 0,
             hidden: false,
-            claimed: Vec::new(),
-            own_overflow: None,
             floats: false,
             measured: Size::ZERO,
             lend: 0.0,
@@ -749,9 +782,7 @@ impl BoxNode {
             item: None,
             laid_in: usize::MAX,
             cross: false,
-            cell: [0.0; 2],
-            grown: Vec::new(),
-            ruby: [0.0; 4],
+            rare: None,
         }
     }
 }
@@ -1264,7 +1295,7 @@ impl LayoutState {
     }
 
     pub fn grown(&self, id: NodeId) -> &[[f32; 2]] {
-        self.box_of(id).map_or(&[], |b| &self.boxes[b].grown)
+        self.box_of(id).map_or(&[], |b| &self.boxes[b].rare().grown)
     }
 
     fn alloc(&mut self, element: Option<NodeId>, style_of: NodeId) -> usize {
@@ -1560,7 +1591,10 @@ impl<'a> Layout<'a> {
     }
 
     fn release(&mut self, b: usize) {
-        if let Some(marker) = self.state.boxes[b].marker.take()
+        if let Some(marker) = self.state.boxes[b]
+            .rare
+            .as_mut()
+            .and_then(|rare| rare.marker.take())
             && let Some(element) = self.state.boxes[marker].element
         {
             self.dropped.push(element);
@@ -1876,7 +1910,9 @@ impl<'a> Layout<'a> {
         node.content = content;
         node.inline = inline;
         node.natural = natural;
-        node.marker = marker;
+        if marker.is_some() || node.rare.is_some() {
+            node.rare_mut().marker = marker;
+        }
         node.cache.clear();
         node.hoisted.clear();
         let floats = self.state.boxes[b]
@@ -3844,7 +3880,7 @@ impl<'a> Layout<'a> {
         let output = taffy::compute_cached_layout(self, node, inputs, |tree, node, inputs| {
             let b = usize::from(node);
             tree.state.stats.laid_out += 1;
-            let marker = tree.state.boxes[b].marker.filter(|_| {
+            let marker = tree.state.boxes[b].rare().marker.filter(|_| {
                 inputs.run_mode == RunMode::ComputeSize
                     && inputs.axis != taffy::RequestedAxis::Horizontal
             });
@@ -3886,15 +3922,23 @@ impl<'a> Layout<'a> {
                 output.baselines.last = None;
             }
             taffy::compute_oof_layout(tree, node, &mut output);
-            tree.state.boxes[b].own_overflow = tree.extend_overflow(b, inputs, &mut output);
-            let claimed = std::mem::take(&mut tree.state.boxes[b].claimed);
+            let own = tree.extend_overflow(b, inputs, &mut output);
+            let boxed = &mut tree.state.boxes[b];
+            if own.is_some() || boxed.rare.is_some() {
+                boxed.rare_mut().own_overflow = own;
+            }
+            let claimed = boxed
+                .rare
+                .as_mut()
+                .map(|rare| std::mem::take(&mut rare.claimed))
+                .unwrap_or_default();
             if !claimed.is_empty() {
                 let claimed: Vec<taffy::NodeId> =
                     claimed.into_iter().map(taffy::NodeId::from).collect();
                 tree.add_hoisted_children(node, &claimed);
             }
             tree.state.boxes[b].first = output.baselines.first;
-            if let Some(marker) = tree.state.boxes[b].marker {
+            if let Some(marker) = tree.state.boxes[b].rare().marker {
                 let basis = inputs.parent_size.width.unwrap_or(0.0);
                 let (shift, floor) = tree.place_marker(b, marker, output.size, basis);
                 if shift > 0.0 {
@@ -4390,7 +4434,7 @@ impl<'a> Layout<'a> {
         rehoisted.dedup();
         let mut arrived = Vec::new();
         for &parent in &rehoisted {
-            let old = std::mem::take(&mut self.state.boxes[parent].adopted);
+            let old = self.state.boxes[parent].take_adopted();
             let current = self.state.boxes[parent].hoisted.clone();
             for &child in &old {
                 if self.state.boxes[child].up == parent && !current.contains(&child) {
@@ -4406,7 +4450,7 @@ impl<'a> Layout<'a> {
                     arrived.push(child);
                 }
             }
-            self.state.boxes[parent].adopted = current;
+            self.state.boxes[parent].set_adopted(current);
         }
         let mut children = Vec::new();
         for b in orphans {
@@ -4422,7 +4466,7 @@ impl<'a> Layout<'a> {
                 }
                 node.epoch = 0;
                 node.shown = None;
-                let adopted = std::mem::take(&mut node.adopted);
+                let adopted = node.take_adopted();
                 children.clear();
                 self.placed(current, &mut children);
                 stack.extend_from_slice(&children);
@@ -4867,7 +4911,7 @@ impl<'a> Layout<'a> {
         viewport: [f32; 3],
     ) -> RenderNode {
         let mut used = used;
-        if let Some(own) = self.state.boxes[b].own_overflow {
+        if let Some(own) = self.state.boxes[b].rare().own_overflow {
             used.scrollable_overflow_rect = own;
         }
         let sides = |rect: Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
@@ -5194,8 +5238,9 @@ impl<'a> Layout<'a> {
             }
             if is_main {
                 let node = &mut self.state.boxes[b];
-                if !node.hoisted.is_empty() || !node.adopted.is_empty() {
-                    node.adopted = node.hoisted.clone();
+                if !node.hoisted.is_empty() || !node.rare().adopted.is_empty() {
+                    let hoisted = node.hoisted.clone();
+                    node.set_adopted(hoisted);
                 }
             }
             for (index, &(child, _, _, _, _)) in stack.iter().enumerate().skip(from) {
@@ -5800,6 +5845,8 @@ impl LayoutGridContainer for Layout<'_> {
     fn set_detailed_grid_info(&mut self, node: taffy::NodeId, info: DetailedGridInfo) {
         let node = &mut self.state.boxes[usize::from(node)];
         node.detailed = DetailedLayoutInfo::Grid(Box::new(info));
-        node.grown.clear();
+        if let Some(rare) = node.rare.as_mut() {
+            rare.grown.clear();
+        }
     }
 }

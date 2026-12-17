@@ -904,14 +904,15 @@ export function removeStyle(id: number): void {
 
 function listenerState(element: SNElement): number {
   const state = slots(element);
-  const [bubbling, capturing] = state.contextMenuListeners;
+  const listeners = state.contextMenuListeners;
   const isClicked =
     state.clickListeners > 0 ||
     (state.nodeId === HTML_ID &&
       (rootClicks.document > 0 || rootClicks.window.size > 0));
   return (
-    (bubbling.size + capturing.size > 0 ? CONTEXT_MENU_STATE : 0) |
-    (isClicked ? CLICK_LISTENER_STATE : 0)
+    (listeners != null && listeners[0].size + listeners[1].size > 0
+      ? CONTEXT_MENU_STATE
+      : 0) | (isClicked ? CLICK_LISTENER_STATE : 0)
   );
 }
 
@@ -1205,23 +1206,23 @@ class NodeSlots {
   }
 }
 
+const ORIGIN: Readonly<Point> = Object.freeze({ x: 0, y: 0 });
+const NO_CHILDREN: ReadonlyArray<SNChild> = Object.freeze([]);
+
 class ElementSlots extends NodeSlots {
   styleDeclaration: CSSStyleDeclaration | null = null;
   tokenList: DOMTokenList | null = null;
   relations: DOMTokenList | null = null;
   datasetProxy: DOMStringMap | null = null;
   validityObject: ValidityState | null = null;
-  readonly contextMenuListeners = [
-    new Set<object>(),
-    new Set<object>(),
-  ] as const;
+  contextMenuListeners: readonly [Set<object>, Set<object>] | null = null;
   clickListeners = 0;
   templateFragment: SNFragment | null = null;
   fileList: FileList | null = null;
   readonly tag: string;
   readonly namespaceURI: string | null;
   readonly attributes: AttributeMap;
-  scrollPosition = { x: 0, y: 0 };
+  scrollPosition: Readonly<Point> = ORIGIN;
   imageWidth = 0;
   imageHeight = 0;
   isImageComplete = true;
@@ -1243,7 +1244,7 @@ class ElementSlots extends NodeSlots {
   isCheckedDirty = false;
   checkedness = false;
   isIndeterminate = false;
-  selectedCoordinate = { x: 0, y: 0 };
+  selectedCoordinate: Readonly<Point> = ORIGIN;
   selectedState = 0;
   expandedState = 0;
   rootState = 0;
@@ -1251,8 +1252,8 @@ class ElementSlots extends NodeSlots {
   forTokens: DOMTokenList | null = null;
   prefix: string | null = null;
   shadow: SNShadowRoot | null = null;
-  slotNodes: Array<SNChild> = [];
-  manualNodes: Array<SNChild> = [];
+  slotNodes: ReadonlyArray<SNChild> = NO_CHILDREN;
+  manualNodes: ReadonlyArray<SNChild> = NO_CHILDREN;
 
   constructor(
     owner: SNElement,
@@ -2291,8 +2292,10 @@ export class SNElement extends SNNode {
     const before = listenerState(this);
     if (isClick) state.clickListeners += isAdded ? 1 : -1;
     else if (isAdded)
-      state.contextMenuListeners[isCapture ? 1 : 0].add(callback);
-    else state.contextMenuListeners[isCapture ? 1 : 0].delete(callback);
+      (state.contextMenuListeners ??= [new Set(), new Set()])[
+        isCapture ? 1 : 0
+      ].add(callback);
+    else state.contextMenuListeners?.[isCapture ? 1 : 0].delete(callback);
     if (before !== listenerState(this)) emitState(this);
   }
 
@@ -5518,7 +5521,7 @@ function parsedAttributes(
     const qualified =
       prefix == null || prefix === "" ? name : `${prefix}:${name}`;
     if (namespace != null && namespace !== "")
-      slots(element).attributes.namespaces.set(qualified, namespace);
+      slots(element).attributes.setNamespace(qualified, namespace);
     writeAttribute(element, attributeName(element, qualified), value);
   }
 }
@@ -5656,7 +5659,7 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
     const copy = copyElement(node);
     slots(copy).prefix = slots(node).prefix;
     for (const [name, namespace] of slots(node).attributes.namespaces)
-      slots(copy).attributes.namespaces.set(name, namespace);
+      slots(copy).attributes.setNamespace(name, namespace);
     for (const [name, value] of slots(node).attributes.entries())
       writeAttribute(copy, name, value);
     copyControlState(node, copy);

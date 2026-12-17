@@ -423,9 +423,8 @@ impl Element {
 }
 
 #[derive(Debug, Clone)]
-#[allow(clippy::large_enum_variant)]
 pub enum Kind {
-    Element(Element),
+    Element(Box<Element>),
     Text(String),
     Comment,
     Fragment,
@@ -526,8 +525,8 @@ impl Tree {
             namespaces: Vec::new(),
             transitions: Vec::new(),
         };
-        tree.create(HTML, Kind::Element(Element::new("html")));
-        tree.create(BODY, Kind::Element(Element::new("body")));
+        tree.create(HTML, Kind::Element(Box::new(Element::new("html"))));
+        tree.create(BODY, Kind::Element(Box::new(Element::new("body"))));
         tree.insert(HTML, BODY, None);
         tree
     }
