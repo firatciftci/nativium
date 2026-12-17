@@ -105,6 +105,14 @@ The JavaScript bundle takes 7 to 10 seconds of every build on both platforms. In
 
 Next, in order: ship the Swift host as prebuilt XCFrameworks so that an app compiles only its own code, cache the Intl polyfill build, and skip rebuilding an XCFramework in the checkout when its inputs haven't changed, which only saves time for contributors and the gate.
 
+### 2026-12-17: Baseline Profile for the Android host
+
+The host now ships `hosts/android/src/main/baseline-prof.txt`. AGP packs it into the host's AAR and merges it into every app's binary profile. It has 4,668 rules for the host and the libraries it brings in (Coil, OkHttp, Okio, Kotlin, and coroutines). AndroidX rules are left out because AndroidX ships its own. We collected the rules on `sn-android` (API 37) from unminified release builds of the counter and the feed: four cold launches of each, with three swipes and a tap in the feed, then `pm dump-profiles --dump-classes-and-methods`. To refresh the profile, build an app with `isMinifyEnabled = false`, repeat those launches, and keep only the rules outside `com.example`, `androidx`, `android`, `java`, and `dalvik`. In the counter, the binary profile grows from 1.8 KB to 3.1 KB, and the merged profile has 2,773 rules after R8. The dex size doesn't change.
+
+Startup doesn't depend on how the Java code is compiled. On `sn-android-2`, with 18 cold launches each (after dropping the page cache), the counter's median time to first frame was 443 ms when interpreted (`verify`) and 466 ms when fully compiled (`speed`). With `speed-profile`, it was 362 ms with only the AndroidX profile and 383 ms with the host profile added. The time goes to loading the native libraries, starting Hermes, and running the app's JavaScript, not to the host's Kotlin. The spread between rounds (380 to 705 ms) is larger than any of these differences. The profile is meant for the first minutes after an install, when the code that scrolls and loads images would otherwise run in the interpreter. We haven't measured that.
+
+We didn't take the per-app startup profile (`src/main/baselineProfiles/startup-prof.txt`). With it, R8 lays out the dex for startup and splits it in two, which makes the counter's dex 2.11 MB to 2.28 MB. Startup didn't change on `sn-android` (three rounds of five launches each for the counter and the feed).
+
 ### 2026-12-17: App size beside a native twin, React Native, and Flutter
 
 `pnpm size` now lists the share of each part of the iOS app and of the arm64-v8a APK, after the totals. A part is a framework, a native library, the dex files, the resources, or a single file of the app's assets (parts under 0.1 percent of the total are counted together in one line). It's a report, not a budget.
