@@ -1,6 +1,7 @@
 <script lang="ts">
   import "@nativium/ui/alert-dialog";
   import "@nativium/ui/elements.css";
+  import "@nativium/ui/baseline.css";
   import type {} from "@nativium/ui/svelte";
 
   let count = $state(0);

@@ -48,7 +48,7 @@ type Emitter = {
   }) => string;
 };
 
-const WORKER_ENTRY = "nativium:worker-entry";
+export const WORKER_ENTRY = "nativium:worker-entry";
 const RUNTIME_FILE = RUNTIME_PATH.slice(1);
 const REALM_FILE = REALM_PATH.slice(1);
 const PARSER_FILE = PARSER_PATH.slice(1);

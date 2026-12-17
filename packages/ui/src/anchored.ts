@@ -7,10 +7,6 @@ const STYLE = `
   display: contents !important;
   width: fit-content;
   height: fit-content;
-  padding: 0.25em;
-  border: solid;
-  background-color: Canvas;
-  color: CanvasText;
   overflow: auto;
 }
 [popover] {

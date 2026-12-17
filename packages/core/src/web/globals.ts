@@ -1,9 +1,10 @@
+import type { IndexedDBGlobals } from "./parts/indexeddb/indexeddb.ts";
 import "./early-globals.ts";
 import { Cache, CacheStorage, createCacheStorage } from "./caches.ts";
 import { native } from "./common.ts";
-import { define } from "./define.ts";
+import { define, defineLazily } from "./define.ts";
 import { exposeInterfaces } from "./idl.ts";
-import { createIndexedDB } from "./indexeddb.ts";
+import { part } from "./parts.ts";
 import { serveEngine } from "./storage-server.ts";
 import {
   createStorage,
@@ -13,6 +14,22 @@ import {
 } from "./storage.ts";
 import { TrustedHTMLParserOptions } from "./trusted-types.ts";
 import { URL } from "./url/url.ts";
+
+const INDEXEDDB_GLOBALS = [
+  "indexedDB",
+  "IDBCursor",
+  "IDBCursorWithValue",
+  "IDBDatabase",
+  "IDBFactory",
+  "IDBIndex",
+  "IDBKeyRange",
+  "IDBObjectStore",
+  "IDBOpenDBRequest",
+  "IDBRecord",
+  "IDBRequest",
+  "IDBTransaction",
+  "IDBVersionChangeEvent",
+] as const satisfies Array<keyof IndexedDBGlobals>;
 
 const page = new URL(native?.url ?? native?.baseURL ?? "about:blank");
 const origin = page.origin;
@@ -41,9 +58,11 @@ if (native?.baseURL != null)
 
 const dataStore = hostDataStore(origin);
 if (dataStore != null) {
-  const indexedDB = createIndexedDB(dataStore);
+  const engine: { indexedDB: IndexedDBGlobals | null } = { indexedDB: null };
+  const indexedDB = (): IndexedDBGlobals =>
+    (engine.indexedDB ??= part("indexeddb").createIndexedDB(dataStore));
   const caches = createCacheStorage(dataStore);
-  for (const [name, value] of Object.entries(indexedDB)) define(name, value);
+  defineLazily(INDEXEDDB_GLOBALS, indexedDB);
   define("caches", caches);
   serveEngine({ indexedDB, caches });
   define("CacheStorage", CacheStorage);

@@ -476,7 +476,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   internal fun tap(x: Float, y: Float, surface: Int) {
-    val target = if (surface == NodeView.NONE) this else overlays.pane(surface) ?: return
+    val target = if (surface == NodeView.NONE) this else surfaceContainer(surface) ?: return
     val down = SystemClock.uptimeMillis()
     touch(target, down, MotionEvent.ACTION_DOWN, x, y)
     touch(target, down, MotionEvent.ACTION_UP, x, y)
@@ -487,7 +487,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   internal fun drag(x: Float, y: Float, toX: Float, toY: Float, duration: Double, surface: Int) {
-    val target = if (surface == NodeView.NONE) this else overlays.pane(surface) ?: return
+    val target = if (surface == NodeView.NONE) this else surfaceContainer(surface) ?: return
     val steps = maxOf(2, (duration / 16).toInt())
     val down = SystemClock.uptimeMillis()
     fun send(action: Int, step: Int) {
@@ -537,8 +537,6 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun svg(id: Int): FloatArray = host.svg(id)
 
   internal fun svgPixels(id: Int): ByteArray = host.svgPixels(id)
-
-  internal fun computedBackground(id: Int): Int = host.backgroundColor(id)
 
   internal fun svgImage(id: Int, width: Float, height: Float): FloatArray = host.svgImage(id, width, height)
 
@@ -617,7 +615,7 @@ public class NativiumView @JvmOverloads public constructor(
           View.MeasureSpec.makeMeasureSpec((available * density).roundToInt(), View.MeasureSpec.AT_MOST)
         else -> View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
       }
-    view.measure(spec(knownWidth, availableWidth), spec(knownHeight, availableHeight))
+    view.measureNative(spec(knownWidth, availableWidth), spec(knownHeight, availableHeight))
     out[0] = view.measuredWidth / density
     out[1] = view.measuredHeight / density
     return true
@@ -637,6 +635,13 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun screenHeight(): Int = if (viewportHeight > 0) viewportHeight else windowSize().second
 
   internal fun setSurface(id: Int, width: Float, insets: FloatArray?) = host.surface(id, width, insets)
+
+  private val embeddedSurfaces = HashMap<Int, java.lang.ref.WeakReference<NativeSurface>>()
+
+  internal fun surfaceContainer(id: Int): Pane? = overlays.pane(id) ?: embeddedSurfaces[id]?.get()?.pane
+
+  internal fun surface(id: Int): NativeSurface =
+    embeddedSurfaces[id]?.get() ?: NativeSurface(this, id).also { embeddedSurfaces[id] = java.lang.ref.WeakReference(it) }
 
   internal fun nativeEvent(handle: Int, type: String, detail: String): String = host.event(handle, type, detail)
 
@@ -678,6 +683,8 @@ public class NativiumView @JvmOverloads public constructor(
     for (id in cancels) images.cancel(id)
     for ((position, id) in loads.withIndex()) sources[position]?.let { images.load(id, it, views.containsKey(id)) }
     if (pendingFocus != NodeView.NONE) focus(pendingFocus)
+    embeddedSurfaces.values.removeAll { it.get() == null }
+    for (surface in embeddedSurfaces.values) surface.get()?.rendered()
     if (!overlays.isEmpty) overlays.rendered()
     if (!drawn && views.size > 3) {
       drawn = true
@@ -765,7 +772,7 @@ public class NativiumView @JvmOverloads public constructor(
           parentId != NodeView.NONE -> null
           id == 0 -> viewport.content
           strings[record * NodeView.SLOTS + 2] == TRANSITION_ROOT -> transitions.layer
-          else -> overlays.pane(id)
+          else -> surfaceContainer(id)
         } ?: continue
       val text = strings[record * NodeView.SLOTS]
       val image = strings[record * NodeView.SLOTS + 3]

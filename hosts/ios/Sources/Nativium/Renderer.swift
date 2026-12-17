@@ -255,7 +255,8 @@ final class Renderer {
     var repinned: Array<UInt32> = []
     for index in 0..<sn_commit_pin_count(commit) {
       var id: UInt32 = 0
-      pins[id] = sn_commit_pin(commit, index, &id).map(Pin.init)
+      let pin = sn_commit_pin(commit, index, &id).map(Pin.init)
+      pins[id] = pin
       repinned.append(id)
     }
 
@@ -457,7 +458,8 @@ final class Renderer {
   }
 
   private func embed(_ view: NodeView, _ node: Node) {
-    view.embed(owner.embedded(node.id), accent: node.accent.cgColor, isDark: node.isDark)
+    view.embed(
+      owner.embedded(node.id), accent: node.accent.cgColor, isDark: node.isDark, fontSize: node.textStyle.size)
   }
 
   func attachSurface(_ id: UInt32) {

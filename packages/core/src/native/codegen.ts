@@ -3,7 +3,7 @@ export { FAMILIES } from "./families.ts";
 export type { Family } from "./families.ts";
 export type { KotlinView } from "./generate-kotlin.ts";
 export {
-  generateComposeStyle,
+  generateComposeSupport,
   generateKotlin,
   KOTLIN_PACKAGE,
 } from "./generate-kotlin.ts";

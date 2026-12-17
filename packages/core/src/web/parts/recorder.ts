@@ -1,4 +1,5 @@
 import type { Host } from "#host";
+import type { MediaStreamTrack } from "#web/mediastream";
 import { useFamily } from "#native/linked";
 import {
   dispatch,
@@ -11,8 +12,7 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { idl } from "#web/idl";
-import type { MediaStreamTrack } from "./mediastream.ts";
-import { hostTrack, MediaStream, observeStream } from "./mediastream.ts";
+import { hostTrack, MediaStream, observeStream } from "#web/mediastream";
 
 export type RecorderHost = {
   create: (
