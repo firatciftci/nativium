@@ -853,3 +853,20 @@ it("puts accessibility focus on a focused control inside a shadow root", async (
   expect(a11yChanges(app).focus).toBe(nodeIdOf(button));
   await app.destroy();
 });
+
+function editors(body: HTMLElement): () => void {
+  body.innerHTML = `<div contenteditable="true" role="textbox"><div>// sum</div><div style="white-space: pre">  return a;</div><div>}<br>end</div></div><div contenteditable="true"><h2>Title</h2><ul><li><p>one</p></li></ul><p>two</p></div>`;
+  return stop;
+}
+
+it("gives an editing host the value Chromium's innerText gives it", async () => {
+  const app = launch(editors);
+  const values = [...walk(app.a11y())]
+    .filter((node) => node.editable === true)
+    .map((node) => node.value);
+  expect(values).toEqual([
+    "// sum\n  return a;\n}\nend",
+    "Title\n\n• one\n\ntwo",
+  ]);
+  await app.destroy();
+});
