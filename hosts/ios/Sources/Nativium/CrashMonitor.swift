@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import NativiumEngine
 import UIKit
 
 private let crashSignals: [Int32] = [SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGTRAP]
@@ -23,6 +24,7 @@ private func crashed(_ signal: Int32) {
     var build = ""
     var system = ""
     var boot = 0
+    var pressure = false
   }
 
   private static var session = Session()
@@ -36,6 +38,8 @@ private func crashed(_ signal: Int32) {
 
   private static var sessionFile: URL { directory.appending(path: "session.json") }
   private static var markerFile: URL { directory.appending(path: "crashed") }
+  private static var hangFile: URL { directory.appending(path: "hang.json") }
+  private static var oomFile: URL { directory.appending(path: "oom") }
 
   static func begin() {
     guard !isStarted else { return }
@@ -46,6 +50,10 @@ private func crashed(_ signal: Int32) {
     let isCrashed = (marker?[.size] as? Int ?? 0) > 0
     let updated =
       (try? FileManager.default.attributesOfItem(atPath: sessionFile.path))?[.modificationDate] as? Date
+    let hang = try? String(contentsOf: hangFile, encoding: .utf8)
+    let isOutOfMemory = FileManager.default.fileExists(atPath: oomFile.path)
+    try? FileManager.default.removeItem(at: hangFile)
+    try? FileManager.default.removeItem(at: oomFile)
     session = Session(
       visible: UIApplication.shared.applicationState != .background, build: build(), system: system(),
       boot: bootTime())
@@ -54,15 +62,24 @@ private func crashed(_ signal: Int32) {
       let isKilledInFront =
         previous.visible && previous.build == session.build && previous.system == session.system
         && previous.boot == session.boot
-      if isCrashed || isKilledInFront {
+      if isCrashed || isKilledInFront || isOutOfMemory {
         let time = (isCrashed ? marker?[.modificationDate] as? Date : updated) ?? Date()
+        let reason: CrashReason
+        if isOutOfMemory || (!isCrashed && hang == nil && previous.pressure) {
+          reason = .oom
+        } else if !isCrashed && hang != nil {
+          reason = .unresponsive
+        } else {
+          reason = .empty
+        }
         pending.append(
           CrashRecord(
-            reason: .empty, visible: previous.visible, url: previous.url, data: previous.data,
-            time: time.timeIntervalSince1970 * 1000))
+            reason: reason, visible: previous.visible, url: previous.url, data: previous.data,
+            time: time.timeIntervalSince1970 * 1000, trace: reason == .unresponsive ? hang ?? "" : ""))
       }
     }
     save()
+    SNWatchHealth(directory.path)
     markerDescriptor = open(markerFile.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
     for signal in crashSignals {
       var action = sigaction()
@@ -76,6 +93,9 @@ private func crashed(_ signal: Int32) {
     }
     center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
       MainActor.assumeIsolated { visible(true) }
+    }
+    center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+      MainActor.assumeIsolated { underPressure() }
     }
   }
 
@@ -93,6 +113,13 @@ private func crashed(_ signal: Int32) {
 
   private static func visible(_ isVisible: Bool) {
     session.visible = isVisible
+    session.pressure = false
+    save()
+  }
+
+  private static func underPressure() {
+    guard !session.pressure else { return }
+    session.pressure = true
     save()
   }
 

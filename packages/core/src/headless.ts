@@ -120,7 +120,10 @@ import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
-import { setReportingEndpoints } from "./web/crash-reporting.ts";
+import {
+  setDocumentPolicy,
+  setReportingEndpoints,
+} from "./web/crash-reporting.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
 import {
   ConstructedDOMException,
@@ -338,6 +341,7 @@ export type HeadlessOptions = {
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
   reportingEndpoints?: string;
+  documentPolicy?: string;
   prerendering?: boolean;
 };
 
@@ -500,6 +504,7 @@ class Headless {
       contentSecurityPolicy,
       contentSecurityPolicyReportOnly,
       reportingEndpoints = "",
+      documentPolicy = "",
       prerendering,
     }: HeadlessOptions = {},
   ) {
@@ -754,6 +759,7 @@ class Headless {
           ]),
     ]);
     setReportingEndpoints(reportingEndpoints);
+    setDocumentPolicy(documentPolicy);
     if (crossOriginIsolated != null)
       setCrossOriginIsolated(crossOriginIsolated);
     forbidMainThreadWait();

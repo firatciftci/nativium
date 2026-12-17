@@ -61,7 +61,9 @@ export default defineConfig({
 });
 ```
 
-Each report is a `POST` of `application/reports+json`, with the body that Chrome sends. On Android, `reason` is `oom` when the phone ran out of memory while the app was in front, and `unresponsive` when the app stopped responding. Because iOS doesn't tell the app why it ended, Nativium sends a report without a reason when the system ends the app while it's in front.
+Each report is a `POST` of `application/reports+json`, with the body that Chrome sends. `reason` is `oom` when the app ran out of memory, including when the JavaScript heap is full, and `unresponsive` when the app ended while JavaScript had kept it busy for two seconds or more. On Android, `oom` also covers a low-memory kill while the app was in front. Because iOS doesn't tell the app why it ended, Nativium sends `oom` there only when the system warned about memory before it ended the app in front. For any other kill while the app is in front, the report has no reason.
+
+When the document opts in with `Document-Policy: include-js-call-stacks-in-crash-reports`, as in Chrome, an `unresponsive` report also carries `stack`: the JavaScript stack that was running when the app stopped responding, in the same form as `error.stack`. In a release build, its frames point into the Hermes bytecode, and `nativium symbolicate` maps them back to your source files.
 
 ## In-app purchases
 

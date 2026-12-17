@@ -3112,7 +3112,33 @@ facebook::hermes::cdp::CDPAgent& inspectorAgent(Host* host, int session) {
 }
 #endif
 
+static int healthFd = -1;
+
+static int answerHealth(int fd, int, void*) {
+  eventfd_t value;
+  eventfd_read(fd, &value);
+  nativium::HealthWatch::answer();
+  return 1;
+}
+
+static void pingJavaScriptThread() { eventfd_write(healthFd, 1); }
+
 extern "C" {
+
+JNIEXPORT void JNICALL Java_dev_nativium_CrashMonitor_watchHealth(JNIEnv* env, jclass, jstring directory) {
+  if (healthFd < 0) {
+    healthFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    ALooper_addFd(ALooper_forThread(), healthFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, answerHealth, nullptr);
+  }
+#ifdef NATIVIUM_CDP
+  bool isSampled = false;
+#else
+  bool isSampled = true;
+#endif
+  const char* path = env->GetStringUTFChars(directory, nullptr);
+  nativium::HealthWatch::start(path, pingJavaScriptThread, isSampled);
+  env->ReleaseStringUTFChars(directory, path);
+}
 
 JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, jobject owner, jfloatArray measured,
                                                                       jstring name, jstring baseURL, jstring url,
@@ -3206,9 +3232,9 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->fetches = std::make_shared<BlockingFetch>(env, owner);
   host->workers = std::make_unique<nativium::Workers>(workerPlatform(host->fetches), host->ports);
   host->runtime = nativium::makeRuntime();
+  host->runtime->registerForProfiling();
 #ifdef NATIVIUM_CDP
   host->cdp = facebook::hermes::cdp::CDPDebugAPI::create(*host->runtime);
-  host->runtime->registerForProfiling();
   host->inspected = env->GetMethodID(env->GetObjectClass(owner), "inspected", "(I[B)V");
 #endif
   host->install();
@@ -3963,8 +3989,8 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, j
 #ifdef NATIVIUM_CDP
   host->agents.clear();
   host->cdp.reset();
-  host->runtime->unregisterForProfiling();
 #endif
+  host->runtime->unregisterForProfiling();
   host->runtime.reset();
   host->workers.reset();
   host->link->release(env);

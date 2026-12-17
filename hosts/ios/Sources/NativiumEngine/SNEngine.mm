@@ -691,9 +691,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       });
     });
     _runtime = nativium::makeRuntime();
+    _runtime->registerForProfiling();
 #ifdef NATIVIUM_CDP
     _cdp = facebook::hermes::cdp::CDPDebugAPI::create(*_runtime);
-    _runtime->registerForProfiling();
 #endif
     [self installGlobals:name baseURL:baseURL url:url];
   }
@@ -711,8 +711,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 #ifdef NATIVIUM_CDP
   _agents.clear();
   _cdp.reset();
-  if (_runtime != nullptr) _runtime->unregisterForProfiling();
 #endif
+  if (_runtime != nullptr) _runtime->unregisterForProfiling();
   _runtime.reset();
   _workers.reset();
 }
@@ -1685,6 +1685,19 @@ static SNWorkerNatives workerNatives{};
 extern "C" void SNSetWorkerNatives(SNWorkerNatives natives) { workerNatives = natives; }
 
 extern "C" void SNSetCanvasWindow(uint32_t canvas, void *window) { nativium::setUnitWindow(canvas, window); }
+
+static void pingJavaScriptThread() {
+  dispatch_async_f(dispatch_get_main_queue(), nullptr, [](void *) { nativium::HealthWatch::answer(); });
+}
+
+extern "C" void SNWatchHealth(NSString *directory) {
+#ifdef NATIVIUM_CDP
+  bool isSampled = false;
+#else
+  bool isSampled = true;
+#endif
+  nativium::HealthWatch::start(directory.fileSystemRepresentation, pingJavaScriptThread, isSampled);
+}
 
 static nativium::NativeOutcome outcomeOf(const SNValue &value) {
   using Kind = nativium::NativeOutcome::Kind;
