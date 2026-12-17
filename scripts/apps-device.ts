@@ -141,7 +141,18 @@ function driven(port: number): Target {
     act: async (args) => {
       await drive(port, args);
     },
-    reader: async () => drive(port, ["reader"]),
+    reader: async () => {
+      if (platform !== "android") return drive(port, ["reader"]);
+      const { stdout } = await execFileAsync(adb, [
+        "-s",
+        serial ?? "",
+        "exec-out",
+        "uiautomator",
+        "dump",
+        "/dev/tty",
+      ]);
+      return stdout;
+    },
   };
 }
 
@@ -353,7 +364,8 @@ const APPS: Record<string, App> = {
               'document.querySelector("native-volume").hasAttribute("data-nativium-view")',
               "true",
             ),
-            reads(/"Volume"/),
+            shows('document.querySelector("native-volume").label', "Volume"),
+            reads(platform === "android" ? /"Volume"/ : /"embedded"/),
             acts(
               ["eval", 'document.querySelector("native-volume").reset()'],
               'document.querySelector(".volume").textContent',
