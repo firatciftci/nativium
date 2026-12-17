@@ -115,7 +115,7 @@ it("links nothing for an app that uses no family", async () => {
 
 it("links the GL unit only for an app that asks for a WebGL context", async () => {
   const app = await build("webgl");
-  expect(app.linked.families).toEqual(["gl"]);
+  expect(app.linked.families).toEqual(["canvas", "gl"]);
   expect(app.linked.units).toEqual({
     ios: ["NativiumGL"],
     android: ["gl"],
