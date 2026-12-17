@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: The dev loop on devices, unbundled baseline
+
+- We measured the dev loop on apps/kit (SvelteKit), with the dev app as it ships today: unbundled modules served over the hub, and the engine's modules embedded as Hermes bytecode. A script in the devx handoff folder (`dev-loop.ts`) launches the dev app against `nativium dev`, waits through the driver until the page renders, taps the About link, and edits the About page. The script polls every 25 ms, so times under about 50 ms are at the limit of what it can resolve.
+- Medians on sn-ios (5 runs): the first cold start against a fresh dev server took 6,960 ms, a cold start against a warm server took 1,449 ms, navigation took 31 ms, and a hot update took 89 ms.
+- Medians on sn-android (5 runs, then 4 runs for the breakdown): the first cold start took 8,817 ms and 8,311 ms, a warm cold start took 3,125 ms and 3,440 ms, navigation took 138 ms and 133 ms, and a hot update took 257 ms and 206 ms. The dev app connects to the hub about 950 ms after launch, and the rest of a warm cold start, about 2.4 s, goes to fetching and evaluating the app's modules and starting SvelteKit.
+- Navigation and hot updates are already fast on both platforms. The cost sits in cold starts: the first one waits on Vite transforming every module, and on Android the later ones spend most of their time loading modules one by one.
+- Vite 8.4's full bundle mode (`experimental.bundledDev`) is marked "highly experimental". It defaults to the client environment, any environment can opt in with `isBundled`, and its HMR sends `bundled-dev-update` payloads that the Rolldown runtime applies in the client. SvelteKit 3.4 and our plugin don't use it yet. Trying it for the native environment means serving the bundle from the hub and running the Rolldown runtime in the dev client instead of the module runner, which is why it needs its own prototype before any decision.
+
 ### 2026-12-17: `nativium doctor`
 
 - `nativium doctor [ios] [android]` checks Node.js against the CLI's `engines` field. On a Mac, it checks Xcode (27.2 or later, and its first launch with `xcodebuild -checkFirstLaunchStatus`), an iOS simulator runtime at the minimum iOS version or later, and a booted simulator or a paired iPhone. For Android, it checks the JDK that the host's `gradle-daemon-jvm.properties` names, the SDK in `ANDROID_HOME` or `ANDROID_SDK_ROOT`, the SDK Platform for `compileSdk`, the NDK version that the app's Gradle file sets, `adb` on the PATH, and a running emulator or a connected phone. If you're not on a Mac, it checks only Android, unless `ios` is named.
