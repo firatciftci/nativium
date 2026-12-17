@@ -2683,5 +2683,3 @@ export function isDevice(value: unknown): value is GPUDevice {
     brands.get(value) === "GPUDevice"
   );
 }
-
-export { ENUMS } from "./idl.ts";

@@ -17,3 +17,4 @@
   *** __sn*(...);
   public void nativeObserve(int, boolean);
 }
+-dontwarn androidx.media3.**

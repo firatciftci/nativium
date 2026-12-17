@@ -8,6 +8,7 @@ import {
   NodeRange,
   RANGE_TOKEN,
   setBounds,
+  StaticRange,
 } from "./abstract-range.ts";
 
 const ELEMENT = 1;
@@ -1156,10 +1157,91 @@ type SelectionSlot = {
   isDirectional: boolean;
   control: TextControl | null;
   frozen: ControlSelection | null;
+  composed: { start: Point; end: Point; isBackward: boolean } | null;
   owner: () => TreeDocument | null;
 };
 
 const selections = slotted<SelectionSlot>();
+
+function lifted(point: Point): Point {
+  let current = point;
+  for (
+    let host = hostOf(rootOf(current[0]));
+    host != null;
+    host = hostOf(rootOf(current[0]))
+  )
+    current = [parentOf(host) ?? host, indexOf(host) + 0.5];
+  return current;
+}
+
+function composedOrder(
+  anchor: Point,
+  focus: Point,
+): { start: Point; end: Point; isBackward: boolean } {
+  const [a, b] = [lifted(anchor), lifted(focus)];
+  const isBackward = (a[0] !== b[0] || a[1] !== b[1]) && compare(a, b) > 0;
+  return isBackward
+    ? { start: focus, end: anchor, isBackward }
+    : { start: anchor, end: focus, isBackward };
+}
+
+function composedOf(
+  slot: SelectionSlot,
+): { start: Point; end: Point; isBackward: boolean } | null {
+  const { composed } = slot;
+  return composed != null &&
+    isOwned(slot, composed.start[0]) &&
+    isOwned(slot, composed.end[0])
+    ? composed
+    : null;
+}
+
+function rescoped(point: Point, roots: Array<TreeNode>, isEnd: boolean): Point {
+  let current = point;
+  for (
+    let root = rootOf(current[0]), host = hostOf(root);
+    host != null && !roots.includes(root);
+    root = rootOf(current[0]), host = hostOf(root)
+  ) {
+    const parent = parentOf(host);
+    if (parent == null) break;
+    current = [parent, indexOf(host) + (isEnd ? 1 : 0)];
+  }
+  return current;
+}
+
+const COMPOSED = "Failed to execute 'getComposedRanges' on 'Selection': ";
+
+function composedRoots(args: Array<unknown>): Array<TreeNode> {
+  const [options] = args;
+  if (options == null) return [];
+  if (typeof options !== "object" && typeof options !== "function")
+    throw new TypeError(
+      `${COMPOSED}The provided value is not of type 'GetComposedRangesOptions'.`,
+    );
+  const list: unknown = Reflect.get(options, "shadowRoots");
+  if (list === undefined) return [];
+  const member = `${COMPOSED}Failed to read the 'shadowRoots' property from 'GetComposedRangesOptions': `;
+  if (
+    typeof list !== "object" ||
+    list == null ||
+    typeof Reflect.get(list, Symbol.iterator) !== "function"
+  )
+    throw new TypeError(
+      `${member}The provided value cannot be converted to a sequence.`,
+    );
+  const roots: Array<TreeNode> = [];
+  for (const root of list as Iterable<unknown>) {
+    if (
+      typeof root !== "object" ||
+      root == null ||
+      hostOf(root as TreeNode) == null
+    )
+      throw new TypeError(`${member}Failed to convert value to 'ShadowRoot'.`);
+    roots.push(root as TreeNode);
+  }
+  return roots;
+}
 
 function stateOf(selection: Selection): SelectionSlot {
   const slot = selections.slot(selection);
@@ -1182,6 +1264,7 @@ function setSelection(
   slot.isDirectional = range != null && isDirectional;
   slot.control = null;
   slot.frozen = null;
+  slot.composed = null;
   const owner = slot.owner();
   if (owner != null) queueSelectionChange(owner);
   selectionHooks.changed(slot.selection);
@@ -1212,6 +1295,7 @@ function isDirectional(slot: SelectionSlot): boolean {
 export function clearSelection(selection: Selection): void {
   const slot = stateOf(selection);
   slot.range = null;
+  slot.composed = null;
   slot.control = null;
   slot.frozen = null;
 }
@@ -1379,6 +1463,7 @@ export class Selection {
       isDirectional: false,
       control: null,
       frozen: null,
+      composed: null,
       owner: owner as () => TreeDocument | null,
     });
   }
@@ -1431,6 +1516,8 @@ export class Selection {
     }
     const { range, isBackward } = slot;
     if (range == null || !slot.isDirectional) return "none";
+    const composed = composedOf(slot);
+    if (composed != null) return composed.isBackward ? "backward" : "forward";
     if (range.collapsed) return isIos ? "forward" : "none";
     return isBackward ? "backward" : "forward";
   }
@@ -1534,6 +1621,27 @@ export class Selection {
     placeSelection(slot, "collapse", anchorNode, anchorOffset);
     extendSelection(slot, focusNode, focusOffset);
     slot.isDirectional = true;
+    if (rootOf(anchorNode) !== rootOf(focusNode))
+      slot.composed = composedOrder(
+        [anchorNode, anchorOffset],
+        [focusNode, focusOffset],
+      );
+  }
+
+  getComposedRanges(...args: Array<unknown>): Array<StaticRange> {
+    const slot = stateOf(this);
+    const roots = composedRoots(args);
+    const { range } = slot;
+    if (range == null) return [];
+    const { start, end } = composedOf(slot) ?? {
+      start: [range.startContainer, range.startOffset] as Point,
+      end: [range.endContainer, range.endOffset] as Point,
+    };
+    const [startContainer, startOffset] = rescoped(start, roots, false);
+    const [endContainer, endOffset] = rescoped(end, roots, true);
+    return [
+      new StaticRange({ startContainer, startOffset, endContainer, endOffset }),
+    ];
   }
 
   setPosition(node: TreeNode | null, offset = 0): void {

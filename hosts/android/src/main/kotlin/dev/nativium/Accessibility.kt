@@ -95,14 +95,15 @@ private val LISTS = setOf("list", "listbox", "menu", "menubar", "tree", "tablist
 private val COLLECTIONS = setOf("list", "listbox", "grid", "table", "treegrid", "tablist", "radiogroup", "menu", "menubar", "tree")
 private val ITEMS = setOf("listitem", "row", "treeitem")
 private val PLAIN_ROLES = setOf("generic", "paragraph", "LabelText", "StaticText", "RootWebArea", "LayoutTable", "LayoutTableRow", "LayoutTableCell", "Unknown", "none")
+private val TEXT_VIEW_ROLES = setOf("generic", "paragraph")
 private val LANDMARK_ROLES = setOf("banner", "navigation", "main", "complementary", "contentinfo", "region", "form", "search")
 private const val ROLE_DESCRIPTION = "AccessibilityNodeInfo.roleDescription"
 private val ROLE_DESCRIPTIONS =
   mapOf(
     "alert" to "alert", "application" to "application", "article" to "article", "banner" to "banner",
     "blockquote" to "blockquote", "caption" to "caption", "comment" to "comment", "complementary" to "complementary",
-    "contentinfo" to "footer", "definition" to "definition", "deletion" to "deletion", "DisclosureTriangle" to "disclosure triangle",
-    "document" to "document", "feed" to "feed", "figure" to "graphic", "insertion" to "insertion", "log" to "log", "main" to "main",
+    "contentinfo" to "footer", "definition" to "definition", "deletion" to "deletion", "DisclosureTriangle" to "disclosure triangle", "Date" to "date picker", "InputTime" to "time picker",
+    "document" to "document", "feed" to "feed", "figure" to "graphic", "graphics-symbol" to "graphics symbol", "insertion" to "insertion", "log" to "log", "main" to "main",
     "mark" to "highlight", "marquee" to "marquee", "math" to "math", "menu" to "menu", "menubar" to "menu bar",
     "menuitem" to "menu item", "menuitemcheckbox" to "checkbox", "menuitemradio" to "radio button", "meter" to "meter",
     "navigation" to "navigation", "note" to "note", "radiogroup" to "radio group", "region" to "region", "scrollbar" to "scroll bar", "search" to "search",
@@ -144,6 +145,7 @@ private val ROLE_CLASSES = mapOf(
   "search" to "android.widget.SearchView",
   "dialog" to "android.app.AlertDialog",
   "alertdialog" to "android.app.AlertDialog",
+  "SvgRoot" to "android.widget.Image",
 )
 
 private class Item {
@@ -374,7 +376,8 @@ internal class Accessibility(
     return item.kind != 0 || collapsedText(item) != null || isGroup(item)
   }
 
-  private fun isLeaf(item: Item): Boolean = item.kind != 0 && !isOpen(item) || collapsedText(item) != null
+  private fun isLeaf(item: Item): Boolean =
+    item.kind != 0 && !isOpen(item) || collapsedText(item) != null || item.flags and EDITABLE != 0 && item.children.isEmpty()
 
   private fun isOpen(item: Item): Boolean =
     item.kind == HEADING && hasExposedChild(item) || item.kind == OPTION && item.actions and FOCUS == 0 && doesKeepChildren(item)
@@ -725,6 +728,12 @@ internal class Accessibility(
         if (quiet) out.quiet.add(id)
         return
       }
+      if (id != start && item.kind == 0 && item.children.isEmpty() && roleOf(item) in TEXT_VIEW_ROLES) {
+        into.add(id)
+        out.parents[id] = parent
+        out.quiet.add(id)
+        return
+      }
       for (child in item.children) walk(child, into, parent, owner, hushed, linked)
     }
     val top = ArrayList<Int>()
@@ -838,7 +847,10 @@ internal class Accessibility(
         info.hintText = null
       } else {
         fieldHint(item).takeIf { it.isNotEmpty() }?.let { info.hintText = it }
-        PICKER_CLASSES[roleName(item.role)]?.let { info.className = it }
+        PICKER_CLASSES[roleName(item.role)]?.let {
+          info.className = it
+          info.isEditable = false
+        }
       }
       if (item.description.isNotEmpty() && item.flags and TITLE_DESCRIPTION != 0) info.tooltipText = item.description
       roleDescription(id, item).takeIf { it.isNotEmpty() }?.let { info.extras.putCharSequence(ROLE_DESCRIPTION, it) }
@@ -1116,7 +1128,7 @@ internal class Accessibility(
             roleName(item.role) == "ColorWell" -> "android.widget.Spinner"
             else -> "android.widget.Button"
           }
-        IMAGE -> if (roleName(item.role) == "doc-cover") "android.view.View" else "android.widget.Image"
+        IMAGE -> if (roleName(item.role) == "doc-cover" || roleName(item.role) == "graphics-symbol") "android.view.View" else "android.widget.Image"
         CHECKBOX -> if (roleName(item.role).startsWith("menuitem")) "android.view.MenuItem" else "android.widget.CheckBox"
         RADIO -> if (roleName(item.role).startsWith("menuitem")) "android.view.MenuItem" else "android.widget.RadioButton"
         SWITCH -> "android.widget.Switch"
@@ -1129,6 +1141,7 @@ internal class Accessibility(
           val role = roleOf(item)
           when {
             collapsedText(item) != null -> if (role in PLAIN_ROLES && role != "LabelText") "android.widget.TextView" else "android.view.View"
+            item.children.isEmpty() && role in TEXT_VIEW_ROLES -> "android.widget.TextView"
             role in ROLE_CLASSES -> ROLE_CLASSES.getValue(role)
             else -> "android.view.View"
           }

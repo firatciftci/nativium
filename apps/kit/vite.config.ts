@@ -4,6 +4,9 @@ import { sveltekit } from "@sveltejs/kit/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [sveltekit({ adapter: adapter() }), nativium()],
+  plugins: [
+    sveltekit({ adapter: adapter() }),
+    nativium({ app: { origin: "http://localhost:5881" } }),
+  ],
   server: { port: 5880, strictPort: true },
 });
