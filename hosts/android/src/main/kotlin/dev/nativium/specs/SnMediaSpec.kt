@@ -14,6 +14,7 @@ import dev.nativium.NativeReader
 import dev.nativium.NativeRecord
 import dev.nativium.NativeResult
 import dev.nativium.NativeSurface
+import dev.nativium.NativeViewInstance
 import dev.nativium.NativeWriter
 import dev.nativium.nativeEnum
 import kotlinx.coroutines.flow.Flow
@@ -753,7 +754,7 @@ internal interface SnMediaViewSpec {
 
 internal class SnMediaViewModule : SnMediaSpec()
 
-internal class SnMediaInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: SnMediaProps) : SnMediaInstanceSpec() {
+internal class SnMediaInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: SnMediaProps) : SnMediaInstanceSpec(), NativeViewInstance {
   private val events = SnMediaEvents(this)
   private var view: SnMediaView? = null
 

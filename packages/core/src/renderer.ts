@@ -100,7 +100,8 @@ import { watchWindowListeners, windowTarget } from "./dom/window-target.ts";
 import { xmlMarkup } from "./dom/xml-markup.ts";
 import { parseXMLFragment } from "./dom/xml.ts";
 import { installXPath } from "./dom/xpath.ts";
-import { NativeView } from "./native-bridge.ts";
+import { menuItems, raiseView, trackView } from "./native-bridge.ts";
+import { mountView } from "./native/view.ts";
 import { profile } from "./profile.ts";
 import {
   chooserLabel,
@@ -179,6 +180,7 @@ import {
 } from "./web/form-data.ts";
 import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
+import MenuView from "./web/menu.native.ts";
 import { finishImage, startImage } from "./web/performance.ts";
 import { imageLoaded, userScrolled } from "./web/rendering.ts";
 import Storage from "./web/storage.native.ts";
@@ -11471,7 +11473,9 @@ function pickFromList(select: SNElement, target: SNElement): void {
   );
 }
 
-const pickers = new WeakMap<SNElement, NativeView>();
+type Picker = { show: () => void; dismiss: () => void };
+
+const pickers = new WeakMap<SNElement, Picker | null>();
 
 function pickerEntries(select: SNElement): Array<MenuEntry> {
   const top: Array<MenuEntry> = [];
@@ -11508,44 +11512,70 @@ function setExpanded(select: SNElement, isExpanded: boolean): void {
   if (slots(select).expandedState === state) return;
   slots(select).expandedState = state;
   emitState(select);
-  pickers.get(select)?.update({ open: isExpanded });
+}
+
+function pickerOf(select: SNElement): Picker | null {
+  if (pickers.has(select)) return pickers.get(select) ?? null;
+  const element: unknown = select;
+  const anchor = element as Element;
+  const collapse = (): void => {
+    setExpanded(select, false);
+  };
+  const view = mountView(MenuView, select, {
+    anchor,
+    mode: "picker",
+    onrequest: () => {
+      setExpanded(select, true);
+      return menuItems(pickerEntries(select));
+    },
+    onselect: ({ id }) => {
+      const option = optionsOf(select)[Number(id)];
+      if (option != null && !isDisabledControl(option))
+        pickOptions(select, [option]);
+      collapse();
+      return { keep: false, items: [] };
+    },
+    ondismissed: collapse,
+  });
+  if (view == null) {
+    pickers.set(select, null);
+    return null;
+  }
+  const tracked = {
+    name: "menu",
+    surface: null,
+    anchor,
+    mode: "picker",
+    isOpen: () => slots(select).expandedState === EXPANDED_STATE,
+    userDismiss: () => view.methods.userDismiss(),
+    userOpen: () => {
+      view.methods.userOpen();
+    },
+    userSelect: (id: string, title: string) => {
+      view.methods.userSelect(id, title);
+    },
+  };
+  trackView(tracked);
+  const picker: Picker = {
+    show: () => {
+      raiseView(tracked);
+      view.methods.show(menuItems(pickerEntries(select)));
+    },
+    dismiss: () => {
+      view.methods.dismiss();
+    },
+  };
+  pickers.set(select, picker);
+  return picker;
 }
 
 function openSelectPicker(select: SNElement): void {
-  if (isDisabledControl(select) || nativeHost()?.native == null) return;
+  if (isDisabledControl(select)) return;
+  const picker = pickerOf(select);
+  if (picker == null) return;
   focusElement(select, false);
-  let view = pickers.get(select);
-  if (view == null) {
-    view = new NativeView(
-      "menu",
-      { anchor: slots(select).nodeId, mode: "picker", open: false },
-      (type, detail) => {
-        switch (type) {
-          case "menu-request": {
-            setExpanded(select, true);
-            return pickerEntries(select);
-          }
-          case "select": {
-            const option = optionsOf(select)[Number(detail.id)];
-            if (option != null && !isDisabledControl(option))
-              pickOptions(select, [option]);
-            setExpanded(select, false);
-            return { keep: false };
-          }
-          case "dismissed": {
-            setExpanded(select, false);
-            return null;
-          }
-          default: {
-            return null;
-          }
-        }
-      },
-    );
-    pickers.set(select, view);
-  }
   setExpanded(select, true);
-  view.call("present", { items: pickerEntries(select) });
+  picker.show();
 }
 
 function editByKey(

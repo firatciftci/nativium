@@ -87,6 +87,16 @@ The next costs in the photo feed on Android are the decoded photos in `libhwui` 
 
 Memory pressure now reaches the engine the way it does in Chromium, which maps trim levels in `MemoryPressureMonitor`. On Android, a trim at `TRIM_MEMORY_BACKGROUND` or above, `TRIM_MEMORY_RUNNING_CRITICAL`, and `onLowMemory` all count as pressure. On iOS, the pressure signal is `UIApplication.didReceiveMemoryWarningNotification`. When pressure arrives, the host runs a full Hermes collection on the page and in every worker, then returns free malloc pages to the system (`mallopt(M_PURGE)` on Android, `malloc_zone_pressure_relief` on iOS). As on the web, the page's script gets no event. The simulated iOS warning (`notifyutil -p UISimulatedMemoryWarningNotification`) didn't change the footprint, and it's unverified whether the simulator delivers it to the app.
 
+### 2026-12-17: Off-screen photos on Android
+
+A Java heap dump of the photo feed on `sn-android-28`, taken 45 seconds after launch, shows who holds the decoded photos: Coil's memory cache holds 54 of them (about 44 MB), and the realized views hold 10 (6.4 MB). Nothing else keeps a photo alive. The views keep only what lies within the realized area, so the cache is the owner that matters.
+
+Chrome keeps decoded images that no visible tile uses in a discardable cache, with a budget that depends on the device. The budget is 1 MB on a device with 1 GB of RAM or less, and 128 MB on other devices (`DiscardableCacheSizeLimit` in `service_transfer_cache.cc`, with the threshold from `SysUtils.isLowEndDevice`). Chrome cuts the budget to a quarter under moderate memory pressure and empties the cache under critical pressure (`DiscardableCacheSizeLimitForPressure`). The host now does the same with Coil's cache: on a device with 1 GB of RAM or less it gets 1 MB, and on other devices it keeps 15 percent of the memory class. Trim levels map to pressure as in Chromium's `MemoryPressureMonitor`: `TRIM_MEMORY_RUNNING_CRITICAL`, `TRIM_MEMORY_COMPLETE`, and `onLowMemory` are critical pressure, which empties the cache. Before Android 14, `TRIM_MEMORY_BACKGROUND` and the levels above it are moderate pressure (which trims the cache to a quarter); from Android 14 on, they are critical pressure.
+
+A photo's pixels are freed only after a Java collection finds its `Bitmap` unreachable. After it empties the cache, the host runs a Java collection on a background thread, waits until the collected references are processed, and then returns the freed pages to the system. Until now nothing was returned on Android 9, because Android 9's malloc ignores `mallopt(M_PURGE)`: its jemalloc wrapper handles only `M_DECAY_TIME`. When `M_PURGE` does nothing, the host sets the decay time to 0, which purges every dirty page at once. It then sets the decay time back to 1, the value zygote gives apps.
+
+On `sn-android-28` with the low-RAM profile, total PSS 45 seconds into the feed is unchanged over three rounds each (182.4, 182.5, and 173.3 MB before, 181.1, 180.1, and 182.1 MB after). Chrome on a 2 GB device would show the same. After a `RUNNING_CRITICAL` trim, PSS drops to 127.7, 128.0, and 127.5 MB, where it used to stay at 171.0, 171.1, and 171.4 MB. For comparison, the Compose twin uses between 37.4 and 37.7 MB before the trim and between 36.6 and 36.9 MB after it.
+
 ### 2026-12-17: App size beside a native twin, React Native, and Flutter
 
 `pnpm size` now lists the share of each part of the iOS app and of the arm64-v8a APK, after the totals. A part is a framework, a native library, the dex files, the resources, or a single file of the app's assets (parts under 0.1 percent of the total are counted together in one line). It's a report, not a budget.
@@ -260,6 +270,21 @@ A staging build installs beside the production one when its app ID differs. The 
 - `@nativium/ui/baseline.css` ships with the nine existing elements, whose web skeletons wrap `<dialog>` and popovers. The baseline sets their look in `:where()` selectors, so an app's own rules win without a specificity clash. That look covers a solid border, the `Canvas` background with `CanvasText` text, the padding, the sheet's corners, the menus' minimum width, and the pill drawn on the sheet's handle. The shadow roots keep what each primitive needs to lay out and behave (the UA's sizes for a dialog and a popover, `overflow`, and the handle's hit area). Without the baseline, the elements still open, close, size, and scroll. `baseline-chromium.test.ts` checks that the parts compute the same with and without it, in the engine and in Chromium.
 - The nine elements keep their state in the `open` attribute, as `<dialog>` and `<details>` do, so that they don't repeat it in `data-state`. Use `data-state` for skeletons whose state has no standard attribute, such as a segmented control's selection.
 - Prior art (checked from training knowledge, not re-fetched): Chromium's and WebKit's UA stylesheets reset `font` on form controls, SwiftUI's default tint follows the UIKit `tintColor` of its hosting view, and Compose's `isSystemInDarkTheme()` reads the night bits of `LocalConfiguration`.
+
+### 2026-12-17: The host hooks that presenting elements use
+
+- Dialogs, alerts, sheets, and popovers now run on the authoring API. `packages/ui/src/dialog.native.ts` declares `NvDialog` (for dialogs, alerts, and sheets), and `popover.native.ts` declares `NvPopover`. Their Swift and Kotlin code lives in `packages/ui/ios` and `packages/ui/android`. The hosts' `Overlays` registry is gone, along with the JSON `native` bridge call and its `nativeEvent` callback.
+- Menus stay in the hosts as a built-in `sn.menu` view. `<select>` opens its picker with the same menus, and Tier 1 can't depend on `@nativium/ui`. `nv-menu`, `nv-select`, and `nv-combobox` mount `sn.menu` too. Items reach native code as a flat list; each item names the index of the section or submenu that holds it.
+- Every hook below runs on the UI thread:
+  - `NativeFrameObserver.nativeFrame()` runs after the host applies a committed frame and after a native scroll (on Android, also after a relayout). A presenting view sizes its surface and follows its anchor there.
+  - `NativeSurface.layOut(width:insets:)` gives a surface a width outside the page, which `detach()` takes back. `contentSize` (`contentWidth` and `contentHeight` on Android) and `canvasColor` read the surface's last committed size and background.
+  - `NativeSurface.onEscape` gets the escape gesture and the accessibility dismiss action for its surface and returns whether it handled them.
+  - When the host resets its modules on a reload, it calls `NativeViewInstance.close()` on every view instance, so that a presented controller or dialog goes away with the page.
+  - On iOS, a long press yields to any `UIContextMenuInteraction` whose delegate returns a configuration at that point. `nativeHit(at:in:)` returns the node under a point and its ancestors. On Android, `nativeLongPress(node, handler)` claims long presses on a node and passes the handler the window point.
+  - Menu icons on iOS use `nativeImage(node, size:)`, which draws an SVG node into an image.
+- A presenting view's events reach JavaScript as ordinary spec events, so that they follow the rule the threads work sets for events.
+- The driver and the headless host find presented views through a registry in `@nativium/core/internal/native` (`trackView` and `presentedViews`). The elements and the `<select>` picker add their views to it.
+- Prior art checked: Chromium draws the `<select>` picker from the browser, not from page code, which is why `sn.menu` stays in the host. This comes from training knowledge and wasn't re-fetched.
 
 ### 2026-12-17: Presenting native components on the authoring API
 

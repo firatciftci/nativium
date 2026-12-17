@@ -1,10 +1,27 @@
+export type OverlayProps = {
+  detents?: Array<{ height?: number; fraction?: number }>;
+  selected?: number;
+  fade?: number;
+  grabber?: boolean;
+  modal?: boolean;
+  dismissible?: boolean;
+  backdrop?: Array<number>;
+  anchor?: Element | null;
+  side?: string;
+  align?: string;
+  sideOffset?: number;
+  alignOffset?: number;
+  haptic?: boolean;
+};
+
 export type Overlay = {
   readonly name: "dialog" | "alert" | "sheet" | "popover";
+  readonly host: HTMLElement;
   readonly surface: HTMLElement;
-  props: () => Record<string, unknown>;
+  props: () => OverlayProps;
   request: (reason: string) => boolean;
   dismissed: () => void;
-  event?: (type: string, detail: Record<string, unknown>) => unknown;
+  detent?: (index: number) => void;
 };
 
 export type Presented = {

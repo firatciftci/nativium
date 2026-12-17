@@ -25,6 +25,16 @@ public protocol NativeClass {
 }
 
 @MainActor
+public protocol NativeViewInstance: AnyObject {
+  func close() throws
+}
+
+@MainActor
+public protocol NativeFrameObserver: AnyObject {
+  func nativeFrame()
+}
+
+@MainActor
 open class NativeObject: Equatable {
   var nativeHandle = 0.0
   var nativeBase = 0
@@ -69,6 +79,22 @@ open class NativeObject: Equatable {
   public func nativeAnchor(_ node: NativeNode) -> (frame: CGRect, view: UIView)? {
     guard let view = nativeView?.nodeView(node.id), view.window != nil else { return nil }
     return (view.convert(view.bounds, to: nil), view)
+  }
+
+  public func nativeHit(at point: CGPoint, in view: UIView) -> Array<NativeNode> {
+    guard let owner = nativeView else { return [] }
+    let surface = (view as? NativeSurface)?.surface ?? noNode
+    var id = owner.hit(at: surface == noNode ? view.convert(point, to: owner) : point, surface: surface)
+    var path: Array<NativeNode> = []
+    while id != noNode {
+      path.append(NativeNode(id: id))
+      id = owner.parentNode(of: id)
+    }
+    return path
+  }
+
+  public func nativeImage(_ node: NativeNode, size: CGSize) -> UIImage? {
+    nativeView?.svgImage(node.id, size: size)
   }
 
   public func nativeFailed(_ error: Error) {
@@ -714,7 +740,7 @@ extension NativeModule {
 final class NativeModules {
   static var registered: Array<any NativeModule.Type> = [
     PermissionsHost.self, SystemHost.self, StorageHost.self, ClipboardHost.self, SocketsHost.self, UploadsHost.self,
-    FilesHost.self, ShareHost.self, GamepadHost.self, DeviceHost.self, SensorsHost.self, FormsHost.self, EditorHost.self, SnFrameViewModule.self, SnCanvasViewModule.self,
+    FilesHost.self, ShareHost.self, GamepadHost.self, DeviceHost.self, SensorsHost.self, FormsHost.self, EditorHost.self, SnFrameViewModule.self, SnCanvasViewModule.self, SnMenuViewModule.self,
     SnMediaViewModule.self, MediaSessionHost.self, NotificationsHost.self, PushHost.self, BackgroundFetchHost.self, AudioSessionHost.self, SpeechHost.self, UpdatesHost.self,
     SecureStorageHost.self, HapticsHost.self, CrashReportsHost.self, ExtensionStorageHost.self, AuthHost.self, IdentityHost.self, LaunchHost.self,
   ]
@@ -724,6 +750,7 @@ final class NativeModules {
   private weak var engine: SNEngine?
   weak var host: NativiumView?
   private var views: Dictionary<UInt32, UIView> = [:]
+  private let observers = NSHashTable<AnyObject>.weakObjects()
   private var instances: Array<any NativeModule> = []
   private var workerInstances: Array<any NativeWorkerModule> = []
   private var slots: Array<NativeSlot> = []
@@ -752,8 +779,10 @@ final class NativeModules {
     }
     streams = [:]
     callbacks.generation += 1
+    for (object, _) in objects.values { try? (object as? NativeViewInstance)?.close() }
     objects = [:]
     views = [:]
+    observers.removeAllObjects()
     for instance in instances { Self.bindings[ObjectIdentifier(instance)] = nil }
     instances = []
     for instance in workerInstances { NativeBindings.unbind(instance) }
@@ -819,11 +848,17 @@ final class NativeModules {
   func embed(_ view: UIView?, node: UInt32) {
     if let view {
       views[node] = view
+      if let observer = view as? NativeFrameObserver { observers.add(observer) }
     } else {
+      if let observer = views[node] as? NativeFrameObserver { observers.remove(observer) }
       views[node]?.removeFromSuperview()
       views[node] = nil
     }
     host?.embed(node)
+  }
+
+  func frame() {
+    for observer in observers.allObjects { (observer as? NativeFrameObserver)?.nativeFrame() }
   }
 
   func view(for node: UInt32) -> UIView? {

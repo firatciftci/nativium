@@ -296,7 +296,7 @@ final class GaugeViewModule: GaugeSpec {
   init() {}
 }
 
-final class GaugeInstance: NativeObject, GaugeInstanceSpec {
+final class GaugeInstance: NativeObject, GaugeInstanceSpec, NativeViewInstance {
   private let node: Int
   private var view: GaugeView?
   private lazy var events = GaugeEvents(self)

@@ -1102,7 +1102,6 @@ struct Host {
   jmethodID cancelRequest;
   jmethodID fontFaces;
   jmethodID loadFont;
-  jmethodID overlay;
   jmethodID reader;
   jmethodID printPaper;
   jmethodID snapshot;
@@ -2027,7 +2026,7 @@ struct Host {
     jsi::Object global = rt.global();
     static const std::unordered_set<std::string> rendered = {
         "layout", "stats", "sweep", "reader", "screenshot", "tap", "press", "drag", "nativeCall", "nativeModule",
-        "nativeObserve", "nativeControl", "native", "setEnv", "focus", "blur", "scrollTo", "scrollBy", "type", "reload",
+        "nativeObserve", "nativeControl", "setEnv", "focus", "blur", "scrollTo", "scrollBy", "type", "reload",
         "beginPrint"};
     auto settled = [this](const char* name, jsi::HostFunctionType body) -> jsi::HostFunctionType {
       if (!rendered.contains(name)) return body;
@@ -2359,21 +2358,6 @@ struct Host {
     bridge.setProperty(rt, "nativeMemory", hostFunction("nativeMemory", 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
       args[0].asObject(rt).setExternalMemoryPressure(rt, static_cast<size_t>(args[1].asNumber()));
       return jsi::Value::undefined();
-    }));
-    bridge.setProperty(rt, "native", hostFunction("native", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      JNIEnv* e = env();
-      jstring name = javaString(e, args[1].asString(rt).utf16(rt));
-      jstring method = javaString(e, args[2].asString(rt).utf16(rt));
-      jstring props = javaString(e, args[3].asString(rt).utf16(rt));
-      auto text = static_cast<jstring>(
-          e->CallObjectMethod(owner, overlay, static_cast<jint>(args[0].asNumber()), name, method, props));
-      e->DeleteLocalRef(name);
-      e->DeleteLocalRef(method);
-      e->DeleteLocalRef(props);
-      check(rt, e);
-      std::u16string out = text == nullptr ? std::u16string() : nativeString(e, text);
-      if (text != nullptr) e->DeleteLocalRef(text);
-      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
     bridge.setProperty(rt, "setEnv", hostFunction("setEnv", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (!args[0].isObject()) return jsi::Value::undefined();
@@ -2787,18 +2771,6 @@ struct Host {
     return out;
   }
 
-  std::u16string nativeEvent(int32_t handle, const std::u16string& type, const std::u16string& detail) {
-    std::u16string out;
-    enter([&] {
-      jsi::Runtime& rt = *runtime;
-      jsi::Value value = callBridge("nativeEvent", static_cast<double>(handle),
-                                    jsi::String::createFromUtf16(rt, type.data(), type.size()),
-                                    jsi::String::createFromUtf16(rt, detail.data(), detail.size()));
-      if (value.isString()) out = value.getString(rt).utf16(rt);
-    });
-    return out;
-  }
-
   void receive(const std::u16string& text) {
     enter([&] { callBridge("receive", jsi::String::createFromUtf16(*runtime, text.data(), text.size())); });
   }
@@ -3178,8 +3150,6 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->storageVersion = env->GetMethodID(type, "storageVersion", "(I)D");
   host->fontFaces = env->GetMethodID(type, "fontFaces", "([Ljava/lang/String;)V");
   host->loadFont = env->GetMethodID(type, "loadFont", "(I)V");
-  host->overlay = env->GetMethodID(type, "overlay",
-                                   "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
   host->printPaper = env->GetMethodID(type, "printPaper", "()[F");
   host->measureView = env->GetMethodID(type, "measureView", "(IFFFFF[F)Z");
@@ -3463,7 +3433,13 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePurge(JNIEnv*, jobject
   Host* host = from(handle);
   host->enter([&] { host->runtime->instrumentation().collectGarbage("memory pressure"); });
   host->workers->purge();
-  mallopt(M_PURGE, 0);
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReturnFreed(JNIEnv*, jobject) {
+  if (mallopt(M_PURGE, 0) == 0) {
+    mallopt(M_DECAY_TIME, 0);
+    mallopt(M_DECAY_TIME, 1);
+  }
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeLoaded(JNIEnv*, jobject, jlong handle, jint id, jint width,
@@ -3918,11 +3894,6 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReleaseSpec(JNIEnv*, j
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeEmitSpec(JNIEnv* env, jobject, jlong handle, jint id,
                                                                              jbyteArray data, jdouble object) {
   return javaBytes(env, from(handle)->emitNative(id, byteVector(env, data), object));
-}
-
-JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeEvent(JNIEnv* env, jobject, jlong handle, jint id,
-                                                                       jstring type, jstring detail) {
-  return javaString(env, from(handle)->nativeEvent(id, nativeString(env, type), nativeString(env, detail)));
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePress(JNIEnv*, jobject, jlong handle, jint id) {
