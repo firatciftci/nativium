@@ -28,6 +28,28 @@ const transport: ModuleRunnerTransport = {
   },
 };
 
+type Fetched = {
+  data?: {
+    data?: { result?: { code?: unknown; key?: unknown } } | null;
+  } | null;
+};
+
+function restore(payload: Payload): void {
+  if (payload.type !== "custom") return;
+  const result = (payload as Fetched).data?.data?.result;
+  if (typeof result?.key !== "string") return;
+  if (typeof result.code === "string") {
+    native.keepModule?.(result.key, result.code);
+    return;
+  }
+  const code = native.moduleCode?.(result.key);
+  if (code == null)
+    throw new Error(
+      `the dev server skipped module code that the app doesn't hold (${result.key})`,
+    );
+  result.code = code;
+}
+
 function receiveVite(payload: Payload): void {
   if (payload.type === "full-reload" && native.reload != null) {
     native.reload("location" in globalThis ? location.href : undefined);
@@ -35,6 +57,7 @@ function receiveVite(payload: Payload): void {
   }
   if (payload.type === "error")
     record("error", [payload.err?.stack ?? payload.err?.message]);
+  restore(payload);
   if (prefetcher.receive(payload as HotPayload)) return;
   vite.deliver?.(payload as HotPayload);
 }

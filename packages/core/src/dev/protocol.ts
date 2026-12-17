@@ -156,7 +156,12 @@ export type Device = {
 export type Log = { level: string; text: string; time: number };
 
 export type Message =
-  | { channel: "hello"; role: "device"; device: Device }
+  | {
+      channel: "hello";
+      role: "device";
+      device: Device;
+      modules?: Array<string>;
+    }
   | { channel: "hello"; role: "controller" }
   | {
       channel: "start";

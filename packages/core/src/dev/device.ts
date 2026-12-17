@@ -190,6 +190,7 @@ export function listen(receive: (message: Message) => void): void {
       ...(native.app != null && { app: native.app }),
       ...(isPrerendering() && { isPrerendering: true }),
     },
+    ...(native.heldModules != null && { modules: native.heldModules() }),
   });
   beforeActivation(() => {
     send({ channel: "activated" });

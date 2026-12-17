@@ -70,13 +70,21 @@ function sqliteStorage(path: string): HostStorage & { close: () => void } {
   };
 }
 
+const scripts = new Map<string, { source: string; script: vm.Script }>();
+
 function runScript(source: string, context: vm.Context, file: string): void {
+  const known = scripts.get(file);
+  if (known?.source === source) {
+    known.script.runInContext(context);
+    return;
+  }
   const analysis = DYNAMIC_IMPORT.test(source) ? analyzeScript(source) : null;
-  vm.runInContext(
+  const script = new vm.Script(
     analysis == null ? source : withImports(source, analysis.imports),
-    context,
     { filename: file },
   );
+  scripts.set(file, { source, script });
+  script.runInContext(context);
 }
 
 type Run = {
@@ -123,6 +131,7 @@ export class HeadlessHost {
   private readonly data: HeadlessData;
   private readonly session = new Map<string, Map<string, string>>();
   private readonly realms = new WeakSet<object>();
+  private readonly modules = new Map<string, string>();
   private isDiscarded = false;
 
   latency = 0;
@@ -339,6 +348,11 @@ export class HeadlessHost {
     };
     const host: Host = {
       platform: "headless",
+      heldModules: () => [...this.modules.keys()],
+      moduleCode: (key) => this.modules.get(key) ?? null,
+      keepModule: (key, code) => {
+        this.modules.set(key, code);
+      },
       canvas: canvasRun,
       gl: headlessGL,
       webgpu: headlessWebGPU,
