@@ -244,6 +244,7 @@ internal class Accessibility(
   private var refreshNanos = 0L
   var isForced = false
   var isActive = false
+  private var paneTitle: String? = null
     private set
 
   private val stateListener =
@@ -368,8 +369,7 @@ internal class Accessibility(
       items[id] = item
       for (child in item.children) parents[child] = id
     }
-    val title = items[rootId]?.label?.ifEmpty { null }
-    if (root.accessibilityPaneTitle?.toString() != title) root.accessibilityPaneTitle = title
+    paneTitle = items[rootId]?.label?.ifEmpty { null }
     return Triple(structure, live, moved)
   }
 
@@ -791,7 +791,7 @@ internal class Accessibility(
     return JSONObject()
       .put("active", isActive)
       .put("collapsesText", true)
-      .put("title", root.accessibilityPaneTitle?.toString() ?: "")
+      .put("title", paneTitle ?: "")
       .put("containers", containers)
       .toString()
   }
@@ -949,7 +949,7 @@ internal class Accessibility(
         info.setBoundsInScreen(Rect(location[0], location[1], location[0] + view.width, location[1] + view.height))
         info.isVisibleToUser = view.isShown
         info.isEnabled = view.isEnabled
-        if (view === root) info.paneTitle = root.accessibilityPaneTitle
+        if (view === root) info.paneTitle = paneTitle
         for (child in layout.children[HOST] ?: IntArray(0)) addChild(info, child)
         val start = if (surface == NodeView.NONE) rootId else surface
         items[start]?.let { scrollActions(info, it) }

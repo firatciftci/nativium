@@ -319,6 +319,7 @@ export type A11yStep = {
   find?: string;
   arg?: string | number;
   repeat?: number;
+  until?: string;
 };
 
 export type A11yFlow = A11yPage & { steps: Array<A11yStep> };
@@ -576,7 +577,10 @@ function frameworkFlow(name: string, isRouted: boolean): AppFlow {
       { action: "setText", arg: "Ada" },
       { action: "read" },
       ...(isRouted
-        ? [{ action: "click", find: "About" }, { action: "read" }]
+        ? [
+            { action: "click", find: "About", until: "From the server" },
+            { action: "read" },
+          ]
         : []),
     ],
   };

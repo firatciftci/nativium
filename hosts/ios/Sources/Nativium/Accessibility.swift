@@ -76,6 +76,7 @@ private let roleDescriptions: Dictionary<String, String> = [
   "document": "document", "alertdialog": "web alert dialog", "marquee": "marquee",
 ]
 private let cellRoles: Set<String> = ["cell", "gridcell", "columnheader", "rowheader"]
+private let liveRoles: Set<String> = ["alert", "status", "log", "marquee", "timer"]
 private let docRoles: Dictionary<String, String> = [
   "doc-abstract": "group", "doc-colophon": "group", "doc-credit": "group", "doc-dedication": "group",
   "doc-epigraph": "group", "doc-example": "group", "doc-pullquote": "group", "doc-qna": "group",
@@ -943,7 +944,7 @@ final class Accessibility {
         collect(child, start: start, container: list, owner: owner, into: &inner)
       }
       closeRun()
-      guard !inner.isEmpty else {
+      guard !inner.isEmpty || liveRoles.contains(roleName(item.role)) else {
         if ["generic", "SvgRoot"].contains(roleName(item.role)), item.source != nameFromContents {
           out.append(element(id, in: container))
         }
