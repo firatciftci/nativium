@@ -26,6 +26,7 @@ import {
 import { HeadlessGamepads } from "./headless-gamepad.ts";
 import { HeadlessGeolocation } from "./headless-geolocation.ts";
 import { HeadlessHaptics } from "./headless-haptics.ts";
+import { HeadlessLaunch } from "./headless-launch.ts";
 import { HeadlessMediaSession } from "./headless-media-session.ts";
 import { HeadlessNotifications } from "./headless-notifications.ts";
 import { HeadlessPush } from "./headless-push.ts";
@@ -168,6 +169,9 @@ export class HeadlessWeb {
   readonly digitalGoods = new HeadlessDigitalGoods();
   readonly extensionStorage = new HeadlessExtensionStorage();
   readonly crashReports = new HeadlessCrashReports();
+  readonly launches = new HeadlessLaunch((event, detail) => {
+    this.emit("sn.launch", event, detail);
+  });
 
   readonly push = new HeadlessPush((event, detail) => {
     this.emit("sn.push", event, detail);
@@ -512,6 +516,7 @@ export class HeadlessWeb {
       "sn.digitalGoods": this.digitalGoods.stubs(),
       "sn.extensionStorage": this.extensionStorage.stubs(),
       "sn.crashReports": this.crashReports.stubs(),
+      "sn.launch": this.launches.stubs(),
       "sn.contacts": this.contacts.stubs(),
       "sn.speech": this.speech.speechStubs(),
       "sn.recognition": this.speech.recognitionStubs(),

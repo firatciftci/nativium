@@ -26,6 +26,7 @@ let package = Package(
     .library(name: "NativiumReview", targets: ["NativiumReview"]),
     .library(name: "NativiumPurchases", targets: ["NativiumPurchases"]),
     .library(name: "NativiumServiceExtension", targets: ["NativiumServiceExtension"]),
+    .library(name: "NativiumShareExtension", targets: ["NativiumShareExtension"]),
     .library(name: "NativiumGL", targets: ["NativiumGL"] + angle),
   ] + optional.map { .library(name: $0, targets: [$0]) },
   dependencies: [
@@ -51,6 +52,10 @@ let package = Package(
       dependencies: ["NativiumEngine"],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("UserNotifications")]
+    ),
+    .target(
+      name: "NativiumShareExtension",
+      swiftSettings: [.treatAllWarnings(as: .error)]
     ),
     .target(
       name: "Nativium",

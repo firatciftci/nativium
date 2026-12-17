@@ -18,6 +18,7 @@ import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
 import type { HeadlessHaptics } from "./headless-haptics.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
+import type { HeadlessLaunch } from "./headless-launch.ts";
 import type { HeadlessMediaSession } from "./headless-media-session.ts";
 import type {
   HeadlessNativeTools,
@@ -473,6 +474,7 @@ class Headless {
   readonly digitalGoods: HeadlessDigitalGoods;
   readonly extensionStorage: HeadlessExtensionStorage;
   readonly crashReports: HeadlessCrashReports;
+  readonly launches: HeadlessLaunch;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
@@ -654,6 +656,7 @@ class Headless {
     this.digitalGoods = web.digitalGoods;
     this.extensionStorage = web.extensionStorage;
     this.crashReports = web.crashReports;
+    this.launches = web.launches;
     this.contacts = web.contacts;
     this.speech = web.speech;
     this.credentials = web.credentials;
@@ -1438,6 +1441,11 @@ export type {
   HeadlessPosition,
 } from "./headless-geolocation.ts";
 export type { HeadlessHaptics } from "./headless-haptics.ts";
+export type {
+  HeadlessLaunch,
+  HeadlessLaunchFile,
+  HeadlessLaunchRecord,
+} from "./headless-launch.ts";
 export type {
   HeadlessMediaSession,
   HeadlessMediaSessionCommand,

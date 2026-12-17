@@ -47,6 +47,7 @@ export type IosConfig = {
   extensions?: Array<IosExtension>;
   appGroup?: string;
   pushService?: boolean;
+  shareService?: string;
   storeKit?: string;
 };
 
