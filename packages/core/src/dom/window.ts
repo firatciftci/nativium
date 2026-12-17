@@ -67,6 +67,7 @@ import {
   screenOrientation,
 } from "#web/device";
 import { dialogs, installDialogHost } from "#web/dialogs";
+import { installDigitalGoods } from "#web/digital-goods";
 import { DOMStringList } from "#web/dom-string-list";
 import {
   BeforeUnloadEvent,
@@ -1339,6 +1340,7 @@ export function installWindow(): void {
     ...geolocationInterfaces(),
     ...contactsInterfaces(),
     ...credentialsInterfaces(),
+    ...installDigitalGoods(),
     ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
     ...audioSessionInterfaces,

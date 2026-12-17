@@ -20,6 +20,7 @@ const units: Record<string, string> = {
   "sn.appReview": "NativiumReview",
   "sn.contacts": "NativiumContacts",
   "sn.credentials": "NativiumCredentials",
+  "sn.digitalGoods": "NativiumPurchases",
   "sn.geolocation": "NativiumGeolocation",
   "sn.recognition": "NativiumSpeech",
 };

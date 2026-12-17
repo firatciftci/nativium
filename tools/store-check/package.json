@@ -1,0 +1,11 @@
+{
+  "name": "@nativium/store-check",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@nativium/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@nativium/vite": "workspace:*"
+  }
+}
