@@ -1,0 +1,31 @@
+<div class="box" style="corner-shape: squircle"></div>
+<div class="box" style="corner-shape: round bevel"></div>
+<div class="box" style="corner-shape: scoop notch square"></div>
+<div class="box" style="corner-shape: superellipse(0.5) superellipse(-2) superellipse(infinity) superellipse(-infinity)"></div>
+<div class="box" style="corner-shape: superellipse(calc(1 + 1.5))"></div>
+<div class="box" style="corner-top-shape: bevel"></div>
+<div class="box" style="corner-right-shape: scoop squircle"></div>
+<div class="box" style="corner-bottom-shape: notch"></div>
+<div class="box" style="corner-left-shape: square bevel"></div>
+<div class="box" style="corner-top-left-shape: squircle; corner-bottom-right-shape: bevel"></div>
+<div class="box" style="corner-start-start-shape: bevel; corner-end-end-shape: scoop"></div>
+<div class="box" style="corner-block-start-shape: bevel; corner-inline-end-shape: squircle"></div>
+<div class="box" style="corner-shape: squircle; corner-shape: superellipse(nope)"></div>
+<div class="box" dir="rtl" style="corner-start-start-shape: bevel; corner-inline-end-shape: scoop"></div>
+<div class="box" style="writing-mode: vertical-rl; corner-start-end-shape: bevel; corner-block-start-shape: squircle"></div>
+<div class="box" dir="rtl" style="border-start-start-radius: 2px"></div>
+<div class="box inherit"><div class="box" style="corner-shape: inherit"></div></div>
+
+<style>
+  .box {
+    width: 40px;
+    height: 20px;
+    margin: 2px;
+    border-radius: 8px;
+    background: rgb(30 200 60);
+  }
+
+  .inherit {
+    corner-shape: bevel scoop;
+  }
+</style>
