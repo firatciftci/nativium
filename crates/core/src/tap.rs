@@ -56,7 +56,7 @@ impl Core {
         Some(TapHighlight {
             color,
             rects,
-            radii: [if rounded { BLINK_RADIUS } else { 0.0 }; 8],
+            radii: [if rounded { BLINK_RADIUS / scale } else { 0.0 }; 8],
             stroke: 0.0,
         })
     }
