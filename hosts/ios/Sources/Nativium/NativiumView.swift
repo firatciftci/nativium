@@ -17,6 +17,23 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     .carets(text, font.pointee, rtl, UnsafeMutableBufferPointer(start: out, count: count))
 }
 
+private let measureView: SnMeasureView = {
+  context, node, knownWidth, knownHeight, availableWidth, availableHeight, _, out in
+  guard let context, let out else { return false }
+  let owner = Unmanaged<NativiumView>.fromOpaque(context).takeUnretainedValue()
+  let size = MainActor.assumeIsolated {
+    owner.measureEmbedded(
+      node,
+      width: knownWidth >= 0 ? knownWidth : availableWidth,
+      height: knownHeight >= 0 ? knownHeight : availableHeight,
+      isWidthKnown: knownWidth >= 0)
+  }
+  guard let size else { return false }
+  out[0] = Float(size.width)
+  out[1] = Float(size.height)
+  return true
+}
+
 @MainActor
 @_spi(Dev) public final class NativiumView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate,
   UIGestureRecognizerDelegate
@@ -95,6 +112,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     fonts = FontLoader(base: baseURL)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     super.init(frame: .zero)
+    sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     textEngine.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
@@ -255,6 +273,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     engine = nil
     sn_core_free(core)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
+    sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     engine = makeEngine()
     renderer.reset()
     accessibility.reset()
@@ -362,56 +381,12 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     return Float(UIFontMetrics.default.scaledValue(for: 100, compatibleWith: traits) / 100)
   }
 
-  func attribute(_ id: UInt32, _ name: String) -> String? {
-    var name = name
-    return name.withUTF8 { bytes in
-      let value = sn_core_attribute(core, id, SnStr(ptr: bytes.baseAddress, len: bytes.count))
-      return value.ptr == nil ? nil : String(value)
-    }
-  }
-
-  func svg(_ id: UInt32) -> SvgDrawing {
-    SvgDrawing(sn_core_svg(core, id))
-  }
-
   func svgImage(_ id: UInt32, size: CGSize) -> UIImage? {
     SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
   }
 
-  func clip(_ id: UInt32) -> CGPath? {
-    SvgDrawing.clip(sn_core_clip(core, id))
-  }
-
-  func mask(_ id: UInt32) -> (image: CGImage, rect: CGRect)? {
-    SvgDrawing.mask(sn_core_mask(core, id))
-  }
-
-  func pieces(_ id: UInt32) -> (UInt32, Array<Piece>) {
-    let list = sn_core_pieces(core, id)
-    guard list.len > 0, let base = list.ptr else { return (0, []) }
-    let values = UnsafeBufferPointer(start: base, count: list.len)
-    var pieces: Array<Piece> = []
-    var at = 1
-    while at < values.count {
-      let count = Int(values[at + 1])
-      let start = at + 2
-      var path: CGPath?
-      if count > 0 {
-        let polygon = CGMutablePath()
-        polygon.addLines(between: (0..<count).map {
-          CGPoint(x: CGFloat(values[start + $0 * 2]), y: CGFloat(values[start + $0 * 2 + 1]))
-        })
-        polygon.closeSubpath()
-        path = polygon
-      }
-      pieces.append(Piece(order: values[at], path: path))
-      at = start + count * 2
-    }
-    return (values[0].bitPattern, pieces.sorted { $0.order < $1.order })
-  }
-
-  func paint(_ id: UInt32, key: UInt64) -> Effects {
-    Effects(sn_core_paint(core, id), key: key) { [weak self] index, rect, pixels in
+  func paint(_ id: UInt32, _ raw: SnPaint, key: UInt64) -> Effects {
+    Effects(raw, key: key) { [weak self] index, rect, pixels in
       guard let self, !rect.isNull else { return }
       pixels.withBytes { bytes, width, height in
         _ = sn_core_svg_filter(
@@ -419,10 +394,6 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
           width, height, bytes)
       }
     }
-  }
-
-  func textPaint(_ id: UInt32) -> TextPaint {
-    TextPaint(sn_core_text_paint(core, id))
   }
 
   func setImage(_ source: String, _ image: CGImage) {
@@ -508,17 +479,19 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   private func render() {
     syncFonts()
     let start = CACurrentMediaTime()
-    let changes = sn_core_changes(core)
-    let stale = sn_core_stale_captures(core)
+    guard let commit = sn_core_commit(core, true, true) else { return }
+    defer { sn_commit_free(commit) }
+    let changes = sn_commit_changes(commit)
+    let stale = sn_commit_stale_captures(commit)
     if let base = stale.ptr { staleCaptures.formUnion(UnsafeBufferPointer(start: base, count: stale.len)) }
-    let maskImages = String(sn_core_wanted_images(core))
+    let maskImages = String(sn_commit_wanted_images(commit))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
     renderer.transitions.damage(changes, renderer: renderer)
-    let canvas = renderer.apply(changes)
+    let canvas = renderer.apply(commit)
     renderer.transitions.damage(changes, renderer: renderer)
     if !maskImages.isEmpty { renderer.want(maskImages) }
-    renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
+    renderer.compositor.sync(sn_commit_tracks(commit), lag: engine?.frameLag ?? 0, renderer: renderer)
     CATransaction.commit()
     renderer.timing = (applied - start, CACurrentMediaTime() - applied)
     if canvas, let html = renderer.node(0) {
@@ -1237,7 +1210,10 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     let sheet = Scroller(nodeID: 0)
     sheet.frame = CGRect(x: 0, y: 0, width: pages.map { $0[1] }.max() ?? first[1], height: last[0] + last[2])
     let printer = Renderer(owner: self, root: sheet, text: textEngine)
-    _ = printer.apply(sn_core_print_changes(core))
+    if let commit = sn_core_print_commit(core) {
+      _ = printer.apply(commit)
+      sn_commit_free(commit)
+    }
     sheet.layoutIfNeeded()
     guard root.node != UInt32.max else {
       return PrintJob(
@@ -1289,6 +1265,17 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
 
   func embedded(_ node: UInt32) -> UIView? {
     modules.view(for: node)
+  }
+
+  func measureEmbedded(_ node: UInt32, width: Float, height: Float, isWidthKnown: Bool) -> CGSize? {
+    guard let view = modules.view(for: node) else { return nil }
+    let proposal = CGSize(
+      width: width.isFinite ? CGFloat(width) : .infinity, height: height.isFinite ? CGFloat(height) : .infinity)
+    if let sizing = view as? NativeSizing { return sizing.nativeSize(fitting: proposal) }
+    return view.systemLayoutSizeFitting(
+      CGSize(width: width.isFinite ? CGFloat(width) : 0, height: 0),
+      withHorizontalFittingPriority: isWidthKnown ? .required : .fittingSizeLevel,
+      verticalFittingPriority: .fittingSizeLevel)
   }
 
   public func engineTap(x: Double, y: Double, surface: UInt32) {

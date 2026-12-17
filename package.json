@@ -18,6 +18,7 @@
     "dev-app:android": "node scripts/heavy.ts node scripts/build-dev-android.ts",
     "compile-hosts": "node scripts/heavy.ts node scripts/compile-hosts.ts",
     "push:check": "node tools/push-check/check.ts",
+    "store:check": "node tools/store-check/check.ts",
     "dev:check": "node tools/dev-check/check.ts",
     "gpu:angle": "node scripts/heavy.ts node scripts/gpu/build-angle.ts",
     "webrtc:build": "node scripts/heavy.ts --mem=8000 node scripts/webrtc/build.ts",
@@ -110,6 +111,7 @@
     "#core-test/*": "./packages/core/test/*.ts",
     "#corpus/*": "./apps/corpus/src/*.ts",
     "#oracle/*": "./tools/oracle/src/*.ts",
+    "#scripts/*": "./scripts/*.ts",
     "#vite/*": "./packages/vite/src/*.ts"
   }
 }

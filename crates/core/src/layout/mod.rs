@@ -1361,6 +1361,7 @@ pub struct Layout<'a> {
     styles: &'a NodeVec<Option<ComputedStyle>>,
     state: &'a mut LayoutState,
     measurer: &'a dyn TextMeasurer,
+    views: Option<&'a crate::ViewMeasure>,
     profile: crate::style::Profile,
     dropped: Vec<NodeId>,
     fit: inline::LineFit,
@@ -1379,6 +1380,7 @@ impl<'a> Layout<'a> {
         styles: &'a NodeVec<Option<ComputedStyle>>,
         state: &'a mut LayoutState,
         measurer: &'a dyn TextMeasurer,
+        views: Option<&'a crate::ViewMeasure>,
         profile: crate::style::Profile,
     ) -> Self {
         Self {
@@ -1386,6 +1388,7 @@ impl<'a> Layout<'a> {
             styles,
             state,
             measurer,
+            views,
             profile,
             dropped: Vec::new(),
             fit: inline::LineFit::NONE,
@@ -3641,13 +3644,40 @@ impl<'a> Layout<'a> {
             }
             Content::Flow if self.state.boxes[b].children.is_empty() => {
                 let natural = self.state.boxes[b].natural.unwrap_or((0.0, 0.0));
+                let view = self.views.zip(self.state.boxes[b].element.filter(|&id| {
+                    self.tree
+                        .element(id)
+                        .is_some_and(|element| element.attr(crate::NATIVE_VIEW).is_some())
+                }));
+                let font_size = view
+                    .and_then(|(_, id)| self.style(id))
+                    .map_or(16.0, |style| style.font_size);
                 taffy::compute_leaf_layout(
                     inputs,
                     &self.state.boxes[b].style,
                     resolve_calc,
-                    |known, _| Size {
-                        width: known.width.unwrap_or(natural.0),
-                        height: known.height.unwrap_or(natural.1),
+                    |known, available| {
+                        let measured = view.and_then(|(measure, id)| {
+                            if let (Some(width), Some(height)) = (known.width, known.height) {
+                                return Some([width, height]);
+                            }
+                            let space = |space: AvailableSpace| match space {
+                                AvailableSpace::Definite(value) => value,
+                                AvailableSpace::MinContent => 0.0,
+                                AvailableSpace::MaxContent => f32::INFINITY,
+                            };
+                            measure(
+                                id,
+                                [known.width, known.height],
+                                [space(available.width), space(available.height)],
+                                font_size,
+                            )
+                        });
+                        let [width, height] = measured.unwrap_or([natural.0, natural.1]);
+                        Size {
+                            width: known.width.unwrap_or(width),
+                            height: known.height.unwrap_or(height),
+                        }
                     },
                 )
             }

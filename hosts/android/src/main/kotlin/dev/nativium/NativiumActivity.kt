@@ -54,9 +54,20 @@ public open class NativiumActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    if (AuthSessions.take(intent)) return
     NotificationResponses.take(this, intent)
     BackgroundFetches.take(intent)
     target(intent)?.let(::load)
+  }
+
+  override fun onPause() {
+    super.onPause()
+    AuthSessions.paused()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    AuthSessions.resumed()
   }
 
   internal fun hideSystemBars() {

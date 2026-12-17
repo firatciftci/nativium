@@ -145,6 +145,23 @@ export default antfu(
     },
   },
   {
+    files: ["packages/core/src/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            "..*",
+            "vite",
+            "vite/*",
+            "@nativium/vite",
+            "@nativium/vite/*",
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: [
       "**/vite.ts",
       "packages/svelte/src/plugins.ts",
@@ -161,6 +178,7 @@ export default antfu(
       "apps/*/test/**",
       "tools/oracle/test/**",
       "tools/push-check/*.ts",
+      "tools/store-check/check.ts",
       "tools/dev-check/check.ts",
       "packages/core/test/date-locales.test.ts",
       "packages/core/test/khronos.test.ts",
@@ -292,6 +310,7 @@ export default antfu(
       "packages/core/test/fixtures/workers/storage.ts",
       "scripts/webrtc/device.ts",
       "tools/push-check/check.ts",
+      "tools/store-check/check.ts",
       "tools/dev-check/check.ts",
     ],
     rules: { "no-restricted-imports": "off" },

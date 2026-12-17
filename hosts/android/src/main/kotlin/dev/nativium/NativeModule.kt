@@ -28,6 +28,16 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "Nativium"
 
+public data class NativeStyle(
+  public val accent: Int? = null,
+  public val isDark: Boolean = false,
+  public val fontScale: Float = 1f,
+)
+
+public interface NativeStyled {
+  public fun nativeStyle(style: NativeStyle)
+}
+
 public open class DOMException(public val name: String, message: String) : Exception(message) {
   public companion object {
     public fun notAllowed(message: String): DOMException = DOMException("NotAllowedError", message)
@@ -509,6 +519,8 @@ internal class NativeModules(
         "sn.secureStorage" to ::SecureStorageHost,
         "sn.haptics" to ::HapticsHost,
         "sn.appReview" to ::AppReviewHost,
+        "sn.auth" to ::AuthHost,
+        "sn.digitalGoods" to ::DigitalGoodsHost,
         "sn.extensionStorage" to ::ExtensionStorageHost,
         "sn.crashReports" to ::CrashReportsHost,
         "sn.forms" to ::FormsHost,

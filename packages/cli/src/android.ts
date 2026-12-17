@@ -1,8 +1,10 @@
+import type { License } from "@nativium/core/internal/build";
 import type {
   AndroidComponent,
   AndroidProject,
   IntentFilter,
 } from "@nativium/core/internal/specs";
+import { generateComposeStyle } from "@nativium/core/internal/specs";
 import {
   cpSync,
   existsSync,
@@ -22,9 +24,11 @@ import {
   escapeXml,
   host,
   installHermes,
+  licenseIdentifier,
   lockHost,
   run,
   stage,
+  stageLicenses,
   write,
 } from "./hosts.ts";
 import { kotlinSpecs } from "./link.ts";
@@ -61,6 +65,63 @@ function gradle(android: Host, project: string, tasks: Array<string>): void {
     ["-p", project, ...tasks, "--no-daemon", "--quiet"],
     project,
   );
+}
+
+const MAVEN_LICENSES = `
+tasks.register("nativiumLicenses") {
+  doLast {
+    val parser = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+    fun text(element: org.w3c.dom.Element, tag: String): String =
+      element.getElementsByTagName(tag).item(0)?.textContent?.trim() ?: ""
+    fun licenses(coordinates: String, depth: Int): List<Map<String, String>> {
+      val file = configurations.detachedConfiguration(dependencies.create("$coordinates@pom")).resolve().singleOrNull()
+      if (file == null || depth > 4) return emptyList()
+      val root = parser.parse(file).documentElement
+      val found = root.getElementsByTagName("license")
+      if (found.length > 0)
+        return (0 until found.length).map {
+          val license = found.item(it) as org.w3c.dom.Element
+          mapOf("name" to text(license, "name"), "url" to text(license, "url"))
+        }
+      val parent = root.getElementsByTagName("parent").item(0) as? org.w3c.dom.Element ?: return emptyList()
+      return licenses("\${text(parent, "groupId")}:\${text(parent, "artifactId")}:\${text(parent, "version")}", depth + 1)
+    }
+    val entries = configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult.allComponents
+      .mapNotNull { it.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+      .filter { it.group != "dev.nativium" && it.group != "com.facebook.hermes" }
+      .sortedBy { "\${it.group}:\${it.module}" }
+      .map { mapOf("name" to "\${it.group}:\${it.module}", "version" to it.version, "licenses" to licenses("\${it.group}:\${it.module}:\${it.version}", 0)) }
+    val output = layout.buildDirectory.file("nativium/maven-licenses.json").get().asFile
+    output.parentFile.mkdirs()
+    output.writeText(groovy.json.JsonOutput.toJson(entries))
+  }
+}
+`;
+
+function mavenLicenses(project: string): Array<License> {
+  const entries = JSON.parse(
+    readFileSync(
+      path.join(project, "app", "build", "nativium", "maven-licenses.json"),
+      "utf8",
+    ),
+  ) as Array<{
+    name: string;
+    version: string;
+    licenses: Array<{ name: string; url: string }>;
+  }>;
+  return entries.map((entry) => ({
+    name: entry.name,
+    version: entry.version,
+    identifier:
+      entry.licenses
+        .map((license) => licenseIdentifier(license.name) ?? license.name)
+        .join(" AND ") || "NOASSERTION",
+    text: entry.licenses
+      .map((license) =>
+        [license.name, license.url].filter((part) => part !== "").join("\n"),
+      )
+      .join("\n\n"),
+  }));
 }
 
 const ENGINE_ASSETS = "src/engine";
@@ -250,7 +311,11 @@ function appBuild(
   const kotlin = [
     ...(isDev ? [path.join(devapp, "kotlin")] : []),
     "src/generated/kotlin",
-    ...linked.android.sources,
+    ...linked.android.sources.map((directory, index) =>
+      linked.excluded.some((file) => file.startsWith(`${directory}${path.sep}`))
+        ? `src/generated/linked/${index}`
+        : directory,
+    ),
   ]
     .map((directory) => `\n    kotlin.srcDir(${kotlinPath(directory)})`)
     .join("");
@@ -285,7 +350,7 @@ function appBuild(
   const plugins = project.gradle.plugins
     .map((plugin) => `\n  id(${JSON.stringify(plugin.id)})`)
     .join("");
-  return `plugins {\n  id("com.android.application")${plugins}\n}\n\nval keystore = providers.gradleProperty("nativiumKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "30.0.16248370"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n`;
+  return `plugins {\n  id("com.android.application")${plugins}\n}\n\nval keystore = providers.gradleProperty("nativiumKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "30.0.16248370"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n${isDev ? "" : MAVEN_LICENSES}`;
 }
 
 export function appManifest(shell: Shell): string {
@@ -437,6 +502,10 @@ function generate(shell: Shell, android: Host, project: string): void {
     ...Object.fromEntries(
       specs.map((spec) => [`app/src/generated/kotlin/${spec.name}`, spec.text]),
     ),
+    ...(shell.linked.android.compose === true && {
+      "app/src/generated/kotlin/dev/nativium/specs/NativeComposeStyle.kt":
+        generateComposeStyle(),
+    }),
     "gradle.properties": properties,
     "gradle/gradle-daemon-jvm.properties": readFileSync(
       path.join(android.directory, "gradle", "gradle-daemon-jvm.properties"),
@@ -446,6 +515,18 @@ function generate(shell: Shell, android: Host, project: string): void {
   };
   for (const [file, text] of Object.entries(files))
     write(path.join(project, file), text);
+  const linkedDirectory = path.join(project, "app/src/generated/linked");
+  rmSync(linkedDirectory, { recursive: true, force: true });
+  for (const [index, directory] of shell.linked.android.sources.entries()) {
+    const excluded = shell.linked.excluded.filter((file) =>
+      file.startsWith(`${directory}${path.sep}`),
+    );
+    if (excluded.length > 0)
+      cpSync(directory, path.join(linkedDirectory, String(index)), {
+        recursive: true,
+        filter: (file) => !excluded.includes(file),
+      });
+  }
   if (shell.stamp != null) return;
   const main = path.join(project, "app", "src", "main");
   const res = path.join(main, "res");
@@ -479,6 +560,14 @@ function buildAndroidApp(app: App): Array<string> {
   generate(app, android, project);
   const assets = path.join(project, "app", "src", "main", "assets", "app");
   stage(app.bundle, assets, "android");
+  gradle(android, project, [":app:nativiumLicenses"]);
+  stageLicenses(
+    app.bundle,
+    assets,
+    "android",
+    app.linked.units.android,
+    mavenLicenses(project),
+  );
   if (app.linked.families.includes("wasm"))
     precompileAndroidWasm(app.bundle, assets);
   gradle(android, project, [":app:assembleRelease", ":app:bundleRelease"]);

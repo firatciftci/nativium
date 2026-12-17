@@ -32,6 +32,12 @@ export type TrackHost = {
   pushCanvas?: (source: number, canvas: number) => boolean;
   audioSource?: (sampleRate: number, channels: number) => [number, number];
   isFakeCapture?: boolean;
+  fakeReconfigure?: (
+    track: number,
+    width: number,
+    height: number,
+    frameRate: number,
+  ) => boolean;
   fakeCapture?: (
     kind: number,
     width: number,
@@ -56,6 +62,8 @@ export type CaptureDevice = {
 export type CaptureRequest = {
   width: number;
   height: number;
+  sourceWidth: number;
+  sourceHeight: number;
   frameRate: number;
   sampleRate: number;
   channelCount: number;

@@ -23,8 +23,7 @@ final class Compositor {
 
   private(set) var count = 0
 
-  func sync(_ core: OpaquePointer, lag: CFTimeInterval, renderer: Renderer) {
-    let list = sn_core_tracks(core)
+  func sync(_ list: SnTracks, lag: CFTimeInterval, renderer: Renderer) {
     var changed = Set<UInt64>()
     for raw in UnsafeBufferPointer(start: list.tracks, count: list.count) {
       let key = UInt64(raw.node) << 8 | UInt64(raw.property)

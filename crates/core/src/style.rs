@@ -1521,7 +1521,7 @@ fn touch_action_css(action: u8) -> String {
 pub const USER_SELECT: [&str; 4] = ["auto", "none", "text", "all"];
 const USER_DRAG: [&str; 3] = ["auto", "none", "element"];
 const BASELINE_SOURCES: [&str; 3] = ["auto", "first", "last"];
-const APPEARANCES: [&str; 13] = [
+const APPEARANCES: [&str; 14] = [
     "none",
     "auto",
     "textfield",
@@ -1535,6 +1535,7 @@ const APPEARANCES: [&str; 13] = [
     "listbox",
     "meter",
     "progress-bar",
+    "base",
 ];
 const USER_MODIFY: [&str; 3] = ["read-only", "read-write", "read-write-plaintext-only"];
 pub const POINTER_EVENTS: [&str; 11] = [
@@ -3839,7 +3840,7 @@ impl ComputedStyle {
                 let Some(index) = APPEARANCES.iter().position(|word| *word == value) else {
                     return false;
                 };
-                self.appearance = index != 0;
+                self.appearance = index != 0 && value != "base";
                 self.appearance_keyword = index as u8;
                 true
             }
@@ -5668,7 +5669,9 @@ fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
         "overflow-block" | "overflow-inline" => (MediaValue::Ident("scroll"), false),
         "display-mode" => (MediaValue::Ident("standalone"), false),
         "scan" => (MediaValue::Ident(""), false),
-        "-internal-profile" => (MediaValue::Ident(env.profile.name()), false),
+        "-internal-profile" | "-nativium-platform" => {
+            (MediaValue::Ident(env.profile.name()), false)
+        }
         _ => return None,
     })
 }

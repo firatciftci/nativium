@@ -1,3 +1,4 @@
+use nativium_core::ffi::{committed_data, sn_commit_free, sn_core_commit, sn_node_data_paint};
 use nativium_core::layout::Frame;
 use nativium_core::style::Env;
 use nativium_core::text::Ahem;
@@ -86,9 +87,7 @@ impl Builder {
     }
 
     fn ffi(&self) -> *mut nativium_core::ffi::SnCore {
-        use nativium_core::ffi::{
-            SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_changes, sn_core_new,
-        };
+        use nativium_core::ffi::{SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_new};
         extern "C" fn measure(
             _: *mut std::ffi::c_void,
             text: SnStr,
@@ -131,7 +130,7 @@ impl Builder {
                 strings.as_ptr(),
                 strings.len(),
             ));
-            sn_core_changes(core);
+            sn_commit_free(sn_core_commit(core, true, false));
             core
         }
     }
@@ -2812,7 +2811,7 @@ fn svg_filters_cover_foreign_objects_and_html_elements() {
     assert_eq!(alpha(25, 10), 255);
     let host = b.ffi();
     for id in [group, box_] {
-        let paint = unsafe { nativium_core::ffi::sn_core_paint(host, id) };
+        let paint = unsafe { sn_node_data_paint(committed_data(host, id)) };
         let filters = unsafe { std::slice::from_raw_parts(paint.filters, paint.filter_count) };
         assert_eq!(
             filters.iter().map(|filter| filter.kind).collect::<Vec<_>>(),
@@ -3517,4 +3516,34 @@ fn fit_content_width_wraps_at_the_available_width() {
     let widths =
         [block, flex, item, short, float, inline].map(|id| core.frame(id).map(|frame| frame.width));
     assert_eq!(widths, [100.0, 100.0, 100.0, 20.0, 100.0, 100.0].map(Some));
+}
+
+#[test]
+fn native_views_measure_in_the_layout_pass() {
+    let mut b = Builder::new();
+    let block = b.element(BODY, "div", &[("data-nativium-view", "Probe")]);
+    let sized = b.element(
+        BODY,
+        "div",
+        &[("data-nativium-view", "Probe"), ("style", "width: 100px")],
+    );
+    let row = b.element(BODY, "div", &[("style", "display: flex")]);
+    let item = b.element(row, "div", &[("data-nativium-view", "Probe")]);
+    let plain = b.element(BODY, "div", &[("data-nativium-view", "Probe")]);
+    let mut core = b.core();
+    core.set_view_measure(Some(Box::new(move |node, known, available, _| {
+        if node == plain {
+            return None;
+        }
+        let width = known[0].unwrap_or(if available[0].is_finite() {
+            available[0]
+        } else {
+            200.0
+        });
+        Some([width, if width < 150.0 { 88.0 } else { 44.0 }])
+    })));
+    assert_eq!(core.absolute_frame(block), frame(8.0, 8.0, 384.0, 44.0));
+    assert_eq!(core.absolute_frame(sized), frame(8.0, 52.0, 100.0, 88.0));
+    assert_eq!(core.absolute_frame(item), frame(8.0, 140.0, 200.0, 44.0));
+    assert_eq!(core.absolute_frame(plain), frame(8.0, 184.0, 384.0, 0.0));
 }

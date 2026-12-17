@@ -40,6 +40,7 @@ type Origin = {
 type Target = {
   read: (code: string) => Promise<string>;
   act: (args: Array<string>) => Promise<void>;
+  reader?: () => Promise<string>;
 };
 type Step = (target: Target) => Promise<boolean>;
 type App = {
@@ -140,6 +141,18 @@ function driven(port: number): Target {
     act: async (args) => {
       await drive(port, args);
     },
+    reader: async () => {
+      if (platform !== "android") return drive(port, ["reader"]);
+      const { stdout } = await execFileAsync(adb, [
+        "-s",
+        serial ?? "",
+        "exec-out",
+        "uiautomator",
+        "dump",
+        "/dev/tty",
+      ]);
+      return stdout;
+    },
   };
 }
 
@@ -208,6 +221,19 @@ function acts(args: Array<string>, code: string, expected: string): Step {
 }
 
 const CLICKED = "nativium-apps-device-clicked";
+
+function reads(pattern: RegExp): Step {
+  return async (target) => {
+    let tree = "";
+    for (let attempt = 0; attempt < 10; attempt++) {
+      tree = (await target.reader?.()) ?? "";
+      if (pattern.test(tree)) return true;
+      await delay(1000);
+    }
+    say(`  the screen reader has no match for ${pattern}:\n${tree}`);
+    return false;
+  };
+}
 
 function navigates(selector: string, code: string, expected: string): Step {
   return async (target) => {
@@ -324,6 +350,29 @@ const APPS: Record<string, App> = {
         'document.querySelector("h1").textContent.startsWith("Native code on ")',
         "true",
       ),
+      ...(platform === "headless"
+        ? []
+        : [
+            shows(
+              '(({ width, height }) => width > 200 && height > 10)(document.querySelector("native-volume").getBoundingClientRect())',
+              "true",
+            ),
+          ]),
+      ...(platform === "ios" || platform === "android"
+        ? [
+            shows(
+              'document.querySelector("native-volume").hasAttribute("data-nativium-view")',
+              "true",
+            ),
+            shows('document.querySelector("native-volume").label', "Volume"),
+            reads(platform === "android" ? /"Volume"/ : /"embedded"/),
+            acts(
+              ["eval", 'document.querySelector("native-volume").reset()'],
+              'document.querySelector(".volume").textContent',
+              "Volume 0",
+            ),
+          ]
+        : []),
       ...(platform === "headless"
         ? []
         : [

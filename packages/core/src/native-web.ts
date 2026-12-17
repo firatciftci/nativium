@@ -1,4 +1,10 @@
-import type { NativeView, ViewOptions, ViewSpec } from "./native/types.ts";
+import type {
+  Descriptor,
+  NativeView,
+  ViewOptions,
+  ViewSpec,
+} from "./native/types.ts";
+import { recordShape } from "./native/shape.ts";
 import { webView } from "./native/web-view.ts";
 
 export { NativeObject } from "./native/object.ts";
@@ -50,7 +56,14 @@ export type { BundleVersion } from "./native/web-updates.ts";
 
 export function defineView<Spec extends ViewSpec>(
   name: string,
-  options: ViewOptions<Spec>,
+  options?: ViewOptions<Spec>,
+): NativeView<Spec>;
+export function defineView<Spec extends ViewSpec>(
+  name: string,
+  options: ViewOptions<Spec> = {},
+  descriptor?: Descriptor,
 ): NativeView<Spec> {
-  return { supported: true, mount: webView<Spec>(name, options.web) };
+  const view = { supported: true, mount: webView<Spec>(name, options.web) };
+  recordShape(view, descriptor);
+  return view;
 }

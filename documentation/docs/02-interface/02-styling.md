@@ -59,6 +59,31 @@ The core starts from Chromium's own stylesheet. An `<h1>` is bold, a `<ul>` has 
 }
 ```
 
+## Platform styles
+
+To style one platform, use the custom media queries `--ios`, `--android`, `--native`, and `--web`. You don't declare them yourself, because the Nativium plugin defines them:
+
+```css
+.toolbar {
+  padding-block: 0.5rem;
+}
+
+@media (--ios) {
+  .toolbar {
+    backdrop-filter: blur(20px);
+  }
+}
+
+@media (--web) {
+  .toolbar {
+    position: sticky;
+    top: 0;
+  }
+}
+```
+
+The native build keeps one stylesheet for both phones. Because the core evaluates each query on the device, the first frame already has the right styles. The web build turns `--web` into a query that always matches and the other three into queries that never match. As with the [platform constants](web-apis#checking-the-platform), reach for these last, because a feature query, a container query, or a native component usually fits better.
+
 ## Tailwind
 
 Because Tailwind generates CSS, it works on a phone the same way it does in a browser. Put its plugin before `nativium`...
@@ -78,6 +103,16 @@ export default defineConfig({ plugins: [tailwindcss(), nativium()] });
 /* file: src/app.css */
 @import "tailwindcss";
 ```
+
+To get variants and colors for each platform, import the Nativium preset after Tailwind:
+
+```css
+/* file: src/app.css */
+@import "tailwindcss";
+@import "@nativium/core/tailwind.css";
+```
+
+It adds the `ios:`, `android:`, `native:`, and `web:` variants, which use the queries above, and theme colors that match each platform's semantic colors. The `ios-*` colors (such as `text-ios-label` and `bg-ios-grouped-background`) use WebKit's `-apple-system-*` keywords. Material's `--md-sys-color-*` properties set the `md-*` colors (such as `bg-md-primary` and `text-md-on-surface`). The preset is plain CSS that uses only Tailwind's `@custom-variant` and `@theme` directives.
 
 ## Text
 

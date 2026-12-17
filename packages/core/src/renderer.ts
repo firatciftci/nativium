@@ -461,7 +461,9 @@ export type LinkNavigation = {
 export const navigationHooks: {
   navigate: ((href: string, navigation: LinkNavigation) => void) | null;
   focusChanged: (() => void) | null;
-} = { navigate: null, focusChanged: null };
+  open: ((href: string, target: string) => void) | null;
+  leave: ((href: string) => void) | null;
+} = { navigate: null, focusChanged: null, open: null, leave: null };
 
 export const capabilityHooks: {
   activate: ((element: SNElement, event: MouseEvent) => void) | null;
@@ -4624,8 +4626,9 @@ function offsetOf(
 
 export function textQuery<Result>(
   request: Record<string, unknown>,
+  isSettled = true,
 ): Result | null {
-  bridge.flush();
+  bridge.flush(false, !isSettled);
   const result = nativeHost()?.text?.(JSON.stringify(request));
   return result == null ? null : (JSON.parse(result) as Result | null);
 }
@@ -4686,7 +4689,7 @@ export function paintSelection(
   active: Record<"light" | "dark", [string | null, string]>,
   inactive: Record<"light" | "dark", [string, string]>,
 ): void {
-  textQuery({ op: "selection", parts, active, inactive });
+  textQuery({ op: "selection", parts, active, inactive }, false);
 }
 
 export const textHooks: {
@@ -5674,12 +5677,12 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
 }
 
 function copyChildren(from: SNNode, to: SNElement | SNFragment): void {
-  for (const child of nodesOf(from))
-    insertNode(
-      to,
-      cloneOf(child, true, creating.owner ?? ownerOf(child)),
-      null,
-    );
+  for (const child of nodesOf(from)) {
+    const copy = cloneNow(child, true) as SNChild;
+    attach(to, copy, null);
+    optionsInserted(copy);
+    bridge.emit(OP.insert, slots(to).nodeId, slots(copy).nodeId, NONE);
+  }
 }
 
 Object.setPrototypeOf(SNDocument.prototype, SNNode.prototype);
@@ -8369,7 +8372,7 @@ function followLink(anchor: SNElement, isUser: boolean): void {
       url.protocol === "data:" ||
       url.origin === here.origin);
   if (!isDownload && target !== "" && target !== "_self") {
-    nativeHost()?.openURL?.(url.href);
+    navigationHooks.open?.(url.href, target);
     return;
   }
   navigationHooks.navigate?.(url.href, {
@@ -8387,7 +8390,7 @@ function followLink(anchor: SNElement, isUser: boolean): void {
       : url.origin === here.origin
         ? null
         : () => {
-            nativeHost()?.openURL?.(url.href);
+            navigationHooks.leave?.(url.href);
             return null;
           },
   });

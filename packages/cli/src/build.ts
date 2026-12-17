@@ -1,18 +1,16 @@
+import type { BuildManifest } from "@nativium/core/internal/build";
 import type { AppConfig } from "@nativium/core/internal/specs";
-import type {
-  Build,
-  Capabilities,
-  NativeApi,
-} from "@nativium/vite/integration";
+import type { Build, NativeApi } from "@nativium/vite/integration";
 import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
 import {
+  BUILD_MANIFEST,
   PART_FAMILIES,
   PARTS_PATH,
   ROUTES,
 } from "@nativium/core/internal/build";
-import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
-import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
+import { RELEASE_DRIVER, RELEASE_PLATFORM } from "@nativium/core/internal/dev";
+import { nativeApi } from "@nativium/vite/integration";
 import { findIntegrations } from "@nativium/vite/internal/integrations";
 import { WEB_OUT_DIR } from "@nativium/vite/internal/plugins";
 import {
@@ -38,6 +36,7 @@ import { buildIos } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
 import { findManifest, webApp } from "./manifest.ts";
 import { prerender } from "./prerender.ts";
+import { writePrivacyDraft } from "./privacy.ts";
 import { devStamp } from "./stamp.ts";
 import {
   publishUpdate,
@@ -256,7 +255,11 @@ async function buildVite(
   if (api == null || native == null)
     throw new Error("the Vite config has no Nativium plugin; add `nativium()`");
   await builder.buildApp();
-  return { root, outDir: path.resolve(root, native.config.build.outDir), api };
+  return {
+    root,
+    outDir: path.resolve(root, native.config.build.outDir),
+    hooks: api.config.hooks,
+  };
 }
 
 export async function bundleApp(
@@ -266,14 +269,17 @@ export async function bundleApp(
     hasBytecode = true,
     outDir,
     origin: originOverride,
+    platform,
   }: {
     hasDriver?: boolean;
     hasBytecode?: boolean;
     outDir?: string;
     origin?: string;
+    platform?: NativePlatform;
   } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
+  Reflect.set(globalThis, RELEASE_PLATFORM, platform);
   const integrations = await findIntegrations(path.resolve(root));
   const runner = integrations.find((item) => item.runner != null)?.runner;
   const start = integrations.find((item) => item.prerender != null)?.prerender;
@@ -281,11 +287,14 @@ export async function bundleApp(
     runner == null
       ? await buildVite(root, outDir)
       : await runner.build(root, { outDir });
-  const { api, outDir: bundle } = built;
-  const options = api.app;
-  const capabilities = JSON.parse(
-    readFileSync(path.join(built.root, CAPABILITIES_FILE), "utf8"),
-  ) as Capabilities;
+  const bundle = built.outDir;
+  const {
+    app: options,
+    config,
+    capabilities,
+  } = JSON.parse(
+    readFileSync(path.join(bundle, BUILD_MANIFEST), "utf8"),
+  ) as BuildManifest;
   const origin = (
     originOverride ??
     options.origin ??
@@ -294,7 +303,7 @@ export async function bundleApp(
   const manifestFile = findManifest(root);
   const web = manifestFile == null ? null : webApp(manifestFile, origin);
   const linked = link(root, {
-    config: api.config,
+    config,
     capabilities,
     extra:
       web == null
@@ -358,7 +367,7 @@ export async function bundleApp(
     stamp: null,
     driver: hasDriver,
     linked,
-    hooks: api.config.hooks,
+    hooks: built.hooks,
     web,
     updates: options.updates ?? null,
   };
@@ -381,6 +390,11 @@ export async function build(
 ): Promise<Array<string>> {
   if (platform !== "ios" && platform !== "android")
     throw new Error("usage: nativium build <ios|android>");
-  const app = await bundleApp(process.cwd(), { hasDriver: options.driver });
-  return platform === "ios" ? buildIos(app, options) : buildAndroid(app);
+  const app = await bundleApp(process.cwd(), {
+    hasDriver: options.driver,
+    platform,
+  });
+  const outputs =
+    platform === "ios" ? await buildIos(app, options) : buildAndroid(app);
+  return [...outputs, writePrivacyDraft(app, platform)];
 }

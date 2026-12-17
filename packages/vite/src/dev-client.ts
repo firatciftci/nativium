@@ -1,22 +1,27 @@
+import type { DevState } from "@nativium/core/internal/dev-client";
 import type { HotPayload } from "vite";
 import type {
   EvaluatedModuleNode,
   ModuleRunnerContext,
   ModuleRunnerTransport,
 } from "vite/module-runner";
-import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner";
-import { host } from "#host";
-import type { DevState } from "./state.ts";
-import { inspectWith, listen, record, send, state } from "./device.ts";
-import { hideError, showError } from "./overlay.ts";
-import { Prefetcher } from "./prefetch.ts";
 import {
   ENGINE_GLOBAL,
   ENGINE_URL,
+  hideError,
+  host,
+  inspectWith,
+  listen,
   MODULE_CONTEXT,
   MODULE_PREFIX,
+  record,
+  send,
+  showError,
   SOURCE_MAP_PATH,
-} from "./protocol.ts";
+  state,
+} from "@nativium/core/internal/dev-client";
+import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner";
+import { Prefetcher } from "./dev-prefetch.ts";
 
 type Payload = {
   type?: string;

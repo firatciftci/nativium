@@ -4,6 +4,7 @@ import process from "node:process";
 import { forgetMovedBuild } from "#cli/android";
 import { run } from "#cli/hosts";
 import { prepareFrameworks } from "./ios-frameworks.ts";
+import { writeHostLicenses } from "./licenses.ts";
 import {
   BINDINGS,
   buildSource,
@@ -108,6 +109,7 @@ cpSync(
   path.join(android, "maven", "com"),
   { recursive: true },
 );
+writeHostLicenses();
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 for (const directory of [

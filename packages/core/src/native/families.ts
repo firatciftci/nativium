@@ -205,6 +205,14 @@ export const FAMILIES: Array<Family> = [
     units: { ios: "NativiumReview", android: "review", hasModules: true },
   },
   {
+    name: "digital-goods",
+    globals: ["getDigitalGoodsService", "DigitalGoodsService"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumPurchases", android: "billing", hasModules: true },
+  },
+  {
     name: "biometrics",
     globals: [],
     members: ["authenticationSupported"],
