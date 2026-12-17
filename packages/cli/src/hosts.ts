@@ -1,3 +1,5 @@
+import type { License } from "@nativium/core/internal/build";
+import { LICENSES } from "@nativium/core/internal/build";
 import { spawnSync } from "cross-spawn";
 import {
   cpSync,
@@ -13,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 
-const SKIPPED = /^(?:main|intl)\.js$|\.map$|^\.vite(?:\/|$)/;
+const SKIPPED = /^(?:main|intl)\.js$|^nativium\.json$|\.map$|^\.vite(?:\/|$)/;
 
 export function isShipped(bundle: string, relative: string): boolean {
   if (SKIPPED.test(relative)) return false;
@@ -142,6 +144,17 @@ export function escapeXml(text: string): string {
     .replaceAll('"', "&quot;");
 }
 
+function hostLicenses(
+  platform: NativePlatform,
+): Record<string, Array<License>> {
+  const native = host(platform);
+  if (native.checkout != null)
+    run(process.execPath, ["scripts/licenses.ts"], native.checkout);
+  return JSON.parse(
+    readFileSync(path.join(native.directory, LICENSES), "utf8"),
+  ) as Record<string, Array<License>>;
+}
+
 export function stage(
   bundle: string,
   target: string,
@@ -156,4 +169,24 @@ export function stage(
       return isShipped(bundle, relative) && relative !== other;
     },
   });
+}
+
+export function stageLicenses(
+  bundle: string,
+  target: string,
+  platform: NativePlatform,
+  units: Array<string>,
+): void {
+  const licenses = hostLicenses(platform);
+  const bundled = path.join(bundle, LICENSES);
+  write(
+    path.join(target, LICENSES),
+    JSON.stringify([
+      ...(licenses[""] ?? []),
+      ...units.flatMap((unit) => licenses[unit] ?? []),
+      ...(existsSync(bundled)
+        ? (JSON.parse(readFileSync(bundled, "utf8")) as Array<License>)
+        : []),
+    ]),
+  );
 }

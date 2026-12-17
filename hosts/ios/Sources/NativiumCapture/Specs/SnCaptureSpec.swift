@@ -60,14 +60,18 @@ extension CaptureSource: NativeRecord {
 struct CaptureRequest: Sendable, Equatable {
   var width: Int
   var height: Int
+  var sourceWidth: Int
+  var sourceHeight: Int
   var frameRate: Double
   var sampleRate: Int
   var channelCount: Int
   var isProcessed: Bool
 
-  init(width: Int, height: Int, frameRate: Double, sampleRate: Int, channelCount: Int, isProcessed: Bool) {
+  init(width: Int, height: Int, sourceWidth: Int, sourceHeight: Int, frameRate: Double, sampleRate: Int, channelCount: Int, isProcessed: Bool) {
     self.width = width
     self.height = height
+    self.sourceWidth = sourceWidth
+    self.sourceHeight = sourceHeight
     self.frameRate = frameRate
     self.sampleRate = sampleRate
     self.channelCount = channelCount
@@ -79,6 +83,8 @@ extension CaptureRequest: NativeRecord {
   init(reading r: inout NativeReader) throws {
     self.width = try r.int()
     self.height = try r.int()
+    self.sourceWidth = try r.int()
+    self.sourceHeight = try r.int()
     self.frameRate = try r.f64()
     self.sampleRate = try r.int()
     self.channelCount = try r.int()
@@ -88,6 +94,8 @@ extension CaptureRequest: NativeRecord {
   func write(to w: inout NativeWriter) throws {
     try w.int(self.width)
     try w.int(self.height)
+    try w.int(self.sourceWidth)
+    try w.int(self.sourceHeight)
     w.f64(self.frameRate)
     try w.int(self.sampleRate)
     try w.int(self.channelCount)
@@ -103,6 +111,7 @@ enum SnCaptureObservable: Sendable {
 protocol SnCaptureSpec: NativeModule {
   func sources() throws -> [CaptureSource]
   func `open`(id: String, request: CaptureRequest) throws -> Int
+  func reconfigure(track: Int, request: CaptureRequest) throws -> Bool
   @concurrent func permission(name: CapturePermission, isAsking: Bool) async throws -> CaptureState
   func observe(_ member: SnCaptureObservable, active: Bool)
 }
@@ -110,7 +119,7 @@ protocol SnCaptureSpec: NativeModule {
 extension SnCaptureSpec {
   static var nativeName: String { "sn.capture" }
 
-  static var nativeHash: String { "008893fe7ec3eec4" }
+  static var nativeHash: String { "f33148853285bb92" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -125,6 +134,12 @@ extension SnCaptureSpec {
       let p0 = try a.string(0)
       let p1 = try CaptureRequest(reading: &r)
       return .number(Double(try self.`open`(id: p0, request: p1)))
+    },
+    .sync { a in
+      var r = a.reader
+      let p0 = try a.int(0)
+      let p1 = try CaptureRequest(reading: &r)
+      return .bool(try self.reconfigure(track: p0, request: p1))
     },
     .async { a in
       let p0 = try a.enumeration(1, CapturePermission.self)
@@ -147,6 +162,6 @@ extension SnCaptureSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(3, w)
+    nativeEmit(4, w)
   }
 }

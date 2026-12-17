@@ -1,3 +1,4 @@
+import type { AppConfig } from "@nativium/core/internal/build";
 import type { Plugin, PluginOption } from "vite";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -13,7 +14,7 @@ export type DevServer = {
   api: NativeApi;
   close: () => Promise<void>;
 };
-export type Build = { root: string; outDir: string; api: NativeApi };
+export type Build = { root: string; outDir: string; hooks: AppConfig["hooks"] };
 export type Runner = {
   dev: (
     root: string,

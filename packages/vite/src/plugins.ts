@@ -1,4 +1,4 @@
-import type { AppConfig } from "@nativium/core/internal/build";
+import type { AppConfig, AppOptions } from "@nativium/core/internal/build";
 import type { SourceMap } from "magic-string";
 import type { ServerResponse } from "node:http";
 import type { Logger, Plugin, ViteDevServer } from "vite";
@@ -6,8 +6,10 @@ import {
   cached,
   CLIENT_PATH,
   CSS_TARGET,
+  LICENSES,
   modulePath,
   RELEASE_DRIVER,
+  RELEASE_PLATFORM,
   SOURCE_MAP_PATH,
   SOURCE_ROOT,
   specModule,
@@ -24,6 +26,7 @@ import process from "node:process";
 import {
   build,
   DevEnvironment,
+  isCSSRequest,
   normalizePath,
   searchForWorkspaceRoot,
   transformWithOxc,
@@ -53,6 +56,7 @@ import { mirrorLoopback } from "./loopback.ts";
 import { optimizerPlugin } from "./optimizer.ts";
 import { lazyParts } from "./parts.ts";
 import { pinnedPackages } from "./pinned.ts";
+import { mapStack } from "./stack.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
   UNSUPPORTED_CSS,
@@ -69,21 +73,18 @@ import {
 } from "./workers.ts";
 
 type Environment = "client" | "native";
-export type AppOptions = {
-  name?: string;
-  id?: string;
-  origin?: string;
-  icon?: string;
-  splash?: { image?: string; background?: string };
-  updates?: { url: string; publicKey: string };
-};
 export type NativeApi = { app: AppOptions; config: AppConfig };
 type Source = { entry: string };
 
 export const NATIVE = "native";
 const RENDERER = modulePath("renderer");
 const DRIVER = modulePath("dev/driver");
-const DEV_CLIENT = modulePath("dev/client");
+const DEV_CLIENT = normalizePath(
+  path.join(
+    path.dirname(import.meta.filename),
+    `dev-client${path.extname(import.meta.filename)}`,
+  ),
+);
 const REMOTE = modulePath("dev/remote");
 const GLOBALS = modulePath("web/globals");
 const ISOLATION = modulePath("web/isolation");
@@ -845,6 +846,7 @@ function shareBuilds(option: unknown): void {
 }
 
 export const WEB_OUT_DIR = "dist/web";
+export const NATIVE_OUT_DIR = "dist/native";
 export const ENGINE_MODULES = [
   ...[
     GLOBALS,
@@ -865,6 +867,7 @@ function native(
   detected: () => ReadonlySet<string>,
 ): Plugin {
   let logger: Logger | null = null;
+  let devServer: ViteDevServer | null = null;
   const project = { root: "", cacheDir: "" };
   const hub = new Hub(
     () => ({
@@ -880,6 +883,10 @@ function native(
     },
     detected,
     () => project,
+    async (text) => {
+      const environment = devServer?.environments[NATIVE];
+      return environment == null ? { text } : mapStack(environment, text);
+    },
   );
   return {
     name: "nativium:native",
@@ -916,6 +923,9 @@ function native(
           rolldownOptions: { plugins: [originalMetaURL, optimizedSpecs] },
         },
         ...(userConfig.worker?.format == null && { worker: { format: "es" } }),
+        ...(userConfig.build?.license == null && {
+          build: { license: { fileName: LICENSES } },
+        }),
         ...(isBuildsWeb && {
           builder: {
             async buildApp(builder) {
@@ -987,13 +997,15 @@ function native(
                 }),
             },
             build: {
-              outDir: "dist/native",
+              outDir: NATIVE_OUT_DIR,
               target: TARGET,
               cssTarget: CSS_TARGET,
               emptyOutDir: true,
               minify: true,
               sourcemap: true,
-              ...(workerEntry != null && { emptyOutDir: false }),
+              ...(workerEntry == null
+                ? { license: { fileName: LICENSES } }
+                : { emptyOutDir: false, license: false }),
               rolldownOptions: {
                 input: workerEntry ?? source.entry.replace(/^\//, ""),
                 checks: { toleratedTransform: false },
@@ -1049,6 +1061,7 @@ function native(
     },
     configureServer(server) {
       logger = server.config.logger;
+      devServer = server;
       project.root = normalizePath(server.config.root);
       project.cacheDir = normalizePath(server.config.cacheDir);
       workers.serve = serveWorkers(
@@ -1064,7 +1077,11 @@ function native(
         hub.inspectors.listen(origin);
       });
       server.middlewares.use((request, response, next) => {
-        if (!hub.inspectors.serve(request, response, origin())) next();
+        if (
+          !hub.bounceSignIn(request, response) &&
+          !hub.inspectors.serve(request, response, origin())
+        )
+          next();
       });
       mirrorLoopback(server);
       server.middlewares.use(SOURCE_MAP_PATH, (request, response, next) => {
@@ -1073,6 +1090,92 @@ function native(
       server.middlewares.use(CLIENT_PATH, (_, response, next) => {
         void serveDevClient(response, next);
       });
+    },
+  };
+}
+
+const RUNTIME_PLATFORM = 'globalThis[Symbol.for("nativium.platform")]';
+
+function platformDefines(
+  platform: string,
+  native: string,
+): Record<string, string> {
+  return {
+    "import.meta.env.NATIVIUM_PLATFORM": platform,
+    "import.meta.env.NATIVIUM_NATIVE": native,
+  };
+}
+
+function platformEnv(): Plugin {
+  return {
+    name: "nativium:platform-env",
+    config: () => ({
+      define: platformDefines(
+        `(${RUNTIME_PLATFORM} ?? "web")`,
+        `(${RUNTIME_PLATFORM} != null)`,
+      ),
+    }),
+    configEnvironment(name, _, env) {
+      if (env.mode === "test") return null;
+      if (name !== NATIVE) return { define: platformDefines('"web"', "false") };
+      const platform = Reflect.get(globalThis, RELEASE_PLATFORM) as unknown;
+      return env.command === "build" &&
+        (platform === "ios" || platform === "android")
+        ? { define: platformDefines(JSON.stringify(platform), "true") }
+        : null;
+    },
+  };
+}
+
+const PLATFORM_MEDIA = /\(\s*--(?:ios|android|native|web)\s*\)/;
+const ALWAYS = "(width >= 0)";
+const NEVER = "(width < 0)";
+
+function platformMedia(isNative: boolean): string {
+  const media = isNative
+    ? {
+        ios: "(-nativium-platform: ios)",
+        android: "(-nativium-platform: android)",
+        native: ALWAYS,
+        web: NEVER,
+      }
+    : { ios: NEVER, android: NEVER, native: NEVER, web: ALWAYS };
+  return Object.entries(media)
+    .map(([name, query]) => `@custom-media --${name} ${query};\n`)
+    .join("");
+}
+
+export function withPlatformMedia(
+  code: string,
+  filename: string,
+  isNative: boolean,
+): string {
+  if (!PLATFORM_MEDIA.test(code)) return code;
+  return new TextDecoder().decode(
+    transform({
+      filename,
+      code: new TextEncoder().encode(platformMedia(isNative) + code),
+      drafts: { customMedia: true },
+      include: Features.CustomMediaQueries,
+      minify: false,
+    }).code,
+  );
+}
+
+function platformCss(): Plugin {
+  let mode = "";
+  return {
+    name: "nativium:platform-media",
+    configResolved(config) {
+      mode = config.mode;
+    },
+    transform(code, id) {
+      if (!isCSSRequest(id) || !PLATFORM_MEDIA.test(code)) return null;
+      const isNative = isInScope(NATIVE, this.environment.name, mode);
+      return {
+        code: withPlatformMedia(code, id.split("?", 1)[0] ?? id, isNative),
+        map: null,
+      };
     },
   };
 }
@@ -1089,7 +1192,7 @@ export async function nativium({
 } = {}): Promise<Array<Plugin>> {
   const integrations = await integrate(process.cwd());
   const source: Source = { entry };
-  const capabilities = capabilitiesPlugin(config.capabilities);
+  const capabilities = capabilitiesPlugin({ app, config });
   const workers: WorkerFiles = {
     assets: new Map(),
     workers: new Set(),
@@ -1097,6 +1200,8 @@ export async function nativium({
   };
   return own([
     pinnedPackages(),
+    platformEnv(),
+    platformCss(),
     ...integrations,
     webViewScripts(),
     nativeSpecs(),

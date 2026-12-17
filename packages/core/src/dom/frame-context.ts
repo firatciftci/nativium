@@ -109,6 +109,12 @@ const RUNTIME_GLOBALS = new Set([
   "clearImmediate",
 ]);
 
+type Auxiliary = {
+  opener: object | null;
+  isClosed: () => boolean;
+  close: () => void;
+};
+
 const contexts = new WeakMap<SNDocument, FrameContext>();
 const generations = new WeakMap<object, () => number>();
 const referrers = new WeakMap<SNDocument, string>();
@@ -287,15 +293,21 @@ export class FrameWindow extends EventTarget {
   }
 
   get parent(): unknown {
-    return this.closed ? null : windowOf(ownerOf(this.#context.element));
+    if (this.closed) return null;
+    return this.#context.auxiliary == null
+      ? windowOf(ownerOf(this.#context.element))
+      : this.window;
   }
 
   get top(): unknown {
-    return this.closed ? null : globalThis;
+    if (this.closed) return null;
+    return this.#context.auxiliary == null ? globalThis : this.window;
   }
 
   get frameElement(): SNElement | null {
-    return this.closed ? null : this.#context.element;
+    return this.closed || this.#context.auxiliary != null
+      ? null
+      : this.#context.element;
   }
 
   get document(): SNDocument {
@@ -383,14 +395,17 @@ export class FrameWindow extends EventTarget {
   }
 
   get closed(): boolean {
+    const { auxiliary } = this.#context;
+    if (auxiliary != null)
+      return this.#context.window !== this || auxiliary.isClosed();
     return (
       this.#context.window !== this ||
       (!this.#context.element.isConnected && !this.#context.isUnloading)
     );
   }
 
-  get opener(): null {
-    return null;
+  get opener(): unknown {
+    return this.closed ? null : (this.#context.auxiliary?.opener ?? null);
   }
 
   getSelection(): unknown {
@@ -427,7 +442,9 @@ export class FrameWindow extends EventTarget {
 
   blur(): void {}
 
-  close(): void {}
+  close(): void {
+    this.#context.auxiliary?.close();
+  }
 
   print(): void {
     printDocument(this.#context.document);
@@ -458,11 +475,17 @@ export class FrameContext {
   isUnloading = false;
   readonly element: SNElement;
   readonly frame: FrameNavigable;
+  readonly auxiliary: Auxiliary | null;
   document: SNDocument;
   window: FrameWindow | null = null;
 
-  constructor(element: SNElement, open: (url: string) => void) {
+  constructor(
+    element: SNElement,
+    open: (url: string) => void,
+    auxiliary: Auxiliary | null = null,
+  ) {
     this.element = element;
+    this.auxiliary = auxiliary;
     this.document = newDocument("text/html", "about:blank");
     this.frame = frameNavigable({
       document: () => this.document,
@@ -637,6 +660,14 @@ export class FrameContext {
         if (this.document === next) this.isComplete = true;
       }, 0);
     });
+  }
+
+  cover(target: object | null): void {
+    if (this.proxy == null || this.window == null) return;
+    realmHost()?.setWindowProxyTarget?.(
+      this.proxy,
+      target ?? this.window.global,
+    );
   }
 
   get view(): object | null {

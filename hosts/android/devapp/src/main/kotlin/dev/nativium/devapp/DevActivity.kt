@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.activity.ComponentActivity
+import dev.nativium.AuthSessions
 import dev.nativium.Clients
 import dev.nativium.DevApi
 import dev.nativium.DeviceName
@@ -41,6 +42,7 @@ class DevActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    if (AuthSessions.take(intent)) return
     val next = serverOf(intent) ?: return
     DeviceName.take(intent)
     server = next
@@ -61,6 +63,16 @@ class DevActivity : ComponentActivity() {
 
   private fun remember(url: HttpUrl) {
     getPreferences(MODE_PRIVATE).edit().putString(SERVER_KEY, url.toString()).apply()
+  }
+
+  override fun onPause() {
+    super.onPause()
+    AuthSessions.paused()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    AuthSessions.resumed()
   }
 
   override fun onDestroy() {

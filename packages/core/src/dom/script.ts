@@ -53,6 +53,7 @@ const SCRIPT_KINDS = new Set(["module", "importmap", "speculationrules"]);
 
 const pending = watchElements("script");
 const moduleChains = new WeakMap<SNDocument, Promise<void>>();
+const classicChains = new WeakMap<SNDocument, Promise<void>>();
 const claimed = new Set<SNElement>();
 const state: { current: SNElement | null; isInstalled: boolean } = {
   current: null,
@@ -332,6 +333,31 @@ function frameModule(
   delayLoad(owner, run);
 }
 
+function frameClassic(
+  element: SNElement,
+  owner: SNDocument,
+  realm: object,
+  src: string | null,
+  source: string,
+): void {
+  const isBlocking =
+    isParserInserted(element) &&
+    !element.hasAttribute("async") &&
+    !element.hasAttribute("defer");
+  const before = isBlocking ? classicChains.get(owner) : undefined;
+  if (src == null && before == null) {
+    evaluate(element, source, owner.URL, realm);
+    return;
+  }
+  const run = (async () => {
+    await before;
+    if (src == null) evaluate(element, source, owner.URL, realm);
+    else await fetchAndRun(element, element.src, realm);
+  })();
+  if (isBlocking) classicChains.set(owner, run);
+  delayLoad(owner, run);
+}
+
 function prepareInFrame(
   element: SNElement,
   type: "classic" | "module" | "importmap" | "speculationrules",
@@ -343,10 +369,8 @@ function prepareInFrame(
   if (realm == null || owner == null || element.getRootNode() !== owner) return;
   if (type === "importmap") frameImportMap(element, owner, realm, src, source);
   else if (type === "module") frameModule(element, owner, realm, src, source);
-  else if (type === "classic" && !element.hasAttribute("nomodule")) {
-    if (src != null) delayLoad(owner, fetchAndRun(element, element.src, realm));
-    else evaluate(element, source, owner.URL, realm);
-  }
+  else if (type === "classic" && !element.hasAttribute("nomodule"))
+    frameClassic(element, owner, realm, src, source);
 }
 
 function connectedScripts(): Array<SNElement> {

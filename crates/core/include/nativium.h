@@ -907,6 +907,8 @@ uint32_t sn_fake_capture(uint32_t kind,
                          uint32_t sample_rate,
                          uint32_t channels);
 
+bool sn_fake_reconfigure(uint32_t track, uint32_t width, uint32_t height, double frame_rate);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

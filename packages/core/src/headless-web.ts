@@ -9,12 +9,14 @@ import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
 import { HeadlessAppReview } from "./headless-app-review.ts";
 import { HeadlessAudioSession } from "./headless-audio-session.ts";
+import { HeadlessAuth } from "./headless-auth.ts";
 import { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import { HeadlessContacts } from "./headless-contacts.ts";
 import { HeadlessCrashReports } from "./headless-crash-reports.ts";
 import { HeadlessCredentials } from "./headless-credentials.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
+import { HeadlessDigitalGoods } from "./headless-digital-goods.ts";
 import { HeadlessExtensionStorage } from "./headless-extension-storage.ts";
 import {
   closeFileSystem,
@@ -162,6 +164,8 @@ export class HeadlessWeb {
   readonly secureStorage = new HeadlessSecureStorage();
   readonly haptics = new HeadlessHaptics();
   readonly appReview = new HeadlessAppReview();
+  readonly auth = new HeadlessAuth();
+  readonly digitalGoods = new HeadlessDigitalGoods();
   readonly extensionStorage = new HeadlessExtensionStorage();
   readonly crashReports = new HeadlessCrashReports();
 
@@ -504,6 +508,8 @@ export class HeadlessWeb {
       "sn.secureStorage": this.secureStorage.stubs(),
       "sn.haptics": this.haptics.stubs(),
       "sn.appReview": this.appReview.stubs(),
+      "sn.auth": this.auth.stubs(),
+      "sn.digitalGoods": this.digitalGoods.stubs(),
       "sn.extensionStorage": this.extensionStorage.stubs(),
       "sn.crashReports": this.crashReports.stubs(),
       "sn.contacts": this.contacts.stubs(),
