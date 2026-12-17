@@ -346,7 +346,7 @@ final class BackgroundFetches: NSObject, URLSessionDownloadDelegate, URLSessionD
     lock.unlock()
     Task { @MainActor in
       guard !states.isEmpty else { return self.complete() }
-      guard BackgroundSync.pages == 0 else { return self.awaitPage(Set(states.keys), until: .now + Self.grace) }
+      guard BackgroundSync.pages == 0 else { return self.awaitPage(Set(states.keys), until: .now() + Self.grace) }
       let wakes = SyncWakes()
       self.lock.withLock { self.wakes = wakes }
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.grace) { wakes.stop() }
