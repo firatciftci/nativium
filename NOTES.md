@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Platform detection
+
+- `import.meta.env.NATIVIUM_PLATFORM` is `"ios"`, `"android"`, or `"web"`, and `import.meta.env.NATIVIUM_NATIVE` is a boolean that, like the others, works the same way in every Vite-based integration. Release builds and the web build replace them with literals, so the unused branches get removed. Because each platform's release is already its own build, the replacement costs nothing. In dev and headless, they read a runtime value from the connected host or the headless profile, because one dev server serves both devices at once.
+- The plugin predefines `@custom-media --ios`, `--android`, `--native`, and `--web` (Media Queries Level 5 syntax). On native, it compiles them to a prefixed media feature that the core evaluates when it matches styles, so that one stylesheet serves both platforms. On the web, it compiles them to `all` or `not all`. Without these, apps would style off an attribute set from JavaScript and show the wrong look in the first frame.
+- There are no per-platform export conditions until a real package needs them. Packages can branch on the constant instead, because dev would need a module graph per platform for them.
+- `navigator.userAgent` keeps Safari's and Chrome's strings with the `Nativium/` suffix, so that web libraries that look for iOS Safari still take the right branch.
+- The docs teach this order: feature detection, then native components, then container and viewport-segment queries, then native versus web. The OS check comes last and is for store rules and copy that names the platform.
+
 ### 2026-12-17: Native components
 
 - Tier 2 elements render each platform's stock controls (SwiftUI or UIKit on iOS, Compose or Views on Android). Each idea gets one element, with platform attributes where a platform needs them. An element that exists on only one platform says so in its name.
