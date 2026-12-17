@@ -25,6 +25,7 @@ import {
   lockHost,
   run,
   stage,
+  stageLicenses,
   write,
 } from "./hosts.ts";
 import { kotlinSpecs } from "./link.ts";
@@ -495,6 +496,7 @@ function buildAndroidApp(app: App): Array<string> {
   generate(app, android, project);
   const assets = path.join(project, "app", "src", "main", "assets", "app");
   stage(app.bundle, assets, "android");
+  stageLicenses(app.bundle, assets, "android", app.linked.units.android);
   if (app.linked.families.includes("wasm"))
     precompileAndroidWasm(app.bundle, assets);
   gradle(android, project, [":app:assembleRelease", ":app:bundleRelease"]);

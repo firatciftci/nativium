@@ -2,6 +2,15 @@ import type { AppConfig } from "./config.ts";
 
 export const BUILD_MANIFEST = "nativium.json";
 
+export const LICENSES = "licenses.json";
+
+export type License = {
+  name: string;
+  version: string;
+  identifier: string;
+  text: string;
+};
+
 export type AppOptions = {
   name?: string;
   id?: string;

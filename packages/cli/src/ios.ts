@@ -31,6 +31,7 @@ import {
   lockHost,
   run,
   stage,
+  stageLicenses,
   write,
   xcodeCache,
 } from "./hosts.ts";
@@ -889,6 +890,12 @@ async function buildIosApp(
   await prepare(ios, app);
   const project = path.join(app.root, ".nativium", "ios");
   stage(app.bundle, path.join(project, BUNDLE_FOLDER), "ios");
+  stageLicenses(
+    app.bundle,
+    path.join(project, BUNDLE_FOLDER),
+    "ios",
+    app.linked.units.ios,
+  );
   if (app.linked.families.includes("wasm")) {
     precompileWasm(app.bundle, path.join(project, BUNDLE_FOLDER));
     embedNativeWasm(

@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Open-source license notices
+
+- Every build writes `licenses.json` in the shape of the JSON that Vite's `build.license` writes (`name`, `version`, `identifier`, and `text`). The plugin turns on `build.license` with that file name for the native build. On the web build, it is on too unless the app sets it. The app serves the file at its origin, so `fetch(import.meta.env.BASE_URL + "licenses.json")` reads it on every platform.
+- Each host package ships a `licenses.json` that lists the native components of each unit, keyed by unit name. The empty key holds what every app links. `scripts/licenses.ts` writes both files from `cargo metadata` for the iOS and the Android target. It lists each crate that a unit links (including the vendored Taffy and Wasmtime), with the license files that the crate ships. If a crate ships files for several licenses, the entry keeps the files of the license we pick, which is MIT when the crate offers it. If a crate ships no license file, the entry gets the SPDX text of its license from `scripts/licenses/`, with the crate's authors as the MIT copyright holders. Nativium and Hermes come first. `pnpm pack` writes the files; in a repo checkout, the CLI runs the script on each build.
+- When the CLI stages the bundle, it writes the components of the host's base and of the linked units ahead of the npm packages.
+- The file doesn't list the Swift packages yet (Nuke and the app's `ios.packages`), nor the Maven dependencies of the Android host and the app, nor the C and C++ libraries (libwebrtc, ANGLE, Dawn, and the codecs).
+- Prior art checked: Vite 8.4's `build.license` and its JSON output. From training knowledge (not re-fetched): Google's `oss-licenses-plugin`, which reads license names and URLs from Maven POMs, Flutter's `LicenseRegistry`, and cargo-about, which falls back to SPDX texts.
+
 ### 2026-12-17: The iOS project in Xcode's JSON format
 
 - The CLI writes the iOS project as `project.xcproj`, the JSON project format that Xcode reads from version 27.2, straight from its own project data. The CLI checks for Xcode 27.2 or later before it generates anything, because iOS builds need that version. XcodeGen is no longer used.

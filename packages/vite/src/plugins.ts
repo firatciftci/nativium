@@ -6,6 +6,7 @@ import {
   cached,
   CLIENT_PATH,
   CSS_TARGET,
+  LICENSES,
   modulePath,
   RELEASE_DRIVER,
   RELEASE_PLATFORM,
@@ -915,6 +916,9 @@ function native(
           rolldownOptions: { plugins: [originalMetaURL, optimizedSpecs] },
         },
         ...(userConfig.worker?.format == null && { worker: { format: "es" } }),
+        ...(userConfig.build?.license == null && {
+          build: { license: { fileName: LICENSES } },
+        }),
         ...(isBuildsWeb && {
           builder: {
             async buildApp(builder) {
@@ -992,7 +996,9 @@ function native(
               emptyOutDir: true,
               minify: true,
               sourcemap: true,
-              ...(workerEntry != null && { emptyOutDir: false }),
+              ...(workerEntry == null
+                ? { license: { fileName: LICENSES } }
+                : { emptyOutDir: false, license: false }),
               rolldownOptions: {
                 input: workerEntry ?? source.entry.replace(/^\//, ""),
                 checks: { toleratedTransform: false },
