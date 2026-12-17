@@ -100,6 +100,7 @@ public class NativiumView @JvmOverloads public constructor(
   internal val overlays = Overlays(this)
   internal val transitions = Transitions(context, this)
   internal val tracks = Tracks(this)
+  internal val compositor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Compositor(this) else null
   internal val activity: Activity?
     get() {
       var current: Context? = context
@@ -243,6 +244,7 @@ public class NativiumView @JvmOverloads public constructor(
     addView(transitions.layer)
     viewTreeObserver.addOnPreDrawListener {
       transitions.refresh()
+      compositor?.preDraw()
       true
     }
     addView(editor)
@@ -275,6 +277,7 @@ public class NativiumView @JvmOverloads public constructor(
     Choreographer.getInstance().removeFrameCallback(frameCallback)
     removeCallbacks(dueWake)
     tracks.stop()
+    compositor?.stop()
     probe?.stop()
     network.cancelAll()
     images.cancelAll()
@@ -354,6 +357,7 @@ public class NativiumView @JvmOverloads public constructor(
       done(encode(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { draw(Canvas(it)) }))
       return
     }
+    compositor?.suspend()
     invalidate()
     Choreographer.getInstance().postFrameCallback {
       post {
@@ -363,6 +367,7 @@ public class NativiumView @JvmOverloads public constructor(
         val finish = { copied: Boolean ->
           if (!copied) draw(Canvas(bitmap))
           composite(bitmap)
+          compositor?.resume()
           done(encode(bitmap))
         }
         try {
@@ -622,6 +627,11 @@ public class NativiumView @JvmOverloads public constructor(
         accessibility.refresh()
       }
     }
+  }
+
+  override fun onDescendantInvalidated(child: View, target: View) {
+    super.onDescendantInvalidated(child, target)
+    compositor?.invalidated(target)
   }
 
   override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = accessibility.provider(NodeView.NONE, this)
