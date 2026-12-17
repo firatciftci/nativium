@@ -131,7 +131,7 @@ final class TextEngine {
     let isVertical = style.features.split(separator: ",").contains("vert=1")
     return SnMeasured(
       width: Float(width), ascent: Float(ascent), descent: Float(descent),
-      line_height: Float(ascent + descent + rawGap / scale),
+      line_height: Float(max(ascent + descent + rawGap / scale, contentHeight(resolved))),
       x_height: Float(xHeight),
       avg_char_width: Float(string.isEmpty ? averageWidth(resolved, fallback: xHeight) : 0),
       max_char_width: Float((CTFontGetAscent(resolved) * scale).rounded() / scale),
@@ -160,15 +160,22 @@ final class TextEngine {
     }
   }
 
-  private static let adjustedFamilies: Set<String> = ["Times", "Helvetica"]
+  private static let adjustedFamilies: Set<String> = ["times", "helvetica", "courier"]
 
   private func metrics(_ font: CTFont) -> (CGFloat, CGFloat, CGFloat) {
-    var ascent = CTFontGetAscent(font).rounded(.up)
-    let descent = CTFontGetDescent(font).rounded(.up)
-    if Self.adjustedFamilies.contains(CTFontCopyFamilyName(font) as String) {
-      ascent += ((ascent + descent) * 0.15).rounded(.up)
+    var ascent = CTFontGetAscent(font)
+    let descent = CTFontGetDescent(font)
+    if Self.adjustedFamilies.contains((CTFontCopyFamilyName(font) as String).lowercased()),
+      CTFontCopyAttribute(font, kCTFontURLAttribute) != nil
+    {
+      ascent += ((ascent + descent) * 0.15).rounded()
     }
-    return (ascent * scale, descent * scale, CTFontGetLeading(font).rounded(.up) * scale)
+    return (ascent.rounded() * scale, descent.rounded() * scale, CTFontGetLeading(font).rounded() * scale)
+  }
+
+  private func contentHeight(_ font: CTFont) -> CGFloat {
+    guard CTFontGetLeading(font) < 0 else { return 0 }
+    return ((CTFontGetAscent(font) + CTFontGetDescent(font)) * 64).rounded(.down) / 64
   }
 
   private func fonts(_ line: CTLine, fallback: CTFont) -> Array<CTFont> {
