@@ -1444,11 +1444,11 @@ withEventHandlers(SpeechRecognition, [
 idl(SpeechRecognition);
 
 function isSynthesisLinked(): boolean {
-  return Synthesis.supported && hasFamily("speech-synthesis");
+  return hasFamily("speech-synthesis") && Synthesis.supported;
 }
 
 function isRecognitionLinked(): boolean {
-  return Recognition.supported && hasFamily("speech-recognition");
+  return hasFamily("speech-recognition") && Recognition.supported;
 }
 
 export function speechVisibility(isHidden: boolean): void {

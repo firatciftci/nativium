@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Startup binds only the native modules of linked families
+
+- The old family checks read a module's `supported` before calling `hasFamily()`, a read that binds the native module and creates its host. Speech synthesis has no unit of its own, so on iOS even an app that never speaks created an `AVSpeechSynthesizer` while `installWindow()` ran. Creating it took 62 ms of the 79 ms in `installWindow()` on sn-ios. Speech synthesis, speech recognition, geolocation, contacts, and credentials now check `hasFamily()` first.
+- In alternating blocks of 3 launches (6 per build), the counter's first frame on sn-ios went from 360 to 293 ms. The engine's DOM module took 28 ms to evaluate, down from 83. On sn-android, evaluating the bundle went from 63 to 49 ms.
+- With the fix, `installServiceWorkers()` is the largest part of `installWindow()` left on iOS (11 ms). Its subscriptions to notifications, cookies, sync, background fetch, and push each bind their own module.
+- Two heavier apps were measured before the fix as release builds with startup marks (medians of 6 launches). On sn-ios, the SvelteKit app showed its first frame after 506 ms, and the corpus app after 514 ms; of that, dyld's launch work before `main` took 213 to 230 ms and the DOM module about 110 ms. On sn-android, the SvelteKit app took 220 ms (`am start -W` 248) and the corpus app 325 ms (361). Both evaluate their bundles in under 60 ms there. The corpus app waits 146 ms between the first frame callback and the drawn frame, against 56 ms for the SvelteKit app.
+
 ### 2026-12-16: Frameworks that load at launch on iOS
 
 - On sn-ios, the counter's release build took 811 ms from process start to its first frame (median of 6 launches). A hand-written UIKit counter took 163 ms. Most of the gap came before `main`: the counter reached its first static initializer after 641 ms, against 104 ms for the UIKit counter. When the UIKit counter linked the same system frameworks as the counter, it took 643 ms to get there. Linked one at a time, `PhotosUI`, `StoreKit`, and `AuthenticationServices` each added about 480 ms, `ContactsUI` and `Contacts` together about 70 ms, and the remaining 28 frameworks about 30 ms.
