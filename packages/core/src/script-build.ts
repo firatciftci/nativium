@@ -2,7 +2,7 @@ import type { Plugin } from "vite";
 import { build } from "vite";
 import { modulePath } from "./modules.ts";
 import { transformSpec } from "./native/generate-js.ts";
-import { parseSpec } from "./native/spec.ts";
+import { specModule, specOutput } from "./native/spec.ts";
 
 export const TARGET = "es2026";
 export const CSS_TARGET = "es2024";
@@ -33,15 +33,17 @@ export async function buildScript(
       {
         name: "nativium:worker-specs",
         enforce: "pre",
-        transform(code, id) {
-          const file = id.split("?", 1)[0] ?? id;
-          if (!file.endsWith(".native.ts")) return null;
-          const spec = parseSpec(file, code);
-          if (spec == null) return null;
+        async transform(code, id) {
+          const module = specModule(id, code);
+          if (module == null) return null;
+          const { spec } = module;
           return {
-            code: spec.workers
-              ? transformSpec(code, spec, "native", release == null)
-              : `import { relayModule } from ${JSON.stringify(RELAY)};\nexport default relayModule(${JSON.stringify(spec.name)});\n`,
+            code: await specOutput(
+              module,
+              spec.workers
+                ? transformSpec(module.code, spec, "native", release == null)
+                : `import { relayModule } from ${JSON.stringify(RELAY)};\nexport default relayModule(${JSON.stringify(spec.name)});\n`,
+            ),
             map: null,
           };
         },
