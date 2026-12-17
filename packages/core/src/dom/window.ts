@@ -39,6 +39,7 @@ import {
 } from "#web/audio-session";
 import {
   ClipboardEvent,
+  Clipboard as ClipboardInterface,
   ClipboardItem,
   DataTransfer,
   DataTransferItem,
@@ -64,7 +65,9 @@ import {
   screenOrientation,
 } from "#web/device";
 import { dialogs, installDialogHost } from "#web/dialogs";
+import { DOMStringList } from "#web/dom-string-list";
 import {
+  BeforeUnloadEvent,
   CompositionEvent,
   ContentVisibilityAutoStateChangeEvent,
   currentEvent,
@@ -80,6 +83,7 @@ import {
   KeyboardEvent,
   makePassiveByDefault,
   MediaQueryListEvent,
+  MessageEvent,
   MouseEvent,
   PageTransitionEvent,
   PointerEvent,
@@ -87,6 +91,7 @@ import {
   PromiseRejectionEvent,
   SnapEvent,
   SubmitEvent,
+  TextEvent,
   ToggleEvent,
   Touch,
   TouchEvent,
@@ -137,6 +142,7 @@ import {
   whenActivated,
 } from "#web/prerender";
 import { installRenderTiming, runScript } from "#web/rendering";
+import { reportingGlobals } from "#web/reporting";
 import { installSensors, sensorsVisibility } from "#web/sensors";
 import {
   installServiceWorkers,
@@ -195,6 +201,16 @@ import {
   navigationGlobals,
   persistPageState,
 } from "./navigation.ts";
+import {
+  isKeyboardOverlaid,
+  keyboardGeometry,
+  MimeType,
+  MimeTypeArray,
+  navigatorMembers,
+  Plugin,
+  PluginArray,
+  VirtualKeyboard,
+} from "./navigator-members.ts";
 import { onPrintMedia, printDocument } from "./print.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
@@ -204,12 +220,19 @@ import { installStorageEvents } from "./storage-events.ts";
 import { DOMStringMap } from "./string-map.ts";
 import { installStyleMaps } from "./style-map.ts";
 import { computedStyle } from "./style.ts";
-import "./inline-handlers.ts";
 import { installStyleSheets } from "./stylesheet.ts";
+import "./inline-handlers.ts";
 import { installSvg } from "./svg-dom.ts";
 import { DOMTokenList } from "./token-list.ts";
 import { installTraversal } from "./traversal.ts";
 import { ValidityState } from "./validity-state.ts";
+import {
+  BarProp,
+  CrashReportContext,
+  External,
+  installAliases,
+  installWindowMembers,
+} from "./window-members.ts";
 import {
   fireOnWindow,
   watchWindowListeners,
@@ -593,7 +616,7 @@ function scrollPosition(axis: "x" | "y"): number {
   return slots(html).scrollPosition[axis];
 }
 
-const keyboard = { inset: 0 };
+const keyboard = { inset: 0, reported: 0 };
 
 class VisualViewport extends EventTarget {
   declare onresize: ((event: Event) => void) | null;
@@ -640,22 +663,16 @@ idl(VisualViewport);
 const visualViewport = new VisualViewport(INTERNAL);
 
 export function keyboardChanged(inset: number): void {
-  if (inset === keyboard.inset) return;
-  keyboard.inset = inset;
+  if (inset === keyboard.reported) return;
+  keyboard.reported = inset;
+  const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
   keyboardMoved(inset);
-  const event = new Event("resize");
-  trust(event);
-  dispatch(visualViewport, event);
-}
-
-export function viewportResized(): void {
-  if (didOrientationChange()) orientationChanged();
-  const angle = orientation();
-  if (angle !== lastOrientation.angle) {
-    lastOrientation.angle = angle;
-    fireOnWindow(new Event("orientationchange"));
+  if (isKeyboardOverlaid()) {
+    keyboard.inset = 0;
+    keyboardGeometry(width, height, inset);
+    return;
   }
-  fireOnWindow(new Event("resize"));
+  keyboard.inset = inset;
   const event = new Event("resize");
   trust(event);
   dispatch(visualViewport, event);
@@ -684,7 +701,10 @@ function navigatorMember(key: string, value: unknown): PropertyDescriptor {
       args,
     );
   };
-  Object.defineProperty(method, "name", { value: key });
+  Object.defineProperties(method, {
+    name: { value: key },
+    length: { value: Reflect.get(value as object, "length") as number },
+  });
   return {
     value: method,
     writable: true,
@@ -782,26 +802,85 @@ class Navigator {
 
 idl(Navigator);
 
+function screenSize(): [number, number] {
+  const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
+  return [width, height];
+}
+
 class Screen extends EventTarget {
+  declare onchange: ((event: Event) => void) | null;
+
   constructor(token?: symbol) {
     super();
     if (token !== INTERNAL) throw illegalConstructor("Screen");
   }
 
+  get availWidth(): number {
+    return screenSize()[0];
+  }
+
+  get availHeight(): number {
+    return screenSize()[1];
+  }
+
   get width(): number {
-    return nativeHost()?.viewport?.()[0] ?? 0;
+    return screenSize()[0];
   }
 
   get height(): number {
-    return nativeHost()?.viewport?.()[1] ?? 0;
+    return screenSize()[1];
+  }
+
+  get colorDepth(): number {
+    return 24;
+  }
+
+  get pixelDepth(): number {
+    return 24;
+  }
+
+  get availLeft(): number {
+    return 0;
+  }
+
+  get availTop(): number {
+    return 0;
   }
 
   get orientation(): ScreenOrientation {
     return screenOrientation();
   }
+
+  get isExtended(): boolean {
+    return false;
+  }
 }
 
+withEventHandlers(Screen, ["change"]);
 idl(Screen);
+
+const screen = new Screen(INTERNAL);
+const lastScreen = { size: [0, 0] };
+
+export function viewportResized(): void {
+  const size = screenSize();
+  if (size.some((value, index) => value !== lastScreen.size[index])) {
+    lastScreen.size = size;
+    const event = new Event("change");
+    trust(event);
+    dispatch(screen, event);
+  }
+  if (didOrientationChange()) orientationChanged();
+  const angle = orientation();
+  if (angle !== lastOrientation.angle) {
+    lastOrientation.angle = angle;
+    fireOnWindow(new Event("orientationchange"));
+  }
+  fireOnWindow(new Event("resize"));
+  const event = new Event("resize");
+  trust(event);
+  dispatch(visualViewport, event);
+}
 
 export function windowInterface(
   documentOf: () => SNDocument,
@@ -1014,6 +1093,7 @@ export function installWindow(): void {
   });
   didOrientationChange();
   lastOrientation.angle = orientation();
+  lastScreen.size = screenSize();
   getter("orientation", orientation);
   define("document", document);
   define("location", location);
@@ -1065,6 +1145,10 @@ export function installWindow(): void {
     ...installStorageManager(),
     ...installPermissions(),
     ...navigatorGamepad(),
+    ...navigatorMembers({
+      fetch: Reflect.get(globalThis, "fetch"),
+      baseURL: () => document.baseURI,
+    }),
   });
   Object.defineProperties(fields, {
     ...Object.getOwnPropertyDescriptors(installDevice()),
@@ -1083,13 +1167,17 @@ export function installWindow(): void {
     }),
   });
   define("navigator", new Navigator(INTERNAL, fields));
+  installWindowMembers({
+    origin: () => location.origin,
+    navigator: () => Reflect.get(globalThis, "navigator"),
+  });
   Object.defineProperties(
     globalThis,
     Object.getOwnPropertyDescriptors(installSpeech()),
   );
   installWebAssembly();
   installUpdates();
-  define("screen", new Screen(INTERNAL));
+  define("screen", screen);
   readScale();
   Object.defineProperty(globalThis, "devicePixelRatio", {
     get: () => readScale() ?? 1,
@@ -1181,6 +1269,15 @@ export function installWindow(): void {
     makePassiveByDefault(root);
   const globals = {
     Window,
+    BarProp,
+    CrashReportContext,
+    DOMStringList,
+    External,
+    MimeType,
+    MimeTypeArray,
+    Plugin,
+    PluginArray,
+    VirtualKeyboard,
     ...interfaceGlobals(),
     Event,
     CustomEvent,
@@ -1189,6 +1286,8 @@ export function installWindow(): void {
     WheelEvent,
     DragEvent,
     CompositionEvent,
+    TextEvent,
+    BeforeUnloadEvent,
     PromiseRejectionEvent,
     StorageEvent,
     PointerEvent,
@@ -1206,14 +1305,17 @@ export function installWindow(): void {
     HashChangeEvent,
     PageTransitionEvent,
     SecurityPolicyViolationEvent,
+    ...reportingGlobals,
     ...navigationGlobals,
     ErrorEvent,
     EventTarget,
+    MessageEvent,
     ToggleEvent,
     ContentVisibilityAutoStateChangeEvent,
     UserActivation,
     ...canvasWindowGlobals,
     ...mediaWindowGlobals,
+    Clipboard: ClipboardInterface,
     ClipboardEvent,
     ClipboardItem,
     DataTransfer,
@@ -1243,6 +1345,7 @@ export function installWindow(): void {
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
   speechAliases();
+  installAliases();
   if (host == null) return;
   installPrerender(host, () => relativeTime(rawTime()), {
     visible: () => {

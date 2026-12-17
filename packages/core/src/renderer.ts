@@ -130,6 +130,7 @@ import Device from "./web/device.native.ts";
 import Editor from "./web/editor.native.ts";
 import {
   accelerator,
+  BeforeUnloadEvent,
   CompositionEvent,
   consumeActivation,
   ContentVisibilityAutoStateChangeEvent,
@@ -149,6 +150,7 @@ import {
   int32,
   isHandlerProperty,
   KeyboardEvent,
+  legacyEvent,
   LISTENER_CHANGED,
   MessageEvent,
   MouseEvent,
@@ -158,6 +160,7 @@ import {
   scroll,
   setShadows,
   SubmitEvent,
+  TextEvent,
   ToggleEvent,
   Touch,
   TouchEvent,
@@ -181,8 +184,8 @@ import Storage from "./web/storage.native.ts";
 import System from "./web/system.native.ts";
 import { trustedString } from "./web/trusted-types.ts";
 
-const LEGACY_EVENTS = new Map<string, typeof Event | string>([
-  ["beforeunloadevent", "BeforeUnloadEvent"],
+const LEGACY_EVENTS = new Map<string, object | string>([
+  ["beforeunloadevent", BeforeUnloadEvent],
   ["compositionevent", CompositionEvent],
   ["customevent", CustomEvent],
   ["devicemotionevent", "DeviceMotionEvent"],
@@ -200,7 +203,7 @@ const LEGACY_EVENTS = new Map<string, typeof Event | string>([
   ["mouseevents", MouseEvent],
   ["storageevent", "StorageEvent"],
   ["svgevents", Event],
-  ["textevent", "TextEvent"],
+  ["textevent", TextEvent],
   ["touchevent", TouchEvent],
   ["transitionevent", "TransitionEvent"],
   ["uievent", UIEvent],
@@ -5132,7 +5135,8 @@ export class SNDocument extends EventTarget {
         `Failed to execute 'createEvent' on 'Document': The provided event type ('${text}') is invalid.`,
         "NotSupportedError",
       );
-    const event = Reflect.construct(type, [""]) as Event;
+    const event =
+      legacyEvent(found) ?? (Reflect.construct(type, [""]) as Event);
     eventSlot(event).isInitialized = false;
     return event;
   }
@@ -9292,10 +9296,13 @@ function createEvent(type: string, fired: FireInit): Event {
       });
     }
     case "pointer": {
+      const pointerInit = { ...init, pointerType: "touch", isPrimary: true };
+      if (type !== "pointermove") return new PointerEvent(type, pointerInit);
+      const coalesced = new PointerEvent(type, pointerInit);
+      trust(coalesced);
       return new PointerEvent(type, {
-        ...init,
-        pointerType: "touch",
-        isPrimary: true,
+        ...pointerInit,
+        coalescedEvents: [coalesced],
       });
     }
     case "mouse": {
@@ -10948,7 +10955,12 @@ function accessibilityClick(target: SNElement): void {
 }
 
 function setControlValue(element: SNElement, value: string): void {
-  element.value = value;
+  Reflect.set(
+    Object.getPrototypeOf(element) as object,
+    "value",
+    value,
+    element,
+  );
   slots(element).isUserEdited = true;
   fire(element, "input", { bubbles: true });
   fireChange(element);

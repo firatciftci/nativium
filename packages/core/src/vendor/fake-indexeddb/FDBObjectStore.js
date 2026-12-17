@@ -319,8 +319,8 @@ class FDBObjectStore {
     // Save for rollbackLog
     const indexNames = [...this.indexNames];
     const index = new Index(this._rawObjectStore, name, keyPath, multiEntry, unique);
-    this.indexNames._push(name);
-    this.indexNames._sort();
+    this._indexNames._push(name);
+    this._indexNames._sort();
     this.transaction._createdIndexes.add(index);
     this._rawObjectStore.rawIndexes.set(name, index);
     index.initialize(this.transaction); // This is async by design
@@ -368,8 +368,8 @@ class FDBObjectStore {
     this.transaction._rollbackLog.push(() => {
       rawIndex.deleted = false;
       this._rawObjectStore.rawIndexes.set(rawIndex.name, rawIndex);
-      this.indexNames._push(rawIndex.name);
-      this.indexNames._sort();
+      this._indexNames._push(rawIndex.name);
+      this._indexNames._sort();
     });
     this._indexNames = new FakeDOMStringList(...Array.from(this.indexNames).filter(indexName => {
       return indexName !== name;

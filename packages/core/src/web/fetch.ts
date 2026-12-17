@@ -282,6 +282,21 @@ function bytesOf(body: Exclude<BodyInit, ReadableStream | null>): {
   return { bytes: encoder.encode(body), type: "text/plain;charset=UTF-8" };
 }
 
+export function beaconBody(
+  data: unknown,
+): { bytes: Uint8Array<ArrayBuffer>; type: string | null } | null {
+  if (isStream(data)) return null;
+  if (data == null) return { bytes: new Uint8Array(0), type: null };
+  return bytesOf(
+    data instanceof URLSearchParams ||
+      data instanceof FormData ||
+      data instanceof Blob ||
+      isBufferSource(data)
+      ? data
+      : String(data),
+  );
+}
+
 function isStream(value: unknown): value is ReadableStream<Uint8Array> {
   if (!isPartLoaded("streams")) return false;
   if (value instanceof part("streams").ReadableStream) return true;

@@ -476,6 +476,16 @@
       "Image \"\" text=\"Visits\"",
       "View \"\" text=\"Monday\"",
       "EditText \"\" hint=\"Search countries\" [clickable focusable]",
+      "EditText \"\" hint=\"New note Write a note\" [clickable focusable]",
+      "EditText \"\" hint=\"Search notes Search\" [clickable focusable]",
+      "ListView \"\"",
+      "View \"\" text=\"• \"",
+      "TextView \"\" text=\"Water is H\"",
+      "View \"\" text=\"2\"",
+      "TextView \"\" text=\"O\"",
+      "ListView \"\"",
+      "View \"\" text=\"• \"",
+      "TextView \"\" text=\"Apples\"",
       "TextView \"\" text=\"End\""
     ],
     "live": [

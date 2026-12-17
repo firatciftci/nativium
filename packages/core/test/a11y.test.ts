@@ -84,6 +84,28 @@ it("steps ranges, sets values, and toggles disclosure", async () => {
   await app.destroy();
 });
 
+it("sets a value the way an edit does, past a setter defined on the element", async () => {
+  const app = launch(A11y);
+  const field = byClass(app, "field") as HTMLInputElement;
+  const native = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(field) as object,
+    "value",
+  );
+  const tracked: Array<string> = [];
+  Object.defineProperty(field, "value", {
+    configurable: true,
+    get: () => native?.get?.call(field) as string,
+    set: (next: string) => {
+      tracked.push(next);
+      native?.set?.call(field, next);
+    },
+  });
+  expect(app.act(field, "setValue", "typed")).toBe(true);
+  expect(tracked).toEqual([]);
+  expect(field.value).toBe("typed");
+  await app.destroy();
+});
+
 it("reports only changed nodes after an update", async () => {
   const app = launch(A11y);
   expect(a11yChanges(app).full).toBe(true);
