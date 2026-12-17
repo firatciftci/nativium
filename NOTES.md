@@ -4,6 +4,31 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Native components
+
+- Tier 2 elements render each platform's stock controls (SwiftUI or UIKit on iOS, Compose or Views on Android). Each idea gets one element, with platform attributes where a platform needs them. An element that exists on only one platform says so in its name.
+- No layer mirrors SwiftUI or Compose as elements, since axiom 1 rules out native-named elements. Apps reach any other native view through the authoring API, which our own elements are also built on.
+- Styling uses standard CSS only. Each element's docs list the properties it honors: the ones its stock control supports (`accent-color`, `color-scheme`, `font-size` with Dynamic Type, `color`, and `background-color` where the platform allows it). We invent no custom properties.
+- `appearance` picks the rendering. With `auto` (the default), iOS and Android show the stock control, and the web gets a headless skeleton: behavior, ARIA, keyboard, focus, and state, with parts exposed through `::part()` and `data-state` attributes and a baseline stylesheet that apps can drop. With `appearance: base`, the element is headless on every platform and the engine draws it from its HTML parts, so a custom design looks the same everywhere. The design follows the customizable select's `appearance: base-select`.
+- Native owns the chrome and HTML owns the content. Bars, swipe actions, and pull to refresh wrap ordinary HTML or attach to it instead of replacing it. Native views, which draw from pooled hosts, size themselves synchronously in the core's layout pass. Each element is linked only when an app uses it.
+- HTML that mobile browsers already draw as native UI gets no new element, because we match the browser instead. That covers the switch, `<select>`, the date and time inputs, color, file, `<progress>`, `<meter>`, `<details>`, `<dialog>`, and popovers.
+- For 1.0:
+  - a navigation bar with large titles, the back button's history menu, bar items, and search.
+  - a tab bar with badges, minimize on scroll, the bottom accessory, a search tab, and a navigation rail on wide Android screens.
+  - a toolbar, a search field, and a split view.
+  - list styles and form rows, swipe actions, pull to refresh, and context menus with a preview.
+  - stock buttons and icon buttons, a segmented control, a stepper, and a confirmation dialog.
+  - toasts and snackbars (iOS uses a documented `base` rendering, since it has no stock toast).
+  - icons from SF Symbols and Material Symbols.
+  - the Android floating action button and the Sign in with Apple button.
+- After 1.0, as apps ask for them:
+  - a pager with a page indicator, a keyboard toolbar, list edit mode, chips, split and toggle button groups, and a carousel.
+  - date picker styles, a calendar view, a wheel picker, a gauge, tips, a paste button, and payment buttons.
+  - glass and Material surfaces, an inspector, a full-screen cover, a navigation drawer, and a section index.
+  - maps, charts, a camera preview, a PDF view, 3D, and Live Text.
+  - system surfaces: widgets, Live Activities, quick actions, App Intents, and notification actions.
+- Prior art checked: Expo UI (https://docs.expo.dev/versions/latest/sdk/ui/), which has SwiftUI, Jetpack Compose, and universal layers that each need a `Host`. The others are Exact (https://exact.expo.dev/), Calf (https://github.com/MohamedRejeb/Calf), NativeComposeKit, Skip (https://skip.dev/docs/modules/skip-ui/), Lynx, Valdi, Zeego, and Expo Router's native tabs.
+
 ### 2026-12-17: Interactive back gestures
 
 - The iOS left-edge swipe is interactive. `BackSwipe` moves the page's views with the finger over a snapshot of the previous entry, which sits 30 percent of the width to the left and slides in, with a dimming layer and an edge shadow as in UINavigationController's pop. Letting go past halfway, or flicking right faster than 250 points a second, calls `back` with `isAnimated` and settles with UIKit's default spring (`springDuration: 0.5, bounce: 0`) at the finger's speed. Anything else settles back and fires nothing. The host takes a snapshot of each entry with `snapshotView(afterScreenUpdates:)` as the history step changes, keeps the six newest, and drops them on a memory warning. Without one, it shows the page's canvas color, as Safari does when it has no usable snapshot. The snapshot stays until the next frame the engine applies after the swipe, with a 3-second limit.
@@ -18,6 +43,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `:autofill` and `:-webkit-autofill` match a field after Android's autofill service fills it (`TextField.autofill` sends an `autofill` action) and stop matching when its value changes or the form resets, as in Chrome. iOS gives apps no signal when it fills a field, which is why they never match there.
 - Android calls `AutofillManager.commit()` when a form submits, so that the autofill service can offer to save new credentials. When the app cancels `submit`, the engine commits once the form leaves the document or the URL changes, which covers a sign-in through `fetch` as Chrome's same-document and form-removal heuristics do.
 - A Face ID mismatch on a protected read keeps the system's "Try Face ID Again" and "Cancel" prompt up, as every iOS app does. Cancel rejects the read at once with `NotAllowedError`.
+
 ### 2026-12-16: encoded transforms
 
 - `RTCRtpScriptTransform` runs on libwebrtc's `FrameTransformerInterface`, as Chromium does. Each sender and receiver gets one relay, which `SetFrameTransformer` installs the first time a transform is set. Clearing the transform makes the relay's callbacks short-circuit, so frames skip it until a new transform is set. A cleared video sender also asks its encoder for a key frame.
@@ -43,6 +69,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `--lan` prints a QR code (made with uqr, MIT) of `nativium-dev://connect?url=<server>`. Both dev apps register the `nativium-dev` scheme, switch to the server in the link, and remember the last server, so opening the app from its icon connects again. The Android DevActivity is `singleTask`, so that a link reaches the running activity. If one iPhone has the dev apps of two projects, iOS picks one of them for the scheme.
 - Prior art checked: Expo development builds (expo-dev-client) encode `exp+<slug>://expo-development-client/?url=<manifest>` in the QR code (`{scheme}://?__expo_url=` since SDK 58). They connect over the LAN by default, offer `--tunnel` through a public relay, and show a launcher that lists the servers on the network. `expo run:ios --device` signs with the team it finds in the keychain. The React Native CLI bakes the Mac's IP address into debug builds. We took the per-app link and the keychain team. We skipped the public tunnel, because relaying a user's source through a server isn't ours to run, and we left server discovery to the QR code and the remembered server.
 - `pnpm dev:check ios|android` is the owner's check on a real phone. It starts `nativium dev --on <phone> --lan` in `tools/dev-check` and checks that the app renders, that a hot update applies without a reload, and that the QR link connects over Wi-Fi. It also checks that reopening the app connects again. Under heavy.ts on sn-ios and sn-android, the same script runs on the simulator or emulator and opens the link with `simctl openurl` or `am start -a android.intent.action.VIEW` in place of the camera.
+
 ### 2026-12-17: Startup binds only the native modules of linked families
 
 - The old family checks read a module's `supported` before calling `hasFamily()`, a read that binds the native module and creates its host. Speech synthesis has no unit of its own, so on iOS even an app that never speaks created an `AVSpeechSynthesizer` while `installWindow()` ran. Creating it took 62 ms of the 79 ms in `installWindow()` on sn-ios. Speech synthesis, speech recognition, geolocation, contacts, and credentials now check `hasFamily()` first.
@@ -59,6 +86,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - These numbers come from the simulator; the owner's phone will show whether the three frameworks cost as much on a device.
 - Prior art checked: Apple's launch-time guidance (load fewer dynamic libraries and defer work until it's needed), React Native 0.76, which made native modules load lazily, and Expo's guide to startup metrics, which names unused native modules as a launch cost.
 - `pnpm dev:check ios|android` is the owner's check on a real phone. It starts `nativium dev --on <phone> --lan` in `tools/dev-check` and checks that the app renders, that a hot update applies without a reload, that Chrome DevTools can inspect the app, and that the QR link connects over Wi-Fi. It also checks that reopening the app connects again. The same script runs on the simulator or emulator under heavy.ts on sn-ios and sn-android. On iOS, it passes the link to the dev app as the `-nativiumLink` launch argument, because `simctl openurl` stops at an "Open in" prompt. On Android, it opens the link with `am start -a android.intent.action.VIEW`.
+
 ### 2026-12-17: SVG shapes with listeners
 
 - An untitled SVG shape with a click listener (`rect`, `circle`, `path`, and the other basic shapes, or `use`) is a `graphics-symbol` in the core, as in Chromium. iOS exposes it as an image, as Safari does, and Android keeps an unnamed one out of the reading order, as Chrome does.
