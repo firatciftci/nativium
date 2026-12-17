@@ -126,7 +126,7 @@ export function devServer(
 }
 
 const ANNOUNCE = `data:text/javascript,${encodeURIComponent(
-  'import { Server } from "node:net"; const { listen } = Server.prototype; Server.prototype.listen = function (...args) { this.once("listening", () => { console.log("Listening on http://127.0.0.1:" + this.address().port + "/"); }); return listen.apply(this, args); };',
+  'import { Server } from "node:net"; const { listen } = Server.prototype; Server.prototype.listen = function (...args) { this.once("listening", () => { const address = this.address(); if (typeof address === "object" && address != null) console.log("Listening on http://127.0.0.1:" + address.port + "/"); }); return listen.apply(this, args); };',
 )}`;
 
 export function webServer(

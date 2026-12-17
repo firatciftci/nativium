@@ -31,7 +31,11 @@ async function hydrated(run: (code: string) => unknown): Promise<void> {
   );
 }
 
-export type AstroOrigin = { script: string; args: Array<string> };
+export type AstroOrigin = {
+  script: string;
+  args: Array<string>;
+  isAnnounced: boolean;
+};
 
 export function testAstro(name: string, origin: AstroOrigin): void {
   const root = fileURLToPath(
@@ -78,7 +82,7 @@ export function testAstro(name: string, origin: AstroOrigin): void {
     const { child, output, started } = webServer(app, origin.args, {
       script: path.join(app, origin.script),
       variables: { PORT: "0", HOST: "127.0.0.1" },
-      isAnnounced: true,
+      isAnnounced: origin.isAnnounced,
     });
     let host: HeadlessHost | null = null;
     try {
