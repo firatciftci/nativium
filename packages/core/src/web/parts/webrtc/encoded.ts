@@ -172,6 +172,24 @@ function createFrame(
   return frame;
 }
 
+function emptyFrame(
+  isVideo: boolean,
+): RTCEncodedVideoFrame | RTCEncodedAudioFrame {
+  const slot: FrameSlot = {
+    handle: 0,
+    isVideo,
+    owner: null,
+    counter: 0,
+    data: detachedBuffer(),
+    metadata: isVideo ? {} : { contributingSources: [] },
+    type: "empty",
+    isConsumed: true,
+  };
+  return isVideo
+    ? new RTCEncodedVideoFrame(TOKEN, slot)
+    : new RTCEncodedAudioFrame(TOKEN, slot);
+}
+
 function readNative(
   handle: number,
 ): { isVideo: boolean; parsed: Parsed } | null {
@@ -417,7 +435,7 @@ export class RTCEncodedVideoFrame {
   }
 
   get timestamp(): number {
-    return Number(slotOf(frameSlots, this).metadata.rtpTimestamp);
+    return Number(slotOf(frameSlots, this).metadata.rtpTimestamp ?? 0);
   }
 
   get data(): ArrayBuffer {
@@ -450,7 +468,7 @@ export class RTCEncodedAudioFrame {
   }
 
   get timestamp(): number {
-    return Number(slotOf(frameSlots, this).metadata.rtpTimestamp);
+    return Number(slotOf(frameSlots, this).metadata.rtpTimestamp ?? 0);
   }
 
   get data(): ArrayBuffer {
@@ -480,17 +498,15 @@ for (const [name, isVideo] of [
     name,
     matches: (value) => frameSlots.get(value)?.isVideo === isVideo,
     unstorable: `An ${name} cannot be serialized for storage.`,
-    refuse: (value) =>
-      slotOf(frameSlots, value).isConsumed
-        ? `${name} object could not be cloned because it has been consumed.`
-        : null,
     clone: (value) => {
       const slot = slotOf(frameSlots, value);
+      if (slot.isConsumed) return [0];
       syncData(slot);
       webrtcWire().number(slot.handle).call(OP.retainFrame);
       return [slot.handle];
     },
     create: ([handle = 0]) => {
+      if (handle === 0) return emptyFrame(isVideo);
       const found = readNative(handle);
       if (found == null)
         throw new DOMException(
