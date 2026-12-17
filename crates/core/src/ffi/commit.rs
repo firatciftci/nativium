@@ -277,13 +277,7 @@ fn reused<T: ?Sized>(
         .and_then(part)
 }
 
-fn data_of(
-    core: &mut Core,
-    frames: &Frames,
-    node: &mut SnNode,
-    previous: Option<&SnNodeData>,
-) -> SnNodeData {
-    let id = node.id;
+fn own(node: &mut SnNode) -> Vec<Box<str>> {
     let mut strings = Vec::new();
     node.tag = keep(&mut strings, node.tag);
     node.text = keep(&mut strings, node.text);
@@ -292,6 +286,17 @@ fn data_of(
     node.font.features = keep(&mut strings, node.font.features);
     node.placeholder_font.family = keep(&mut strings, node.placeholder_font.family);
     node.placeholder_font.features = keep(&mut strings, node.placeholder_font.features);
+    strings
+}
+
+fn data_of(
+    core: &mut Core,
+    frames: &Frames,
+    node: &SnNode,
+    strings: Vec<Box<str>>,
+    previous: Option<&SnNodeData>,
+) -> SnNodeData {
+    let id = node.id;
     let keys = [
         node.effects_key,
         node.svg,
@@ -454,11 +459,12 @@ pub fn commit(
         frames.collect(core);
         out.nodes = frames.nodes.clone();
         out.data.reserve(out.nodes.len());
-        for node in &mut out.nodes {
+        let owned: Vec<Vec<Box<str>>> = out.nodes.iter_mut().map(own).collect();
+        for (node, strings) in out.nodes.iter().zip(owned) {
             let previous = committed
                 .as_deref()
                 .and_then(|committed| committed.nodes.get(&node.id).cloned());
-            let data = Arc::new(data_of(core, frames, node, previous.as_deref()));
+            let data = Arc::new(data_of(core, frames, node, strings, previous.as_deref()));
             if let Some(committed) = committed.as_deref_mut() {
                 committed.nodes.insert(node.id, data.clone());
             }
