@@ -4,6 +4,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Shorter route, list, and dialog tasks
+
+- `tools/long-tasks` is a SvelteKit app that stands in for the three tasks of a real app: a route change to a page of 90 sections with masked text inside a view transition, a search that inserts up to 50 matches, and a dialog with 48 checkboxes that opens with `fly` and `fade`. Release builds run on sn-ios and sn-android, with the web build running in Chrome on the same emulator.
+- Profiles came from `sample` on iOS, simpleperf on Android, and the V8 profiler with its optimizing tiers turned off on the headless host.
+- The core compared mask signatures by formatting a `Debug` string for every masked element on every update. It now compares the values themselves and formats only when it renders a new mask.
+- `cloneNode` and `importNode` ran the full insertion steps for every copied child. A copy is never connected while it is built, so no observer, range, custom element reaction, or style sheet can see it. Its children are now linked into it directly.
+- Painting the text selection flushed with a settle, which ran style and layout in the middle of a task. That flush now skips the settle, as the selector queries already do; an empty selection also makes no geometry query.
+- iOS captured the old state of a view transition by rendering the layer tree on the CPU, which took about 40 ms for a full screen in the simulator. When the capture hides no named element and keeps full opacity, it now uses `drawHierarchy(in:afterScreenUpdates:)`, which asks the render server for the pixels (on sn-ios, `pnpm device-paint` gives the same pixels as before). Captures that hide named elements keep the CPU path.
+- Results (medians of 3 to 6 runs): on sn-ios, the route change's long task went from 105 ms to 78 ms. On sn-android, before the iOS capture change, the route change went from 100 ms to 88 ms, and the UI thread's time over the whole route change went from 360 ms to 300 ms. Times fell from 40 ms to 30 ms for the list insert and from 50 ms to 35 ms for the dialog open. Chrome on the same emulator spends 99 to 142 ms on the route change, with no task over 32 ms, 7 to 13 ms on the list insert, and 15 to 45 ms on the dialog open.
+- Still open: a live view-transition capture redraws the whole viewport on every frame while any animation runs, which cost iOS more UI-thread time than the old-state capture did. Android still draws view-transition captures in software. Most of the time in the list insert goes to our DOM layer running in the Hermes interpreter, where creating and inserting a node costs several times what Svelte's own code does.
+
 ### 2026-12-17: Native styling in CSS
 
 - Native styling uses standard CSS and the browsers' own extensions, with no CSS functions or properties of our own. NativeWind adds `platformColor()`, `hairlineWidth()`, `pixelRatio()`, `fontScale()`, `elevation-*`, `ripple-*`, and corner utilities because React Native has no CSS engine. Each of those has a standard form here: semantic colors, `0.5px` borders, `resolution` media queries, `rem` that follows the system text size, `box-shadow` and Material surfaces, the stock controls of native components, and `corner-shape`.
@@ -12,6 +23,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Standard CSS that matters most in a native app gets a 1.0 audit, with each feature checked against the platform setting it maps to: `prefers-reduced-transparency`, `prefers-contrast`, `inverted-colors`, `prefers-reduced-motion`, `color-gamut`, `dynamic-range`, `-webkit-touch-callout`, `-webkit-tap-highlight-color`, `overscroll-behavior`, `touch-action`, `env(keyboard-inset-*)`, `linear()` easing, and `@starting-style`.
 - The optional Tailwind preset is plain CSS: `@custom-variant` lines for `ios`, `android`, `native`, and `web` over the platform custom media, and `@theme` tokens for the semantic colors. None of it depends on Tailwind's own code.
 - Prior art checked: NativeWind v5 (https://www.nativewind.dev/v5/core-concepts/functions-and-directives and https://www.nativewind.dev/v5/customization/theme).
+
 ### 2026-12-17: Platform detection
 
 - `import.meta.env.NATIVIUM_PLATFORM` is `"ios"`, `"android"`, or `"web"`, and `import.meta.env.NATIVIUM_NATIVE` is a boolean that, like the others, works the same way in every Vite-based integration. Release builds and the web build replace them with literals, so the unused branches get removed. Because each platform's release is already its own build, the replacement costs nothing. In dev and headless, they read a runtime value from the connected host or the headless profile, because one dev server serves both devices at once.
@@ -19,6 +31,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - There are no per-platform export conditions until a real package needs them. Packages can branch on the constant instead, because dev would need a module graph per platform for them.
 - `navigator.userAgent` keeps Safari's and Chrome's strings with the `Nativium/` suffix, so that web libraries that look for iOS Safari still take the right branch.
 - The docs teach this order: feature detection, then native components, then container and viewport-segment queries, then native versus web. The OS check comes last and is for store rules and copy that names the platform.
+
 ### 2026-12-17: Plural rules from the CLDR that Chrome ships and from libicucore on iOS
 
 - FormatJS 7.2.1's plural data is CLDR 49, which no Chromium build ships yet. Chromium 159 (ICU 78) and current Chrome on Android use CLDR 48, so the plural table is now compiled from `cldr-core` 48.2.0 with `make-plural-compiler`, at build time in the Vite plugin. Compact exponents and plural ranges still come from FormatJS's data, since the 48-to-49 changes don't touch them. Compiled this way, the table gives the same categories as Chromium 159 in all 444 probes of every locale it supports, and `packages/core/test/intl-pairs.test.ts` compares every CLDR plural locale against Node's ICU 78.
@@ -37,6 +50,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `iso8601` is a calendar of its own rather than an alias of `gregory`. iOS reads its patterns from Apple's ICU. Android's ICU formats `iso8601` with Gregorian patterns, so the headless host and Android take the locale's Gregorian names, glue, and zone names, and use the root ISO 8601 patterns that Chromium uses. Those patterns are a table in `intl-data.ts`, read from Chromium 159 for every skeleton the runtime asks for, and they match Chrome 145 on Android. When the time styles use a different hour cycle from the locale's, the runtime ranks every time format, so the hour cycle can be swapped as in Chromium.
 - What remains on iOS: Safari keeps `-u-ca-islamic-rgsa` in `resolvedOptions().locale` while it formats with the Gregorian calendar, and the app drops the extension as ECMA-402 asks. On Android the remaining differences are the ones that Known differences already lists (Chrome's trimmed ICU data for non-Gregorian calendars) and four strings where Android's ICU is newer than Chrome's (the Arabic date-time glue and Thai short weekdays), which Chromium 159 shares with Android.
 - Prior art checked: V8 formats through ICU; Chrome 145 on Android bundles ICU 77-1 (Chromium's `third_party/icu` at the revision in DEPS) with trimmed calendar data, and Chromium 159 ships ICU 78. JavaScriptCore formats through the system libicucore, Apple's ICU 76 line on iOS 26. Hermes's own Intl calls `NSDateFormatter` on iOS and `android.icu` on Android. ICU's root locale defines the ISO 8601 patterns that Chrome uses.
+
 ### 2026-12-17: Presenting native components on the authoring API
 
 - The nine existing elements move onto the authoring API. Their Swift and Kotlin code leaves the hosts (`Overlays.swift`, `Overlays.kt`, and the menu code) and goes into `packages/ui/ios` and `packages/ui/android`, next to one `.native.ts` spec per element, so that an app links only the elements it imports. Each element extends `NativeElement`. Its skeleton, which the web and `appearance: base` use, is built on `<dialog>`, a popover, or the customizable select, as the web side already is.
