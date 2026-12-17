@@ -42,6 +42,8 @@ pub struct Env {
     pub reduced_motion: bool,
     pub more_contrast: bool,
     pub reduced_transparency: bool,
+    pub inverted_colors: bool,
+    pub high_dynamic_range: bool,
     pub safe_area: [f32; 4],
     pub scale: f32,
     pub profile: Profile,
@@ -84,6 +86,8 @@ impl Default for Env {
             reduced_motion: false,
             more_contrast: false,
             reduced_transparency: false,
+            inverted_colors: false,
+            high_dynamic_range: false,
             safe_area: [0.0; 4],
             scale: 1.0,
             mode: Mode::NoQuirks,
@@ -5495,18 +5499,23 @@ fn substitute_env(value: &str, env: &Env) -> String {
             Some(comma) => (inner[..comma].trim(), Some(inner[comma + 1..].trim())),
             None => (inner.trim(), None),
         };
-        let side = match name {
-            "safe-area-inset-top" => Some(0),
-            "safe-area-inset-right" => Some(1),
-            "safe-area-inset-bottom" => Some(2),
-            "safe-area-inset-left" => Some(3),
+        let px = |value: f32| format!("{}px", values::serialize_number(value));
+        let value = match name {
+            "safe-area-inset-top" | "safe-area-max-inset-top" => Some(px(env.safe_area[0])),
+            "safe-area-inset-right" | "safe-area-max-inset-right" => Some(px(env.safe_area[1])),
+            "safe-area-inset-bottom" | "safe-area-max-inset-bottom" => Some(px(env.safe_area[2])),
+            "safe-area-inset-left" | "safe-area-max-inset-left" => Some(px(env.safe_area[3])),
+            "keyboard-inset-top"
+            | "keyboard-inset-right"
+            | "keyboard-inset-bottom"
+            | "keyboard-inset-left"
+            | "keyboard-inset-width"
+            | "keyboard-inset-height" => Some(px(0.0)),
+            "preferred-text-scale" => Some(values::serialize_number(env.font_scale)),
             _ => None,
         };
-        match (side, fallback) {
-            (Some(side), _) => out.push_str(&format!(
-                "{}px",
-                values::serialize_number(env.safe_area[side])
-            )),
+        match (value, fallback) {
+            (Some(value), _) => out.push_str(&value),
             (None, Some(fallback)) => out.push_str(&substitute_env(fallback, env)),
             (None, None) => out.push_str("unset"),
         }
@@ -5539,6 +5548,7 @@ fn media_value(input: &mut Parser, env: &Env, ratio: bool) -> Option<MediaValue>
                 "enabled" => "enabled",
                 "initial-only" => "initial-only",
                 "none" => "none",
+                "inverted" => "inverted",
                 "active" => "active",
                 "hover" => "hover",
                 "coarse" => "coarse",
@@ -5758,7 +5768,22 @@ fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
             }),
             false,
         ),
-        "dynamic-range" => (MediaValue::Ident("standard"), false),
+        "dynamic-range" => (
+            MediaValue::Ident(if env.high_dynamic_range {
+                "high"
+            } else {
+                "standard"
+            }),
+            false,
+        ),
+        "inverted-colors" if env.profile == Profile::Ios => (
+            MediaValue::Ident(if env.inverted_colors {
+                "inverted"
+            } else {
+                "none"
+            }),
+            false,
+        ),
         "update" => (
             MediaValue::Ident(if env.print { "none" } else { "fast" }),
             false,
@@ -5786,10 +5811,13 @@ fn media_truthy(value: MediaValue) -> bool {
 fn media_compare(actual: MediaValue, op: &str, value: MediaValue, name: &str) -> Option<bool> {
     let (a, b) = match (actual, value) {
         (MediaValue::Ident(a), MediaValue::Ident(b)) => {
-            let gamut = |ident: &str| ["srgb", "p3", "rec2020"].iter().position(|g| *g == ident);
-            if name == "color-gamut"
-                && let (Some(a), Some(b)) = (gamut(a), gamut(b))
-            {
+            let ranks: &[&str] = match name {
+                "color-gamut" => &["srgb", "p3", "rec2020"],
+                "dynamic-range" => &["standard", "high"],
+                _ => &[],
+            };
+            let rank = |ident: &str| ranks.iter().position(|g| *g == ident);
+            if let (Some(a), Some(b)) = (rank(a), rank(b)) {
                 return Some(op == "=" && b <= a);
             }
             return (!b.is_empty()).then_some(op == "=" && !a.is_empty() && a == b);

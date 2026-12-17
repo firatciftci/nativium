@@ -494,6 +494,19 @@ A staging build installs beside the production one when its app ID differs. The 
 - The optional Tailwind preset is plain CSS: `@custom-variant` lines for `ios`, `android`, `native`, and `web` over the platform custom media, and `@theme` tokens for the semantic colors. None of it depends on Tailwind's own code.
 - Prior art checked: NativeWind v5 (https://www.nativewind.dev/v5/core-concepts/functions-and-directives and https://www.nativewind.dev/v5/customization/theme).
 
+### 2026-12-17: line-height: normal on iOS
+
+- The iOS host computes `line-height: normal` from Core Text metrics, the same way WebKit's `Font::platformInit` does: `lround(ascent) + lround(descent) + lround(lineGap)`. Earlier, the host rounded each metric up, which made 13px system-ui 17px tall where Safari has 15px.
+- WebKit adds 15% of the ascent plus descent to the ascent of the local Times, Helvetica, and Courier fonts. The host does the same, except that it skips this for web fonts.
+- When a font's leading is negative (as in the `short` text styles and some text styles at accessibility sizes), Safari makes the line at least as tall as the unrounded ascent plus descent, floored to 1/64px. The host does the same.
+- We checked every `-apple-system-*` text style on sn-ios against Safari 27.3 at each content size category: 207 of 221 match exactly. The other 14, all at the largest sizes, are off by up to 1px.
+
+### 2026-12-17: Display media features and env() variables
+
+- `dynamic-range: high` matches when the display can show HDR. On iOS, the host reads `AVPlayer.eligibleForHDRPlayback`, the public form of the MediaToolbox check that Safari uses (`screenSupportsHighDynamicRange`). Android reads `Display.isHdr` the same way Chrome does. `high` implies `standard`, as `color-gamut` does. Safari on sn-ios, Chrome on sn-android, and the app all report `standard`.
+- `inverted-colors` exists only on the iOS profile, because Chromium doesn't ship it. It follows Smart Invert (`UIAccessibility.isInvertColorsEnabled`), the way Safari does, and on Android it stays an unknown feature, as in Chrome.
+- `env()` recognizes every variable that Chromium defines by default. The `keyboard-inset-*` variables are `0px` until the VirtualKeyboard API can overlay content. The `safe-area-max-inset-*` variables equal the current safe area, because an app's safe area doesn't change when it scrolls. `preferred-text-scale` is the system text scale, as in Chrome with `<meta name="text-scale" content="scale">`, because `rem` already follows the system text size here. The `titlebar-area-*` variables stay undefined, as on a phone.
+
 ### 2026-12-17: Tap highlight
 
 - Both hosts draw the tap highlight that `-webkit-tap-highlight-color` styles, each the way its platform's browser does. On press, the core picks the node and computes the shape (`Core::tap_highlight`, `sn_core_tap_highlight`) from the tree the host just hit-tested. The host then draws it in an overlay above the content.

@@ -2705,7 +2705,7 @@
     "media-feature:height": {"chromium":true,"bcd":true,"core":true,"status":"supported"},
     "media-feature:horizontal-viewport-segments": {"chromium":true,"bcd":true,"core":true,"status":"supported"},
     "media-feature:hover": {"chromium":true,"bcd":true,"core":true,"status":"supported"},
-    "media-feature:inverted-colors": {"chromium":false,"bcd":false,"core":false,"status":"unshipped"},
+    "media-feature:inverted-colors": {"chromium":false,"bcd":false,"core":true,"status":"extra"},
     "media-feature:monochrome": {"chromium":true,"bcd":true,"core":true,"status":"supported"},
     "media-feature:nav-controls": {"chromium":false,"bcd":null,"core":false,"status":"unshipped"},
     "media-feature:orientation": {"chromium":true,"bcd":true,"core":true,"status":"supported"},

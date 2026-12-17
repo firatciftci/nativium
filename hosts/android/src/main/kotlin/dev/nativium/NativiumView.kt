@@ -1425,6 +1425,7 @@ public class NativiumView @JvmOverloads public constructor(
       dark,
       reducedMotion,
       highContrast,
+      display?.isHdr == true,
       safeArea,
       resources.displayMetrics.density,
     )
