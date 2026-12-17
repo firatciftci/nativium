@@ -28,7 +28,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     nativeSetCacheDirectory(UnitCache.directory(view.context).path)
   }
 
-  private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
+  private var handle = nativeCreate(measured, DeviceName.value, baseURL, url, LocaleList.getDefault().toLanguageTags())
 
   init {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) nativePlayTracks(handle)
@@ -668,16 +668,6 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     }
 
     fun load() = Unit
-
-    private val deviceName: String by lazy {
-      val avd =
-        listOf("ro.boot.qemu.avd_name", "ro.kernel.qemu.avd_name").firstNotNullOfOrNull { property ->
-          runCatching {
-            ProcessBuilder("getprop", property).start().inputStream.bufferedReader().use { it.readText().trim() }
-          }.getOrNull()?.ifEmpty { null }
-        }
-      avd ?: Build.MODEL
-    }
   }
 }
 
