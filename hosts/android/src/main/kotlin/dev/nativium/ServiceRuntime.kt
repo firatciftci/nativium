@@ -140,6 +140,9 @@ internal class ServiceRuntime(private val context: Context, origin: String, priv
   @Keep
   fun serviceFinished() = finished()
 
+  @Keep
+  fun serviceBody(key: String, index: Int): ByteArray? = BackgroundFetches.bodyFile(context, key, index).takeIf { it.exists() }?.readBytes()
+
   private external fun nativeStart(options: String): Long
 
   private external fun nativeTerminate(handle: Long)
@@ -170,6 +173,7 @@ internal object LivePages {
 internal object ServiceWorkers {
   private const val PUSH = "nativium:push"
   private const val WORKERS = "nativium:service-workers"
+  private const val FETCHES = "nativium:background-fetch"
   private const val RUNTIME = "/__nativium/worker-runtime.js"
   private const val PUSH_LIMIT = 25L
   private const val WAKE_LIMIT = 240L
@@ -247,6 +251,20 @@ internal object ServiceWorkers {
       val options = options(context, registration, JSONObject().put("kind", "wake").put("scope", scope)) ?: continue
       run(context, origin, options, WAKE_LIMIT)
     }
+  }
+
+  fun backgroundFetch(context: Context, key: String, state: JSONObject) {
+    val origin = appOrigin(context)
+    val storage = Storage.of(context, "$origin cache")
+    val cache = JSONObject(storage.load())
+    val stored = list(cache, FETCHES).firstOrNull { it.optString("key") == key && !it.optBoolean("isDispatched") } ?: return
+    val scope = stored.optString("scope")
+    val registration = list(cache, WORKERS).firstOrNull { it.optString("scope") == scope } ?: return
+    val local = JSONObject().put("kind", "fetch").put("scope", scope).put("key", key).put("state", state)
+    val options = options(context, registration, local) ?: return
+    run(context, origin, options, WAKE_LIMIT)
+    val title = list(JSONObject(storage.load()), FETCHES).firstOrNull { it.optString("key") == key }?.optString("title") ?: return
+    BackgroundFetches.update(context, key, title)
   }
 
   private fun run(context: Context, origin: String, options: String, limit: Long) {
