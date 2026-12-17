@@ -435,6 +435,7 @@ export const PAINT_FIXTURES = [
   "MulticolHits",
   "MulticolPaint",
   "ScrollLayers",
+  "CornerShapeHits",
 ];
 export const SVG_PIXEL_DIFFERENCES: Record<string, Array<number>> = {
   Svg: [1, 2.625],

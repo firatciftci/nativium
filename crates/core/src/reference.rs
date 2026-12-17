@@ -8,6 +8,7 @@ use tiny_skia::{
 
 use crate::Core;
 use crate::canvas::text::{self as glyphs, FontSpec, TextRequest};
+use crate::contour;
 use crate::decoration::{self, Line, TextPaint};
 use crate::ffi::{
     self, SN_SVG_FILL, SN_SVG_IMAGE, SN_SVG_PAINT_COLOR, SN_SVG_PAINT_LINEAR, SN_SVG_PAINT_PATTERN,
@@ -444,6 +445,15 @@ impl Painter<'_> {
             self.root,
         );
         let radii = node.border_radius;
+        let shapes = node.corner_shape;
+        let shape = |insets: [f32; 4]| {
+            if contour::is_round(shapes) {
+                let (rect, radii) = inset(outer, radii, insets);
+                rounded(rect, radii)
+            } else {
+                contoured(outer, radii, shapes, insets)
+            }
+        };
         let w = node.border_width;
         let obscured = radii.iter().any(|&radius| radius > 0.0)
             && (0..4).all(|side| {
@@ -451,18 +461,18 @@ impl Painter<'_> {
                     && node.border_color[side].a >= 1.0
                     && !matches!(node.border_style[side], 1 | 2)
             });
-        let (fill, fill_radii) = if obscured {
+        let fill = if obscured {
             let fraction = if node.border_style.contains(&3) {
                 1.0 / 6.0
             } else {
                 0.5
             };
-            inset(outer, radii, w.map(|edge| edge * fraction))
+            w.map(|edge| edge * fraction)
         } else {
-            (outer, radii)
+            [0.0; 4]
         };
         if node.background.a > 0.0
-            && let Some(path) = rounded(fill, fill_radii)
+            && let Some(path) = shape(fill)
         {
             self.fill(&path, &solid(node.background), FillRule::Winding, matrix);
         }
@@ -473,12 +483,8 @@ impl Painter<'_> {
         let Some(&first) = sides.first() else {
             return;
         };
-        let (inner, inner_radii) = inset(outer, radii, w);
         let mut ring = PathBuilder::new();
-        for path in [rounded(outer, radii), rounded(inner, inner_radii)]
-            .into_iter()
-            .flatten()
-        {
+        for path in [shape([0.0; 4]), shape(w)].into_iter().flatten() {
             ring.push_path(&path);
         }
         let Some(ring) = ring.finish() else {
@@ -490,7 +496,56 @@ impl Painter<'_> {
             .iter()
             .all(|&side| node.border_style[side] == 0 && same(colors[side], colors[first]))
         {
-            self.fill(&ring, &solid(colors[first]), FillRule::EvenOdd, matrix);
+            if contour::is_round(shapes) {
+                self.fill(&ring, &solid(colors[first]), FillRule::EvenOdd, matrix);
+                return;
+            }
+            let inner = contour::inner_corners(outer, radii, shapes, w);
+            let [x, y, width, height] = outer;
+            let [top, right, bottom, left] = w;
+            let outer_points = [
+                [x, y],
+                [x + width, y],
+                [x + width, y + height],
+                [x, y + height],
+            ];
+            let inner_points = [
+                [x + left, y + top],
+                [x + width - right, y + top],
+                [x + width - right, y + height - bottom],
+                [x + left, y + height - bottom],
+            ];
+            for &side in &sides {
+                let mut low = [f32::INFINITY; 2];
+                let mut high = [f32::NEG_INFINITY; 2];
+                for corner in [(side + 2) % 4, (side + 3) % 4] {
+                    for [px, py] in [
+                        inner[corner][0],
+                        inner[corner][1],
+                        inner_points[corner],
+                        outer_points[corner],
+                    ] {
+                        low = [low[0].min(px), low[1].min(py)];
+                        high = [high[0].max(px), high[1].max(py)];
+                    }
+                }
+                let mut outside = PathBuilder::new();
+                if let Some(rect) =
+                    Rect::from_ltrb(x - 1.0, y - 1.0, x + width + 1.0, y + height + 1.0)
+                {
+                    outside.push_rect(rect);
+                }
+                if let Some(rect) = Rect::from_ltrb(low[0], low[1], high[0], high[1]) {
+                    outside.push_rect(rect);
+                }
+                let Some(outside) = outside.finish() else {
+                    continue;
+                };
+                let clip = self.mask_with(&[(outside, FillRule::EvenOdd, matrix)], false);
+                self.push(1.0, clip);
+                self.fill(&ring, &solid(colors[first]), FillRule::EvenOdd, matrix);
+                self.pop();
+            }
             return;
         }
         let clip = self.mask(&[(ring, FillRule::EvenOdd, matrix)]);
@@ -631,13 +686,11 @@ impl Painter<'_> {
                     let stripe = |part: f32| {
                         w.map(|edge| (edge * self.scale * part / 3.0).round() / self.scale)
                     };
-                    let (outer_third, outer_third_radii) = inset(outer, radii, stripe(1.0));
-                    let (inner_third, inner_third_radii) = inset(outer, radii, stripe(2.0));
                     for path in [
-                        rounded(outer, radii),
-                        rounded(outer_third, outer_third_radii),
-                        rounded(inner_third, inner_third_radii),
-                        rounded(inner, inner_radii),
+                        shape([0.0; 4]),
+                        shape(stripe(1.0)),
+                        shape(stripe(2.0)),
+                        shape(w),
                     ]
                     .into_iter()
                     .flatten()
@@ -650,14 +703,10 @@ impl Painter<'_> {
                 }
                 style => {
                     self.fill(&whole, &color, FillRule::Winding, matrix);
-                    let (middle, middle_radii) = inset(
-                        outer,
-                        radii,
-                        w.map(|edge| (edge * self.scale / 2.0).ceil() / self.scale),
-                    );
                     if style == 4
                         && node.border_inner_color[side].a > 0.0
-                        && let Some(path) = rounded(middle, middle_radii)
+                        && let Some(path) =
+                            shape(w.map(|edge| (edge * self.scale / 2.0).ceil() / self.scale))
                     {
                         let inner_color = solid(node.border_inner_color[side]);
                         self.fill(&path, &inner_color, FillRule::Winding, matrix);
@@ -1475,7 +1524,23 @@ impl Painter<'_> {
             node.height - top - bottom,
         ];
         let area = snapped(area, matrix, self.scale, self.root);
-        let shapes: Vec<_> = rounded(area, node.clip_radii)
+        let path = if contour::is_round(node.corner_shape) {
+            rounded(area, node.clip_radii)
+        } else {
+            let outer = snapped(
+                [0.0, 0.0, node.width, node.height],
+                matrix,
+                self.scale,
+                self.root,
+            );
+            contoured(
+                outer,
+                node.border_radius,
+                node.corner_shape,
+                node.clip_inset,
+            )
+        };
+        let shapes: Vec<_> = path
             .map(|path| (path, FillRule::Winding, matrix))
             .into_iter()
             .collect();
@@ -1799,6 +1864,21 @@ fn inset(
         ]
         .map(|radius| radius.max(0.0)),
     )
+}
+
+fn contoured(rect: [f32; 4], radii: [f32; 8], shapes: [f32; 4], insets: [f32; 4]) -> Option<Path> {
+    let mut builder = PathBuilder::new();
+    for segment in contour::path(rect, radii, shapes, insets) {
+        match segment {
+            contour::Segment::Move([x, y]) => builder.move_to(x, y),
+            contour::Segment::Line([x, y]) => builder.line_to(x, y),
+            contour::Segment::Cubic([x1, y1], [x2, y2], [x, y]) => {
+                builder.cubic_to(x1, y1, x2, y2, x, y);
+            }
+            contour::Segment::Close => builder.close(),
+        }
+    }
+    builder.finish()
 }
 
 pub(crate) fn rounded([x, y, width, height]: [f32; 4], radii: [f32; 8]) -> Option<Path> {

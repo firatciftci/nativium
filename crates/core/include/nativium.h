@@ -194,6 +194,13 @@ typedef struct {
 } SnRoundedDashes;
 
 typedef struct {
+  const uint8_t *verbs;
+  size_t verb_count;
+  const float *points;
+  size_t point_count;
+} SnContour;
+
+typedef struct {
   float from[2];
   float to[2];
   float width;
@@ -299,6 +306,7 @@ typedef struct {
   SnColor border_color[4];
   SnColor border_inner_color[4];
   float border_radius[8];
+  float corner_shape[4];
   uint8_t border_style[4];
   float padding[4];
   SnStr text;
@@ -732,6 +740,11 @@ SnRoundedDashes sn_rounded_dashes(bool dotted,
                                   const float *rect,
                                   const float *radii,
                                   float scale);
+
+SnContour sn_contour(const float *rect,
+                     const float *radii,
+                     const float *shapes,
+                     const float *insets);
 
 bool sn_dashed_side_clips(uint8_t side,
                           const float *widths,

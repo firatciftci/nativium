@@ -43,7 +43,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "Nativium";
-constexpr int STRIDE = 106;
+constexpr int STRIDE = 110;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -1753,6 +1753,7 @@ struct Host {
       out[93] = node.text_orientation | (node.pixelated ? 1 << 8 : 0) | (node.image_orientation << 9);
       for (int k = 0; k < 4; ++k) out[94 + k] = bits(node.clip_inset[k]);
       for (int k = 0; k < 8; ++k) out[98 + k] = bits(node.clip_radii[k]);
+      for (int k = 0; k < 4; ++k) out[106 + k] = bits(node.corner_shape[k]);
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       if (node.id == transitionRoot) put(i * SLOTS + 2, "::view-transition");
@@ -3989,6 +3990,28 @@ JNIEXPORT jobjectArray JNICALL Java_dev_nativium_BlobsKt_blobRead(JNIEnv* env, j
   env->DeleteLocalRef(type);
   env->DeleteLocalRef(data);
   env->DeleteLocalRef(object);
+  return out;
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_PaintKt_contour(JNIEnv* env, jclass, jfloatArray rect,
+                                                                  jfloatArray radii, jfloatArray shapes,
+                                                                  jfloatArray insets) {
+  float frame[4];
+  float corners[8];
+  float curves[4];
+  float edges[4];
+  env->GetFloatArrayRegion(rect, 0, 4, frame);
+  env->GetFloatArrayRegion(radii, 0, 8, corners);
+  env->GetFloatArrayRegion(shapes, 0, 4, curves);
+  env->GetFloatArrayRegion(insets, 0, 4, edges);
+  SnContour contour = sn_contour(frame, corners, curves, edges);
+  std::vector<float> data;
+  data.reserve(1 + contour.verb_count + contour.point_count * 2);
+  data.push_back(static_cast<float>(contour.verb_count));
+  for (size_t index = 0; index < contour.verb_count; ++index) data.push_back(contour.verbs[index]);
+  data.insert(data.end(), contour.points, contour.points + contour.point_count * 2);
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(data.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(data.size()), data.data());
   return out;
 }
 

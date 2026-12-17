@@ -452,8 +452,8 @@ dialog:popover-open {
   overlay: auto !important;
 }
 
-::backdrop {
-  display: block;
+dialog:modal::backdrop,
+[popover]:popover-open::backdrop {
   position: fixed;
   inset: 0;
 }
@@ -493,8 +493,8 @@ dialog:popover-open {
   border-color: rgba(118, 118, 118, 0.3);
 }
 
-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.1);
+dialog:modal::backdrop {
+  background-color: rgba(0, 0, 0, 0.1);
 }
 
 [popover]:popover-open::backdrop {
@@ -524,6 +524,8 @@ iframe:fullscreen {
 }
 
 :not(:root):fullscreen::backdrop {
+  position: fixed;
+  inset: 0;
   background: black;
 }
 
