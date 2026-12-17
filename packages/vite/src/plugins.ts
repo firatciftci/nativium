@@ -1069,7 +1069,11 @@ function native(
         hub.inspectors.listen(origin);
       });
       server.middlewares.use((request, response, next) => {
-        if (!hub.inspectors.serve(request, response, origin())) next();
+        if (
+          !hub.bounceSignIn(request, response) &&
+          !hub.inspectors.serve(request, response, origin())
+        )
+          next();
       });
       mirrorLoopback(server);
       server.middlewares.use(SOURCE_MAP_PATH, (request, response, next) => {

@@ -1,6 +1,8 @@
 import type { HostEnv } from "#host";
 
 export const HUB_PATH = "/__nativium";
+export const DEV_AUTH_SCHEME = "nativium-auth";
+export const AUTH_REPORTER = Symbol.for("nativium.auth");
 export const INSPECTOR_PATH = "/__nativium/inspector";
 export const SOURCE_MAP_PATH = "/__nativium/map";
 export const CLIENT_PATH = "/__nativium/client.js";
@@ -189,6 +191,7 @@ export type Message =
   | { channel: "result"; id: number; error: string }
   | { channel: "log"; device?: string; log: Log }
   | { channel: "family"; name: string }
+  | { channel: "auth"; callback: string }
   | { channel: "inspect"; session: number; message?: string }
   | { channel: "activated" };
 

@@ -1,6 +1,7 @@
 export { binding } from "./binding.ts";
 export {
   CLIENT_PATH,
+  DEV_AUTH_SCHEME,
   ENGINE_GLOBAL,
   ENGINE_URL,
   HUB_PATH,
