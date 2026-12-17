@@ -90,7 +90,9 @@ it("gives the native document the attributes, head, and body markup of index.htm
   expect(Reflect.get(body, "innerHTML")).toBe('<main id="app"></main>');
 });
 
-it("ships the worker runtime in every release build", async () => {
+async function emittedScripts(
+  canReachRuntime: boolean,
+): Promise<Array<string>> {
   const files: Array<string> = [];
   await emitWorkers(
     {
@@ -99,13 +101,32 @@ it("ships the worker runtime in every release build", async () => {
         return file.fileName;
       },
     },
-    { assets: new Map(), workers: new Set(), serve: (file) => file },
+    {
+      assets: new Map(),
+      workers: new Set(),
+      canReachRuntime,
+      serve: (file) => file,
+    },
   );
-  expect(files).toEqual([
+  return files;
+}
+
+it("ships the worker runtime in a release build whose code reaches workers", async () => {
+  expect(await emittedScripts(true)).toEqual([
     "__nativium/script-parser.js",
     "__nativium/script-parser.js.map",
     "__nativium/worker-runtime.js",
     "__nativium/worker-runtime.js.map",
+    "__nativium/realm-runtime.js",
+    "__nativium/realm-runtime.js.map",
+    "__nativium/workers.json",
+  ]);
+}, 60_000);
+
+it("leaves the worker runtime out of a release build with no workers", async () => {
+  expect(await emittedScripts(false)).toEqual([
+    "__nativium/script-parser.js",
+    "__nativium/script-parser.js.map",
     "__nativium/realm-runtime.js",
     "__nativium/realm-runtime.js.map",
     "__nativium/workers.json",

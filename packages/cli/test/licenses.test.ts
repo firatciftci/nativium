@@ -10,6 +10,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { afterAll, expect, it } from "vitest";
 import { bundleApp } from "nativium/internal/build";
 import {
@@ -28,12 +29,19 @@ afterAll(() => {
   rmSync(folder, { recursive: true, force: true });
 });
 
+function listedIn(target: string): Array<License> {
+  expect(existsSync(path.join(target, "licenses.json"))).toBe(false);
+  return JSON.parse(
+    gunzipSync(readFileSync(path.join(target, "licenses.json.gz"))).toString(
+      "utf8",
+    ),
+  ) as Array<License>;
+}
+
 function staged(platform: "ios" | "android", units: Array<string>) {
   const target = path.join(folder, `${platform}-${units.length}`);
   stageLicenses(app.bundle, target, platform, units);
-  return JSON.parse(
-    readFileSync(path.join(target, "licenses.json"), "utf8"),
-  ) as Array<License>;
+  return listedIn(target);
 }
 
 it("lists the bundle's npm packages, as Vite's build.license does", () => {
@@ -111,9 +119,7 @@ it("names the license of a package from its license file or its POM", () => {
   ];
   const target = path.join(folder, "native");
   stageLicenses(app.bundle, target, "ios", [], native);
-  const listed = JSON.parse(
-    readFileSync(path.join(target, "licenses.json"), "utf8"),
-  ) as Array<License>;
+  const listed = listedIn(target);
   const bundled = JSON.parse(
     readFileSync(path.join(app.bundle, "licenses.json"), "utf8"),
   ) as Array<License>;
