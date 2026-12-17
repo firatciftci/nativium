@@ -87,6 +87,7 @@ export interface Headless {
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
+  readonly identity: HeadlessIdentity;
   readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
@@ -466,7 +467,7 @@ export interface HeadlessCrashReports {
 
 ### HeadlessCredentials
 
-`app.credentials` stands in for the passkey provider and the SMS inbox in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`. For one-time codes, `isWaitingForSms` is `true` while a `get()` with `otp` waits for a message. `sms(message)` hands it an SMS that the user agreed to share, and `declineSms()` declines one. Setting `hasSmsBackend` to `false` makes those requests fail the way they do on a phone without Google Play services.
+`app.credentials` stands in for the passkey provider and the SMS inbox in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`. For one-time codes, `isWaitingForSms` is `true` while a `get()` with `otp` waits for a message. `sms(message)` hands it an SMS that the user agreed to share, and `declineSms()` declines one. Setting `hasSmsBackend` to `false` makes those requests fail the way they do on a phone without Google Play services. With the `android` profile, `google` answers a FedCM request whose only provider is Google, the way Credential Manager does: It gets the client ID, the nonce, and the two Sign in with Google options, and resolves with the ID token. By default, it rejects, as it does when no Google account is on the phone.
 
 <!-- generated: headless-HeadlessCredentials -->
 
@@ -474,6 +475,12 @@ export interface HeadlessCrashReports {
 export interface HeadlessCredentials {
   isAvailable;
   hasSmsBackend;
+  google: (request: {
+    clientId: string;
+    nonce: string;
+    isAutoSelect: boolean;
+    isAuthorizedOnly: boolean;
+  }) => Promise<string>;
   readonly isWaitingForSms: boolean;
   sms(message: string): void;
   declineSms(): void;
@@ -485,6 +492,61 @@ export interface HeadlessCredentials {
   }>;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
+```
+
+<!-- end generated -->
+
+### HeadlessIdentity
+
+`app.identity` stands in for the FedCM account chooser and the provider's sign-in web view in a headless test. `sheets` lists every chooser the app showed, and `answer` decides what the person does with each one. `signIn` plays the provider's sign-in page: it gets the `login_url` or `continue_on` URL and resolves with the login status and the token that the page reported. `signIns` lists the URLs it opened.
+
+<!-- generated: headless-HeadlessIdentity -->
+
+```ts
+export interface HeadlessIdentity {
+  readonly sheets: Array<HeadlessIdentitySheet>;
+  readonly signIns: Array<string>;
+  answer: (sheet: HeadlessIdentitySheet) => HeadlessIdentityAnswer;
+  signIn: (url: string) => Promise<{ status?: string; token?: string }>;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessIdentityAnswer
+
+What the person does with a FedCM account chooser: `{ select: n }` picks the account at index `n`, `"continue"` opens the provider's sign-in page, `"dismiss"` closes the chooser, and `"wait"` leaves it open so that the test can abort the request.
+
+<!-- generated: headless-HeadlessIdentityAnswer -->
+
+```ts
+export type HeadlessIdentityAnswer =
+  | "dismiss"
+  | "continue"
+  | "wait"
+  | { select: number };
+```
+
+<!-- end generated -->
+
+### HeadlessIdentitySheet
+
+The FedCM account chooser, as the app showed it, has the title, the accounts, the button and disclosure text, the message and button for a person who's signed out, and the provider's branding colors.
+
+<!-- generated: headless-HeadlessIdentitySheet -->
+
+```ts
+export type HeadlessIdentitySheet = {
+  title: string;
+  accounts: Array<{ name: string; email: string; picture: string }>;
+  button: string;
+  disclosure: string;
+  message: string;
+  login: string;
+  background: string;
+  color: string;
+};
 ```
 
 <!-- end generated -->

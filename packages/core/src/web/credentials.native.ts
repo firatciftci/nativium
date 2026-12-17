@@ -12,6 +12,12 @@ export interface CredentialsHost {
   create(request: string): Promise<string>;
   get(request: string): Promise<string>;
   cancel(): void;
+  googleIdToken(
+    clientId: string,
+    nonce: string,
+    isAutoSelect: boolean,
+    isAuthorizedOnly: boolean,
+  ): Promise<string>;
   receiveOtp(): Promise<OtpReceipt>;
   stopOtp(): void;
 }

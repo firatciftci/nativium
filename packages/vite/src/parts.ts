@@ -13,6 +13,7 @@ const PARTS_MODULE = modulePath("web/parts");
 const LOADER = modulePath("web/part-loader");
 const PART_NAMES = [
   "capture",
+  "domains",
   "eventsource",
   "mediastream",
   "mse",

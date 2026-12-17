@@ -1,5 +1,6 @@
 import "./early-globals.ts";
 import * as capture from "./parts/capture.ts";
+import * as domains from "./parts/domains.ts";
 import * as eventsource from "./parts/eventsource.ts";
 import * as mediastream from "./parts/mediastream.ts";
 import * as mse from "./parts/mse.ts";
@@ -16,6 +17,7 @@ import * as webrtc from "./parts/webrtc.ts";
 
 const PARTS = {
   capture,
+  domains,
   eventsource,
   mediastream,
   mse,

@@ -599,12 +599,21 @@ export function setUserAgentHeader(
   ]);
 }
 
+const browserRequests = new WeakSet<object>();
+
+export const browserFetch: {
+  current: ((input: Request) => Promise<Response>) | null;
+} = { current: null };
+
+export function setBrowserInitiated(request: object): void {
+  browserRequests.add(request);
+}
+
 function inheritUserAgentHeaders(from: unknown, to: Request): void {
-  const extra =
-    typeof from === "object" && from != null
-      ? userAgentHeaders.get(from)
-      : undefined;
+  if (typeof from !== "object" || from == null) return;
+  const extra = userAgentHeaders.get(from);
   if (extra != null) userAgentHeaders.set(to, extra);
+  if (browserRequests.has(from)) browserRequests.add(to);
 }
 
 function requestHeaders(init: RequestInit, from: RequestSlot | null): Headers {
@@ -1312,6 +1321,7 @@ function blocked(flow: Flow, reason: string): TypeError {
 }
 
 function taint(flow: Flow, current: URL): void {
+  if (browserRequests.has(flow.request)) return;
   if (current.origin === flow.client && flow.tainting === "basic") return;
   const { mode, redirect } = flow.request;
   if (mode === "same-origin")
@@ -1790,7 +1800,12 @@ function answeredLocally(
   if (request.url.startsWith("data:"))
     return dataResponse(request, true).response;
   const { handle, bypassed } = serviceFetch;
-  if (handle == null || !/^https?:/u.test(request.url)) return null;
+  if (
+    handle == null ||
+    !/^https?:/u.test(request.url) ||
+    browserRequests.has(request)
+  )
+    return null;
   if (typeof input === "object" && input != null && bypassed.has(input))
     return null;
   return handle(request);
@@ -2021,6 +2036,7 @@ export function createFetch(
       });
     return response;
   }
+  browserFetch.current = async (input) => fetchWith(input, undefined, 0);
   return async function fetch(
     input: string | URL | Request,
     init?: RequestInit,

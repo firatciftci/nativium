@@ -38,6 +38,7 @@ protocol SnCredentialsSpec: NativeModule {
   @concurrent func create(request: String) async throws -> String
   @concurrent func get(request: String) async throws -> String
   func cancel() throws
+  @concurrent func googleIdToken(clientId: String, nonce: String, isAutoSelect: Bool, isAuthorizedOnly: Bool) async throws -> String
   @concurrent func receiveOtp() async throws -> OtpReceipt
   func stopOtp() throws
 }
@@ -45,7 +46,7 @@ protocol SnCredentialsSpec: NativeModule {
 extension SnCredentialsSpec {
   static var nativeName: String { "sn.credentials" }
 
-  static var nativeHash: String { "ee07825c3e376903" }
+  static var nativeHash: String { "7e04773c80375e34" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -69,6 +70,15 @@ extension SnCredentialsSpec {
     .sync { a in
       try self.cancel()
       return .void
+    },
+    .async { a in
+      let p0 = try a.string(1)
+      let p1 = try a.string(2)
+      let p2 = try a.bool(3)
+      let p3 = try a.bool(4)
+      return {
+        return .string(try await self.googleIdToken(clientId: p0, nonce: p1, isAutoSelect: p2, isAuthorizedOnly: p3))
+      }
     },
     .async { a in
       return {

@@ -1,10 +1,19 @@
 import { hasFamily, useFamily } from "#native/linked";
 import { profile } from "#profile";
+import type { Dictionary } from "./credential.ts";
+import { Credential, illegal, INTERNAL, Reader } from "./credential.ts";
 import Native from "./credentials.native.ts";
 import { DOMException } from "./events.ts";
+import {
+  IdentityCredential,
+  IdentityCredentialError,
+  IdentityProvider,
+  NavigatorLogin,
+  navigatorLogin,
+  requestIdentity,
+} from "./identity.ts";
 import { idl, slotted } from "./idl.ts";
 
-const INTERNAL = Symbol("credentials");
 const NOT_ALLOWED =
   "The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.";
 const BAD_RP =
@@ -29,12 +38,6 @@ const DEFAULT_PARAMETERS = [
   { type: "public-key", alg: -257 },
 ];
 
-type Dictionary = Record<string, unknown>;
-
-function illegal(name: string): TypeError {
-  return new TypeError(`Failed to construct '${name}': Illegal constructor`);
-}
-
 function toBase64url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCodePoint(byte);
@@ -55,68 +58,6 @@ function fromBase64url(text: string): Uint8Array<ArrayBuffer> | null {
 
 function bufferOf(bytes: Uint8Array): ArrayBuffer {
   return Uint8Array.from(bytes).buffer;
-}
-
-class Reader {
-  private readonly prefix: string;
-
-  constructor(prefix: string) {
-    this.prefix = prefix;
-  }
-
-  dictionary(value: unknown, path: Array<string>): Dictionary | null {
-    if (value == null) return null;
-    if (typeof value !== "object" && typeof value !== "function")
-      throw new TypeError(
-        `${this.at(path)}The provided value is not of type '${path.at(-1) ?? ""}'.`,
-      );
-    return value as Dictionary;
-  }
-
-  at(path: Array<string>): string {
-    let text = this.prefix;
-    for (let index = 0; index + 1 < path.length; index += 2)
-      text += `Failed to read the '${path[index + 1] ?? ""}' property from '${path[index] ?? ""}': `;
-    return text;
-  }
-
-  required(
-    dictionary: Dictionary,
-    owner: string,
-    name: string,
-    path: Array<string>,
-  ): unknown {
-    const value = dictionary[name];
-    if (value === undefined)
-      throw new TypeError(
-        `${this.at([...path, owner, name])}Required member is undefined.`,
-      );
-    return value;
-  }
-
-  bytes(value: unknown, path: Array<string>): Uint8Array<ArrayBuffer> {
-    if (value instanceof ArrayBuffer)
-      return Uint8Array.from(new Uint8Array(value));
-    if (ArrayBuffer.isView(value))
-      return Uint8Array.from(
-        new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
-      );
-    throw new TypeError(
-      `${this.at(path)}The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.`,
-    );
-  }
-
-  list(value: unknown, path: Array<string>): Array<unknown> {
-    const iterator =
-      value != null && typeof value === "object"
-        ? (Reflect.get(value, Symbol.iterator) as unknown)
-        : undefined;
-    if (typeof iterator !== "function")
-      throw new TypeError(
-        `${this.at(path)}The provided value cannot be converted to a sequence.`,
-      );
-    return [...(value as Iterable<unknown>)];
-  }
 }
 
 type Descriptor = { type: string; id: string; transports?: Array<string> };
@@ -592,30 +533,6 @@ export class AuthenticatorAssertionResponse extends AuthenticatorResponse {
 
 idl(AuthenticatorAssertionResponse);
 
-const credentials = slotted<{ id: string; type: string }>();
-
-export class Credential {
-  static async isConditionalMediationAvailable(): Promise<boolean> {
-    return false;
-  }
-
-  constructor(...args: Array<unknown>) {
-    const [token, id, type] = args;
-    if (token !== INTERNAL) throw illegal(new.target.name);
-    credentials.slots.set(this, { id: String(id), type: String(type) });
-  }
-
-  get id(): string {
-    return credentials.slot(this).id;
-  }
-
-  get type(): string {
-    return credentials.slot(this).type;
-  }
-}
-
-idl(Credential);
-
 const publicKeys = slotted<{
   rawId: ArrayBuffer;
   response: AuthenticatorResponse;
@@ -906,6 +823,15 @@ export class CredentialsContainer {
       profile() === "android" ? transportsOf(reader, options?.otp) : null;
     const signal = signalOf(options);
     if (signal?.aborted === true) throw signal.reason;
+    if (options?.identity !== undefined && options.publicKey === undefined)
+      return requestIdentity(
+        reader,
+        options.identity,
+        options.mediation === undefined
+          ? "optional"
+          : String(options.mediation),
+        signal,
+      );
     if (transports == null && options?.publicKey === undefined)
       throw new DOMException(NO_TYPE, "NotSupportedError");
     useFamily("credentials");
@@ -1091,6 +1017,9 @@ export function installCredentials(): Record<string, unknown> {
     get credentials() {
       return container;
     },
+    get login() {
+      return navigatorLogin;
+    },
   };
 }
 
@@ -1102,6 +1031,10 @@ export function credentialsInterfaces(): Record<string, unknown> {
     AuthenticatorResponse,
     Credential,
     CredentialsContainer,
+    IdentityCredential,
+    IdentityCredentialError,
+    IdentityProvider,
+    NavigatorLogin,
     ...(profile() === "android" && { OTPCredential }),
     PublicKeyCredential,
   };

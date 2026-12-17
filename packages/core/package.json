@@ -42,6 +42,7 @@
     "observable-polyfill": "0.0.29",
     "parse5": "8.1.1",
     "rolldown": "~1.4.0",
+    "tldts": "7.6.6",
     "tough-cookie": "6.1.0",
     "web-streams-polyfill": "4.5.1",
     "xpath": "0.1.0"

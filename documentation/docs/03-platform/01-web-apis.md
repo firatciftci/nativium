@@ -164,6 +164,16 @@ On the web, `signIn()` loads Sign in with Apple JS from Apple and opens its popu
 
 When the person cancels, `signIn()` rejects with an `AbortError`. To cancel a sign-in from your code, pass an `AbortSignal` as `signal`. In headless tests, `app.appleSignIn` stands in for the iOS sheet and `app.auth` for the sign-in browser on Android.
 
+### FedCM
+
+`navigator.credentials.get()` with `identity` signs the person in through an identity provider that supports FedCM, as it does in Chrome. The app fetches the provider's well-known file, its config file, and the person's accounts with the provider's cookies from the app's own cookie jar. It then shows the account chooser in a sheet. When the person picks an account, the app posts to the provider's ID assertion endpoint and resolves with an `IdentityCredential` that holds the token. A returning account that already shared its details with the app signs in again without the chooser. `IdentityCredential.disconnect()` and `navigator.login.setStatus()` work as they do in Chrome.
+
+When the person isn't signed in to the provider, the chooser offers to continue. The app then opens the provider's `login_url` in a web view that shares the app's cookies. The provider's page reports the result with `navigator.login.setStatus()` and `IdentityProvider.close()`. When the assertion endpoint answers with `continue_on`, the app opens that URL the same way. The page then finishes with `IdentityProvider.resolve(token)`. Some providers refuse to show their sign-in page in a web view, so for those providers the person has to be signed in already.
+
+On Android, when Google is the only provider (`https://accounts.google.com/gsi/fedcm.json`), the request goes through Sign in with Google in Credential Manager instead. The token is then a Google ID token for the `clientId`, which has to be your web client ID.
+
+In headless tests, `app.identity` stands in for the chooser and the sign-in web view, and `app.credentials.google` stands in for Credential Manager.
+
 ## Back gestures
 
 On iOS, swiping from the left edge of the screen takes the app back, the way Safari does. The page follows your finger, with a picture of the previous page underneath it. If you let go before the page has moved halfway, or flick it back toward the edge, the page returns and nothing fires. If you let go past halfway, or flick toward the right, the page slides off with the system's spring and the app goes back one entry in its session history.
