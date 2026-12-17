@@ -3427,6 +3427,22 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeBorderImagePiec
   return out;
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeScriptFont(JNIEnv* env, jobject, jstring url) {
+  const char* chars = env->GetStringUTFChars(url, nullptr);
+  SnStr key{reinterpret_cast<const uint8_t*>(chars), std::strlen(chars)};
+  size_t size = sn_font_data(key, nullptr, 0);
+  jbyteArray out = nullptr;
+  if (size > 0) {
+    std::vector<uint8_t> bytes(size);
+    if (sn_font_data(key, bytes.data(), size) == size) {
+      out = env->NewByteArray(static_cast<jsize>(size));
+      env->SetByteArrayRegion(out, 0, static_cast<jsize>(size), reinterpret_cast<const jbyte*>(bytes.data()));
+    }
+  }
+  env->ReleaseStringUTFChars(url, chars);
+  return out;
+}
+
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeDecodeFont(JNIEnv* env, jobject, jlong handle,
                                                                                jbyteArray data) {
   jsize length = env->GetArrayLength(data);

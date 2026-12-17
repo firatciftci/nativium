@@ -176,6 +176,17 @@ final class FontLoader {
       }
       return
     }
+    if source.url.hasPrefix("nativium-font:") {
+      guard let data = Self.scriptData(source.url) else { return }
+      if let descriptor = CTFontManagerCreateFontDescriptorFromData(data as CFData) {
+        face.state = .loaded(descriptor)
+        face.data = data
+        loaded(face)
+      } else {
+        attempt(face, from: index + 1)
+      }
+      return
+    }
     guard supportedFormats.contains(source.format),
       let remote = URL(string: source.url, relativeTo: base)?.absoluteURL,
       allows("font-src", remote.absoluteString)
@@ -202,6 +213,18 @@ final class FontLoader {
         }
       }
     }.resume()
+  }
+
+  private static func scriptData(_ url: String) -> Data? {
+    var address = url
+    return address.withUTF8 { bytes -> Data? in
+      let key = SnStr(ptr: bytes.baseAddress, len: bytes.count)
+      let size = sn_font_data(key, nil, 0)
+      guard size > 0 else { return nil }
+      var data = Data(count: size)
+      let copied = data.withUnsafeMutableBytes { sn_font_data(key, $0.baseAddress?.assumingMemoryBound(to: UInt8.self), size) }
+      return copied == size ? data : nil
+    }
   }
 
   private func loaded(_ face: WebFace) {

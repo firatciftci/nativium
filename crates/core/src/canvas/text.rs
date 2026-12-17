@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use tiny_skia::{Path, PathBuilder};
 
@@ -304,6 +305,15 @@ fn embolden(size: f32) -> f32 {
 }
 
 static SOURCE: RwLock<Option<Arc<dyn GlyphSource>>> = RwLock::new(None);
+static FONTS: AtomicU64 = AtomicU64::new(0);
+
+pub fn fonts_changed() {
+    FONTS.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn font_generation() -> u64 {
+    FONTS.load(Ordering::Relaxed)
+}
 
 pub fn set_source(source: Arc<dyn GlyphSource>) {
     if let Ok(mut slot) = SOURCE.write() {

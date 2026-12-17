@@ -43,6 +43,7 @@ export default antfu(
       "packages/core/test/fixtures/legacy-interfaces/**",
       "packages/core/test/fixtures/report-and-range/**",
       "packages/core/test/fixtures/navigator-members/**",
+      "packages/core/test/fixtures/fonts/**",
       "packages/svelte/test/fixtures/golden/**",
       "frameworks/**",
       "packages/create/template/next/**",
