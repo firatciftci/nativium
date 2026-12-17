@@ -77,6 +77,7 @@ export interface Headless {
   readonly audioSession: HeadlessAudioSession;
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
+  readonly appleSignIn: HeadlessAppleSignIn;
   readonly appReview: HeadlessAppReview;
   readonly auth: HeadlessAuth;
   readonly digitalGoods: HeadlessDigitalGoods;
@@ -641,6 +642,33 @@ export interface HeadlessGeolocation {
 
 <!-- end generated -->
 
+### HeadlessAppleSignIn
+
+`app.appleSignIn` stands in for the iOS Sign in with Apple sheet in a headless test with the `ios` profile. `request` holds the scopes, state, and nonce of the open request. `approve()` completes it with the fields you give, `cancel()` rejects it with an `AbortError`, and `fail()` rejects it with a `NotAllowedError`.
+
+<!-- generated: headless-HeadlessAppleSignIn -->
+
+```ts
+export interface HeadlessAppleSignIn {
+  request: { scopes: Array<string>; state: string; nonce: string } | null;
+  approve(
+    record?: Partial<{
+      code: string;
+      idToken: string;
+      state: string;
+      email: string;
+      givenName: string;
+      familyName: string;
+    }>,
+  ): void;
+  cancel(): void;
+  fail(message: string): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessAppReview
 
 `app.appReview` stands in for the store's review prompt in a headless test. `requests` counts the times the app asked for a review. To test a device where the store can't show the prompt, set `available` to `false`.
@@ -661,12 +689,15 @@ export interface HeadlessAppReview {
 
 `app.auth` stands in for the system's sign-in browser in a headless test. Each sign-in that the app starts appears in `sessions`. The browser follows the provider's HTTP redirects until it reaches the redirect URL, so a local OAuth or OpenID Connect server that approves the request at once completes the sign-in by itself. To stop at the provider's page instead, set `followsRedirects` to `false`, then call `finish()` with the redirect URL or `cancel()` on the session.
 
+`scheme` is the URL scheme the app reports for redirects back to it; on a device it is `<app id>.auth`.
+
 <!-- generated: headless-HeadlessAuth -->
 
 ```ts
 export interface HeadlessAuth {
   readonly sessions: Array<HeadlessAuthSession>;
   followsRedirects;
+  scheme;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```

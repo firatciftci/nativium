@@ -1,7 +1,9 @@
 package dev.nativium
 
 import android.app.AlertDialog
+import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.icu.text.BreakIterator
@@ -38,6 +40,24 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   init {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) nativePlayTracks(handle)
   }
+
+  private val pressure = object : ComponentCallbacks2 {
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+      if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) purge()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() = purge()
+
+    override fun onConfigurationChanged(newConfig: Configuration) = Unit
+  }
+
+  init {
+    view.context.applicationContext.registerComponentCallbacks(pressure)
+  }
+
+  private fun purge() { if (handle != 0L) nativePurge(handle) }
   private val modules = NativeModules(view, this)
 
   fun nativeBind(name: String, hash: String): Int = modules.bind(name, hash)
@@ -290,6 +310,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   override fun completed(id: Int, error: String?) { if (handle != 0L) nativeCompleted(handle, id, error) }
 
   fun destroy() {
+    view.context.applicationContext.unregisterComponentCallbacks(pressure)
     modules.reset()
     for (runnable in timers.values) handler.removeCallbacks(runnable)
     timers.clear()
@@ -600,6 +621,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
+  private external fun nativePurge(handle: Long)
   private external fun nativeSetImage(handle: Long, url: String, width: Int, height: Int, pixels: ByteArray?)
   private external fun nativeBackground(handle: Long, id: Int, url: String, width: Float, height: Float)
 

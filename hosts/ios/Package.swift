@@ -24,6 +24,7 @@ let package = Package(
     .library(name: "NativiumContacts", targets: ["NativiumContacts"]),
     .library(name: "NativiumCredentials", targets: ["NativiumCredentials"]),
     .library(name: "NativiumReview", targets: ["NativiumReview"]),
+    .library(name: "NativiumAppleSignIn", targets: ["NativiumAppleSignIn"]),
     .library(name: "NativiumPurchases", targets: ["NativiumPurchases"]),
     .library(name: "NativiumServiceExtension", targets: ["NativiumServiceExtension"]),
     .library(name: "NativiumShareExtension", targets: ["NativiumShareExtension"]),
@@ -89,6 +90,12 @@ let package = Package(
     ),
     .target(
       name: "NativiumCredentials",
+      dependencies: ["Nativium"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedFramework("AuthenticationServices")]
+    ),
+    .target(
+      name: "NativiumAppleSignIn",
       dependencies: ["Nativium"],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedFramework("AuthenticationServices")]

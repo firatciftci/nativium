@@ -4,6 +4,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Sign in with Apple
+
+- `appleSignIn.signIn(options)` from `@nativium/core/native` resolves with the response of Sign in with Apple JS (`authorization` with `code`, `id_token`, and `state`, plus `user` on the first sign-in), so a server that already handles Apple's web response also handles the app's. When the person cancels, it rejects with `AbortError`, and other failures reject with `NotAllowedError`. `signal` cancels the sign-in.
+- iOS uses `ASAuthorizationAppleIDProvider` through `ASAuthorizationController`, in its own `NativiumAppleSignIn` product. The `apple-sign-in` family links that product and the `com.apple.developer.applesignin` entitlement when the app's code calls `appleSignIn.signIn`. Apple issues the `id_token` for the bundle ID. Because the server redeems the code with the bundle ID as the client ID, it has to accept both the bundle ID and the Services ID.
+- Android runs Apple's web flow in the sign-in browser (the Auth Tab, or a Custom Tab), as Flutter's sign_in_with_apple does. Apple requires `response_mode=form_post` when the app asks for the name or email, and the sign-in browser can't hand a POST body to the app. So the app's return URL answers Apple's POST with a 303 redirect to `<app id>.auth://apple?`, followed by the form fields. The session catches that scheme: the Auth Tab does it by itself, while the Custom Tab needs an intent filter that the build adds when the family links. The module checks that the returned `state` matches the one it sent. When the app gives none, the module generates one.
+- The web build loads Sign in with Apple JS from Apple's CDN and uses its popup mode, in which Apple's page posts the result to the opener.
+- Threads: the sheet and the sign-in browser start and finish on the UI thread, and the result settles the promise on the JavaScript thread. Nothing waits synchronously. `sn.auth.scheme()` is a synchronous call on the UI thread that reads the bundle ID or the package name.
+- The `review` family only linked when code called `requestReview`, which only core's own source calls. The capability scan skips core's source. So a release build that called `appReview.request()` left out `NativiumReview` and the `review` unit. The family now also links on `appReview.request`, the same way the new family links on `appleSignIn.signIn`.
+- `app.appleSignIn` stands in for the iOS sheet on the headless host, and `app.auth.scheme` names the scheme for the web flow.
+- Prior art checked: Apple's "Configuring your webpage for Sign in with Apple" (the JS response shape, `form_post` with scopes, and `user_cancelled_authorize`), Flutter's sign_in_with_apple (a Custom Tab, with a server that redirects the `form_post` to an `intent://` URL), and expo-apple-authentication (iOS only, with the same credential fields).
+
 ### 2026-12-17: Share targets, file handlers, and the launch queue
 
 - The manifest's `share_target`, `file_handlers`, and `launch_handler` become native config at build time. On Android, the activity gets `SEND` and `SEND_MULTIPLE` intent filters for the share target's types, and a `VIEW` filter on `content` and `file` URIs for the file handlers' types. On iOS, the build adds a share extension (the `NativiumShareExtension` library in the host package) whose activation rule lists the share target's types, and document types for the file handlers (with imported type declarations for extensions and MIME types that have no system type). The extension copies what it receives into the App Group container and opens the app through a `<bundle id>.share` URL scheme.
@@ -27,6 +38,25 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `app.auth` stands in for the sign-in browser on the headless host and follows the provider's redirects over HTTP. `packages/core/test/auth-popup-chromium.test.ts` compares a postMessage callback, a blank popup whose opener reads the redirect, the cross-origin errors, a redirect sign-in, and oidc-client-ts against a local oauth2-mock-server with Chromium.
 - Can't work: providers whose own page posts the result to `window.opener` (Auth0's `web_message` popup, Google Identity Services' popup mode) and Firebase's `signInWithPopup()`, which relays through an iframe. Because the system's sign-in browser has no opener, these need their redirect modes.
 - Prior art checked: `ASWebAuthenticationSession` and its `Callback` (iOS 17.4), the AuthTabIntent reference in androidx.browser (an https redirect needs Digital Asset Links), AppAuth for iOS and Android, Expo's AuthSession (`ASWebAuthenticationSession` and Custom Tabs, with shared cookies by default), Capacitor's Browser plugin (no redirect catch), and the popup code in oidc-client-ts 3.5.0 (a blank popup, `location.replace()`, polling `closed`, and a BroadcastChannel fallback without an opener).
+### 2026-12-17: Memory under pressure beside the native twins
+
+The counter and the feed ran against their SwiftUI and Compose twins on `sn-android-28` (API 28 with `ro.config.low_ram` set, 2 GB of RAM) and on `sn-ios-26`, one round each. The feed scenario scrolls to 400 posts over about 12 seconds, then opens a dialog with 48 checkboxes, which stays open for 3 seconds before it closes. Android numbers are total PSS from `dumpsys meminfo` and iOS numbers are `phys_footprint`, both at 45 seconds after launch.
+
+| App                          | Before   | After    | After a trim or warning | Native twin |
+| ---------------------------- | -------- | -------- | ----------------------- | ----------- |
+| Feed, Android                | 206.9 MB | 182.6 MB | 171.4 MB                | 36.9 MB     |
+| Feed without photos, Android | 154.5 MB | 132.3 MB | 123.1 MB                |             |
+| Counter, Android             | 51.0 MB  | 51.0 MB  | 51.3 MB                 | 21.3 MB     |
+| Feed, iOS                    | 206.6 MB | 183.3 MB | 183.3 MB                | 256.5 MB    |
+| Counter, iOS                 | 36.6 MB  | 34.8 MB  | 34.8 MB                 | 23.7 MB     |
+
+The SwiftUI feed keeps every decoded photo, which is why it uses more memory than Nativium on iOS. Before this change, neither a trim nor a memory warning freed anything.
+
+A malloc-debug heap dump of the feed without photos showed that the core's computed styles were the largest single cost. Each node held its 2,112-byte `ComputedStyle` inline, and the vector that stored them had grown to 16 MB. The core now stores each style behind an `Rc` and checks a 16-entry cache of recent styles, so elements that compute an equal style share one copy. Code that changes a stored style first copies it with `Rc::make_mut`. The style store dropped from 15.7 MB to 0.3 MB.
+
+The next costs in the photo feed on Android are the decoded photos in `libhwui` (44 MB, from Coil's memory cache and the realized views), the host's mirror of the committed nodes (about 8 MB), the layout state (3 MB), and the Hermes heap (18.7 MB).
+
+Memory pressure now reaches the engine the way it does in Chromium, which maps trim levels in `MemoryPressureMonitor`. On Android, a trim at `TRIM_MEMORY_BACKGROUND` or above, `TRIM_MEMORY_RUNNING_CRITICAL`, and `onLowMemory` all count as pressure. On iOS, the pressure signal is `UIApplication.didReceiveMemoryWarningNotification`. When pressure arrives, the host runs a full Hermes collection on the page and in every worker, then returns free malloc pages to the system (`mallopt(M_PURGE)` on Android, `malloc_zone_pressure_relief` on iOS). As on the web, the page's script gets no event. The simulated iOS warning (`notifyutil -p UISimulatedMemoryWarningNotification`) didn't change the footprint, and it's unverified whether the simulator delivers it to the app.
 
 ### 2026-12-17: App size beside a native twin, React Native, and Flutter
 

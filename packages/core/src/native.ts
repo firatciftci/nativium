@@ -1,4 +1,9 @@
 export { AppReview, appReview } from "./native/app-review.ts";
+export { AppleSignIn, appleSignIn } from "./native/apple-sign-in.ts";
+export type {
+  AppleSignInOptions,
+  AppleSignInResponse,
+} from "./native/apple-sign-in.ts";
 export type { ExtensionValue } from "./native/extension-storage.ts";
 export {
   ExtensionStorage,

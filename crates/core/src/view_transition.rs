@@ -405,7 +405,7 @@ impl Core {
         let mut states: FxHashMap<String, (String, Option<String>)> = FxHashMap::default();
         let mut stack: Vec<(NodeId, Option<String>, Option<String>)> = vec![(scope, None, None)];
         while let Some((id, nearest, contain)) = stack.pop() {
-            let Some(style) = self.styles.get(id).and_then(Option::as_ref) else {
+            let Some(style) = self.styles.get(id).and_then(Option::as_deref) else {
                 continue;
             };
             if style.display == crate::style::Display::None
@@ -474,7 +474,7 @@ impl Core {
 
     fn scope_clips(&self, scope: NodeId) -> bool {
         scope != HTML
-            && self.styles[scope].as_ref().is_some_and(|style| {
+            && self.styles[scope].as_deref().is_some_and(|style| {
                 style.overflow_x != taffy::style::Overflow::Visible
                     || style.overflow_y != taffy::style::Overflow::Visible
             })
@@ -561,7 +561,7 @@ impl Core {
                         "image": format!("{IMAGE_SCHEME}{generation}/{index}/{side}"),
                         "exclude": self.nested(id, ids),
                         "viewport": id == HTML,
-                        "opacity": self.styles[id].as_ref().map_or(1.0, |style| style.opacity),
+                        "opacity": self.styles[id].as_deref().map_or(1.0, |style| style.opacity),
                     })
                 })
                 .collect(),
@@ -943,7 +943,7 @@ impl Core {
             transition.names.push((name.to_owned(), Vec::new()));
             transition.names.len() - 1
         };
-        let parent = self.styles.get(scope).and_then(Option::as_ref).cloned();
+        let parent = self.styles.get(scope).and_then(Option::as_deref).cloned();
         let style = parent.and_then(|parent| self.transition_style(scope, part, index, &parent));
         if let Some(transition) = self
             .tree
@@ -963,7 +963,7 @@ impl Core {
         index: usize,
         parent: &ComputedStyle,
     ) -> Option<ComputedStyle> {
-        let html = self.styles[HTML].as_ref()?;
+        let html = self.styles[HTML].as_deref()?;
         let initial = ComputedStyle::initial(&self.env);
         let env = self.env;
         let lookup = container::Lookup {
@@ -1054,7 +1054,7 @@ impl Core {
                         )
                         .unwrap_or_else(|| ComputedStyle::inheriting(&parent, &initial))
                 };
-                let previous = self.styles[node].as_ref();
+                let previous = self.styles[node].as_deref();
                 let mut style = self.animation.style(
                     node,
                     base,
@@ -1067,11 +1067,11 @@ impl Core {
                     &recompute,
                 );
                 style.settle_flow();
-                if self.styles[node].as_ref() != Some(&style) {
+                if self.styles[node].as_deref() != Some(&style) {
                     let affects = self.styles[node]
-                        .as_ref()
+                        .as_deref()
                         .is_none_or(|previous| crate::layout::affects_layout(previous, &style));
-                    self.styles[node] = Some(style);
+                    self.styles[node] = Some(Rc::new(style));
                     changed.push((node, affects));
                 }
             }

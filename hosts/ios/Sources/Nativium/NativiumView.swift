@@ -175,6 +175,8 @@ private let measureView: SnMeasureView = {
       self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     center.addObserver(
       self, selector: #selector(flushStorage), name: UIApplication.willTerminateNotification, object: nil)
+    center.addObserver(
+      self, selector: #selector(memoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
     for name in [
       UIAccessibility.reduceMotionStatusDidChangeNotification,
       UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
@@ -187,6 +189,8 @@ private let measureView: SnMeasureView = {
     center.addObserver(self, selector: #selector(didChangeHistory(_:)), name: .NSUndoManagerDidUndoChange, object: nil)
     center.addObserver(self, selector: #selector(didChangeHistory(_:)), name: .NSUndoManagerDidRedoChange, object: nil)
   }
+
+  @objc private func memoryWarning() { engine?.purge() }
 
   @objc private func didChangeHistory(_ notification: Notification) {
     DispatchQueue.main.async { self.willChangeHistory(notification, "") }

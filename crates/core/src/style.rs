@@ -6008,7 +6008,7 @@ fn box_parent_display(lookup: &Lookup, id: NodeId, parent: &ComputedStyle) -> Di
     }
     let mut current = lookup.tree.node(id).parent;
     while let Some(ancestor) = current {
-        match lookup.styles.get(ancestor).and_then(Option::as_ref) {
+        match lookup.styles.get(ancestor).and_then(Option::as_deref) {
             Some(style) if style.display == Display::Contents => {
                 current = lookup.tree.node(ancestor).parent;
             }
@@ -7786,7 +7786,7 @@ impl Styler {
         let parent_id = tree.node(id).parent.filter(|_| !key.is_root);
         let is_parent = |candidate: Option<NodeId>| {
             let style = match candidate {
-                Some(candidate) => lookup.styles.get(candidate).and_then(Option::as_ref),
+                Some(candidate) => lookup.styles.get(candidate).and_then(Option::as_deref),
                 None => Some(initial),
             };
             style.is_some_and(|style| std::ptr::eq(style, parent) || style == parent)
@@ -8085,7 +8085,7 @@ impl Styler {
                     .tree
                     .node(id)
                     .parent
-                    .and_then(|outer| lookup.styles.get(outer).and_then(Option::as_ref));
+                    .and_then(|outer| lookup.styles.get(outer).and_then(Option::as_deref));
                 outer.map_or(Display::Block, |outer| {
                     box_parent_display(lookup, id, outer)
                 })
@@ -8564,7 +8564,7 @@ impl Styler {
                     .element(node)
                     .is_some_and(|element| &*element.tag == "body")
             })
-            .and_then(|body| lookup.styles.get(body)?.as_ref())
+            .and_then(|body| lookup.styles.get(body)?.as_deref())
         {
             style.color = body.color;
         }
