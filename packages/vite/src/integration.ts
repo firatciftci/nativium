@@ -1,6 +1,7 @@
 export { nativeAsClient } from "./as-client.ts";
 export { CAPABILITIES_FILE } from "./capabilities.ts";
 export type { Capabilities, Location } from "./capabilities.ts";
+export { CLIENT_TYPES } from "./client-types.ts";
 export type {
   Build,
   DevServer,

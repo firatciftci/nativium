@@ -6,6 +6,7 @@ export {
   HUB_PATH,
   INSPECTOR_PATH,
   RELEASE_DRIVER,
+  RELEASE_PLATFORM,
   SOURCE_MAP_PATH,
 } from "./dev/protocol.ts";
 export type { Device, Message } from "./dev/protocol.ts";

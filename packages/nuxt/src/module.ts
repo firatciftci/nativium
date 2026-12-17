@@ -1,6 +1,6 @@
 import type { Plugin } from "vite";
 import { nativium } from "@nativium/vite";
-import { NATIVE } from "@nativium/vite/integration";
+import { CLIENT_TYPES, NATIVE } from "@nativium/vite/integration";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { defineNuxtModule, resolvePath } from "nuxt/kit";
@@ -44,6 +44,9 @@ export default defineNuxtModule<Options>({
       ...transform,
       exclude: [...(transform.exclude ?? []), CORE],
     };
+    nuxt.hook("prepare:types", ({ references }) => {
+      references.push({ path: CLIENT_TYPES });
+    });
     nuxt.hook("vite:extend", async ({ config }) => {
       const entry = await resolvePath(path.join(nuxt.options.appDir, "entry"));
       const { app, runtimeConfig } = nuxt.options;

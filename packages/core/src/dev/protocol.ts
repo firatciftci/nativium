@@ -5,6 +5,7 @@ export const INSPECTOR_PATH = "/__nativium/inspector";
 export const SOURCE_MAP_PATH = "/__nativium/map";
 export const CLIENT_PATH = "/__nativium/client.js";
 export const RELEASE_DRIVER = Symbol.for("nativium.driver");
+export const RELEASE_PLATFORM = Symbol.for("nativium.release-platform");
 
 export type Platform = "ios" | "android" | "web" | "headless";
 

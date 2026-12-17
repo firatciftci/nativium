@@ -79,7 +79,8 @@ function patched(): Map<string, string> {
 }
 
 function compiled(value: unknown): unknown {
-  if (typeof value === "string") return value.replace(/\.ts$/, ".js");
+  if (typeof value === "string")
+    return value.endsWith(".d.ts") ? value : value.replace(/\.ts$/, ".js");
   if (value == null || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [key, compiled(entry)]),

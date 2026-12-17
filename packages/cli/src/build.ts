@@ -11,7 +11,7 @@ import {
   PARTS_PATH,
   ROUTES,
 } from "@nativium/core/internal/build";
-import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
+import { RELEASE_DRIVER, RELEASE_PLATFORM } from "@nativium/core/internal/dev";
 import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
 import { findIntegrations } from "@nativium/vite/internal/integrations";
 import { WEB_OUT_DIR } from "@nativium/vite/internal/plugins";
@@ -266,14 +266,17 @@ export async function bundleApp(
     hasBytecode = true,
     outDir,
     origin: originOverride,
+    platform,
   }: {
     hasDriver?: boolean;
     hasBytecode?: boolean;
     outDir?: string;
     origin?: string;
+    platform?: NativePlatform;
   } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
+  Reflect.set(globalThis, RELEASE_PLATFORM, platform);
   const integrations = await findIntegrations(path.resolve(root));
   const runner = integrations.find((item) => item.runner != null)?.runner;
   const start = integrations.find((item) => item.prerender != null)?.prerender;
@@ -381,6 +384,9 @@ export async function build(
 ): Promise<Array<string>> {
   if (platform !== "ios" && platform !== "android")
     throw new Error("usage: nativium build <ios|android>");
-  const app = await bundleApp(process.cwd(), { hasDriver: options.driver });
+  const app = await bundleApp(process.cwd(), {
+    hasDriver: options.driver,
+    platform,
+  });
   return platform === "ios" ? buildIos(app, options) : buildAndroid(app);
 }

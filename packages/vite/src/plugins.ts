@@ -8,6 +8,7 @@ import {
   CSS_TARGET,
   modulePath,
   RELEASE_DRIVER,
+  RELEASE_PLATFORM,
   SOURCE_MAP_PATH,
   SOURCE_ROOT,
   specModule,
@@ -24,6 +25,7 @@ import process from "node:process";
 import {
   build,
   DevEnvironment,
+  isCSSRequest,
   normalizePath,
   searchForWorkspaceRoot,
   transformWithOxc,
@@ -1077,6 +1079,92 @@ function native(
   };
 }
 
+const RUNTIME_PLATFORM = 'globalThis[Symbol.for("nativium.platform")]';
+
+function platformDefines(
+  platform: string,
+  native: string,
+): Record<string, string> {
+  return {
+    "import.meta.env.NATIVIUM_PLATFORM": platform,
+    "import.meta.env.NATIVIUM_NATIVE": native,
+  };
+}
+
+function platformEnv(): Plugin {
+  return {
+    name: "nativium:platform-env",
+    config: () => ({
+      define: platformDefines(
+        `(${RUNTIME_PLATFORM} ?? "web")`,
+        `(${RUNTIME_PLATFORM} != null)`,
+      ),
+    }),
+    configEnvironment(name, _, env) {
+      if (env.mode === "test") return null;
+      if (name !== NATIVE) return { define: platformDefines('"web"', "false") };
+      const platform = Reflect.get(globalThis, RELEASE_PLATFORM) as unknown;
+      return env.command === "build" &&
+        (platform === "ios" || platform === "android")
+        ? { define: platformDefines(JSON.stringify(platform), "true") }
+        : null;
+    },
+  };
+}
+
+const PLATFORM_MEDIA = /\(\s*--(?:ios|android|native|web)\s*\)/;
+const ALWAYS = "(width >= 0)";
+const NEVER = "(width < 0)";
+
+function platformMedia(isNative: boolean): string {
+  const media = isNative
+    ? {
+        ios: "(-nativium-platform: ios)",
+        android: "(-nativium-platform: android)",
+        native: ALWAYS,
+        web: NEVER,
+      }
+    : { ios: NEVER, android: NEVER, native: NEVER, web: ALWAYS };
+  return Object.entries(media)
+    .map(([name, query]) => `@custom-media --${name} ${query};\n`)
+    .join("");
+}
+
+export function withPlatformMedia(
+  code: string,
+  filename: string,
+  isNative: boolean,
+): string {
+  if (!PLATFORM_MEDIA.test(code)) return code;
+  return new TextDecoder().decode(
+    transform({
+      filename,
+      code: new TextEncoder().encode(platformMedia(isNative) + code),
+      drafts: { customMedia: true },
+      include: Features.CustomMediaQueries,
+      minify: false,
+    }).code,
+  );
+}
+
+function platformCss(): Plugin {
+  let mode = "";
+  return {
+    name: "nativium:platform-media",
+    configResolved(config) {
+      mode = config.mode;
+    },
+    transform(code, id) {
+      if (!isCSSRequest(id) || !PLATFORM_MEDIA.test(code)) return null;
+      const isNative = isInScope(NATIVE, this.environment.name, mode);
+      return {
+        code: withPlatformMedia(code, id.split("?", 1)[0] ?? id, isNative),
+        map: null,
+      };
+    },
+  };
+}
+
 export async function nativium({
   entry = "/src/main.ts",
   intl = {},
@@ -1097,6 +1185,8 @@ export async function nativium({
   };
   return own([
     pinnedPackages(),
+    platformEnv(),
+    platformCss(),
     ...integrations,
     webViewScripts(),
     nativeSpecs(),

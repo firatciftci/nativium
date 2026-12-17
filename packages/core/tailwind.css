@@ -1,0 +1,93 @@
+@custom-variant ios (@media (--ios));
+@custom-variant android (@media (--android));
+@custom-variant native (@media (--native));
+@custom-variant web (@media (--web));
+
+@theme inline {
+  --color-ios-label: -apple-system-label;
+  --color-ios-secondary-label: -apple-system-secondary-label;
+  --color-ios-tertiary-label: -apple-system-tertiary-label;
+  --color-ios-quaternary-label: -apple-system-quaternary-label;
+  --color-ios-placeholder-text: -apple-system-placeholder-text;
+  --color-ios-separator: -apple-system-separator;
+  --color-ios-opaque-separator: -apple-system-opaque-separator;
+  --color-ios-background: -apple-system-background;
+  --color-ios-secondary-background: -apple-system-secondary-background;
+  --color-ios-tertiary-background: -apple-system-tertiary-background;
+  --color-ios-grouped-background: -apple-system-grouped-background;
+  --color-ios-secondary-grouped-background: -apple-system-secondary-grouped-background;
+  --color-ios-tertiary-grouped-background: -apple-system-tertiary-grouped-background;
+  --color-ios-tertiary-fill: -apple-system-tertiary-fill;
+  --color-ios-quaternary-fill: -apple-system-quaternary-fill;
+  --color-ios-opaque-fill: -apple-system-opaque-fill;
+  --color-ios-opaque-secondary-fill: -apple-system-opaque-secondary-fill;
+  --color-ios-opaque-tertiary-fill: -apple-system-opaque-tertiary-fill;
+  --color-ios-blue: -apple-system-blue;
+  --color-ios-brown: -apple-system-brown;
+  --color-ios-gray: -apple-system-gray;
+  --color-ios-green: -apple-system-green;
+  --color-ios-indigo: -apple-system-indigo;
+  --color-ios-orange: -apple-system-orange;
+  --color-ios-pink: -apple-system-pink;
+  --color-ios-purple: -apple-system-purple;
+  --color-ios-red: -apple-system-red;
+  --color-ios-teal: -apple-system-teal;
+  --color-ios-yellow: -apple-system-yellow;
+  --color-md-primary: var(--md-sys-color-primary);
+  --color-md-on-primary: var(--md-sys-color-on-primary);
+  --color-md-primary-container: var(--md-sys-color-primary-container);
+  --color-md-on-primary-container: var(--md-sys-color-on-primary-container);
+  --color-md-primary-fixed: var(--md-sys-color-primary-fixed);
+  --color-md-primary-fixed-dim: var(--md-sys-color-primary-fixed-dim);
+  --color-md-on-primary-fixed: var(--md-sys-color-on-primary-fixed);
+  --color-md-on-primary-fixed-variant: var(
+    --md-sys-color-on-primary-fixed-variant
+  );
+  --color-md-secondary: var(--md-sys-color-secondary);
+  --color-md-on-secondary: var(--md-sys-color-on-secondary);
+  --color-md-secondary-container: var(--md-sys-color-secondary-container);
+  --color-md-on-secondary-container: var(--md-sys-color-on-secondary-container);
+  --color-md-secondary-fixed: var(--md-sys-color-secondary-fixed);
+  --color-md-secondary-fixed-dim: var(--md-sys-color-secondary-fixed-dim);
+  --color-md-on-secondary-fixed: var(--md-sys-color-on-secondary-fixed);
+  --color-md-on-secondary-fixed-variant: var(
+    --md-sys-color-on-secondary-fixed-variant
+  );
+  --color-md-tertiary: var(--md-sys-color-tertiary);
+  --color-md-on-tertiary: var(--md-sys-color-on-tertiary);
+  --color-md-tertiary-container: var(--md-sys-color-tertiary-container);
+  --color-md-on-tertiary-container: var(--md-sys-color-on-tertiary-container);
+  --color-md-tertiary-fixed: var(--md-sys-color-tertiary-fixed);
+  --color-md-tertiary-fixed-dim: var(--md-sys-color-tertiary-fixed-dim);
+  --color-md-on-tertiary-fixed: var(--md-sys-color-on-tertiary-fixed);
+  --color-md-on-tertiary-fixed-variant: var(
+    --md-sys-color-on-tertiary-fixed-variant
+  );
+  --color-md-inverse-primary: var(--md-sys-color-inverse-primary);
+  --color-md-error: var(--md-sys-color-error);
+  --color-md-on-error: var(--md-sys-color-on-error);
+  --color-md-error-container: var(--md-sys-color-error-container);
+  --color-md-on-error-container: var(--md-sys-color-on-error-container);
+  --color-md-surface: var(--md-sys-color-surface);
+  --color-md-on-surface: var(--md-sys-color-on-surface);
+  --color-md-surface-variant: var(--md-sys-color-surface-variant);
+  --color-md-on-surface-variant: var(--md-sys-color-on-surface-variant);
+  --color-md-surface-dim: var(--md-sys-color-surface-dim);
+  --color-md-surface-bright: var(--md-sys-color-surface-bright);
+  --color-md-surface-container-lowest: var(
+    --md-sys-color-surface-container-lowest
+  );
+  --color-md-surface-container-low: var(--md-sys-color-surface-container-low);
+  --color-md-surface-container: var(--md-sys-color-surface-container);
+  --color-md-surface-container-high: var(--md-sys-color-surface-container-high);
+  --color-md-surface-container-highest: var(
+    --md-sys-color-surface-container-highest
+  );
+  --color-md-surface-tint: var(--md-sys-color-surface-tint);
+  --color-md-inverse-surface: var(--md-sys-color-inverse-surface);
+  --color-md-inverse-on-surface: var(--md-sys-color-inverse-on-surface);
+  --color-md-outline: var(--md-sys-color-outline);
+  --color-md-outline-variant: var(--md-sys-color-outline-variant);
+  --color-md-shadow: var(--md-sys-color-shadow);
+  --color-md-scrim: var(--md-sys-color-scrim);
+}

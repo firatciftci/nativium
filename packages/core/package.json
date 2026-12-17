@@ -13,6 +13,7 @@
   },
   "exports": {
     "./package.json": "./package.json",
+    "./tailwind.css": "./tailwind.css",
     "./headless": "./src/headless.ts",
     "./native": {
       "nativium": "./src/native.ts",
@@ -86,7 +87,8 @@
     "@nativium/core-win32-x64-msvc": "workspace:*"
   },
   "files": [
-    "src"
+    "src",
+    "tailwind.css"
   ],
   "publishConfig": {
     "directory": "dist",
