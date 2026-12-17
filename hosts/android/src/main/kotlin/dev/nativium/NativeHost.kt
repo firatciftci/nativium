@@ -229,6 +229,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun fontsChanged() { if (handle != 0L) nativeFontsChanged(handle) }
 
+  fun tapHighlight(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativeTapHighlight(handle, id)
+
   fun hitTest(x: Float, y: Float): Int = if (handle == 0L) NodeView.NONE else nativeHitTest(handle, x, y)
 
   fun touchAction(id: Int): Int = if (handle == 0L || id == NodeView.NONE) TOUCH_AUTO else nativeTouchAction(handle, id)
@@ -691,6 +693,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeFontStatus(handle: Long, index: Int, status: Int)
   private external fun nativeFontsChanged(handle: Long)
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
+
+  private external fun nativeTapHighlight(handle: Long, id: Int): FloatArray
   private external fun nativeTouchAction(handle: Long, id: Int): Int
   private external fun nativeResizeBegin(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeResizeMove(handle: Long, x: Float, y: Float): FloatArray?

@@ -60,6 +60,8 @@ private let measureView: SnMeasureView = {
   private let grip = ResizeGrip()
   private let longPress = UILongPressGestureRecognizer()
   let selectionOverlay = TextSelectionOverlay()
+  private let tapHighlightView = TapHighlightView()
+  private var pendingTap: TapHighlight?
   let contentEditor = ContentEditor()
   private let edge = UIScreenEdgePanGestureRecognizer()
   private lazy var swipe = BackSwipe(owner: self) { [unowned self] animated in engine?.back(animated) ?? false }
@@ -132,6 +134,7 @@ private let measureView: SnMeasureView = {
     root.delegate = self
     addSubview(root)
     addSubview(renderer.transitions.layer)
+    addSubview(tapHighlightView)
     touches.onBegan = { [weak self] point in self?.pressed = self?.press(at: point) }
     touches.onMoved = { [weak self] point in
       guard let self, let target = pressed else { return }
@@ -331,6 +334,7 @@ private let measureView: SnMeasureView = {
     if root.frame != bounds { root.frame = bounds }
     if renderer.transitions.layer.frame != bounds { renderer.transitions.layer.frame = bounds }
     if selectionOverlay.frame != bounds { selectionOverlay.frame = bounds }
+    if tapHighlightView.frame != bounds { tapHighlightView.frame = bounds }
     if contentEditor.frame != bounds { contentEditor.frame = bounds }
     syncEnv()
     evaluateIfReady()
@@ -664,6 +668,7 @@ private let measureView: SnMeasureView = {
 
   func press(at point: CGPoint, surface: UInt32 = noNode) -> UInt32 {
     let target = hit(at: point, surface: surface)
+    pendingTap = target == noNode ? nil : TapHighlight(sn_core_tap_highlight(core, target))
     sn_core_press(core, target)
     lastTouch = point
     touchStart = point
@@ -686,9 +691,12 @@ private let measureView: SnMeasureView = {
       _ = engine?.dispatch(target, type: point == nil ? "pointercancel" : "pointerup", x: at.x, y: at.y)
     }
     render()
+    let highlight = pendingTap
+    pendingTap = nil
     guard target != noNode, let point, hypot(point.x - touchStart.x, point.y - touchStart.y) <= tapSlop,
       hit(at: point, surface: surface) == target
     else { return }
+    if let highlight { tapHighlightView.flash(highlight) }
     _ = engine?.dispatch(target, type: "click", x: point.x, y: point.y)
   }
 
