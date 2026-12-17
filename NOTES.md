@@ -4,6 +4,25 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: App size beside a native twin, React Native, and Flutter
+
+`pnpm size` now lists the share of each part of the iOS app and of the arm64-v8a APK, after the totals. A part is a framework, a native library, the dex files, the resources, or a single file of the app's assets (parts under 0.1 percent of the total are counted together in one line). It's a report, not a budget.
+
+Each counter below is a release build of the same screen (a title, the count, minus and plus buttons, and a reset button). The iOS builds use `DEPLOYMENT_POSTPROCESSING=YES`, as `nativium build` does, and the APKs are shrunk by R8.
+
+| Counter                           | iOS, installed | iOS, zipped | APK, arm64-v8a only |
+| --------------------------------- | -------------- | ----------- | ------------------- |
+| Nativium                          | 20.50 MB       | 9.76 MB     | 20.91 MB            |
+| SwiftUI and Compose               | 0.08 MB        | 0.01 MB     | 1.37 MB             |
+| Expo SDK 58 (React Native 0.88.2) | 28.55 MB       | 8.73 MB     | 20.00 MB            |
+| Flutter 3.50.3                    | 13.36 MB       | 5.78 MB     | 14.18 MB            |
+
+- Nativium on iOS: the executable (the core and the host) is 11.25 MB, `main.hbc` 3.33 MB, `hermesvm.framework` 2.31 MB, `worker-runtime.hbc` 1.06 MB, `intl.hbc` 0.83 MB, `intl/ios.gaps` 0.42 MB, `Assets.car` 0.42 MB, `licenses.json` 0.28 MB, and `script-parser.hbc` 0.15 MB. The other parts that load on first use add 0.42 MB together.
+- Nativium on Android: `libnativium.so` is 7.83 MB, `main.hbc` 3.33 MB, `libhermesvm.so` 2.67 MB, the dex 2.01 MB, `libc++_shared.so` 1.36 MB, the resources 1.03 MB (`resources.arsc` alone is 0.65 MB, against 0.07 MB for the Compose twin), `intl.hbc` 0.83 MB, `worker-runtime.hbc` 0.49 MB compressed, and `intl/android.gaps` 0.26 MB.
+- Expo on iOS: `React.framework` is 11.41 MB, `hermesvm.framework` 6.07 MB, `ExpoModulesCore.framework` 3.88 MB, and `main.jsbundle` 1.42 MB. On Android: `libreactnative.so` is 6.72 MB, `libhermesvm.so` 2.58 MB, the dex 1.87 MB, and `libexpo-modules-core.so` 1.52 MB.
+- Flutter on iOS: `Flutter.framework` is 9.95 MB with its ICU data (the compiled Dart in `App.framework` is 3.25 MB). On Android: `libflutter.so` is 10.82 MB and `libapp.so` 2.94 MB.
+- The Flutter SDK came from Flutter's official archive (`flutter_macos_arm64_3.50.3-stable.zip` from storage.googleapis.com/flutter_infra_release, BSD-3-Clause). We used it only to build the comparison app, which isn't part of anything we ship. The Expo app came from `create-expo-app`, with `expo-template-blank` 58.0.39 and `expo` 58.1.3.
+
 ### 2026-12-17: Build variants are Vite modes
 
 A staging build installs beside the production one when its app ID differs. The `app` option already takes any ID, name, and icon. What was missing was a way to pick the variant from the command line, because `nativium build` and `nativium update` always built in the `production` mode. Both now take `--mode`, which reaches Vite's `createBuilder`, Astro's `build({ mode })`, and Nuxt's `loadNuxt({ envName })`. A config function picks the variant from `mode`.
