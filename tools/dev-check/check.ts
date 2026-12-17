@@ -230,6 +230,78 @@ async function reopen(device: string): Promise<void> {
   ]);
 }
 
+type Described = {
+  nodeId: number;
+  attributes?: Array<string>;
+  children?: Array<Described>;
+};
+
+function byId(node: Described, id: string): Described | null {
+  const attributes = node.attributes ?? [];
+  if (
+    attributes[attributes.indexOf("id") + 1] === id &&
+    attributes.includes("id")
+  )
+    return node;
+  const children = node.children ?? [];
+  for (const child of children) {
+    const found = byId(child, id);
+    if (found != null) return found;
+  }
+  return null;
+}
+
+async function devtools(device: Device): Promise<string> {
+  const response = await fetch(new URL("/json/list", LOCAL));
+  const targets = (await response.json()) as Array<{
+    id: string;
+    webSocketDebuggerUrl: string;
+  }>;
+  const found = targets.find(({ id }) => id === device.id);
+  if (found == null) return "chrome://inspect doesn't list the device";
+  const socket = new WebSocket(found.webSocketDebuggerUrl);
+  const replies = new Map<number, (result: Record<string, unknown>) => void>();
+  socket.addEventListener("message", (event) => {
+    const reply = JSON.parse(String(event.data)) as {
+      id?: number;
+      result?: Record<string, unknown>;
+    };
+    if (reply.id != null) replies.get(reply.id)?.(reply.result ?? {});
+  });
+  await new Promise((resolve) => {
+    socket.addEventListener("open", resolve, { once: true });
+  });
+  let nextId = 0;
+  const send = async (
+    method: string,
+    params: Record<string, unknown> = {},
+  ): Promise<Record<string, unknown>> =>
+    new Promise((resolve) => {
+      const id = ++nextId;
+      replies.set(id, resolve);
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  try {
+    const { root } = (await send("DOM.getDocument", { depth: -1 })) as {
+      root: Described;
+    };
+    const message = byId(root, "message");
+    if (message == null) return "the Elements panel has no #message";
+    const { computedStyle } = (await send("CSS.getComputedStyleForNode", {
+      nodeId: message.nodeId,
+    })) as { computedStyle?: Array<unknown> };
+    if ((computedStyle?.length ?? 0) === 0) return "no computed styles";
+    await send("Overlay.highlightNode", { nodeId: message.nodeId });
+    await send("Overlay.hideHighlight");
+    const { result } = (await send("Runtime.evaluate", {
+      expression: "document.querySelector('#message').textContent",
+    })) as { result?: { value?: unknown } };
+    return result?.value === "after" ? "" : "the console can't read the page";
+  } finally {
+    socket.close();
+  }
+}
+
 const original = readFileSync(MESSAGE, "utf8");
 const device = target();
 let dev: ChildProcessByStdio<null, Readable, Readable> | null = null;
@@ -275,6 +347,8 @@ try {
     updated === true && kept === 1,
     updated === true ? `mark ${String(kept)}` : "the text didn't change",
   );
+  const inspected = await devtools(first);
+  report("Chrome DevTools inspects the app", inspected === "", inspected);
   writeFileSync(MESSAGE, original);
   await openLink(
     device,

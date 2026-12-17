@@ -1,6 +1,7 @@
 import type { HostEnv } from "#host";
 
 export const HUB_PATH = "/__nativium";
+export const INSPECTOR_PATH = "/__nativium/inspector";
 export const CLIENT_PATH = "/__nativium/client.js";
 export const RELEASE_DRIVER = Symbol.for("nativium.driver");
 
@@ -186,6 +187,7 @@ export type Message =
   | { channel: "result"; id: number; error: string }
   | { channel: "log"; device?: string; log: Log }
   | { channel: "family"; name: string }
+  | { channel: "inspect"; session: number; message?: string }
   | { channel: "activated" };
 
 export function isOp(name: string): name is Op {
