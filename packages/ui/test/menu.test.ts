@@ -1,6 +1,7 @@
 import "./setup.ts";
 import type { Headless } from "@nativium/core/headless";
 import { launch } from "@nativium/core/headless";
+import { internals } from "@nativium/core/internal/headless";
 import { afterEach, expect, it } from "vitest";
 import "@nativium/ui/menu";
 
@@ -101,6 +102,32 @@ it("builds a native menu from its items and runs the one the user picks", () => 
   expect(
     app.find((element) => element.localName === "nv-menu").hasAttribute("open"),
   ).toBe(false);
+});
+
+it("mounts a dropdown's native menu when it first opens, and a context menu's at once", () => {
+  const app = open();
+  app.settle();
+  const modes = (): Array<unknown> =>
+    [...internals(app).natives.views.values()].map((view) => view.props.mode);
+  expect(modes()).toEqual(["context"]);
+  app.tap(app.find((element) => element.id === "options"));
+  expect(modes()).toEqual(["context", "dropdown"]);
+  expect(app.surfaces()).toHaveLength(1);
+});
+
+it("mounts a context menu's native menu when the context attribute is added", () => {
+  const app = launch((body) => {
+    body.innerHTML = `<p id="note">Note</p><nv-menu for="note"><nv-menuitem>Pin</nv-menuitem></nv-menu>`;
+  });
+  apps.push(app);
+  const modes = (): Array<unknown> =>
+    [...internals(app).natives.views.values()].map((view) => view.props.mode);
+  expect(modes()).toEqual([]);
+  app
+    .find((element) => element.localName === "nv-menu")
+    .toggleAttribute("context", true);
+  app.settle();
+  expect(modes()).toEqual(["context"]);
 });
 
 it("opens its skeleton instead of a native menu with appearance: base", () => {

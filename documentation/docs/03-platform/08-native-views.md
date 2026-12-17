@@ -251,6 +251,8 @@ These hooks help a view present, and the host calls each of them on the main thr
 
 To present from an element, set `static presents = true` on its `NativeElement` class. The element then keeps the shadow root that its constructor builds, because the content it presents lives there, and mounts the view beside that content instead of in its place. From `viewProps()`, return the props that the element works out for itself, such as the element to present and whether it's open. An `on` function in `viewProps()` takes the view's event instead of the DOM event. Call `refresh()` when one of those props changes. The same pattern builds `<nv-dialog>`, `<nv-popover>`, and `<nv-menu>` from `@nativium/ui`.
 
+An element that presents mounts its view only once `wantsView()` returns `true`. Override it to return whether the element is open, so that a closed dialog creates no native view until it first opens, the same way browsers keep a closed `<dialog>` out of rendering. Reading `isNative`, `mounted`, or `methods` mounts the view when `wantsView()` allows it. Once mounted, the view stays until the element leaves the page. A context menu returns `true` from the start, because its native gesture has to be in place before the first long press.
+
 ## On the web
 
 A view that you show with `mount()` needs a web version, because a browser has no native code to run. An element's skeleton takes that role, so a view that you only use in an element can leave out `web`. Export a function that fills the element and returns the same three things as `mount()`:

@@ -106,6 +106,7 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
   readonly #dirty = new Set<string>();
   #mounted: MountedView<Spec> | null = null;
   #isSkeleton = false;
+  #isDeferred = false;
   #isApplying = false;
 
   readonly #decide = (): (() => void) => {
@@ -205,11 +206,20 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
   }
 
   #schedule(): void {
-    if (this.#isNativeCapable) pending.add(this.#decide);
-    else this.#render(false);
+    if (!this.#isNativeCapable) {
+      this.#render(false);
+      return;
+    }
+    this.#isDeferred = this.#mounted == null && !this.wantsView();
+    if (this.#isDeferred) pending.delete(this.#decide);
+    else pending.add(this.#decide);
   }
 
   #settle(): void {
+    if (this.#isDeferred && this.wantsView()) {
+      this.#isDeferred = false;
+      pending.add(this.#decide);
+    }
     if (pending.delete(this.#decide)) this.#decide()();
   }
 
@@ -307,6 +317,7 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
 
   disconnectedCallback(): void {
     pending.delete(this.#decide);
+    this.#isDeferred = false;
     this.#mounted?.close();
     this.#mounted = null;
   }
@@ -341,6 +352,10 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
 
   protected refresh(): void {
     this.#mounted?.update(this.#props());
+  }
+
+  protected wantsView(): boolean {
+    return true;
   }
 
   protected viewProps(): Partial<ViewProps<Spec>> {

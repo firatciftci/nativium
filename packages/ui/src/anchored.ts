@@ -398,6 +398,10 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
     };
   }
 
+  protected override wantsView(): boolean {
+    return this.open;
+  }
+
   protected override updated(name: string | null): void {
     if (name != null) this.refresh();
     else if (this.isNative) this.#present();

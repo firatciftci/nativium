@@ -410,6 +410,13 @@ export class NvMenu extends NativeElement<Menu> {
     };
   }
 
+  protected override wantsView(): boolean {
+    return (
+      !Object.hasOwn(this.dataset, "sub") &&
+      (this.open || this.mode() === "context")
+    );
+  }
+
   protected override updated(name: string | null): void {
     if (name != null) return;
     this.#isMounted = this.isNative;
@@ -451,6 +458,7 @@ export class NvMenu extends NativeElement<Menu> {
       case "for":
       case "context": {
         this.#bind();
+        if (!this.#isMounted && this.wantsView()) this.#track();
         break;
       }
       default: {
