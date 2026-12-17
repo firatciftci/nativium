@@ -1,4 +1,4 @@
-import type { Device, Message, Op } from "./protocol.ts";
+import type { DevEvent, Device, Message, Op } from "./protocol.ts";
 import { HUB_PATH } from "./protocol.ts";
 
 type Waiter = {
@@ -25,20 +25,31 @@ export class Controller {
   private readonly socket: WebSocket;
   private readonly waiters = new Map<number, Waiter>();
   private devicesWaiter: ((devices: Array<Device>) => void) | null = null;
+  private readonly listeners = new Set<(event: DevEvent) => void>();
   private nextId = 0;
 
   private constructor(socket: WebSocket) {
     this.socket = socket;
     socket.addEventListener("message", (event: MessageEvent<string>) => {
       const message = JSON.parse(event.data) as Message;
-      if (message.channel === "devices") {
-        this.devicesWaiter?.(message.devices ?? []);
-        this.devicesWaiter = null;
-      } else if (message.channel === "result") {
-        const waiter = this.waiters.get(message.id);
-        this.waiters.delete(message.id);
-        if ("error" in message) waiter?.reject(new Error(message.error));
-        else waiter?.resolve(message.value);
+      switch (message.channel) {
+        case "devices": {
+          this.devicesWaiter?.(message.devices ?? []);
+          this.devicesWaiter = null;
+          break;
+        }
+        case "event": {
+          for (const listener of this.listeners) listener(message.event);
+          break;
+        }
+        case "result": {
+          const waiter = this.waiters.get(message.id);
+          this.waiters.delete(message.id);
+          if ("error" in message) waiter?.reject(new Error(message.error));
+          else waiter?.resolve(message.value);
+          break;
+        }
+        default:
       }
     });
   }
@@ -53,6 +64,19 @@ export class Controller {
     });
     this.post({ channel: "devices" });
     return devices;
+  }
+
+  subscribe(listener: (event: DevEvent) => void): void {
+    if (this.listeners.size === 0) this.post({ channel: "subscribe" });
+    this.listeners.add(listener);
+  }
+
+  async closed(): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.socket.readyState === WebSocket.CLOSED) resolve();
+      else
+        this.socket.addEventListener("close", () => resolve(), { once: true });
+    });
   }
 
   async drive(

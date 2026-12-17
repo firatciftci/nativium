@@ -49,6 +49,31 @@ Options:
 
 - `--json`: Prints the result as JSON, for scripts and agents.
 
+## nativium ps
+
+Lists the dev servers running for the app in the current directory. For each server it shows the URL, the process ID, and the start time, along with the devices connected to it.
+
+```sh
+nativium ps
+```
+
+Options:
+
+- `--json`: Prints the result as JSON, for scripts and agents.
+
+## nativium events
+
+Prints what happens on the running dev server until it stops: devices connecting and disconnecting, console output and errors with source-mapped stacks, and hot updates. With `--json`, it prints one JSON object per line.
+
+```sh
+nativium events
+```
+
+Options:
+
+- `--json`: Prints the result as JSON, for scripts and agents.
+- `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
+
 ## nativium drive
 
 Runs one driver operation on a connected device and prints the result.

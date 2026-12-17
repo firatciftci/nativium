@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: `nativium ps` and `nativium events`
+
+- Agents and scripts need to know what is running and what just happened without scraping the dev server's terminal. `nativium ps` lists the dev servers recorded in `.nativium/dev.json` for the nearest project that has one running, newest first, with each server's URL, process ID, start time, and connected devices. `--json` prints `{ root, servers }`. The command exits with 0 when nothing runs, which lets a script tell "not running" from a failure.
+- `nativium events` subscribes to the hub and prints each event until the server stops. It prints the device for `connect` and `disconnect`. For each event, `log` shows the device, the level, and the text. For errors, it also shows the source-mapped text and the code frame that the terminal shows. `update` shows the kind (`update` or `full-reload`) and the paths that changed. With `--json`, each event prints as one object per line. A controller subscribes with a `subscribe` message; the hub sends `event` messages only to subscribers, so `drive` and `devices` see no change.
+- Prior art checked: Expo's CLI added machine-readable process state and an event stream for agents (`command:ps` and `command:events` in the SDK 54 to 59 betas). Vite has no equivalent: its terminal output is not stable enough to parse.
+
 ### 2026-12-17: Generated host specs stay out of git
 
 - The Swift and Kotlin that `packages/core/src/{native,web}/*.native.ts` generates for the hosts (`hosts/ios/Sources/*/Specs` and `hosts/android/src/main/kotlin/dev/nativium/specs`) are no longer committed. A branch that changed the generator and a branch that added a spec kept going stale as soon as the other landed, and the "specs match" step failed the merge gate four times on 2026-12-17. `pnpm fast` no longer compares those folders, which now live in `.gitignore`.
