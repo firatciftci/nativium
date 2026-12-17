@@ -323,3 +323,28 @@ it("selects plural categories as Chromium does for every CLDR plural locale", as
   const window = runtime(await bundle, "android");
   expect(window(probe)).toBe(runInNewContext(probe, { Intl, JSON }));
 }, 120_000);
+
+it("selects plural categories with the platform's ICU on iOS, as Safari does", async () => {
+  const base = await bundle;
+  const call = base.host.intlData as Call;
+  const requests: Array<string> = [];
+  const host = {
+    ...base,
+    host: {
+      ...base.host,
+      intlData: (kind: string, tag: string, request: string): string => {
+        if (kind === "pluralKeywords")
+          return tag === "cy" ? JSON.stringify(["many", "other"]) : "";
+        if (kind !== "plural") return call(kind, tag, request);
+        requests.push(`${tag} ${request}`);
+        return request.endsWith(" 3") ? "many" : "other";
+      },
+    },
+  };
+  const probe = `[new Intl.PluralRules("cy").select(3), new Intl.PluralRules("cy", { type: "ordinal" }).resolvedOptions().pluralCategories.join(), new Intl.PluralRules("de").select(1)].join(" ")`;
+  expect(runtime(host, "ios")(probe)).toBe("many many,other one");
+  expect(requests).toEqual(["cy c 0 3"]);
+  expect(runtime(host, "android")(probe)).toBe(
+    "few zero,one,two,few,many,other one",
+  );
+}, 120_000);
