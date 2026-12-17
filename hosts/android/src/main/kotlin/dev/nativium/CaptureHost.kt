@@ -35,6 +35,7 @@ import dev.nativium.specs.CaptureSource
 import dev.nativium.specs.CaptureState
 import dev.nativium.specs.SnCaptureObservable
 import dev.nativium.specs.SnCaptureSpec
+import java.lang.ref.WeakReference
 import java.util.UUID
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
@@ -55,19 +56,26 @@ internal object CaptureBridge {
     uvPixelStride: Int,
     width: Int,
     height: Int,
+    targetWidth: Int,
+    targetHeight: Int,
     rotation: Int,
     timestampUs: Long,
   )
+
+  @JvmStatic external fun settings(source: Int, width: Int, height: Int, frameRate: Double)
 
   @JvmStatic external fun track(source: Int): Int
 }
 
 internal interface CaptureStream {
   fun stop()
+
+  fun reconfigure(request: CaptureRequest) {}
 }
 
 internal class CaptureHost : SnCaptureSpec() {
   private val main = Handler(Looper.getMainLooper())
+  private val streams = mutableMapOf<Int, WeakReference<CaptureStream>>()
   private var cameraCallback: CameraManager.AvailabilityCallback? = null
   private var audioCallback: AudioDeviceCallback? = null
 
@@ -132,7 +140,16 @@ internal class CaptureHost : SnCaptureSpec() {
     }
     if (!isGranted(CapturePermission.Camera)) return 0
     val traits = runCatching { cameras.getCameraCharacteristics(id) }.getOrNull() ?: return 0
-    return CameraStream(cameras, id, traits, request, rotation()).start()
+    val stream = CameraStream(cameras, id, traits, request, rotation())
+    val track = stream.start()
+    if (track != 0) streams[track] = WeakReference(stream)
+    return track
+  }
+
+  override fun reconfigure(track: Int, request: CaptureRequest): Boolean {
+    val stream = streams[track]?.get() ?: return false
+    stream.reconfigure(request)
+    return true
   }
 
   @Suppress("DEPRECATION")
@@ -203,7 +220,7 @@ private class CameraStream(
   private val cameras: CameraManager,
   private val id: String,
   private val traits: CameraCharacteristics,
-  private val request: CaptureRequest,
+  @Volatile private var request: CaptureRequest,
   private val display: Int,
 ) : CaptureStream {
   private val thread = HandlerThread("nativium-camera").apply { start() }
@@ -216,16 +233,11 @@ private class CameraStream(
 
   @SuppressLint("MissingPermission")
   fun start(): Int {
-    val isTurned = rotation() % 180 != 0
-    val width = if (isTurned) request.height else request.width
-    val height = if (isTurned) request.width else request.height
+    val (width, height) = turned(request)
     source = CaptureBridge.open(1, this, width, height, request.frameRate, 0, 0)
     if (source == 0) return 0
     val track = CaptureBridge.track(source)
-    val size = Size(request.width, request.height)
-    val next = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
-    reader = next
-    next.setOnImageAvailableListener({ push(it) }, handler)
+    val next = reader(request)
     try {
       cameras.openCamera(
         id,
@@ -235,6 +247,10 @@ private class CameraStream(
             if (isStopped) return device.close()
             camera = device
             session(device, next.surface)
+          }
+
+          override fun onClosed(device: CameraDevice) {
+            if (camera == device) camera = null
           }
 
           override fun onDisconnected(device: CameraDevice) = device.close()
@@ -248,11 +264,44 @@ private class CameraStream(
     return track
   }
 
+  private fun turned(request: CaptureRequest): Pair<Int, Int> =
+    if (rotation() % 180 != 0) request.height to request.width else request.width to request.height
+
+  private fun sourceSize(request: CaptureRequest): Size =
+    if (request.sourceWidth > 0 && request.sourceHeight > 0) Size(request.sourceWidth, request.sourceHeight)
+    else Size(request.width, request.height)
+
+  private fun reader(request: CaptureRequest): ImageReader {
+    val size = sourceSize(request)
+    val next = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
+    reader = next
+    next.setOnImageAvailableListener({ push(it) }, handler)
+    return next
+  }
+
+  override fun reconfigure(request: CaptureRequest) {
+    val previous = this.request
+    this.request = request
+    val (width, height) = turned(request)
+    CaptureBridge.settings(source, width, height, request.frameRate)
+    if (sourceSize(previous) == sourceSize(request) && previous.frameRate == request.frameRate) return
+    handler.post {
+      val device = camera ?: return@post
+      if (isStopped) return@post
+      session?.close()
+      reader?.close()
+      session(device, reader(request).surface)
+    }
+  }
+
+  private var session: CameraCaptureSession? = null
+
   private fun session(device: CameraDevice, surface: Surface) {
     val callback =
       object : CameraCaptureSession.StateCallback() {
         override fun onConfigured(session: CameraCaptureSession) {
           if (isStopped) return session.close()
+          this@CameraStream.session = session
           val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
           builder.addTarget(surface)
           range()?.let { builder.set(CameraRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
@@ -292,6 +341,7 @@ private class CameraStream(
     image.use {
       if (isStopped) return
       val planes = it.planes
+      val target = request
       CaptureBridge.pushVideo(
         source,
         planes[0].buffer,
@@ -302,6 +352,8 @@ private class CameraStream(
         planes[1].pixelStride,
         it.width,
         it.height,
+        target.width,
+        target.height,
         rotation(),
         it.timestamp / 1000,
       )
@@ -311,6 +363,8 @@ private class CameraStream(
   override fun stop() {
     isStopped = true
     handler.post {
+      session?.close()
+      session = null
       camera?.close()
       camera = null
       reader?.close()

@@ -240,7 +240,8 @@ async function build(
   } finally {
     await nuxt.close();
   }
-  return captured(state.value);
+  const { root: base, outDir: out, api } = captured(state.value);
+  return { root: base, outDir: out, hooks: api.config.hooks };
 }
 
 async function serve({ root }: { root: string }): Promise<Origin> {

@@ -1,15 +1,23 @@
+import type { DevState } from "@nativium/core/internal/dev-client";
 import type { HotPayload } from "vite";
 import type {
   EvaluatedModuleNode,
   ModuleRunnerContext,
   ModuleRunnerTransport,
 } from "vite/module-runner";
+import {
+  ENGINE_GLOBAL,
+  ENGINE_URL,
+  host,
+  inspectWith,
+  listen,
+  record,
+  send,
+  SOURCE_MAP_PATH,
+  state,
+} from "@nativium/core/internal/dev-client";
 import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner";
-import { host } from "#host";
-import type { DevState } from "./state.ts";
-import { inspectWith, listen, record, send, state } from "./device.ts";
-import { Prefetcher } from "./prefetch.ts";
-import { ENGINE_GLOBAL, ENGINE_URL, SOURCE_MAP_PATH } from "./protocol.ts";
+import { Prefetcher } from "./dev-prefetch.ts";
 
 type Payload = { type?: string; err?: { message?: string; stack?: string } };
 type Factory = (...context: Array<unknown>) => Promise<void>;

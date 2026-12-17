@@ -145,6 +145,23 @@ export default antfu(
     },
   },
   {
+    files: ["packages/core/src/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            "..*",
+            "vite",
+            "vite/*",
+            "@nativium/vite",
+            "@nativium/vite/*",
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: [
       "**/vite.ts",
       "packages/svelte/src/plugins.ts",

@@ -128,7 +128,35 @@ type Runner = {
 };
 ```
 
-`dev` starts the framework's dev server with `nativium()` among its Vite plugins. It returns its `origin`, a `close` function, and the `api` of the Nativium plugin, which `nativeApi(config.plugins)` finds in the resolved Vite config. The server must also serve the WebSocket that the plugin attaches to Vite's HTTP server. `build` runs the framework's production build, including the native build. It returns the Vite `root`, the native `outDir`, and the same `api`. When no integration has a `runner`, the CLI starts Vite from `vite.config.ts`.
+`dev` starts the framework's dev server with `nativium()` among its Vite plugins. It returns its `origin`, a `close` function, and the `api` of the Nativium plugin, which `nativeApi(config.plugins)` finds in the resolved Vite config. The server must also serve the WebSocket that the plugin attaches to Vite's HTTP server. `build` runs the framework's production build, including the native build. It returns the Vite `root`, the native `outDir`, and the `hooks` from the app's config (`api.config.hooks`), which are functions and so can't go in the build output. When no integration has a `runner`, the CLI starts Vite from `vite.config.ts`.
+
+## The build output
+
+`nativium build` reads the native build from its `outDir` and nothing else, so another bundler could produce it. The directory holds:
+
+- `main.js`, the app's entry script, and the scripts it loads
+- the assets that the scripts reference, at the paths they use
+- `nativium.json`, which describes the build
+
+`nativium.json` has four fields:
+
+```ts
+type BuildManifest = {
+  version: 1;
+  app: AppOptions;
+  config: Omit<AppConfig, "hooks">;
+  capabilities: {
+    families: Record<
+      string,
+      Array<{ file: string; line: number; column: number }>
+    >;
+    linked: Array<string>;
+    specs: Array<string>;
+  };
+};
+```
+
+Of the options of `nativium()`, the `app` ones go in `app` and the rest, except `hooks`, go in `config`. `capabilities.families` lists each API family that the bundle uses, along with the source locations that use it. `capabilities.linked` lists the families to link into the app once `capabilities.include` and `capabilities.exclude` apply. `capabilities.specs` names the native module specs in the bundle. The CLI reads each spec from its package, compiles the scripts to Hermes bytecode, and leaves `nativium.json` out of the app.
 
 ## The first page in the bundle
 

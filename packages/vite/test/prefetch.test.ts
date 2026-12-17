@@ -1,6 +1,6 @@
 import type { HotPayload } from "vite";
 import { expect, it } from "vitest";
-import { importsOf, Prefetcher } from "#dev/prefetch";
+import { importsOf, Prefetcher } from "#dev-prefetch";
 
 type Sent = { id: string; data: [string, string, { cached: boolean }] };
 

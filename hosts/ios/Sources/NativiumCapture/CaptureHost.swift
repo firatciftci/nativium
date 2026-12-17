@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import CoreMedia
 import CoreVideo
@@ -12,6 +13,7 @@ public func registerNativiumCapture() {
 final class CaptureHost: NSObject, SnCaptureSpec {
   private var isObserving = false
   private var observers: [NSObjectProtocol] = []
+  private var sessions: [Int: WeakSession] = [:]
 
   override init() {
     super.init()
@@ -66,7 +68,15 @@ final class CaptureHost: NSObject, SnCaptureSpec {
   func `open`(id: String, request: CaptureRequest) throws -> Int {
     guard let device = AVCaptureDevice(uniqueID: id) else { return 0 }
     let session = CaptureSession(device: device, request: request)
-    return Int(session.start())
+    let track = Int(session.start())
+    if track != 0 { sessions[track] = WeakSession(session: session) }
+    return track
+  }
+
+  func reconfigure(track: Int, request: CaptureRequest) throws -> Bool {
+    guard let session = sessions[track]?.session else { return false }
+    session.reconfigure(request)
+    return true
   }
 
   @concurrent func permission(name: CapturePermission, isAsking: Bool) async throws -> CaptureState {
@@ -97,12 +107,17 @@ final class CaptureHost: NSObject, SnCaptureSpec {
   }
 }
 
+struct WeakSession {
+  weak var session: CaptureSession?
+}
+
 final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOutputSampleBufferDelegate,
   AVCaptureAudioDataOutputSampleBufferDelegate
 {
   private let session = AVCaptureSession()
   private let device: AVCaptureDevice
-  private let request: CaptureRequest
+  private var request: CaptureRequest
+  private var scaled: [UInt8] = []
   private let queue = DispatchQueue(label: "dev.nativium.capture")
   private var source: UInt32 = 0
   private var rotation: AVCaptureDevice.RotationCoordinator?
@@ -121,9 +136,7 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
     if device.hasMediaType(.video) {
       let output = AVCaptureVideoDataOutput()
       output.videoSettings = [
-        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-        kCVPixelBufferWidthKey as String: request.width,
-        kCVPixelBufferHeightKey as String: request.height,
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
       ]
       output.alwaysDiscardsLateVideoFrames = true
       output.setSampleBufferDelegate(self, queue: queue)
@@ -151,6 +164,13 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
           guard let context else { return }
           Unmanaged<CaptureSession>.fromOpaque(context).release()
         }))
+    publish(table)
+    let track = table.pointee.track_create(source)
+    queue.async { self.session.startRunning() }
+    return track
+  }
+
+  private func publish(_ table: UnsafePointer<SnMediaTracks>) {
     let isTurned = Int((rotation?.videoRotationAngleForHorizonLevelCapture ?? 0).rounded()) % 180 != 0
     table.pointee.source_set_settings(
       source,
@@ -158,13 +178,26 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
         width: UInt32(isTurned ? request.height : request.width),
         height: UInt32(isTurned ? request.width : request.height), frame_rate: request.frameRate,
         sample_rate: UInt32(request.sampleRate), channel_count: UInt32(request.channelCount)))
-    let track = table.pointee.track_create(source)
-    queue.async { self.session.startRunning() }
-    return track
+  }
+
+  func reconfigure(_ next: CaptureRequest) {
+    queue.async {
+      let previous = self.request
+      self.request = next
+      guard let table = sn_media_tracks() else { return }
+      self.publish(table)
+      guard (previous.sourceWidth, previous.sourceHeight, previous.frameRate) != (next.sourceWidth, next.sourceHeight, next.frameRate)
+      else { return }
+      self.session.beginConfiguration()
+      self.configure()
+      self.session.commitConfiguration()
+    }
   }
 
   private func configure() {
-    let wanted = (Int32(request.width), Int32(request.height))
+    let wanted =
+      request.sourceWidth > 0
+      ? (Int32(request.sourceWidth), Int32(request.sourceHeight)) : (Int32(request.width), Int32(request.height))
     let match = device.formats.first { format in
       let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
       return (size.width, size.height) == wanted
@@ -191,18 +224,61 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
       CVPixelBufferLockBaseAddress(pixels, .readOnly)
       defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
       let angle = UInt32((rotation?.videoRotationAngleForHorizonLevelCapture ?? 0).rounded()) % 360
-      var frame = SnVideoFrame(
-        format: 1, width: UInt32(CVPixelBufferGetWidth(pixels)), height: UInt32(CVPixelBufferGetHeight(pixels)),
-        rotation: angle, timestamp_us: time,
-        planes: (
-          CVPixelBufferGetBaseAddressOfPlane(pixels, 0).map { UnsafePointer($0.assumingMemoryBound(to: UInt8.self)) },
-          CVPixelBufferGetBaseAddressOfPlane(pixels, 1).map { UnsafePointer($0.assumingMemoryBound(to: UInt8.self)) }, nil
-        ),
-        strides: (
-          Int32(CVPixelBufferGetBytesPerRowOfPlane(pixels, 0)), Int32(CVPixelBufferGetBytesPerRowOfPlane(pixels, 1)), 0
-        ),
-        handle: nil)
-      table.pointee.source_push_video(source, &frame)
+      guard let luma = CVPixelBufferGetBaseAddressOfPlane(pixels, 0), let chroma = CVPixelBufferGetBaseAddressOfPlane(pixels, 1)
+      else { return }
+      let width = CVPixelBufferGetWidth(pixels)
+      let height = CVPixelBufferGetHeight(pixels)
+      let lumaStride = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0)
+      let chromaStride = CVPixelBufferGetBytesPerRowOfPlane(pixels, 1)
+      let outWidth = request.width > 0 ? request.width : width
+      let outHeight = request.height > 0 ? request.height : height
+      if outWidth == width && outHeight == height {
+        var frame = SnVideoFrame(
+          format: 1, width: UInt32(width), height: UInt32(height), rotation: angle, timestamp_us: time,
+          planes: (
+            UnsafePointer(luma.assumingMemoryBound(to: UInt8.self)), UnsafePointer(chroma.assumingMemoryBound(to: UInt8.self)),
+            nil
+          ),
+          strides: (Int32(lumaStride), Int32(chromaStride), 0), handle: nil)
+        table.pointee.source_push_video(source, &frame)
+        return
+      }
+      var cropWidth = width
+      var cropHeight = height
+      if width * outHeight > height * outWidth { cropWidth = height * outWidth / outHeight } else {
+        cropHeight = width * outHeight / outWidth
+      }
+      let left = (width - cropWidth) / 2 & ~1
+      let top = (height - cropHeight) / 2 & ~1
+      let chromaWidth = (outWidth + 1) / 2
+      let chromaHeight = (outHeight + 1) / 2
+      let lumaSize = outWidth * outHeight
+      let needed = lumaSize + chromaWidth * chromaHeight * 2
+      if scaled.count != needed { scaled = [UInt8](repeating: 0, count: needed) }
+      scaled.withUnsafeMutableBytes { out in
+        guard let base = out.baseAddress else { return }
+        var fromLuma = vImage_Buffer(
+          data: luma + top * lumaStride + left, height: vImagePixelCount(cropHeight), width: vImagePixelCount(cropWidth),
+          rowBytes: lumaStride)
+        var toLuma = vImage_Buffer(
+          data: base, height: vImagePixelCount(outHeight), width: vImagePixelCount(outWidth), rowBytes: outWidth)
+        vImageScale_Planar8(&fromLuma, &toLuma, nil, vImage_Flags(kvImageNoFlags))
+        var fromChroma = vImage_Buffer(
+          data: chroma + top / 2 * chromaStride + left, height: vImagePixelCount(cropHeight / 2),
+          width: vImagePixelCount(cropWidth / 2), rowBytes: chromaStride)
+        var toChroma = vImage_Buffer(
+          data: base + lumaSize, height: vImagePixelCount(chromaHeight), width: vImagePixelCount(chromaWidth),
+          rowBytes: chromaWidth * 2)
+        vImageScale_CbCr8(&fromChroma, &toChroma, nil, vImage_Flags(kvImageNoFlags))
+        var frame = SnVideoFrame(
+          format: 1, width: UInt32(outWidth), height: UInt32(outHeight), rotation: angle, timestamp_us: time,
+          planes: (
+            UnsafePointer(base.assumingMemoryBound(to: UInt8.self)),
+            UnsafePointer((base + lumaSize).assumingMemoryBound(to: UInt8.self)), nil
+          ),
+          strides: (Int32(outWidth), Int32(chromaWidth * 2), 0), handle: nil)
+        table.pointee.source_push_video(source, &frame)
+      }
       return
     }
     guard let description = CMSampleBufferGetFormatDescription(buffer),

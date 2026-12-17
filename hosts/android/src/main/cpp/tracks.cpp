@@ -279,37 +279,67 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nativium_CaptureBridge_track(JNIEnv*,
 
 extern "C" JNIEXPORT void JNICALL Java_dev_nativium_CaptureBridge_pushVideo(
     JNIEnv* env, jclass, jint source, jobject y, jobject u, jobject v, jint yStride, jint uvStride, jint uvPixelStride,
-    jint width, jint height, jint rotation, jlong timestamp) {
+    jint width, jint height, jint targetWidth, jint targetHeight, jint rotation, jlong timestamp) {
   const SnMediaTracks* table = sn_media_tracks();
   auto* luma = static_cast<const uint8_t*>(env->GetDirectBufferAddress(y));
   auto* blue = static_cast<const uint8_t*>(env->GetDirectBufferAddress(u));
   auto* red = static_cast<const uint8_t*>(env->GetDirectBufferAddress(v));
   if (table == nullptr || luma == nullptr || blue == nullptr || red == nullptr || width <= 0 || height <= 0) return;
-  int chromaWidth = (width + 1) / 2;
-  int chromaHeight = (height + 1) / 2;
+  int outWidth = targetWidth > 0 ? targetWidth : width;
+  int outHeight = targetHeight > 0 ? targetHeight : height;
+  bool isScaled = outWidth != width || outHeight != height;
+  int cropWidth = width;
+  int cropHeight = height;
+  if (static_cast<int64_t>(width) * outHeight > static_cast<int64_t>(height) * outWidth)
+    cropWidth = static_cast<int>(static_cast<int64_t>(height) * outWidth / outHeight);
+  else
+    cropHeight = static_cast<int>(static_cast<int64_t>(width) * outHeight / outWidth);
+  int left = (width - cropWidth) / 2;
+  int top = (height - cropHeight) / 2;
+  int chromaWidth = (outWidth + 1) / 2;
+  int chromaHeight = (outHeight + 1) / 2;
   thread_local std::vector<uint8_t> planes;
-  planes.resize(static_cast<size_t>(chromaWidth) * chromaHeight * 2);
-  uint8_t* outBlue = planes.data();
-  uint8_t* outRed = planes.data() + static_cast<size_t>(chromaWidth) * chromaHeight;
+  size_t lumaSize = isScaled ? static_cast<size_t>(outWidth) * outHeight : 0;
+  planes.resize(lumaSize + static_cast<size_t>(chromaWidth) * chromaHeight * 2);
+  uint8_t* outLuma = planes.data();
+  uint8_t* outBlue = planes.data() + lumaSize;
+  uint8_t* outRed = outBlue + static_cast<size_t>(chromaWidth) * chromaHeight;
+  if (isScaled) {
+    for (int row = 0; row < outHeight; row++) {
+      const uint8_t* from = luma + static_cast<size_t>(top + row * cropHeight / outHeight) * yStride + left;
+      for (int column = 0; column < outWidth; column++)
+        outLuma[row * outWidth + column] = from[column * cropWidth / outWidth];
+    }
+  }
   for (int row = 0; row < chromaHeight; row++) {
-    const uint8_t* fromBlue = blue + static_cast<size_t>(row) * uvStride;
-    const uint8_t* fromRed = red + static_cast<size_t>(row) * uvStride;
+    int sourceRow = isScaled ? (top + row * 2 * cropHeight / outHeight) / 2 : row;
+    const uint8_t* fromBlue = blue + static_cast<size_t>(sourceRow) * uvStride;
+    const uint8_t* fromRed = red + static_cast<size_t>(sourceRow) * uvStride;
     for (int column = 0; column < chromaWidth; column++) {
-      outBlue[row * chromaWidth + column] = fromBlue[column * uvPixelStride];
-      outRed[row * chromaWidth + column] = fromRed[column * uvPixelStride];
+      int sourceColumn = isScaled ? (left + column * 2 * cropWidth / outWidth) / 2 : column;
+      outBlue[row * chromaWidth + column] = fromBlue[sourceColumn * uvPixelStride];
+      outRed[row * chromaWidth + column] = fromRed[sourceColumn * uvPixelStride];
     }
   }
   SnVideoFrame frame{};
   frame.format = 0;
-  frame.width = static_cast<uint32_t>(width);
-  frame.height = static_cast<uint32_t>(height);
+  frame.width = static_cast<uint32_t>(outWidth);
+  frame.height = static_cast<uint32_t>(outHeight);
   frame.rotation = static_cast<uint32_t>(rotation);
   frame.timestamp_us = timestamp;
-  frame.planes[0] = luma;
+  frame.planes[0] = isScaled ? outLuma : luma;
   frame.planes[1] = outBlue;
   frame.planes[2] = outRed;
-  frame.strides[0] = yStride;
+  frame.strides[0] = isScaled ? outWidth : yStride;
   frame.strides[1] = chromaWidth;
   frame.strides[2] = chromaWidth;
   table->source_push_video(static_cast<uint32_t>(source), &frame);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_nativium_CaptureBridge_settings(JNIEnv*, jclass, jint source, jint width,
+                                                                          jint height, jdouble rate) {
+  const SnMediaTracks* table = sn_media_tracks();
+  if (table == nullptr) return;
+  table->source_set_settings(static_cast<uint32_t>(source),
+                             SnTrackSettings{static_cast<uint32_t>(width), static_cast<uint32_t>(height), rate, 0, 0});
 }
