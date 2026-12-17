@@ -13,6 +13,11 @@
   kind: skip
   reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
   track: hermes
+- file: packages/cli/test/symbolicate.test.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: devx
 - file: packages/cli/test/css-export.test.ts
   match: "(hasVm ? it : it.skip)"
   kind: skip
