@@ -4,11 +4,6 @@ const STYLE = `
 :host {
   display: contents !important;
   box-sizing: border-box;
-  min-width: 8rem;
-  padding: 0.25em;
-  border: solid;
-  background-color: Canvas;
-  color: CanvasText;
   overflow: auto;
 }
 [popover] {

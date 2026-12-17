@@ -92,6 +92,12 @@ export function problem(
         ? null
         : expect(`a ${type.kind === "file" ? "File" : "Blob"}`);
     }
+    case "element":
+    case "node": {
+      return value instanceof Element
+        ? null
+        : expect(type.kind === "node" ? "an Element" : "an HTMLElement");
+    }
     case "signal": {
       return value == null || value instanceof AbortSignal
         ? null

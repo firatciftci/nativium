@@ -8,10 +8,12 @@ import dev.nativium.DOMException
 import dev.nativium.JSFunction
 import dev.nativium.JSONValue
 import dev.nativium.NativeModule
+import dev.nativium.NativeNode
 import dev.nativium.NativeObject
 import dev.nativium.NativeReader
 import dev.nativium.NativeRecord
 import dev.nativium.NativeResult
+import dev.nativium.NativeSurface
 import dev.nativium.NativeWriter
 import dev.nativium.nativeEnum
 import kotlinx.coroutines.flow.Flow

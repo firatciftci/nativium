@@ -28,15 +28,19 @@ extension GaugeChange: NativeRecord {
   }
 }
 
-struct GaugeProps: Sendable, Equatable {
+struct GaugeProps: @unchecked Sendable, Equatable {
   var level: Double
   var tone: GaugeTone
   var caption: String?
+  var legend: NativeSurface?
+  var pointer: NativeNode?
 
-  init(level: Double, tone: GaugeTone, caption: String? = nil) {
+  init(level: Double, tone: GaugeTone, caption: String? = nil, legend: NativeSurface? = nil, pointer: NativeNode? = nil) {
     self.level = level
     self.tone = tone
     self.caption = caption
+    self.legend = legend
+    self.pointer = pointer
   }
 }
 
@@ -45,12 +49,16 @@ extension GaugeProps: NativeRecord {
     self.level = try r.f64()
     self.tone = try r.enumeration(GaugeTone.self)
     self.caption = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.legend = try r.optional { (r: inout NativeReader) throws in try r.surface() }
+    self.pointer = try r.optional { (r: inout NativeReader) throws in try r.node() }
   }
 
   func write(to w: inout NativeWriter) throws {
     w.f64(self.level)
     w.enumeration(self.tone)
     try w.optional(self.caption) { (w: inout NativeWriter, x) throws in w.string(x) }
+    try w.optional(self.legend) { (w: inout NativeWriter, x) throws in try w.unsupported() }
+    try w.optional(self.pointer) { (w: inout NativeWriter, x) throws in try w.unsupported() }
   }
 }
 
@@ -85,7 +93,7 @@ protocol GaugeSpec: NativeModule {
 extension GaugeSpec {
   static var nativeName: String { "Gauge" }
 
-  static var nativeHash: String { "0fed3394241b7661" }
+  static var nativeHash: String { "dafb5219e2678fc4" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -201,7 +209,9 @@ extension GaugeProps {
     static let level = Changed(rawValue: 1)
     static let tone = Changed(rawValue: 2)
     static let caption = Changed(rawValue: 4)
-    static let all = Changed(rawValue: 7)
+    static let legend = Changed(rawValue: 8)
+    static let pointer = Changed(rawValue: 16)
+    static let all = Changed(rawValue: 31)
   }
 }
 
@@ -211,17 +221,23 @@ final class GaugeObservableProps {
   var level: Double
   var tone: GaugeTone
   var caption: String?
+  var legend: NativeSurface?
+  var pointer: NativeNode?
 
   init(_ props: GaugeProps) {
     level = props.level
     tone = props.tone
     caption = props.caption
+    legend = props.legend
+    pointer = props.pointer
   }
 
   func update(_ props: GaugeProps, changed: GaugeProps.Changed) {
     if changed.contains(.level) { level = props.level }
     if changed.contains(.tone) { tone = props.tone }
     if changed.contains(.caption) { caption = props.caption }
+    if changed.contains(.legend) { legend = props.legend }
+    if changed.contains(.pointer) { pointer = props.pointer }
   }
 }
 

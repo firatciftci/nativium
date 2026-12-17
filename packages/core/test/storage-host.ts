@@ -5,7 +5,7 @@ import { HeadlessWeb } from "#headless-web";
 import { createCacheStorage } from "#web/caches";
 import { structuredClone } from "#web/clone";
 import { Blob, File } from "#web/form-data";
-import { createIndexedDB } from "#web/indexeddb";
+import { createIndexedDB } from "#web/parts/indexeddb/indexeddb";
 import { hostDataStore } from "#web/storage";
 
 export type Globals = ReturnType<typeof createIndexedDB>;

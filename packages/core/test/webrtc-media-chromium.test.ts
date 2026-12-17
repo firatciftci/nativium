@@ -6,7 +6,7 @@ import { headlessWebRTC } from "#headless-gl";
 import { headlessTracks, trackBinding } from "#headless-tracks";
 import { connectCanvas } from "#web/canvas-commands";
 import { grantActivation } from "#web/events";
-import * as mediastream from "#web/parts/mediastream";
+import * as mediastream from "#web/mediastream";
 import * as webrtc from "#web/parts/webrtc";
 import { outputLevel } from "#web/parts/webrtc/api";
 import {

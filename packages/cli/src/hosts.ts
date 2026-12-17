@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { gzipSync } from "node:zlib";
 
 const SKIPPED = /^(?:main|intl)\.js$|^nativium\.json$|\.map$|^\.vite(?:\/|$)/;
 
@@ -219,15 +220,14 @@ export function stageLicenses(
 ): void {
   const licenses = hostLicenses(platform);
   const bundled = path.join(bundle, LICENSES);
-  write(
-    path.join(target, LICENSES),
-    JSON.stringify([
-      ...(licenses[""] ?? []),
-      ...units.flatMap((unit) => licenses[unit] ?? []),
-      ...native,
-      ...(existsSync(bundled)
-        ? (JSON.parse(readFileSync(bundled, "utf8")) as Array<License>)
-        : []),
-    ]),
-  );
+  const listed = JSON.stringify([
+    ...(licenses[""] ?? []),
+    ...units.flatMap((unit) => licenses[unit] ?? []),
+    ...native,
+    ...(existsSync(bundled)
+      ? (JSON.parse(readFileSync(bundled, "utf8")) as Array<License>)
+      : []),
+  ]);
+  rmSync(path.join(target, LICENSES), { force: true });
+  write(path.join(target, `${LICENSES}.gz`), gzipSync(listed, { level: 9 }));
 }

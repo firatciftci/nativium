@@ -5,7 +5,7 @@ import { headlessRecorder } from "#headless-recorder";
 import { headlessTracks, trackBinding } from "#headless-tracks";
 import { ConstructedDOMException, ErrorEvent } from "#web/events";
 import { exposeInterfaces } from "#web/idl";
-import * as mediastream from "#web/parts/mediastream";
+import * as mediastream from "#web/mediastream";
 import * as recorder from "#web/parts/recorder";
 import {
   attempt,

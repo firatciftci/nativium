@@ -1,6 +1,6 @@
 import { DOMException } from "#web/events";
 import { idl } from "#web/idl";
-import { normalizeKeyGen } from "#web/parts/subtle/subtle";
+import { part } from "#web/parts";
 
 const TOKEN = Symbol("certificate");
 const PREFIX =
@@ -56,7 +56,7 @@ function unsupported(message: string): never {
 }
 
 export function keyRequest(algorithm: unknown): KeyRequest {
-  const params = normalizeKeyGen(algorithm, PREFIX);
+  const params = part("subtle").normalizeKeyGen(algorithm, PREFIX);
   let expires = -1;
   if (typeof algorithm === "object" && algorithm != null) {
     const value: unknown = Reflect.get(algorithm, "expires");

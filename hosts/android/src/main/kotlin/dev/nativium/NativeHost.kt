@@ -152,7 +152,6 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun svgPixels(id: Int): ByteArray = if (handle == 0L) ByteArray(0) else nativeSvgPixels(handle, id)
 
-  fun backgroundColor(id: Int): Int = if (handle == 0L) 0 else nativeBackgroundColor(handle, id)
 
   fun themeColor(): Int = if (handle == 0L) 0 else nativeThemeColor(handle)
 
@@ -630,7 +629,6 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeSvg(handle: Long, id: Int): FloatArray
 
   private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray
-  private external fun nativeBackgroundColor(handle: Long, id: Int): Int
 
   private external fun nativeThemeColor(handle: Long): Int
   private external fun nativePieces(handle: Long, id: Int): FloatArray

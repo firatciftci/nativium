@@ -344,11 +344,10 @@ static void wakePorts(void *context) {
   uint32_t _nextFrame;
   std::map<uint32_t, std::pair<double, double>> _pendingScroll;
   std::vector<uint32_t> _pendingScrollEnd;
-  std::unordered_map<uint32_t, std::pair<float, float>> _scroll;
+  std::map<uint32_t, std::pair<float, float>> _scrolls;
   CADisplayLink *_link;
   uint64_t _dueGeneration;
   double _frameLag;
-  bool _following;
   int _depth;
   int _taskDepth;
   bool _batching;
@@ -410,6 +409,17 @@ static void settle(SNEngine *engine) {
   engine->_settling = false;
 }
 
+static void applied(SNEngine *engine);
+
+static void takeScrolls(SNEngine *engine) {
+  if (engine->_scrolls.empty() || engine->_core == nullptr) return;
+  auto scrolls = std::move(engine->_scrolls);
+  engine->_scrolls.clear();
+  bool moved = false;
+  for (const auto &[id, offset] : scrolls) moved |= sn_core_set_scroll(engine->_core, id, offset.first, offset.second);
+  if (moved) applied(engine);
+}
+
 template <typename Body>
 static bool enter(SNEngine *engine, Body &&body) {
   jsi::Runtime &rt = *engine->_runtime;
@@ -418,6 +428,7 @@ static bool enter(SNEngine *engine, Body &&body) {
   double start = isTask ? CACurrentMediaTime() * 1000 : 0;
   if (isTask && engine->_core != nullptr && (engine->_link == nil || engine->_link.paused)) sn_core_observe(engine->_core, start);
   engine->_depth++;
+  if (isTask) takeScrolls(engine);
   attempt(rt, [&] { body(rt); }, ok);
   if (engine->_depth > 1) {
     engine->_depth--;
@@ -1061,7 +1072,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return jsi::Value::undefined();
   });
   method(host, "scrollTo", 3, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    [engine->_delegate engineScrollTo:target(rt, args[0]) x:args[1].asNumber() y:args[2].asNumber()];
+    uint32_t id = target(rt, args[0]);
+    engine->_scrolls.erase(id);
+    sn_core_request_scroll(engine->_core, id, static_cast<float>(args[1].asNumber()), static_cast<float>(args[2].asNumber()));
+    applied(engine);
     return jsi::Value::undefined();
   });
   method(host, "scrollBy", 3, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1246,7 +1260,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 
 - (void)frame:(CADisplayLink *)link {
   if (_dialogPaused) {
-    [self advance:link.timestamp * 1000 scrolled:NO];
+    [self advance:link.timestamp * 1000];
     return;
   }
   auto scrolls = std::move(_pendingScroll);
@@ -1258,7 +1272,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _cancelledFrames.clear();
   double now = link.timestamp * 1000;
   _frameLag = link.targetTimestamp - link.timestamp;
-  [self advance:now scrolled:NO];
+  [self advance:now];
   for (const auto &[id, offset] : scrolls) {
     enter(self, [&](jsi::Runtime &rt) {
       callHost(rt, "scrolled", static_cast<double>(id), offset.first, offset.second);
@@ -1290,8 +1304,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
 }
 
-- (void)advance:(double)now scrolled:(BOOL)scrolled {
-  uint32_t flags = scrolled ? sn_core_tick_scrolled(_core, now) : sn_core_tick(_core, now);
+- (void)advance:(double)now {
+  takeScrolls(self);
+  uint32_t flags = sn_core_tick(_core, now);
   if (flags & TickEvents) {
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
   }
@@ -1490,15 +1505,12 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y {
-  bool follows = sn_core_set_scroll(_core, target, static_cast<float>(x), static_cast<float>(y));
-  if (x == 0 && y == 0) _scroll.erase(target);
-  else _scroll[target] = {static_cast<float>(x), static_cast<float>(y)};
-  if (follows && !_following && _depth == 0) {
-    _following = true;
-    [self advance:CACurrentMediaTime() * 1000 scrolled:YES];
-    _following = false;
-  }
-  if (sn_core_animating(_core)) [self wake];
+  _scrolls[target] = {static_cast<float>(x), static_cast<float>(y)};
+  [self wake];
+}
+
+- (void)takeScrolls {
+  takeScrolls(self);
 }
 
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y {

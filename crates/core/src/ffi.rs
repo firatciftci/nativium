@@ -2055,19 +2055,13 @@ pub unsafe extern "C" fn sn_core_tick(core: *mut SnCore, now: f64) -> u32 {
     core.core.tick(now)
 }
 
-/// # Safety
-/// `core` must be live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_tick_scrolled(core: *mut SnCore, now: f64) -> u32 {
-    let core = unsafe { &mut *core };
-    core.core.tick_scrolled(now)
-}
-
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct SnTrack {
     pub node: u32,
     pub property: u8,
+    pub scroller: u32,
+    pub vertical: bool,
     pub count: u32,
     pub times: *const f32,
     pub values: *const f32,
@@ -2303,8 +2297,8 @@ pub unsafe extern "C" fn sn_core_resize_move(
 }
 
 /// # Safety
-/// `core` must be live. Returns true when scroll-driven animations follow the new offset, so the
-/// host should tick and render before the frame commits.
+/// `core` must be live. Gives the core the offset a scroller's view reached. Returns true when the
+/// core needs a frame to follow it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_set_scroll(core: *mut SnCore, id: u32, x: f32, y: f32) -> bool {
     let core = unsafe { &mut *core };

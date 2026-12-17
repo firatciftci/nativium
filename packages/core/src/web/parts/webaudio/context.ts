@@ -10,7 +10,7 @@ import {
 } from "#web/events";
 import { idl, illegal } from "#web/idl";
 import { mediaTaps } from "#web/media-tap";
-import { MediaStream } from "#web/parts/mediastream";
+import { MediaStream } from "#web/mediastream";
 import type { AudioEvents } from "./host.ts";
 import type { AudioParam } from "./param.ts";
 import type { ContextSlot, ContextState } from "./slots.ts";

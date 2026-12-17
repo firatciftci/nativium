@@ -19,6 +19,8 @@ typedef struct SnNodeData SnNodeData;
 
 typedef struct SnPathSink SnPathSink;
 
+typedef struct SnPin SnPin;
+
 typedef struct SnSnap SnSnap;
 
 typedef struct SnSvgImage SnSvgImage;
@@ -361,6 +363,8 @@ typedef struct {
 typedef struct {
   uint32_t node;
   uint8_t property;
+  uint32_t scroller;
+  bool vertical;
   uint32_t count;
   const float *times;
   const float *values;
@@ -641,8 +645,6 @@ SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);
 
 uint32_t sn_core_tick(SnCore *core, double now);
 
-uint32_t sn_core_tick_scrolled(SnCore *core, double now);
-
 void sn_core_task(SnCore *core, double start, double end, bool rendering);
 
 void sn_core_background(SnCore *core,
@@ -861,6 +863,12 @@ void sn_core_end_print(SnCore *core);
 
 SnCommit *sn_core_commit(SnCore *core, bool changes, bool tracks);
 
+void sn_core_request_scroll(SnCore *core, uint32_t id, float x, float y);
+
+size_t sn_commit_scroll_count(const SnCommit *commit);
+
+void sn_commit_scroll(const SnCommit *commit, size_t index, uint32_t *id, float *out);
+
 SnCommit *sn_core_print_commit(SnCore *core);
 
 void sn_commit_free(SnCommit *commit);
@@ -896,6 +904,16 @@ bool sn_snap_land(const SnSnap *snap,
                   float *out);
 
 void sn_core_snapped(SnCore *core, uint32_t id, const uint32_t *targets);
+
+size_t sn_commit_pin_count(const SnCommit *commit);
+
+const SnPin *sn_commit_pin(const SnCommit *commit, size_t index, uint32_t *id);
+
+void sn_pin_release(const SnPin *pin);
+
+SnIds sn_pin_scrollers(const SnPin *pin);
+
+void sn_pin_shift(const SnPin *pin, const float *offsets, float *out);
 
 SnSvgImage *sn_core_svg_image(SnCore *core, uint32_t id, float width, float height);
 
