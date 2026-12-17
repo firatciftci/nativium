@@ -1540,6 +1540,51 @@ fn shadow_of(shadow: &paint::Shadow, current: Rgba) -> SnShadow {
     }
 }
 
+pub type SnMeasureView = Option<
+    extern "C" fn(
+        context: *mut c_void,
+        node: u32,
+        known_width: f32,
+        known_height: f32,
+        available_width: f32,
+        available_height: f32,
+        out: *mut f32,
+    ) -> bool,
+>;
+
+/// Sets the function that measures native views during layout. `known_width` and
+/// `known_height` are negative when unknown, and an available size is infinite for max-content.
+/// The function writes the width and height to `out` and returns false when it has no view
+/// for `node`, in which case the core uses the natural size.
+///
+/// # Safety
+/// `core` must come from `sn_core_new`, and `measure` must stay callable with `context` until it
+/// is replaced or the core is freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_view_measure(
+    core: *mut SnCore,
+    context: *mut c_void,
+    measure: SnMeasureView,
+) {
+    let core = unsafe { &mut (*core).core };
+    let context = context as usize;
+    core.set_view_measure(measure.map(|measure| -> crate::ViewMeasure {
+        Box::new(move |node, known, available| {
+            let mut out = [0.0f32; 2];
+            measure(
+                context as *mut c_void,
+                node,
+                known[0].unwrap_or(-1.0),
+                known[1].unwrap_or(-1.0),
+                available[0],
+                available[1],
+                out.as_mut_ptr(),
+            )
+            .then_some(out)
+        })
+    }));
+}
+
 /// # Safety
 /// `measure` and `carets` must stay callable with `context` for the lifetime of the returned core.
 #[unsafe(no_mangle)]
