@@ -8,32 +8,30 @@ import type {
 import {
   ENGINE_GLOBAL,
   ENGINE_URL,
+  hideError,
   host,
   inspectWith,
   listen,
+  MODULE_CONTEXT,
+  MODULE_PREFIX,
   record,
   send,
+  showError,
   SOURCE_MAP_PATH,
   state,
 } from "@nativium/core/internal/dev-client";
 import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner";
 import { Prefetcher } from "./dev-prefetch.ts";
 
-type Payload = { type?: string; err?: { message?: string; stack?: string } };
+type Payload = {
+  type?: string;
+  err?: { message?: string; stack?: string; frame?: string };
+};
 type Factory = (...context: Array<unknown>) => Promise<void>;
 type Engine = Record<string, [Factory, Array<string>] | undefined>;
 type Import = (url: unknown, ...rest: Array<unknown>) => unknown;
 
 const native = host();
-const CONTEXT = [
-  "__vite_ssr_exports__",
-  "__vite_ssr_import_meta__",
-  "__vite_ssr_import__",
-  "__vite_ssr_dynamic_import__",
-  "__vite_ssr_exportAll__",
-  "__vite_ssr_exportName__",
-  "__rolldown_runtime__",
-];
 const IMPORTS = new Set(["__vite_ssr_import__", "__vite_ssr_dynamic_import__"]);
 const IMPORT_CALL = /(__vite_ssr_(?:dynamic_)?import__\()"([^"]+)"/g;
 
@@ -120,8 +118,10 @@ function receiveVite(payload: Payload): void {
     native.reload("location" in globalThis ? location.href : undefined);
     return;
   }
-  if (payload.type === "error")
+  if (payload.type === "error") {
     record("error", [payload.err?.stack ?? payload.err?.message]);
+    showError(payload.err?.message ?? "", payload.err?.frame);
+  } else if (payload.type === "update") hideError();
   restore(payload);
   if (prefetcher.receive(payload as HotPayload)) return;
   vite.deliver?.(payload as HotPayload);
@@ -155,14 +155,14 @@ async function didRunWithURL(
     native.baseURL,
   );
   const run: unknown = native.evaluate?.(
-    `(async function (${CONTEXT.join(", ")}) {"use strict";${code}\n})\n//# sourceMappingURL=${map.href}`,
+    `${MODULE_PREFIX}${code}\n})\n//# sourceMappingURL=${map.href}`,
     new URL(module.url, native.baseURL).href,
   );
   if (typeof run !== "function") return false;
   await (Reflect.apply(
     run,
     undefined,
-    CONTEXT.map((name): unknown => Reflect.get(context, name)),
+    MODULE_CONTEXT.map((name): unknown => Reflect.get(context, name)),
   ) as Promise<void>);
   Object.seal(context.__vite_ssr_exports__);
   return true;
@@ -187,7 +187,7 @@ class Evaluator extends ESModulesEvaluator {
       | undefined;
     const [run] = built;
     await run(
-      ...CONTEXT.map((name): unknown => {
+      ...MODULE_CONTEXT.map((name): unknown => {
         const value = Reflect.get(context, name) as unknown;
         if (urls == null || !IMPORTS.has(name)) return value;
         const load = value as Import;
@@ -262,15 +262,27 @@ async function boot(
       for (const run of waiting) run();
     }
   } catch (error) {
-    record("error", [error]);
+    record("error", [error], true);
   }
 }
 
 listen(
   (message) => {
-    if (message.channel === "vite") receiveVite(message.payload as Payload);
-    else if (message.channel === "start")
-      void boot(message.entry, message.root, message.driver, message.globals);
+    switch (message.channel) {
+      case "vite": {
+        receiveVite(message.payload as Payload);
+        break;
+      }
+      case "overlay": {
+        showError(message.text, message.frame);
+        break;
+      }
+      case "start": {
+        void boot(message.entry, message.root, message.driver, message.globals);
+        break;
+      }
+      default:
+    }
   },
   [...(native.heldModules?.() ?? []), ...Object.keys(engine)],
 );

@@ -36,6 +36,7 @@ import { buildIos } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
 import { findManifest, webApp } from "./manifest.ts";
 import { prerender } from "./prerender.ts";
+import { writePrivacyDraft } from "./privacy.ts";
 import { devStamp } from "./stamp.ts";
 import {
   publishUpdate,
@@ -393,5 +394,7 @@ export async function build(
     hasDriver: options.driver,
     platform,
   });
-  return platform === "ios" ? buildIos(app, options) : buildAndroid(app);
+  const outputs =
+    platform === "ios" ? await buildIos(app, options) : buildAndroid(app);
+  return [...outputs, writePrivacyDraft(app, platform)];
 }

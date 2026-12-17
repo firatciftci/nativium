@@ -7,6 +7,7 @@ import { afterEach, expect, it } from "vitest";
 import type { App } from "nativium/internal/build";
 import { androidProject, manifestOverlay } from "#android";
 import { iosProject, plist, privacyManifest, requiredReasons } from "#ios";
+import { privacyDraft } from "#privacy";
 import { bundleApp } from "nativium/internal/build";
 
 const HOST = { directory: "/hosts/ios", checkout: null, version: "0" };
@@ -285,5 +286,25 @@ it("declares a reason for each required-reason API a binary imports", () => {
   );
   expect(plist(privacyManifest({}, []))).toContain(
     "<key>NSPrivacyAccessedAPITypes</key>\n  <array>\n  </array>",
+  );
+});
+
+it("drafts each store's privacy answers from the families the app uses", async () => {
+  const app = await build("used");
+  const { capabilities } = JSON.parse(
+    readFileSync(path.join(app.bundle, "nativium.json"), "utf8"),
+  ) as BuildManifest;
+  const ios = privacyDraft(capabilities.families, "ios");
+  expect(ios).toContain(
+    "| Precise Location, Coarse Location | geolocation | `src/main.ts:1` |",
+  );
+  expect(ios).toContain("ITSAppUsesNonExemptEncryption");
+  const android = privacyDraft(capabilities.families, "android");
+  expect(android).toContain(
+    "| Precise location, Approximate location | geolocation | `src/main.ts:1` |",
+  );
+  expect(android).not.toContain("ITSAppUsesNonExemptEncryption");
+  expect(privacyDraft({}, "android")).toContain(
+    "Your app's code calls no web API that reads personal data.",
   );
 });

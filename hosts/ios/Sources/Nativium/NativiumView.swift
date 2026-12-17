@@ -17,7 +17,8 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     .carets(text, font.pointee, rtl, UnsafeMutableBufferPointer(start: out, count: count))
 }
 
-private let measureView: SnMeasureView = { context, node, knownWidth, knownHeight, availableWidth, availableHeight, out in
+private let measureView: SnMeasureView = {
+  context, node, knownWidth, knownHeight, availableWidth, availableHeight, _, out in
   guard let context, let out else { return false }
   let owner = Unmanaged<NativiumView>.fromOpaque(context).takeUnretainedValue()
   let size = MainActor.assumeIsolated {

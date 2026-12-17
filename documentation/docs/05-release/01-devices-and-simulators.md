@@ -54,6 +54,12 @@ pnpm nativium dev --lan
 
 The command serves your app on the local network and prints a QR code. Scan it with the phone's camera to open the dev app on this dev server. Because the dev app remembers the server, it connects to the same one the next time you open it from its icon.
 
+## Logs and errors
+
+The terminal running `nativium dev` prints every `console` call from the app, with the device's name in brackets, so that you can tell several devices apart.
+
+If the app throws an error that nothing catches, or a promise rejects and nothing handles it, the terminal prints the stack mapped back to your source files, along with the lines around the one that threw. The device also shows that error over the app. The overlay closes when you tap it, or when the next hot update arrives after you save a fix. A file that doesn't compile shows its error in the same overlay.
+
 ## List what's connected
 
 ```sh

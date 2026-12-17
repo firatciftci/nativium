@@ -253,14 +253,17 @@ impl Core {
         &mut self,
         env: napi::Env,
         measure: Option<
-            Function<napi::bindgen_prelude::FnArgs<(u32, f64, f64, f64, f64)>, Option<Vec<f64>>>,
+            Function<
+                napi::bindgen_prelude::FnArgs<(u32, f64, f64, f64, f64, f64)>,
+                Option<Vec<f64>>,
+            >,
         >,
     ) -> napi::Result<()> {
         let measure = measure.map(|measure| measure.create_ref()).transpose()?;
         let raw = env.raw() as usize;
         self.inner
             .set_view_measure(measure.map(|measure| -> nativium_core::ViewMeasure {
-                Box::new(move |node, known, available| {
+                Box::new(move |node, known, available, font_size| {
                     let env = napi::Env::from_raw(raw as napi::sys::napi_env);
                     let size = measure
                         .borrow_back(&env)
@@ -272,6 +275,7 @@ impl Core {
                                     known[1].map_or(-1.0, f64::from),
                                     f64::from(available[0]),
                                     f64::from(available[1]),
+                                    f64::from(font_size),
                                 )
                                     .into(),
                             )

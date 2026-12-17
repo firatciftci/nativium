@@ -6,6 +6,7 @@ import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessAppReview } from "./headless-app-review.ts";
 import type { HeadlessAudioSession } from "./headless-audio-session.ts";
+import type { HeadlessAuth } from "./headless-auth.ts";
 import type { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
 import type { HeadlessCrashReports } from "./headless-crash-reports.ts";
@@ -468,6 +469,7 @@ class Headless {
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
   readonly appReview: HeadlessAppReview;
+  readonly auth: HeadlessAuth;
   readonly digitalGoods: HeadlessDigitalGoods;
   readonly extensionStorage: HeadlessExtensionStorage;
   readonly crashReports: HeadlessCrashReports;
@@ -648,6 +650,7 @@ class Headless {
     this.secureStorage = web.secureStorage;
     this.haptics = web.haptics;
     this.appReview = web.appReview;
+    this.auth = web.auth;
     this.digitalGoods = web.digitalGoods;
     this.extensionStorage = web.extensionStorage;
     this.crashReports = web.crashReports;
@@ -1406,6 +1409,7 @@ export type {
   HeadlessAudioSession,
   HeadlessAudioSessionState,
 } from "./headless-audio-session.ts";
+export type { HeadlessAuth, HeadlessAuthSession } from "./headless-auth.ts";
 export type {
   HeadlessBackgroundFetch,
   HeadlessBackgroundFetchJob,

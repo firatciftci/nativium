@@ -625,6 +625,7 @@ function appInfo(
       UIBackgroundModes: native.backgroundModes,
     }),
     ...linkProperties(shell.id, native.urlSchemes, isDev),
+    ITSAppUsesNonExemptEncryption: false,
     ...native.info,
     NSUserActivityTypes: activityTypes(native.info),
     ...(group != null && { nativiumAppGroup: group }),

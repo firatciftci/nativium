@@ -75,8 +75,21 @@ nativium update
 
 Options:
 
-- `--key <file>`: Signs the update with the ECDSA P-256 private key in this PEM file (its public key must match `updates.publicKey`).
+- `--key <file>`: `update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must match `updates.publicKey`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.
 - `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android.
+
+## nativium submit
+
+Uploads a release build to the store: the signed `.ipa` in `dist/ios/device` to App Store Connect, where it shows in TestFlight once Apple processes it, or the `.aab` in `dist/android` to the internal testing track of Google Play. Name a file to upload another build.
+
+```sh
+nativium submit <ios|android> [file]
+```
+
+Options:
+
+- `--key <file>`: `update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must match `updates.publicKey`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.
+- `--issuer <id>`: The issuer ID of your App Store Connect API keys (shown above the list of keys in App Store Connect).
 
 ## nativium create
 
