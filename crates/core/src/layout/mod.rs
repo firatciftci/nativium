@@ -821,6 +821,25 @@ pub struct TablePaint {
 }
 
 impl TablePaint {
+    pub fn hash_into(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        self.area.map(|area| area.map(f32::to_bits)).hash(hasher);
+        self.edges.len().hash(hasher);
+        for edge in &self.edges {
+            edge.rect.map(f32::to_bits).hash(hasher);
+            edge.inline.hash(hasher);
+            std::mem::discriminant(&edge.style).hash(hasher);
+            let Rgba { r, g, b, a, .. } = edge.color;
+            [r, g, b, a].map(f32::to_bits).hash(hasher);
+        }
+        for rects in [&self.holes, &self.clips] {
+            rects.len().hash(hasher);
+            for rect in rects {
+                rect.map(f32::to_bits).hash(hasher);
+            }
+        }
+    }
+
     fn slice(&self, dy: f32, height: f32) -> Self {
         let moved = |[x, y, width, h]: [f32; 4]| [x, y + dy, width, h];
         Self {

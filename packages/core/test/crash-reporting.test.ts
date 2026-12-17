@@ -147,3 +147,114 @@ it("keeps the crashes when the app declares no endpoint for them", () => {
   app.advance(10);
   expect(app.crashReports.crashes).toHaveLength(1);
 });
+
+const HANG_TRACE = JSON.stringify({
+  traceEvents: [],
+  samples: [{ sf: 2 }, { sf: 6 }],
+  stackFrames: {
+    1: { name: "[root]", category: "root" },
+    2: {
+      name: "main",
+      category: "JavaScript",
+      parent: 1,
+      funcVirtAddr: "100",
+      offset: "5",
+      url: "main.hbc",
+    },
+    3: {
+      name: "?anon_0_",
+      category: "JavaScript",
+      parent: 2,
+      funcVirtAddr: "200",
+      offset: "7",
+      url: "https://app.test/chunk.hbc",
+    },
+    4: { name: "[Native] map", category: "Native", parent: 3 },
+    5: {
+      name: "spin(src/spin.ts:3:9)",
+      category: "JavaScript",
+      parent: 4,
+      line: "3",
+      column: "9",
+    },
+    6: { name: "[GC]", category: "Metadata", parent: 5 },
+  },
+});
+
+async function unresponsiveReport(
+  documentPolicy: string,
+  reason: "oom" | "unresponsive" = "unresponsive",
+): Promise<unknown> {
+  const endpoint = await receiver();
+  const received = endpoint.next();
+  const app = launch(Counter, {
+    url: "https://app.test/",
+    reportingEndpoints: `default="${endpoint.url}/default"`,
+    documentPolicy,
+  });
+  session.app = app;
+  app.crashReports.crash({ reason, trace: HANG_TRACE });
+  app.advance(10);
+  const report = await received;
+  endpoint.close();
+  return report.body;
+}
+
+it("sends the JavaScript stack of an unresponsive page that opted in, as Chromium writes it", async () => {
+  await expect(
+    unresponsiveReport("include-js-call-stacks-in-crash-reports"),
+  ).resolves.toMatchObject([
+    {
+      body: {
+        reason: "unresponsive",
+        stack:
+          "\n    at spin (src/spin.ts:3:9)\n    at map (native)\n    at address at https://app.test/chunk.hbc:1:207\n    at main (address at main.hbc:1:105)",
+        is_top_level: true,
+        visibility_state: "visible",
+      },
+    },
+  ]);
+});
+
+it("leaves the stack out unless the document policy includes it for an unresponsive page", async () => {
+  for (const [policy, reason] of [
+    ["", "unresponsive"],
+    ["include-js-call-stacks-in-crash-reports=?0", "unresponsive"],
+    ["include-js-call-stacks-in-crash-reports", "oom"],
+  ] as const) {
+    const [report] = (await unresponsiveReport(policy, reason)) as Array<{
+      body: Record<string, unknown>;
+    }>;
+    expect(report?.body.reason).toBe(reason);
+    expect(report?.body).not.toHaveProperty("stack");
+    await session.app?.destroy();
+    session.app = null;
+  }
+});
+
+it("keeps the newest sample's ten innermost frames", async () => {
+  const { traceStack } = await import("../src/web/crash-reporting.ts");
+  const stackFrames: Record<string, unknown> = {
+    1: { name: "[root]", category: "root" },
+  };
+  for (let id = 2; id <= 13; id += 1)
+    stackFrames[id] = {
+      name: `f${id}`,
+      category: "JavaScript",
+      parent: id - 1,
+      funcVirtAddr: String(id),
+      offset: "0",
+      url: "main.hbc",
+    };
+  const stack = traceStack(
+    JSON.stringify({ samples: [{ sf: 3 }, { sf: 13 }], stackFrames }),
+  );
+  expect(stack?.split("\n    at ").slice(1)).toEqual(
+    Array.from(
+      { length: 10 },
+      (_, index) => `f${13 - index} (address at main.hbc:1:${13 - index})`,
+    ),
+  );
+  expect(traceStack("")).toBeUndefined();
+  expect(traceStack(JSON.stringify({ samples: [] }))).toBeUndefined();
+});

@@ -14,13 +14,15 @@ struct CrashRecord: Sendable, Equatable {
   var url: String
   var data: String
   var time: Double
+  var trace: String
 
-  init(reason: CrashReason, visible: Bool, url: String, data: String, time: Double) {
+  init(reason: CrashReason, visible: Bool, url: String, data: String, time: Double, trace: String) {
     self.reason = reason
     self.visible = visible
     self.url = url
     self.data = data
     self.time = time
+    self.trace = trace
   }
 }
 
@@ -31,6 +33,7 @@ extension CrashRecord: NativeRecord {
     self.url = try r.string()
     self.data = try r.string()
     self.time = try r.f64()
+    self.trace = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
@@ -39,6 +42,7 @@ extension CrashRecord: NativeRecord {
     w.string(self.url)
     w.string(self.data)
     w.f64(self.time)
+    w.string(self.trace)
   }
 }
 
@@ -51,7 +55,7 @@ protocol SnCrashReportsSpec: NativeModule {
 extension SnCrashReportsSpec {
   static var nativeName: String { "sn.crashReports" }
 
-  static var nativeHash: String { "bf0688a9ef669681" }
+  static var nativeHash: String { "91f00c9184ed43f5" }
 
   func nativeSlots() -> [NativeSlot] {
     [

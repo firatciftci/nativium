@@ -22,8 +22,15 @@ internal object CrashMonitor {
     if (file != null) return
     val store = AtomicFile(File(context.noBackupFilesDir, "dev.nativium.crashes.json"))
     file = store
+    val health = File(context.noBackupFilesDir, "dev.nativium.health").apply { mkdirs() }
+    val hangFile = File(health, "hang.json")
+    val oomFile = File(health, "oom")
+    val hang = hangFile.takeIf { it.exists() }?.let { Hang(it.readText(), it.lastModified()) }
+    val oomTime = oomFile.takeIf { it.exists() }?.lastModified()
+    hangFile.delete()
+    oomFile.delete()
     val previous = runCatching { JSONObject(String(store.readFully())) }.getOrNull()
-    pending = listOfNotNull(previous?.let { crashOf(context, it) })
+    pending = listOfNotNull(previous?.let { crashOf(context, it, hang, oomTime) })
     session =
       JSONObject()
         .put("url", previous?.optString("url") ?: "")
@@ -42,7 +49,11 @@ internal object CrashMonitor {
         prior?.uncaughtException(thread, error)
       }
     }
+    NativeHost.load()
+    watchHealth(health.path)
   }
+
+  @JvmStatic private external fun watchHealth(directory: String)
 
   @Synchronized
   fun remember(url: String, data: String) {
@@ -60,14 +71,25 @@ internal object CrashMonitor {
 
   @Synchronized fun takeCrashes(): List<CrashRecord> = pending.also { pending = emptyList() }
 
-  private fun crashOf(context: Context, previous: JSONObject): CrashRecord? {
+  private class Hang(val trace: String, val time: Long)
+
+  private fun crashOf(context: Context, previous: JSONObject, hang: Hang?, oomTime: Long?): CrashRecord? {
     fun record(reason: CrashReason, isVisible: Boolean, time: Long) =
-      CrashRecord(reason, isVisible, previous.optString("url"), previous.optString("data", "{}"), time.toDouble())
+      CrashRecord(
+        reason,
+        isVisible,
+        previous.optString("url"),
+        previous.optString("data", "{}"),
+        time.toDouble(),
+        if (reason == CrashReason.Unresponsive) hang?.trace ?: "" else "",
+      )
     if (Build.VERSION.SDK_INT < 30) {
+      val isVisible = previous.optBoolean("visible")
+      if (oomTime != null) return record(CrashReason.Oom, isVisible, oomTime)
       val time = previous.optLong("crashed")
-      if (time == 0L) return null
+      if (time == 0L) return hang?.let { record(CrashReason.Unresponsive, isVisible, it.time) }
       val reason = if (previous.optBoolean("oom")) CrashReason.Oom else CrashReason.Empty
-      return record(reason, previous.optBoolean("visible"), time)
+      return record(reason, isVisible, time)
     }
     val manager = context.getSystemService(ActivityManager::class.java) ?: return null
     val info =
@@ -77,10 +99,10 @@ internal object CrashMonitor {
       when (info.reason) {
         ApplicationExitInfo.REASON_CRASH ->
           if (info.description?.contains("OutOfMemoryError") == true) CrashReason.Oom else CrashReason.Empty
-        ApplicationExitInfo.REASON_CRASH_NATIVE -> CrashReason.Empty
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> if (oomTime != null) CrashReason.Oom else CrashReason.Empty
         ApplicationExitInfo.REASON_ANR -> CrashReason.Unresponsive
         ApplicationExitInfo.REASON_LOW_MEMORY -> if (isVisible) CrashReason.Oom else return null
-        else -> return null
+        else -> if (hang != null && isVisible) CrashReason.Unresponsive else return null
       }
     return record(reason, isVisible, info.timestamp)
   }

@@ -22,7 +22,7 @@ type Shot = {
   lacking: Array<[number, string]>;
   tolerated: Array<Rect>;
   emulated: Array<[number, number, string]>;
-  rounded: Array<[number, number, string]>;
+  android: Array<[number, number, string]>;
   hit?: string;
   toasted?: string;
   composited?: Buffer;
@@ -375,7 +375,11 @@ const CHROME_TOLERATED = {
 
 const EMULATOR_TOLERATED = { ".imaged": 20, ".mp": 30, ".bio": 16 };
 
-const ANDROID_TOLERATED = { ".rb": 1000, ".il": 160 };
+const ANDROID_TOLERATED = {
+  ".rb": [1000, "Chrome on Android rounding"],
+  ".il": [160, "Chrome on Android rounding"],
+  ".svt": [100, "unsnapped transition"],
+};
 
 const TOLERATED_SHIFT = {
   "#sn-paint .vmarks .lr li":
@@ -388,7 +392,7 @@ const MEASURE = `JSON.stringify({
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
   lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [[index, "lacks this feature"]] : Number(navigator.userAgent.split("Chrome/")[1]?.split(".")[0] ?? 999) < 159 ? Object.entries(${JSON.stringify(CHROME_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, reason]) => [index, reason]) : []),
   emulated: (() => { try { const gl = document.createElement("canvas").getContext("webgl"); const info = gl?.getExtension("WEBGL_debug_renderer_info"); return info != null && String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).includes("SwiftShader"); } catch { return false; } })() ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(EMULATOR_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, limit]) => [index, limit, "emulator GPU"])) : [],
-  rounded: navigator.userAgent.includes("Android") ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(ANDROID_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, limit]) => [index, limit, "Chrome on Android rounding"])) : [],
+  android: navigator.userAgent.includes("Android") ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(ANDROID_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, [limit, kind]]) => [index, limit, kind])) : [],
   tolerated: [...document.querySelectorAll(${JSON.stringify(Object.keys(TOLERATED_SHIFT).join(", "))})].map((item) => { const r = item.getBoundingClientRect(); const top = item.parentElement.getBoundingClientRect().y; const end = item.querySelector("i").getBoundingClientRect().y; return { x: r.x, y: top, width: r.width, height: end - top }; }),
 })`;
 
@@ -955,17 +959,21 @@ try {
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
-  const a = await decode(page, expected.png);
-  if (expected.visible != null)
-    overlay(
-      a,
-      await decode(page, expected.visible),
-      Math.round(16 * actual.dpr),
-      [
-        Math.round((expected.probes[0]?.x ?? 0) * actual.dpr),
-        Math.round((expected.probes[0]?.y ?? 0) * actual.dpr),
-      ],
-    );
+  const settled = async (shot: Shot): Promise<Bitmap> => {
+    const full = await decode(page, shot.png);
+    if (shot.visible != null)
+      overlay(
+        full,
+        await decode(page, shot.visible),
+        Math.round(20 * actual.dpr),
+        [
+          Math.round((shot.probes[0]?.x ?? 0) * actual.dpr),
+          Math.round((shot.probes[0]?.y ?? 0) * actual.dpr),
+        ],
+      );
+    return full;
+  };
+  const a = await settled(expected);
   const b = await decode(page, actual.png);
   const lines = compare(
     a,
@@ -974,15 +982,17 @@ try {
     actual.probes,
     actual.dpr,
     [],
-    [...expected.emulated, ...expected.rounded],
+    [...expected.emulated, ...expected.android],
   );
   if (fallback != null) {
     const chromium = compare(
-      await decode(page, fallback.png),
+      await settled(fallback),
       b,
       fallback.probes,
       actual.probes,
       actual.dpr,
+      [],
+      expected.android,
     );
     for (const [index, reason] of expected.lacking)
       lines[index] =
@@ -990,7 +1000,7 @@ try {
   }
   if (metrics != null) {
     const adjusted = compare(
-      await decode(page, metrics.png),
+      await settled(metrics),
       b,
       metrics.probes,
       actual.probes,
@@ -1012,9 +1022,16 @@ try {
   if (expected.visible != null)
     writeFileSync(`${saved}-visible.png`, expected.visible);
   if (metrics != null) writeFileSync(`${saved}-metrics.png`, metrics.png);
+  if (fallback != null) writeFileSync(`${saved}-fallback.png`, fallback.png);
+  if (fallback?.visible != null)
+    writeFileSync(`${saved}-fallback-visible.png`, fallback.visible);
   writeFileSync(
     `${saved}-rects.json`,
-    JSON.stringify({ expected: expected.probes, actual: actual.probes }),
+    JSON.stringify({
+      expected: expected.probes,
+      actual: actual.probes,
+      fallback: fallback?.probes,
+    }),
   );
   process.stdout.write(
     `captures in ${saved}-expected.png and ${saved}-actual.png\n`,

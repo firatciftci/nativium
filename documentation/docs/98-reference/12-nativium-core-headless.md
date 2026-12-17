@@ -428,7 +428,7 @@ export interface HeadlessContacts {
 
 ### HeadlessCrash
 
-A crash in `app.crashReports.crashes` has the `reason`. Its other details are whether the app was `visible`, the page's `url`, the crash report `data`, and the `time` of the crash (in milliseconds since the epoch).
+A crash in `app.crashReports.crashes` has the `reason`. Its other details are whether the app was `visible`, the page's `url`, the crash report `data`, the `time` of the crash (in milliseconds since the epoch), and the `trace` that the host sampled from JavaScript when the app stopped responding (a Hermes sampling-profiler trace, or an empty string).
 
 <!-- generated: headless-HeadlessCrash -->
 
@@ -439,6 +439,7 @@ export type HeadlessCrash = {
   url: string;
   data: string;
   time: number;
+  trace: string;
 };
 ```
 
@@ -446,7 +447,7 @@ export type HeadlessCrash = {
 
 ### HeadlessCrashReports
 
-`app.crashReports` stands in for the crash records that the host keeps between launches. `url` and `data` hold what the page last wrote for a crash report. `crash()` records a crash of the current session (with an optional `reason` and `visible`). After its next startup, the page sends it to the endpoint in the `reportingEndpoints` launch option. `crashes` lists the crashes that the page hasn't taken yet.
+`app.crashReports` stands in for the crash records that the host keeps between launches. `url` and `data` hold what the page last wrote for a crash report. `crash()` records a crash of the current session (with an optional `reason`, `visible`, and `trace`). After its next startup, the page sends it to the endpoint in the `reportingEndpoints` launch option. When the `documentPolicy` launch option includes `include-js-call-stacks-in-crash-reports`, an `unresponsive` report carries the trace's stack. `crashes` lists the crashes that the page hasn't taken yet.
 
 <!-- generated: headless-HeadlessCrashReports -->
 
@@ -458,6 +459,7 @@ export interface HeadlessCrashReports {
   crash(options?: {
     reason?: HeadlessCrash["reason"];
     visible?: boolean;
+    trace?: string;
   }): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
@@ -1187,6 +1189,7 @@ export type HeadlessOptions = {
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
   reportingEndpoints?: string;
+  documentPolicy?: string;
   prerendering?: boolean;
 };
 ```
