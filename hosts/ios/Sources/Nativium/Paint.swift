@@ -931,14 +931,23 @@ func drawBorders(
       let dotted = edges.styles[side] == 2
       context.setStrokeColor(color)
       if curved {
-        let (middle, middleRadii) = insetBox(rect, radii, w.map { ($0 * scale / 2).rounded(.down) / scale })
-        let frame = [middle.minX, middle.minY, middle.width, middle.height].map { Float($0) }
-        let corners = middleRadii.flatMap { [Float($0.width), Float($0.height)] }
-        let dashes = sn_rounded_dashes(dotted, Float(width), frame, corners, Float(scale))
+        let halves = w.map { ($0 * scale / 2).rounded(.down) / scale }
+        let dashes: SnRoundedDashes
+        if shapes.contains(where: { $0 != 1 }) {
+          let frame = [rect.minX, rect.minY, rect.width, rect.height].map { Float($0) }
+          let corners = radii.flatMap { [Float($0.width), Float($0.height)] }
+          dashes = sn_contoured_dashes(
+            dotted, Float(width), frame, corners, shapes.map { Float($0) }, halves.map { Float($0) }, Float(scale))
+        } else {
+          let (middle, middleRadii) = insetBox(rect, radii, halves)
+          let frame = [middle.minX, middle.minY, middle.width, middle.height].map { Float($0) }
+          let corners = middleRadii.flatMap { [Float($0.width), Float($0.height)] }
+          dashes = sn_rounded_dashes(dotted, Float(width), frame, corners, Float(scale))
+        }
         let data = dashes.len > 0 ? Array(UnsafeBufferPointer(start: dashes.data, count: dashes.len)) : []
         let widest = max(width, w[(side + 1) % 4], w[(side + 3) % 4])
         if dashes.kind == 0 {
-          context.addPath(ring(w.map { ($0 * scale / 2).rounded(.down) / scale }))
+          context.addPath(ring(halves))
         }
         var index = 0
         while index < data.count {

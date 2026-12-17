@@ -30,6 +30,7 @@ const counter = fileURLToPath(
   new URL("../../../apps/counter", import.meta.url),
 );
 const tla = fileURLToPath(new URL("fixtures/tla", import.meta.url));
+const partsApp = fileURLToPath(new URL("fixtures/parts", import.meta.url));
 const split = fileURLToPath(new URL("fixtures/split", import.meta.url));
 const updates = fileURLToPath(
   new URL("fixtures/capabilities/updates", import.meta.url),
@@ -222,10 +223,11 @@ it("keeps every global interface's Chromium name in a release bundle", async () 
 }, 120_000);
 
 it("loads XPath, IndexedDB, and canvas from their parts on first use in a release bundle", async () => {
-  const bundle = path.join(await releaseBuild(counter), "native");
-  const { server, port } = await serve(bundle);
+  const out = mkdtempSync(path.join(tmpdir(), "sn-parts-"));
+  const app = await bundleApp(partsApp, { outDir: out });
+  const { server, port } = await serve(app.bundle);
   const host = new HeadlessHost(`http://localhost:${port}/`, {
-    script: path.join(bundle, "main.js"),
+    script: path.join(app.bundle, "main.js"),
   });
   const parts = (): unknown =>
     host.evaluate("Object.keys(globalThis.__nativiumParts ?? {}).join()");
@@ -241,7 +243,7 @@ it("loads XPath, IndexedDB, and canvas from their parts on first use in a releas
       host.evaluate(
         "[document.evaluate.length, document.evaluate.name, document.createExpression('//p').evaluate(document, 9).singleNodeValue.className, new XPathEvaluator().evaluate('string(//h1)', document).stringValue, String(XPathResult)].join()",
       ),
-    ).toBe("2,evaluate,count,Counter,function XPathResult() { [native code] }");
+    ).toBe("2,evaluate,count,Parts,function XPathResult() { [native code] }");
     expect(parts()).toBe("xpath");
     expect(
       await (host.evaluate(
@@ -255,6 +257,38 @@ it("loads XPath, IndexedDB, and canvas from their parts on first use in a releas
       ),
     ).toBe("true,#ff0000,function");
     expect(parts()).toBe("xpath,indexeddb,canvas");
+  } finally {
+    host.close();
+    server.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it("leaves out the parts of API families that a release bundle never reaches", async () => {
+  const bundle = path.join(await releaseBuild(counter), "native");
+  expect(
+    ["canvas", "domains", "indexeddb", "subtle", "xpath"].filter((name) =>
+      existsSync(path.join(bundle, "__nativium", `${name}.js`)),
+    ),
+  ).toEqual([]);
+  const { server, port } = await serve(bundle);
+  const host = new HeadlessHost(`http://localhost:${port}/`, {
+    script: path.join(bundle, "main.js"),
+  });
+  try {
+    await host.start();
+    expect(
+      host.evaluate(
+        '["XPathResult", "indexedDB", "IDBKeyRange", "OffscreenCanvas", "SubtleCrypto"].map((name) => typeof globalThis[name]).join()',
+      ),
+    ).toBe("undefined,undefined,undefined,undefined,undefined");
+    expect(
+      host.evaluate(
+        'try { document.createElement("canvas").getContext("2d"); } catch (error) { [error.name, error.message].join(": "); }',
+      ),
+    ).toBe(
+      'NotSupportedError: this build doesn\'t link canvas, because the build found no use of it; add "canvas" to capabilities.include in nativium()',
+    );
   } finally {
     host.close();
     server.close();

@@ -74,6 +74,10 @@ fn containing(
     }
 }
 
+fn is_axis_aligned(matrix: &paint::Projective) -> bool {
+    matrix[1] == 0.0 && matrix[3] == 0.0 && matrix[2] == 0.0 && matrix[5] == 0.0
+}
+
 fn placed(snapshot: &Snapshot) -> paint::Projective {
     paint::project(
         &snapshot.matrix,
@@ -466,10 +470,15 @@ impl Core {
             return None;
         }
         let index = *self.render_index.get(&scope)?;
-        let matrix = self.matrix(index, true)?;
-        let left = self.css_px(scope, "border-left-width");
-        let top = self.css_px(scope, "border-top-width");
-        paint::invert_projective(&paint::project(&matrix, &paint::shift(left, top)))
+        let mut matrix = self.matrix(index, true)?;
+        if is_axis_aligned(&matrix) {
+            for axis in 0..2 {
+                matrix[6 + axis] = crate::device::snap(matrix[6 + axis]);
+            }
+        }
+        let style = self.styles[scope].as_deref()?;
+        let border = paint::shift(style.border(3), style.border(0));
+        paint::invert_projective(&paint::project(&matrix, &border))
     }
 
     fn scope_clips(&self, scope: NodeId) -> bool {
@@ -516,7 +525,7 @@ impl Core {
             .matrix(index, true)
             .unwrap_or(paint::IDENTITY_PROJECTIVE);
         let mut snapped = [1.0, 1.0];
-        if matrix[1] == 0.0 && matrix[3] == 0.0 && matrix[2] == 0.0 && matrix[5] == 0.0 {
+        if is_axis_aligned(&matrix) {
             for axis in 0..2 {
                 let origin = matrix[6 + axis];
                 let extent = size[axis] * matrix[4 * axis];
@@ -1082,6 +1091,10 @@ impl Core {
                 self.pseudo_changed(node);
             }
         }
+    }
+
+    pub(crate) fn has_view_transitions(&self) -> bool {
+        !self.transitions.list.is_empty()
     }
 
     pub(crate) fn is_transition_root(&self, id: NodeId) -> bool {

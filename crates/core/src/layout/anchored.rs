@@ -737,7 +737,7 @@ impl Layout<'_> {
         let base_style = original
             .as_deref()
             .cloned()
-            .unwrap_or_else(|| self.state.boxes[b].style.clone());
+            .unwrap_or_else(|| (*self.state.boxes[b].style).clone());
         let mut item = base_style;
         item.inset = taffy::Rect {
             top: auto_or(place_inset[0]),

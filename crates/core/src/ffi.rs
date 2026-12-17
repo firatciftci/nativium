@@ -1731,6 +1731,14 @@ pub struct Frames {
     seen: HashMap<u32, Sent>,
     generation: u32,
     three_d: bool,
+    placed: Option<Placed>,
+}
+
+struct Placed {
+    tree: std::rc::Rc<PaintTree>,
+    scrolls: u64,
+    placements: Vec<Placement>,
+    ordinals: Vec<u32>,
 }
 
 impl Frames {
@@ -1761,11 +1769,24 @@ impl Frames {
         let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
         let tree = core.shared_paint_tree(0..core.rendered().len());
         let three_d = tree.is_3d();
+        let reused = self.placed.as_ref().is_some_and(|placed| {
+            std::rc::Rc::ptr_eq(&placed.tree, &tree) && placed.scrolls == core.scroll_generation()
+        });
+        let placed = match self.placed.take() {
+            Some(placed) if reused => placed,
+            _ => Placed {
+                placements: placements(core, &tree),
+                ordinals: tree.ordinals(),
+                scrolls: core.scroll_generation(),
+                tree: std::rc::Rc::clone(&tree),
+            },
+        };
         if changes.layout || self.seen.is_empty() || self.three_d || three_d {
-            self.collect_all(core, &tree, &forced);
+            self.collect_all(core, &tree, &placed, &forced);
         } else {
-            self.collect_changes(core, &tree, &changes, &forced);
+            self.collect_changes(core, &placed, reused, &changes, &forced);
         }
+        self.placed = Some(placed);
         self.three_d = three_d;
         self.sent += (self.nodes.len() + self.removed.len()) as u32;
         self.stale = core.stale_captures(&self.owners, !self.removed.is_empty());
@@ -1789,13 +1810,19 @@ impl Frames {
         );
     }
 
-    fn collect_all(&mut self, core: &Core, tree: &PaintTree, forced: &HashSet<u32>) {
+    fn collect_all(
+        &mut self,
+        core: &Core,
+        tree: &PaintTree,
+        placed: &Placed,
+        forced: &HashSet<u32>,
+    ) {
         let rendered = core.rendered();
-        let ordinals = tree.ordinals();
+        let ordinals = &placed.ordinals;
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         self.subpixels.clear();
-        let placements = placements(core, tree);
+        let placements = &placed.placements;
         for (position, node) in rendered.iter().enumerate() {
             let Some(style) = core.style(node.style_of) else {
                 continue;
@@ -1844,13 +1871,14 @@ impl Frames {
     fn collect_changes(
         &mut self,
         core: &Core,
-        paint: &PaintTree,
+        placed: &Placed,
+        reused: bool,
         changes: &crate::Changes,
         forced: &HashSet<u32>,
     ) {
         let tree = core.tree();
         let rendered = core.rendered();
-        let ordinals = paint.ordinals();
+        let ordinals = &placed.ordinals;
         for &id in &changes.removed {
             if core.render_node(id).is_none() && self.seen.remove(&id).is_some() {
                 self.subpixels.remove(&id);
@@ -1896,14 +1924,14 @@ impl Frames {
                 }
             }
         }
-        let placements = placements(core, paint);
-        let mut places: Vec<u64> = Vec::with_capacity(rendered.len());
-        for (position, node) in rendered.iter().enumerate() {
-            let place = place_of(&placements[position], ordinals[position]);
-            if self.seen.get(&node.id).map(|sent| sent.place) != Some(place) {
-                pending.push((position, false));
+        let placements = &placed.placements;
+        if !reused {
+            for (position, node) in rendered.iter().enumerate() {
+                let place = place_of(&placements[position], ordinals[position]);
+                if self.seen.get(&node.id).map(|sent| sent.place) != Some(place) {
+                    pending.push((position, false));
+                }
             }
-            places.push(place);
         }
         pending.sort_unstable_by_key(|&(position, forced)| (position, !forced));
         pending.dedup_by_key(|&mut (position, _)| position);
@@ -1919,7 +1947,7 @@ impl Frames {
             } else {
                 self.subpixels.remove(&converted.id);
             }
-            let place = places[position];
+            let place = place_of(&placed, ordinals[position]);
             converted.index = ordinals[position];
             self.send(converted, node.node, place, forced);
         }
@@ -3286,7 +3314,38 @@ pub unsafe extern "C" fn sn_rounded_dashes(
 ) -> SnRoundedDashes {
     let rect = unsafe { std::ptr::read(rect.cast::<[f32; 4]>()) };
     let radii = unsafe { std::ptr::read(radii.cast::<[f32; 8]>()) };
-    let Some(dashes) = paint::rounded_dashes(dotted, thickness, rect, radii, scale) else {
+    dashes_out(paint::rounded_dashes(dotted, thickness, rect, radii, scale))
+}
+
+/// The dashes or dots of a dashed or dotted border whose corners have a `corner-shape` other than
+/// `round`, laid along the border's contour inset by `insets`, as `sn_rounded_dashes` returns them.
+///
+/// # Safety
+/// `rect` must point to four floats (x, y, width, height of the border box), `radii` to eight
+/// (its corner radii, x then y, from the top left clockwise), `shapes` to four (each corner's
+/// superellipse curvature), and `insets` to four (top, right, bottom, left), in units that `scale`
+/// turns into device pixels.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_contoured_dashes(
+    dotted: bool,
+    thickness: f32,
+    rect: *const f32,
+    radii: *const f32,
+    shapes: *const f32,
+    insets: *const f32,
+    scale: f32,
+) -> SnRoundedDashes {
+    let rect = unsafe { std::ptr::read(rect.cast::<[f32; 4]>()) };
+    let radii = unsafe { std::ptr::read(radii.cast::<[f32; 8]>()) };
+    let shapes = unsafe { std::ptr::read(shapes.cast::<[f32; 4]>()) };
+    let insets = unsafe { std::ptr::read(insets.cast::<[f32; 4]>()) };
+    dashes_out(paint::contoured_dashes(
+        dotted, thickness, rect, radii, shapes, insets, scale,
+    ))
+}
+
+fn dashes_out(dashes: Option<paint::RoundedDashes>) -> SnRoundedDashes {
+    let Some(dashes) = dashes else {
         return SnRoundedDashes {
             kind: 0,
             data: std::ptr::null(),

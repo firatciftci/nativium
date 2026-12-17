@@ -259,10 +259,14 @@ internal class Accessibility(
   private fun roleCodes(names: Set<String>): Set<Int> = (0 until 256).filter { roleName(it) in names }.toSet()
 
   fun provider(surface: Int, view: View): Provider? {
-    if (!wanted()) return null
+    if (!wanted() || isFindingChild()) return null
     activate()
     return providers[surface]?.takeIf { it.view === view } ?: Provider(surface, view).also { providers[surface] = it }
   }
+
+  private fun isFindingChild(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+      Thread.currentThread().stackTrace.take(8).any { it.methodName == "findViewByAccessibilityIdTraversal" }
 
   private fun activate() {
     if (isActive) return

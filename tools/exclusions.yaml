@@ -288,12 +288,12 @@
 - file: scripts/device-paint.ts
   match: .svt
   kind: tolerance
-  reason: "On Android, the scoped view transition probe (31) allows up to 100 wrong pixels. It compares against Chromium because Chrome on the device lacks element.startViewTransition(). Halfway through the transition at 2.625x, Chromium draws the moving snapshot at a fractional device position with antialiased edges, while the Android host snaps it to whole pixels, so the box's edges land 1 device pixel apart. At 3x (sn-ios) the position is whole and the probe compares exactly."
+  reason: "On Android, the scoped view transition probe (31) allows up to 40 wrong pixels (30 to 36 measured). It compares against Chromium because Chrome on the device lacks element.startViewTransition(). The scoped group now lands where Chromium places it, but halfway through the transition at 2.625x Chromium draws the moving snapshot at a fractional device position with antialiased edges, while the Android host snaps it to whole pixels, so the moving box's edges land 1 device pixel apart. At 3x (sn-ios) the position is whole and the probe compares exactly."
   track: css
 - file: scripts/device-paint.ts
   match: .cs
   kind: tolerance
-  reason: "On Android, the corner-shape probe (56) allows up to 8 wrong pixels. Its scoop cell has an inset box shadow offset by 2px 3px, which lands at 5.25 and 7.875 device pixels at 2.625x. Along the edge of the shadow's hole, about 5 device pixels land on the other side of the antialiased edge than they do in Chrome. The probe's other cells, and the same cell on iOS at 3x, compare exactly. The difference is likely in how Chrome positions a fractional inset shadow offset, not in the corner shapes."
+  reason: "On Android, the corner-shape probe (56) allows up to 8 wrong pixels. Its scoop cell has an inset box shadow offset by 2px 3px, which lands at 5.25 and 7.875 device pixels at 2.625x. Along the edge of the shadow's hole, about 5 device pixels land on the other side of the antialiased edge than they do in Chrome. The probe's other cells, and the same cell on iOS at 3x, compare exactly. The difference is likely in how Chrome positions a fractional inset shadow offset, not in the corner shapes. Chrome before 159 places dots around shaped corners differently (it applies the contoured border outsets before pixel snapping), so on those versions the probe compares against Chromium."
   track: css
 - file: scripts/device-paint.ts
   match: .mp
@@ -1522,3 +1522,13 @@
   kind: known difference
   reason: "Safari keeps the trailing newline of a pre element's text in its static text, while Nativium trims it. VoiceOver doesn't speak a trailing newline, so users hear the same text (coordinator decision, 2026-12-17)."
   track: a11y
+- file: tools/oracle/src/properties.ts
+  match: "CornerShapeDashes: [1, 2.625, 3]"
+  kind: fixture filter
+  reason: "Dashed and dotted rings around shaped corners place their dashes and dots like Chromium's (within 0.1 device pixels), but each side is clipped with the wedge that round corners use instead of Blink's side polygon (ClipBorderSidePolygon), so a dash or dot that crosses from one side to the next differs at its edges (70, 160, and 380 wrong pixels at 1x, 2.625x, and 3x)."
+  track: css
+- file: tools/oracle/test/scoped-view-transitions.test.ts
+  match: (root)
+  kind: known difference
+  reason: "At 2.625x the comparison leaves out the scopes' own root groups. Chromium copies a scope's border width onto group-children(root) through its six-digit CSS text, so 5px (13 device pixels) comes back as 12.9999975 and floors to 12 (4.57143px, where the core gives 4.95238px), and it sizes group(root) up to 3/64 device pixel smaller than the scope's border box (215.887px against 215.905px). Every other group, image pair, and image compares exactly, transforms included."
+  track: css

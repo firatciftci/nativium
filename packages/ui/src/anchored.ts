@@ -88,10 +88,14 @@ export class NvAnchored extends Base {
   #anchor: HTMLElement | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #isLongPressed = false;
+  #isHeld = false;
   #pressedOpen: boolean | null = null;
   #isReflecting = false;
   #listeners: Array<[string, (event: Event) => void]> = [];
   readonly #surface: HTMLElement;
+  readonly #outside = (event: Event): void => {
+    if (!event.composedPath().includes(this.#surface)) this.open = false;
+  };
   protected readonly kind: "popover" | "tooltip" | "link-preview" = "popover";
 
   constructor() {
@@ -118,6 +122,19 @@ export class NvAnchored extends Base {
     });
   }
 
+  #hold(isHeld: boolean): void {
+    if (this.#isHeld === isHeld) return;
+    this.#isHeld = isHeld;
+    if (isHeld)
+      document.addEventListener("pointerdown", this.#outside, {
+        capture: true,
+      });
+    else
+      document.removeEventListener("pointerdown", this.#outside, {
+        capture: true,
+      });
+  }
+
   #inner(event: Event): void {
     if (
       event instanceof ToggleEvent &&
@@ -125,6 +142,7 @@ export class NvAnchored extends Base {
       event.newState === "closed"
     ) {
       this.#reflect(false);
+      this.#hold(false);
       this.#presented?.dismiss();
     }
     if (!this.dispatchEvent(forward(event))) event.preventDefault();
@@ -152,11 +170,13 @@ export class NvAnchored extends Base {
       return;
     }
     this.#layout();
+    this.#surface.popover = this.#mode();
     this.#surface.showPopover(
       this.#anchor == null ? {} : { source: this.#anchor },
     );
     if (!this.#surface.matches(":popover-open")) {
       this.#reflect(false);
+      this.#hold(false);
       return;
     }
     this.#presented = present({
@@ -173,6 +193,11 @@ export class NvAnchored extends Base {
         if (this.#surface.matches(":popover-open")) this.#surface.hidePopover();
       },
     });
+  }
+
+  #mode(): string {
+    if (this.#isHeld) return "manual";
+    return this.kind === "popover" ? "auto" : "hint";
   }
 
   #placement(): { side: Side; align: Align } {
@@ -260,6 +285,7 @@ export class NvAnchored extends Base {
       if (this.kind === "popover") this.open = !wasOpen;
     });
     on("pointerdown", (event) => {
+      this.#isLongPressed = false;
       this.#pressedOpen = this.open;
       if (
         this.kind === "popover" ||
@@ -271,6 +297,7 @@ export class NvAnchored extends Base {
       this.#timer = setTimeout(() => {
         this.#timer = null;
         this.#isLongPressed = true;
+        this.#hold(!this.open);
         this.open = true;
       }, LONG_PRESS);
     });
@@ -325,7 +352,7 @@ export class NvAnchored extends Base {
 
   connectedCallback(): void {
     upgrade(this, ["open"]);
-    this.#surface.popover = this.kind === "popover" ? "auto" : "hint";
+    this.#surface.popover = this.#mode();
     const role = ROLES[this.kind];
     if (role != null) this.#surface.setAttribute("role", role);
     this.#bind();
@@ -334,6 +361,7 @@ export class NvAnchored extends Base {
 
   disconnectedCallback(): void {
     this.#cancel();
+    this.#hold(false);
     this.#presented?.destroy();
     this.#presented = null;
     for (const [type, listener] of this.#listeners)

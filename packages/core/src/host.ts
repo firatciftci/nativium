@@ -202,7 +202,7 @@ export type Host = Backend & {
     toY: number,
     duration: number,
     surface?: number,
-  ) => void;
+  ) => boolean | undefined;
   nativeCall?: (id: number, ...args: Array<unknown>) => unknown;
   nativeCallDirect?: (id: number, ...args: Array<unknown>) => unknown;
   nativeModule?: (name: string, hash: string) => number;
