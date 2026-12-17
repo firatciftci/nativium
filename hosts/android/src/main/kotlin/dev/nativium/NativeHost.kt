@@ -131,6 +131,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     scale: Float,
   ) = nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, highContrast, safeArea[0], safeArea[1], safeArea[2], safeArea[3], scale)
 
+  fun setSystemSheet(css: String) = nativeSetSystemSheet(handle, css)
+
   fun run(assets: AssetManager, path: String, url: String) = nativeRun(handle, assets, path, url)
 
   fun workerScript(url: String): ByteArray? = view.workerScript(url)
@@ -617,6 +619,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   private external fun nativeSetCacheDirectory(path: String)
   private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String, url: String, languages: String): Long
+  private external fun nativeSetSystemSheet(handle: Long, css: String)
+
   private external fun nativeSetEnv(
     handle: Long,
     width: Float,

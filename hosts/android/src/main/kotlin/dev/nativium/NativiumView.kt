@@ -187,6 +187,7 @@ public class NativiumView @JvmOverloads public constructor(
   override var reducedMotion: Boolean = false
     private set
   private var viewportWidth = -1
+  private var systemSheet: String? = null
   private var viewportHeight = -1
   private var canvasColor = Color.WHITE
   private var themeColor = 0
@@ -1346,6 +1347,7 @@ public class NativiumView @JvmOverloads public constructor(
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     (host.nativeModuleOf("sn.system") as? SystemHost)?.languagesChanged()
+    systemSheet = null
     if (viewportWidth < 0) return
     updateEnv(viewportWidth, viewportHeight)
   }
@@ -1372,6 +1374,11 @@ public class NativiumView @JvmOverloads public constructor(
   private fun updateEnv(width: Int, height: Int) {
     viewportWidth = width
     viewportHeight = height
+    if (systemSheet == null) {
+      val sheet = MaterialTokens.sheet(context)
+      systemSheet = sheet
+      host.setSystemSheet(sheet)
+    }
     val configuration = resources.configuration
     val dark =
       preferredDark ?: (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)

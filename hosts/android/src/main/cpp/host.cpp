@@ -1912,6 +1912,11 @@ struct Host {
     if (resized) enter([&] { callBridge("resized"); });
   }
 
+  void setSystemSheet(std::string_view css) {
+    sn_core_set_system_sheet(core, SnStr{reinterpret_cast<const uint8_t*>(css.data()), css.size()});
+    if (hasEnv) sync(true);
+  }
+
   std::pair<float, float> scrollOf(uint32_t id) const {
     auto found = scrolls.find(id);
     return found == scrolls.end() ? std::pair<float, float>{0, 0} : found->second;
@@ -3220,6 +3225,12 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetEnv(JNIEnv*, jobjec
   from(handle)->setEnv(SnEnv{width, height, fontScale, static_cast<bool>(dark), false, true,
                              static_cast<bool>(reducedMotion), static_cast<bool>(highContrast),
                              static_cast<bool>(highContrast), {top, right, bottom, left}, scale});
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetSystemSheet(JNIEnv* env, jobject, jlong handle, jstring css) {
+  const char* chars = env->GetStringUTFChars(css, nullptr);
+  from(handle)->setSystemSheet(chars);
+  env->ReleaseStringUTFChars(css, chars);
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetCacheDirectory(JNIEnv* env, jobject, jstring path) {
