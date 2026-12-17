@@ -2,9 +2,12 @@ package dev.nativium
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
+import android.content.res.Configuration
 import android.app.Dialog
 import android.graphics.Bitmap
 import android.util.TypedValue
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -18,6 +21,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.R as Material
 import dev.nativium.specs.SnIdentitySpec
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -40,13 +44,19 @@ private const val LOGIN_SCRIPT = """
 internal class IdentityHost : SnIdentitySpec() {
   @Volatile private var cancelOpen: (() -> Unit)? = null
 
-  private fun dp(host: Activity, value: Int): Int =
+  private fun themed(host: Activity): Context {
+    val isDark = (host.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    return ContextThemeWrapper(host, if (isDark) Material.style.Theme_Material3_Dark_NoActionBar else Material.style.Theme_Material3_Light_NoActionBar)
+  }
+
+  private fun dp(host: Context, value: Int): Int =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), host.resources.displayMetrics).toInt()
 
   override suspend fun choose(request: String): Double {
     val result = CompletableDeferred<Int>()
     withContext(Dispatchers.Main) {
-      val host = activity ?: return@withContext result.complete(-1)
+      val activity = activity ?: return@withContext result.complete(-1)
+      val host = themed(activity)
       val sheet = JSONObject(request)
       val dialog = BottomSheetDialog(host)
       val finish = { value: Int ->
@@ -108,7 +118,7 @@ internal class IdentityHost : SnIdentitySpec() {
       dialog.setContentView(column)
       dialog.setOnCancelListener { finish(-1) }
       dialog.setOnDismissListener { result.complete(-1) }
-      cancelOpen = { host.runOnUiThread { finish(-1) } }
+      cancelOpen = { activity.runOnUiThread { finish(-1) } }
       dialog.show()
     }
     return result.await().toDouble()
