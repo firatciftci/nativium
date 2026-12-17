@@ -399,7 +399,7 @@ impl Core {
                     self.drop_letter(block);
                     let node = self
                         .tree
-                        .create_pseudo(Kind::Element(Element::new(FIRST_LETTER)));
+                        .create_pseudo(Kind::Element(Box::new(Element::new(FIRST_LETTER))));
                     self.tree.insert_flat(parent, node, Some(text));
                     self.layout.restructure();
                     node

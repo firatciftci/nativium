@@ -1723,14 +1723,15 @@ impl Core {
                     stale(code, args[0]);
                 }
                 op::DESTROY if self.tree.get(args[0]).is_none() => {}
-                op::CREATE_ELEMENT => self
-                    .tree
-                    .create(args[0], Kind::Element(Element::new(text(args[1])?))),
+                op::CREATE_ELEMENT => self.tree.create(
+                    args[0],
+                    Kind::Element(Box::new(Element::new(text(args[1])?))),
+                ),
                 op::CREATE_ELEMENT_NS => {
                     let namespace = self.tree.namespace(text(args[2])?);
                     self.tree.create(
                         args[0],
-                        Kind::Element(Element::in_namespace(text(args[1])?, namespace)),
+                        Kind::Element(Box::new(Element::in_namespace(text(args[1])?, namespace))),
                     );
                 }
                 op::CREATE_TEXT => self

@@ -631,7 +631,7 @@ class XMLParser {
     if (namespace != null) slots(element).prefix = prefix;
     for (const attribute of [...declared, ...plain]) {
       if (attribute.namespace != null)
-        slots(element).attributes.namespaces.set(
+        slots(element).attributes.setNamespace(
           attribute.name,
           attribute.namespace,
         );

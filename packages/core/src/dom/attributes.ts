@@ -123,10 +123,12 @@ export class Attr {
 
 const stores = new WeakMap<NamedNodeMap, AttributeMap>();
 
+const NONE: ReadonlyMap<string, never> = new Map<string, never>();
+
 export class AttributeMap {
+  private attrs: Map<string, Attr> | null = null;
+  private spaces: Map<string, string> | null = null;
   readonly names = new Map<string, string>();
-  readonly nodes = new Map<string, Attr>();
-  readonly namespaces = new Map<string, string>();
   readonly owner: Owner;
   facade: NamedNodeMap | null = null;
   watchers: Map<string, () => void> | null = null;
@@ -135,11 +137,23 @@ export class AttributeMap {
     this.owner = owner;
   }
 
+  get nodes(): ReadonlyMap<string, Attr> {
+    return this.attrs ?? NONE;
+  }
+
+  get namespaces(): ReadonlyMap<string, string> {
+    return this.spaces ?? NONE;
+  }
+
+  setNamespace(name: string, namespace: string): void {
+    (this.spaces ??= new Map()).set(name, namespace);
+  }
+
   node(name: string): Attr {
     const found = this.nodes.get(name);
     if (found != null) return found;
     const created = new Attr(TOKEN, name, { owner: this.owner, map: this });
-    this.nodes.set(name, created);
+    (this.attrs ??= new Map()).set(name, created);
     return created;
   }
 
@@ -185,11 +199,11 @@ export class AttributeMap {
     const node = this.nodes.get(name);
     if (node != null) detach(node, value, this);
     this.names.delete(name);
-    this.namespaces.delete(name);
+    this.spaces?.delete(name);
     treeChanged();
     if (name === "id" || name === "name")
       treeHooks.attribute?.(this.owner, name, value);
-    this.nodes.delete(name);
+    this.attrs?.delete(name);
     if (this.facade != null) index(this.facade, this, before);
     this.watchers?.get(name)?.();
     return true;
@@ -203,8 +217,8 @@ export class AttributeMap {
       (name) => [name, this.names.get(name)] as const,
     );
     this.names.clear();
-    this.nodes.clear();
-    this.namespaces.clear();
+    this.attrs = null;
+    this.spaces = null;
     treeChanged();
     for (const [name, previous] of named)
       if (previous != null) treeHooks.attribute?.(this.owner, name, previous);
@@ -243,10 +257,10 @@ export class AttributeMap {
     const value = attribute.value;
     if (existing != null && existing !== name) this.delete(existing);
     const before = previous == null ? "" : previous.value;
-    this.nodes.delete(name);
-    if (namespace != null) this.namespaces.set(name, namespace);
+    this.attrs?.delete(name);
+    if (namespace != null) this.setNamespace(name, namespace);
     attributeHooks.write(this.owner, name, value);
-    this.nodes.set(name, attribute);
+    (this.attrs ??= new Map()).set(name, attribute);
     detached.delete(attribute);
     bindings.set(attribute, { owner: this.owner, map: this });
     if (previous == null) return null;

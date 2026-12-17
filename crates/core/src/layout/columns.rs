@@ -857,7 +857,7 @@ impl Layout<'_> {
                     self.content_end(child) + layout.padding.bottom + layout.border.bottom;
                 let mut height = layout.size.height;
                 if node.part == Part::Cell {
-                    height = height.min(content.max(node.cell[1]));
+                    height = height.min(content.max(node.rare().cell[1]));
                 } else if node.style.size.height.is_auto() && !self.is_monolithic(child) {
                     height = height.min(content);
                 }
@@ -886,7 +886,9 @@ impl Layout<'_> {
 
     fn grow_tracks(&mut self, flow: &Flow, spans: &[[f32; 2]]) {
         for row in &flow.rows {
-            self.state.boxes[row.owner].grown.clear();
+            if let Some(rare) = self.state.boxes[row.owner].rare.as_mut() {
+                rare.grown.clear();
+            }
         }
         for row in &flow.rows {
             if self.state.boxes[row.owner].style.display != TaffyDisplay::Grid {
@@ -896,6 +898,7 @@ impl Layout<'_> {
                 let end = pair[0][1];
                 if row.top < end - EPSILON && end < row.bottom - EPSILON && end > pair[1][0] {
                     self.state.boxes[row.owner]
+                        .rare_mut()
                         .grown
                         .push([end - row.origin, end - pair[1][0]]);
                 }
@@ -915,9 +918,9 @@ impl Layout<'_> {
             }
             for lane in &row.lanes {
                 let node = &mut self.state.boxes[lane.b];
-                let shift = node.cell[0];
+                let shift = node.rare().cell[0];
                 if node.part == Part::Cell && shift != 0.0 {
-                    node.cell[0] = 0.0;
+                    node.rare_mut().cell[0] = 0.0;
                     self.move_content(lane.b, -shift);
                     moved = true;
                 }

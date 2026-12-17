@@ -679,7 +679,7 @@ function installAttributeMembers(): void {
               )
             : String(value);
         if (existing == null && name.namespace != null)
-          attributes.namespaces.set(key, name.namespace);
+          attributes.setNamespace(key, name.namespace);
         writeAttribute(self, key, text);
       },
     ),

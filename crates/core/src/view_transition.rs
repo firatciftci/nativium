@@ -739,7 +739,7 @@ impl Core {
                 orientation: 0,
             }));
         }
-        let node = self.tree.create_pseudo(Kind::Element(element));
+        let node = self.tree.create_pseudo(Kind::Element(Box::new(element)));
         self.tree.insert_flat(parent, node, None);
         node
     }

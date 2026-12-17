@@ -186,7 +186,7 @@ impl Core {
             let proxy = previous.remove(&element).unwrap_or_else(|| {
                 touched.push(element);
                 self.tree
-                    .create_pseudo(Kind::Element(Element::new(FIRST_LINE)))
+                    .create_pseudo(Kind::Element(Box::new(Element::new(FIRST_LINE))))
             });
             self.styles.ensure(&self.tree, None);
             self.restyle.ensure(&self.tree, 0);
