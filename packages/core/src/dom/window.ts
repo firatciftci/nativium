@@ -124,6 +124,7 @@ import {
 import { DOMRectReadOnly } from "#web/geometry";
 import { exposeInterfaces, idl, replaceable, slotted } from "#web/idl";
 import { installCrossOriginIsolated } from "#web/isolation";
+import { installLaunch } from "#web/launch";
 import { lockManager } from "#web/locks";
 import {
   installMediaSession,
@@ -1339,6 +1340,7 @@ export function installWindow(): void {
     ...contactsInterfaces(),
     ...credentialsInterfaces(),
     ...installDigitalGoods(),
+    ...installLaunch(),
     ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
     ...audioSessionInterfaces,

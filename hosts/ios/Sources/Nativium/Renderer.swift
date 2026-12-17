@@ -34,6 +34,27 @@ final class NodeData {
   }
 }
 
+final class Snap {
+  let raw: OpaquePointer
+
+  init(_ raw: OpaquePointer) {
+    self.raw = raw
+  }
+
+  deinit {
+    sn_snap_release(raw)
+  }
+
+  func land(at position: CGPoint, fling: CGPoint) -> (target: CGPoint, areas: Array<UInt32>)? {
+    var out: Array<Float> = [0, 0]
+    var areas: Array<UInt32> = [0, 0]
+    guard
+      sn_snap_land(raw, Float(position.x), Float(position.y), Float(fling.x), Float(fling.y), &areas, &out)
+    else { return nil }
+    return (CGPoint(x: CGFloat(out[0]), y: CGFloat(out[1])), areas)
+  }
+}
+
 final class Entry {
   var node: Node
   var data: NodeData?
