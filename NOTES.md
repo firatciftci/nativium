@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: The hub sends a new device the modules of the last session
+
+- On sn-android, a warm cold start of apps/kit loads 1,643 modules. With temporary probes in the dev client, we timed where the JavaScript time goes: compiling module source in Hermes took about 150 ms. The dev server spent under 50 ms in `fetchModule`. The JavaScript thread sat idle for 1.0 to 1.4 s of the 1.7 to 2.1 s from the dev client's start to the first render. The idle time was the import waterfall: the Prefetcher learns a module's imports only when the module arrives, so each level of the graph costs another round trip through `adb reverse`.
+- The hub now remembers which modules each platform's last connection fetched, along with their importers. When a device of that platform connects, the hub sends the list in an `sn:warm` message. The Prefetcher then fetches all of them at once, before the runner asks. A module that the app no longer imports costs one extra fetch.
+- Before the change, the seven warm cold starts we timed on sn-android took 3,087 to 4,453 ms. With the list, three took 2,362 to 2,699 ms (median 2,418 ms), with the same probes in place. The time from the dev client's start to the first render went from 1.7 to 2.1 s to 1.1 to 1.4 s. On sn-ios the median stayed at 1,427 ms, because the simulator's round trips are short and JavaScript takes only about 400 ms of the start. Most of the rest, about 950 ms on both platforms, passes before the dev app connects to the hub.
+- We didn't build a cache of compiled modules on the device, since it would save at most the 150 ms of compiling. Vite 8's full bundle mode (`experimental.bundledDev`) would also remove the waterfall, but Vite marks it as highly experimental. The mode targets the browser client environment, and its updates use a different HMR protocol from the module runner's.
+- Prior art checked: Vite's `bundledDev` source and docs, and React Native's Metro, which serves one bundle so that a device never walks the graph over the network.
+
 ### 2026-12-17: Emulated media from the Rendering panel
 
 - The Rendering panel's "Emulate CSS media feature prefers-color-scheme" and "prefers-reduced-motion" menus now change the app on the device. DevTools sends `Emulation.setEmulatedMedia` with every feature at once. The inspector turns `dark`/`light` and `reduce`/`no-preference` into the host's `setEnv` (the same call the driver's `prefer` operation makes), so media queries and `matchMedia` listeners update as they do in Chrome.
