@@ -132,7 +132,7 @@ On iOS, the app's `Info.plist` sets `ITSAppUsesNonExemptEncryption` to `false`, 
 
 ## Open-source licenses
 
-The build writes `licenses.json` next to your app's other files. It lists the npm packages in your bundle, which Vite's [`build.license`](https://vite.dev/config/build-options#build-license) collects. On iOS and Android, it also lists the native parts of Nativium that the app links: Nativium itself, Hermes, and the Rust crates of the engine, such as Taffy and Wasmtime. Each entry has the shape of Vite's license metadata:
+The build writes `licenses.json` next to your app's other files. It lists the npm packages in your bundle, which Vite's [`build.license`](https://vite.dev/config/build-options#build-license) collects. On iOS and Android, it also lists the native code the app links: Nativium itself, Hermes, the Rust crates of the engine (such as Taffy and Wasmtime), the video and audio codecs that recording and playback use, the Swift packages of the iOS app (such as Nuke), and the Maven libraries of the Android app. For a Maven library, the entry holds the license name and URL from the library's POM file instead of the full text, as Google's `oss-licenses-plugin` does. Each entry has the shape of Vite's license metadata:
 
 ```json
 {
