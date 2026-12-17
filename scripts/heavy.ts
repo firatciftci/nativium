@@ -1,4 +1,4 @@
-import type { ChildProcess } from "node:child_process";
+import type { ChildProcess, StdioOptions } from "node:child_process";
 import { spawn } from "cross-spawn";
 import { execFileSync } from "node:child_process";
 import {
@@ -49,6 +49,7 @@ if (
   );
 }
 
+const isRemote = process.env.SN_HEAVY_REMOTE === "1";
 const PROTOCOL = 3;
 const DEVICE_BUDGETS = { android: 4000, ios: 2500 };
 const DEVICES_AT_ONCE = 2;
@@ -510,11 +511,24 @@ function defaultBudget(device: Device | undefined): number {
   return DEVICE_BUDGETS[device.platform];
 }
 
+function stopWithCaller(child: ChildProcess): void {
+  const { pid } = child;
+  if (pid == null) return;
+  process.stdin.on("end", () => {
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch {}
+  });
+  process.stdin.resume();
+  child.on("exit", () => process.stdin.destroy());
+}
+
 function hold(child: ChildProcess, leased: string | undefined): void {
   const { pid } = child;
   if (pid == null) return;
   if (leased != null)
     writeFileSync(leased, `${readText(leased).trim()} ${pid}\n`);
+  if (isRemote) stopWithCaller(child);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => {
       try {
@@ -556,6 +570,85 @@ async function prepare(
   return { udid, serial, isBootedFirst };
 }
 
+function readSimulatorHost(): {
+  host: string;
+  run: Array<string>;
+  devices: Array<string>;
+} | null {
+  try {
+    return JSON.parse(
+      readFileSync(
+        path.join(os.homedir(), ".config", "nativium", "simulators.json"),
+        "utf8",
+      ),
+    ) as { host: string; run: Array<string>; devices: Array<string> };
+  } catch {
+    return null;
+  }
+}
+
+async function runOn(simulatorHost: {
+  host: string;
+  run: Array<string>;
+}): Promise<void> {
+  const results = path.join(
+    cache,
+    "remote",
+    `${path.basename(process.cwd())}-${process.pid}`,
+  );
+  const [runner = "", ...runnerArgs] = simulatorHost.run;
+  const child = spawn(
+    runner,
+    [
+      ...runnerArgs,
+      "env",
+      `TMPDIR=${results}`,
+      "SN_HEAVY_REMOTE=1",
+      "node",
+      "scripts/heavy.ts",
+      ...process.argv.slice(2),
+    ],
+    { stdio: ["pipe", "inherit", "inherit"], detached: true },
+  );
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      try {
+        process.kill(-(child.pid ?? 0), signal);
+      } catch {}
+    });
+  }
+  const code = await new Promise<number>((resolve) => {
+    child.on("exit", (exitCode, signal) =>
+      resolve(exitCode ?? (signal == null ? 1 : 128)),
+    );
+  });
+  child.stdin.destroy();
+  mkdirSync(results, { recursive: true });
+  try {
+    execFileSync(
+      "rsync",
+      ["-a", `${simulatorHost.host}:${results}/`, `${results}/`],
+      { stdio: "ignore", timeout: 300_000 },
+    );
+    execFileSync("ssh", [simulatorHost.host, "rm", "-rf", results], {
+      stdio: "ignore",
+      timeout: 60_000,
+    });
+    console.warn(
+      `heavy: ran on ${simulatorHost.host}; files it wrote to its temporary folder are in ${results}`,
+    );
+  } catch {
+    console.warn(
+      `heavy: ran on ${simulatorHost.host}; nothing came back from ${results}`,
+    );
+  }
+  process.exitCode = code;
+}
+
+const childStdio: StdioOptions = isRemote
+  ? ["ignore", "inherit", "inherit"]
+  : "inherit";
+
 async function run(): Promise<void> {
   const device = deviceName == null ? undefined : resolveDevice(deviceName);
   const leased =
@@ -573,7 +666,7 @@ async function run(): Promise<void> {
   } else if (holder != null && options.has("mem")) await raise(holder, budget);
   const { udid, serial, isBootedFirst } = await prepare(device);
   const child = spawn(command ?? "", args, {
-    stdio: "inherit",
+    stdio: childStdio,
     detached: true,
     env: {
       ...process.env,
@@ -599,8 +692,16 @@ async function run(): Promise<void> {
     await prepareAndroidOnBoot(serial, () => isRunning);
 }
 
+if (isRemote) mkdirSync(os.tmpdir(), { recursive: true });
+const simulatorHost = readSimulatorHost();
 try {
-  await run();
+  if (
+    deviceName != null &&
+    simulatorHost?.devices.includes(deviceName) === true &&
+    process.env.NATIVIUM_IOS_HERE == null
+  )
+    await runOn(simulatorHost);
+  else await run();
 } catch (error) {
   console.warn(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
