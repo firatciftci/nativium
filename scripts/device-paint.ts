@@ -26,6 +26,7 @@ type Shot = {
   composited?: Buffer;
   covered?: Buffer;
   promoted?: number;
+  returned?: number;
   scene?: Rect;
   panned?: [number, number];
   typed?: [number, number, number];
@@ -864,18 +865,32 @@ async function native(): Promise<Shot> {
 async function composite(
   devPort: number,
 ): Promise<
-  Pick<Shot, "toasted" | "composited" | "covered" | "promoted" | "scene">
+  Pick<
+    Shot,
+    "toasted" | "composited" | "covered" | "promoted" | "returned" | "scene"
+  >
 > {
   if (serial != null) output(adb, ["-s", serial, "logcat", "-c"]);
   drive(devPort, SCENE);
   await delay(3000);
+  drive(
+    devPort,
+    'String(document.querySelector("#sn-toast b").style.background = "rgb(20 160 60)")',
+  );
+  await delay(3000);
   const composited = screen();
-  const promoted =
+  const logged =
     serial == null
-      ? 0
-      : output(adb, ["-s", serial, "logcat", "-d", "-s", "Nativium:I"])
-          .split("\n")
-          .filter((line) => line.includes("on its own surface")).length;
+      ? []
+      : output(adb, ["-s", serial, "logcat", "-d", "-s", "Nativium:I"]).split(
+          "\n",
+        );
+  const promoted = logged.filter((line) =>
+    line.includes("on its own surface"),
+  ).length;
+  const returned = logged.filter((line) =>
+    line.includes("back on the window"),
+  ).length;
   drive(devPort, "#sn-toast", "tap");
   const toasted = JSON.parse(
     drive(devPort, 'String(globalThis.snToast ?? "nothing")'),
@@ -891,7 +906,7 @@ async function composite(
   drive(devPort, 'String(document.getElementById("sn-cover").hidden = false)');
   await delay(2000);
   const covered = screen();
-  return { toasted, composited, covered, promoted, scene };
+  return { toasted, composited, covered, promoted, returned, scene };
 }
 
 let expected: Shot;
@@ -1026,7 +1041,7 @@ try {
       }
     }
     process.stdout.write(
-      `composited scene: ${sceneWrong} wrong of ${(bottom - top) * one.width} device pixels against the main-thread path, with ${actual.promoted} promotions to a surface\n`,
+      `composited scene: ${sceneWrong} wrong of ${(bottom - top) * one.width} device pixels against the main-thread path, with ${actual.promoted} promotions to a surface and ${actual.returned} returns to the window after a content change\n`,
     );
   }
   const [up, down] = actual.panned ?? [0, 0];
@@ -1065,7 +1080,8 @@ try {
     !isCued ||
     actual.hit !== "the second child" ||
     actual.toasted !== "the toast" ||
-    (actual.promoted ?? 0) < (platform === "android" ? 1 : 0) ||
+    (actual.promoted ?? 0) < (platform === "android" ? 2 : 0) ||
+    (actual.returned ?? 0) < (platform === "android" ? 1 : 0) ||
     lines.some((line) => !line.includes(": 0 wrong"))
   )
     process.exitCode = 1;

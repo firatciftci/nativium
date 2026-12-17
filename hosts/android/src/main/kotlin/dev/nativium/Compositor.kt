@@ -10,6 +10,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import android.view.AttachedSurfaceControl
 import android.view.Choreographer
 import android.view.Surface
 import android.view.SurfaceControl
@@ -28,8 +29,9 @@ internal class Compositor(private val root: NativiumView) : Choreographer.FrameC
       SurfaceControl.Builder().setName("nativium-composited").setBufferSize(width, height).setFormat(PixelFormat.TRANSLUCENT).setOpaque(false).build()
     val surface = Surface(control)
     var isReady = false
+    var isStale = false
     var isShown = false
-    var isDirty = true
+    var isRecorded = false
 
     @Volatile var transform: Tracks.Track? = null
 
@@ -64,6 +66,7 @@ internal class Compositor(private val root: NativiumView) : Choreographer.FrameC
   private var isPosted = false
   private val transaction = SurfaceControl.Transaction()
   private var suspensions = 0
+  private var isHanding = false
   private val at = IntArray(2)
   private val moved = FloatArray(9)
   private val faded = FloatArray(1)
@@ -77,11 +80,15 @@ internal class Compositor(private val root: NativiumView) : Choreographer.FrameC
   }
 
   fun invalidated(target: View) {
-    if (layers.isEmpty()) return
+    if (layers.isEmpty() || isHanding) return
     var view: View? = target
     while (view != null && view !== root) {
-      if (view is NodeView && view.composited) {
-        if (!(view === target && view.isQuiet)) layers[view.nodeId]?.isDirty = true
+      val layer = if (view is NodeView) layers[view.nodeId] else null
+      if (layer != null && layer.view === view) {
+        if (!(view === target && view.isQuiet)) {
+          layer.isStale = true
+          root.invalidate()
+        }
         return
       }
       view = view.parent as? View
@@ -100,12 +107,21 @@ internal class Compositor(private val root: NativiumView) : Choreographer.FrameC
 
   fun preDraw() {
     val attached = root.rootSurfaceControl ?: return
+    isHanding = true
+    try {
+      hand(attached)
+    } finally {
+      isHanding = false
+    }
+  }
+
+  private fun hand(attached: AttachedSurfaceControl) {
     val wanted = wanted()
     val shown = SurfaceControl.Transaction()
     var isChanged = false
     for ((node, layer) in layers.entries.toList()) {
       val next = wanted[node]
-      if (next != null && next.first === layer.view && next.second == layer.bounds && next.third == layer.z) continue
+      if (next != null && next.first === layer.view && next.second == layer.bounds && next.third == layer.z && !layer.isStale && !(layer.isShown && hasMoved(layer))) continue
       layers.remove(node)
       if (layer.isShown) {
         Log.i(TAG, "compositor: node $node back on the window")
@@ -135,7 +151,7 @@ internal class Compositor(private val root: NativiumView) : Choreographer.FrameC
       layer.alpha = view.compositedAlpha(null)
       layer.factor = view.compositedAlpha(1f)
       layer.crop = clip(view)
-      if (layer.isDirty) record(layer)
+      if (!layer.isRecorded) record(layer)
       if (layer.isReady && !layer.isShown) {
         layer.isShown = true
         Log.i(TAG, "compositor: node $node on its own surface")
@@ -162,8 +178,13 @@ internal class Compositor(private val root: NativiumView) : Choreographer.FrameC
     thread.quitSafely()
   }
 
+  private fun hasMoved(layer: Layer): Boolean {
+    layer.view.getLocationInWindow(at)
+    return at[0] + layer.bounds.left != layer.x || at[1] + layer.bounds.top != layer.y || clip(layer.view) != layer.crop
+  }
+
   private fun record(layer: Layer) {
-    layer.isDirty = false
+    layer.isRecorded = true
     val canvas = layer.surface.lockHardwareCanvas()
     try {
       canvas.drawColor(0, PorterDuff.Mode.CLEAR)

@@ -3183,6 +3183,9 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- In `packages/vite/src/loopback.ts`, the loopback mirror's error handler closes the mirror on any error, so an `EADDRINUSE` on its port fails silently and the mirror just isn't there.
+- Because `scripts/pack.ts` packs only the packages in `SOURCES` (core, vite, svelte, sveltekit, ui, cli, and create), it leaves out the astro, next, nuxt, push, react-router, and tanstack-start integrations.
+- The Linux part of the fast suite leaves a nuxt-vite temp folder behind in `TMPDIR`.
 - On Android, text fields pass no autofill hints, so `autocomplete="one-time-code"` (and every other `autocomplete` value) never reaches the Android autofill framework. Chrome on Android offers SMS codes and saved values there, and `hosts/android/src/main/kotlin/dev/nativium/TextField.kt` has no `autocomplete` option.
 - On Android at 2.625x, when an `image-rendering: pixelated` image's box sits at a fractional device-pixel position, the image samples its texels one device pixel off from Chromium, because the views snap to device pixels while Chromium samples from the unsnapped origin. The device-paint probes place pixelated images on whole device pixels.
 - On Android at 2.625x, the edge of an overflow clip with rounded corners at a fractional device-pixel position covers one more pixel column than in Chromium, which snaps the clip rectangle to device pixels. Snapping each edge from the box's unsnapped position moved the edge the wrong way on the emulator, so the cause is still open. The device-paint probe for `overflow-clip-margin` sits on whole device pixels.
