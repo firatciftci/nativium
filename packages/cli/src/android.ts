@@ -25,6 +25,7 @@ import {
   lockHost,
   run,
   stage,
+  stageLicenses,
   write,
 } from "./hosts.ts";
 import { kotlinSpecs } from "./link.ts";
@@ -250,7 +251,11 @@ function appBuild(
   const kotlin = [
     ...(isDev ? [path.join(devapp, "kotlin")] : []),
     "src/generated/kotlin",
-    ...linked.android.sources,
+    ...linked.android.sources.map((directory, index) =>
+      linked.excluded.some((file) => file.startsWith(`${directory}${path.sep}`))
+        ? `src/generated/linked/${index}`
+        : directory,
+    ),
   ]
     .map((directory) => `\n    kotlin.srcDir(${kotlinPath(directory)})`)
     .join("");
@@ -446,6 +451,18 @@ function generate(shell: Shell, android: Host, project: string): void {
   };
   for (const [file, text] of Object.entries(files))
     write(path.join(project, file), text);
+  const linkedDirectory = path.join(project, "app/src/generated/linked");
+  rmSync(linkedDirectory, { recursive: true, force: true });
+  for (const [index, directory] of shell.linked.android.sources.entries()) {
+    const excluded = shell.linked.excluded.filter((file) =>
+      file.startsWith(`${directory}${path.sep}`),
+    );
+    if (excluded.length > 0)
+      cpSync(directory, path.join(linkedDirectory, String(index)), {
+        recursive: true,
+        filter: (file) => !excluded.includes(file),
+      });
+  }
   if (shell.stamp != null) return;
   const main = path.join(project, "app", "src", "main");
   const res = path.join(main, "res");
@@ -479,6 +496,7 @@ function buildAndroidApp(app: App): Array<string> {
   generate(app, android, project);
   const assets = path.join(project, "app", "src", "main", "assets", "app");
   stage(app.bundle, assets, "android");
+  stageLicenses(app.bundle, assets, "android", app.linked.units.android);
   if (app.linked.families.includes("wasm"))
     precompileAndroidWasm(app.bundle, assets);
   gradle(android, project, [":app:assembleRelease", ":app:bundleRelease"]);

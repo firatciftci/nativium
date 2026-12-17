@@ -88,12 +88,24 @@ function grouped(values: Array<[string, string]>): {
   return { entries: [...index.keys()], locales };
 }
 
-type PluralEntry = {
-  categories: unknown;
-  compactExponents: unknown;
-  fn: () => string;
-  pluralRanges: unknown;
+type PluralEntry = { compactExponents: unknown; pluralRanges: unknown };
+
+type PluralRules = Record<string, Record<string, string>>;
+
+type PluralCompiler = {
+  load: (...data: Array<unknown>) => void;
+  rules: { cardinal: PluralRules; ordinal: PluralRules };
+  new (
+    locale: string,
+    options: { cardinals: boolean; ordinals: boolean },
+  ): { compile: () => () => string };
 };
+
+function categoriesOf(rules: PluralRules, locale: string): Array<string> {
+  return Object.keys(rules[locale] ?? { "pluralRule-count-other": "" }).map(
+    (key) => key.replace("pluralRule-count-", ""),
+  );
+}
 
 function pluralTable(directory: string): string {
   const data = new Map<string, PluralEntry>();
@@ -109,16 +121,31 @@ function pluralTable(directory: string): string {
       globalThis: {},
     });
   }
+  const load = createRequire(import.meta.url);
+  const { Compiler } = load("make-plural-compiler") as {
+    Compiler: PluralCompiler;
+  };
+  Compiler.load(
+    load("cldr-core/supplemental/plurals.json"),
+    load("cldr-core/supplemental/ordinals.json"),
+  );
   const values: Array<[string, string]> = [];
-  for (const [locale, entry] of data) {
-    const { categories, compactExponents, fn } = entry;
+  for (const locale of Object.keys(Compiler.rules.cardinal)) {
+    const fn = new Compiler(locale, {
+      cardinals: true,
+      ordinals: true,
+    }).compile();
+    const own = data.get(locale);
     const parent = data.get(
       locale.slice(0, Math.max(0, locale.lastIndexOf("-"))),
     );
-    const pluralRanges = entry.pluralRanges ?? parent?.pluralRanges;
+    const categories = {
+      cardinal: categoriesOf(Compiler.rules.cardinal, locale),
+      ordinal: categoriesOf(Compiler.rules.ordinal, locale),
+    };
     values.push([
       locale,
-      `{ categories: ${JSON.stringify(categories)}, compactExponents: ${JSON.stringify(compactExponents)}, pluralRanges: ${JSON.stringify(pluralRanges)}, fn: ${fn.toString()} }`,
+      `{ categories: ${JSON.stringify(categories)}, compactExponents: ${JSON.stringify(own?.compactExponents ?? parent?.compactExponents)}, pluralRanges: ${JSON.stringify(own?.pluralRanges ?? parent?.pluralRanges)}, fn: ${fn.toString()} }`,
     ]);
   }
   const { entries, locales } = grouped(values);

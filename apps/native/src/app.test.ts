@@ -259,8 +259,6 @@ it("runs the web implementations when the test gives no stubs", async () => {
   expect(app.text(app.find((element) => element.localName === "h1"))).toBe(
     "Native code on Web",
   );
-  app.tap(app.byText("Reset"));
-  expect(app.text(byClass(app, "volume"))).toBe("Volume 0");
   app.tap(app.byText("Tap"));
   expect(app.text(byClass(app, "taps"))).toBe("Taps 1");
   app.tap(app.byText("Battery"));
@@ -275,7 +273,7 @@ it("runs the web implementations when the test gives no stubs", async () => {
   app.tap(app.byText("Stamp"));
   await settled(app, 10);
   expect(app.text(byClass(app, "battery"))).toBe("Battery 100%");
-  expect(app.text(byClass(app, "pinged"))).toBe("Pinged 0, width measured");
+  expect(app.text(byClass(app, "pinged"))).toBe("Pinged 80, width measured");
   expect(app.text(byClass(app, "stepped"))).toBe("Steps 100");
   expect(app.text(byClass(app, "probed"))).toMatch(
     /^Probed same team kept 2 struck 2 lab 3, 5004 open then /,

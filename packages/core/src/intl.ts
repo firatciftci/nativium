@@ -382,6 +382,30 @@ function isSafari(): boolean {
   return host()?.platform === "ios";
 }
 
+function safariPlurals(entry: LocaleEntry): LocaleEntry {
+  const call = host()?.intlData;
+  const keywords = (type: string): Array<string> | undefined => {
+    const text = call?.("pluralKeywords", entry.locale, type) ?? "";
+    return text === "" ? undefined : (JSON.parse(text) as Array<string>);
+  };
+  const cardinal = keywords("c");
+  const ordinal = keywords("o");
+  if (call == null || cardinal == null || ordinal == null) return entry;
+  return {
+    locale: entry.locale,
+    data: {
+      ...(entry.data as object),
+      categories: { cardinal, ordinal },
+      fn: (value: string, isOrdinal: boolean, exponent = 0): string =>
+        call(
+          "plural",
+          entry.locale,
+          `${isOrdinal ? "o" : "c"} ${exponent} ${value}`,
+        ),
+    },
+  };
+}
+
 function byLookup(name: string, options: unknown): unknown {
   if (name !== "PluralRules" || options === null) return options;
   if (
@@ -648,7 +672,7 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
       if (entry == null) return false;
       const installed = constructorOf(name);
       if (isSafari()) {
-        installed.__addLocaleData(entry);
+        installed.__addLocaleData(safariPlurals(entry));
         return true;
       }
       const keep = new Set(installed.availableLocales).add(entry.locale);

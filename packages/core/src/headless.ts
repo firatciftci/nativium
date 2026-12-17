@@ -6,11 +6,13 @@ import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessAppReview } from "./headless-app-review.ts";
 import type { HeadlessAudioSession } from "./headless-audio-session.ts";
+import type { HeadlessAuth } from "./headless-auth.ts";
 import type { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
 import type { HeadlessCrashReports } from "./headless-crash-reports.ts";
 import type { HeadlessCredentials } from "./headless-credentials.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
+import type { HeadlessDigitalGoods } from "./headless-digital-goods.ts";
 import type { HeadlessExtensionStorage } from "./headless-extension-storage.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
@@ -467,6 +469,8 @@ class Headless {
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
   readonly appReview: HeadlessAppReview;
+  readonly auth: HeadlessAuth;
+  readonly digitalGoods: HeadlessDigitalGoods;
   readonly extensionStorage: HeadlessExtensionStorage;
   readonly crashReports: HeadlessCrashReports;
   readonly contacts: HeadlessContacts;
@@ -646,6 +650,8 @@ class Headless {
     this.secureStorage = web.secureStorage;
     this.haptics = web.haptics;
     this.appReview = web.appReview;
+    this.auth = web.auth;
+    this.digitalGoods = web.digitalGoods;
     this.extensionStorage = web.extensionStorage;
     this.crashReports = web.crashReports;
     this.contacts = web.contacts;
@@ -1403,6 +1409,7 @@ export type {
   HeadlessAudioSession,
   HeadlessAudioSessionState,
 } from "./headless-audio-session.ts";
+export type { HeadlessAuth, HeadlessAuthSession } from "./headless-auth.ts";
 export type {
   HeadlessBackgroundFetch,
   HeadlessBackgroundFetchJob,
@@ -1419,6 +1426,10 @@ export type {
   HeadlessDevice,
   HeadlessNetwork,
 } from "./headless-device.ts";
+export type {
+  HeadlessDigitalGoods,
+  HeadlessItem,
+} from "./headless-digital-goods.ts";
 export type { HeadlessExtensionStorage } from "./headless-extension-storage.ts";
 export type { HeadlessFrame } from "./headless-frames.ts";
 export type { HeadlessGamepad, HeadlessGamepads } from "./headless-gamepad.ts";

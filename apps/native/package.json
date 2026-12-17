@@ -7,7 +7,8 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@nativium/core": "workspace:*"
+    "@nativium/core": "workspace:*",
+    "@nativium/ui": "workspace:*"
   },
   "devDependencies": {
     "@nativium/vite": "workspace:*",

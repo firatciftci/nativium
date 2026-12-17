@@ -1,6 +1,6 @@
 import type { Device, Log, Message } from "@nativium/core/internal/build";
 import type { Buffer } from "node:buffer";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import type {
   HotChannel,
@@ -11,7 +11,7 @@ import type {
   ViteDevServer,
 } from "vite";
 import type { WebSocket } from "ws";
-import { HUB_PATH } from "@nativium/core/internal/build";
+import { DEV_AUTH_SCHEME, HUB_PATH } from "@nativium/core/internal/build";
 import { createHash } from "node:crypto";
 import { WebSocketServer } from "ws";
 import type { Mapped } from "./stack.ts";
@@ -191,6 +191,7 @@ export class Hub {
   private readonly logger: () => Logger;
   private readonly detected: () => ReadonlySet<string>;
   private readonly missed = new Set<string>();
+  private readonly signIns = new Set<string>();
   private readonly keys = new Map<string, { code: string; keyed: Keyed }>();
   private readonly folders: () => Folders;
   private readonly mapped: (text: string) => Promise<Mapped>;
@@ -360,6 +361,10 @@ export class Hub {
         this.family(message.name);
         return;
       }
+      case "auth": {
+        this.signIns.add(new URL(message.callback).pathname);
+        return;
+      }
       case "inspect": {
         this.inspectors.receive(message);
       }
@@ -443,6 +448,18 @@ export class Hub {
 
   private post(socket: WebSocket, message: Message): void {
     socket.send(JSON.stringify(message));
+  }
+
+  bounceSignIn(request: IncomingMessage, response: ServerResponse): boolean {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    if (request.method !== "GET" || !this.signIns.delete(url.pathname))
+      return false;
+    const target = `${url.pathname}${url.search}`;
+    response.writeHead(302, {
+      location: `${DEV_AUTH_SCHEME}://callback?url=${encodeURIComponent(target)}`,
+    });
+    response.end();
+    return true;
   }
 
   attach(http: NonNullable<ViteDevServer["httpServer"]>): void {

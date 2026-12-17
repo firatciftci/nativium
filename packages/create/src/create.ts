@@ -346,7 +346,7 @@ const TSCONFIG = {
     module: "ESNext",
     moduleResolution: "bundler",
     lib: ["ES2024", "DOM"],
-    types: ["node", "vite/client"],
+    types: ["node", "vite/client", "@nativium/vite/client"],
     strict: true,
     verbatimModuleSyntax: true,
     allowImportingTsExtensions: true,
@@ -454,6 +454,7 @@ function files(name: string, options: Options): Record<string, File> {
         extends: "$app/tsconfig",
         include: ["src", "*.ts"],
       }),
+      "src/app.d.ts": '/// <reference types="@nativium/vite/client" />\n',
       "src/app.html": { from: "svelte/app.html" },
       "src/routes/+page.svelte": page,
       ...(tailwind && {

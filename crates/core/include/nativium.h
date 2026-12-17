@@ -49,6 +49,14 @@ typedef struct {
   float rect[4];
 } SnMask;
 
+typedef bool (*SnMeasureView)(void *context,
+                              uint32_t node,
+                              float known_width,
+                              float known_height,
+                              float available_width,
+                              float available_height,
+                              float *out);
+
 typedef struct {
   float width;
   float ascent;
@@ -598,6 +606,8 @@ SnClip sn_core_clip(SnCore *core, uint32_t id);
 
 SnMask sn_core_mask(SnCore *core, uint32_t id);
 
+void sn_core_set_view_measure(SnCore *core, void *context, SnMeasureView measure);
+
 SnCore *sn_core_new(void *context, SnMeasure measure, SnCarets carets);
 
 void sn_core_free(SnCore *core);
@@ -895,6 +905,8 @@ uint32_t sn_fake_capture(uint32_t kind,
                          double frame_rate,
                          uint32_t sample_rate,
                          uint32_t channels);
+
+bool sn_fake_reconfigure(uint32_t track, uint32_t width, uint32_t height, double frame_rate);
 
 #ifdef __cplusplus
 }  // extern "C"

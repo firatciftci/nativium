@@ -198,7 +198,8 @@ async function build(
       ],
     },
   });
-  return captured(state.value);
+  const { root: base, outDir: out, api } = captured(state.value);
+  return { root: base, outDir: out, hooks: api.config.hooks };
 }
 
 async function freePort(): Promise<number> {
