@@ -179,7 +179,10 @@ export default antfu(
     ],
     rules: { "node/no-process-env": "off" },
   },
-  { files: ["**/dev/driver.ts"], rules: { "no-eval": "off" } },
+  {
+    files: ["**/dev/driver.ts", "**/dev/inspector/runtime.ts"],
+    rules: { "no-eval": "off" },
+  },
   {
     files: ["packages/core/test/network.test.ts"],
     rules: { "unicorn/prefer-add-event-listener": "off" },

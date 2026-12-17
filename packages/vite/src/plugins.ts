@@ -7,9 +7,10 @@ import {
   CLIENT_PATH,
   CSS_TARGET,
   modulePath,
-  parseSpec,
   RELEASE_DRIVER,
   SOURCE_ROOT,
+  specModule,
+  specOutput,
   TARGET,
   transformSpec,
 } from "@nativium/core/internal/build";
@@ -601,11 +602,10 @@ function nativeSpecs(): Plugin {
       isTest = env.mode === "test";
       isDev = env.command === "serve" || isTest || env.mode === "development";
     },
-    transform(code, id) {
-      const file = id.split("?", 1)[0] ?? id;
-      if (!file.endsWith(".native.ts")) return null;
-      const spec = parseSpec(file, code);
-      if (spec == null) return null;
+    async transform(code, id) {
+      const module = specModule(id, code);
+      if (module == null) return null;
+      const { file, spec } = module;
       for (const { source } of spec.externals)
         this.addWatchFile(
           path.resolve(
@@ -615,7 +615,10 @@ function nativeSpecs(): Plugin {
         );
       const isWeb = this.environment.name !== NATIVE && !isTest;
       return {
-        code: transformSpec(code, spec, isWeb ? "web" : "native", isDev),
+        code: await specOutput(
+          module,
+          transformSpec(module.code, spec, isWeb ? "web" : "native", isDev),
+        ),
         map: null,
       };
     },
@@ -1009,6 +1012,15 @@ function native(
       );
       const http = httpServerOf(server);
       if (http != null) hub.attach(http);
+      const origin = (): string =>
+        server.resolvedUrls?.local[0] ??
+        `http://localhost:${server.config.server.port}/`;
+      http?.once("listening", () => {
+        hub.inspectors.listen(origin);
+      });
+      server.middlewares.use((request, response, next) => {
+        if (!hub.inspectors.serve(request, response, origin())) next();
+      });
       mirrorLoopback(server);
       server.middlewares.use(CLIENT_PATH, (_, response, next) => {
         void serveDevClient(response, next);

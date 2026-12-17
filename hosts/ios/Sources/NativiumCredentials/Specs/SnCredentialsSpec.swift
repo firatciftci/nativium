@@ -1,6 +1,7 @@
 // Generated from credentials.native.ts by Nativium. Edits are overwritten.
 
 import Foundation
+import Nativium
 
 enum OtpStatus: String, NativeEnum {
   case received = "received"

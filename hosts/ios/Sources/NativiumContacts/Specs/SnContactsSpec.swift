@@ -1,6 +1,7 @@
 // Generated from contacts.native.ts by Nativium. Edits are overwritten.
 
 import Foundation
+import Nativium
 
 struct ContactAddressRecord: Sendable, Equatable {
   var city: String

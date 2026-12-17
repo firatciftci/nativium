@@ -181,6 +181,8 @@ export function listen(
   native.receive = (text) => {
     const message = JSON.parse(text) as Message;
     if (message.channel === "drive") void run(message);
+    else if (message.channel === "inspect")
+      state.inspect?.(message.session, message.message);
     else receive(message);
   };
   const platform = (native.platform ?? "headless") as Platform;

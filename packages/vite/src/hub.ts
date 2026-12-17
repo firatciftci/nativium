@@ -14,6 +14,7 @@ import type { WebSocket } from "ws";
 import { HUB_PATH } from "@nativium/core/internal/build";
 import { createHash } from "node:crypto";
 import { WebSocketServer } from "ws";
+import { Inspectors } from "./inspector.ts";
 
 type Listener = (data: unknown, client: HotChannelClient) => void;
 type Invoke = { name?: unknown; id?: unknown; data?: unknown };
@@ -192,6 +193,16 @@ export class Hub {
   private readonly keys = new Map<string, { code: string; keyed: Keyed }>();
   private readonly folders: () => Folders;
   readonly channel: HotChannel;
+  readonly inspectors = new Inspectors({
+    list: () =>
+      Array.from(this.connections, ([socket, { device }]) => ({
+        socket,
+        device,
+      })),
+    post: (socket, message) => {
+      this.post(socket, message);
+    },
+  });
 
   constructor(
     start: () => Message,
@@ -221,6 +232,7 @@ export class Hub {
       close: () => {
         const sockets = [...this.connections.keys(), ...this.controllers];
         for (const socket of sockets) socket.close();
+        this.inspectors.close();
         this.server.close();
       },
     };
@@ -235,6 +247,7 @@ export class Hub {
       this.connections.delete(socket);
       this.controllers.delete(socket);
       if (connection == null) return;
+      this.inspectors.disconnect(socket);
       for (const [id, pending] of this.pending) {
         if (pending.device !== socket) continue;
         this.pending.delete(id);
@@ -344,6 +357,10 @@ export class Hub {
       }
       case "family": {
         this.family(message.name);
+        return;
+      }
+      case "inspect": {
+        this.inspectors.receive(message);
       }
     }
   }
@@ -404,6 +421,7 @@ export class Hub {
       "upgrade",
       (request: IncomingMessage, socket: Duplex, head: Buffer) => {
         if (
+          this.inspectors.upgrade(request, socket, head) ||
           new URL(request.url ?? "/", "http://localhost").pathname !== HUB_PATH
         )
           return;

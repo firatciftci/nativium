@@ -352,6 +352,7 @@ function extensionTarget(
 }
 
 const PUSH_SERVICE = "NativiumPush";
+const BUNDLE_FOLDER = "app";
 
 function pushService(
   shell: Shell,
@@ -512,7 +513,11 @@ export function iosProject(
               ]
             : [
                 "Sources",
-                { path: "app", type: "folder", buildPhase: "resources" },
+                {
+                  path: BUNDLE_FOLDER,
+                  type: "folder",
+                  buildPhase: "resources",
+                },
                 ...wasmSources(project),
               ]),
         ],
@@ -588,6 +593,9 @@ export function iosProject(
         settings: {
           base: {
             PRODUCT_NAME: shell.product,
+            ...(shell.product.toLowerCase() === BUNDLE_FOLDER && {
+              EXECUTABLE_NAME: `${shell.product}Main`,
+            }),
             PRODUCT_BUNDLE_IDENTIFIER: shell.id,
             SWIFT_VERSION: "6.0",
             ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon",
@@ -694,9 +702,9 @@ async function buildIosApp(
   const ios = host("ios");
   await prepare(ios, app);
   const project = path.join(app.root, ".nativium", "ios");
-  stage(app.bundle, path.join(project, "app"), "ios");
+  stage(app.bundle, path.join(project, BUNDLE_FOLDER), "ios");
   if (app.linked.families.includes("wasm")) {
-    precompileWasm(app.bundle, path.join(project, "app"));
+    precompileWasm(app.bundle, path.join(project, BUNDLE_FOLDER));
     embedNativeWasm(
       app.bundle,
       project,
