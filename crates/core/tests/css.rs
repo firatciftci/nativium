@@ -2288,7 +2288,7 @@ fn the_platform_media_feature_follows_the_profile() {
             &env
         ));
         assert!(media_matches(
-            &format!("(not (-nativium-platform: {other})) and (width >= 0)"),
+            &format!("not (-nativium-platform: {other})"),
             &env
         ));
         assert!(!media_matches("(-nativium-platform: web)", &env));

@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Platform constants and custom media, as built
+
+- At the top level, the plugin defines `import.meta.env.NATIVIUM_PLATFORM` and `NATIVIUM_NATIVE` as an expression that reads `globalThis[Symbol.for("nativium.platform")]`, a getter that `@nativium/core` installs from the connected host (the host's profile, or its platform). Every environment other than `native` gets `"web"` and `false`. The `native` environment gets literals only when `bundleApp` is given a platform, which `nativium build ios` and `nativium build android` do. Dev, headless runs, and `nativium update` keep the runtime value, since an update bundle serves both platforms.
+- The core evaluates the author-visible media feature `-nativium-platform` (`ios` or `android`, from the profile). On native, `--ios` and `--android` compile to it. `--native` and `--web` compile to `(width >= 0)` and `(width < 0)` on both sides, and the web build compiles `--ios` and `--android` to `(width < 0)`. We don't use `all` and `not all`, because Lightning CSS substitutes `not all` into a compound query as `not all and (...)`, which negates the whole query.
+- The types live in `@nativium/vite/client`. The Nuxt and Astro integrations add them through their own type hooks, and `create-nativium` adds them to each template.
+- The Tailwind preset is `@nativium/core/tailwind.css`. Its `ios-*` colors map to WebKit's `-apple-system-*` keywords that are enabled on iOS, and its `md-*` colors map to Material's `--md-sys-color-*` tokens (Material Web's token list, without the legacy `background` roles).
+
 ### 2026-12-17: Native styling in CSS
 
 - Native styling uses standard CSS and the browsers' own extensions, with no CSS functions or properties of our own. NativeWind adds `platformColor()`, `hairlineWidth()`, `pixelRatio()`, `fontScale()`, `elevation-*`, `ripple-*`, and corner utilities because React Native has no CSS engine. Each of those has a standard form here: semantic colors, `0.5px` borders, `resolution` media queries, `rem` that follows the system text size, `box-shadow` and Material surfaces, the stock controls of native components, and `corner-shape`.
@@ -12,6 +19,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Standard CSS that matters most in a native app gets a 1.0 audit, with each feature checked against the platform setting it maps to: `prefers-reduced-transparency`, `prefers-contrast`, `inverted-colors`, `prefers-reduced-motion`, `color-gamut`, `dynamic-range`, `-webkit-touch-callout`, `-webkit-tap-highlight-color`, `overscroll-behavior`, `touch-action`, `env(keyboard-inset-*)`, `linear()` easing, and `@starting-style`.
 - The optional Tailwind preset is plain CSS: `@custom-variant` lines for `ios`, `android`, `native`, and `web` over the platform custom media, and `@theme` tokens for the semantic colors. None of it depends on Tailwind's own code.
 - Prior art checked: NativeWind v5 (https://www.nativewind.dev/v5/core-concepts/functions-and-directives and https://www.nativewind.dev/v5/customization/theme).
+
 ### 2026-12-17: Platform detection
 
 - `import.meta.env.NATIVIUM_PLATFORM` is `"ios"`, `"android"`, or `"web"`, and `import.meta.env.NATIVIUM_NATIVE` is a boolean that, like the others, works the same way in every Vite-based integration. Release builds and the web build replace them with literals, so the unused branches get removed. Because each platform's release is already its own build, the replacement costs nothing. In dev and headless, they read a runtime value from the connected host or the headless profile, because one dev server serves both devices at once.
@@ -60,6 +68,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `:autofill` and `:-webkit-autofill` match a field after Android's autofill service fills it (`TextField.autofill` sends an `autofill` action) and stop matching when its value changes or the form resets, as in Chrome. iOS gives apps no signal when it fills a field, which is why they never match there.
 - Android calls `AutofillManager.commit()` when a form submits, so that the autofill service can offer to save new credentials. When the app cancels `submit`, the engine commits once the form leaves the document or the URL changes, which covers a sign-in through `fetch` as Chrome's same-document and form-removal heuristics do.
 - A Face ID mismatch on a protected read keeps the system's "Try Face ID Again" and "Cancel" prompt up, as every iOS app does. Cancel rejects the read at once with `NotAllowedError`.
+
 ### 2026-12-17: real capture on iOS and Android
 
 - `getUserMedia()` now opens real cameras and microphones through the `sn.capture` native module (`capture.native.ts`), which the `media-capture` family links. The module lists devices with their native formats, opens one device at the size and rate that the JavaScript side selected, answers permission queries and requests, and fires `changed` when a device comes or goes. Frames go to the host track type, so capture still works in apps that don't link libwebrtc.
@@ -75,6 +84,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `RTCDataChannel` transfers to a dedicated worker the way Chromium allows: only before the first `send()` and in the task that created it. The engine moves the channel's observer to the worker's channel and replays its state.
 - `getMetadata()`, the frame constructors, and the copy checks follow Chromium 159, error messages included. Cloning a frame after it was written follows Chromium too, not the spec and the WPT: `structuredClone()` and `postMessage()` give an empty frame with a detached `data`, a `timestamp` of 0, a video `type` of `"empty"`, and no metadata beyond an audio frame's empty `contributingSources`.
 - Prior art checked: Chromium 159 (probed with the webrtc-encoded-transform WPT directory and its own probes: metadata, constructors, clones, `sendKeyFrameRequest`, `generateKeyFrame`, and data channel transfer), Blink's `RTCEncodedVideoStreamTransformer` and `RTCRtpScriptTransform`, and libwebrtc's `RTPSenderVideoFrameTransformerDelegate` and `ChannelReceiveFrameTransformerDelegate`.
+
 ### 2026-12-17: Native modules in the app's own folder
 
 - A native module can live inside the app itself, with no package: the spec and its web version go in `src`, the Swift class in `ios`, and the Kotlin class in `android`, as `apps/native` does in this repo. Expo calls these inline modules. `link()` already reads specs and native code from the app's root without a `nativium` field. The plugin compiles the spec the same way it compiles any `.native.ts` file.
