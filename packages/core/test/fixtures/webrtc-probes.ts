@@ -1223,3 +1223,49 @@ export async function captureCamera(mode: string): Promise<unknown> {
   video.remove();
   return result;
 }
+
+export async function cropCamera(): Promise<unknown> {
+  const video: MediaTrackConstraints & { resizeMode: string } = {
+    width: { exact: 300 },
+    height: { exact: 300 },
+    resizeMode: "crop-and-scale",
+  };
+  const stream = await navigator.mediaDevices.getUserMedia({ video });
+  const [track] = stream.getVideoTracks();
+  if (track == null) return null;
+  const sender = new RTCPeerConnection();
+  const receiver = new RTCPeerConnection();
+  sender.addEventListener("icecandidate", ({ candidate }) => {
+    if (candidate != null) void receiver.addIceCandidate(candidate);
+  });
+  receiver.addEventListener("icecandidate", ({ candidate }) => {
+    if (candidate != null) void sender.addIceCandidate(candidate);
+  });
+  sender.addTrack(track, stream);
+  const offer = await sender.createOffer();
+  await sender.setLocalDescription(offer);
+  await receiver.setRemoteDescription(offer);
+  const reply = await receiver.createAnswer();
+  await receiver.setLocalDescription(reply);
+  await sender.setRemoteDescription(reply);
+  const size = async (): Promise<Array<unknown>> => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const reports = await receiver.getStats();
+    const sizes: Array<unknown> = [];
+    for (const report of reports.values() as Iterable<Record<string, unknown>>)
+      if (report.type === "inbound-rtp")
+        sizes.push(report.frameWidth, report.frameHeight);
+    const settings: Record<string, unknown> = { ...track.getSettings() };
+    return [settings.width, settings.height, settings.resizeMode, ...sizes];
+  };
+  const cropped = await size();
+  await track.applyConstraints({
+    width: { exact: 200 },
+    height: { exact: 200 },
+  });
+  const applied = await size();
+  track.stop();
+  sender.close();
+  receiver.close();
+  return { cropped, applied };
+}

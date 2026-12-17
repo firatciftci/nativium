@@ -62,6 +62,11 @@ inline void installTracks(facebook::jsi::Runtime &rt, facebook::jsi::Object &hos
                         static_cast<uint32_t>(number(2)), number(3), static_cast<uint32_t>(number(4)),
                         static_cast<uint32_t>(number(5)))));
   });
+  method("fakeReconfigure", 4, [](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+    auto number = [&](size_t at) { return count > at && args[at].isNumber() ? args[at].asNumber() : 0.0; };
+    return jsi::Value(sn_fake_reconfigure(static_cast<uint32_t>(number(0)), static_cast<uint32_t>(number(1)),
+                                          static_cast<uint32_t>(number(2)), number(3)));
+  });
   method("stop", 1, [table, id](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
     table->track_stop(id(args, count, 0));
     return jsi::Value::undefined();

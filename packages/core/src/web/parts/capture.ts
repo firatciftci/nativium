@@ -1,3 +1,4 @@
+import { nativeHost } from "#connection";
 import { hasFamily, useFamily } from "#native/linked";
 import {
   ensurePermission,
@@ -54,6 +55,7 @@ const DEFAULT_WIDTH = 640;
 const DEFAULT_HEIGHT = 480;
 const PROCESSED_RATE = 48_000;
 const LATENCY = 0.01;
+const ANDROID_LATENCY = { max: 0.032, min: 0.02 };
 const SAMPLE_SIZE = 16;
 const ANY: Range = { min: -Infinity, max: Infinity };
 const ECHO_CANCELLATION: Set<unknown> = new Set([
@@ -186,6 +188,18 @@ function open(device: CaptureDevice, request: CaptureRequest): number {
     request.sampleRate,
     request.channelCount,
   );
+}
+
+function reconfigure(id: number, request: CaptureRequest): void {
+  const found = tracks();
+  if (found.isFakeCapture === true)
+    found.fakeReconfigure?.(
+      id,
+      request.width,
+      request.height,
+      request.frameRate,
+    );
+  else if (hasCapture()) Capture.reconfigure(id, request);
 }
 
 const errors = new WeakMap<object, string>();
@@ -601,6 +615,8 @@ function selectVideo(
         request: {
           width,
           height,
+          sourceWidth: nativeWidth ?? width,
+          sourceHeight: nativeHeight ?? height,
           frameRate,
           sampleRate: 0,
           channelCount: 0,
@@ -711,6 +727,8 @@ function selectAudio(
         request: {
           width: 0,
           height: 0,
+          sourceWidth: 0,
+          sourceHeight: 0,
           frameRate: 0,
           sampleRate,
           channelCount,
@@ -751,20 +769,24 @@ function capabilities(device: Device, isTrack: boolean): Dict {
     };
   }
   const [rate = PROCESSED_RATE, channels = 1] = device.formats[0] ?? [];
+  const isAndroid =
+    tracks().isFakeCapture !== true && nativeHost()?.platform === "android";
   const audio: Dict = {
     autoGainControl: [true, false],
     deviceId: device.deviceId,
-    echoCancellation: [...ECHO_CANCELLATION],
+    echoCancellation: isAndroid ? [true, false] : [...ECHO_CANCELLATION],
     groupId: device.groupId,
     noiseSuppression: [true, false],
     sampleSize: { max: SAMPLE_SIZE, min: SAMPLE_SIZE },
-    voiceIsolation: [false],
+    voiceIsolation: isAndroid ? [true, false] : [false],
   };
   if (!isTrack) return audio;
   return {
     ...audio,
     channelCount: { max: channels, min: 1 },
-    latency: { max: LATENCY, min: LATENCY },
+    latency: isAndroid
+      ? { max: ANDROID_LATENCY.max, min: ANDROID_LATENCY.min }
+      : { max: LATENCY, min: LATENCY },
     sampleRate: {
       max: Math.max(rate, PROCESSED_RATE),
       min: Math.min(rate, PROCESSED_RATE),
@@ -905,6 +927,8 @@ function captureTrack(selected: Selected, id: number): MediaStreamTrack {
             ? selectVideo([current.device], given, current)
             : selectAudio([current.device], given, current),
         );
+        if (current.device.kind === "videoinput")
+          reconfigure(id, current.request);
       } catch (error) {
         if (error instanceof OverconstrainedError)
           throw new OverconstrainedError(

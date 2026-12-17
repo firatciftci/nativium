@@ -75,6 +75,16 @@ it("finds in-app review through the native call that the module makes", () => {
   expect(families("appReview.supported;")).toEqual([]);
 });
 
+it("finds in-app purchases through the Digital Goods API, not Payment Request alone", () => {
+  expect(
+    families(
+      'const store = await window.getDigitalGoodsService("https://play.google.com/billing");',
+    ),
+  ).toEqual(["digital-goods"]);
+  expect(families('"getDigitalGoodsService" in window;')).toEqual([]);
+  expect(families("new PaymentRequest(methods, details);")).toEqual([]);
+});
+
 it("ignores names that aren't the APIs themselves", () => {
   expect(
     families(

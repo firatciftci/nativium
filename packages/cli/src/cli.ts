@@ -220,6 +220,7 @@ async function launchIos(
 ): Promise<void> {
   if (!device.running) await run("xcrun", ["simctl", "boot", device.id]);
   const shell = await devShell(process.cwd(), "ios", config);
+  const storeKit = config.native?.ios?.storeKit;
   await ensureDevApp(
     "ios",
     shell,
@@ -235,6 +236,9 @@ async function launchIos(
     shell.id,
     "-nativiumServer",
     url,
+    ...(storeKit == null
+      ? []
+      : ["-nativiumStoreKit", path.resolve(shell.root, storeKit)]),
   ]);
 }
 

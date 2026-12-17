@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <style>
+      body {
+        font: 16px system-ui;
+        margin: 0;
+        padding: env(safe-area-inset-top) 16px 16px;
+      }
+      button {
+        display: block;
+        width: 100%;
+        margin: 8px 0;
+        padding: 12px;
+        font: inherit;
+      }
+      pre {
+        white-space: pre-wrap;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Store Check</h1>
+    <button id="run">Run the purchase check</button>
+    <pre id="log"></pre>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
