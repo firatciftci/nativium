@@ -222,7 +222,7 @@ const ALLOWED: [&str; 193] = [
 
 const LABELS: [(&str, &str, &str); 80] = include!("capability-labels.in");
 
-const LOCATION: &str = "M480-480q33 0 56.5-23.5T560-560q0-33-23.5-56.5T480-640q-33 0-56.5 23.5T400-560q0 33 23.5 56.5T480-480Zm0 294q122-112 181-203.5T720-552q0-109-69.5-178.5T480-800q-101 0-170.5 69.5T240-552q0 71 59 162.5T480-186Zm0 106Q319-217 239.5-334.5T160-552q0-150 96.5-239T480-880q127 0 223.5 89T800-552q0 100-79.5 217.5T480-80Zm0-480Z";
+pub(crate) const LOCATION: &str = "M480-480q33 0 56.5-23.5T560-560q0-33-23.5-56.5T480-640q-33 0-56.5 23.5T400-560q0 33 23.5 56.5T480-480Zm0 294q122-112 181-203.5T720-552q0-109-69.5-178.5T480-800q-101 0-170.5 69.5T240-552q0 71 59 162.5T480-186Zm0 106Q319-217 239.5-334.5T160-552q0-150 96.5-239T480-880q127 0 223.5 89T800-552q0 100-79.5 217.5T480-80Zm0-480Z";
 const PRECISE: &str = "M440-42v-80q-125-14-214.5-103.5T122-440H42v-80h80q14-125 103.5-214.5T440-838v-80h80v80q125 14 214.5 103.5T838-520h80v80h-80q-14 125-103.5 214.5T520-122v80h-80Zm40-158q116 0 198-82t82-198q0-116-82-198t-198-82q-116 0-198 82t-82 198q0 116 82 198t198 82Zm0-120q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 66-47 113t-113 47Z";
 
 pub fn is_capability(element: &Element) -> bool {
@@ -508,9 +508,10 @@ pub fn icon(mut style: ComputedStyle, element: &Element) -> ComputedStyle {
     };
     Rc::make_mut(&mut style.generated).content = Content::Items(Vec::new(), None);
     let paint = Rc::make_mut(&mut style.paint);
+    let fill = fill.map_or_else(|| "none".to_owned(), |color| color.to_css());
     paint.images = vec![Image::Url(Rc::from(icon_url(
         path,
-        fill,
+        &fill,
         style.svg.fill_rule,
     )))];
     paint.sizes = vec![Size::Explicit(
@@ -530,8 +531,26 @@ pub fn icon(mut style: ComputedStyle, element: &Element) -> ComputedStyle {
     style
 }
 
-fn icon_url(path: &str, fill: Option<Rgba>, rule: u8) -> String {
-    let fill = fill.map_or_else(|| "none".to_owned(), |color| color.to_css());
+pub fn is_icon(href: &str) -> bool {
+    let Some((_, rest)) = href.split_once("fill='") else {
+        return false;
+    };
+    let Some((fill, rest)) = rest.split_once('\'') else {
+        return false;
+    };
+    let fill = fill
+        .replace("%20", " ")
+        .replace("%23", "#")
+        .replace("%3C", "<")
+        .replace("%3E", ">")
+        .replace("%25", "%");
+    let rule = u8::from(rest.starts_with("%20fill-rule='evenodd'"));
+    [PRECISE, LOCATION]
+        .iter()
+        .any(|path| icon_url(path, &fill, rule) == href)
+}
+
+pub(crate) fn icon_url(path: &str, fill: &str, rule: u8) -> String {
     let rule = if rule == 1 { "evenodd" } else { "nonzero" };
     let svg = format!(
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'><path fill='{fill}' fill-rule='{rule}' d='{path}'/></svg>"

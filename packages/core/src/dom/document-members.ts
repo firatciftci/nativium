@@ -39,6 +39,11 @@ import { formatBlockValue, isCommandOn, styleValue } from "./formatting.ts";
 import { SVG_NAMESPACE } from "./interfaces.ts";
 import { elementCollection } from "./lists.ts";
 import { getter, invalidCharacter, method, required } from "./node-members.ts";
+import {
+  exitPictureInPicture,
+  isPictureInPictureEnabled,
+  pictureInPictureElementFor,
+} from "./picture-in-picture.ts";
 import { installViewTransitions } from "./view-transitions.ts";
 import { declarationOf } from "./xml-markup.ts";
 
@@ -519,17 +524,17 @@ function documentDescriptors(): PropertyDescriptorMap {
     featurePolicy: getter((self: SNDocument) => policyOf(self)),
     pointerLockElement: getter(() => null),
     exitPointerLock: method("Document", "exitPointerLock", 0, () => {}),
-    pictureInPictureElement: getter(() => null),
-    pictureInPictureEnabled: getter((self: SNDocument) => !isSecondary(self)),
+    pictureInPictureElement: getter((self: SNDocument) =>
+      pictureInPictureElementFor(self),
+    ),
+    pictureInPictureEnabled: getter(
+      (self: SNDocument) => !isSecondary(self) && isPictureInPictureEnabled(),
+    ),
     exitPictureInPicture: method(
       "Document",
       "exitPictureInPicture",
       0,
-      async () =>
-        rejection(
-          "InvalidStateError",
-          `${failure("exitPictureInPicture")}There is no Picture-in-Picture element in this document.`,
-        ),
+      async (self: SNDocument) => exitPictureInPicture(self),
     ),
     hasStorageAccess: method(
       "Document",
@@ -781,7 +786,9 @@ function shadowDescriptors(): PropertyDescriptorMap {
       0,
       (self: SNShadowRoot) => ownerOf(self).getSelection(),
     ),
-    pictureInPictureElement: getter(() => null),
+    pictureInPictureElement: getter((self: SNShadowRoot) =>
+      pictureInPictureElementFor(self),
+    ),
     pointerLockElement: getter(() => null),
     customElementRegistry: getter((self: SNShadowRoot) => registryOf(self)),
   };

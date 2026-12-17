@@ -34,6 +34,10 @@ Elements whose default `display` is `none`:
 
 `<area>`, `<audio>`, `<base>`, `<basefont>`, `<datalist>`, `<dialog>`, `<head>`, `<link>`, `<meta>`, `<noembed>`, `<noframes>`, `<param>`, `<rp>`, `<script>`, `<style>`, `<template>`, `<title>`
 
+Elements whose default `display` is `ruby`:
+
+`<ruby>`
+
 Elements whose default `display` is `table`:
 
 `<table>`
@@ -72,7 +76,7 @@ Elements whose default `display` is `table-row-group`:
 
 These elements are not supported:
 
-`<camera>`, `<frame>`, `<frameset>`, `<marquee>`, `<microphone>`, `<ruby>`, `<usermedia>`
+`<camera>`, `<frame>`, `<frameset>`, `<marquee>`, `<microphone>`, `<usermedia>`
 
 ## Attributes
 
@@ -82,17 +86,17 @@ These elements are not supported:
 
 These attributes and values are not supported:
 
-`<audio controlslist>`, `<video controlslist>`
+`drawable`, `<a hreftranslate>`, `<area shape="circle">`, `<area shape="default">`, `<area shape="poly">`, `<area shape="rect">`, `<iframe allow="web-share">`, `<img sizes="auto">`, `<link rel="expect">`, `<meta http-equiv="content-language">`, `<meta http-equiv="refresh">`, `<meta http-equiv="accept-ch">`, `<meta http-equiv="default-style">`, `<meta name="application-title">`, `<meta name="referrer">`, `<meta name="responsive-embedded-sizing">`, `<object classid>`, `<table rules="none">`, `<table rules="groups">`, `<table rules="rows">`, `<table rules="all">`
 
 ## SVG
 
 Inline SVG supports these elements:
 
-`<a>`, `<circle>`, `<clipPath>`, `<defs>`, `<desc>`, `<ellipse>`, `<feBlend>`, `<feColorMatrix>`, `<feComponentTransfer>`, `<feComposite>`, `<feConvolveMatrix>`, `<feDiffuseLighting>`, `<feDisplacementMap>`, `<feDistantLight>`, `<feDropShadow>`, `<feFlood>`, `<feFuncA>`, `<feFuncB>`, `<feFuncG>`, `<feFuncR>`, `<feGaussianBlur>`, `<feImage>`, `<feMerge>`, `<feMergeNode>`, `<feMorphology>`, `<feOffset>`, `<fePointLight>`, `<feSpecularLighting>`, `<feSpotLight>`, `<feTile>`, `<feTurbulence>`, `<filter>`, `<foreignObject>`, `<g>`, `<image>`, `<line>`, `<linearGradient>`, `<marker>`, `<mask>`, `<metadata>`, `<path>`, `<pattern>`, `<polygon>`, `<polyline>`, `<radialGradient>`, `<rect>`, `<script>`, `<stop>`, `<style>`, `<svg>`, `<switch>`, `<symbol>`, `<text>`, `<textPath>`, `<title>`, `<tspan>`, `<use>`, `<view>`
+`<a>`, `<animate>`, `<animateTransform>`, `<circle>`, `<clipPath>`, `<defs>`, `<desc>`, `<ellipse>`, `<feBlend>`, `<feColorMatrix>`, `<feComponentTransfer>`, `<feComposite>`, `<feConvolveMatrix>`, `<feDiffuseLighting>`, `<feDisplacementMap>`, `<feDistantLight>`, `<feDropShadow>`, `<feFlood>`, `<feFuncA>`, `<feFuncB>`, `<feFuncG>`, `<feFuncR>`, `<feGaussianBlur>`, `<feImage>`, `<feMerge>`, `<feMergeNode>`, `<feMorphology>`, `<feOffset>`, `<fePointLight>`, `<feSpecularLighting>`, `<feSpotLight>`, `<feTile>`, `<feTurbulence>`, `<filter>`, `<foreignObject>`, `<g>`, `<image>`, `<line>`, `<linearGradient>`, `<marker>`, `<mask>`, `<metadata>`, `<path>`, `<pattern>`, `<polygon>`, `<polyline>`, `<radialGradient>`, `<rect>`, `<script>`, `<set>`, `<stop>`, `<style>`, `<svg>`, `<switch>`, `<symbol>`, `<text>`, `<textPath>`, `<title>`, `<tspan>`, `<use>`, `<view>`
 
 Inline SVG doesn't support these elements:
 
-`<animate>`, `<animateMotion>`, `<animateTransform>`, `<mpath>`, `<set>`
+`<animateMotion>`, `<mpath>`
 
 ## MathML
 

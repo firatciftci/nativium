@@ -7,6 +7,7 @@ import { documentSource } from "#document-markup";
 import {
   documentHeaders,
   isCrossOriginIsolated,
+  reportingEndpoints,
   securityPolicies,
 } from "#isolation";
 import { lowerCss, scoped } from "#plugins";
@@ -40,17 +41,22 @@ it("runs a scoped plugin's environment config hook only for its environment", as
   expect(seen).toEqual(["client", "native"]);
 });
 
-it("gives the native document the attributes, title, and body markup of index.html, without its scripts", () => {
+it("gives the native document the attributes, head, and body markup of index.html, without the body's scripts", () => {
   const source = documentSource(
     `<!doctype html>
 <html lang="tr" dir="ltr">
-  <head><title>Notes</title></head>
+  <head><title>Notes</title><script type="module" src="/src/main.ts"></script></head>
   <body class="app">
     <main id="app"></main>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/other.ts"></script>
   </body>
 </html>`,
-    "/renderer.ts",
+    {
+      renderer: "/renderer.ts",
+      stylesheet: "/stylesheet.ts",
+      linked: () => null,
+      styled: (index) => `/style-${index}.css`,
+    },
   );
   const calls: Array<[string, string, string]> = [];
   const element = (tag: string) => ({
@@ -58,21 +64,29 @@ it("gives the native document the attributes, title, and body markup of index.ht
     setAttribute: (name: string, value: string): void => {
       calls.push([tag, name, value]);
     },
+    insertAdjacentHTML: (_: string, markup: string): void => {
+      calls.push([tag, "markup", markup]);
+    },
   });
   const html = element("html");
+  const head = element("head");
   const body = element("body");
-  const document = { title: "" };
   runInNewContext(source.split("\n").slice(1).join("\n"), {
     html,
+    head,
     body,
-    document,
+    document: {},
   });
   expect(calls).toEqual([
     ["html", "lang", "tr"],
     ["html", "dir", "ltr"],
+    [
+      "head",
+      "markup",
+      '<title>Notes</title><script type="module" src="/src/main.ts"></script>',
+    ],
     ["body", "class", "app"],
   ]);
-  expect(document.title).toBe("Notes");
   expect(Reflect.get(body, "innerHTML")).toBe('<main id="app"></main>');
 });
 
@@ -187,6 +201,39 @@ it("declares the document's Content Security Policy from the config and integrat
     { text: "img-src 'none'", disposition: "enforce" },
     { text: "connect-src 'self'", disposition: "report" },
   ]);
+});
+
+it("declares the document's reporting endpoints from the config and integrations", () => {
+  const integration: Plugin = {
+    name: "integration",
+    api: {
+      nativium: {
+        documentHeaders: () => ({
+          "Reporting-Endpoints": 'crash-reporting="https://r.example/c"',
+        }),
+      },
+    },
+  };
+  expect(
+    reportingEndpoints(
+      documentHeaders(
+        config(
+          "build",
+          {},
+          {
+            "Reporting-Endpoints": [
+              'default="https://r.example/d"',
+              'main="https://r.example/m"',
+            ],
+          },
+        ),
+      ),
+    ),
+  ).toBe('default="https://r.example/d", main="https://r.example/m"');
+  expect(
+    reportingEndpoints(documentHeaders(config("serve", {}, {}, [integration]))),
+  ).toBe('crash-reporting="https://r.example/c"');
+  expect(reportingEndpoints(documentHeaders(config("serve", {}, {})))).toBe("");
 });
 
 it("keeps a font shorthand before the font longhands that follow it when lowering", () => {

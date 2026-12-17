@@ -1,11 +1,11 @@
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
 import { createServer } from "node:http";
 import { expect, it } from "vitest";
 import { FontFace, FontFaceSetLoadEvent } from "#dom/fonts";
 import { document } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 it("loads @font-face rules through document.fonts with Chromium's statuses and events", async () => {
   const server = createServer((request, response) => {
@@ -20,7 +20,7 @@ it("loads @font-face rules through document.fonts with Chromium's statuses and e
     server.listen(0, "127.0.0.1", resolve);
   });
   const { port } = server.address() as AddressInfo;
-  const app = render(Counter);
+  const app = launch(Counter);
   const style = document.createElement("style");
   style.textContent = [
     `@font-face { font-family: Face; src: url(http://127.0.0.1:${port}/face.ttf); font-weight: 400; }`,
@@ -36,6 +36,9 @@ it("loads @font-face rules through document.fonts with Chromium's statuses and e
     "unloaded",
   ]);
   expect(fonts.check("16px Face")).toBe(false);
+  expect(regular?.width).toBe("normal");
+  if (bold != null) bold.width = "condensed";
+  expect([bold?.width, bold?.stretch]).toEqual(["condensed", "condensed"]);
   const events: Array<string> = [];
   for (const type of ["loadingdone", "loadingerror"])
     fonts.addEventListener(type, (event) => {

@@ -1,24 +1,30 @@
 import type { Host } from "#host";
 import type { LinkNavigation, SNDocument, SNElement } from "#renderer";
+import type { DOMStringList } from "#web/dom-string-list";
 import type { FormData } from "#web/form-data";
 import { afterEntry } from "#dev/state";
 import {
   autofocusDelegate,
   blurFocus,
   document,
-  elementWithId,
   focusTo,
+  indicatedElement,
   nativeHost,
   navigationHooks,
   ownerOf,
   scrollToFragment,
+  setFragmentTarget,
 } from "#renderer";
 import { runClassicScript } from "#web/classic-script";
 import { deserialize, serialize, serializeMessage } from "#web/clone";
+import { deliverCrashReports, rememberCrashURL } from "#web/crash-reporting";
 import { isAllowedInline } from "#web/csp";
+import { whileUnloading } from "#web/dialogs";
+import { domStringList } from "#web/dom-string-list";
 import {
   AbortController,
   AbortSignal,
+  beforeUnloadEvent,
   dispatch,
   DOMException,
   ErrorEvent,
@@ -176,11 +182,18 @@ function rootOf(owner: SessionHistory): SNElement | null {
   return owner.host.document().documentElement;
 }
 
-function followFragment(owner: SessionHistory, url: URL): void {
+function fragmentOf(
+  owner: SessionHistory,
+  url: URL,
+): [id: string, target: SNElement | null] {
   const id = decodeURIComponent(url.hash.slice(1));
   const root = rootOf(owner);
-  const target = id === "" || root == null ? null : elementWithId(root, id);
-  scrollToFragment(target, id === "" || id === "top", root);
+  return [id, id === "" || root == null ? null : indicatedElement(root, id)];
+}
+
+function followFragment(owner: SessionHistory, url: URL): void {
+  const [id, target] = fragmentOf(owner, url);
+  scrollToFragment(target, id === "" || id === "top", rootOf(owner));
 }
 
 function scrollOf(owner: SessionHistory): [number, number] {
@@ -408,6 +421,7 @@ class SessionHistory {
 
   save(): void {
     if (!this.isTop || this.isPrivate || this.hasLeft) return;
+    rememberCrashURL(this.current.url.href);
     const saved: Saved = {
       entries: this.entries.map((entry) => savedEntry(entry)),
       index: this.index,
@@ -1803,20 +1817,20 @@ function commitTraverse(
   owner.go(target, step);
   changeURL(owner, previous.url, target.url, "traverse");
   updateEntries(owner.view, "traverse", from, []);
+  const isHashChange =
+    withoutHash(previous.url) === withoutHash(target.url) &&
+    previous.url.hash !== target.url.hash;
+  if (isHashChange) setFragmentTarget(fragmentOf(owner, target.url)[1]);
   const finish = (): void => {
     owner.host.fire(new PopStateEvent("popstate", { state: target.state }));
-    if (
-      withoutHash(previous.url) === withoutHash(target.url) &&
-      previous.url.hash !== target.url.hash
-    )
-      queueHashChange(owner, previous.url, target.url);
+    if (isHashChange) queueHashChange(owner, previous.url, target.url);
   };
   if (isDeferred) finish();
   else setTimeout(finish, 0);
 }
 
 function beforeUnload(owner: SessionHistory): void {
-  owner.host.fire(new Event("beforeunload", { cancelable: true }));
+  owner.host.fire(beforeUnloadEvent());
 }
 
 function startDocument(
@@ -1886,7 +1900,9 @@ function leave(
     }),
   );
   carry(carryTransition(viewTransition));
-  owner.host.fire(new PageTransitionEvent("pagehide", { persisted: false }));
+  whileUnloading("pagehide", () => {
+    owner.host.fire(new PageTransitionEvent("pagehide", { persisted: false }));
+  });
   connected().reload?.(url.href);
 }
 
@@ -2351,10 +2367,18 @@ function locationOf(target: unknown): View {
   return views.slot(target as Location);
 }
 
+const ancestorLists = new WeakMap<object, DOMStringList>();
+
 class LocationMembers {
-  get ancestorOrigins(): Array<string> {
+  get ancestorOrigins(): DOMStringList {
+    const known = ancestorLists.get(this);
+    if (known != null) return known;
     const { owner } = locationOf(this);
-    return owner.isTop ? [] : [topSession().current.url.origin];
+    const list = domStringList(
+      owner.isTop ? [] : [topSession().current.url.origin],
+    );
+    ancestorLists.set(this, list);
+    return list;
   }
 
   get href(): string {
@@ -2553,6 +2577,9 @@ export function persistPageState(): void {
 
 export function installNavigation(): void {
   wasDiscarded();
+  setTimeout(() => {
+    void deliverCrashReports();
+  }, 0);
   startSession(isPrerendering());
   beforeActivation(() => {
     startSession(false);

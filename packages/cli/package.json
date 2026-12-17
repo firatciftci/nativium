@@ -34,7 +34,6 @@
     "ajv": "8.20.0",
     "create-nativium": "workspace:*",
     "cross-spawn": "8.0.0",
-    "hermes-compiler": "260318099.0.9",
     "lightningcss": "^1.33.0",
     "playwright-core": "^1.65.2"
   },
@@ -42,7 +41,6 @@
     "vite": "^8.4.2"
   },
   "devDependencies": {
-    "@nativium/svelte": "workspace:*",
     "vite": "^8.4.2"
   },
   "files": [

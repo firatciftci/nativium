@@ -6,18 +6,18 @@ mod legacy;
 pub mod linear;
 mod messages;
 mod native;
+mod waiters;
 
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use wasmtime::CallOutcome;
 use wasmtime::{
     AnyRef, AsContext, AsContextMut, Caller, Error, ExnRef, ExnRefPre, ExnType, Extern, ExternRef,
     ExternType, Func, FuncType, Global, GlobalType, HeapTopType, HeapType, I31, Instance, Memory,
     MemoryType, Module, Mutability, OwnedRooted, Ref, RefType, ResourceLimiter, RootScope, Rooted,
-    SharedMemory, Store, StoreContextMut, SuspendedCall, Table, TableType, Tag, TagType,
-    ThrownException, Trap, Val, ValType,
+    SharedMemory, Store, StoreContextMut, Table, TableType, Tag, TagType, ThrownException, Trap,
+    Val, ValType,
 };
 
 pub use engine::{IOS_DEVICE, IOS_SIMULATOR, PRECOMPILED, key, precompile, precompile_native};
@@ -31,7 +31,6 @@ pub const STATUS_STACK: u32 = 4;
 pub const STATUS_TYPE: u32 = 5;
 pub const STATUS_EXCEPTION: u32 = 6;
 pub const STATUS_JS: u32 = 7;
-pub const STATUS_SUSPENDED: u32 = 8;
 
 pub const SLOTS: usize = 8192;
 pub const EPOCH_SLOT: usize = 0;
@@ -123,8 +122,6 @@ struct State {
     externs: HashMap<String, u32>,
     active: *mut *mut c_void,
     js_tag: Option<Tag>,
-    resumed: Option<(u32, u32)>,
-    request: Option<(u32, u32)>,
     bit: u32,
     context: *mut Context,
     bridges: HashMap<u32, Func>,
@@ -143,17 +140,10 @@ fn shared_data(memory: &SharedMemory) -> *mut u8 {
     memory.data().as_ptr() as *mut u8
 }
 
-fn grow_shared(memory: &SharedMemory, delta: u64) -> wasmtime::Result<u64> {
-    let old = memory.grow(delta)?;
-    #[cfg(target_os = "ios")]
-    linear::tracked_grow(shared_data(memory), memory.data_size());
-    Ok(old)
-}
-
 pub fn shared_resize(memory: &SharedMemory, length: u64) -> bool {
     match pages(memory.data_size() as u64, length) {
         Some(0) => true,
-        Some(delta) => grow_shared(memory, delta).is_ok(),
+        Some(delta) => memory.grow(delta).is_ok(),
         None => false,
     }
 }
@@ -566,7 +556,6 @@ pub struct Context {
     realm: usize,
     scratch: Box<[u64]>,
     text: String,
-    suspended: Vec<Option<(usize, SuspendedCall)>>,
 }
 
 impl Context {
@@ -584,8 +573,6 @@ impl Context {
             externs: HashMap::new(),
             active: std::ptr::null_mut(),
             js_tag: None,
-            resumed: None,
-            request: None,
             bit: 0,
             context: std::ptr::null_mut(),
             bridges: HashMap::new(),
@@ -599,7 +586,6 @@ impl Context {
             realm: 0,
             scratch,
             text: String::new(),
-            suspended: Vec::new(),
         });
         let pointer: *mut Context = &mut *context;
         context.realms[0].store.data_mut().context = pointer;
@@ -623,8 +609,6 @@ impl Context {
             externs: HashMap::new(),
             active: std::ptr::null_mut(),
             js_tag: None,
-            resumed: None,
-            request: None,
             bit: REALM_BIT,
             context: first.context,
             bridges: HashMap::new(),
@@ -853,12 +837,15 @@ impl Context {
                     Some(Object::Global(global)) => Extern::Global(global),
                     Some(Object::Tag(tag)) => Extern::Tag(tag),
                     _ if realm(value) != target && self.crosses(value) => {
-                        let is_func = matches!(
-                            self.realms[realm(value)].store.data().object(value),
-                            Some(Object::Func(_))
-                        );
+                        let (is_func, shared) =
+                            match self.realms[realm(value)].store.data().object(value) {
+                                Some(Object::SharedMemory(memory)) => (false, Some(memory.clone())),
+                                object => (matches!(object, Some(Object::Func(_))), None),
+                            };
                         let mut store = store!(self);
-                        if is_func {
+                        if let Some(memory) = shared {
+                            Extern::SharedMemory(memory)
+                        } else if is_func {
                             match bridge(&mut store, value) {
                                 Ok(func) => Extern::Func(func),
                                 Err(error) => {
@@ -935,21 +922,12 @@ impl Context {
 
     pub fn invoke(&mut self, handle: u32, base: u32) -> u32 {
         self.realm = realm(handle);
-        self.call(handle, base, false)
-    }
-
-    pub fn invoke_suspendable(&mut self, handle: u32, base: u32) -> u32 {
-        self.realm = realm(handle);
-        self.call(handle, base, true)
-    }
-
-    fn call(&mut self, handle: u32, base: u32, suspendable: bool) -> u32 {
         let realm = self.realm;
         let Some(Object::Func(func)) = self.object(handle) else {
             self.text = "not a function".into();
             return STATUS_ERROR;
         };
-        let step = {
+        let outcome = {
             let mut store = RootScope::new(store!(self));
             let ty = func.ty(&store);
             let width = ty.params().len().max(ty.results().len()) as u32;
@@ -967,91 +945,33 @@ impl Context {
                     }
                 }
             }
+            let mut results = vec![Val::I32(0); ty.results().len()];
             let previous = store.as_context().data().top;
             store.as_context_mut().data_mut().top = base + width;
-            let outcome = if suspendable {
-                func.call_suspendable(&mut store, &params)
-            } else {
-                let mut results = vec![Val::I32(0); ty.results().len()];
-                func.call(&mut store, &params, &mut results)
-                    .map(|()| CallOutcome::Finished(results))
-            };
+            let outcome = func.call(&mut store, &params, &mut results);
             store.as_context_mut().data_mut().top = previous;
-            outcome.and_then(|outcome| step(&mut store, &mut self.scratch, outcome, base))
-        };
-        self.drive(step, base, realm)
-    }
-
-    pub fn resume(&mut self, id: u32, status: u32, base: u32, width: u32) -> u32 {
-        let Some((realm, call)) = self.suspended.get_mut(id as usize).and_then(Option::take) else {
-            self.text = "not a suspended call".into();
-            return STATUS_ERROR;
+            outcome.map(|()| {
+                for (index, result) in results.iter().enumerate() {
+                    match write_val(&mut store, result) {
+                        Ok(bits) => self.scratch[base as usize + index] = bits,
+                        Err(error) => {
+                            self.text = error.to_string();
+                            return STATUS_ERROR;
+                        }
+                    }
+                }
+                STATUS_OK
+            })
         };
         self.realm = realm;
-        if (base + width) as usize >= SLOTS {
-            self.text = "Maximum call stack size exceeded".into();
-            return STATUS_STACK;
-        }
-        let step = self.proceed(call, status, base, base);
-        self.drive(step, base, realm)
-    }
-
-    fn proceed(
-        &mut self,
-        call: SuspendedCall,
-        status: u32,
-        at: u32,
-        base: u32,
-    ) -> wasmtime::Result<Step> {
-        let mut store = RootScope::new(store!(self));
-        let mut context = store.as_context_mut();
-        let state = context.data_mut();
-        let previous = state.top;
-        state.resumed = Some((status, at));
-        let outcome = call.resume(&mut store);
-        store.as_context_mut().data_mut().top = previous;
-        outcome.and_then(|outcome| step(&mut store, &mut self.scratch, outcome, base))
-    }
-
-    fn drive(&mut self, mut step: wasmtime::Result<Step>, base: u32, realm: usize) -> u32 {
-        loop {
-            self.realm = realm;
-            let (call, import, at) = match step {
-                Ok(Step::Done(status)) => return status,
-                Ok(Step::Request(call, import, at)) => (call, import, at),
-                Err(error) => return self.status(error, base),
-            };
-            let (callback, user) = {
-                let store = store!(self);
-                (store.data().callback, store.data().user)
-            };
-            let status = match callback {
-                Some(callback) => unsafe { callback(user, import, at) },
-                None => STATUS_THROWN,
-            };
-            if status == STATUS_SUSPENDED {
-                let id = match self.suspended.iter().position(Option::is_none) {
-                    Some(id) => {
-                        self.suspended[id] = Some((realm, call));
-                        id
-                    }
-                    None => {
-                        self.suspended.push(Some((realm, call)));
-                        self.suspended.len() - 1
-                    }
-                };
-                self.scratch[base as usize] = id as u64;
-                return STATUS_SUSPENDED;
-            }
-            self.realm = realm;
-            step = self.proceed(call, status, at, base);
-        }
+        outcome.unwrap_or_else(|error| self.status(error, base))
     }
 
     fn crosses(&self, value: u32) -> bool {
         let state = self.realms[realm(value)].store.data();
         match state.object(value) {
             Some(Object::Func(_)) => true,
+            Some(Object::SharedMemory(_)) => cfg!(target_os = "ios"),
             Some(Object::Tag(tag)) => state
                 .js_tag
                 .is_some_and(|js| Tag::eq(tag, &js, &self.realms[realm(value)].store)),
@@ -1073,7 +993,12 @@ impl Context {
                 self.text = "Maximum call stack size exceeded".into();
                 return STATUS_STACK;
             }
-            self.text = messages::trap(*trap).into();
+            self.text = if waiters::take_forbidden() {
+                "Atomics.wait cannot be called in this context"
+            } else {
+                messages::trap(*trap)
+            }
+            .into();
             return STATUS_TRAP;
         }
         self.text = messages::link_error(&error);
@@ -1125,13 +1050,12 @@ impl Context {
             .min(initial)
             .max(Some(maximum))
             .build()?;
-        let memory = SharedMemory::new(engine::engine(), ty)?;
-        linear::track(
-            shared_data(&memory),
-            (maximum as usize).saturating_mul(linear::PAGE),
-            memory.data_size(),
-        );
-        Ok(memory)
+        let engine = if native::linked() {
+            native::engine()
+        } else {
+            engine::engine()
+        };
+        SharedMemory::new(engine, ty)
     }
 
     #[cfg(not(target_os = "ios"))]
@@ -1234,9 +1158,7 @@ impl Context {
             Some(Object::Memory(memory)) => memory
                 .grow(store!(self), delta)
                 .map_or(-1, |old| old as i64),
-            Some(Object::SharedMemory(memory)) => {
-                grow_shared(&memory, delta).map_or(-1, |old| old as i64)
-            }
+            Some(Object::SharedMemory(memory)) => memory.grow(delta).map_or(-1, |old| old as i64),
             _ => -1,
         }
     }
@@ -1606,36 +1528,6 @@ fn throw_value(caller: &mut Caller<'_, State>, status: u32, bits: u64) -> wasmti
     caller.as_context_mut().throw(exception)
 }
 
-enum Step {
-    Done(u32),
-    Request(SuspendedCall, u32, u32),
-}
-
-fn step(
-    mut store: impl AsContextMut<Data = State>,
-    scratch: &mut [u64],
-    outcome: CallOutcome,
-    base: u32,
-) -> wasmtime::Result<Step> {
-    match outcome {
-        CallOutcome::Finished(results) => {
-            for (index, result) in results.iter().enumerate() {
-                scratch[base as usize + index] = write_val(&mut store, result)?;
-            }
-            Ok(Step::Done(STATUS_OK))
-        }
-        CallOutcome::Suspended(call) => {
-            let (import, at) = store
-                .as_context_mut()
-                .data_mut()
-                .request
-                .take()
-                .ok_or_else(|| Error::msg("a suspended call made no request"))?;
-            Ok(Step::Request(call, import, at))
-        }
-    }
-}
-
 fn host_func(store: impl AsContextMut<Data = State>, ty: FuncType, import: u32) -> Func {
     let results_types: Vec<ValType> = ty.results().collect();
     Func::new(store, ty, move |mut caller, params, results| {
@@ -1648,27 +1540,16 @@ fn host_func(store: impl AsContextMut<Data = State>, ty: FuncType, import: u32) 
             let bits = write_val(&mut caller, param)?;
             caller.data().set_slot(base + index as u32, bits);
         }
-        caller.data_mut().top = base + width;
-        let (status, base) = if caller.can_suspend() {
-            caller.data_mut().request = Some((import, base));
-            caller.suspend()?;
-            caller
-                .data_mut()
-                .resumed
-                .take()
-                .unwrap_or((STATUS_THROWN, base))
-        } else {
-            let state = caller.data_mut();
-            let (callback, user, active) = (state.callback, state.user, state.active);
-            let previous = unsafe { *active };
-            unsafe { *active = (&raw mut caller).cast() };
-            let status = match callback {
-                Some(callback) => unsafe { callback(user, import, base) },
-                None => STATUS_THROWN,
-            };
-            unsafe { *active = previous };
-            (status, base)
+        let state = caller.data_mut();
+        state.top = base + width;
+        let (callback, user, active) = (state.callback, state.user, state.active);
+        let previous = unsafe { *active };
+        unsafe { *active = (&raw mut caller).cast() };
+        let status = match callback {
+            Some(callback) => unsafe { callback(user, import, base) },
+            None => STATUS_THROWN,
         };
+        unsafe { *active = previous };
         caller.data_mut().top = base;
         if status != STATUS_OK {
             let bits = caller.data().slot(base);

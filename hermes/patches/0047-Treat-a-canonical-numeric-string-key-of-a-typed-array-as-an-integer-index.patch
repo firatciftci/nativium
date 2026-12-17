@@ -1,0 +1,280 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 09:14:17 -0500
+Subject: [PATCH] Treat a canonical numeric string key of a typed array as an
+ integer index
+
+---
+ include/hermes/VM/JSTypedArray.h | 15 ++++++++
+ lib/VM/JSObject.cpp              | 35 +++++++++++++++++
+ lib/VM/JSTypedArray.cpp          | 64 ++++++++++++++++++++++++++++++++
+ utils/testsuite/skiplist.json    | 42 ---------------------
+ 4 files changed, 114 insertions(+), 42 deletions(-)
+
+diff --git a/include/hermes/VM/JSTypedArray.h b/include/hermes/VM/JSTypedArray.h
+index 7b95fb67..1cb83e9e 100644
+--- a/include/hermes/VM/JSTypedArray.h
++++ b/include/hermes/VM/JSTypedArray.h
+@@ -43,6 +43,21 @@ class JSTypedArrayBase : public JSObject {
+       Runtime &runtime,
+       Handle<> thisArg,
+       bool checkAttached = true);
++
++  /// \return whether \p key is a CanonicalNumericIndexString, or a number
++  /// whose string is one, that is not an array index. Such a key never names
++  /// a property of a typed array. Never runs JavaScript.
++  static bool isNumericNonIndexKey(Runtime &runtime, HermesValue key);
++  static bool isNumericNonIndexKey(Runtime &runtime, SymbolID name);
++
++  /// [[Set]] of a key that isNumericNonIndexKey: converts \p value as a
++  /// write would when \p receiver is \p self, and does nothing else.
++  static CallResult<bool> setNumericNonIndexKey(
++      Handle<JSObject> self,
++      Runtime &runtime,
++      Handle<> value,
++      Handle<> receiver);
++
+   static bool classof(const GCCell *cell) {
+     return kindInRange(
+         cell->getKind(),
+diff --git a/lib/VM/JSObject.cpp b/lib/VM/JSObject.cpp
+index db552980..a1b5822a 100644
+--- a/lib/VM/JSObject.cpp
++++ b/lib/VM/JSObject.cpp
+@@ -1097,6 +1097,10 @@ JSObject *JSObject::getNamedDescriptorUnsafe(
+   if (findProperty(selfHandle, runtime, name, desc))
+     return *selfHandle;
+ 
++  if (LLVM_UNLIKELY(vmisa<JSTypedArrayBase>(*selfHandle)) &&
++      JSTypedArrayBase::isNumericNonIndexKey(runtime, name))
++    return nullptr;
++
+   // Check here for host object flag.  This means that "normal" own
+   // properties above win over host-defined properties, but there's no
+   // cost imposed on own property lookups.  This should do what we
+@@ -1179,6 +1183,12 @@ ExecutionStatus JSObject::getComputedPrimitiveDescriptor(
+       "getComputedPrimitiveDescriptor cannot "
+       "be an object");
+ 
++  if (LLVM_UNLIKELY(vmisa<JSTypedArrayBase>(*selfHandle)) &&
++      JSTypedArrayBase::isNumericNonIndexKey(runtime, *nameValHandle)) {
++    propObj.set(nullptr);
++    return ExecutionStatus::RETURNED;
++  }
++
+   propObj.castAndSetHermesValue<JSObject>(selfHandle.getHermesValue());
+ 
+   SymbolID id{};
+@@ -1556,6 +1566,11 @@ CallResult<bool> JSObject::putNamedWithReceiver_RJS(
+     RuntimeModule *runtimeModule,
+     SHUnit *unit,
+     WritePropertyCacheEntry *cacheEntry) {
++  if (LLVM_UNLIKELY(vmisa<JSTypedArrayBase>(*selfHandle)) &&
++      JSTypedArrayBase::isNumericNonIndexKey(runtime, name))
++    return JSTypedArrayBase::setNumericNonIndexKey(
++        selfHandle, runtime, valueHandle, receiver);
++
+   NamedPropertyDescriptor desc;
+ 
+   // Look for the property in this object or along the prototype chain.
+@@ -1813,6 +1828,12 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
+       return **handled;
+   }
+ 
++  if (LLVM_UNLIKELY(vmisa<JSTypedArrayBase>(*selfHandle)) &&
++      JSTypedArrayBase::isNumericNonIndexKey(
++          runtime, *nameValPrimitiveHandle))
++    return JSTypedArrayBase::setNumericNonIndexKey(
++        selfHandle, runtime, valueHandle, receiver);
++
+   ComputedPropertyDescWithSymStorage desc{MutableHandle<SymbolID>{runtime}};
+ 
+   // Look for the property in this object or along the prototype chain.
+@@ -2267,6 +2288,13 @@ CallResult<bool> JSObject::defineOwnPropertyInternal(
+   }
+ #endif
+ 
++  if (LLVM_UNLIKELY(vmisa<JSTypedArrayBase>(*selfHandle)) &&
++      JSTypedArrayBase::isNumericNonIndexKey(runtime, name)) {
++    if (opFlags.getThrowOnError())
++      return runtime.raiseTypeError("Invalid typed array index");
++    return false;
++  }
++
+   // Is it an existing property.
+   NamedPropertyDescriptor desc;
+   auto pos = findProperty(selfHandle, runtime, name, desc);
+@@ -2418,6 +2446,13 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
+   if (handled->hasValue())
+     return **handled;
+ 
++  if (LLVM_UNLIKELY(vmisa<JSTypedArrayBase>(*selfHandle)) &&
++      JSTypedArrayBase::isNumericNonIndexKey(runtime, *nameValHandle)) {
++    if (opFlags.getThrowOnError())
++      return runtime.raiseTypeError("Invalid typed array index");
++    return false;
++  }
++
+   // If the name is a valid integer array index, store it here.
+   OptValue<uint32_t> arrayIndex;
+ 
+diff --git a/lib/VM/JSTypedArray.cpp b/lib/VM/JSTypedArray.cpp
+index 67b02ef9..05b0d88e 100644
+--- a/lib/VM/JSTypedArray.cpp
++++ b/lib/VM/JSTypedArray.cpp
+@@ -160,6 +160,70 @@ CallResult<Handle<JSTypedArrayBase>> JSTypedArrayBase::allocate(
+       runtime, length);
+ }
+ 
++static bool isArrayIndexNumber(double value) {
++  return value >= 0 && value < 4294967295.0 && value == (uint32_t)value;
++}
++
++static bool isNumericNonIndexString(Runtime &runtime, StringPrimitive *str) {
++  size_t size = str->getStringLength();
++  if (!str->isASCII() || size == 0 || size > 32)
++    return false;
++  Handle<StringPrimitive> handle = runtime.makeHandle(str);
++  StringView view = StringPrimitive::createStringView(runtime, handle);
++  char first = view[0];
++  if (!((first >= '0' && first <= '9') || first == '-' || first == 'I' ||
++        first == 'N'))
++    return false;
++  std::string chars(view.begin(), view.end());
++  llvh::StringRef text(chars);
++  if (text == "-0")
++    return true;
++  auto number = toNumber_RJS(runtime, handle);
++  if (LLVM_UNLIKELY(number == ExecutionStatus::EXCEPTION)) {
++    runtime.clearThrownValue();
++    return false;
++  }
++  double value = number->getNumber();
++  char buf[NUMBER_TO_STRING_BUF_SIZE];
++  size_t length = numberToString(value, buf, sizeof(buf));
++  return text == llvh::StringRef(buf, length) && !isArrayIndexNumber(value);
++}
++
++bool JSTypedArrayBase::isNumericNonIndexKey(Runtime &runtime, HermesValue key) {
++  if (key.isNumber())
++    return !isArrayIndexNumber(key.getNumber());
++  if (key.isString())
++    return isNumericNonIndexString(runtime, key.getString());
++  return false;
++}
++
++bool JSTypedArrayBase::isNumericNonIndexKey(Runtime &runtime, SymbolID name) {
++  if (!name.isUniqued())
++    return false;
++  return isNumericNonIndexString(
++      runtime, runtime.getIdentifierTable().getStringPrim(runtime, name));
++}
++
++CallResult<bool> JSTypedArrayBase::setNumericNonIndexKey(
++    Handle<JSObject> self,
++    Runtime &runtime,
++    Handle<> value,
++    Handle<> receiver) {
++  if (self.getHermesValue().getRaw() != receiver->getRaw())
++    return true;
++  CellKind kind = self->getKind();
++  if (kind == CellKind::BigInt64ArrayKind ||
++      kind == CellKind::BigUint64ArrayKind) {
++    if (LLVM_UNLIKELY(
++            toBigInt_RJS(runtime, value) == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++  } else if (LLVM_UNLIKELY(
++                 toNumber_RJS(runtime, value) == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  return true;
++}
++
+ CallResult<Handle<JSTypedArrayBase>> JSTypedArrayBase::allocateSpecies(
+     Runtime &runtime,
+     Handle<JSTypedArrayBase> self,
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index e61a4cd1..6c534107 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -706,7 +706,6 @@
+     "test262/test/language/global-code/script-decl-var.js",
+     "test262/test/language/global-code/script-decl-func-err-non-configurable.js",
+     "test262/test/built-ins/TypedArrays/typedarray-arg-same-ctor-buffer-ctor-access-throws.js",
+-    "test262/test/built-ins/TypedArrays/internals/Get/key-is-not-integer.js",
+     "test262/test/built-ins/TypedArrays/internals/GetOwnProperty/index-prop-desc.js",
+     "test262/test/built-ins/TypedArray/prototype/sort/sorted-values-nan.js",
+     "test262/test/built-ins/TypedArrays/buffer-arg-defined-negative-length.js",
+@@ -718,31 +717,15 @@
+     "test262/test/built-ins/TypedArrayConstructors/ctors/typedarray-arg/same-ctor-buffer-ctor-value-not-obj-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors/typedarray-arg/same-ctor-buffer-ctor-access-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors/typedarray-arg/other-ctor-buffer-ctor-access-throws.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Get/key-is-not-minus-zero.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Get/key-is-not-integer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Get/key-is-out-of-bounds.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/abrupt-from-ordinary-has-parent-hasproperty.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/Set/tonumber-value-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/defined-negative-length.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/defined-negative-length-sab.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/detached-buffer.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/detached-buffer-throws.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-lower-than-zero.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-minus-zero.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-integer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-numeric-index-throws.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-not-integer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-not-minus-zero.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-out-of-bounds.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/inherited-property.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-greater-than-last-index.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-lower-than-zero.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-minus-zero.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-not-integer.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/Set/BigInt/detached-buffer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-minus-zero.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-not-integer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-out-of-bounds.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/Set/BigInt/tonumber-value-throws.js",
+     "test262/test/built-ins/TypedArray/prototype/filter/BigInt/callbackfn-detachbuffer.js",
+     "test262/test/built-ins/TypedArray/prototype/forEach/BigInt/callbackfn-detachbuffer.js",
+@@ -792,40 +775,15 @@
+     "test262/test/built-ins/TypedArrays/internals/HasProperty/detached-buffer.js",
+     "test262/test/built-ins/TypedArrays/internals/Set/tonumber-value-detached-buffer.js",
+     "test262/test/built-ins/TypedArrays/internals/DefineOwnProperty/conversion-operation-consistent-nan.js",
+-    "test262/test/built-ins/TypedArrays/internals/Get/key-is-out-of-bounds.js",
+     "test262/test/built-ins/TypedArrays/internals/Get/detached-buffer.js",
+     "test262/test/built-ins/TypedArrays/internals/Get/indexed-value-sab.js",
+-    "test262/test/built-ins/TypedArrays/internals/Get/key-is-not-minus-zero.js",
+     "test262/test/built-ins/TypedArrays/internals/Set/tonumber-value-throws.js",
+     "test262/test/built-ins/TypedArrays/internals/Set/detached-buffer.js",
+-    "test262/test/built-ins/TypedArrays/internals/DefineOwnProperty/key-is-greater-than-last-index.js",
+     "test262/test/built-ins/TypedArrays/internals/DefineOwnProperty/tonumber-value-detached-buffer.js",
+-    "test262/test/built-ins/TypedArrays/internals/DefineOwnProperty/key-is-minus-zero.js",
+-    "test262/test/built-ins/TypedArrays/internals/DefineOwnProperty/key-is-not-integer.js",
+-    "test262/test/built-ins/TypedArrays/internals/DefineOwnProperty/key-is-numericindex-desc-configurable.js",
+-    "test262/test/built-ins/TypedArrays/internals/DefineOwnProperty/key-is-lower-than-zero.js",
+-    "test262/test/built-ins/TypedArrays/internals/DefineOwnProperty/key-is-numericindex.js",
+-    "test262/test/built-ins/TypedArrays/internals/HasProperty/key-is-lower-than-zero.js",
+-    "test262/test/built-ins/TypedArrays/internals/Set/key-is-not-integer.js",
+-    "test262/test/built-ins/TypedArrays/internals/Set/key-is-out-of-bounds.js",
+     "test262/test/built-ins/TypedArrays/internals/HasProperty/inherited-property.js",
+-    "test262/test/built-ins/TypedArrays/internals/Set/key-is-minus-zero.js",
+-    "test262/test/built-ins/TypedArrays/internals/HasProperty/key-is-not-integer.js",
+     "test262/test/built-ins/TypedArrays/internals/HasProperty/abrupt-from-ordinary-has-parent-hasproperty.js",
+-    "test262/test/built-ins/TypedArrays/internals/HasProperty/key-is-minus-zero.js",
+-    "test262/test/built-ins/TypedArrays/internals/HasProperty/key-is-greater-than-last-index.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-numeric-index-throws.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-lower-than-zero.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-integer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-minus-zero.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Set/key-is-not-integer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Set/key-is-out-of-bounds.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Set/key-is-minus-zero.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/inherited-property.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-greater-than-last-index.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-not-integer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-lower-than-zero.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-minus-zero.js",
+     "test262/test/language/expressions/assignment/fn-name-lhs-cover.js",
+     "test262/test/harness/assert-throws-early-referenceerror.js",
+     "test262/test/harness/assert-throws-same-realm.js",

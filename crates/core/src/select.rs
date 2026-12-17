@@ -63,6 +63,7 @@ pub enum PseudoClass {
     Disabled,
     Enabled,
     Checked,
+    Default,
     Placeholder,
     AnyLink,
     Defined,
@@ -84,12 +85,13 @@ pub enum PseudoClass {
     Indeterminate,
     ListBox,
     Quirks,
+    Target,
     TargetCurrent,
     TargetBefore,
     TargetAfter,
     ActiveViewTransition,
     ActiveViewTransitionType(Box<[Box<str>]>),
-    TransitionScope(crate::tree::NodeId),
+    Node(crate::tree::NodeId),
     Dir(bool),
     Lang(Box<str>),
     State(Name),
@@ -112,6 +114,7 @@ impl PseudoClass {
             Self::Fullscreen => State::FULLSCREEN,
             Self::PopoverOpen => State::POPOVER_OPEN,
             Self::Granted => State::GRANTED,
+            Self::Target => State::TARGET,
             Self::TargetCurrent => State::TARGET_CURRENT,
             Self::TargetBefore => State::TARGET_BEFORE,
             Self::TargetAfter => State::TARGET_AFTER,
@@ -165,9 +168,7 @@ pub fn rewrite_host_context(text: &str) -> std::borrow::Cow<'_, str> {
 
 const NEVER_PSEUDO_CLASSES: &[&str] = &[
     "visited",
-    "target",
     "target-within",
-    "default",
     "autofill",
     "-webkit-autofill",
     "picture-in-picture",
@@ -177,8 +178,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
 ];
 
 const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
-    "first-line",
-    "cue",
     "grammar-error",
     "spelling-error",
     "target-text",
@@ -197,6 +196,7 @@ impl ToCss for PseudoClass {
             Self::Disabled => ":disabled",
             Self::Enabled => ":enabled",
             Self::Checked => ":checked",
+            Self::Default => ":default",
             Self::Placeholder => ":placeholder-shown",
             Self::AnyLink => ":any-link",
             Self::Defined => ":defined",
@@ -218,6 +218,7 @@ impl ToCss for PseudoClass {
             Self::Indeterminate => ":indeterminate",
             Self::ListBox => ":-sn-list-box",
             Self::Quirks => ":-sn-quirks",
+            Self::Target => ":target",
             Self::TargetCurrent => ":target-current",
             Self::TargetBefore => ":target-before",
             Self::TargetAfter => ":target-after",
@@ -235,7 +236,7 @@ impl ToCss for PseudoClass {
             }
             Self::State(name) => return write!(dest, ":state({})", name.0),
             Self::ActiveViewTransition => ":active-view-transition",
-            Self::TransitionScope(scope) => return write!(dest, ":-sn-transition-scope({scope})"),
+            Self::Node(scope) => return write!(dest, ":-sn-node({scope})"),
             Self::ActiveViewTransitionType(types) => {
                 dest.write_str(":active-view-transition-type(")?;
                 for (index, name) in types.iter().enumerate() {
@@ -269,25 +270,42 @@ impl selectors::parser::NonTSPseudoClass for PseudoClass {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum PseudoElement {
     Before,
     After,
-    Placeholder,
+    Placeholder(bool),
     Marker,
-    FileSelectorButton,
+    FileSelectorButton(bool),
     PermissionIcon,
     Backdrop,
     Selection,
     Highlight(u32),
     FirstLetter,
+    FirstLine,
     ScrollMarkerGroup,
     ScrollButton(ButtonArg),
     ScrollMarker,
     Column,
     Transition(Part, u32),
+    Cue(u32),
     Unrendered(&'static str),
 }
+
+impl PartialEq for PseudoElement {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Highlight(a), Self::Highlight(b)) => a == b,
+            (Self::ScrollButton(a), Self::ScrollButton(b)) => a == b,
+            (Self::Transition(a, b), Self::Transition(c, d)) => a == c && b == d,
+            (Self::Unrendered(a), Self::Unrendered(b)) => a == b,
+            (Self::Cue(a), Self::Cue(b)) => a == b,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+}
+
+impl Eq for PseudoElement {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
@@ -428,6 +446,117 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+pub const CUE_NODE: u32 = u32::MAX;
+
+#[derive(Debug, Clone, Default)]
+pub struct CueNode {
+    pub tag: String,
+    pub classes: Vec<String>,
+    pub voice: Option<String>,
+    pub lang: String,
+}
+
+#[derive(Default)]
+struct Cues {
+    lists: Vec<SelectorList<Impl>>,
+    node: Option<CueNode>,
+}
+
+thread_local! {
+    static CUES: std::cell::RefCell<Cues> = std::cell::RefCell::new(Cues::default());
+}
+
+fn intern_cue(list: SelectorList<Impl>) -> u32 {
+    let text = list.to_css_string();
+    CUES.with_borrow_mut(|cues| {
+        let index = match cues
+            .lists
+            .iter()
+            .position(|known| known.to_css_string() == text)
+        {
+            Some(index) => index,
+            None => {
+                cues.lists.push(list);
+                cues.lists.len() - 1
+            }
+        };
+        u32::try_from(index + 1).unwrap_or(u32::MAX - 1)
+    })
+}
+
+pub fn with_cue_node<T>(node: &CueNode, run: impl FnOnce() -> T) -> T {
+    CUES.with_borrow_mut(|cues| cues.node = Some(node.clone()));
+    let result = run();
+    CUES.with_borrow_mut(|cues| cues.node = None);
+    result
+}
+
+pub fn wants(wanted: Option<PseudoElement>, candidate: Option<PseudoElement>) -> bool {
+    match (wanted, candidate) {
+        (Some(PseudoElement::Cue(CUE_NODE)), Some(PseudoElement::Cue(arg))) => {
+            arg != 0
+                && CUES.with_borrow(|cues| {
+                    cues.node.as_ref().is_some_and(|node| {
+                        cues.lists[arg as usize - 1]
+                            .slice()
+                            .iter()
+                            .any(|selector| cue_selector(selector, node))
+                    })
+                })
+        }
+        _ => candidate == wanted,
+    }
+}
+
+fn cue_selector(selector: &selectors::parser::Selector<Impl>, node: &CueNode) -> bool {
+    use selectors::attr::ParsedCaseSensitivity;
+    use selectors::parser::Component;
+    selector
+        .iter_raw_match_order()
+        .all(|component| match component {
+            Component::LocalName(local) => local.name.0 == node.tag,
+            Component::ExplicitUniversalType
+            | Component::ExplicitAnyNamespace
+            | Component::ExplicitNoNamespace
+            | Component::DefaultNamespace(_) => true,
+            Component::Class(class) => node.classes.contains(&class.0),
+            Component::AttributeInNoNamespaceExists { local_name, .. } => {
+                local_name.0 == "voice" && node.voice.is_some()
+            }
+            Component::AttributeInNoNamespace {
+                local_name,
+                operator,
+                value,
+                case_sensitivity,
+            } => {
+                local_name.0 == "voice"
+                    && node.voice.as_deref().is_some_and(|voice| {
+                        operator.eval_str(
+                            voice,
+                            &value.0,
+                            if *case_sensitivity == ParsedCaseSensitivity::AsciiCaseInsensitive {
+                                CaseSensitivity::AsciiCaseInsensitive
+                            } else {
+                                CaseSensitivity::CaseSensitive
+                            },
+                        )
+                    })
+            }
+            Component::NonTSPseudoClass(PseudoClass::Lang(range)) => {
+                node.lang.len() >= range.len()
+                    && node.lang[..range.len()].eq_ignore_ascii_case(range)
+                    && matches!(node.lang.as_bytes().get(range.len()), None | Some(b'-'))
+            }
+            Component::Is(list) | Component::Where(list) => {
+                list.slice().iter().any(|inner| cue_selector(inner, node))
+            }
+            Component::Negation(list) => {
+                !list.slice().iter().any(|inner| cue_selector(inner, node))
+            }
+            _ => false,
+        })
+}
+
 pub fn highlight_name(index: u32) -> std::rc::Rc<str> {
     HIGHLIGHT_NAMES.with_borrow(|names| names.get(index as usize).cloned().unwrap_or_default())
 }
@@ -450,9 +579,11 @@ impl ToCss for PseudoElement {
         dest.write_str(match self {
             Self::Before => "::before",
             Self::After => "::after",
-            Self::Placeholder => "::placeholder",
+            Self::Placeholder(false) => "::placeholder",
+            Self::Placeholder(true) => "::-webkit-input-placeholder",
             Self::Marker => "::marker",
-            Self::FileSelectorButton => "::file-selector-button",
+            Self::FileSelectorButton(false) => "::file-selector-button",
+            Self::FileSelectorButton(true) => "::-webkit-file-upload-button",
             Self::PermissionIcon => "::permission-icon",
             Self::Backdrop => "::backdrop",
             Self::Selection => "::selection",
@@ -462,6 +593,7 @@ impl ToCss for PseudoElement {
                 return dest.write_str(")");
             }
             Self::FirstLetter => "::first-letter",
+            Self::FirstLine => "::first-line",
             Self::ScrollMarkerGroup => "::scroll-marker-group",
             Self::ScrollButton(arg) => return write!(dest, "::scroll-button({})", arg.name()),
             Self::ScrollMarker => "::scroll-marker",
@@ -482,6 +614,12 @@ impl ToCss for PseudoElement {
                     dest.write_str(".")?;
                     cssparser::serialize_identifier(class, dest)?;
                 }
+                return dest.write_str(")");
+            }
+            Self::Cue(0) => "::cue",
+            Self::Cue(arg) => {
+                dest.write_str("::cue(")?;
+                CUES.with_borrow(|cues| cues.lists[*arg as usize - 1].to_css(dest))?;
                 return dest.write_str(")");
             }
             Self::Unrendered(name) => return write!(dest, "::{name}"),
@@ -640,6 +778,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "enabled" => PseudoClass::Enabled,
             "checked" => PseudoClass::Checked,
             "placeholder-shown" => PseudoClass::Placeholder,
+            "default" => PseudoClass::Default,
             "any-link" | "link" | "-webkit-any-link" => PseudoClass::AnyLink,
             "defined" => PseudoClass::Defined,
             "read-write" => PseudoClass::ReadWrite,
@@ -660,6 +799,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "indeterminate" => PseudoClass::Indeterminate,
             "-sn-list-box" => PseudoClass::ListBox,
             "-sn-quirks" => PseudoClass::Quirks,
+            "target" => PseudoClass::Target,
             "target-current" => PseudoClass::TargetCurrent,
             "target-before" => PseudoClass::TargetBefore,
             "target-after" => PseudoClass::TargetAfter,
@@ -692,12 +832,12 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             })?;
             return Ok(PseudoClass::ActiveViewTransitionType(types.into()));
         }
-        if name.eq_ignore_ascii_case("-sn-transition-scope") {
+        if name.eq_ignore_ascii_case("-sn-node") {
             let scope = parser.expect_integer()?;
             let scope = crate::tree::NodeId::try_from(scope).map_err(|_| {
                 ParseError::custom(SelectorParseErrorKind::UnsupportedPseudoClassOrElement)
             })?;
-            return Ok(PseudoClass::TransitionScope(scope));
+            return Ok(PseudoClass::Node(scope));
         }
         if name.eq_ignore_ascii_case("-sn-host-context") {
             let list = SelectorList::parse(self, parser, ParseRelative::No)?;
@@ -724,19 +864,21 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         Ok(match &*name.to_ascii_lowercase() {
             "before" => PseudoElement::Before,
             "after" => PseudoElement::After,
-            "placeholder" => PseudoElement::Placeholder,
+            "placeholder" => PseudoElement::Placeholder(false),
+            "-webkit-input-placeholder" => PseudoElement::Placeholder(true),
             "marker" => PseudoElement::Marker,
             "backdrop" => PseudoElement::Backdrop,
             "selection" => PseudoElement::Selection,
             "first-letter" => PseudoElement::FirstLetter,
-            "file-selector-button" | "-webkit-file-upload-button" => {
-                PseudoElement::FileSelectorButton
-            }
+            "first-line" => PseudoElement::FirstLine,
+            "file-selector-button" => PseudoElement::FileSelectorButton(false),
+            "-webkit-file-upload-button" => PseudoElement::FileSelectorButton(true),
             "permission-icon" => PseudoElement::PermissionIcon,
             "scroll-marker-group" => PseudoElement::ScrollMarkerGroup,
             "scroll-marker" => PseudoElement::ScrollMarker,
             "column" => PseudoElement::Column,
             "view-transition" => PseudoElement::Transition(Part::Root, ANY_TRANSITION),
+            "cue" => PseudoElement::Cue(0),
             other => {
                 if let Some(name) = UNRENDERED_PSEUDO_ELEMENTS
                     .iter()
@@ -759,6 +901,21 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         name: &str,
         arguments: &mut Parser<'i>,
     ) -> Result<PseudoElement, ParseError<Self::Error>> {
+        if name.eq_ignore_ascii_case("cue") {
+            let list = SelectorList::parse(self, arguments, ParseRelative::No)?;
+            let is_compound = list.slice().iter().all(|selector| {
+                selector.pseudo_element().is_none()
+                    && selector.iter_raw_match_order().all(|component| {
+                        !matches!(component, selectors::parser::Component::Combinator(_))
+                    })
+            });
+            if !is_compound {
+                return Err(ParseError::custom(
+                    SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+                ));
+            }
+            return Ok(PseudoElement::Cue(intern_cue(list)));
+        }
         if name.eq_ignore_ascii_case("highlight") {
             let ident = arguments.expect_ident()?;
             return Ok(PseudoElement::Highlight(intern_highlight(ident)));
@@ -851,12 +1008,13 @@ impl<'a> El<'a> {
             PseudoClass::Active => state.has(State::ACTIVE),
             PseudoClass::Focus | PseudoClass::FocusWithin => state.has(State::FOCUS),
             PseudoClass::FocusVisible => state.has(State::FOCUS_VISIBLE),
+            PseudoClass::Target => state.has(State::TARGET),
             PseudoClass::TargetCurrent => state.has(State::TARGET_CURRENT),
             PseudoClass::TargetBefore => state.has(State::TARGET_BEFORE),
             PseudoClass::TargetAfter => state.has(State::TARGET_AFTER),
             PseudoClass::ActiveViewTransition
             | PseudoClass::ActiveViewTransitionType(_)
-            | PseudoClass::TransitionScope(_) => false,
+            | PseudoClass::Node(_) => false,
             PseudoClass::Disabled => is_button && state.has(State::DISABLED),
             PseudoClass::Enabled => is_button && !state.has(State::DISABLED),
             _ => false,
@@ -921,6 +1079,29 @@ impl<'a> El<'a> {
             };
             (name == outer && !inner.is_empty()).then(|| Name(inner.to_owned()))
         })
+    }
+
+    fn is_default(&self) -> bool {
+        let data = self.data();
+        if data.svg {
+            return false;
+        }
+        match &*data.tag {
+            "option" => data.attr("selected").is_some(),
+            "input"
+                if matches!(
+                    data.attr("type").map(str::to_ascii_lowercase).as_deref(),
+                    Some("checkbox" | "radio")
+                ) =>
+            {
+                data.attr("checked").is_some()
+            }
+            _ => {
+                is_submit_button(self.tree, self.id)
+                    && form_owner(self.tree, self.id)
+                        .is_some_and(|form| first_submit(self.tree, form) == Some(self.id))
+            }
+        }
     }
 
     fn is_required_control(&self) -> bool {
@@ -1151,6 +1332,7 @@ impl selectors::Element for El<'_> {
             PseudoClass::Placeholder => {
                 data.attr("placeholder").is_some() && data.attr("value").is_none_or(str::is_empty)
             }
+            PseudoClass::Default => self.is_default(),
             PseudoClass::AnyLink => {
                 matches!(&*data.tag, "a" | "area") && data.attr("href").is_some()
             }
@@ -1186,6 +1368,7 @@ impl selectors::Element for El<'_> {
             }
             PseudoClass::ListBox => data.tag == "select" && !data.svg && !data.is_menu_list(),
             PseudoClass::Quirks => context.quirks_mode() == QuirksMode::Quirks,
+            PseudoClass::Target => data.state.has(State::TARGET),
             PseudoClass::TargetCurrent => data.state.has(State::TARGET_CURRENT),
             PseudoClass::TargetBefore => data.state.has(State::TARGET_BEFORE),
             PseudoClass::TargetAfter => data.state.has(State::TARGET_AFTER),
@@ -1197,7 +1380,7 @@ impl selectors::Element for El<'_> {
                         .any(|wanted| transition.types.iter().any(|known| **known == **wanted))
                 })
             }
-            PseudoClass::TransitionScope(scope) => self.id == *scope,
+            PseudoClass::Node(scope) => self.id == *scope,
             PseudoClass::Dir(rtl) => self.directionality() == *rtl,
             PseudoClass::Lang(range) => self.language().is_some_and(|language| {
                 language.len() >= range.len()
@@ -1400,6 +1583,61 @@ pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> 
         }
     });
     Some(found)
+}
+
+fn is_submit_button(tree: &crate::tree::Tree, id: NodeId) -> bool {
+    let Some(element) = tree.element(id).filter(|element| !element.svg) else {
+        return false;
+    };
+    let kind = element.attr("type").map(str::to_ascii_lowercase);
+    match element.tag.as_str() {
+        "button" => !matches!(kind.as_deref(), Some("reset" | "button")),
+        "input" => matches!(kind.as_deref(), Some("submit" | "image")),
+        _ => false,
+    }
+}
+
+fn form_owner(tree: &crate::tree::Tree, id: NodeId) -> Option<NodeId> {
+    let is_form = |id: NodeId| {
+        tree.element(id)
+            .is_some_and(|element| !element.svg && element.tag == "form")
+    };
+    if let Some(wanted) = tree.element(id)?.attr("form") {
+        let mut stack = vec![dom_root(tree, id)];
+        while let Some(at) = stack.pop() {
+            stack.extend(tree.dom_element_children(at));
+            if is_form(at) && tree.element(at).and_then(|form| form.attr("id")) == Some(wanted) {
+                return Some(at);
+            }
+        }
+        return None;
+    }
+    std::iter::successors(tree.dom_parent(id), |&at| tree.dom_parent(at)).find(|&at| is_form(at))
+}
+
+fn dom_root(tree: &crate::tree::Tree, id: NodeId) -> NodeId {
+    std::iter::successors(Some(id), |&at| tree.dom_parent(at))
+        .last()
+        .unwrap_or(id)
+}
+
+fn first_submit(tree: &crate::tree::Tree, form: NodeId) -> Option<NodeId> {
+    let scope = if tree.element(form)?.attr("id").is_some() {
+        dom_root(tree, form)
+    } else {
+        form
+    };
+    let mut stack: Vec<NodeId> = tree.dom_element_children(scope).collect();
+    stack.reverse();
+    while let Some(at) = stack.pop() {
+        if is_submit_button(tree, at) && form_owner(tree, at) == Some(form) {
+            return Some(at);
+        }
+        let start = stack.len();
+        stack.extend(tree.dom_element_children(at));
+        stack[start..].reverse();
+    }
+    None
 }
 
 #[cfg(test)]

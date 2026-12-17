@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { afterAll, afterEach, expect, inject, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
-import Media from "./fixtures/media/Media.svelte";
+import { launch } from "@nativium/core/headless";
+import Media from "./fixtures/Media.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 const BASE = pathToFileURL(
@@ -207,7 +207,7 @@ function surface(): Array<unknown> {
 }
 
 it("matches Chromium's MediaSession and MediaMetadata", async () => {
-  session.app = render(Media, { url: "http://localhost/" });
+  session.app = launch(Media, { url: "http://localhost/" });
   const page = await browser.newPage(PHONE);
   await page.route("http://localhost/**", async (route) =>
     route.fulfill({
@@ -222,7 +222,7 @@ it("matches Chromium's MediaSession and MediaMetadata", async () => {
 });
 
 it("publishes the session of audible media and runs its actions", async () => {
-  session.app = render(Media, { url: "http://localhost/" });
+  session.app = launch(Media, { url: "http://localhost/" });
   const app = session.app;
   const audio = new Audio(`${BASE}tone.mp3`);
   document.body.append(audio);

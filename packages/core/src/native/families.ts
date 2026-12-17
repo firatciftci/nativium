@@ -6,6 +6,7 @@ export type Family = {
   elements: Array<string>;
   contexts?: Array<string>;
   members?: Array<string>;
+  keys?: Array<string>;
   purposes: Array<{ permission: string; key: string }>;
   native: NativeConfig;
   units?: { ios?: string; android?: string; hasModules?: boolean };
@@ -52,11 +53,7 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "media-capture",
-    globals: [
-      "navigator.mediaDevices.getUserMedia",
-      "MediaRecorder",
-      "ImageCapture",
-    ],
+    globals: ["navigator.mediaDevices.getUserMedia", "ImageCapture"],
     elements: ["usermedia"],
     purposes: [
       { permission: "camera", key: "NSCameraUsageDescription" },
@@ -68,6 +65,44 @@ export const FAMILIES: Array<Family> = [
           permissions: [
             "android.permission.CAMERA",
             "android.permission.RECORD_AUDIO",
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "speech-synthesis",
+    globals: ["speechSynthesis", "SpeechSynthesisUtterance"],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: {
+          queries: [
+            { intent: { actions: ["android.intent.action.TTS_SERVICE"] } },
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "speech-recognition",
+    globals: ["SpeechRecognition", "webkitSpeechRecognition"],
+    elements: [],
+    purposes: [
+      { permission: "microphone", key: "NSMicrophoneUsageDescription" },
+      {
+        permission: "speech-recognition",
+        key: "NSSpeechRecognitionUsageDescription",
+      },
+    ],
+    units: { ios: "NativiumSpeech", hasModules: true },
+    native: {
+      android: {
+        manifest: {
+          permissions: ["android.permission.RECORD_AUDIO"],
+          queries: [
+            { intent: { actions: ["android.speech.RecognitionService"] } },
           ],
         },
       },
@@ -148,11 +183,33 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "credentials",
-    globals: ["navigator.credentials", "PublicKeyCredential"],
+    globals: ["navigator.credentials", "PublicKeyCredential", "OTPCredential"],
     elements: [],
     purposes: [],
     native: {},
     units: { android: "credentials" },
+  },
+  {
+    name: "review",
+    globals: [],
+    members: ["requestReview"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { android: "review" },
+  },
+  {
+    name: "biometrics",
+    globals: [],
+    members: ["authenticationSupported"],
+    keys: ["requireAuthentication"],
+    elements: [],
+    purposes: [{ permission: "biometrics", key: "NSFaceIDUsageDescription" }],
+    native: {
+      android: {
+        manifest: { permissions: ["android.permission.USE_BIOMETRIC"] },
+      },
+    },
   },
   {
     name: "background-sync",
@@ -171,6 +228,14 @@ export const FAMILIES: Array<Family> = [
         },
       },
     },
+  },
+  {
+    name: "picture-in-picture",
+    globals: [],
+    members: ["requestPictureInPicture", "pictureInPictureEnabled"],
+    elements: [],
+    purposes: [],
+    native: { ios: { backgroundModes: ["audio"] } },
   },
   {
     name: "media",
@@ -231,6 +296,22 @@ export const FAMILIES: Array<Family> = [
       },
     },
     units: { ios: "NativiumWebRTC", android: "webrtc" },
+  },
+  {
+    name: "audio",
+    globals: ["AudioContext", "OfflineAudioContext"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumAudio", android: "audio" },
+  },
+  {
+    name: "media-recorder",
+    globals: ["MediaRecorder", "BlobEvent"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumRecorder", android: "recorder" },
   },
   {
     name: "wasm",

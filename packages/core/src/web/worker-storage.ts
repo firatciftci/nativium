@@ -1,4 +1,5 @@
-import FDBKeyRange from "fake-indexeddb/lib/FDBKeyRange";
+import FDBKeyRange from "#vendor/fake-indexeddb/FDBKeyRange.js";
+import type { Estimate } from "./data-store.ts";
 import type { IDBErrorCode } from "./idb-errors.ts";
 import type {
   DatabaseSchema,
@@ -7,6 +8,7 @@ import type {
 } from "./indexeddb.ts";
 import type { Worker } from "./messaging.ts";
 import { fromWire, toWire } from "./caches.ts";
+import { DOMStringList, domStringList } from "./dom-string-list.ts";
 import {
   dispatch,
   DOMException,
@@ -33,7 +35,7 @@ import {
   reading,
   setting,
 } from "./idb-errors.ts";
-import { slotted } from "./idl.ts";
+import { idl, slotted } from "./idl.ts";
 import {
   logError,
   post,
@@ -117,15 +119,12 @@ function didThrow(target: EventTarget, event: Event): boolean {
   return listenerFailures.count !== before;
 }
 
-function stringList(names: Iterable<string>): Array<string> {
-  const list = [...names].toSorted((first, second) =>
-    first < second ? -1 : Number(first > second),
+function stringList(names: Iterable<string>): DOMStringList {
+  return domStringList(
+    [...names].toSorted((first, second) =>
+      first < second ? -1 : Number(first > second),
+    ),
   );
-  Object.defineProperties(list, {
-    contains: { value: (name: string) => list.includes(name) },
-    item: { value: (index: number) => list[index] ?? null },
-  });
-  return list;
 }
 
 function toKey(value: unknown, context: string): unknown {
@@ -467,9 +466,13 @@ function makeRequest(
       succeed(
         transaction,
         request,
-        cursor == null || payload[0] !== "cursor"
-          ? payload[1]
-          : cursorFor(transaction, request, cursor, payload),
+        payload[0] === "records"
+          ? (payload[1] as Array<Array<unknown>>).map(
+              (record) => new IDBRecord(TOKEN, record),
+            )
+          : cursor == null || payload[0] !== "cursor"
+            ? payload[1]
+            : cursorFor(transaction, request, cursor, payload),
       );
     } else if (type === "done" || type === "thrown")
       failRequest(
@@ -548,7 +551,7 @@ class IDBDatabase extends EventTarget {
     return coreOf(databases, this).version;
   }
 
-  get objectStoreNames(): Array<string> {
+  get objectStoreNames(): DOMStringList {
     return stringList(coreOf(databases, this).schema.keys());
   }
 
@@ -691,7 +694,7 @@ class IDBTransaction extends EventTarget {
     return coreOf(transactions, this).error;
   }
 
-  get objectStoreNames(): Array<string> {
+  get objectStoreNames(): DOMStringList {
     const core = coreOf(transactions, this);
     return stringList(
       core.mode === "versionchange" ? core.database.schema.keys() : core.scope,
@@ -909,7 +912,7 @@ class IDBObjectStore {
     return coreOf(stores, this).schema.autoIncrement;
   }
 
-  get indexNames(): Array<string> {
+  get indexNames(): DOMStringList {
     return stringList(
       coreOf(stores, this).schema.indexes.map((index) => index.name),
     );
@@ -954,6 +957,13 @@ class IDBObjectStore {
     return this.#request(
       "getAllKeys",
       readArgs("getAllKeys", "IDBObjectStore", query, count),
+    );
+  }
+
+  getAllRecords(options: unknown = {}): IDBRequest {
+    return this.#request(
+      "getAllRecords",
+      readArgs("getAllRecords", "IDBObjectStore", options ?? {}, undefined),
     );
   }
 
@@ -1166,6 +1176,13 @@ class IDBIndex {
     return this.#request(
       "getAllKeys",
       readArgs("getAllKeys", "IDBIndex", query, count),
+    );
+  }
+
+  getAllRecords(options: unknown = {}): IDBRequest {
+    return this.#request(
+      "getAllRecords",
+      readArgs("getAllRecords", "IDBIndex", options ?? {}, undefined),
     );
   }
 
@@ -1507,6 +1524,31 @@ function opening(request: IDBOpenDBRequest): Receiver {
   };
 }
 
+class IDBRecord {
+  readonly #key: unknown;
+  readonly #primaryKey: unknown;
+  readonly #value: unknown;
+
+  constructor(token?: symbol, record: Array<unknown> = []) {
+    if (token !== TOKEN) throw illegal("IDBRecord");
+    this.#key = record[0];
+    this.#primaryKey = record[1];
+    this.#value = record[2];
+  }
+
+  get key(): unknown {
+    return this.#key;
+  }
+
+  get primaryKey(): unknown {
+    return this.#primaryKey;
+  }
+
+  get value(): unknown {
+    return this.#value;
+  }
+}
+
 class IDBFactory {
   constructor(token?: symbol) {
     if (token !== TOKEN) throw illegal("IDBFactory");
@@ -1718,7 +1760,28 @@ serveStorage({
   },
 });
 
+const interfaces = {
+  IDBFactory,
+  IDBDatabase,
+  IDBTransaction,
+  IDBObjectStore,
+  IDBIndex,
+  IDBCursor,
+  IDBCursorWithValue,
+  IDBKeyRange: FDBKeyRange,
+  IDBRequest,
+  IDBOpenDBRequest,
+  IDBRecord,
+  IDBVersionChangeEvent,
+};
+for (const [name, type] of Object.entries(interfaces)) idl(type, {}, name);
+
+export async function storageEstimate(): Promise<Estimate> {
+  return ask((id) => ["estimate", id]) as Promise<Estimate>;
+}
+
 export const storageGlobals = {
+  DOMStringList,
   indexedDB: new IDBFactory(TOKEN),
   IDBFactory,
   IDBDatabase,
@@ -1730,6 +1793,7 @@ export const storageGlobals = {
   IDBKeyRange: FDBKeyRange,
   IDBRequest,
   IDBOpenDBRequest,
+  IDBRecord,
   IDBVersionChangeEvent,
   caches: new CacheStorage(TOKEN),
   CacheStorage,

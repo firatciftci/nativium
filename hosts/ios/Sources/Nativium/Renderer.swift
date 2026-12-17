@@ -37,7 +37,7 @@ final class Renderer {
   func showImages() {
     for entry in entries.values where !entry.node.image.isEmpty {
       guard let view = entry.view else { continue }
-      images.show(entry.node.id, in: view, rect: entry.node.imageRect, scale: scale)
+      images.show(entry.node.id, in: view, rect: entry.node.drawnRect, scale: scale)
     }
   }
   private var pieced: Set<UInt32> = []
@@ -52,6 +52,7 @@ final class Renderer {
   private var offsets: Dictionary<UInt32, CGPoint> = [:]
   private var culled: Dictionary<UInt32, CGPoint> = [:]
   private var pinned: Set<UInt32> = []
+  private var kept: Set<UInt32> = []
   private var proxied: Set<UInt32> = []
   private var stamp = 0
   private var scale: CGFloat = 1
@@ -66,6 +67,8 @@ final class Renderer {
     self.root = root
     self.text = text
     images.backgroundLoaded = { [weak self] url in self?.loaded(url) }
+    images.displayed = { [weak self] in self?.transitions.contentChanged() }
+    images.measured = { [weak self] id in self?.reconfigure([id]) }
   }
 
   func want(_ sources: String) {
@@ -85,11 +88,16 @@ final class Renderer {
   }
 
   private func loaded(_ url: URL) {
+    transitions.contentChanged()
     if let sources = masks.removeValue(forKey: url) {
       let waiting = sources.filter { !deliver($0, url) }
       if !waiting.isEmpty, !images.didFail(url) { masks[url] = waiting }
     }
     guard let ids = waiting.removeValue(forKey: url) else { return }
+    reconfigure(ids)
+  }
+
+  private func reconfigure(_ ids: some Sequence<UInt32>) {
     begin()
     defer { isBusy = false }
     CATransaction.begin()
@@ -127,6 +135,7 @@ final class Renderer {
     offsets = [:]
     culled = [:]
     pinned = []
+    kept = []
     proxied = []
     realized = 0
     allowed = [:]
@@ -245,10 +254,14 @@ final class Renderer {
   }
 
   func restore(_ id: UInt32, at offset: CGPoint) {
-    if id != 0 { offsets[id] = offset }
+    guard id != 0 else { return }
+    transitions.scrolled()
+    offsets[id] = offset
+    if let view = entries[id]?.view { view.clipOffset = offset }
   }
 
   func scrolled(_ scroller: Scroller) {
+    transitions.scrolled()
     guard !isBusy else { return }
     let id = scroller.nodeID
     let offset = scroller.contentOffset
@@ -284,8 +297,25 @@ final class Renderer {
     }
   }
 
+  func keep(_ ids: Set<UInt32>) {
+    var next: Set<UInt32> = []
+    for id in ids {
+      var cursor: UInt32? = id
+      while let current = cursor, current != noNode, next.insert(current).inserted {
+        cursor = entries[current]?.node.parent
+      }
+    }
+    guard next != kept else { return }
+    kept = next
+    recull()
+  }
+
   func reveal(_ id: UInt32) {
     pin(id)
+    recull()
+  }
+
+  private func recull() {
     guard let entry = entries[top] else { return }
     begin()
     CATransaction.begin()
@@ -413,7 +443,7 @@ final class Renderer {
     if node.parent == noNode {
       return node.id == top || node.tag == transitionRoot || owner.surfaceContainer(node.id) != nil
     }
-    if node.kind == .scroller || pinned.contains(node.id) { return true }
+    if node.kind == .scroller || pinned.contains(node.id) || kept.contains(node.id) { return true }
     let region = region(node.parent)
     let reach = max(
       entry.effects.shadows.map(\.reach).max() ?? 0,
@@ -518,6 +548,9 @@ final class Renderer {
     for index in effects.backgrounds.indices where effects.backgrounds[index].kind == 1 {
       placeBackground(&effects.backgrounds[index], for: node.id)
     }
+    if let border = effects.borderImage, border.layer.kind == 1 {
+      effects.borderImage = placeBorderImage(border, for: node.id)
+    }
     view.pieces = entry.pieces.list
     view.pieceContext = entry.pieces.context
     view.clipPath = entry.clip.path
@@ -526,6 +559,7 @@ final class Renderer {
       node, effects: effects, frame: frame, scale: scale, tint: tint, text: text, field: field, value: value,
       owner: owner)
     view.embed(owner.embedded(node.id))
+    view.clipOffset = offsets[node.id] ?? .zero
     if let scroller = view.scroller, let offset = offsets[node.id] {
       let next = scroller.offset(for: offset)
       if next != scroller.contentOffset {
@@ -539,7 +573,7 @@ final class Renderer {
     if node.image.hasPrefix(snapshotScheme) {
       transitions.show(node.image, in: view)
     } else if !node.image.isEmpty {
-      images.show(node.id, in: view, rect: node.imageRect, scale: scale)
+      images.show(node.id, in: view, rect: node.drawnRect, scale: scale)
     }
     view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { svgPicture($0, rect: $1, transform: $2, align: $3, for: node.id) })
     if node.id == top {
@@ -582,7 +616,8 @@ final class Renderer {
   private func placeBackground(_ background: inout Background, for id: UInt32) {
     guard let url = cssImageURL(background.url) else { return }
     switch images.background(url) {
-    case .bitmap(let image):
+    case .bitmap(let upright):
+      let image = background.raw.unoriented ? images.unoriented(url) ?? upright : upright
       background.place(image)
       owner.backgroundPainted(id, background.url, CGSize(width: image.width, height: image.height))
     case .vector(let vector):
@@ -594,6 +629,25 @@ final class Renderer {
     case nil:
       waiting[url, default: []].insert(id)
     }
+  }
+
+  private func placeBorderImage(_ border: BorderImage, for id: UInt32) -> BorderImage {
+    var border = border
+    guard let url = cssImageURL(border.layer.url) else { return border }
+    switch images.background(url) {
+    case .bitmap(let upright):
+      let image = border.layer.raw.unoriented ? images.unoriented(url) ?? upright : upright
+      border.image = image
+      border.natural = CGSize(width: image.width, height: image.height)
+    case .vector(let vector):
+      let (image, isReady) = images.raster(vector, url: url, size: vector.natural, scale: scale)
+      border.image = image
+      border.natural = vector.natural
+      if !isReady { waiting[url, default: []].insert(id) }
+    case nil:
+      waiting[url, default: []].insert(id)
+    }
+    return border
   }
 
   private func svgPicture(

@@ -30,19 +30,27 @@ import type { IntlOptions } from "./intl.ts";
 import type { Unsupported } from "./web-support.ts";
 import type { WorkerFiles } from "./workers.ts";
 import { capabilitiesPlugin } from "./capabilities.ts";
-import { documentSource, headScripts } from "./document-markup.ts";
+import { CHUNK_FILES, nativeChunks } from "./chunks.ts";
+import {
+  documentSource,
+  headScripts,
+  headStyles,
+  withEnv,
+} from "./document-markup.ts";
 import { Hub } from "./hub.ts";
 import { integrate, own } from "./integrations.ts";
 import { INTL_MODULE, intlPolyfills } from "./intl.ts";
 import {
   documentHeaders,
   isCrossOriginIsolated,
+  reportingEndpoints,
   responseHeaders,
   securityPolicies,
 } from "./isolation.ts";
 import { mirrorLoopback } from "./loopback.ts";
 import { optimizerPlugin } from "./optimizer.ts";
 import { lazyParts } from "./parts.ts";
+import { pinnedPackages } from "./pinned.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
   UNSUPPORTED_CSS,
@@ -83,7 +91,14 @@ const UNDECLARED_POLICIES =
   "const DECLARED_POLICIES = [] as Array<DeclaredPolicy>;";
 const UNDECLARED_RESPONSE_POLICIES =
   "const RESPONSE_POLICIES = [] as Array<DeclaredPolicy>;";
+const REPORTING = modulePath("web/crash-reporting");
+const UNDECLARED_ENDPOINTS = 'const REPORTING_ENDPOINTS = "";';
 const DOM = modulePath("dom/index");
+const STYLESHEET = modulePath("dom/stylesheet");
+const IMPORTED_STYLES = modulePath("dom/imported-styles");
+const SHEET_HREF = "__NATIVIUM_SHEET_HREF__";
+const HEAD_STYLE = /[?&]nativium-head-style=(\d+)&inline&lang\.css$/;
+const EXTERNAL_URL = /^(?:[a-z][\w+.-]*:|\/\/|#)/i;
 const ELEMENT_BASE = modulePath("dom/html-element");
 const VITE_CLIENT = modulePath("dev/vite-client");
 const PACKAGE_ROOT = path.posix.dirname(SOURCE_ROOT);
@@ -91,6 +106,7 @@ const TYPESCRIPT = /\.[cm]?tsx?$/;
 const CSS_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/;
 const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
 const CSS_MODIFIERS = new Set(["inline", "raw", "url", "direct"]);
+const BARE = /^(?![./\0]|[a-z][\w+.-]*:)/i;
 
 function inlineRequest(id: string): string | null {
   const [file = id, query] = id.split("?", 2);
@@ -100,6 +116,14 @@ function inlineRequest(id: string): string | null {
   if (!CSS_FILE.test(lang) || params.some((param) => CSS_MODIFIERS.has(param)))
     return null;
   return `${file}?${[...params.slice(0, -1), "inline", lang].join("&")}`;
+}
+
+function withoutInline(request: string): string {
+  const [file = request, query = ""] = request.split("?", 2);
+  const params = query
+    .split("&")
+    .filter((param) => param !== "inline" && param !== "");
+  return params.length === 0 ? file : `${file}?${params.join("&")}`;
 }
 
 function isInlineCss(id: string): boolean {
@@ -149,12 +173,30 @@ export function lowerCss(code: string, filename: string): string {
     : lowered.replaceAll(FONT_ORDER_PRINTED, "");
 }
 
-export function sheetSource(css: string): string {
-  return [
-    `import { addStyle as __sn_add, removeStyle as __sn_remove } from ${JSON.stringify(RENDERER)};`,
-    `const __sn_sheet = __sn_add(${css});`,
-    "if (import.meta.hot) { const previous = import.meta.hot.data.sheet; if (previous != null && previous !== __sn_sheet) __sn_remove(previous); import.meta.hot.data.sheet = __sn_sheet; import.meta.hot.prune(() => __sn_remove(__sn_sheet)); }",
-  ].join(" ");
+function sheetSource(css: string, id: string, isBuilt: boolean): string {
+  const styles = JSON.stringify(IMPORTED_STYLES);
+  if (isBuilt)
+    return `import { addBuiltStyle as __sn_style } from ${styles}; __sn_style(${css}, ${JSON.stringify(SHEET_HREF)});`;
+  const key = JSON.stringify(id);
+  return `import { removeStyle as __sn_remove, updateStyle as __sn_update } from ${styles}; __sn_update(${key}, ${css}); if (import.meta.hot) import.meta.hot.prune(() => __sn_remove(${key}));`;
+}
+
+export function nativeSheet(
+  css: string,
+  id: string,
+  isBuilt: boolean,
+): { code: string; meta: { nativium: { sheet: string } } } {
+  return {
+    code: sheetSource(JSON.stringify(css), id, isBuilt),
+    meta: { nativium: { sheet: css } },
+  };
+}
+
+function builtSheet(meta: Record<string, unknown> | undefined): string | null {
+  const own: unknown = meta?.nativium;
+  if (typeof own !== "object" || own == null) return null;
+  const sheet: unknown = Reflect.get(own, "sheet");
+  return typeof sheet === "string" ? sheet : null;
 }
 
 type Applies = ReturnType<NonNullable<Plugin["applyToEnvironment"]>>;
@@ -400,10 +442,14 @@ export function shimRuntime(file: string, code: string): string {
 function nativeSource(source: Source): Array<Plugin> {
   let entryFile = "";
   let page = "";
+  let root = "";
+  let publicDir = "";
+  let env: Record<string, unknown> = {};
   let isBuild = false;
   let isTest = false;
   let hasDriver = false;
   let isIsolated = false;
+  let endpoints = "";
   let server: ViteDevServer | null = null;
   const preamble: Array<string> = [];
   let policies: Record<
@@ -419,12 +465,16 @@ function nativeSource(source: Source): Array<Plugin> {
       },
       configResolved(config) {
         isIsolated = isCrossOriginIsolated(documentHeaders(config));
+        endpoints = reportingEndpoints(documentHeaders(config));
         policies = {
           document: securityPolicies(documentHeaders(config)),
           response: securityPolicies(responseHeaders(config)),
         };
         entryFile = normalizePath(path.join(config.root, source.entry));
         page = path.join(config.root, "index.html");
+        root = config.root;
+        publicDir = config.publicDir;
+        env = config.env;
         isBuild = config.command === "build";
         isTest = config.mode === "test";
         hasDriver = isBuild && Reflect.get(globalThis, RELEASE_DRIVER) === true;
@@ -450,10 +500,31 @@ function nativeSource(source: Source): Array<Plugin> {
             preamble.map((_, index) => `${PREAMBLE_PART}${index}`),
           );
         }
+        const style = HEAD_STYLE.exec(id);
+        if (style?.[1] != null)
+          return headStyles(withEnv(readFileSync(page, "utf8"), env))[
+            Number(style[1])
+          ];
         if (id !== `\0${DOCUMENT_MODULE}`) return null;
         if (!existsSync(page)) return "";
         this.addWatchFile(page);
-        return documentSource(readFileSync(page, "utf8"), RENDERER);
+        return documentSource(withEnv(readFileSync(page, "utf8"), env), {
+          renderer: RENDERER,
+          stylesheet: STYLESHEET,
+          linked: (href) => {
+            if (EXTERNAL_URL.test(href.trim())) return null;
+            const { pathname } = new URL(href.trim(), "file:///");
+            const file = path.join(root, decodeURI(pathname));
+            if (
+              !existsSync(file) ||
+              (publicDir !== "" && existsSync(path.join(publicDir, pathname)))
+            )
+              return null;
+            return `${normalizePath(file)}?inline`;
+          },
+          styled: (index) =>
+            `${normalizePath(page)}?nativium-head-style=${index}&inline&lang.css`,
+        });
       },
       transform(code, id) {
         const file = id.split("?", 1)[0] ?? id;
@@ -464,6 +535,14 @@ function nativeSource(source: Source): Array<Plugin> {
             code: code.replace(
               UNDECLARED_ISOLATION,
               "const IS_DECLARED = true;",
+            ),
+            map: null,
+          };
+        if (endpoints !== "" && file === REPORTING)
+          return {
+            code: code.replace(
+              UNDECLARED_ENDPOINTS,
+              () => `const REPORTING_ENDPOINTS = ${JSON.stringify(endpoints)};`,
             ),
             map: null,
           };
@@ -550,8 +629,8 @@ function nativeModules(): Plugin {
     async resolveId(id, importer, options) {
       if (
         importer == null ||
-        inlineRequest(id) == null ||
-        importer.includes("?")
+        importer.includes("?") ||
+        (inlineRequest(id) == null && (id.includes("?") || !BARE.test(id)))
       )
         return null;
       const resolved = await this.resolve(id, importer, {
@@ -562,7 +641,7 @@ function nativeModules(): Plugin {
       if (request == null) return null;
       return `\0nativium-css:${encodeURIComponent(request)}.js`;
     },
-    load(id) {
+    async load(id) {
       if (id.endsWith("/vite/dist/client/client.mjs")) {
         const defines = Object.entries(this.environment.config.define ?? {})
           .filter(([key]) => !key.startsWith("import.meta.env."))
@@ -581,11 +660,49 @@ function nativeModules(): Plugin {
       const request = decodeURIComponent(
         id.slice("\0nativium-css:".length, -".js".length),
       );
-      return [
-        `import css from ${JSON.stringify(request)};`,
-        "if (import.meta.hot) import.meta.hot.accept();",
-        sheetSource("css"),
-      ].join("\n");
+      const key = withoutInline(request);
+      if (this.environment.config.command !== "build")
+        return [
+          `import css from ${JSON.stringify(request)};`,
+          "if (import.meta.hot) import.meta.hot.accept();",
+          sheetSource("css", key, false),
+        ].join("\n");
+      const { code } = await this.load({ id: request });
+      const literal = INLINE_CSS.exec(code ?? "")?.[1];
+      if (literal == null) this.error(`${request} did not load as CSS text`);
+      return nativeSheet(JSON.parse(literal) as string, key, true);
+    },
+    renderChunk(code, chunk) {
+      if (!code.includes(SHEET_HREF)) return null;
+      const { base, build } = this.environment.config;
+      const fileName = path.posix.join(
+        build.assetsDir,
+        `${path.posix.basename(chunk.fileName, ".js")}.css`,
+      );
+      const sheets: Array<string> = [];
+      for (const id of chunk.moduleIds) {
+        const sheet = builtSheet(this.getModuleInfo(id)?.meta);
+        if (sheet != null) sheets.push(sheet);
+      }
+      this.emitFile({ type: "asset", fileName, source: sheets.join("\n") });
+      const edited = new MagicString(code);
+      edited.replaceAll(SHEET_HREF, `${base}${fileName}`);
+      return {
+        code: edited.toString(),
+        map: edited.generateMap({ hires: true }),
+      };
+    },
+    generateBundle(_, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== "chunk") continue;
+        const injected = chunk.moduleIds.find(
+          (id) => inlineRequest(id) != null,
+        );
+        if (injected != null)
+          this.error(
+            `${chunk.fileName} would inject ${injected} with a <style> element before the native document exists`,
+          );
+      }
     },
   };
 }
@@ -688,6 +805,8 @@ function shareBuilds(option: unknown): void {
   };
 }
 
+export const WEB_OUT_DIR = "dist/web";
+
 function native(
   source: Source,
   api: NativeApi,
@@ -752,7 +871,7 @@ function native(
           },
         }),
         environments: {
-          ...(isBuildsWeb && { client: { build: { outDir: "dist/web" } } }),
+          ...(isBuildsWeb && { client: { build: { outDir: WEB_OUT_DIR } } }),
           [NATIVE]: {
             consumer: "client",
             resolve: { conditions: NATIVE_CONDITIONS },
@@ -809,6 +928,7 @@ function native(
                 new NativeDevEnvironment(name, config, {
                   hot: true,
                   transport: hub.channel,
+                  remoteRunner: { inlineSourceMap: false },
                 }),
             },
             build: {
@@ -833,13 +953,23 @@ function native(
                     return;
                   handler(level, log);
                 },
-                output: {
-                  format: "iife",
-                  strict: true,
-                  entryFileNames: workerEntry == null ? "main.js" : "worker.js",
-                  codeSplitting: false,
-                  keepNames: true,
-                },
+                output:
+                  workerEntry == null
+                    ? {
+                        format: "cjs",
+                        exports: "named",
+                        strict: true,
+                        entryFileNames: "main.js",
+                        chunkFileNames: CHUNK_FILES,
+                        keepNames: true,
+                      }
+                    : {
+                        format: "iife",
+                        strict: true,
+                        entryFileNames: "worker.js",
+                        codeSplitting: false,
+                        keepNames: true,
+                      },
               },
             },
           },
@@ -898,6 +1028,7 @@ export async function nativium({
     serve: (file) => file,
   };
   return own([
+    pinnedPackages(),
     ...integrations,
     webViewScripts(),
     nativeSpecs(),
@@ -913,6 +1044,7 @@ export async function nativium({
         lowerSyntax(),
         servedModules(),
         topLevelAwait(),
+        nativeChunks(),
         capabilities.plugin,
       ],
       NATIVE,

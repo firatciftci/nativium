@@ -11,9 +11,11 @@ crate-type = ["cdylib"]
 [dependencies]
 napi = "3"
 napi-derive = "3"
+nativium-audio = { path = "../audio" }
+nativium-recorder = { path = "../recorder" }
 nativium-core = { path = "../core", features = ["codecs"] }
 zeroize = "1.9.1"
-nativium-wasm = { path = "../wasm", optional = true }
+nativium-wasm = { path = "../wasm", optional = true, features = ["all-arch"] }
 
 [features]
 default = ["wasm"]

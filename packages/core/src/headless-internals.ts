@@ -8,6 +8,12 @@ import type { Profile } from "./profile.ts";
 import { decode } from "./a11y.ts";
 import { activate, slots, SNElement } from "./renderer.ts";
 
+export {
+  importedStyles,
+  removeStyle as removeImportedStyle,
+  updateStyle as updateImportedStyle,
+} from "./dom/imported-styles.ts";
+
 export type SvgCommand = {
   kind:
     | "fill"
@@ -79,6 +85,7 @@ export type NativeCore = {
   query: (scope: number, selector: string) => Array<number> | null;
   matches: (id: number, selector: string, scope: number) => boolean | null;
   mediaMatches: (query: string, scope: number) => boolean;
+  themeColor: () => string | null;
   beginPrint: (
     width: number,
     height: number,
@@ -104,7 +111,9 @@ export type NativeCore = {
   fonts: () => string;
   fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
   setFontStatus: (index: number, status: number) => void;
+  wantedFonts: () => Array<number>;
   wantedImages: () => Array<string>;
+  replacedImages: () => Array<{ node: number; url: string }>;
   setImageData: (url: string, data: Uint8Array | null) => void;
   frame: () => number;
   stats: () => CoreStats;
@@ -227,6 +236,16 @@ export type PageMargin = {
   baseline: number;
   size: number;
 };
+
+export const dialogAnswers: {
+  answer:
+    | ((
+        kind: "alert" | "confirm" | "prompt",
+        message: string,
+        value: string,
+      ) => string | null)
+    | null;
+} = { answer: null };
 
 export const printing: {
   paper: { width: number; height: number; margins: Array<number> };

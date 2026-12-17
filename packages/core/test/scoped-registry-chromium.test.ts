@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -337,7 +337,7 @@ function scoped(): Record<string, unknown> {
 
 it("scopes custom element registries as Chromium does", async () => {
   const expected = await page.evaluate(`(${scoped.toString()})()`);
-  const app = render(Counter);
+  const app = launch(Counter);
   app.settle();
   expect(scoped()).toEqual(expected);
   await app.destroy();

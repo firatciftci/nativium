@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 import process from "node:process";
 import { parseArgs } from "node:util";
-import { create, FLAGS, OPTIONS } from "./create.ts";
+import { FLAGS, OPTIONS, scaffold } from "./create.ts";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: OPTIONS,
 });
-const [directory] = positionals;
 try {
-  if (directory == null)
+  if (positionals.length === 0)
     throw new Error(
       `usage: pnpm create nativium <directory> ${Object.entries(FLAGS)
         .map(
@@ -18,7 +17,7 @@ try {
         )
         .join(" ")}`,
     );
-  process.stdout.write(create(directory, values));
+  process.stdout.write(scaffold(positionals, values));
 } catch (error) {
   process.stderr.write(
     `${error instanceof Error ? error.message : String(error)}\n`,

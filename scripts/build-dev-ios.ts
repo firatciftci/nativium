@@ -1,5 +1,6 @@
 import { devShell } from "nativium/internal/build";
 import { buildIosDevApp } from "nativium/internal/ios";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
@@ -9,12 +10,50 @@ const { values, positionals } = parseArgs({
   options: { device: { type: "string" } },
   allowPositionals: true,
 });
-const { device = "sn-ios" } = values;
+const device = values.device ?? process.env.SN_SIMULATOR_UDID ?? "sn-ios";
 const [target] = positionals;
 const root =
   target == null
     ? path.resolve(import.meta.dirname, "..")
     : path.resolve(target);
 process.chdir(root);
-const app = await buildIosDevApp(await devShell(root, "ios"));
-simctl(["install", device, app]);
+const shell = await devShell(root, "ios");
+const built = path.join(
+  root,
+  ".nativium",
+  "dev-ios",
+  "build",
+  "Build",
+  "Products",
+  "Debug-iphonesimulator",
+  `${shell.product}.app`,
+);
+
+function builtStamp(): string | null {
+  try {
+    return execFileSync(
+      "plutil",
+      [
+        "-extract",
+        "nativiumSourceStamp",
+        "raw",
+        path.join(built, "Info.plist"),
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
+  } catch {
+    return null;
+  }
+}
+
+const app =
+  shell.stamp != null && builtStamp() === shell.stamp
+    ? built
+    : await buildIosDevApp(shell);
+try {
+  simctl(["install", device, app]);
+} catch (error) {
+  if (!String(error).includes("Connection interrupted")) throw error;
+  simctl(["bootstatus", device, "-b"]);
+  simctl(["install", device, app]);
+}

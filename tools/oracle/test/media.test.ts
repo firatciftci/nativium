@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { installWindow, render } from "@nativium/svelte/headless";
+import { installWindow } from "@nativium/core/headless";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { MEDIA_SCENARIOS, runMedia } from "#media";
 import { MEDIA_RECORDINGS } from "#media-recordings";
 import { phone, PHONE_ARGS, PHONE_META } from "#phone";
-import Empty from "./Empty.svelte";
+import { renderEmpty } from "./empty.ts";
 
 const ROOT = path.resolve(
   import.meta.dirname,
@@ -74,7 +74,7 @@ const chromiumServer = await chromium.launchServer({ args: PHONE_ARGS });
 const browser = await chromium.connect(chromiumServer.wsEndpoint());
 
 afterAll(async () => {
-  await chromiumServer.kill();
+  await chromiumServer.close();
   server.close();
 });
 
@@ -96,7 +96,7 @@ describe("media events match Chromium", () => {
     }, 30_000);
 
     it(`${name} in the headless host`, async () => {
-      const app = render(Empty);
+      const app = renderEmpty();
       const log = await runMedia([name, pathToFileURL(`${ROOT}/`).href]);
       await app.destroy();
       expect(normalize(log)).toEqual(expected);

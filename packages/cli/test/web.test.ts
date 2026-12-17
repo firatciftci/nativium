@@ -1,6 +1,5 @@
 import { Controller } from "@nativium/core/internal/dev";
 import { nativium } from "@nativium/vite";
-import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { afterAll, expect, it } from "vitest";
@@ -11,7 +10,7 @@ const server = await createServer({
   configFile: false,
   mode: "development",
   logLevel: "error",
-  plugins: [svelte(), nativium({ entry: "/main.js" })],
+  plugins: [nativium({ entry: "/main.js" })],
   server: { port: 0 },
 });
 await server.listen();
@@ -67,4 +66,24 @@ it("points a bare word that is an element's text at its text selector", async ()
   await expect(controller.drive("tap", ["Done"], "web")).rejects.toThrow(
     "no element matches Done, but an element has that exact text: select it with text=Done",
   );
+}, 60_000);
+
+it("taps an element inside an open shadow root, as on the devices", async () => {
+  await controller.drive(
+    "eval",
+    [
+      'const host = document.body.appendChild(document.createElement("div")); const button = host.attachShadow({ mode: "open" }).appendChild(document.createElement("button")); button.className = "inside"; button.textContent = "Inside"; button.addEventListener("click", () => { button.textContent = "Tapped"; })',
+    ],
+    "web",
+  );
+  await controller.drive("tap", [".inside"], "web");
+  expect(
+    await controller.drive(
+      "eval",
+      [
+        'document.querySelector("div").shadowRoot.querySelector(".inside").textContent',
+      ],
+      "web",
+    ),
+  ).toBe("Tapped");
 }, 60_000);

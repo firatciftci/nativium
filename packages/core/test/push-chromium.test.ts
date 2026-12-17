@@ -1,7 +1,6 @@
 import type { Buffer } from "node:buffer";
 import type { AddressInfo } from "node:net";
 import { sendNotification } from "@nativium/push";
-import { render } from "@nativium/svelte/headless";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
@@ -10,7 +9,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
 import { afterAll, expect, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 const post = (value) => self.clients.matchAll().then((list) => list[0]?.postMessage(value));
@@ -167,7 +167,7 @@ async function compare(isGranted: boolean): Promise<void> {
   await page.goto(`${origin}/`);
   const expected = await page.evaluate(probe, KEY);
   await page.close();
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   if (isGranted) app.permissions.set("notifications", "granted");
   try {
     expect(await probe(KEY)).toEqual(expected);
@@ -182,7 +182,7 @@ it("checks push subscriptions and push events as Chrome on Android does", async 
 }, 30_000);
 
 it("subscribes, delivers encrypted pushes to the worker, and unsubscribes", async () => {
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   app.permissions.set("notifications", "granted");
   try {
     const container = navigator.serviceWorker;
@@ -255,7 +255,7 @@ it("subscribes, delivers encrypted pushes to the worker, and unsubscribes", asyn
 }, 30_000);
 
 it("shows Chrome's generic notification when a hidden app's pushes run out of budget", async () => {
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   app.permissions.set("notifications", "granted");
   try {
     const container = navigator.serviceWorker;
@@ -297,7 +297,7 @@ it("shows Chrome's generic notification when a hidden app's pushes run out of bu
 }, 30_000);
 
 it("receives a push that @nativium/push sends to an apns: endpoint", async () => {
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   app.permissions.set("notifications", "granted");
   const apns = createHttp2Server();
   apns.on("request", (request, response) => {

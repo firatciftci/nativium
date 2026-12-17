@@ -1,0 +1,285 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 08:16:19 -0500
+Subject: [PATCH] Show where eval code came from in stack traces, as V8 does
+
+---
+ include/hermes/VM/JSError.h        |  5 ++
+ include/hermes/VM/RuntimeModule.h  | 11 ++++
+ lib/VM/JSError.cpp                 | 89 ++++++++++++++++++++++++++++++
+ lib/VM/Runtime.cpp                 |  2 +
+ test/hermes/stack-eval-frames.js   | 55 ++++++++++++++++++
+ test/hermes/stacktrace.js          |  2 +-
+ test/hermes/truncate-long-stack.js |  2 +-
+ 7 files changed, 164 insertions(+), 2 deletions(-)
+ create mode 100644 test/hermes/stack-eval-frames.js
+
+diff --git a/include/hermes/VM/JSError.h b/include/hermes/VM/JSError.h
+index 3ab8591e..e6ea4523 100644
+--- a/include/hermes/VM/JSError.h
++++ b/include/hermes/VM/JSError.h
+@@ -143,6 +143,11 @@ class JSError final : public JSObject {
+       uint32_t bytecodeOffset);
+ 
+   /// \return the name of the function at \p index.
++  /// \return where V8 says code that the innermost JavaScript frame is
++  /// evaluating now came from, as in "eval at f (app.js:3:7)", or an empty
++  /// string if there is no JavaScript frame. Never runs JavaScript.
++  static std::u16string evalOrigin(Runtime &runtime);
++
+   static Handle<StringPrimitive> getFunctionNameAtIndex(
+       Runtime &runtime,
+       Handle<JSError> selfHandle,
+diff --git a/include/hermes/VM/RuntimeModule.h b/include/hermes/VM/RuntimeModule.h
+index 5cef6dae..af5b9af3 100644
+--- a/include/hermes/VM/RuntimeModule.h
++++ b/include/hermes/VM/RuntimeModule.h
+@@ -164,6 +164,10 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
+   /// The sourceURL set explicitly for the module, or empty if none.
+   std::string sourceURL_{};
+ 
++  /// For eval code, where V8 says the code came from ("eval at f
++  /// (app.js:3:7)"), or empty.
++  std::u16string evalOrigin_{};
++
+   /// The scriptID assigned to this RuntimeModule.
+   /// If this RuntimeModule is lazy, its scriptID matches its lazy root's
+   /// scriptID.
+@@ -367,6 +371,13 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
+     return sourceURL_;
+   }
+ 
++  const std::u16string &getEvalOrigin() const {
++    return evalOrigin_;
++  }
++  void setEvalOrigin(std::u16string &&origin) {
++    evalOrigin_ = std::move(origin);
++  }
++
+   /// \return whether this module hides its epilogue from
+   /// Runtime.getEpilogues().
+   bool hidesEpilogue() const {
+diff --git a/lib/VM/JSError.cpp b/lib/VM/JSError.cpp
+index 666fb3db..92cb1e5f 100644
+--- a/lib/VM/JSError.cpp
++++ b/lib/VM/JSError.cpp
+@@ -802,10 +802,20 @@ static Handle<PropStorage> getCallStackFrameKinds(
+             value.isString() ? value.getString()
+                              : runtime.getStringPrimFromSymbolID(
+                                    codeBlock->getNameMayAllocate()));
++        bool evalCode = codeBlock->getRuntimeModule()->isEvalCode();
++        // V8 names the function that new Function makes, and any function
++        // in eval code without a name, "eval".
++        if (evalCode &&
++            own->equals(runtime.getPredefinedString(Predefined::anonymous)))
++          return runtime.makeHandle(
++              runtime.getPredefinedString(Predefined::eval));
+         if (own->getStringLength() > 0 && !isAnonymousLabel(own.get()))
+           return own;
+         if (auto *inferred = stackName(runtime, codeBlock))
+           return runtime.makeHandle(inferred);
++        if (evalCode)
++          return runtime.makeHandle(
++              runtime.getPredefinedString(Predefined::eval));
+         return Runtime::makeNullHandle<StringPrimitive>();
+       }();
+       bool globalCode = codeBlock->getFunctionID() ==
+@@ -850,6 +860,8 @@ static Handle<PropStorage> getCallStackFrameKinds(
+         // script's global code.
+         kind = HermesValue::encodeStringValue(
+             runtime.getPredefinedString(Predefined::emptyString));
++      } else {
++        kind = name.getHermesValue();
+       }
+     } else {
+       kind = HermesValue::encodeUndefinedValue();
+@@ -1035,6 +1047,77 @@ OptValue<hbc::DebugSourceLocation> JSError::getDebugInfo(
+       ->getLocationForAddress(offset.getValue(), bytecodeOffset);
+ }
+ 
++std::u16string JSError::evalOrigin(Runtime &runtime) {
++  const StackFramePtr framesEnd = *runtime.getStackFrames().end();
++  CodeBlock *codeBlock = nullptr;
++  uint32_t offset = 0;
++  const PinnedHermesValue *callee = nullptr;
++  bool top = true;
++  for (StackFramePtr cf : runtime.getStackFrames()) {
++    if (top) {
++      top = false;
++      if (CodeBlock *current = cf.getCalleeCodeBlock()) {
++        codeBlock = current;
++        offset = current->getOffsetOf(runtime.getCurrentIP());
++        callee = &cf.getCalleeClosureOrCBRef();
++        break;
++      }
++    }
++    StackFramePtr prev = cf->getPreviousFrame();
++    if (prev == framesEnd)
++      break;
++    CodeBlock *caller = prev->getCalleeCodeBlock();
++    if (caller && cf.getSavedIP()) {
++      codeBlock = caller;
++      offset = caller->getOffsetOf(cf.getSavedIP());
++      callee = &prev->getCalleeClosureOrCBRef();
++      break;
++    }
++  }
++  if (!codeBlock)
++    return {};
++
++  std::u16string origin = u"eval at ";
++  RuntimeModule *module = codeBlock->getRuntimeModule();
++  StringPrimitive *name = codeBlock->getFunctionID() ==
++          module->getBytecode()->getGlobalFunctionIndex()
++      ? nullptr
++      : callableName(runtime, *callee);
++  if (name) {
++    SmallU16String<32> chars;
++    name->appendUTF16String(chars);
++    origin.append(chars.begin(), chars.end());
++  } else {
++    origin.append(u"<anonymous>");
++  }
++  if (!module->getEvalOrigin().empty()) {
++    // Eval code that came from eval code names the inner code's sourceURL
++    // if it has one, else where the inner code came from.
++    std::string sourceURL;
++    if (OptValue<hbc::DebugSourceLocation> location =
++            codeBlock->getSourceLocation(offset))
++      sourceURL =
++          module->getBytecode()->getDebugInfo()->getUTF8FilenameByID(
++              location->filenameId);
++    origin.append(u" (");
++    if (sourceURL.empty())
++      origin.append(module->getEvalOrigin());
++    else
++      convertUTF8WithSurrogatesToUTF16(
++          std::back_inserter(origin),
++          sourceURL.data(),
++          sourceURL.data() + sourceURL.size());
++    origin.push_back(u')');
++    return origin;
++  }
++  llvh::DenseMap<const CodeBlock *, uint32_t> virtualOffsetCache;
++  BytecodeStackTraceInfo frame(codeBlock, offset);
++  SmallU16String<32> location;
++  appendBytecodeFrame(virtualOffsetCache, &frame, location);
++  origin.append(location.begin(), location.end());
++  return origin;
++}
++
+ Handle<StringPrimitive> JSError::getFunctionNameAtIndex(
+     Runtime &runtime,
+     Handle<JSError> selfHandle,
+@@ -1303,6 +1386,12 @@ void JSError::appendBytecodeFrame(
+     std::string utf8Filename =
+         runtimeModule->getBytecode()->getDebugInfo()->getUTF8FilenameByID(
+             location->filenameId);
++    if (utf8Filename.empty() && !runtimeModule->getEvalOrigin().empty()) {
++      // V8 places eval code at where it came from.
++      const std::u16string &origin = runtimeModule->getEvalOrigin();
++      stack.append(llvh::ArrayRef<char16_t>(origin.data(), origin.size()));
++      stack.append(u", <anonymous>");
++    }
+     convertUTF8WithSurrogatesToUTF16(
+         std::back_inserter(stack),
+         utf8Filename.data(),
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index d80c66fd..e0bdf48a 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -1213,6 +1213,8 @@ CallResult<HermesValue> Runtime::runBytecode(
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto runtimeModule = *runtimeModuleRes;
++  if (flags.evalCode)
++    runtimeModule->setEvalOrigin(JSError::evalOrigin(*this));
+   if (flags.evalCode) {
+     if (const CodeBlock *caller = getCurrentFrame().getCalleeCodeBlock()) {
+       runtimeModule->setLexicalScriptID(
+diff --git a/test/hermes/stack-eval-frames.js b/test/hermes/stack-eval-frames.js
+new file mode 100644
+index 00000000..516022d5
+--- /dev/null
++++ b/test/hermes/stack-eval-frames.js
+@@ -0,0 +1,55 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O -fno-inline %s 2>/dev/null | %FileCheck --match-full-lines %s
++
++// Frames of eval and new Function code say where the code came from, and the
++// expected output is Chromium's, with the script's own location as F.
++var __out = [];
++function __s(st, n) { return st.split("\n").slice(1, 1 + n).map(function (l) { return l.trim().replace(/[^ (]*\/[^ :)]*/g, "F"); }).join(" | "); }
++__out.push("top direct: " + __s(eval("new Error('a').stack"), 2));
++__out.push("top indirect: " + __s((0, eval)("new Error('b').stack"), 2));
++(function () {
++  var out = __out;
++  function f() { return eval("new Error('x').stack"); }
++  out.push("direct: " + __s(f(), 2));
++  function g() { return (0, eval)("new Error('y').stack"); }
++  out.push("indirect: " + __s(g(), 2));
++  var h = new Function("a", "b", "return new Error('z').stack");
++  out.push("function: " + __s(h(), 2));
++  function k() { return eval("(function inner() { return new Error('w').stack; })()"); }
++  out.push("nested: " + __s(k(), 3));
++  function m() { return eval("eval('new Error(1).stack')"); }
++  out.push("eval in eval: " + __s(m(), 3));
++  var o = {}; o.meth = function () { return eval("new Error('q').stack"); };
++  out.push("member caller: " + __s(o.meth(), 2));
++  var o2 = { named() { return eval("new Error('r').stack"); } };
++  out.push("method caller: " + __s(o2.named(), 2));
++  function n() { return new Function("return (function () { return new Error('s').stack; })()")(); }
++  out.push("function inner: " + __s(n(), 3));
++  function p() { return eval("function decl() { return new Error('t').stack; } decl()"); }
++  out.push("eval decl: " + __s(p(), 3));
++  function q() { return eval("new Error('u').stack\n//# sourceURL=named.js"); }
++  out.push("source url: " + __s(q(), 2));
++  function r() { return eval("function inner2() { return eval('new Error(3).stack'); }\ninner2()\n//# sourceURL=outer.js"); }
++  out.push("source url outer: " + __s(r(), 3));
++})();
++if (typeof print === "function") for (var line of __out) print(line);
++
++// CHECK: top direct: at eval (eval at <anonymous> (F:14:33), <anonymous>:1:1) | at F:14:33
++// CHECK-NEXT: top indirect: at eval (eval at <anonymous> (F:15:44), <anonymous>:1:1) | at eval (<anonymous>)
++// CHECK-NEXT: direct: at eval (eval at f (F:18:25), <anonymous>:1:1) | at f (F:18:25)
++// CHECK-NEXT: indirect: at eval (eval at g (F:20:34), <anonymous>:1:1) | at eval (<anonymous>)
++// CHECK-NEXT: function: at eval (eval at <anonymous> (F:22:11), <anonymous>:3:8) | at F:23:31
++// CHECK-NEXT: nested: at inner (eval at k (F:24:25), <anonymous>:1:28) | at eval (eval at k (F:24:25), <anonymous>:1:52) | at k (F:24:25)
++// CHECK-NEXT: eval in eval: at eval (eval at <anonymous> (eval at m (F:26:25)), <anonymous>:1:1) | at eval (eval at m (F:26:25), <anonymous>:1:1) | at m (F:26:25)
++// CHECK-NEXT: member caller: at eval (eval at o.meth (F:28:45), <anonymous>:1:1) | at o.meth (F:28:45)
++// CHECK-NEXT: method caller: at eval (eval at named (F:30:31), <anonymous>:1:1) | at Object.named (F:30:31)
++// CHECK-NEXT: function inner: at eval (eval at n (F:32:25), <anonymous>:3:30) | at eval (eval at n (F:32:25), <anonymous>:3:54) | at n (F:32:96)
++// CHECK-NEXT: eval decl: at decl (eval at p (F:34:25), <anonymous>:1:26) | at eval (eval at p (F:34:25), <anonymous>:1:50) | at p (F:34:25)
++// CHECK-NEXT: source url: at eval (named.js:1:1) | at q (F:36:25)
++// CHECK-NEXT: source url outer: at eval (eval at inner2 (outer.js), <anonymous>:1:1) | at inner2 (outer.js:1:28) | at eval (outer.js:2:1)
+diff --git a/test/hermes/stacktrace.js b/test/hermes/stacktrace.js
+index c2b5bc74..2fbae2be 100644
+--- a/test/hermes/stacktrace.js
++++ b/test/hermes/stacktrace.js
+@@ -49,7 +49,7 @@ try {
+ 
+ //CHECK-LABEL: Error: EvalTest
+ //CHECK-NEXT:    at throwit ({{.*}}stacktrace.js:43:28)
+-//CHECK-NEXT:    at eval (:1:1)
++//CHECK-NEXT:    at eval (eval at <anonymous> ({{.*}}stacktrace.js:45:3), <anonymous>:1:1)
+ //CHECK-NEXT:    at {{.*}}stacktrace.js:45:3
+ 
+ function runAndPrint(f) {
+diff --git a/test/hermes/truncate-long-stack.js b/test/hermes/truncate-long-stack.js
+index c1917ebc..79ebef29 100644
+--- a/test/hermes/truncate-long-stack.js
++++ b/test/hermes/truncate-long-stack.js
+@@ -33,6 +33,6 @@ try {
+ //CHECK-NEXT: at Array.foo101
+ //CHECK-NEXT: at Array.foo102
+ //CHECK:      at Array.foo148
+-//CHECK-NEXT: at Array.foo149
++//CHECK-NEXT: at Array.foo149 {{.*}}
+ //CHECK-NEXT: at {{.*}}truncate-long-stack.js:{{[0-9]+}}:{{[0-9]+}}
+ //CHECK-NEXT: end

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#123456" />
+    <base href="/base/" />
+    <title>%VITE_HEAD_TITLE%</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/head.css" />
+    <style>
+      .styled {
+        color: #654321;
+      }
+    </style>
+    <script>
+      window.headOrder = [
+        getComputedStyle(document.documentElement).getPropertyValue("--linked"),
+        document.querySelectorAll("style").length,
+        document.querySelector('script[src="/main.js"]') == null,
+        document.title,
+        document.baseURI.endsWith("/base/"),
+      ];
+    </script>
+    <script type="module" src="/main.js"></script>
+  </head>
+  <body>
+    <p class="linked">Linked</p>
+    <p class="styled">Styled</p>
+  </body>
+</html>

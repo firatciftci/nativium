@@ -221,7 +221,6 @@ const DESCRIPTOR_RULES = new Set([
   "CSSFontFaceRule",
   "CSSPropertyRule",
   "CSSCounterStyleRule",
-  "CSSPositionTryRule",
   "CSSFontPaletteValuesRule",
   "CSSFontFeatureValuesRule",
 ]);
@@ -235,6 +234,23 @@ function serialize(items: Array<Entry>): string {
     .join(" ");
 }
 
+export const POSITION_TRY_PROPERTIES = new Set(
+  "align-self block-size bottom height inline-size inset inset-block inset-block-end inset-block-start inset-inline inset-inline-end inset-inline-start justify-self left margin margin-block margin-block-end margin-block-start margin-bottom margin-inline margin-inline-end margin-inline-start margin-left margin-right margin-top max-block-size max-height max-inline-size max-width min-block-size min-height min-inline-size min-width place-self position-anchor position-area right top width".split(
+    " ",
+  ),
+);
+
+function isPositionTry(style: CSSStyleDeclaration): boolean {
+  return stateOf(style).parentRule?.constructor.name === "CSSPositionTryRule";
+}
+
+function isAllowed(style: CSSStyleDeclaration, name: string): boolean {
+  return (
+    resolve(name) != null &&
+    (!isPositionTry(style) || POSITION_TRY_PROPERTIES.has(name))
+  );
+}
+
 function isRaw(style: CSSStyleDeclaration): boolean {
   const rule = stateOf(style).parentRule;
   return (
@@ -245,7 +261,9 @@ function isRaw(style: CSSStyleDeclaration): boolean {
 
 function nameOf(style: CSSStyleDeclaration, name: string): string | null {
   const key = normalizeName(name);
-  return isRaw(style) ? key : (resolve(key)?.name ?? null);
+  if (isRaw(style)) return key;
+  const resolved = resolve(key)?.name;
+  return resolved != null && isAllowed(style, resolved) ? resolved : null;
 }
 
 const parsing = { isQuirks: false };
@@ -295,11 +313,11 @@ function ask(
       host.animations(
         JSON.stringify({ ...request, op: "cssom", action: "descriptor" }),
       ),
-    ) as { value: string | null };
+    ) as { name: string | null; value: string | null };
     return fallback(
-      answer.value == null
+      answer.name == null || answer.value == null
         ? { ...request, action: "keep" }
-        : { ...request, value: answer.value },
+        : { ...request, name: answer.name, value: answer.value },
     );
   }
   if (isRaw(style)) return fallback(request);
@@ -341,17 +359,22 @@ function blockOf(
   const all = answer.items as Array<Entry>;
   const items = isRaw(style)
     ? all
-    : all.filter(([name]) => resolve(name) != null);
+    : all.filter(([name]) => isAllowed(style, name));
   return {
     text: items.length === all.length ? String(answer.text) : serialize(items),
     items,
   };
 }
 
+function blockKey(style: CSSStyleDeclaration, source: string): string {
+  const mode = isQuirky(style) ? "quirks" : "";
+  return `${mode}\0${isPositionTry(style) ? "try" : ""}\0${source}`;
+}
+
 function parsed(style: CSSStyleDeclaration, source: string): Block {
   if (isRaw(style))
     return blockOf(style, ask(style, { action: "parse", text: source }));
-  const key = isQuirky(style) ? `quirks\0${source}` : source;
+  const key = blockKey(style, source);
   const found = blocks.get(key);
   if (found != null) return found;
   if (blocks.size > 1024) blocks.clear();
@@ -500,7 +523,7 @@ function change(
   const answer = ask(style, { ...request, items: current.items });
   const block = blockOf(style, answer);
   if (block.text !== current.text) {
-    if (!isRaw(style)) blocks.set(block.text, block);
+    if (!isRaw(style)) blocks.set(blockKey(style, block.text), block);
     stateOf(style).source?.write(block.text);
   }
   return answer;
@@ -596,7 +619,12 @@ export class CSSStyleDeclaration {
       : "";
   }
 
-  setProperty(name: string, value: unknown, priority = ""): void {
+  setProperty(
+    name: string,
+    value: unknown,
+    priority = "",
+    parseError?: unknown,
+  ): void {
     if (stateOf(this).computed != null)
       throw readOnly(executing("setProperty"), name);
     const key = nameOf(this, name);
@@ -612,6 +640,7 @@ export class CSSStyleDeclaration {
       name: key,
       value: text,
       important: priority !== "",
+      parsing: parseError !== undefined,
     });
   }
 

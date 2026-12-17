@@ -23,10 +23,12 @@ export function idl(
   name = type.name,
 ): void {
   const { prototype } = type;
-  for (const target of [prototype, type])
+  for (const [target, skipped] of [
+    [prototype, ["constructor"]],
+    [type, ["length", "name", "prototype"]],
+  ] satisfies Array<[object, Array<string>]>)
     for (const key of Object.getOwnPropertyNames(target)) {
-      if (["constructor", "length", "name", "prototype"].includes(key))
-        continue;
+      if (skipped.includes(key)) continue;
       const descriptor = Object.getOwnPropertyDescriptor(target, key);
       if (descriptor?.configurable === true)
         Object.defineProperty(target, key, { ...descriptor, enumerable: true });
@@ -155,6 +157,7 @@ ReadableStreamDefaultReader:1 ReportingObserver:1 Request:1 ResizeObserver:1
 Response:0 Sanitizer:0 ScrollTimeline:0 SecurityPolicyViolationEvent:1
 SharedWorker:1 SpeechGrammar:0 SpeechGrammarList:0 SpeechRecognition:0
 SpeechRecognitionErrorEvent:1 SpeechRecognitionEvent:1
+SpeechRecognitionPhrase:1
 SpeechSynthesisErrorEvent:2 SpeechSynthesisEvent:2
 SpeechSynthesisUtterance:0 StaticRange:1 StereoPannerNode:1 StorageEvent:1
 SubmitEvent:1 TaskController:0 TaskPriorityChangeEvent:2 Text:0
@@ -184,7 +187,7 @@ Attr AudioDestinationNode AudioListener AudioNode AudioParam AudioParamMap
 AudioScheduledSourceNode AudioSinkInfo BackgroundFetchManager
 BackgroundFetchRecord BackgroundFetchRegistration BarProp BaseAudioContext
 BeforeUnloadEvent BluetoothUUID BrowserCaptureMediaStreamTrack CDATASection
-CSPViolationReportBody CSSAnimation CSSConditionRule CSSContainerRule
+CSPViolationReportBody Clipboard CSSAnimation CSSConditionRule CSSContainerRule
 CSSCounterStyleRule CSSFontFaceRule CSSFontFeatureValuesRule
 CSSFontPaletteValuesRule CSSFunctionDeclarations CSSFunctionDescriptors
 CSSFunctionRule CSSGroupingRule CSSImageValue CSSImportRule CSSKeyframeRule
@@ -201,6 +204,8 @@ DOMImplementation DOMRectList DOMStringList DOMStringMap DOMTokenList
 DataTransferItem DataTransferItemList DelegatedInkTrailPresenter
 DocumentType Element ElementImage ElementInternals EventCounts External
 FeaturePolicy Fence FencedFrameConfig FileList FontFaceSet FragmentDirective
+FileSystemDirectoryHandle FileSystemFileHandle FileSystemHandle
+FileSystemSyncAccessHandle FileSystemWritableFileStream
 Gamepad GamepadButton GamepadHapticActuator Geolocation
 GeolocationCoordinates GeolocationPosition GeolocationPositionError
 HTMLAllCollection HTMLCameraElement HTMLCollection HTMLDocument
@@ -216,6 +221,7 @@ MathMLElement MediaCapabilities MediaError MediaList MediaQueryList
 MediaSession MediaSourceHandle MediaStreamTrack MediaStreamTrackAudioStats
 MediaStreamTrackVideoStats MessagePort MimeType MimeTypeArray MutationRecord
 NamedNodeMap Navigation NavigationActivation NavigationDestination
+NavigationPreloadManager
 NavigationHistoryEntry NavigationPrecommitController NavigationTransition
 Navigator NavigatorUAData NetworkInformation Node NodeIterator NodeList
 NodeRange NotRestoredReasonDetails NotRestoredReasons
@@ -262,6 +268,7 @@ SVGSwitchElement SVGSymbolElement SVGTSpanElement SVGTextContentElement
 SVGTextElement SVGTextPathElement SVGTextPositioningElement SVGTitleElement
 SVGTransform SVGTransformList SVGUnitTypes SVGUseElement SVGViewElement
 Scheduler Scheduling Screen ScreenOrientation ScriptProcessorNode Selection
+ServiceWorker ServiceWorkerContainer ServiceWorkerRegistration
 ShadowRoot SnapEvent SourceBuffer SourceBufferList SpeechSynthesis
 SpeechSynthesisVoice Storage StorageManager StylePropertyMap
 StylePropertyMapReadOnly StyleSheet StyleSheetList Subscriber SubtleCrypto
@@ -271,7 +278,7 @@ TimelineTriggerRangeList TouchList TransformStreamDefaultController
 TreeWalker TrustedHTML TrustedHTMLParserOptions TrustedScript
 TrustedScriptURL TrustedTypePolicy TrustedTypePolicyFactory UserActivation
 ValidityState VideoPlaybackQuality ViewTransition ViewTransitionTypeSet
-Viewport VisibilityStateEntry VisualViewport WebGL2RenderingContext
+Viewport VirtualKeyboard VisibilityStateEntry VisualViewport WebGL2RenderingContext
 WebGLActiveInfo WebGLBuffer WebGLFramebuffer WebGLObject WebGLProgram
 WebGLQuery WebGLRenderbuffer WebGLRenderingContext WebGLSampler WebGLShader
 WebGLShaderPrecisionFormat WebGLSync WebGLTexture WebGLTransformFeedback

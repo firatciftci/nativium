@@ -2,9 +2,11 @@
 mod math;
 mod resolve;
 pub(crate) mod sys;
+mod units;
 
 pub use math::MaybeMath;
 pub use resolve::{MaybeResolve, ResolveOrZero};
+pub use units::{layout_units, percent, set_layout_units};
 
 #[cfg(feature = "grid")]
 mod front_back_vec_builder;

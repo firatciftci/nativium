@@ -69,6 +69,7 @@ function abiSizes(apk: string): Record<string, number> {
 const UNITS = [
   ["WebAssembly", "wasmtime"],
   ["WebRTC", "nativium-webrtc-network"],
+  ["MediaRecorder", "crates/recorder"],
 ] as const;
 
 function unitFiles(directory: string): Map<string, Array<[string, number]>> {

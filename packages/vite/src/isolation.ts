@@ -72,3 +72,13 @@ export function securityPolicies(
   }
   return policies;
 }
+
+export function reportingEndpoints(
+  headers: Map<string, OutgoingHttpHeaders[string]>,
+): string {
+  const value = headers.get("reporting-endpoints");
+  return (Array.isArray(value) ? value : [value])
+    .filter((text) => text != null)
+    .map(String)
+    .join(", ");
+}

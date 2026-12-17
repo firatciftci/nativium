@@ -6,10 +6,15 @@ import type {
 } from "@nativium/vite/integration";
 import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
-import { ROUTES } from "@nativium/core/internal/build";
+import {
+  PART_FAMILIES,
+  PARTS_PATH,
+  ROUTES,
+} from "@nativium/core/internal/build";
 import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
 import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
 import { findIntegrations } from "@nativium/vite/internal/integrations";
+import { WEB_OUT_DIR } from "@nativium/vite/internal/plugins";
 import {
   appendFileSync,
   existsSync,
@@ -18,7 +23,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -63,9 +67,11 @@ const ICON = fileURLToPath(new URL("../assets/icon.png", import.meta.url));
 const SPLASH = fileURLToPath(new URL("../assets/splash.png", import.meta.url));
 const PLUGIN = "nativium:native";
 const HERMESC: Partial<Record<string, string>> = {
-  darwin: "osx-bin/hermesc",
-  linux: "linux64-bin/hermesc",
-  win32: "win64-bin/hermesc.exe",
+  "darwin-arm64": "osx-bin/hermesc",
+  "darwin-x64": "osx-bin/hermesc",
+  "linux-x64": "linux64-bin/hermesc",
+  "win32-x64": "win64-bin/hermesc.exe",
+  "win32-arm64": "win-arm64-bin/hermesc.exe",
 };
 
 function slug(name: string): string {
@@ -94,25 +100,24 @@ function buildNumber(version: string): number {
 const hermesCheckouts = new Set<string>();
 
 export function hermesc(): string {
-  const bin = HERMESC[process.platform];
-  if (bin == null)
-    throw new Error(`hermesc has no build for ${process.platform}`);
+  const platform = `${process.platform}-${process.arch}`;
+  const bin = HERMESC[platform];
+  if (bin == null) throw new Error(`hermesc has no build for ${platform}`);
   const { checkout } = host("android");
   if (checkout != null && !hermesCheckouts.has(checkout)) {
     installHermes(checkout);
     hermesCheckouts.add(checkout);
   }
   const own = fileURLToPath(new URL(`../hermesc/${bin}`, import.meta.url));
-  if (existsSync(own)) return own;
-  const require = createRequire(import.meta.url);
-  return path.join(
-    path.dirname(require.resolve("hermes-compiler/package.json")),
-    "hermesc",
-    bin,
-  );
+  if (!existsSync(own))
+    throw new Error(
+      `hermesc for ${platform} isn't installed at ${own}; a Mac's pnpm hermes builds it`,
+    );
+  return own;
 }
 
 const WORKERS = "__nativium/workers.json";
+const CHUNKS = "__nativium/chunks";
 
 function compileFile(source: string, flags: Array<string>): void {
   const output = source.replace(/\.m?js$/, ".hbc");
@@ -159,6 +164,10 @@ function prepend(bundle: string, code: string): void {
 
 export function compile(bundle: string): void {
   compileFile(path.join(bundle, "main.js"), []);
+  const chunks = path.join(bundle, CHUNKS);
+  if (existsSync(chunks))
+    for (const file of readdirSync(chunks))
+      if (file.endsWith(".js")) compileFile(path.join(chunks, file), []);
   const intl = path.join(bundle, "intl.js");
   if (existsSync(intl)) compileFile(intl, []);
   const manifest = path.join(bundle, WORKERS);
@@ -255,15 +264,18 @@ async function buildVite(
         {
           name: "nativium:out-dir",
           enforce: "post",
-          config: (config) => ({
-            environments: {
-              ...(config.build?.outDir == null &&
-                config.environments?.client?.build?.outDir == null && {
-                  client: { build: { outDir: path.join(outDir, "web") } },
-                }),
-              native: { build: { outDir: path.join(outDir, "native") } },
-            },
-          }),
+          config: (config) => {
+            const web = config.environments?.client?.build?.outDir;
+            return {
+              environments: {
+                ...(config.build?.outDir == null &&
+                  (web == null || web === WEB_OUT_DIR) && {
+                    client: { build: { outDir: path.join(outDir, "web") } },
+                  }),
+                native: { build: { outDir: path.join(outDir, "native") } },
+              },
+            };
+          },
         },
       ],
     }),
@@ -282,7 +294,13 @@ export async function bundleApp(
     hasDriver = false,
     hasBytecode = true,
     outDir,
-  }: { hasDriver?: boolean; hasBytecode?: boolean; outDir?: string } = {},
+    origin: originOverride,
+  }: {
+    hasDriver?: boolean;
+    hasBytecode?: boolean;
+    outDir?: string;
+    origin?: string;
+  } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
   const integrations = await findIntegrations(path.resolve(root));
@@ -297,7 +315,11 @@ export async function bundleApp(
   const capabilities = JSON.parse(
     readFileSync(path.join(built.root, CAPABILITIES_FILE), "utf8"),
   ) as Capabilities;
-  const origin = (options.origin ?? "https://localhost").replace(/\/+$/, "");
+  const origin = (
+    originOverride ??
+    options.origin ??
+    "https://localhost"
+  ).replace(/\/+$/, "");
   const manifestFile = findManifest(root);
   const web = manifestFile == null ? null : webApp(manifestFile, origin);
   const linked = link(root, {
@@ -327,6 +349,9 @@ export async function bundleApp(
     path.join(bundle, "main.js"),
     '\n;globalThis[Symbol.for("nativium.started")]?.();\n',
   );
+  for (const [name, family] of Object.entries(PART_FAMILIES))
+    if (!linked.families.includes(family))
+      rmSync(path.join(bundle, PARTS_PATH, `${name}.js`), { force: true });
   if (hasBytecode) compile(bundle);
   writeBundleManifest(bundle, runtimeVersion(linked));
   const manifest = JSON.parse(

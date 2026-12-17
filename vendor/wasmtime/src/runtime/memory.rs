@@ -15,6 +15,8 @@ use core::time::Duration;
 use wasmtime_environ::{DefinedMemoryIndex, MemoryTunables};
 
 pub use crate::runtime::vm::WaitResult;
+#[cfg(feature = "threads")]
+pub use crate::runtime::vm::{AtomicsHooks, set_atomics_hooks};
 
 /// Error for out of bounds [`Memory`] access.
 #[derive(Debug)]

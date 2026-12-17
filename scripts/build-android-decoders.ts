@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { lockDirectory } from "#cli/hosts";
 
 const [outDir, ...abis] = process.argv.slice(2);
 if (outDir == null || abis.length === 0)
@@ -79,6 +80,9 @@ const sources = path.join(
   "src",
 );
 
+mkdirSync(path.dirname(cache), { recursive: true });
+process.on("exit", lockDirectory(path.dirname(cache)));
+
 async function download(url: string): Promise<Buffer> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
@@ -101,23 +105,17 @@ async function unpack(
   if (digest !== sha256)
     throw new Error(`${url}: SHA-256 ${digest}, expected ${sha256}`);
   writeFileSync(archive, bytes);
-  execFileSync("tar", ["-xf", archive, "-C", partial, "--strip-components=1"]);
+  execFileSync(
+    "tar",
+    ["-xf", `../${path.basename(archive)}`, "--strip-components=1"],
+    { cwd: partial },
+  );
   rmSync(archive);
   cpSync(partial, directory, { recursive: true });
   rmSync(partial, { recursive: true });
   return directory;
 }
 
-const libvpx = await unpack(
-  `libvpx-${LIBVPX}`,
-  `https://github.com/webmproject/libvpx/archive/refs/tags/v${LIBVPX}.tar.gz`,
-  "1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a",
-);
-const dav1d = await unpack(
-  `dav1d-${DAV1D}`,
-  `https://downloads.videolan.org/pub/videolan/dav1d/${DAV1D}/dav1d-${DAV1D}.tar.xz`,
-  "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e",
-);
 const cpuFeatures = await unpack(
   `cpu_features-${CPU_FEATURES}`,
   `https://github.com/google/cpu_features/archive/refs/tags/v${CPU_FEATURES}.tar.gz`,
@@ -165,6 +163,11 @@ for (const abi of abis) {
     rmSync(build, { recursive: true, force: true });
     mkdirSync(build, { recursive: true });
     const env = { ...process.env, ...tools, CROSS: "" };
+    const libvpx = await unpack(
+      `libvpx-${LIBVPX}`,
+      `https://github.com/webmproject/libvpx/archive/refs/tags/v${LIBVPX}.tar.gz`,
+      "1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a",
+    );
     execFileSync(
       path.join(libvpx, "configure"),
       [
@@ -197,6 +200,11 @@ for (const abi of abis) {
   const build = path.join(cache, "build", `dav1d-${abi}`);
   rmSync(build, { recursive: true, force: true });
   mkdirSync(build, { recursive: true });
+  const dav1d = await unpack(
+    `dav1d-${DAV1D}`,
+    `https://downloads.videolan.org/pub/videolan/dav1d/${DAV1D}/dav1d-${DAV1D}.tar.xz`,
+    "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e",
+  );
   const crossFile = path.join(build, "cross.meson");
   writeFileSync(
     crossFile,

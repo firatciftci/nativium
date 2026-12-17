@@ -4,13 +4,12 @@ import {
   printing,
 } from "@nativium/core/internal/headless";
 import { elementById, flush } from "@nativium/core/internal/renderer";
-import { render } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
 import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { ahem } from "#ahem";
-import Empty from "./Empty.svelte";
+import { renderEmpty } from "./empty.ts";
 
 type Word = [page: number, text: string, x: number, y: number];
 
@@ -105,7 +104,7 @@ async function nativeWords(
   isFramed = false,
   script: () => void = () => {},
 ): Promise<Array<Word>> {
-  const app = render(Empty);
+  const app = renderEmpty();
   const style = document.createElement("style");
   const frame = document.createElement("iframe");
   if (isFramed) {
@@ -436,7 +435,7 @@ function withoutReturns(log: Array<string>): Array<string> {
 
 it("fires beforeprint and afterprint in each window as Chromium does", async () => {
   const expected = await tab.evaluate(events);
-  const app = render(Empty);
+  const app = renderEmpty();
   try {
     const log = await events();
     expect(withoutReturns(log)).toEqual(withoutReturns(expected));
@@ -562,7 +561,7 @@ function hex(pixels: Uint8Array): string {
 }
 
 async function nativeColors(): Promise<Array<string>> {
-  const app = render(Empty);
+  const app = renderEmpty();
   const { core } = internals(app);
   const style = document.createElement("style");
   style.textContent = `${BASE} ${COLOR_CSS}`;

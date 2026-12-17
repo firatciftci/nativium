@@ -160,6 +160,14 @@ export class FontFace {
     faceSlots.slot(this).stretch = String(value);
   }
 
+  get width(): string {
+    return faceSlots.slot(this).stretch;
+  }
+
+  set width(value: unknown) {
+    faceSlots.slot(this).stretch = String(value);
+  }
+
   get unicodeRange(): string {
     return faceSlots.slot(this).unicodeRange;
   }

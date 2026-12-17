@@ -2,6 +2,10 @@ const DEFAULT_PREFIX: usize = 2;
 const DEFAULT_SUFFIX: usize = 2;
 const DEFAULT_WORD: usize = 5;
 
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "android")),
+    allow(dead_code)
+)]
 struct Limits {
     word: usize,
     prefix: usize,
@@ -42,6 +46,10 @@ impl Limits {
     }
 }
 
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "android")),
+    allow(dead_code)
+)]
 fn should_hyphenate(word: &[u16], limits: &Limits, locale: &str) -> bool {
     if word.len() < limits.word {
         return false;

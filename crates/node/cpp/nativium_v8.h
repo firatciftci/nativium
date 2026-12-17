@@ -38,6 +38,9 @@ uint8_t *nativium_v8_growable_shared_data(const NativiumGrowableShared *buffer);
 bool nativium_v8_growable_shared_grow(const NativiumGrowableShared *buffer, size_t length);
 void nativium_v8_growable_shared_free(NativiumGrowableShared *buffer);
 
+int32_t nativium_v8_wait(uint8_t *address, uint64_t expected, bool is64, double timeout);
+int64_t nativium_v8_notify(uint8_t *address, uint32_t count);
+
 #ifdef __cplusplus
 }
 #endif

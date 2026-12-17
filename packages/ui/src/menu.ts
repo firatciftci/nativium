@@ -134,7 +134,7 @@ export class NvMenu extends Base {
       event.target instanceof Element
         ? event.target.closest<HTMLElement>(this.itemSelector())
         : null;
-    if (item == null || item.closest(OWNERS) !== this) return;
+    if (item?.closest(OWNERS) !== this) return;
     if (!isEnabled(item)) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -210,7 +210,7 @@ export class NvMenu extends Base {
     if (event.pointerType !== "mouse" || !(event.target instanceof Element))
       return;
     const item = event.target.closest<HTMLElement>(this.itemSelector());
-    if (item == null || item.closest(OWNERS) !== this) return;
+    if (item?.closest(OWNERS) !== this) return;
     item.focus();
     for (const submenu of this.querySelectorAll<
       HTMLElementTagNameMap["nv-menu"]

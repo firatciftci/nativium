@@ -1,4 +1,5 @@
 import type { BackgroundFetchBackend } from "./background-fetch-objects.ts";
+import type { CookieBackend } from "./cookie-subscriptions.ts";
 import type { NotificationRecord } from "./notification-objects.ts";
 import type { PushBackend } from "./push-objects.ts";
 import type { SyncBackend } from "./sync-objects.ts";
@@ -9,6 +10,10 @@ import {
   createBackgroundFetchManager,
 } from "./background-fetch-objects.ts";
 import { transferList } from "./clone.ts";
+import {
+  CookieStoreManager,
+  createCookieStoreManager,
+} from "./cookie-subscriptions.ts";
 import {
   dispatch,
   DOMException,
@@ -82,6 +87,7 @@ export type ServiceBackend = {
   push: PushBackend;
   sync: SyncBackend;
   backgroundFetch: BackgroundFetchBackend;
+  cookies: CookieBackend;
   isWorker?: boolean;
 };
 
@@ -183,6 +189,7 @@ const registrations = slotted<{
   sync: SyncManager;
   periodicSync: PeriodicSyncManager;
   backgroundFetch: BackgroundFetchManager;
+  cookies: CookieStoreManager;
 }>();
 
 export class ServiceWorkerRegistration extends EventTarget {
@@ -206,6 +213,7 @@ export class ServiceWorkerRegistration extends EventTarget {
         isActive,
         realm.backend.isWorker === true,
       ),
+      cookies: createCookieStoreManager(info.scope, realm.backend.cookies),
     });
   }
 
@@ -242,6 +250,10 @@ export class ServiceWorkerRegistration extends EventTarget {
 
   get backgroundFetch(): BackgroundFetchManager {
     return registrations.slot(this).backgroundFetch;
+  }
+
+  get cookies(): CookieStoreManager {
+    return registrations.slot(this).cookies;
   }
 
   get scope(): string {
@@ -298,16 +310,6 @@ export class ServiceWorkerRegistration extends EventTarget {
 }
 withEventHandlers(ServiceWorkerRegistration, ["updatefound"]);
 idl(ServiceWorkerRegistration);
-
-export function registrationScope(
-  registration: ServiceWorkerRegistration,
-): string {
-  return registrations.slot(registration).info.scope;
-}
-
-export function workerId(worker: ServiceWorker): number {
-  return workers.slot(worker).id;
-}
 
 export class ServiceRealm {
   readonly #workers = new Map<number, ServiceWorker>();
@@ -376,6 +378,7 @@ export function serviceObjects(): Record<string, unknown> {
     BackgroundFetchManager,
     BackgroundFetchRecord,
     BackgroundFetchRegistration,
+    CookieStoreManager,
     ServiceWorker,
     ServiceWorkerRegistration,
     NavigationPreloadManager,

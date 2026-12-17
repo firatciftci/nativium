@@ -10,8 +10,9 @@ import {
 } from "@nativium/core/internal/dev";
 import { nativeApi } from "@nativium/vite/integration";
 import { findRunner } from "@nativium/vite/internal/integrations";
-import { create } from "create-nativium";
+import { scaffold } from "create-nativium";
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -64,7 +65,7 @@ async function resolveTargets(
 }
 
 async function exit(): Promise<never> {
-  await new Promise((resolve) => process.stdout.write("", resolve));
+  if (process.stdout.writableNeedDrain) await once(process.stdout, "drain");
   process.exit(0);
 }
 
@@ -218,6 +219,9 @@ async function launchAndroid(
     "--es",
     "nativiumServer",
     url,
+    "--es",
+    "nativiumDevice",
+    device.name,
   ]);
 }
 
@@ -399,11 +403,8 @@ async function main(): Promise<number> {
       return exit();
     }
     case "create": {
-      const [directory] = rest;
-      if (directory == null)
-        throw new Error("usage: nativium create <directory>");
       process.stdout.write(
-        create(directory, {
+        scaffold(rest, {
           template: values.template,
           tailwind: values.tailwind,
           ui: values.ui,

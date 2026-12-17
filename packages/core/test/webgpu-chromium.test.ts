@@ -1,4 +1,3 @@
-import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,7 +7,8 @@ import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { headlessWebGPU } from "#headless-gl";
 import * as webgpu from "#web/parts/webgpu";
-import Canvas from "./fixtures/canvas/Canvas.svelte";
+import { launch } from "@nativium/core/headless";
+import Canvas from "./fixtures/Canvas.ts";
 
 installWindow();
 for (const name of ["GPUValidationError", "GPUPipelineError"] as const)
@@ -53,7 +53,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 async function workerCompute(): Promise<unknown> {
@@ -242,7 +242,7 @@ async function externalTextures(src: string): Promise<unknown> {
 }
 
 async function compare(scenario: () => Promise<unknown>): Promise<unknown> {
-  session.app = render(Canvas);
+  session.app = launch(Canvas);
   const expected: unknown = await page.evaluate(scenario);
   const actual: unknown = await scenario();
   expect(actual).toEqual(expected);
@@ -548,7 +548,7 @@ override scale: u32 = 3u;
   });
 
   it("runs a compute shader in a dedicated worker", async () => {
-    session.app = render(Canvas);
+    session.app = launch(Canvas);
     const source = `gpuWorker: ${workerCompute.toString()}`;
     const expected: unknown = await page.evaluate(async (text) => {
       const script = `self.onmessage = async () => { self.postMessage(await ({ ${text} }).gpuWorker()); };`;
@@ -578,7 +578,7 @@ override scale: u32 = 3u;
   });
 
   it("imports video frames as external textures", async () => {
-    session.app = render(Canvas);
+    session.app = launch(Canvas);
     const expected = (await page.evaluate(
       externalTextures,
       `${ORIGIN}clip.webm`,
@@ -824,9 +824,7 @@ var<immediate> values: Values;
           canvas.width = 4;
           canvas.height = 4;
           document.body.append(canvas);
-          const context = canvas.getContext(
-            "webgpu",
-          ) as GPUCanvasContext | null;
+          const context = canvas.getContext("webgpu");
           if (context == null) return null;
           context.configure({ device, format, alphaMode });
           const module = device.createShaderModule({

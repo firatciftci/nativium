@@ -78,7 +78,7 @@ Options:
 
 ## nativium create
 
-Creates a new app in the directory, which must be empty or missing. `pnpm create nativium` runs the same command.
+Creates a new app in the directory, which must be empty or missing. `nativium create module <directory>` creates a package with a native module instead (a spec, Swift, Kotlin, and web versions of the module, a fake, and a test). `pnpm create nativium` runs the same command.
 
 ```sh
 nativium create <directory>

@@ -15,6 +15,16 @@ import type { Matrix, Mode, Owner } from "./svg-types.ts";
 import { canDecode } from "./canvas.ts";
 import { SVG_NAMESPACE } from "./interfaces.ts";
 import { nodeList } from "./lists.ts";
+import { clockValue, offsetValue } from "./smil-timing.ts";
+import {
+  beginAt,
+  containerTime,
+  endAt,
+  isPaused,
+  pauseContainer,
+  seekContainer,
+  unpauseContainer,
+} from "./smil.ts";
 import {
   angle,
   angleText,
@@ -235,6 +245,7 @@ const FOCUS_GROUP = new Set([
   "menu",
   "menubar",
   "none",
+  "nowrap",
 ]);
 const RENDERED = new Set([
   "a",
@@ -1301,45 +1312,9 @@ function ctm(element: SNElement, from: SNElement | null): Matrix {
   return result == null ? IDENTITY : (result.slice(0, 6) as Matrix);
 }
 
-type Clock = { begin: number; paused: number | null };
-
-function clockOf(element: SNElement): Clock {
-  return cached(element, "clock", () => ({
-    begin: performance.now(),
-    paused: null,
-  }));
-}
-
-function seek(svg: SNElement, seconds: number): void {
-  if (!isOutermost(svg)) return;
-  const clock = clockOf(svg);
-  if (clock.paused == null) clock.begin = performance.now() - seconds * 1000;
-  else clock.paused = seconds;
-}
-
 function elapsed(svg: SNElement | null): number {
   if (svg == null || !svg.isConnected || !isOutermost(svg)) return 0;
-  const clock = clockOf(svg);
-  return clock.paused ?? Math.fround((performance.now() - clock.begin) / 1000);
-}
-
-const CLOCK =
-  /^(?:(?:(\d+):)?(\d{2}):(\d{2}(?:\.\d+)?)|(\d+(?:\.\d+)?)(h|min|s|ms)?)$/;
-const SCALE: Record<string, number> = { h: 3600, min: 60, s: 1, ms: 0.001 };
-
-function clockValue(text: string): number | null {
-  const match = CLOCK.exec(text.trim());
-  if (match == null) return null;
-  const [, hours, minutes, seconds, count, unit = "s"] = match;
-  if (count != null) return Number(count) * (SCALE[unit] ?? 1);
-  return Number(hours ?? 0) * 3600 + Number(minutes) * 60 + Number(seconds);
-}
-
-function offsetValue(text: string): number | null {
-  const trimmed = text.trim();
-  const sign = trimmed.startsWith("-") ? -1 : 1;
-  const value = clockValue(trimmed.replace(/^[+-]/, ""));
-  return value == null ? null : sign * value;
+  return Math.fround(containerTime(svg) / 1000);
 }
 
 function pointInit(value: unknown, context: string): [number, number] {
@@ -1869,25 +1844,20 @@ const SVG_SVG: PropertyDescriptorMap = {
     getSelection()?.removeAllRanges();
   }),
   pauseAnimations: svgOnly("pauseAnimations", 0, (svg) => {
-    if (!isOutermost(svg)) return;
-    const clock = clockOf(svg);
-    clock.paused ??= elapsed(svg);
+    if (isOutermost(svg)) pauseContainer(svg);
   }),
   unpauseAnimations: svgOnly("unpauseAnimations", 0, (svg) => {
-    if (!isOutermost(svg)) return;
-    const clock = clockOf(svg);
-    if (clock.paused == null) return;
-    clock.begin = performance.now() - clock.paused * 1000;
-    clock.paused = null;
+    if (isOutermost(svg)) unpauseContainer(svg);
   }),
   animationsPaused: svgOnly(
     "animationsPaused",
     0,
-    (svg) => isOutermost(svg) && clockOf(svg).paused != null,
+    (svg) => isOutermost(svg) && isPaused(svg),
   ),
   getCurrentTime: svgOnly("getCurrentTime", 0, (svg) => elapsed(svg)),
   setCurrentTime: svgOnly("setCurrentTime", 1, (svg, [seconds], where) => {
-    seek(svg, Math.max(0, float(seconds, where)));
+    const time = Math.trunc(Math.max(0, float(seconds, where)) * 1e6) / 1000;
+    if (isOutermost(svg)) seekContainer(svg, time);
   }),
   getIntersectionList: svgOnly(
     "getIntersectionList",
@@ -2007,21 +1977,25 @@ const ANIMATION: PropertyDescriptorMap = {
   getCurrentTime: method("getCurrentTime", (element) =>
     elapsed(outermost(element.parentElement ?? element)),
   ),
-  beginElement: method("beginElement", () => {}),
-  endElement: method("endElement", () => {}),
+  beginElement: method("beginElement", (element) => {
+    beginAt(element, 0);
+  }),
+  endElement: method("endElement", (element) => {
+    endAt(element, 0);
+  }),
   beginElementAt: arity(
-    method("beginElementAt", (_, args) => {
+    method("beginElementAt", (element, args) => {
       const where = context("beginElementAt", "SVGAnimationElement");
       required(where, 1, args.length);
-      float(args[0], where);
+      beginAt(element, float(args[0], where) * 1000);
     }),
     1,
   ),
   endElementAt: arity(
-    method("endElementAt", (_, args) => {
+    method("endElementAt", (element, args) => {
       const where = context("endElementAt", "SVGAnimationElement");
       required(where, 1, args.length);
-      float(args[0], where);
+      endAt(element, float(args[0], where) * 1000);
     }),
     1,
   ),

@@ -28,7 +28,7 @@ afterAll(() => {
 
 it("takes the app's name, icons, colors, and start URL from the manifest", () => {
   expect(app.name).toBe("Notes");
-  expect(path.relative(ROOT, app.icon)).toBe("public/icons/any.png");
+  expect(app.icon).toBe(path.join(ROOT, "public/icons/any.png"));
   expect(app.splash.background).toBe("#fafafa");
   expect(app.web).toMatchObject({
     name: "Field Notes",
@@ -37,9 +37,7 @@ it("takes the app's name, icons, colors, and start URL from the manifest", () =>
     display: "fullscreen",
     orientation: "portrait",
   });
-  expect(path.relative(ROOT, app.web?.maskable ?? "")).toBe(
-    "public/icons/maskable.png",
-  );
+  expect(app.web?.maskable).toBe(path.join(ROOT, "public/icons/maskable.png"));
 });
 
 it("writes the manifest's settings into the iOS project", () => {
@@ -78,6 +76,16 @@ it("writes the manifest's settings into the iOS project", () => {
       "webcredentials:app.example.com",
     ],
   });
+});
+
+it("lets an iPhone app animate at a ProMotion display's full rate", () => {
+  const target = iosProject(app, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  }).targets[app.product];
+  expect(target?.info.properties.CADisableMinimumFrameDurationOnPhone).toBe(
+    true,
+  );
 });
 
 it("writes the manifest's settings into the Android project", () => {
@@ -182,4 +190,11 @@ it("writes the Firebase values for the app's package from google-services.json",
   expect(() => resources(other)).toThrow(
     "google-services.json has no Android app with the package name com.example.missing",
   );
+});
+
+it("lets the shell profile driver builds and only those", () => {
+  expect(appManifest({ ...app, driver: true })).toContain(
+    '<profileable android:shell="true" />',
+  );
+  expect(appManifest({ ...app, driver: false })).not.toContain("profileable");
 });

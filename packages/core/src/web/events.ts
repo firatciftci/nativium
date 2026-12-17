@@ -89,6 +89,46 @@ export class DOMException {
 Object.setPrototypeOf(DOMException.prototype, Error.prototype);
 idl(DOMException, LEGACY_CODES);
 
+const QUOTA = "Failed to construct 'QuotaExceededError': ";
+const quotas = slotted<{ quota: number | null; requested: number | null }>();
+
+function quotaOption(options: object, key: string): number | null {
+  const value: unknown = Reflect.get(options, key);
+  if (value === undefined) return null;
+  const number = Number(value);
+  if (!Number.isFinite(number))
+    throw new TypeError(
+      `${QUOTA}Failed to read the '${key}' property from 'QuotaExceededErrorOptions': The provided double value is non-finite.`,
+    );
+  return number;
+}
+
+export class QuotaExceededError extends DOMException {
+  constructor(message: unknown = "", options?: unknown) {
+    super(message, "QuotaExceededError");
+    if (
+      options != null &&
+      typeof options !== "object" &&
+      typeof options !== "function"
+    )
+      throw new TypeError(
+        `${QUOTA}The provided value is not of type 'QuotaExceededErrorOptions'.`,
+      );
+    quotas.slots.set(this, {
+      quota: options == null ? null : quotaOption(options, "quota"),
+      requested: options == null ? null : quotaOption(options, "requested"),
+    });
+  }
+
+  get quota(): number | null {
+    return quotas.slot(this).quota;
+  }
+
+  get requested(): number | null {
+    return quotas.slot(this).requested;
+  }
+}
+
 export function ConstructedDOMException(
   this: object | undefined,
   message: unknown = "",
@@ -113,6 +153,8 @@ Object.defineProperty(DOMException.prototype, "constructor", {
   writable: true,
   configurable: true,
 });
+Object.setPrototypeOf(QuotaExceededError, ConstructedDOMException);
+idl(QuotaExceededError);
 
 export type EventInit = {
   bubbles?: boolean;
@@ -520,6 +562,10 @@ export function handlerTarget(owner: object, target: EventTarget): void {
   handlerTargets.set(owner, target);
 }
 
+export function handlerTargetOf(owner: object): EventTarget | null {
+  return handlerTargets.get(owner) ?? null;
+}
+
 export function getHandler(owner: object, name: string, context = ""): unknown {
   const state = handlerStates.get(owner)?.get(name);
   if (state == null) return null;
@@ -612,19 +658,18 @@ export function isHandlerProperty(target: object, name: string): boolean {
 export function handlerAccessor(
   name: string,
   context: string,
+  owner?: object,
 ): PropertyDescriptor {
   const get = function (this: object): unknown {
-    return getHandler(this, name, context);
+    return getHandler(owner ?? this, name, context);
   };
+  const set = function (this: object, value: unknown): void {
+    setHandler(owner ?? this, name, value);
+  };
+  Object.defineProperty(get, "name", { value: `get ${name}` });
+  Object.defineProperty(set, "name", { value: `set ${name}` });
   handlerGetters.add(get);
-  return {
-    get,
-    set(this: object, value: unknown) {
-      setHandler(this, name, value);
-    },
-    enumerable: true,
-    configurable: true,
-  };
+  return { get, set, enumerable: true, configurable: true };
 }
 
 export function withEventHandlers(
@@ -752,6 +797,8 @@ export class EventTarget {
   }
 }
 
+idl(EventTarget);
+
 type Step = {
   item: EventTarget;
   target: EventTarget | null;
@@ -850,6 +897,16 @@ export class UserActivation {
 idl(UserActivation);
 
 export const userActivation = new UserActivation();
+
+const autoplay = { isAllowed: false };
+
+export function allowAutoplay(isAllowed: boolean): void {
+  autoplay.isAllowed = isAllowed;
+}
+
+export function isAutoplayAllowed(): boolean {
+  return autoplay.isAllowed || userActivation.hasBeenActive;
+}
 
 export function grantActivation(): void {
   const state = activation();
@@ -1442,6 +1499,8 @@ export type PointerEventInit = MouseEventInit & {
   twist?: number;
   altitudeAngle?: number;
   azimuthAngle?: number;
+  coalescedEvents?: Iterable<PointerEvent>;
+  predictedEvents?: Iterable<PointerEvent>;
 };
 
 type PointerData = {
@@ -1503,6 +1562,33 @@ function tiltFromAngles(
 
 const pointer = family<PointerData>("pointerType");
 
+const pointerLists = new WeakMap<
+  object,
+  { coalesced: Array<PointerEvent>; predicted: Array<PointerEvent> }
+>();
+
+function pointerList(value: unknown, member: string): Array<PointerEvent> {
+  if (value === undefined) return [];
+  const context = `Failed to construct 'PointerEvent': Failed to read the '${member}' property from 'PointerEventInit': `;
+  if (
+    typeof value !== "object" ||
+    value == null ||
+    typeof Reflect.get(value, Symbol.iterator) !== "function"
+  )
+    throw new TypeError(
+      `${context}The provided value cannot be converted to a sequence.`,
+    );
+  const list: Array<PointerEvent> = [];
+  for (const item of value as Iterable<unknown>) {
+    if (!(item instanceof PointerEvent))
+      throw new TypeError(
+        `${context}Failed to convert value to 'PointerEvent'.`,
+      );
+    list.push(item);
+  }
+  return list;
+}
+
 export class PointerEvent extends MouseEvent {
   constructor(type: string, init: PointerEventInit = {}) {
     if (arguments.length === 0) throw missingArguments("PointerEvent", 1, 0);
@@ -1521,6 +1607,10 @@ export class PointerEvent extends MouseEvent {
     slot.twist = int32(init.twist ?? 0);
     slot.pointerType = init.pointerType ?? "";
     slot.isPrimary = init.isPrimary ?? false;
+    pointerLists.set(this, {
+      coalesced: pointerList(init.coalescedEvents, "coalescedEvents"),
+      predicted: pointerList(init.predictedEvents, "predictedEvents"),
+    });
     const hasTilt = init.tiltX !== undefined || init.tiltY !== undefined;
     const hasAngle =
       init.altitudeAngle !== undefined || init.azimuthAngle !== undefined;
@@ -1601,10 +1691,36 @@ export class PointerEvent extends MouseEvent {
     return 0;
   }
 
+  getCoalescedEvents(): Array<PointerEvent> {
+    pointer.of(this);
+    return [...(pointerLists.get(this)?.coalesced ?? [])];
+  }
+
   getPredictedEvents(): Array<PointerEvent> {
     pointer.of(this);
-    return [];
+    return [...(pointerLists.get(this)?.predicted ?? [])];
   }
+}
+
+const secureMembers = new Map<string, PropertyDescriptor | undefined>();
+
+export function exposeSecureMembers(isSecure: boolean): void {
+  if (!secureMembers.has("getCoalescedEvents"))
+    secureMembers.set(
+      "getCoalescedEvents",
+      Object.getOwnPropertyDescriptor(
+        PointerEvent.prototype,
+        "getCoalescedEvents",
+      ),
+    );
+  const descriptor = secureMembers.get("getCoalescedEvents");
+  if (isSecure && descriptor != null)
+    Object.defineProperty(
+      PointerEvent.prototype,
+      "getCoalescedEvents",
+      descriptor,
+    );
+  else Reflect.deleteProperty(PointerEvent.prototype, "getCoalescedEvents");
 }
 
 export type TouchInit = {
@@ -2337,6 +2453,12 @@ const message = family<{
   ports: ReadonlyArray<unknown>;
 }>("lastEventId");
 
+const messagePorts = new WeakSet<object>();
+
+export function registerMessagePort(port: object): void {
+  messagePorts.add(port);
+}
+
 export class MessageEvent<T = unknown> extends Event {
   constructor(
     type: string,
@@ -2383,6 +2505,122 @@ export class MessageEvent<T = unknown> extends Event {
     message.of(this);
     return null;
   }
+
+  initMessageEvent(...args: Array<unknown>): void {
+    message.of(this);
+    const context = "Failed to execute 'initMessageEvent' on 'MessageEvent': ";
+    const [data = null, origin, lastEventId, source = null, ports = []] =
+      args.slice(3);
+    if (source != null && !(source instanceof EventTarget))
+      throw new TypeError(
+        `${context}parameter 7 is not of type 'EventTarget'.`,
+      );
+    if (
+      typeof ports !== "object" ||
+      ports == null ||
+      typeof Reflect.get(ports, Symbol.iterator) !== "function"
+    )
+      throw new TypeError(
+        `${context}The provided value cannot be converted to a sequence.`,
+      );
+    const list = [...(ports as Iterable<unknown>)];
+    if (
+      list.some(
+        (port) =>
+          !(typeof port === "object" && port != null && messagePorts.has(port)),
+      )
+    )
+      throw new TypeError(
+        `${context}Failed to convert value to 'MessagePort'.`,
+      );
+    const slot = reinitialized(
+      this,
+      message.of,
+      "MessageEvent",
+      "initMessageEvent",
+      args,
+    );
+    if (slot == null) return;
+    Object.assign(slot, {
+      data,
+      origin: origin === undefined ? "" : String(origin),
+      lastEventId: lastEventId === undefined ? "" : String(lastEventId),
+      source,
+      ports: Object.freeze(list),
+    });
+  }
+}
+
+const LEGACY = Symbol("legacy");
+
+const text = family<{ textData: string }>("textData");
+
+export class TextEvent extends UIEvent {
+  constructor(token?: symbol) {
+    if (token !== LEGACY)
+      throw new TypeError(
+        "Failed to construct 'TextEvent': Illegal constructor",
+      );
+    super("");
+    text.init(this, { textData: "" });
+  }
+
+  get data(): string {
+    return text.of(this).textData;
+  }
+
+  initTextEvent(...args: Array<unknown>): void {
+    text.of(this);
+    const [view = null, data] = args.slice(3);
+    if (view != null && view !== globalThis)
+      throw new TypeError(
+        "Failed to execute 'initTextEvent' on 'TextEvent': parameter 4 is not of type 'Window'.",
+      );
+    const slot = reinitialized(
+      this,
+      text.of,
+      "TextEvent",
+      "initTextEvent",
+      args,
+    );
+    if (slot == null) return;
+    Object.assign(slot, { view, detail: 0, textData: String(data) });
+  }
+}
+
+const beforeUnload = family<{ returnValue: string }>("returnValue");
+
+export class BeforeUnloadEvent extends Event {
+  constructor(token?: symbol) {
+    if (token !== LEGACY)
+      throw new TypeError(
+        "Failed to construct 'BeforeUnloadEvent': Illegal constructor",
+      );
+    super("");
+    beforeUnload.init(this, { returnValue: "" });
+  }
+}
+
+Object.defineProperty(BeforeUnloadEvent.prototype, "returnValue", {
+  get(this: object): string {
+    return beforeUnload.of(this).returnValue;
+  },
+  set(this: object, value: unknown) {
+    beforeUnload.of(this).returnValue = String(value);
+  },
+  configurable: true,
+});
+
+export function legacyEvent(type: unknown): Event | null {
+  if (type === TextEvent) return new TextEvent(LEGACY);
+  if (type === BeforeUnloadEvent) return new BeforeUnloadEvent(LEGACY);
+  return null;
+}
+
+export function beforeUnloadEvent(): BeforeUnloadEvent {
+  const event = new BeforeUnloadEvent(LEGACY);
+  event.initEvent("beforeunload", false, true);
+  return event;
 }
 
 const close = family<{ code: number; reason: string; wasClean: boolean }>(
@@ -2461,6 +2699,17 @@ const rejection = family<{ promise: Promise<unknown>; reason: unknown }>(
   "promise",
 );
 
+export const promiseHost: { isPromise: ((value: unknown) => boolean) | null } =
+  { isPromise: null };
+
+function isPromise(value: unknown): value is Promise<unknown> {
+  const internal = Reflect.get(globalThis, "HermesInternal") as
+    | { isPromise?: (value: unknown) => boolean }
+    | undefined;
+  const check = promiseHost.isPromise ?? internal?.isPromise;
+  return check == null ? value instanceof Promise : check(value);
+}
+
 export class PromiseRejectionEvent extends Event {
   constructor(
     type: string,
@@ -2478,7 +2727,9 @@ export class PromiseRejectionEvent extends Event {
       );
     super(type, init);
     rejection.init(this, {
-      promise: Promise.resolve(init.promise),
+      promise: isPromise(init.promise)
+        ? init.promise
+        : Promise.resolve(init.promise),
       reason: init.reason,
     });
   }

@@ -2,6 +2,7 @@ import type { Buffer } from "node:buffer";
 import { execFile, spawn } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,19 +15,35 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { fastBudget } from "./budget.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
-const XCRUN = `#!/bin/sh
+const XCRUN = String.raw`#!/bin/sh
+clone="$SN_FAKE_STATE.clone"
 case "$2" in
-  list) printf '{"devices":{"runtime":[{"udid":"SN-FAKE","name":"sn-fake","state":"%s"}]}}' "$(cat "$SN_FAKE_STATE")" ;;
-  boot) echo Booted > "$SN_FAKE_STATE"; echo boot >> "$SN_FAKE_LOG" ;;
+  list)
+    entries="{\"udid\":\"SN-FAKE\",\"name\":\"sn-fake\",\"state\":\"$(cat "$SN_FAKE_STATE")\"}"
+    [ -f "$clone" ] && entries="$entries,{\"udid\":\"SN-CLONE\",\"name\":\"sn-run\",\"state\":\"$(cat "$clone")\"}"
+    printf '{"devices":{"runtime":[%s]}}' "$entries" ;;
+  clone) echo Shutdown > "$clone"; echo clone >> "$SN_FAKE_LOG"; echo SN-CLONE ;;
+  boot) echo Booted > "$clone"; echo boot >> "$SN_FAKE_LOG" ;;
   bootstatus) echo bootstatus >> "$SN_FAKE_LOG"; grep -q boot "$SN_FAKE_LOG" || sleep 60 ;;
+  shutdown) echo shutdown >> "$SN_FAKE_LOG" ;;
+  delete) rm -f "$clone"; echo delete >> "$SN_FAKE_LOG" ;;
+esac
+`;
+
+const ADB = String.raw`#!/bin/sh
+case "$*" in
+  devices) printf 'List of devices attached\nemulator-5584\tdevice\n' ;;
+  *"emu avd name"*) printf 'sn-fake\nOK\n' ;;
+  *getprop*) echo 1 ;;
 esac
 `;
 
 async function onFakeSimulator(
   state: string,
-): Promise<{ seen: string; calls: string }> {
+): Promise<{ seen: string; calls: string; stderr: string }> {
   const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
   const bin = path.join(home, "bin");
   mkdirSync(bin);
@@ -36,148 +53,420 @@ async function onFakeSimulator(
   const log = path.join(home, "log");
   writeFileSync(stateFile, state);
   writeFileSync(log, "");
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    [
-      "scripts/heavy.ts",
-      "--device=sn-fake",
-      "sh",
-      "-c",
-      'echo "$SN_SIMULATOR_UDID $(cat "$SN_FAKE_STATE")"',
-    ],
-    {
-      cwd: root,
-      timeout: 20_000,
-      env: {
-        ...process.env,
-        HOME: home,
-        PATH: `${bin}:${process.env.PATH ?? ""}`,
-        SN_HEAVY_LOCK: "held",
-        SN_FAKE_STATE: stateFile,
-        SN_FAKE_LOG: log,
+  let result: { stdout: string; stderr: string };
+  try {
+    result = await promisify(execFile)(
+      process.execPath,
+      [
+        "scripts/heavy.ts",
+        "--device=sn-fake",
+        "sh",
+        "-c",
+        'echo "$SN_SIMULATOR_UDID $(cat "$SN_FAKE_STATE.clone") $(cat "$SN_FAKE_STATE") $(echo "$SN_DEVICE" | cut -d- -f1,2)"',
+      ],
+      {
+        cwd: root,
+        timeout: 20_000,
+        env: {
+          ...process.env,
+          HOME: home,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          SN_HEAVY_LOCK: "held",
+          SN_FAKE_STATE: stateFile,
+          SN_FAKE_LOG: log,
+        },
       },
-    },
-  );
-  return { seen: stdout.trim(), calls: readFileSync(log, "utf8") };
+    );
+  } catch (error) {
+    result = error as { stdout: string; stderr: string };
+  }
+  return {
+    seen: result.stdout.trim(),
+    calls: readFileSync(log, "utf8"),
+    stderr: result.stderr,
+  };
 }
 
-it("names a holder that has kept its budget for over 30 minutes while it waits", async () => {
-  const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
-  const holders = path.join(home, ".cache", "nativium", "heavy");
-  mkdirSync(holders, { recursive: true });
-  const holder = spawn("sleep", ["60"], { stdio: "ignore" });
-  const file = path.join(holders, String(holder.pid));
-  writeFileSync(`${file}.protocol`, "3");
-  writeFileSync(file, "1000");
-  const since = new Date(Date.now() - 31 * 60_000);
-  utimesSync(file, since, since);
-  const waiter = spawn(
-    process.execPath,
-    ["scripts/heavy.ts", "--mem=500", "true"],
-    {
-      cwd: root,
-      env: {
-        ...process.env,
-        HOME: home,
-        SN_HEAVY_LOCK: undefined,
-        SN_HEAVY_MEMORY: "1000",
-      },
-      stdio: ["ignore", "ignore", "pipe"],
-    },
-  );
-  try {
-    const report = await new Promise<string>((resolve, reject) => {
-      let text = "";
-      waiter.stderr.on("data", (chunk: Buffer) => {
-        text += chunk.toString("utf8");
-        const line = /^heavy: pid .* has held .*$/m.exec(text)?.[0];
-        if (line != null) resolve(line);
-      });
-      waiter.on("exit", () => reject(new Error(text)));
-      setTimeout(() => reject(new Error(text)), 20_000);
-    });
-    expect(report).toContain(`pid ${holder.pid}`);
-    expect(report).toContain("has held 1000 MB for 31 min: sleep 60");
-  } finally {
-    waiter.kill("SIGKILL");
-    holder.kill("SIGKILL");
-  }
-}, 30_000);
-
-it("admits jobs in arrival order, so a small job waits behind a large one", async () => {
-  const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
-  const holders = path.join(home, ".cache", "nativium", "heavy");
-  mkdirSync(holders, { recursive: true });
-  const holder = spawn("sleep", ["60"], { stdio: "ignore" });
-  writeFileSync(path.join(holders, `${holder.pid}.protocol`), "3");
-  writeFileSync(path.join(holders, String(holder.pid)), "1000");
-  const order: Array<string> = [];
-  const job = (budget: number, name: string) => {
-    const child = spawn(
+it.skipIf(process.platform === "win32")(
+  "names a holder that has kept its budget for over 30 minutes while it waits",
+  async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+    const holders = path.join(home, ".cache", "nativium", "heavy");
+    mkdirSync(holders, { recursive: true });
+    const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+    const file = path.join(holders, String(holder.pid));
+    writeFileSync(`${file}.protocol`, "3");
+    writeFileSync(file, "1000");
+    const since = new Date(Date.now() - 31 * 60_000);
+    utimesSync(file, since, since);
+    const waiter = spawn(
       process.execPath,
-      ["scripts/heavy.ts", `--mem=${budget}`, "echo", name],
+      ["scripts/heavy.ts", "--mem=500", "true"],
       {
         cwd: root,
         env: {
           ...process.env,
           HOME: home,
           SN_HEAVY_LOCK: undefined,
-          SN_HEAVY_MEMORY: "2000",
+          SN_HEAVY_MEMORY: "1000",
+        },
+        stdio: ["ignore", "ignore", "pipe"],
+      },
+    );
+    try {
+      const report = await new Promise<string>((resolve, reject) => {
+        let text = "";
+        waiter.stderr.on("data", (chunk: Buffer) => {
+          text += chunk.toString("utf8");
+          const line = /^heavy: pid .* has held .*$/m.exec(text)?.[0];
+          if (line != null) resolve(line);
+        });
+        waiter.on("exit", () => reject(new Error(text)));
+        setTimeout(() => reject(new Error(text)), 20_000);
+      });
+      expect(report).toContain(`pid ${holder.pid}`);
+      expect(report).toContain("has held 1000 MB for 31 min: sleep 60");
+    } finally {
+      waiter.kill("SIGKILL");
+      holder.kill("SIGKILL");
+    }
+  },
+  30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "admits jobs in arrival order, so a small job waits behind a large one",
+  async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+    const holders = path.join(home, ".cache", "nativium", "heavy");
+    mkdirSync(holders, { recursive: true });
+    const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+    writeFileSync(path.join(holders, `${holder.pid}.protocol`), "3");
+    writeFileSync(path.join(holders, String(holder.pid)), "1000");
+    const order: Array<string> = [];
+    const job = (budget: number, name: string) => {
+      const child = spawn(
+        process.execPath,
+        ["scripts/heavy.ts", `--mem=${budget}`, "echo", name],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            HOME: home,
+            SN_HEAVY_LOCK: undefined,
+            SN_HEAVY_MEMORY: "2000",
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      const done = new Promise<void>((resolve) => {
+        child.stdout.on("data", (chunk: Buffer) => {
+          order.push(chunk.toString("utf8").trim());
+        });
+        child.on("exit", () => resolve());
+      });
+      const waiting = new Promise<void>((resolve) => {
+        child.stderr.on("data", (chunk: Buffer) => {
+          if (chunk.toString("utf8").includes("heavy: waiting")) resolve();
+        });
+      });
+      return { child, done, waiting };
+    };
+    const large = job(2000, "large");
+    try {
+      await large.waiting;
+      const small = job(500, "small");
+      try {
+        await Promise.race([small.waiting, small.done]);
+        await delay(3000);
+        expect(order).toEqual([]);
+        holder.kill("SIGKILL");
+        await Promise.all([large.done, small.done]);
+        expect(order).toEqual(["large", "small"]);
+      } finally {
+        small.child.kill("SIGKILL");
+      }
+    } finally {
+      large.child.kill("SIGKILL");
+      holder.kill("SIGKILL");
+    }
+  },
+  30_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "runs on a fresh clone of the golden simulator and deletes the clone afterward",
+  async () => {
+    expect(await onFakeSimulator("Shutdown")).toEqual({
+      seen: "SN-CLONE Booted Shutdown sn-run",
+      calls: "clone\nboot\nbootstatus\nshutdown\ndelete\n",
+      stderr: "",
+    });
+  },
+  30_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "refuses to run on a golden simulator that someone booted",
+  async () => {
+    const { seen, calls, stderr } = await onFakeSimulator("Booted");
+    expect({ seen, calls }).toEqual({ seen: "", calls: "" });
+    expect(stderr).toContain("must stay shut down");
+  },
+  30_000,
+);
+
+function fakeDevice(): { home: string; env: NodeJS.ProcessEnv; lease: string } {
+  const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+  const bin = path.join(home, "bin");
+  mkdirSync(bin);
+  writeFileSync(
+    path.join(bin, "xcrun"),
+    "#!/bin/sh\nprintf '{\"devices\":{}}'\n",
+  );
+  chmodSync(path.join(bin, "xcrun"), 0o755);
+  const sdk = path.join(home, "sdk");
+  mkdirSync(path.join(sdk, "emulator"), { recursive: true });
+  mkdirSync(path.join(sdk, "platform-tools"));
+  writeFileSync(
+    path.join(sdk, "emulator", "emulator"),
+    "#!/bin/sh\necho sn-fake\n",
+  );
+  writeFileSync(path.join(sdk, "platform-tools", "adb"), ADB);
+  chmodSync(path.join(sdk, "emulator", "emulator"), 0o755);
+  chmodSync(path.join(sdk, "platform-tools", "adb"), 0o755);
+  const state = path.join(home, "state");
+  writeFileSync(state, "Booted");
+  writeFileSync(path.join(home, "log"), "");
+  return {
+    home,
+    lease: path.join(home, ".cache", "nativium", "devices", "sn-fake"),
+    env: {
+      ...process.env,
+      HOME: home,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      SN_HEAVY_LOCK: "held",
+      ANDROID_HOME: sdk,
+      ANDROID_SDK_ROOT: sdk,
+      SN_FAKE_STATE: state,
+      SN_FAKE_LOG: path.join(home, "log"),
+    },
+  };
+}
+
+async function until(isDone: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  while (!isDone()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await delay(100);
+  }
+}
+
+function leaseFields(file: string): Array<string> {
+  try {
+    return readFileSync(file, "utf8").trim().split(/\s+/);
+  } catch {
+    return [];
+  }
+}
+
+it.skipIf(process.platform === "win32")(
+  "forwards SIGTERM to the child and keeps the lease until the child exits",
+  async () => {
+    const { home, env, lease } = fakeDevice();
+    const marks = path.join(home, "marks");
+    const holder = spawn(
+      process.execPath,
+      [
+        "scripts/heavy.ts",
+        "--device=sn-fake",
+        "sh",
+        "-c",
+        `trap 'echo term >> ${marks}; sleep 1; echo done >> ${marks}; exit 0' TERM; echo up >> ${marks}; while true; do sleep 0.1; done`,
+      ],
+      { cwd: root, env, stdio: "ignore" },
+    );
+    try {
+      await until(
+        () => leaseFields(lease).length === 4,
+        "the lease to name the child",
+      );
+      await until(
+        () => existsSync(marks) && readFileSync(marks, "utf8").includes("up"),
+        "the child to start",
+      );
+      holder.kill("SIGTERM");
+      await until(
+        () => existsSync(marks) && readFileSync(marks, "utf8").includes("term"),
+        "the child to get SIGTERM",
+      );
+      expect(leaseFields(lease)).toHaveLength(4);
+      await new Promise((resolve) => holder.once("exit", resolve));
+      expect(readFileSync(marks, "utf8")).toContain("done");
+      expect(leaseFields(lease)).toEqual([]);
+    } finally {
+      holder.kill("SIGKILL");
+    }
+  },
+  30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps a lease held while the child of a killed heavy.ts still runs",
+  async () => {
+    const { env, lease } = fakeDevice();
+    const holder = spawn(
+      process.execPath,
+      ["scripts/heavy.ts", "--device=sn-fake", "sleep", "4"],
+      { cwd: root, env, stdio: "ignore" },
+    );
+    await until(
+      () => leaseFields(lease).length === 4,
+      "the lease to name the child",
+    );
+    const child = Number(leaseFields(lease)[3]);
+    holder.kill("SIGKILL");
+    const started = Date.now();
+    const { stdout, stderr } = await promisify(execFile)(
+      process.execPath,
+      ["scripts/heavy.ts", "--device=sn-fake", "sh", "-c", "echo got"],
+      { cwd: root, env, timeout: 25_000 },
+    );
+    expect(stderr).toContain("waiting for the lease on sn-fake");
+    expect(stdout.trim()).toBe("got");
+    expect(() => process.kill(child, 0)).toThrow();
+    expect(Date.now() - started).toBeGreaterThan(1000);
+  },
+  30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "admits at most two device runs of a kind at once and lets other jobs pass a waiting one",
+  async () => {
+    const { home, env } = fakeDevice();
+    const holders = path.join(home, ".cache", "nativium", "heavy");
+    mkdirSync(holders, { recursive: true });
+    const running = [0, 1].map(() => {
+      const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+      const file = path.join(holders, String(holder.pid));
+      writeFileSync(`${file}.protocol`, "3");
+      writeFileSync(`${file}.device`, "android");
+      writeFileSync(file, "100");
+      return holder;
+    });
+    const jobEnv = {
+      ...env,
+      SN_HEAVY_LOCK: undefined,
+      SN_HEAVY_MEMORY: "10000",
+    };
+    const third = spawn(
+      process.execPath,
+      ["scripts/heavy.ts", "--device=sn-fake", "--mem=100", "echo", "third"],
+      { cwd: root, env: jobEnv, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let stdout = "";
+    let stderr = "";
+    third.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    third.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    const done = new Promise<void>((resolve) => {
+      third.on("exit", () => resolve());
+    });
+    try {
+      await until(
+        () => stderr.includes("android device slots"),
+        "the third device run to wait",
+      );
+      const other = await promisify(execFile)(
+        process.execPath,
+        ["scripts/heavy.ts", "--mem=100", "echo", "other"],
+        { cwd: root, env: jobEnv, timeout: 15_000 },
+      );
+      expect(other.stdout.trim()).toBe("other");
+      expect(stdout).toBe("");
+      running[0]?.kill("SIGKILL");
+      await done;
+      expect(stdout.trim()).toBe("third");
+    } finally {
+      third.kill("SIGKILL");
+      for (const holder of running) holder.kill("SIGKILL");
+    }
+  },
+  30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "raises the held budget when a nested run asks for more memory",
+  async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+    const holders = path.join(home, ".cache", "nativium", "heavy");
+    mkdirSync(holders, { recursive: true });
+    const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+    writeFileSync(path.join(holders, `${holder.pid}.protocol`), "3");
+    writeFileSync(path.join(holders, String(holder.pid)), "1000");
+    const outer = spawn(
+      process.execPath,
+      [
+        "scripts/heavy.ts",
+        "--mem=100",
+        process.execPath,
+        "scripts/heavy.ts",
+        "--mem=900",
+        "sh",
+        "-c",
+        'cat "$SN_HEAVY_HOLDER"',
+      ],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          HOME: home,
+          SN_HEAVY_LOCK: undefined,
+          SN_HEAVY_HOLDER: undefined,
+          SN_HEAVY_MEMORY: "1500",
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
+    let stdout = "";
+    let stderr = "";
+    outer.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    outer.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
     const done = new Promise<void>((resolve) => {
-      child.stdout.on("data", (chunk: Buffer) => {
-        order.push(chunk.toString("utf8").trim());
-      });
-      child.on("exit", () => resolve());
+      outer.on("exit", () => resolve());
     });
-    const waiting = new Promise<void>((resolve) => {
-      child.stderr.on("data", (chunk: Buffer) => {
-        if (chunk.toString("utf8").includes("heavy: waiting")) resolve();
-      });
-    });
-    return { child, done, waiting };
-  };
-  const large = job(2000, "large");
-  try {
-    await large.waiting;
-    const small = job(500, "small");
     try {
-      await Promise.race([small.waiting, small.done]);
-      await delay(3000);
-      expect(order).toEqual([]);
+      await until(
+        () => stderr.includes("waiting to raise this job's budget to 900 MB"),
+        "the nested run to wait for its larger budget",
+      );
+      expect(stdout).toBe("");
       holder.kill("SIGKILL");
-      await Promise.all([large.done, small.done]);
-      expect(order).toEqual(["large", "small"]);
+      await done;
+      expect(stdout.trim()).toBe("900");
     } finally {
-      small.child.kill("SIGKILL");
+      outer.kill("SIGKILL");
+      holder.kill("SIGKILL");
     }
-  } finally {
-    large.child.kill("SIGKILL");
-    holder.kill("SIGKILL");
-  }
-}, 30_000);
-
-it.runIf(process.platform === "darwin")(
-  "boots a shut-down simulator before the command runs",
-  async () => {
-    expect(await onFakeSimulator("Shutdown")).toEqual({
-      seen: "SN-FAKE Booted",
-      calls: "boot\nbootstatus\n",
-    });
   },
   30_000,
 );
 
-it.runIf(process.platform === "darwin")(
-  "skips bootstatus on a booted simulator, where it can hang",
-  async () => {
-    expect(await onFakeSimulator("Booted")).toEqual({
-      seen: "SN-FAKE Booted",
-      calls: "",
-    });
-  },
-  30_000,
-);
+it("sizes pnpm fast to its workers and caps them at half the heavy capacity", () => {
+  expect(fastBudget(15_000, 23, "linux")).toEqual({ workers: 3, budget: 6600 });
+  expect(fastBudget(24_000, 4, "linux")).toEqual({ workers: 4, budget: 7800 });
+  expect(fastBudget(7000, 23, "mac")).toEqual({ workers: 4, budget: 3400 });
+  expect(fastBudget(2000, 8, "linux")).toEqual({ workers: 1, budget: 4200 });
+  for (const capacity of [15_000, 24_000, 64_000])
+    expect(fastBudget(capacity, 64, "linux").budget).toBeLessThanOrEqual(
+      capacity / 2,
+    );
+  expect(fastBudget(7000, 64, "mac").budget).toBeLessThanOrEqual(3500);
+});

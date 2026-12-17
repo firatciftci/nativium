@@ -8,10 +8,6 @@ export type FuncType = { params: Array<string>; results: Array<string> };
 
 type ErrorType = new (message: string) => Error;
 
-type Suspension = { promise: Promise<unknown>; results: Array<string> };
-
-type Outcome = { value: unknown } | { id: number; suspension: Suspension };
-
 function heapOf(type: string): string {
   return type.replace(/^ref (?:null )?/, "");
 }
@@ -71,16 +67,10 @@ export class Runtime {
   #nextExtern = 1;
   #nextImport = 1;
   #pending: unknown;
-  #suspension: Suspension | undefined;
-  readonly #suspendable: Array<boolean> = [];
   readonly #uncatchable = new WeakSet<object>();
   readonly #runtimeError: ErrorType;
-  readonly #suspendError: ErrorType;
   readonly #externs = new Map<number, unknown>();
-  readonly #imports = new Map<
-    number,
-    { target: Callable; type: FuncType; isSuspending: boolean }
-  >();
+  readonly #imports = new Map<number, { target: Callable; type: FuncType }>();
   readonly #functions = new Map<number, Callable>();
   readonly #handles = new WeakMap<object, number>();
   readonly #gcObjects = new Map<number, GcEntry>();
@@ -104,11 +94,13 @@ export class Runtime {
   constructor(
     factory: WasmFactory,
     runtimeError: ErrorType,
-    suspendError: ErrorType,
+    canBlock: boolean,
   ) {
     this.#runtimeError = runtimeError;
-    this.#suspendError = suspendError;
-    this.host = factory.create((index, base) => this.#dispatch(index, base));
+    this.host = factory.create(
+      (index, base) => this.#dispatch(index, base),
+      canBlock,
+    );
     const scratch = this.host.scratch();
     this.#f64 = new Float64Array(scratch);
     this.#f32 = new Float32Array(scratch);
@@ -131,6 +123,11 @@ export class Runtime {
     if (known != null) return known;
     const object = new Proxy(opaqueTarget, opaqueHandler);
     opaque.add(object);
+    (
+      Reflect.get(globalThis, "__nativium") as
+        | { setOpaque?: (object: object) => void }
+        | undefined
+    )?.setOpaque?.(object);
     const entry = { handle, object: new WeakRef(object) };
     this.#gcObjects.set(handle, entry);
     this.#gcHandles.set(object, handle);
@@ -191,109 +188,19 @@ export class Runtime {
     if (entry == null) return STATUS.thrown;
     const { params, results } = entry.type;
     const saved = this.#top;
-    const canSuspend = this.#suspendable.at(-1) === true;
     this.#top = base + Math.max(params.length, results.length);
-    this.#suspendable.push(false);
     try {
       this.drain();
-      if (!canSuspend && entry.isSuspending)
-        throw new this.#suspendError("trying to suspend JS frames");
       const args = params.map((param, offset) =>
         this.read(base + offset, param),
       );
       const result = Reflect.apply(entry.target, undefined, args);
-      if (entry.isSuspending) {
-        this.#suspension = { promise: Promise.resolve(result), results };
-        return STATUS.suspended;
-      }
       this.#writeResults(base, results, result);
       return STATUS.ok;
     } catch (error) {
       return this.#throwInto(base, error);
     } finally {
-      this.#suspendable.pop();
       this.#top = saved;
-    }
-  }
-
-  #results(base: number, results: Array<string>): unknown {
-    if (results.length === 1) return this.read(base, results[0] ?? "");
-    if (results.length === 0) return undefined;
-    return results.map((result, index) => this.read(base + index, result));
-  }
-
-  #outcome(status: number, base: number, results: Array<string>): Outcome {
-    const suspension = this.#suspension;
-    this.#suspension = undefined;
-    if (suspension != null && status === STATUS.suspended)
-      return { id: this.#u32[base * 2] ?? 0, suspension };
-    const error = status === STATUS.ok ? undefined : this.error(status, base);
-    this.drain();
-    if (status !== STATUS.ok) throw error;
-    return { value: this.#results(base, results) };
-  }
-
-  async #finish(outcome: Outcome, results: Array<string>): Promise<unknown> {
-    if (!("id" in outcome)) return outcome.value;
-    let isFulfilled = true;
-    let value: unknown;
-    try {
-      value = await outcome.suspension.promise;
-    } catch (error) {
-      isFulfilled = false;
-      value = error;
-    }
-    const { id, suspension } = outcome;
-    return this.#finish(
-      this.#resume(id, suspension.results, results, isFulfilled, value),
-      results,
-    );
-  }
-
-  #resume(
-    id: number,
-    written: Array<string>,
-    results: Array<string>,
-    isFulfilled: boolean,
-    value: unknown,
-  ): Outcome {
-    const width = Math.max(written.length, results.length, 1);
-    const base = this.reserve(width);
-    this.#suspendable.push(true);
-    try {
-      let status: number = STATUS.ok;
-      try {
-        if (!isFulfilled) throw value;
-        this.#writeResults(base, written, value);
-      } catch (error) {
-        status = this.#throwInto(base, error);
-      }
-      return this.#outcome(
-        this.host.resume(id, status, base, width),
-        base,
-        results,
-      );
-    } finally {
-      this.#suspendable.pop();
-      this.restore(base);
-    }
-  }
-
-  #enter(handle: number, type: FuncType, args: Array<unknown>): Outcome {
-    const { params, results } = type;
-    const base = this.reserve(Math.max(params.length, results.length, 1));
-    this.#suspendable.push(true);
-    try {
-      for (const [index, param] of params.entries())
-        this.write(base + index, param, args[index]);
-      return this.#outcome(
-        this.host.invokeSuspendable(handle, base),
-        base,
-        results,
-      );
-    } finally {
-      this.#suspendable.pop();
-      this.restore(base);
     }
   }
 
@@ -476,15 +383,12 @@ export class Runtime {
       const error = status === STATUS.ok ? undefined : this.error(status, base);
       this.drain();
       if (status !== STATUS.ok) throw error;
-      return this.#results(base, results);
+      if (results.length === 1) return this.read(base, results[0] ?? "");
+      if (results.length === 0) return undefined;
+      return results.map((result, index) => this.read(base + index, result));
     } finally {
       this.restore(base);
     }
-  }
-
-  async promising(handle: number, args: Array<unknown>): Promise<unknown> {
-    const type = this.json<FuncType>(this.host.funcType(handle));
-    return this.#finish(this.#enter(handle, type, args), type.results);
   }
 
   trap(message: string): never {
@@ -540,14 +444,10 @@ export class Runtime {
     return method;
   }
 
-  importFunction(
-    target: Callable,
-    type: FuncType,
-    isSuspending = false,
-  ): number {
+  importFunction(target: Callable, type: FuncType): number {
     const id = this.#nextImport;
     this.#nextImport += 1;
-    this.#imports.set(id, { target, type, isSuspending });
+    this.#imports.set(id, { target, type });
     return id;
   }
 }

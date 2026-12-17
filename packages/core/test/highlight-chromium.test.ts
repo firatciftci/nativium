@@ -1,9 +1,9 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import type { SNText } from "#renderer";
 import { flush, nativeHost, slots } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 type Scenario = () => unknown;
 
@@ -24,7 +24,7 @@ afterAll(async () => {
 
 async function compare(scenario: Scenario): Promise<void> {
   const expected = await page.evaluate(scenario);
-  const app = render(Counter);
+  const app = launch(Counter);
   try {
     expect(scenario()).toEqual(expected);
   } finally {
@@ -202,7 +202,7 @@ it("computes ::highlight() styles like Chromium", async () => {
 });
 
 it("paints ::highlight() spans with the text, topmost priority first", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const style = document.createElement("style");
   style.textContent = [
     "::highlight(low) { color: rgb(255, 0, 0); background-color: rgb(0, 0, 255) }",
@@ -224,7 +224,7 @@ it("paints ::highlight() spans with the text, topmost priority first", async () 
     const rect = rangeOf(start, end).getBoundingClientRect();
     return [rect.left, rect.width];
   };
-  const spans = (): Array<[number, number, number, string]> =>
+  const spans = (): Array<[number, number, number, number, number, string]> =>
     JSON.parse(
       nativeHost()?.text?.(
         JSON.stringify({
@@ -232,7 +232,7 @@ it("paints ::highlight() spans with the text, topmost priority first", async () 
           node: slots(text as unknown as SNText).nodeId,
         }),
       ) ?? "[]",
-    ) as Array<[number, number, number, string]>;
+    ) as Array<[number, number, number, number, number, string]>;
   try {
     const low = new Highlight(rangeOf(1, 6));
     const high = new Highlight(
@@ -248,8 +248,10 @@ it("paints ::highlight() spans with the text, topmost priority first", async () 
     CSS.highlights.set("low", low);
     CSS.highlights.set("unstyled", new Highlight(rangeOf(0, 2)));
     flush();
-    const round = (list: Array<[number, number, number, string]>) =>
-      list.map(([kind, x, width, color]) => [
+    const round = (
+      list: Array<[number, number, number, number, number, string]>,
+    ) =>
+      list.map(([kind, x, , width, , color]) => [
         kind,
         Math.round(x * 100) / 100,
         Math.round(width * 100) / 100,

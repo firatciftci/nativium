@@ -4,7 +4,7 @@ import path from "node:path";
 import ts from "typescript";
 import { parse } from "webidl2";
 import type { ChromiumSide, Item } from "./shared.ts";
-import { bcdShipped, load, oracle } from "./shared.ts";
+import { bcdShipped, headless, load, oracle } from "./shared.ts";
 
 type Namespace = "html" | "svg" | "mathml";
 type Method = "type" | "tokens" | "feature" | "enumerated";
@@ -19,9 +19,11 @@ type Check =
       value: string;
       method: Method;
       prop: string;
-    };
+    }
+  | { id: string; kind: "effect" };
 export type HtmlPlan = { checks: Array<Check> };
-type HtmlResult = Array<string | boolean | null>;
+type Observed = string | boolean | null | { effect: string };
+type HtmlResult = Array<Observed>;
 type Planned = Item & { check: Check; expected?: string };
 type Compat = Record<string, unknown>;
 type Bcd = {
@@ -40,9 +42,10 @@ const NAMESPACES: Record<string, Namespace> = {
   "mathml-core": "mathml",
 };
 const GLOBAL = "*";
+const EFFECT = "effect ";
 const NAME = /^[a-z][\da-z-]*$/;
 const VALUE = /^[a-z][\d+a-z-]*$/i;
-const cache: { planned?: Array<Planned>; installed?: Promise<void> } = {};
+const cache: { planned?: Array<Planned> } = {};
 
 function elementId(namespace: Namespace, name: string): string {
   return namespace === "html"
@@ -371,6 +374,11 @@ export function htmlPlan(): HtmlPlan {
   return { checks: plan().map((entry) => entry.check) };
 }
 
+export function styleOf(target: Element, names: Array<string>): string {
+  const computed = getComputedStyle(target);
+  return names.map((name) => computed.getPropertyValue(name)).join(" ");
+}
+
 export function htmlChromium(plan: HtmlPlan): HtmlResult {
   const namespaces: Record<Namespace, string> = {
     html: "http://www.w3.org/1999/xhtml",
@@ -401,8 +409,8 @@ export function htmlChromium(plan: HtmlPlan): HtmlResult {
       proto = Object.getPrototypeOf(proto)
     )
       prop =
-        Object.getOwnPropertyNames(proto).find(
-          (name) => name.toLowerCase() === wanted,
+        Object.getOwnPropertyNames(proto).find((name) =>
+          [wanted, `${wanted}element`].includes(name.toLowerCase()),
         ) ?? "";
     found.set(`${tag} ${wanted}`, prop);
     return prop;
@@ -414,6 +422,265 @@ export function htmlChromium(plan: HtmlPlan): HtmlResult {
     if (typeof features !== "function") return null;
     const list: unknown = Reflect.apply(features, policy, []);
     return Array.isArray(list) && list.includes(value);
+  };
+  const attached = <T extends Element>(
+    target: T,
+    read: (target: T) => string,
+    parent: Element = document.body,
+  ): string => {
+    parent.append(target);
+    try {
+      return read(target);
+    } finally {
+      target.remove();
+    }
+  };
+  const create = (
+    tag: string,
+    attributes: Record<string, string> = {},
+    ...children: Array<Element>
+  ): HTMLElement => {
+    const created = document.createElement(tag);
+    for (const [name, text] of Object.entries(attributes))
+      created.setAttribute(name, text);
+    created.append(...children);
+    return created;
+  };
+  const inherited = (attribute: string, given: string): string => {
+    const values: Record<string, [string, string]> = {
+      autocorrect: ["on", "off"],
+      spellcheck: ["true", "false"],
+      translate: ["yes", "no"],
+      draggable: ["true", "false"],
+    };
+    const [on = "", off = ""] = values[attribute] ?? [];
+    const child = create("span", { [attribute]: given });
+    const parent = create(
+      "div",
+      { [attribute]: given === on ? off : on },
+      child,
+    );
+    return attached(parent, () => String(Reflect.get(child, attribute)));
+  };
+  const meta = (
+    attributes: Record<string, string>,
+    read: () => string,
+  ): string => attached(create("meta", attributes), read, document.head);
+  const cell = (tag: string, attributes: Record<string, string>): string => {
+    const target = create(tag, attributes);
+    const table = create(
+      "table",
+      {},
+      create("tbody", {}, create("tr", {}, target)),
+    );
+    return attached(table, () =>
+      styleOf(target, ["text-align", "vertical-align"]),
+    );
+  };
+  const effect = (id: string): string | null => {
+    const [kind = "", rest = ""] = id.split(/:(.*)/s, 2);
+    const [tag = "", assignment = ""] = rest.split(" ", 2);
+    const [attribute = "", given = ""] = assignment.split("=", 2);
+    const key = `${kind}:${tag} ${attribute}`;
+    switch (key) {
+      case "attribute-value:* autocorrect":
+      case "attribute-value:* spellcheck":
+      case "attribute-value:* translate":
+      case "attribute-value:* draggable": {
+        return inherited(attribute, given);
+      }
+      case "attribute-value:* hidden": {
+        return attached(create("div", { hidden: given }), (target) =>
+          [
+            String(Reflect.get(target, "hidden")),
+            styleOf(target, ["display", "content-visibility"]),
+          ].join(" "),
+        );
+      }
+      case "attribute:* drawable": {
+        const context = document.createElement("canvas").getContext("2d");
+        return String(context != null && "drawElementImage" in context);
+      }
+      case "attribute:* exportparts": {
+        const host = create("div");
+        const outer = host.attachShadow({ mode: "open" });
+        const middle = create("span", { exportparts: "inner: outer" });
+        const sheet = create("style");
+        sheet.textContent = "span::part(outer) { display: block; width: 5px }";
+        outer.append(sheet, middle);
+        const inner = create("i", { part: "inner" });
+        middle.attachShadow({ mode: "open" }).append(inner);
+        return attached(host, () => styleOf(inner, ["width"]));
+      }
+      case "attribute:* is": {
+        const name = `x-gaps-${Math.random().toString(36).slice(2)}`;
+        customElements.define(name, class extends HTMLButtonElement {}, {
+          extends: "button",
+        });
+        const host = create("div");
+        host.innerHTML = `<button is="${name}"></button>`;
+        return String(
+          host.firstElementChild?.constructor !== HTMLButtonElement,
+        );
+      }
+      case "attribute-value:area shape": {
+        const coords: Record<string, string> = {
+          rect: "0,0,50,50",
+          circle: "50,50,10",
+          poly: "0,0,100,0,0,100",
+          default: "",
+        };
+        const area = create("area", {
+          href: "#a",
+          shape: given,
+          coords: coords[given] ?? "",
+        });
+        const map = create("map", { name: "gaps-map" }, area);
+        const image = create("img", {
+          usemap: "#gaps-map",
+          src: "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==",
+          style:
+            "position: fixed; left: 0; top: 0; width: 100px; height: 100px",
+        });
+        const host = create("div", {}, image, map);
+        return attached(host, () =>
+          [
+            [25, 25],
+            [50, 50],
+            [90, 90],
+          ]
+            .map(
+              ([x = 0, y = 0]) =>
+                document.elementFromPoint(x, y)?.localName ?? "",
+            )
+            .join(" "),
+        );
+      }
+      case "attribute:body leftmargin":
+      case "attribute:body rightmargin":
+      case "attribute:body topmargin":
+      case "attribute:body bottommargin": {
+        document.body.setAttribute(attribute, "7");
+        const margins = styleOf(document.body, [
+          "margin-top",
+          "margin-right",
+          "margin-bottom",
+          "margin-left",
+        ]);
+        document.body.removeAttribute(attribute);
+        return margins;
+      }
+      case "attribute:tbody bgcolor":
+      case "attribute:thead bgcolor":
+      case "attribute:tfoot bgcolor": {
+        const section = create(tag, { bgcolor: "red" });
+        return attached(create("table", {}, section), () =>
+          styleOf(section, ["background-color"]),
+        );
+      }
+      case "attribute-value:form accept-charset": {
+        return String(
+          Reflect.get(
+            create("form", { "accept-charset": given }),
+            "acceptCharset",
+          ),
+        );
+      }
+      case "attribute:html xmlns": {
+        const root = create("html", { xmlns: "http://www.w3.org/2000/svg" });
+        return [
+          root.namespaceURI,
+          root.lookupNamespaceURI(null),
+          root.isDefaultNamespace("http://www.w3.org/2000/svg"),
+        ].join(" ");
+      }
+      case "attribute:meta charset": {
+        return meta({ charset: "windows-1252" }, () => document.characterSet);
+      }
+      case "attribute-value:meta http-equiv": {
+        const probe = create("div", { id: "gaps-probe" });
+        const reads: Record<string, [string, () => string]> = {
+          "content-language": [
+            "fr",
+            () => attached(probe, () => String(probe.matches(":lang(fr)"))),
+          ],
+          "content-security-policy": [
+            "style-src 'none'",
+            () => {
+              const sheet = create("style");
+              sheet.textContent = "#gaps-probe { width: 7px }";
+              return attached(
+                sheet,
+                () => attached(probe, () => styleOf(probe, ["width"])),
+                document.head,
+              );
+            },
+          ],
+          "content-type": [
+            "text/html; charset=windows-1252",
+            () => document.characterSet,
+          ],
+          "x-ua-compatible": ["IE=edge", () => document.compatMode],
+        };
+        const [content, read] = reads[given] ?? [];
+        return content == null || read == null
+          ? null
+          : meta({ "http-equiv": given, content }, read);
+      }
+      case "attribute-value:meta name": {
+        if (given !== "color-scheme") return null;
+        return meta({ name: given, content: "dark" }, () =>
+          styleOf(document.documentElement, ["color", "background-color"]),
+        );
+      }
+      case "attribute-value:ol type": {
+        const list = create("ol", { type: given }, create("li"));
+        return attached(list, () => styleOf(list, ["list-style-type"]));
+      }
+      case "attribute-value:script type": {
+        return String(HTMLScriptElement.supports(given));
+      }
+      case "attribute-value:table align": {
+        const table = create("table", { align: given });
+        return attached(table, () =>
+          styleOf(table, ["float", "margin-left", "margin-right"]),
+        );
+      }
+      case "attribute-value:table rules": {
+        const target = create("td");
+        const section = create("tbody", {}, create("tr", {}, target));
+        const table = create("table", { rules: given }, section);
+        return attached(table, () =>
+          [table, section, target]
+            .map((part) =>
+              styleOf(part, [
+                "border-collapse",
+                "border-top-style",
+                "border-left-style",
+              ]),
+            )
+            .join(" / "),
+        );
+      }
+      case "attribute-value:td align":
+      case "attribute-value:td valign":
+      case "attribute-value:th align": {
+        return cell(tag, { [attribute]: given });
+      }
+      case "attribute-value:textarea wrap": {
+        const area = create("textarea", { wrap: given });
+        return attached(area, () =>
+          styleOf(area, [
+            "white-space-collapse",
+            "text-wrap-mode",
+            "overflow-wrap",
+          ]),
+        );
+      }
+      default: {
+        return null;
+      }
+    }
   };
   const value = (check: Check & { kind: "value" }): boolean | null => {
     if (check.method === "feature") return feature(check.value);
@@ -428,10 +695,9 @@ export function htmlChromium(plan: HtmlPlan): HtmlResult {
       Reflect.set(created, prop, check.value);
       return Reflect.get(created, prop) === check.value;
     }
-    if (check.method === "tokens") {
-      const list: unknown = Reflect.get(created, prop);
+    const list: unknown = Reflect.get(created, prop);
+    if (check.method === "tokens" || list instanceof DOMTokenList)
       return list instanceof DOMTokenList ? list.supports(check.value) : null;
-    }
     created.setAttribute(check.attribute, "zz-invalid");
     const fallback: unknown = Reflect.get(created, prop);
     if (typeof fallback !== "string" || fallback === "zz-invalid") return null;
@@ -442,8 +708,15 @@ export function htmlChromium(plan: HtmlPlan): HtmlResult {
       (read !== fallback || read.toLowerCase() === check.value.toLowerCase())
     );
   };
-  return plan.checks.map((check) => {
+  const lasting = new Set([
+    "attribute-value:meta http-equiv=content-language",
+    "attribute-value:meta http-equiv=content-security-policy",
+  ]);
+  const observe = (check: Check): Observed => {
     try {
+      const observed = effect(check.id);
+      if (observed != null) return { effect: observed };
+      if (check.kind === "effect") return null;
       if (check.kind === "element") return element(check.namespace, check.name);
       if (check.kind === "attribute")
         return attribute(check.tag, check.id, check.props);
@@ -451,7 +724,16 @@ export function htmlChromium(plan: HtmlPlan): HtmlResult {
     } catch {
       return null;
     }
-  });
+  };
+  const results: HtmlResult = plan.checks.map((check) =>
+    lasting.has(check.id) ? null : observe(check),
+  );
+  for (const id of lasting) {
+    const index = plan.checks.findIndex((check) => check.id === id);
+    const check = plan.checks[index];
+    if (check != null) results[index] = observe(check);
+  }
+  return results;
 }
 
 function isShippedElement(
@@ -468,10 +750,16 @@ function isShippedElement(
 function sideEntry(
   check: Check,
   item: Item,
-  observed: string | boolean | null,
+  observed: Observed,
   seen: { props: Map<string, string>; shipped: Map<string, boolean> },
   expected?: string,
 ): { example: string | null; isShipped: boolean } {
+  if (typeof observed === "object" && observed != null)
+    return {
+      example: `${EFFECT}${observed.effect}`,
+      isShipped:
+        bcdShipped(item.bcd) ?? seen.shipped.get(item.parent ?? "") ?? false,
+    };
   if (check.kind === "element") {
     const [name = "", display = ""] = String(observed ?? "").split("|", 2);
     return {
@@ -479,6 +767,7 @@ function sideEntry(
       isShipped: isShippedElement(check, item, name, expected),
     };
   }
+  if (check.kind === "effect") return { example: null, isShipped: false };
   if (check.kind === "attribute") {
     const prop = typeof observed === "string" ? observed : "";
     seen.props.set(check.id, prop);
@@ -536,6 +825,7 @@ function checkOf(item: Item): Check | null {
           name: second,
         };
   if (item.example == null) return null;
+  if (item.example.startsWith(EFFECT)) return { id: item.id, kind: "effect" };
   const tag = first === GLOBAL ? "div" : first;
   if (kind === "attribute")
     return { id: item.id, kind: "attribute", tag, props: [item.example] };
@@ -553,36 +843,51 @@ function checkOf(item: Item): Check | null {
   };
 }
 
+const UNOBSERVABLE: Record<string, boolean> = {
+  "attribute-value:img sizes=auto": false,
+  "attribute-value:meta http-equiv=accept-ch": false,
+  "attribute-value:meta http-equiv=default-style": false,
+  "attribute-value:meta http-equiv=refresh": false,
+  "attribute-value:meta name=application-title": false,
+  "attribute-value:meta name=referrer": false,
+  "attribute-value:meta name=responsive-embedded-sizing": false,
+  "attribute-value:meta name=text-scale": true,
+  "attribute-value:meta name=theme-color": true,
+  "attribute:object classid": false,
+};
+const UNANIMATED = new Set(["element:svg animateMotion", "element:svg mpath"]);
+
 function coreResult(
   check: Check,
-  observed: string | boolean | null,
+  observed: Observed,
   item: Item | undefined,
 ): boolean | null {
+  if (check.kind === "effect")
+    return (
+      typeof observed === "object" &&
+      observed != null &&
+      `${EFFECT}${observed.effect}` === item?.example
+    );
   if (check.kind === "attribute") return observed === check.props[0];
   if (check.kind === "value")
     return typeof observed === "boolean" ? observed : null;
   const [expected = "", display = ""] = (item?.example ?? "").split("|", 2);
   if (expected === "HTMLUnknownElement") return false;
-  const [name = "", ours = ""] = String(observed ?? "").split("|", 2);
-  return (
-    name === expected && ours === display && item?.group !== "svg-animations"
-  );
+  const [name = "", ours = ""] = (
+    typeof observed === "string" ? observed : ""
+  ).split("|", 2);
+  return name === expected && ours === display && !UNANIMATED.has(check.id);
 }
 
 export async function htmlCore(
   items: Array<Item>,
 ): Promise<Record<string, boolean | null>> {
-  cache.installed ??= (async () => {
-    const headless = await import("@nativium/core/headless");
-    if (!Reflect.has(globalThis, "document")) headless.installWindow();
-    headless.launch(() => {});
-  })();
-  await cache.installed;
+  await headless();
   const out: Record<string, boolean | null> = {};
   const checks: Array<Check> = [];
   for (const item of items) {
     const check = checkOf(item);
-    if (check == null) out[item.id] = null;
+    if (check == null) out[item.id] = UNOBSERVABLE[item.id] ?? null;
     else checks.push(check);
   }
   const results = htmlChromium({ checks });

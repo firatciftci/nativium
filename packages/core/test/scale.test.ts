@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { installWindow } from "#dom/window";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 it("reports the screen scale and updates it with resolution queries", () => {
-  const view = render(Counter, {
+  const view = launch(Counter, {
     viewport: { width: 390, height: 844, scale: 2 },
   });
   installWindow();
@@ -23,7 +23,7 @@ it("reports the screen scale and updates it with resolution queries", () => {
 });
 
 it("keeps the user-agent sheet's internal media features out of author queries", () => {
-  render(Counter, { profile: "android" });
+  launch(Counter, { profile: "android" });
   installWindow();
   expect(matchMedia("(-internal-profile: android)").matches).toBe(false);
   expect(matchMedia("not (-internal-profile: ios)").matches).toBe(false);

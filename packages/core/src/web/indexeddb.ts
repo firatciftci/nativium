@@ -11,11 +11,12 @@ import {
   IDBRequest,
   IDBTransaction,
   IDBVersionChangeEvent,
-} from "fake-indexeddb";
+} from "#vendor/fake-indexeddb/index.js";
 import type { DataStore, Entry, StoreOp } from "./data-store.ts";
 import type { Key } from "./keys.ts";
 import { deserialize, serialize } from "./clone.ts";
 import { successor } from "./data-store.ts";
+import { domStringList } from "./dom-string-list.ts";
 import { idbError } from "./idb-errors.ts";
 import { failures, translateErrors } from "./indexeddb-errors.ts";
 import { encodeKey, fromCodeUnits, KeyBuilder, KeyReader } from "./keys.ts";
@@ -76,6 +77,7 @@ type RawTransaction = {
   _rollbackLog: Array<() => void>;
   _scope: Set<string>;
   error: { message: string } | null;
+  _error: { message: string } | null;
   mode: string;
   db: { _rawDatabase: RawDatabase };
   _abort: (name: string | null) => void;
@@ -1107,7 +1109,7 @@ class Persistence {
       for (const [index, field] of CURSOR_FIELDS.entries())
         Reflect.set(cursor, field, fields[index]);
       if (fields.length > CURSOR_FIELDS.length)
-        Reflect.set(cursor, "value", fields.at(-1));
+        Reflect.set(cursor, "_value", fields.at(-1));
     }
     return context.misses;
   }
@@ -1438,7 +1440,7 @@ Object.assign(IDBTransaction.prototype, {
     }
     const failure = failures.get(this);
     if (failure?.name === name && this.error?.message === "")
-      this.error = failure;
+      this._error = failure;
     persistence?.reset(this);
   },
 });
@@ -1449,7 +1451,8 @@ Object.assign(IDBCursor.prototype, {
       const fields = CURSOR_FIELDS.map((field): unknown =>
         Reflect.get(this, field),
       );
-      if (Object.hasOwn(this, "value")) fields.push(Reflect.get(this, "value"));
+      if (Object.hasOwn(this, "_value"))
+        fields.push(Reflect.get(this, "_value"));
       engine.probe.cursors.set(this, fields);
     }
     return Reflect.apply(iterate, this, args);
@@ -1503,6 +1506,39 @@ Object.assign(IDBFactory.prototype, {
 });
 
 translateErrors();
+
+for (const type of [
+  IDBCursor,
+  IDBCursorWithValue,
+  IDBDatabase,
+  IDBFactory,
+  IDBIndex,
+  IDBKeyRange,
+  IDBObjectStore,
+  IDBOpenDBRequest,
+  IDBRecord as { prototype: object },
+  IDBRequest,
+  IDBTransaction,
+  IDBVersionChangeEvent,
+]) {
+  for (const [target, skipped] of [
+    [type, ["length", "name", "prototype"]],
+    [type.prototype, ["constructor"]],
+  ] satisfies Array<[object, Array<string>]>)
+    for (const key of Object.getOwnPropertyNames(target)) {
+      const descriptor = Object.getOwnPropertyDescriptor(target, key);
+      if (
+        descriptor?.configurable === true &&
+        !key.startsWith("_") &&
+        !skipped.includes(key)
+      )
+        Object.defineProperty(target, key, { ...descriptor, enumerable: true });
+    }
+  Object.defineProperty(type.prototype, Symbol.toStringTag, {
+    configurable: true,
+    value: String(Reflect.get(type.prototype, Symbol.toStringTag)),
+  });
+}
 
 async function capture(): Promise<Constructors> {
   const request = new IDBFactory().open("capture", 1);
@@ -1570,6 +1606,20 @@ export type IndexedDBGlobals = {
   IDBTransaction: typeof IDBTransaction;
   IDBVersionChangeEvent: typeof IDBVersionChangeEvent;
 };
+
+for (const [type, name] of [
+  [IDBDatabase, "objectStoreNames"],
+  [IDBTransaction, "objectStoreNames"],
+  [IDBObjectStore, "indexNames"],
+] as const) {
+  const descriptor = Object.getOwnPropertyDescriptor(type.prototype, name);
+  Object.defineProperty(type.prototype, name, {
+    ...descriptor,
+    get(this: object) {
+      return domStringList(Reflect.get(this, `_${name}`) as Iterable<string>);
+    },
+  });
+}
 
 export function createIndexedDB(
   store: DataStore,

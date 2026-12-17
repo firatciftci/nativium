@@ -10,7 +10,12 @@ extern "C" {
 typedef struct SnWasmContext SnWasmContext;
 typedef uint32_t (*SnWasmImport)(void *user, uint32_t import, uint32_t base);
 
-SnWasmContext *sn_wasm_new(SnWasmImport callback, void *user);
+typedef int32_t (*SnWasmWait)(uint8_t *address, uint64_t expected, bool is64, double timeout);
+typedef int64_t (*SnWasmNotify)(uint8_t *address, uint32_t count);
+
+SnWasmContext *sn_wasm_new(SnWasmImport callback, void *user, bool can_block);
+void sn_wasm_set_waiters(SnWasmWait wait, SnWasmNotify notify);
+void sn_wasm_set_cache_directory(const char *directory);
 void sn_wasm_free(SnWasmContext *context);
 uint64_t *sn_wasm_scratch(SnWasmContext *context, size_t *length);
 const uint8_t *sn_wasm_text(SnWasmContext *context, size_t *length);
@@ -24,8 +29,6 @@ bool sn_wasm_describe(SnWasmContext *context, uint32_t module);
 bool sn_wasm_instantiate(SnWasmContext *context, uint32_t module, uint32_t base);
 bool sn_wasm_func_type(SnWasmContext *context, uint32_t func);
 uint32_t sn_wasm_invoke(SnWasmContext *context, uint32_t func, uint32_t base);
-uint32_t sn_wasm_invoke_suspendable(SnWasmContext *context, uint32_t func, uint32_t base);
-uint32_t sn_wasm_resume(SnWasmContext *context, uint32_t call, uint32_t status, uint32_t base, uint32_t width);
 void sn_wasm_release(SnWasmContext *context, uint32_t handle);
 size_t sn_wasm_released(SnWasmContext *context, uint32_t *out, size_t capacity);
 uint32_t sn_wasm_memory_new(SnWasmContext *context, double initial, double maximum, bool index64, bool shared);

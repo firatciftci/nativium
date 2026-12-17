@@ -10,6 +10,7 @@ public protocol NativeWorkerModule: AnyObject, Sendable {
   static var nativeName: String { get }
   static var nativeHash: String { get }
   func nativeSlots() -> Array<NativeWorkerSlot>
+  func nativeTerminated()
 }
 
 public enum NativeWorkerSlot: Sendable {
@@ -33,6 +34,8 @@ public enum NativeWorkerSlot: Sendable {
 }
 
 extension NativeWorkerModule {
+  public func nativeTerminated() {}
+
   @discardableResult
   public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) -> Data? {
     guard let binding = NativeBindings.binding(of: self) else { return nil }
@@ -66,7 +69,7 @@ protocol NativeSink: AnyObject, Sendable {
 }
 
 enum NativeBindings {
-  nonisolated(unsafe) static var workerTypes: Array<any NativeWorkerModule.Type> = []
+  nonisolated(unsafe) static var workerTypes: Array<any NativeWorkerModule.Type> = [FileSystemHost.self]
   private static let table = Mutex<Dictionary<ObjectIdentifier, (sink: any NativeSink, base: Int)>>([:])
 
   static func bind(_ module: some NativeWorkerModule, to sink: any NativeSink, base: Int) {
@@ -107,6 +110,7 @@ final class WorkerModules: NativeSink, @unchecked Sendable {
   private var slots: Array<NativeWorkerSlot> = []
   private var bases: Dictionary<String, Int> = [:]
   private let tasks = Mutex<Dictionary<Double, Task<Void, Never>>>([:])
+  private let held = Mutex<Array<any NativeWorkerModule>>([])
 
   init(link: SNWorkerLink) {
     self.link = link
@@ -120,6 +124,7 @@ final class WorkerModules: NativeSink, @unchecked Sendable {
     let base = slots.count
     slots.append(contentsOf: instance.nativeSlots())
     instances.append(instance)
+    held.withLock { $0.append(instance) }
     bases[name] = base
     NativeBindings.bind(instance, to: self, base: base)
     return Double(base)
@@ -178,6 +183,11 @@ final class WorkerModules: NativeSink, @unchecked Sendable {
     for task in running { task.cancel() }
     for instance in instances { NativeBindings.unbind(instance) }
     instances = []
+    held.withLock { $0 = [] }
+  }
+
+  func release() {
+    for module in held.withLock({ $0 }) { module.nativeTerminated() }
   }
 }
 
@@ -218,6 +228,7 @@ private func workerModules(_ context: UnsafeMutableRawPointer) -> WorkerModules 
 let workerNatives = SNWorkerNatives(
   open: { link in Unmanaged.passRetained(WorkerModules(link: link)).toOpaque() },
   close: { context in Unmanaged<WorkerModules>.fromOpaque(context).takeRetainedValue().close() },
+  release: { context in workerModules(context).release() },
   bind: { context, name, hash in workerModules(context).bind(String(cString: name), hash: String(cString: hash)) },
   call: { context, slot, args, count, scratch, scratchLength in
     workerModules(context).call(

@@ -11,6 +11,12 @@ private let measure: SnMeasure = { context, text, font in
   return Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue().measure(text, font.pointee)
 }
 
+private let carets: SnCarets = { context, text, font, rtl, out, count in
+  guard let context, let font, let out else { return }
+  Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue()
+    .carets(text, font.pointee, rtl, UnsafeMutableBufferPointer(start: out, count: count))
+}
+
 @MainActor
 @_spi(Dev) public final class NativiumView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate,
   UIGestureRecognizerDelegate
@@ -44,10 +50,12 @@ private let measure: SnMeasure = { context, text, font in
   private(set) lazy var accessibility = Accessibility(
     core: { [unowned self] in core }, engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
+    keep: { [unowned self] in renderer.keep($0) },
     embedded: { [unowned self] in embedded($0) },
     container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
+  private var staleCaptures: Set<UInt32> = []
   private var engine: SNEngine?
   private var script: (data: Data, sourceURL: String)?
   private var isEvaluated = false
@@ -65,10 +73,13 @@ private let measure: SnMeasure = { context, text, font in
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
   private var wanted: Array<WebFace> = []
+  let storageOrigin: String
 
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
+    CrashMonitor.begin()
+    storageOrigin = origin
     stores = [Storage.of(origin: origin), Storage.of(origin: "\(origin) cache", isShared: true)]
     data = DataStore.of(origin: "\(origin) data")
     BackgroundSync.pages += 1
@@ -76,12 +87,12 @@ private let measure: SnMeasure = { context, text, font in
     self.url = url ?? baseURL
     self.files = files
     fonts = FontLoader(base: baseURL)
-    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
+    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     super.init(frame: .zero)
     textEngine.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
-    transport.local = { [weak self] url in self?.bundled(url) }
+    transport.local = { [weak self] url, method in self?.route(url, method: method) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
@@ -111,8 +122,6 @@ private let measure: SnMeasure = { context, text, font in
     selectionOverlay.module = { [unowned self] in modules.instance(EditorHost.self) }
     contentEditor.module = selectionOverlay.module
     selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
-    selectionOverlay.fragment = { [unowned self] id in renderer.entries[id].map { ($0.node, $0.effects.text) } }
-    selectionOverlay.engine = textEngine
     touches.ignores = { [unowned self] touch in selectionOverlay.handle(at: touch.location(in: selectionOverlay)) != nil }
     longPress.cancelsTouchesInView = false
     longPress.delegate = self
@@ -205,6 +214,14 @@ private let measure: SnMeasure = { context, text, font in
     engine?.activate()
   }
 
+  nonisolated func route(_ url: URL, method: String) -> LocalRoute? {
+    guard files != nil, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
+    else { return nil }
+    if method == "GET" || method == "HEAD", let file = bundled(url) { return .file(file) }
+    let isServed = !(baseURL.scheme == "https" && baseURL.host == "localhost" && baseURL.port == nil)
+    return isServed ? nil : .missing
+  }
+
   nonisolated func bundled(_ url: URL) -> URL? {
     guard let files, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
     else { return nil }
@@ -231,7 +248,7 @@ private let measure: SnMeasure = { context, text, font in
     modules.reset()
     engine = nil
     sn_core_free(core)
-    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
+    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     engine = makeEngine()
     renderer.reset()
     accessibility.reset()
@@ -248,7 +265,32 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   public func receive(_ text: String) {
+    if text.contains("\"op\":\"answer\"") {
+      answerDialog(text)
+      return
+    }
     engine?.receive(text)
+  }
+
+  private func answerDialog(_ text: String) {
+    guard let message = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+      let id = message["id"] as? Int
+    else { return }
+    let args = message["args"] as? [String] ?? []
+    var reply: [String: Any] = ["channel": "result", "id": id]
+    if let open = openDialog {
+      if args.first == "accept" {
+        let typed = args.count > 1 ? args[1] : open.controller.textFields?.first?.text ?? ""
+        open.state.answer = open.kind == 2 ? typed : ""
+      }
+      open.state.isAnswered = true
+      open.controller.dismiss(animated: false)
+      reply["value"] = ["answered": args.first ?? ""]
+    } else {
+      reply["error"] = "no dialog is open"
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: reply) else { return }
+    engineSend(String(decoding: data, as: UTF8.self))
   }
 
   override public func layoutSubviews() {
@@ -456,10 +498,14 @@ private let measure: SnMeasure = { context, text, font in
     syncFonts()
     let start = CACurrentMediaTime()
     let changes = sn_core_changes(core)
+    let stale = sn_core_stale_captures(core)
+    if let base = stale.ptr { staleCaptures.formUnion(UnsafeBufferPointer(start: base, count: stale.len)) }
     let maskImages = String(sn_core_wanted_images(core))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
+    renderer.transitions.damage(changes, renderer: renderer)
     let canvas = renderer.apply(changes)
+    renderer.transitions.damage(changes, renderer: renderer)
     if !maskImages.isEmpty { renderer.want(maskImages) }
     renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
     CATransaction.commit()
@@ -468,7 +514,15 @@ private let measure: SnMeasure = { context, text, font in
       let body = renderer.node(1)
       let fill = [html.background, body?.background].compactMap { $0 }.first { $0.a > 0 }
       let dark = SnColor(r: 18 / 255, g: 18 / 255, b: 18 / 255, a: 1)
-      backgroundColor = UIColor(snColor: fill ?? (html.isDark ? dark : SnColor(r: 1, g: 1, b: 1, a: 1)))
+      let base = html.isDark ? dark : SnColor(r: 1, g: 1, b: 1, a: 1)
+      let canvas = fill ?? base
+      backgroundColor = UIColor(snColor: canvas)
+      let blend = { (top: Float, bottom: Float) in top * canvas.a + bottom * (1 - canvas.a) }
+      let isDark = SnColor(r: blend(canvas.r, base.r), g: blend(canvas.g, base.g), b: blend(canvas.b, base.b), a: 1).luminance <= 0.5
+      if CanvasTone.isDark != isDark {
+        CanvasTone.isDark = isDark
+        window?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+      }
     }
     if let id = pendingFocus, let control = renderer.view(id)?.control {
       pendingFocus = nil
@@ -564,7 +618,15 @@ private let measure: SnMeasure = { context, text, font in
   func allowsPan(at point: CGPoint, along delta: CGPoint) -> Bool {
     let id = hit(at: point, surface: noNode)
     guard id != noNode else { return true }
-    return sn_core_touch_action(core, id) & (abs(delta.x) > abs(delta.y) ? 1 : 2) != 0
+    let needed: UInt8 =
+      switch (abs(delta.x) > abs(delta.y), delta.x > 0, delta.y > 0) {
+      case _ where delta == .zero: 15
+      case (true, true, _): 1
+      case (true, false, _): 2
+      case (false, _, true): 4
+      case (false, _, false): 8
+      }
+    return sn_core_touch_action(core, id) & needed != 0
   }
 
   func hitView(at point: CGPoint, surface: UInt32) -> UIView? {
@@ -838,7 +900,8 @@ private let measure: SnMeasure = { context, text, font in
 
   public func engineDidApply() {
     render()
-    renderer.transitions.refresh(renderer: renderer)
+    renderer.transitions.refresh(renderer: renderer, stale: staleCaptures)
+    staleCaptures.removeAll()
     if !isDrawn, renderer.entries.count > 3 {
       isDrawn = true
       DispatchQueue.main.async { log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms") }
@@ -870,7 +933,7 @@ private let measure: SnMeasure = { context, text, font in
   ) -> Array<Any> {
     Transport.requestSync(
       method, url: url, headers: headers, body: body, timeout: timeout, credentials: credentials,
-      file: URL(string: url).flatMap(bundled))
+      local: URL(string: url).flatMap { route($0, method: method) })
   }
 
   public func engineCancelRequest(_ request: UInt32) {
@@ -1303,8 +1366,42 @@ private let measure: SnMeasure = { context, text, font in
     Transport.cookie(for: url)
   }
 
+  public func engineCookieList(_ url: String) -> String {
+    Transport.cookieList(for: url)
+  }
+
   public func engineSetCookie(_ cookie: String, url: String) {
     Transport.setCookie(cookie, for: url)
+  }
+
+  private var openDialog: (controller: UIAlertController, state: DialogState, kind: Int)?
+
+  public func engineDialog(_ kind: Int, message: String, value: String, title: String) -> String? {
+    guard let presenter = presenter() else { return nil }
+    let strings = Bundle(for: UIApplication.self)
+    let controller = UIAlertController(title: title.isEmpty ? nil : title, message: message, preferredStyle: .alert)
+    let state = DialogState()
+    if kind == 2 {
+      controller.addTextField { field in field.text = value }
+    }
+    if kind != 0 {
+      controller.addAction(
+        UIAlertAction(title: strings.localizedString(forKey: "Cancel", value: "Cancel", table: nil), style: .cancel) { _ in
+          state.isAnswered = true
+        })
+    }
+    controller.addAction(
+      UIAlertAction(title: strings.localizedString(forKey: "OK", value: "OK", table: nil), style: .default) { [weak controller] _ in
+        state.answer = kind == 2 ? controller?.textFields?.first?.text ?? "" : ""
+        state.isAnswered = true
+      })
+    presenter.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
+    openDialog = (controller, state, kind)
+    defer { openDialog = nil }
+    while !state.isAnswered, controller.presentingViewController != nil || controller.isBeingPresented {
+      _ = CFRunLoopRunInMode(.defaultMode, 0.1, true)
+    }
+    return state.answer
   }
 
   public func engineOpenURL(_ url: String) {
@@ -1589,4 +1686,10 @@ private final class Drag {
     send(point, step < steps ? .moved : .ended)
     if step >= steps { timer?.invalidate() }
   }
+}
+
+@MainActor
+private final class DialogState {
+  var answer: String?
+  var isAnswered = false
 }

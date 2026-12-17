@@ -121,6 +121,16 @@ class Session {
 
   private result(value: unknown, owner: IDBTransaction): Array<unknown> {
     const { IDBCursor, IDBCursorWithValue } = this.engine.indexedDB;
+    const list: Array<unknown> = Array.isArray(value) ? value : [];
+    if (Object.prototype.toString.call(list[0]) === "[object IDBRecord]")
+      return [
+        "records",
+        list.map((record) =>
+          ["key", "primaryKey", "value"].map(
+            (name): unknown => Reflect.get(new Object(record), name) as unknown,
+          ),
+        ),
+      ];
     if (!(value instanceof IDBCursor)) return ["value", value];
     const handle = this.handleOf(value);
     this.owners.set(handle, owner);
@@ -345,6 +355,15 @@ class Session {
     }
   }
 
+  private async estimate(id: number): Promise<void> {
+    try {
+      const estimate = await navigator.storage.estimate();
+      this.reply(["reply", id, true, estimate]);
+    } catch (error) {
+      this.reply(["reply", id, false, error]);
+    }
+  }
+
   private async databases(id: number): Promise<void> {
     try {
       const list = await this.engine.indexedDB.indexedDB.databases();
@@ -372,6 +391,10 @@ class Session {
       }
       case "databases": {
         void this.databases(handle);
+        return;
+      }
+      case "estimate": {
+        void this.estimate(handle);
         return;
       }
       case "caches": {

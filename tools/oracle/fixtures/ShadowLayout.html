@@ -1,0 +1,27 @@
+<sn-row><div class="grow">Grow</div> <div class="fixed">Fix</div> text</sn-row> <sn-card><h3 slot="title">Title</h3> <p>Body text</p> <span slot="missing">Unassigned</span></sn-card> <sn-card><div slot="footer" class="footer">Own footer</div></sn-card> <sn-columns><span slot="end">End</span> <span>Middle one</span> <span slot="start">Start</span> <span>Middle two</span></sn-columns> <sn-outer><span slot="forwarded">Forwarded</span> <span slot="forwarded" class="second">Again</span> <span>Dropped</span></sn-outer>
+
+<style>
+  .grow {
+    flex: 1;
+    height: 20px;
+  }
+
+  .fixed {
+    width: 40px;
+    height: 40px;
+  }
+
+  h3 {
+    margin: 0;
+    font-size: 20px;
+  }
+
+  .footer {
+    height: 18px;
+  }
+
+  .second {
+    display: inline-block;
+    width: 30px;
+  }
+</style>

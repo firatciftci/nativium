@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,6 +95,10 @@ it("fails a build whose family has no purpose string, naming the call site", asy
 it("links nothing for an app that uses no family", async () => {
   const app = await build("unused");
   expect(app.linked.families).toEqual([]);
+  const parts = readdirSync(path.join(app.bundle, "__nativium"));
+  expect(parts).toContain("streams.js");
+  for (const name of ["recorder", "wasm", "webaudio", "webrtc"])
+    expect(parts).not.toContain(`${name}.js`);
   const { info, manifest, dependencies } = declarations(app);
   expect(dependencies).not.toContain("NativiumGeolocation");
   expect(info).not.toContain("UsageDescription");
@@ -212,7 +216,9 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
   const target = project.targets[app.product];
   expect(target?.entitlements?.properties).toEqual({
     "com.apple.developer.associated-domains": ["applinks:example.com"],
+    "com.apple.security.application-groups": [`group.${app.id}`],
   });
+  expect(target?.info.properties.nativiumAppGroup).toBe(`group.${app.id}`);
   expect(target?.dependencies).toContainEqual({
     target: "NotificationService",
   });
@@ -221,6 +227,12 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
     sources: ["/app/ios/NotificationService"],
     settings: {
       base: { PRODUCT_BUNDLE_IDENTIFIER: `${app.id}.NotificationService` },
+    },
+    info: { properties: { nativiumAppGroup: `group.${app.id}` } },
+    entitlements: {
+      properties: {
+        "com.apple.security.application-groups": [`group.${app.id}`],
+      },
     },
   });
   expect(project.options.createIntermediateGroups).toBe(true);

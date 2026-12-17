@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -8,7 +7,7 @@ import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { SecurityPolicyViolationEvent } from "#web/csp";
 import { trustedTypes } from "#web/trusted-types";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
 
 Reflect.set(globalThis, "trustedTypes", trustedTypes);
 
@@ -87,6 +86,18 @@ afterAll(async () => {
 
 type Headers = { csp?: string; report?: string };
 
+async function delivered(count: number): Promise<Array<string>> {
+  const deadline = Date.now() + 5000;
+  let seen = -1;
+  while (Date.now() < deadline) {
+    if (reports.length >= count && reports.length === seen)
+      return reports.toSorted();
+    seen = reports.length;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return reports.toSorted();
+}
+
 async function compare(name: string, headers: Headers = {}): Promise<void> {
   const source = readFileSync(
     new URL(`fixtures/csp/${name}.js`, import.meta.url),
@@ -100,9 +111,9 @@ async function compare(name: string, headers: Headers = {}): Promise<void> {
   await page.goto(`${a}/page?${query.toString()}`);
   reports.length = 0;
   const expected: unknown = await page.evaluate(call);
-  const expectedReports = [...reports];
+  const expectedReports = await delivered(0);
   await page.close();
-  const app = render(Counter, {
+  const app = launch(() => async () => {}, {
     url: `${a}/page?${query.toString()}`,
     images: (src) => (src.endsWith(".png") ? [1, 1] : null),
     ...(headers.csp != null && { contentSecurityPolicy: headers.csp }),
@@ -117,7 +128,7 @@ async function compare(name: string, headers: Headers = {}): Promise<void> {
     reports.length = 0;
     const actual = await evaluate(call);
     expect(actual).toEqual(expected);
-    expect(reports).toEqual(expectedReports);
+    expect(await delivered(expectedReports.length)).toEqual(expectedReports);
   } finally {
     clearInterval(settling);
     await app.destroy();

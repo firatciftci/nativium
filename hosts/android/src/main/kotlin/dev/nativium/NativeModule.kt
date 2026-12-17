@@ -409,6 +409,8 @@ public abstract class NativeModule(
 
   internal open fun detach() {}
 
+  internal open fun release() {}
+
   public abstract val nativeSignatures: Array<String>
 
   @Keep
@@ -483,6 +485,7 @@ internal class NativeModules(
         "sn.permissions" to ::PermissionsHost,
         "sn.system" to ::SystemHost,
         "sn.storage" to ::StorageHost,
+        "sn.fs" to ::FileSystemHost,
         "sn.clipboard" to ::ClipboardHost,
         "sn.sockets" to ::SocketsHost,
         "sn.uploads" to ::UploadsHost,
@@ -495,11 +498,18 @@ internal class NativeModules(
         "sn.sensors" to ::SensorsHost,
         "sn.geolocation" to ::GeolocationHost,
         "sn.mediasession" to ::MediaSessionHost,
+        "sn.speech" to ::SpeechHost,
+        "sn.recognition" to ::RecognitionHost,
         "sn.notifications" to ::NotificationsHost,
         "sn.push" to ::PushHost,
         "sn.backgroundFetch" to ::BackgroundFetchHost,
         "sn.audiosession" to ::AudioSessionHost,
         "sn.updates" to ::UpdatesHost,
+        "sn.secureStorage" to ::SecureStorageHost,
+        "sn.haptics" to ::HapticsHost,
+        "sn.appReview" to ::AppReviewHost,
+        "sn.extensionStorage" to ::ExtensionStorageHost,
+        "sn.crashReports" to ::CrashReportsHost,
         "sn.forms" to ::FormsHost,
         "sn.editor" to ::EditorHost,
         "sn.frame" to ::SnFrameViewModule,
@@ -532,6 +542,10 @@ internal class NativeModules(
   }
 
   fun moduleOf(name: String): NativeModule? = modules[name]
+
+  fun release() {
+    for (module in synchronized(modules) { modules.values.toList() }) module.release()
+  }
 
   fun emit(id: Int, data: ByteArray?, target: Double): ByteArray? = host.emitSpec(id, data, target)
 

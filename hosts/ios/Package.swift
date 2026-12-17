@@ -7,7 +7,7 @@ let angle = FileManager.default.fileExists(atPath: Context.packageDirectory + "/
   ? ["libEGL", "libGLESv2"]
   : []
 
-let optional = ["NativiumGPU", "NativiumWasm", "NativiumWebRTC"].filter {
+let optional = ["NativiumAudio", "NativiumGPU", "NativiumRecorder", "NativiumWasm", "NativiumWebRTC"].filter {
   FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/\($0).xcframework")
 }
 
@@ -17,6 +17,7 @@ let package = Package(
   products: [
     .library(name: "Nativium", targets: ["Nativium"]),
     .library(name: "NativiumGeolocation", targets: ["NativiumGeolocation"]),
+    .library(name: "NativiumSpeech", targets: ["NativiumSpeech"]),
     .library(name: "NativiumServiceExtension", targets: ["NativiumServiceExtension"]),
     .library(name: "NativiumGL", targets: ["NativiumGL"] + angle),
   ] + optional.map { .library(name: $0, targets: [$0]) },
@@ -52,6 +53,12 @@ let package = Package(
       dependencies: ["Nativium"],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedFramework("CoreLocation")]
+    ),
+    .target(
+      name: "NativiumSpeech",
+      dependencies: ["Nativium"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedFramework("Speech")]
     ),
   ] + (angle + optional).map { .binaryTarget(name: $0, path: "Frameworks/\($0).xcframework") },
   cxxLanguageStandard: .cxx20

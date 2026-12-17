@@ -31,8 +31,27 @@ fn maximum(value: f64) -> Option<u64> {
 pub unsafe extern "C" fn sn_wasm_new(
     callback: Option<ImportCallback>,
     user: *mut c_void,
+    can_block: bool,
 ) -> *mut Context {
+    crate::waiters::install(can_block);
     Box::into_raw(Context::new(callback, user))
+}
+
+/// # Safety
+/// `directory` is a NUL-terminated UTF-8 path.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_set_cache_directory(directory: *const std::ffi::c_char) {
+    if directory.is_null() {
+        return;
+    }
+    if let Ok(path) = unsafe { std::ffi::CStr::from_ptr(directory) }.to_str() {
+        crate::engine::set_cache_directory(path.into());
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_wasm_set_waiters(wait: crate::waiters::Wait, notify: crate::waiters::Notify) {
+    crate::waiters::set_waiters(wait, notify);
 }
 
 /// # Safety
@@ -152,30 +171,6 @@ pub unsafe extern "C" fn sn_wasm_func_type(context: *mut Context, func: u32) -> 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_wasm_invoke(context: *mut Context, func: u32, base: u32) -> u32 {
     unsafe { self::context(context) }.invoke(func, base)
-}
-
-/// # Safety
-/// `context` came from `sn_wasm_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_wasm_invoke_suspendable(
-    context: *mut Context,
-    func: u32,
-    base: u32,
-) -> u32 {
-    unsafe { self::context(context) }.invoke_suspendable(func, base)
-}
-
-/// # Safety
-/// `context` came from `sn_wasm_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_wasm_resume(
-    context: *mut Context,
-    call: u32,
-    status: u32,
-    base: u32,
-    width: u32,
-) -> u32 {
-    unsafe { self::context(context) }.resume(call, status, base, width)
 }
 
 /// # Safety

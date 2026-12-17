@@ -1,6 +1,6 @@
 # The Chromium oracle
 
-Nativium treats Chromium on a phone as the specification for layout, CSS, paint, the DOM, and events. The oracle checks that. It renders the same Svelte component twice, once in the Rust core through the headless host and once in headless Chromium, and compares every element.
+Nativium treats Chromium on a phone as the specification for layout, CSS, paint, the DOM, and events. The oracle checks Nativium against that: it renders the same fixture twice, once in the Rust core through the headless host and once in headless Chromium, and compares every element.
 
 ## What it compares
 
@@ -20,7 +20,7 @@ Two smaller suites use the same setup. One seeks animations to a series of times
 
 ## Fixtures
 
-A fixture is a Svelte component in `fixtures/`, named for what it covers (for example `Flex.svelte`). The oracle runs every component in that folder, the accessibility fixtures in `a11y/`, and the `src/App.svelte` of each app in `apps/`. `fetch` never resolves on either side, so an app renders its loading state.
+A fixture is a plain HTML file in `fixtures/`, named for what it covers (for example `Flex.html`). The oracle inserts the markup into `<body>` and moves the fixture's `<title>` and `<style>` elements into `<head>`. If a fixture needs script (to open a dialog, scroll a box, or attach a shadow root), it has a module of the same name beside it (`TopLayer.ts`), whose default export receives `<body>` after the markup is in place. The oracle runs every fixture in that folder, the accessibility fixtures in `a11y/`, and the `src/app.ts` of each app in `apps/`. Because `fetch` never resolves on either side, an app renders its loading state.
 
 ## Run it
 
@@ -54,6 +54,33 @@ It needs a running Android emulator and a booted iOS simulator. `platform.test.t
 Because Safari on the simulator can't take hardware keys from a script, the iOS keyboard probe runs in Playwright's WebKit instead. `platform/ios-source.json` lists each case where iOS takes another path in WebKit's code. `NOTES.md` cites the source.
 
 `PLATFORM_SHAPED` in `src/properties.ts` lists the elements that the comparison with desktop Chromium leaves out, with the reason for each.
+
+### Accessibility trees
+
+Screen readers read what each platform's browser exposes, so the accessibility tree is compared with Safari on iOS and Chrome on Android too. The pages in `src/a11y-pages.ts` cover HTML elements and ARIA roles, states, and properties. This command opens each page in the browser on a device and writes the tree that the platform presents to `platform/a11y-ios.json` or `platform/a11y-android.json`:
+
+```sh
+node scripts/heavy.ts --device=sn-ios pnpm capture-a11y
+node scripts/heavy.ts --device=sn-android pnpm capture-a11y
+```
+
+On iOS, a UI test bundle in `ax-snapshot/` reads Safari's tree through XCUITest, including the traits that VoiceOver uses. On Android, `uiautomator dump` reads Chrome's tree. Both trees go through the same normalization in `scripts/a11y-snapshot.ts`, which keeps what a screen reader announces and drops layout containers. To capture only some pages, name them (`pnpm capture-a11y table fields`).
+
+Chrome sometimes leaves rows out of a dump of the same page. For each page, the capture takes the largest dump that stays the same for 30 seconds and saves it in `ax-snapshot/build/chrome-runs/`. The reference keeps the rows that at least two of the last three captures have, and the command prints each row that only one capture had. Thirteen pages take about eight minutes, so run it three times.
+
+The capture starts Chrome with `--force-renderer-accessibility=complete`, which is the mode Chrome turns on for TalkBack. Without the flag, Chrome gives `uiautomator` a smaller tree that leaves out range values and checked states. Slider actions fail.
+
+The flows in `src/a11y-pages.ts` script what a TalkBack user does on a page: they move focus, close dialogs, adjust sliders, jump between headings and links, and read by word. On Android, a small instrumentation app in `ax-actions/` performs each step through `UiAutomation` and records where accessibility focus lands, and the page logs the DOM events that follow. The capture writes them to `platform/a11y-flows-android.json`.
+
+The app flows in the same file run the ladder apps the way a screen reader user does: read the screen from the top, tap controls by name, and type into fields. The capture starts each app's dev server, opens it in Safari or Chrome, and writes down what the screen reader reaches and where focus lands in `platform/a11y-apps-ios.json` or `platform/a11y-apps-android.json`. `pnpm device-a11y` runs the same flows in the app on the device. On Android, a read step moves the way TalkBack moves through web content. TalkBack asks Chrome, or the host, for the next element. On iOS, a read step lists the elements in the order VoiceOver visits them.
+
+This command shows the same pages and flows in the lab app on the device and prints each difference from the capture:
+
+```sh
+node scripts/heavy.ts --device=sn-ios pnpm device-a11y
+```
+
+Raw trees from both runs go to `ax-snapshot/build/raw/`.
 
 ## Web gaps
 

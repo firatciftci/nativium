@@ -91,6 +91,16 @@ class UnitQueue {
   bool closed_ = false;
 };
 
+inline std::string &unitCacheDirectory() {
+  static std::string directory;
+  return directory;
+}
+
+inline void *&unitJavaVM() {
+  static void *vm = nullptr;
+  return vm;
+}
+
 inline void installUnit(facebook::jsi::Runtime &rt, facebook::jsi::Object &host, const char *name, std::string library,
                         UnitQueue *queue = nullptr, const void *tracks = nullptr) {
   namespace jsi = facebook::jsi;
@@ -111,6 +121,10 @@ inline void installUnit(facebook::jsi::Runtime &rt, facebook::jsi::Object &host,
             if (setPost != nullptr && queue != nullptr) setPost(&rt, &UnitQueue::forward, queue);
             auto setTracks = reinterpret_cast<void (*)(const void *)>(dlsym(handle, "sn_unit_set_tracks"));
             if (setTracks != nullptr && tracks != nullptr) setTracks(tracks);
+            auto setCache = reinterpret_cast<void (*)(const char *)>(dlsym(handle, "sn_unit_set_cache_directory"));
+            if (setCache != nullptr && !unitCacheDirectory().empty()) setCache(unitCacheDirectory().c_str());
+            auto setJavaVM = reinterpret_cast<void (*)(void *)>(dlsym(handle, "sn_unit_set_java_vm"));
+            if (setJavaVM != nullptr && unitJavaVM() != nullptr) setJavaVM(unitJavaVM());
             jsi::Value result = jsi::Value::null();
             install(&rt, &result);
             return result;

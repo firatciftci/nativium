@@ -21,6 +21,7 @@ import {
 import { idl, slotted } from "#web/idl";
 import { clockBase, rawTime } from "#web/performance";
 import { pumpTiming, setTimingCore } from "#web/rendering";
+import { registerProperty } from "./css-rules.ts";
 import { highlightRegistry } from "./highlight.ts";
 import {
   cssNamespace,
@@ -602,12 +603,6 @@ function rangeOf(value: unknown): string | undefined {
     .join(" ");
 }
 
-class AnimationEffect {
-  getTiming(): Timing {
-    return { ...DEFAULT_TIMING };
-  }
-}
-
 type EffectSlot = {
   element: SNElement | null;
   pseudo: string | null;
@@ -634,6 +629,74 @@ const animations = slotted<AnimationSlot>();
 
 function boundId(slot: EffectSlot): number | null {
   return slot.owner == null ? null : animations.slot(slot.owner).coreId;
+}
+
+class AnimationEffect {
+  getTiming(): Timing {
+    const slot = effects.slot(this);
+    const id = boundId(slot);
+    const state = id == null ? null : stateOf(id);
+    if (state == null) {
+      const local = { ...DEFAULT_TIMING };
+      for (const [key, value] of Object.entries(slot.timing))
+        Reflect.set(
+          local,
+          key,
+          typeof value === "string" && !value.endsWith("Infinity")
+            ? value
+            : decode(value as Wire),
+        );
+      return local;
+    }
+    return timingFrom(state.timing);
+  }
+
+  getComputedTiming(): ComputedTiming {
+    const id = boundId(effects.slot(this));
+    const state = id == null ? null : stateOf(id);
+    const specified = this.getTiming();
+    const timing = {
+      ...specified,
+      fill: specified.fill === "auto" ? "none" : specified.fill,
+    } satisfies Timing;
+    if (state == null) {
+      const duration =
+        typeof timing.duration === "number" ? timing.duration : 0;
+      const active = duration === 0 ? 0 : (duration / 1000) * timing.iterations;
+      const end = timing.delay / 1000 + active + timing.endDelay / 1000;
+      return {
+        ...timing,
+        duration,
+        activeDuration: active * 1000,
+        endTime: Math.max(end, 0) * 1000,
+        localTime: null,
+        progress: null,
+        currentIteration: null,
+      };
+    }
+    return {
+      ...timing,
+      duration: timeOf(state, state.computed.duration) ?? 0,
+      activeDuration: timeOf(state, state.computed.activeDuration) ?? 0,
+      endTime: timeOf(state, state.computed.endTime) ?? 0,
+      localTime: timeOf(state, state.computed.localTime),
+      progress: decode(state.computed.progress),
+      currentIteration: decode(state.computed.currentIteration),
+    };
+  }
+
+  updateTiming(timing: Partial<Timing> = {}): void {
+    const slot = effects.slot(this);
+    const context = executing("updateTiming", "AnimationEffect");
+    const next = timingOf(timing);
+    const id = boundId(slot);
+    if (id == null) {
+      validate(slot.frames, { ...slot.timing, ...next }, context);
+      Object.assign(slot.timing, next);
+      return;
+    }
+    call({ op: "timing", id, value: next }, context);
+  }
 }
 
 function effectWire(effect: KeyframeEffect): {
@@ -696,65 +759,6 @@ class KeyframeEffect extends AnimationEffect {
     slot.composite = found;
     const id = boundId(slot);
     if (id != null) call({ op: "composite", id, value: found });
-  }
-
-  override getTiming(): Timing {
-    const slot = effects.slot(this);
-    const id = boundId(slot);
-    const state = id == null ? null : stateOf(id);
-    if (state == null) {
-      const local = { ...DEFAULT_TIMING };
-      for (const [key, value] of Object.entries(slot.timing))
-        Reflect.set(local, key, decode(value as Wire) ?? value);
-      return local;
-    }
-    return timingFrom(state.timing);
-  }
-
-  getComputedTiming(): ComputedTiming {
-    const id = boundId(effects.slot(this));
-    const state = id == null ? null : stateOf(id);
-    const specified = this.getTiming();
-    const timing = {
-      ...specified,
-      fill: specified.fill === "auto" ? "none" : specified.fill,
-    } satisfies Timing;
-    if (state == null) {
-      const duration =
-        typeof timing.duration === "number" ? timing.duration : 0;
-      const activeDuration = duration * timing.iterations;
-      return {
-        ...timing,
-        duration,
-        activeDuration,
-        endTime: Math.max(timing.delay + activeDuration + timing.endDelay, 0),
-        localTime: null,
-        progress: null,
-        currentIteration: null,
-      };
-    }
-    return {
-      ...timing,
-      duration: timeOf(state, state.computed.duration) ?? 0,
-      activeDuration: timeOf(state, state.computed.activeDuration) ?? 0,
-      endTime: timeOf(state, state.computed.endTime) ?? 0,
-      localTime: timeOf(state, state.computed.localTime),
-      progress: decode(state.computed.progress),
-      currentIteration: decode(state.computed.currentIteration),
-    };
-  }
-
-  updateTiming(timing: Partial<Timing> = {}): void {
-    const slot = effects.slot(this);
-    const context = executing("updateTiming", "AnimationEffect");
-    const next = timingOf(timing);
-    const id = boundId(slot);
-    if (id == null) {
-      validate(slot.frames, { ...slot.timing, ...next }, context);
-      Object.assign(slot.timing, next);
-      return;
-    }
-    call({ op: "timing", id, value: next }, context);
   }
 
   getKeyframes(): Array<Record<string, unknown>> {
@@ -1072,6 +1076,18 @@ class SNAnimation extends EventTarget {
     return state == null ? null : timeOf(state, state.currentTime);
   }
 
+  get overallProgress(): number | null {
+    const slot = animations.slot(this);
+    const state = animationState(slot);
+    if (state == null || slot.effect == null) return null;
+    const current = decode(state.currentTime);
+    if (current == null) return null;
+    const end = decode(state.computed.endTime) ?? 0;
+    if (end === 0) return current < 0 ? 0 : 1;
+    if (!Number.isFinite(end)) return 0;
+    return Math.min(Math.max(current / end, 0), 1);
+  }
+
   set currentTime(value: Numberish | null) {
     act(
       this,
@@ -1338,6 +1354,34 @@ function list(scope: SNElement | null, isSubtree: boolean): Array<SNAnimation> {
   return states.map((state) => adopt(state));
 }
 
+export function timelineTime(): number {
+  return (call({ op: "time", raw: rawTime() }) as { now: number }).now;
+}
+
+export function smilAnimate(
+  target: SNElement,
+  keyframes: Array<Record<string, string | number>>,
+  options: Record<string, unknown>,
+): number | null {
+  if (nativeHost()?.animations == null) return null;
+  try {
+    const effect = new KeyframeEffect(target, keyframes, options);
+    const state = call({
+      op: "animate",
+      play: false,
+      smil: true,
+      ...effectWire(effect),
+    }) as State;
+    return state.id;
+  } catch {
+    return null;
+  }
+}
+
+export function smilControl(id: number, op: string, value?: number): void {
+  call({ op, id, value: encode(value) });
+}
+
 export function installAnimations(): Record<string, unknown> {
   setAnimator({ animate, list });
   Object.defineProperty(SNDocument.prototype, "timeline", {
@@ -1363,15 +1407,18 @@ export function installAnimations(): Record<string, unknown> {
     CSSNumericValue,
     CSSUnitValue,
     CSS: Object.defineProperty(
-      cssNamespace(
-        (name, value) =>
-          nativeHost()?.animations != null &&
-          (call(
-            value === undefined
-              ? { op: "supports", condition: name }
-              : { op: "supports", name, value },
-          ) as boolean),
-      ),
+      {
+        ...cssNamespace(
+          (name, value) =>
+            nativeHost()?.animations != null &&
+            (call(
+              value === undefined
+                ? { op: "supports", condition: name }
+                : { op: "supports", name, value },
+            ) as boolean),
+        ),
+        registerProperty,
+      },
       "highlights",
       { get: () => highlightRegistry, enumerable: true, configurable: true },
     ),

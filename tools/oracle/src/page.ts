@@ -1,6 +1,5 @@
-import { mount } from "svelte";
 import type { Geometry, Measured } from "./properties.ts";
-import { loadFixture } from "./fixtures.ts";
+import { loadFixture, mountFixture } from "./fixtures.ts";
 import { deepElementFromPoint, probes, shadowIncluding } from "./walk.ts";
 
 type Box = [number, number, number, number];
@@ -95,17 +94,33 @@ function measure(
 Object.assign(globalThis, { measure, ...probes });
 
 const name = new URLSearchParams(location.search).get("fixture") ?? "";
-const component = await loadFixture(name);
+const fixture = await loadFixture(name);
 await document.fonts.load("16px Ahem");
 document.body.replaceChildren();
-mount(component, { target: document.body });
+mountFixture(fixture, document.body);
 await Promise.allSettled(
-  [...document.images].map(async (image) => image.decode()),
+  [
+    ...document.images,
+    ...document.querySelectorAll<
+      SVGImageElement & Pick<HTMLImageElement, "decode">
+    >("image"),
+  ].map(async (image) => image.decode()),
 );
 if (
-  [...document.querySelectorAll("*")].some(
-    (element) => getComputedStyle(element).contentVisibility === "auto",
-  )
+  [...document.querySelectorAll("*")].some((element) => {
+    const computed = getComputedStyle(element);
+    return (
+      computed.contentVisibility === "auto" ||
+      computed.getPropertyValue("scroll-target-group") === "auto" ||
+      computed.getPropertyValue("scroll-marker-group") !== "none" ||
+      computed.getPropertyValue("anchor-name") !== "none" ||
+      ["left", "right", "up", "down"].some(
+        (direction) =>
+          getComputedStyle(element, `::scroll-button(${direction})`).content !==
+          "normal",
+      )
+    );
+  })
 )
   await new Promise((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(resolve)),

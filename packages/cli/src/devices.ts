@@ -1,6 +1,6 @@
 import type { Buffer } from "node:buffer";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { NativePlatform } from "./hosts.ts";
 
@@ -63,7 +63,24 @@ async function simulators(run: Run): Promise<Array<NativeDevice>> {
     }));
 }
 
+function leasedNames(): Map<string, string> {
+  try {
+    const { ports } = JSON.parse(
+      readFileSync(
+        path.join(homedir(), ".config", "nativium", "emulators.json"),
+        "utf8",
+      ),
+    ) as { ports: Record<string, number> };
+    return new Map(
+      Object.entries(ports).map(([name, port]) => [`emulator-${port}`, name]),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
 async function emulators(run: Run): Promise<Array<NativeDevice>> {
+  const leased = leasedNames();
   const list = await attempt(run, "adb", ["devices"]);
   const serials = list
     .split(/\r?\n/)
@@ -71,8 +88,13 @@ async function emulators(run: Run): Promise<Array<NativeDevice>> {
     .map((line) => line.split("\t"))
     .filter(([, state]) => state?.trim() === "device")
     .map(([serial = ""]) => serial);
-  const devices: Array<NativeDevice> = [];
+  const names = new Map<string, string>();
   for (const serial of serials) {
+    const lease = leased.get(serial);
+    if (lease != null) {
+      names.set(serial, lease);
+      continue;
+    }
     const output = await attempt(run, "adb", [
       "-s",
       serial,
@@ -80,15 +102,20 @@ async function emulators(run: Run): Promise<Array<NativeDevice>> {
       "avd",
       "name",
     ]);
-    const avd = output.split(/\r?\n/, 1)[0]?.trim() ?? "";
-    devices.push({
+    names.set(serial, output.split(/\r?\n/, 1)[0]?.trim() ?? "");
+  }
+  const isShared = (name: string): boolean =>
+    [...names.values()].filter((other) => other === name).length > 1;
+  return serials.map((serial) => {
+    const name = names.get(serial) ?? "";
+    return {
       platform: "android",
-      name: avd === "" ? serial : avd,
+      name:
+        leased.has(serial) || (name !== "" && !isShared(name)) ? name : serial,
       id: serial,
       running: true,
-    });
-  }
-  return devices;
+    };
+  });
 }
 
 export async function nativeDevices(

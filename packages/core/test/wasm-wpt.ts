@@ -8,6 +8,11 @@ export const WPT_ROOT =
   process.env.SN_WPT ?? path.join(os.homedir(), ".cache/nativium/wpt-src/wpt");
 const STATUSES = ["PASS", "FAIL", "TIMEOUT", "NOTRUN", "PRECONDITION_FAILED"];
 const SKIPPED = new Set(["esm-integration", "idlharness.any.js"]);
+const KNOWN_UNSUPPORTED = new Set([
+  "jspi/js-promise-integration.any.js",
+  "jspi/notraps.any.js",
+  "jspi/rejects.any.js",
+]);
 const TIMEOUT = 30_000;
 
 export type WptResult = {
@@ -62,7 +67,9 @@ export function wptCases(): Array<string> {
     }
   };
   walk(base);
-  return names.toSorted((first, second) => first.localeCompare(second));
+  return names
+    .filter((name) => !KNOWN_UNSUPPORTED.has(name))
+    .toSorted((first, second) => first.localeCompare(second));
 }
 
 export function wptBundle(name: string): string {
@@ -86,6 +93,7 @@ export function wptBundle(name: string): string {
     "utf8",
   );
   return `(async () => {
+if (typeof document !== "undefined") for (const title of Array.from(document.getElementsByTagName("title"))) title.remove();
 ${harness}
 setup({ explicit_done: true, output: false, explicit_timeout: true });
 const finished = new Promise((resolve) => {

@@ -53,4 +53,3 @@ When you run `nativium build`, Nativium opens your app's first page against your
 - `app/entry.client.tsx` doesn't run on the phone, because the app starts from React Router's own client.
 - `<Scripts />` and `<ScrollRestoration />` render nothing on the phone, because the app has no HTML page to hydrate.
 - The app knows every route from the start, so it never asks the server for the route manifest.
-- Route modules aren't split into chunks on the phone (the app bundles only the first page's data).

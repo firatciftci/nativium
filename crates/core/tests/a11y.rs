@@ -163,6 +163,27 @@ fn tables_become_layout_tables_without_data_signals() {
 }
 
 #[test]
+fn a_table_keeps_its_caption_before_the_header_group_across_blank_text() {
+    let mut ops = Ops::new();
+    let table = ops.element(BODY, "table", &[]);
+    ops.text(table, "\n");
+    let caption = ops.element(table, "caption", &[]);
+    ops.text(caption, "Caption");
+    ops.text(table, "\n");
+    let body = ops.element(table, "tbody", &[]);
+    let row = ops.element(body, "tr", &[]);
+    let cell = ops.element(row, "td", &[]);
+    ops.text(cell, "Cell");
+    ops.text(table, "\n");
+    let head = ops.element(table, "thead", &[]);
+    let head_row = ops.element(head, "tr", &[]);
+    let header = ops.element(head_row, "th", &[]);
+    ops.text(header, "Name");
+    let mut core = ops.core();
+    assert_eq!(children(&mut core, table), vec![caption, head, row]);
+}
+
+#[test]
 fn names_follow_accname() {
     let mut ops = Ops::new();
     let hidden = ops.element(BODY, "span", &[("id", "hidden"), ("hidden", "")]);
@@ -517,4 +538,86 @@ fn surface_roots_carry_modal_semantics_and_surface_relative_rects() {
     ops.flush(&mut core);
     assert!(core.accessibility_changes().nodes.contains(&dialog));
     assert!(core.accessibility().is_surface(dialog));
+}
+
+#[test]
+fn element_search_follows_tree_order_like_chromium() {
+    let mut ops = Ops::new();
+    let title = ops.element(BODY, "h1", &[]);
+    ops.text(title, "Title");
+    let paragraph = ops.element(BODY, "p", &[]);
+    let first = ops.element(paragraph, "a", &[("href", "#one")]);
+    ops.text(first, "first");
+    let nav = ops.element(BODY, "nav", &[("aria-label", "Site")]);
+    let second = ops.element(nav, "a", &[("href", "#two")]);
+    ops.text(second, "second");
+    let section = ops.element(BODY, "h2", &[]);
+    ops.text(section, "Section");
+    let main = ops.element(BODY, "main", &[]);
+    let deep = ops.element(main, "h3", &[]);
+    ops.text(deep, "Deep");
+    let button = ops.element(main, "button", &[]);
+    ops.text(button, "Press");
+    let entry = ops.element(main, "input", &[("aria-label", "Entry")]);
+    let mut core = ops.core();
+    let a11y = core.accessibility();
+    let walk = |key: &str, forwards: bool| {
+        let mut found = Vec::new();
+        let mut at = HTML;
+        while let Some(next) = a11y.find(at, key, forwards) {
+            found.push(next);
+            at = next;
+        }
+        found
+    };
+    assert_eq!(walk("HEADING", true), vec![title, section, deep]);
+    assert_eq!(walk("HEADING", false), vec![deep, section, title]);
+    assert_eq!(walk("LINK", true), vec![first, second]);
+    assert_eq!(walk("LANDMARK", true), vec![nav, main]);
+    assert_eq!(walk("CONTROL", true), vec![button, entry]);
+    assert_eq!(walk("H2", true), vec![section]);
+    assert_eq!(
+        walk("PARAGRAPH", true),
+        vec![title, paragraph, nav, section, deep]
+    );
+    assert_eq!(a11y.find(section, "HEADING_SAME", true), None);
+    assert_eq!(a11y.find(HTML, "BOGUS", true), None);
+}
+
+#[test]
+fn text_stitches_within_its_layout_block() {
+    let mut ops = Ops::new();
+    let header = ops.element(BODY, "header", &[("style", "display: flex")]);
+    let name = ops.element(header, "span", &[]);
+    let alone = ops.text(name, "Pia Park");
+    let meta = ops.element(header, "span", &[]);
+    let first = ops.text(meta, "@piapar · ");
+    let time = ops.element(meta, "time", &[]);
+    let second = ops.text(time, "5m");
+    let mut core = ops.core();
+    let blocks = [alone, first, second].map(|id| core.accessibility().side(id).block);
+    assert_eq!(blocks, [name, meta, meta]);
+    assert!(!included(&mut core, meta));
+}
+
+#[test]
+fn table_cells_carry_their_spans() {
+    let mut ops = Ops::new();
+    let table = ops.element(BODY, "table", &[]);
+    let body = ops.element(table, "tbody", &[]);
+    let row = ops.element(body, "tr", &[]);
+    let wide = ops.element(row, "th", &[("colspan", "2"), ("rowspan", "0")]);
+    ops.text(wide, "Sales");
+    let tall = ops.element(row, "td", &[("rowspan", "3"), ("colspan", "x")]);
+    ops.text(tall, "North");
+    let grid = ops.element(BODY, "div", &[("role", "grid")]);
+    let line = ops.element(grid, "div", &[("role", "row")]);
+    let cell = ops.element(line, "div", &[("role", "gridcell"), ("aria-colspan", "4")]);
+    ops.text(cell, "Cell");
+    let mut core = ops.core();
+    let spans = [wide, tall, cell].map(|id| {
+        let node = core.accessibility().node(id).cloned().unwrap();
+        (node.row_span(), node.column_span())
+    });
+    assert_eq!(spans, [(None, Some(2)), (Some(3), None), (None, Some(4))]);
 }

@@ -1,4 +1,5 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+import process from "node:process";
 import { defineConfig } from "vitest/config";
 import { nativium } from "./packages/vite/src/index.ts";
 
@@ -18,8 +19,19 @@ export default defineConfig({
       "scripts/test-chromium.ts",
       "packages/cli/test/frameworks/release.ts",
     ],
-    setupFiles: ["scripts/test-watchdog.ts"],
-    css: { include: [/@awesome\.me\/webawesome/] },
+    setupFiles: [
+      "scripts/test-watchdog.ts",
+      "scripts/test-trace-setup.ts",
+      "scripts/test-cleanup.ts",
+    ],
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
+    ...(process.env.NATIVIUM_TEST_WORKERS != null && {
+      maxWorkers: process.env.NATIVIUM_TEST_WORKERS,
+    }),
+    css: {
+      include: [/@awesome\.me\/webawesome/, /\/apps\/[^/]+\/src\/[^/]+\.css/],
+    },
     include: [
       "packages/*/test/**/*.test.ts",
       "tools/*/test/**/*.test.ts",

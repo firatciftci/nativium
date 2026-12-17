@@ -1,0 +1,135 @@
+package dev.nativium
+
+import android.view.Choreographer
+
+internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallback {
+  class Track(
+    val node: Int,
+    val isTransform: Boolean,
+    val begin: Double,
+    val period: Double,
+    val repeat: Double,
+    val before: FloatArray,
+    val after: FloatArray?,
+    val times: FloatArray,
+    val values: FloatArray,
+  ) {
+    val stride = if (isTransform) 9 else 1
+    val out = FloatArray(stride)
+    val end = if (repeat.isInfinite()) Double.POSITIVE_INFINITY else begin + period * repeat
+    val translates = isTransform && sequenceOf(before, after ?: before, values).all(::isTranslation)
+    val spread: FloatArray by lazy {
+      var minX = Float.POSITIVE_INFINITY
+      var minY = Float.POSITIVE_INFINITY
+      var maxX = Float.NEGATIVE_INFINITY
+      var maxY = Float.NEGATIVE_INFINITY
+      for (set in listOf(before, after ?: before, values)) {
+        for (at in 0 until set.size step 9) {
+          minX = minOf(minX, set[at + 6])
+          maxX = maxOf(maxX, set[at + 6])
+          minY = minOf(minY, set[at + 7])
+          maxY = maxOf(maxY, set[at + 7])
+        }
+      }
+      floatArrayOf(minX, minY, maxX, maxY)
+    }
+
+    private fun isTranslation(set: FloatArray): Boolean {
+      for (at in 0 until set.size step 9) {
+        if (set[at] != 1f || set[at + 1] != 0f || set[at + 2] != 0f || set[at + 3] != 0f || set[at + 4] != 1f || set[at + 5] != 0f || set[at + 8] != 1f) return false
+      }
+      return true
+    }
+  }
+
+  private val tracks = HashMap<Long, Track>()
+
+  val nodes: Set<Int> get() = tracks.keys.mapTo(HashSet()) { (it ushr 1).toInt() }
+
+  fun track(node: Int, isTransform: Boolean): Track? = tracks[(node.toLong() and 0xffffffffL) shl 1 or if (isTransform) 0L else 1L]
+  private var isPosted = false
+
+  fun update(data: DoubleArray) {
+    var at = 0
+    while (at < data.size) {
+      val node = data[at].toLong().toInt()
+      val isTransform = data[at + 1] == 0.0
+      val count = data[at + 2].toInt()
+      val begin = data[at + 3]
+      val period = data[at + 4]
+      val repeat = data[at + 5]
+      val hasAfter = data[at + 6] != 0.0
+      at += 7
+      val stride = if (isTransform) 9 else 1
+      val key = (node.toLong() and 0xffffffffL) shl 1 or if (isTransform) 0L else 1L
+      if (count == 0) {
+        tracks.remove(key)
+        val view = root.nodeView(node)
+        if (isTransform) view?.playTransform(null) else view?.playOpacity(null)
+        continue
+      }
+      val before = FloatArray(stride) { data[at + it].toFloat() }
+      at += stride
+      val after = if (hasAfter) FloatArray(stride) { data[at + it].toFloat() }.also { at += stride } else null
+      val times = FloatArray(count) { data[at + it].toFloat() }
+      at += count
+      val values = FloatArray(count * stride) { data[at + it].toFloat() }
+      at += count * stride
+      tracks[key] = Track(node, isTransform, begin, period, repeat, before, after, times, values)
+    }
+    root.compositor?.changed()
+    post()
+  }
+
+  private fun post() {
+    if (isPosted || tracks.isEmpty()) return
+    isPosted = true
+    Choreographer.getInstance().postFrameCallback(this)
+  }
+
+  fun stop() {
+    if (isPosted) Choreographer.getInstance().removeFrameCallback(this)
+    isPosted = false
+    tracks.clear()
+  }
+
+  override fun doFrame(frameTimeNanos: Long) {
+    isPosted = false
+    val now = frameTimeNanos / 1_000_000.0
+    var isLive = false
+    for (track in tracks.values) {
+      val view = root.nodeView(track.node) ?: continue
+      isLive = sample(track, now, track.out) || isLive
+      if (track.isTransform) view.playTransform(track.out) else view.playOpacity(track.out[0])
+    }
+    if (isLive) post()
+  }
+
+  companion object {
+    fun sample(track: Track, now: Double, out: FloatArray): Boolean {
+      val stride = track.stride
+      if (now < track.begin) {
+        track.before.copyInto(out)
+        return true
+      }
+      if (now >= track.end) {
+        val held = track.after
+        if (held != null) held.copyInto(out) else track.values.copyInto(out, 0, track.values.size - stride)
+        return false
+      }
+      val phase = (((now - track.begin) / track.period) % 1.0).toFloat()
+      val times = track.times
+      var index = 0
+      while (index < times.size - 2 && times[index + 1] <= phase) index++
+      val from = times[index]
+      val to = times[index + 1]
+      val progress = if (to > from) ((phase - from) / (to - from)).coerceIn(0f, 1f) else 1f
+      for (k in 0 until stride) {
+        val a = track.values[index * stride + k]
+        val b = track.values[(index + 1) * stride + k]
+        out[k] = a + (b - a) * progress
+      }
+      return true
+    }
+  }
+}

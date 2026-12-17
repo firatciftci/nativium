@@ -1,5 +1,6 @@
 import Foundation
 import NativiumEngine
+import Synchronization
 import UniformTypeIdentifiers
 
 private let reasons: Dictionary<Int, String> = [
@@ -32,12 +33,17 @@ private final class ManualRedirects: NSObject, URLSessionTaskDelegate, Sendable 
   }
 }
 
+enum LocalRoute: Sendable {
+  case file(URL)
+  case missing
+}
+
 @MainActor
 final class Transport: NSObject, URLSessionDataDelegate {
   private nonisolated static let syncSession = URLSession(
     configuration: .default, delegate: ManualRedirects(), delegateQueue: nil)
   weak var engine: SNEngine?
-  var local: (URL) -> URL? = { _ in nil }
+  var local: (URL, String) -> LocalRoute? = { _, _ in nil }
   private var session: URLSession?
   private var files: Set<UInt32> = []
   private var requests: Dictionary<Int, UInt32> = [:]
@@ -50,10 +56,17 @@ final class Transport: NSObject, URLSessionDataDelegate {
       engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
       return
     }
-    if let file = local(target), method == "GET" || method == "HEAD" {
+    switch local(target, method) {
+    case .file(let file):
       files.insert(id)
       DispatchQueue.main.async { [weak self] in self?.serve(id, file: file, url: url, method: method) }
       return
+    case .missing:
+      files.insert(id)
+      DispatchQueue.main.async { [weak self] in self?.notFound(id, url: url) }
+      return
+    case nil:
+      break
     }
     var request = Self.request(target, method: method, headers: headers, credentials: credentials)
     request.httpBody = body
@@ -72,6 +85,11 @@ final class Transport: NSObject, URLSessionDataDelegate {
     guard let target = URL(string: url) else {
       engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
       return nil
+    }
+    if case .missing = local(target, method) {
+      files.insert(id)
+      DispatchQueue.main.async { [weak self] in self?.notFound(id, url: url) }
+      return OutputStream.toMemory()
     }
     var input: InputStream?
     var output: OutputStream?
@@ -101,9 +119,44 @@ final class Transport: NSObject, URLSessionDataDelegate {
     return request
   }
 
+  private static let creation = Mutex<(next: Int, order: Dictionary<String, Int>)>((0, [:]))
+
+  private static func cookieKey(_ cookie: HTTPCookie) -> String {
+    "\(cookie.name)\n\(cookie.domain)\n\(cookie.path)"
+  }
+
+  private static func scriptCookies(for url: String) -> Array<HTTPCookie> {
+    guard let target = URL(string: url), let cookies = HTTPCookieStorage.shared.cookies(for: target) else { return [] }
+    let created = HTTPCookiePropertyKey("Created")
+    let order = creation.withLock { $0.order }
+    func rank(_ cookie: HTTPCookie) -> (Int, Double) {
+      if let index = order[cookieKey(cookie)] { return (1, Double(index)) }
+      return (0, cookie.properties?[created] as? Double ?? 0)
+    }
+    return cookies.filter { !$0.isHTTPOnly }.enumerated().sorted { a, b in
+      if a.element.path.count != b.element.path.count { return a.element.path.count > b.element.path.count }
+      let first = rank(a.element)
+      let second = rank(b.element)
+      return first != second ? first < second : a.offset < b.offset
+    }.map(\.element)
+  }
+
   static func cookie(for url: String) -> String {
-    guard let target = URL(string: url), let cookies = HTTPCookieStorage.shared.cookies(for: target) else { return "" }
-    return cookies.filter { !$0.isHTTPOnly }.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+    scriptCookies(for: url).map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+  }
+
+  static func cookieList(for url: String) -> String {
+    let items: Array<Dictionary<String, Any>> = scriptCookies(for: url).map { cookie in
+      var item: Dictionary<String, Any> = [
+        "name": cookie.name, "value": cookie.value, "path": cookie.path, "secure": cookie.isSecure,
+        "domain": cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : NSNull(),
+        "expires": cookie.expiresDate.map { $0.timeIntervalSince1970 * 1000 } ?? NSNull(),
+      ]
+      if let policy = cookie.properties?[.sameSitePolicy] as? String { item["sameSite"] = policy.lowercased() }
+      return item
+    }
+    let data = try? JSONSerialization.data(withJSONObject: items)
+    return data.flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
   }
 
   static func setCookie(_ line: String, for url: String) {
@@ -116,28 +169,41 @@ final class Transport: NSObject, URLSessionDataDelegate {
       $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path
     }
     if previous?.isHTTPOnly == true { return }
+    let key = cookieKey(cookie)
     if let expires = cookie.expiresDate, expires <= Date() {
       if let previous { storage.deleteCookie(previous) }
+      creation.withLock { _ = $0.order.removeValue(forKey: key) }
     } else {
       storage.setCookie(cookie)
+      creation.withLock { state in
+        if state.order[key] == nil {
+          state.order[key] = state.next
+          state.next += 1
+        }
+      }
     }
   }
 
   nonisolated static func requestSync(
     _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double, credentials: Bool,
-    file: URL?
+    local: LocalRoute?
   ) -> Array<Any> {
     func reply(_ fields: Dictionary<String, Any>, _ data: Data = Data()) -> Array<Any> {
       let json = (try? JSONSerialization.data(withJSONObject: fields)).flatMap { String(data: $0, encoding: .utf8) }
       return [json ?? "{\"error\":\"unreadable reply\"}", data]
     }
-    if let file, method == "GET" || method == "HEAD" {
+    switch local {
+    case .file(let file):
       guard let data = try? Data(contentsOf: file, options: .alwaysMapped) else {
         return reply(["error": "\(url) could not be read"])
       }
       return reply(
         ["status": 200, "statusText": "OK", "url": url, "headers": fileHeaders(file, size: data.count)],
         method == "GET" ? data : Data())
+    case .missing:
+      return reply(["status": 404, "statusText": "Not Found", "url": url, "headers": [["content-length", "0"]]])
+    case nil:
+      break
     }
     guard let target = URL(string: url) else { return reply(["error": "\(url) is not a valid URL"]) }
     var request = request(target, method: method, headers: headers, credentials: credentials)
@@ -194,6 +260,12 @@ final class Transport: NSObject, URLSessionDataDelegate {
     }
     engine.responded(id, status: 200, statusText: "OK", url: url, headers: Self.fileHeaders(file, size: data.count))
     if method == "GET", !data.isEmpty { engine.received(id, data: data) }
+    engine.completed(id, error: nil)
+  }
+
+  private func notFound(_ id: UInt32, url: String) {
+    guard files.remove(id) != nil, let engine else { return }
+    engine.responded(id, status: 404, statusText: "Not Found", url: url, headers: [["content-length", "0"]])
     engine.completed(id, error: nil)
   }
 

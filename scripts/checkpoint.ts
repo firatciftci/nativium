@@ -12,7 +12,7 @@ const steps: Array<{
 }> = [
   { name: "web-gaps", command: ["pnpm", "run", "web-gaps"] },
   { name: "lint", command: ["pnpm", "run", "lint"] },
-  { name: "knip", command: ["pnpm", "exec", "knip"] },
+  { name: "knip", command: ["pnpm", "run", "knip"] },
   { name: "size", command: ["pnpm", "run", "size"] },
   { name: "build:node", command: ["pnpm", "run", "build:node"] },
   { name: "khronos", command: ["pnpm", "run", "gpu:khronos"] },
@@ -30,6 +30,22 @@ const steps: Array<{
     ],
     env: { SN_ORACLE_SCALE: ORACLE_SCALE },
   },
+  { name: "corpus headless", command: ["pnpm", "run", "corpus", "headless"] },
+  ...[
+    ["ios", "sn-ios"],
+    ["android", "sn-android"],
+  ].map(([lane = "", device = ""]) => ({
+    name: `corpus ${lane}`,
+    command: [
+      "node",
+      "scripts/heavy.ts",
+      `--device=${device}`,
+      "--mem=6000",
+      "node",
+      "scripts/corpus.ts",
+      lane,
+    ],
+  })),
 ];
 
 const results: Array<[string, boolean, number]> = [];

@@ -62,6 +62,8 @@ struct Background: Equatable {
   var tile: CGRect
   var step: CGSize
   var clip: UInt8
+  var blend: UInt8
+  var pixelated: Bool
   var start: CGPoint
   var end: CGPoint
   var center: CGPoint
@@ -81,6 +83,8 @@ struct Background: Equatable {
       x: CGFloat(layer.tile.0), y: CGFloat(layer.tile.1), width: CGFloat(layer.tile.2), height: CGFloat(layer.tile.3))
     step = CGSize(width: CGFloat(layer.step.0), height: CGFloat(layer.step.1))
     clip = layer.clip
+    blend = layer.blend
+    pixelated = layer.pixelated
     start = CGPoint(x: CGFloat(layer.start.0), y: CGFloat(layer.start.1))
     end = CGPoint(x: CGFloat(layer.end.0), y: CGFloat(layer.end.1))
     center = CGPoint(x: CGFloat(layer.center.0), y: CGFloat(layer.center.1))
@@ -93,7 +97,8 @@ struct Background: Equatable {
 
   static func == (lhs: Background, rhs: Background) -> Bool {
     lhs.kind == rhs.kind && lhs.url == rhs.url && lhs.image === rhs.image && lhs.tile == rhs.tile
-      && lhs.step == rhs.step && lhs.clip == rhs.clip && lhs.start == rhs.start && lhs.end == rhs.end
+      && lhs.step == rhs.step && lhs.clip == rhs.clip && lhs.blend == rhs.blend && lhs.pixelated == rhs.pixelated
+      && lhs.start == rhs.start && lhs.end == rhs.end
       && lhs.center == rhs.center && lhs.radius == rhs.radius && lhs.angle == rhs.angle && lhs.colors == rhs.colors
       && lhs.locations == rhs.locations
   }
@@ -122,6 +127,115 @@ struct Background: Equatable {
     }
     var at = locations
     return CGGradient(colorsSpace: space, colors: cgColors as CFArray, locations: &at)
+  }
+}
+
+struct BorderImage: Equatable {
+  var layer: Background
+  var raw: SnBorderImage
+  var area: CGRect
+  var key: Array<Float>
+  var image: CGImage?
+  var natural: CGSize?
+
+  init(_ image: SnBorderImage) {
+    layer = Background(image.layer)
+    raw = image
+    raw.layer = layer.raw
+    let (x, y, width, height) = image.area
+    area = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
+    let slice = image.slice
+    let percent = image.percent
+    let widths = image.widths
+    key = [
+      slice.0, slice.1, slice.2, slice.3, Float(percent.0), Float(percent.1), Float(percent.2), Float(percent.3),
+      image.fill ? 1 : 0, widths.0, widths.1, widths.2, widths.3, Float(image.repeat.0), Float(image.repeat.1),
+    ]
+  }
+
+  static func == (lhs: BorderImage, rhs: BorderImage) -> Bool {
+    lhs.layer == rhs.layer && lhs.area == rhs.area && lhs.key == rhs.key && lhs.image === rhs.image
+      && lhs.natural == rhs.natural
+  }
+
+  var isReady: Bool { layer.kind >= 2 || image != nil }
+
+  func pieces(_ size: CGSize) -> Array<Array<CGFloat>> {
+    var out = Array(repeating: Float(0), count: 9 * 14)
+    let count = withUnsafePointer(to: raw) { sn_border_image_pieces($0, Float(size.width), Float(size.height), &out) }
+    return (0..<count).map { piece in out[piece * 14..<piece * 14 + 14].map { CGFloat($0) } }
+  }
+}
+
+func drawBorderImage(_ context: CGContext, _ border: BorderImage, scale: CGFloat) {
+  let size = border.area.size
+  guard size.width > 0, size.height > 0 else { return }
+  var source = border.image
+  var natural = border.natural ?? size
+  if border.layer.kind >= 2 {
+    let format = UIGraphicsImageRendererFormat.preferred()
+    format.scale = scale
+    format.opaque = false
+    let rect = CGRect(origin: .zero, size: size)
+    source = UIGraphicsImageRenderer(size: size, format: format).image {
+      drawBackground($0.cgContext, border.layer, clip: CGPath(rect: rect, transform: nil), area: rect)
+    }.cgImage
+    natural = size
+  }
+  guard let source, natural.width > 0, natural.height > 0 else { return }
+  let ratio = CGSize(width: CGFloat(source.width) / natural.width, height: CGFloat(source.height) / natural.height)
+  context.saveGState()
+  UIGraphicsPushContext(context)
+  defer {
+    UIGraphicsPopContext()
+    context.restoreGState()
+  }
+  if border.layer.pixelated {
+    context.interpolationQuality = .none
+  }
+  context.translateBy(x: -border.area.minX, y: -border.area.minY)
+  for piece in border.pieces(natural) {
+    let crop = CGRect(
+      x: piece[0] * ratio.width, y: piece[1] * ratio.height, width: piece[2] * ratio.width,
+      height: piece[3] * ratio.height
+    ).integral
+    guard let part = source.cropping(to: crop) else { continue }
+    let image = UIImage(cgImage: part)
+    let dest = CGRect(x: piece[4], y: piece[5], width: piece[6], height: piece[7])
+    func snapped(_ rect: CGRect) -> CGRect {
+      let device = context.convertToDeviceSpace(rect)
+      let left = device.minX.rounded()
+      let top = device.minY.rounded()
+      return context.convertToUserSpace(
+        CGRect(x: left, y: top, width: device.maxX.rounded() - left, height: device.maxY.rounded() - top))
+    }
+    context.saveGState()
+    context.clip(to: snapped(dest))
+    var count = 0
+    var y = piece[11]
+    while y < dest.maxY, count < 4096 {
+      var x = piece[10]
+      while x < dest.maxX, count < 4096 {
+        image.draw(in: snapped(CGRect(x: x, y: y, width: piece[8], height: piece[9])))
+        count += 1
+        x += piece[12]
+      }
+      y += piece[13]
+    }
+    context.restoreGState()
+  }
+}
+
+final class BorderImageLayer: CALayer {
+  var border: BorderImage? {
+    didSet {
+      if border != oldValue { setNeedsDisplay() }
+    }
+  }
+
+  override func draw(in context: CGContext) {
+    guard let border else { return }
+    drawBorderImage(context, border, scale: contentsScale)
   }
 }
 
@@ -154,6 +268,7 @@ struct Effects {
   var clips: Array<CGRect>
   var shadows: Array<Shadow>
   var backgrounds: Array<Background>
+  var borderImage: BorderImage?
   var filters: Array<FilterStep>
   var backdrop: Array<FilterStep>
   var opacity: CGFloat
@@ -170,6 +285,7 @@ struct Effects {
     clips = []
     shadows = []
     backgrounds = []
+    borderImage = nil
     filters = []
     backdrop = []
     opacity = 1
@@ -189,6 +305,7 @@ struct Effects {
     }
     shadows = UnsafeBufferPointer(start: paint.shadows, count: paint.shadow_count).map(Shadow.init)
     backgrounds = UnsafeBufferPointer(start: paint.layers, count: paint.layer_count).map(Background.init)
+    borderImage = paint.border_image.layer.kind == 0 ? nil : BorderImage(paint.border_image)
     let filters = UnsafeBufferPointer(start: paint.filters, count: paint.filter_count)
     backdrop = FilterStep.steps(UnsafeBufferPointer(start: paint.backdrop, count: paint.backdrop_count))
     let drops = filters.filter { $0.kind == 9 }
@@ -253,7 +370,7 @@ struct TextPaint {
   var gaps: Array<(Int, CGFloat)>
   var strokeWidth: CGFloat
   var strokeColor: SnColor
-  var highlights: Array<(isText: Bool, x: CGFloat, width: CGFloat, color: SnColor)>
+  var highlights: Array<(isText: Bool, rect: CGRect, color: SnColor)>
 
   init(_ paint: SnTextPaint) {
     lines = UnsafeBufferPointer(start: paint.lines, count: paint.line_count).map(Line.init)
@@ -269,7 +386,7 @@ struct TextPaint {
     strokeWidth = CGFloat(paint.stroke_width)
     strokeColor = paint.stroke_color
     highlights = UnsafeBufferPointer(start: paint.highlights, count: paint.highlight_count).map {
-      ($0.kind == 1, CGFloat($0.x), CGFloat($0.width), $0.color)
+      ($0.kind == 1, CGRect(x: CGFloat($0.x), y: CGFloat($0.y), width: CGFloat($0.width), height: CGFloat($0.height)), $0.color)
     }
   }
 
@@ -282,6 +399,9 @@ struct TextPaint {
     var ink = box.insetBy(dx: -strokeWidth / 2, dy: -strokeWidth / 2)
     for line in lines {
       ink = ink.union(line.bounds)
+    }
+    for span in highlights where !span.isText {
+      ink = ink.union(span.rect)
     }
     if !mark.isEmpty {
       ink = ink.union(
@@ -411,7 +531,7 @@ final class ShadowLayer: CALayer {
   nonisolated(unsafe) private static let patches = NSCache<NSString, CGImage>()
 
   func show(_ shadows: Array<Shadow>, area: CGRect, radii: Array<CGSize>) {
-    let reach = shadows.map(\.reach).max() ?? 0
+    let reach = ceil((shadows.map(\.reach).max() ?? 0) * contentsScale - 0.001) / contentsScale
     frame = area.insetBy(dx: -reach, dy: -reach)
     let runs = Self.runs(shadows, full: contentsScale)
     if runs.allSatisfy({ $0.scale >= contentsScale }) {
@@ -561,6 +681,11 @@ func tileOrigins(_ start: CGFloat, _ step: CGFloat, _ low: CGFloat, _ high: CGFl
   return out
 }
 
+private let backgroundBlends: Array<CGBlendMode> = [
+  .normal, .multiply, .screen, .overlay, .darken, .lighten, .colorDodge, .colorBurn, .hardLight, .softLight,
+  .difference, .exclusion, .hue, .saturation, .color, .luminosity,
+]
+
 func drawBackground(_ context: CGContext, _ background: Background, clip: CGPath, area: CGRect) {
   let tile = background.tile
   guard tile.width > 0, tile.height > 0 else { return }
@@ -572,12 +697,19 @@ func drawBackground(_ context: CGContext, _ background: Background, clip: CGPath
   context.saveGState()
   context.addPath(clip)
   context.clip()
+  let blend = backgroundBlends[Int(min(background.blend, 15))]
+  context.setBlendMode(blend)
+  if background.pixelated {
+    context.interpolationQuality = .none
+  }
   UIGraphicsPushContext(context)
   defer {
     UIGraphicsPopContext()
     context.restoreGState()
   }
-  if let cgImage = background.image, background.step == tile.size, let x = xs.first, let y = ys.first {
+  if let cgImage = background.image, background.step == tile.size, !background.pixelated, let x = xs.first,
+    let y = ys.first
+  {
     context.translateBy(x: 0, y: 2 * y + tile.height)
     context.scaleBy(x: 1, y: -1)
     context.draw(cgImage, in: CGRect(origin: CGPoint(x: x, y: y), size: tile.size), byTiling: true)
@@ -594,7 +726,8 @@ func drawBackground(_ context: CGContext, _ background: Background, clip: CGPath
         let top = device.minY.rounded()
         image.draw(
           in: context.convertToUserSpace(
-            CGRect(x: left, y: top, width: device.maxX.rounded() - left, height: device.maxY.rounded() - top)))
+            CGRect(x: left, y: top, width: device.maxX.rounded() - left, height: device.maxY.rounded() - top)),
+          blendMode: blend, alpha: 1)
         continue
       }
       guard let gradient else { continue }

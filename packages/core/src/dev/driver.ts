@@ -29,6 +29,7 @@ import {
 } from "#renderer";
 import Contacts from "#web/contacts.native";
 import Editor from "#web/editor.native";
+import { allowAutoplay } from "#web/events";
 import Files from "#web/files.native";
 import Forms from "#web/forms.native";
 import { dismissShare, pendingShares } from "#web/share";
@@ -530,12 +531,24 @@ function driveEditor(
   if (activeElement() !== element && !element.contains(activeElement()))
     element.focus();
   settle();
-  Editor.drive({
-    key: detail.key ?? null,
-    text: detail.text,
-    marked: detail.marked ?? [],
-  });
-  settle();
+  const marked = detail.marked ?? [];
+  if (detail.key != null || marked.length > 0) {
+    Editor.drive({ key: detail.key ?? null, text: detail.text, marked });
+    settle();
+    return { html: element.getHTML() };
+  }
+  return typeEach(element, [...detail.text]);
+}
+
+async function typeEach(
+  element: SNElement,
+  characters: Array<string>,
+): Promise<unknown> {
+  for (const text of characters) {
+    Editor.drive({ key: null, text, marked: [] });
+    settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
   return { html: element.getHTML() };
 }
 
@@ -774,6 +787,10 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     case "screenshot": {
       return screenshot(args);
     }
+    case "autoplay": {
+      allowAutoplay(true);
+      return true;
+    }
     case "tap": {
       if (native.tap == null) throw new Error("this host cannot tap");
       const { x, y, surface } = point(args);
@@ -801,6 +818,9 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     }
     case "choose": {
       return choose(args.join(" "));
+    }
+    case "answer": {
+      throw new Error("no dialog is open");
     }
     case "eval": {
       return serializable(

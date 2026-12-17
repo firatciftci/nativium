@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
 import android.widget.HorizontalScrollView
 import android.widget.OverScroller
 import android.widget.ScrollView
@@ -15,15 +17,16 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
-internal const val TOUCH_AUTO = 15
+internal const val TOUCH_AUTO = 63
 internal var isRevealing = false
-private const val TOUCH_PAN_X = 1
-private const val TOUCH_PAN_Y = 2
 
-private fun View.allowsPan(axis: Int): Boolean {
+private fun View.allowsPan(event: MotionEvent, horizontal: Boolean): Boolean {
   var current = parent
-  while (current != null && current !is NativiumView) current = current.parent
-  return (current?.touchAction ?: TOUCH_AUTO) and axis != 0
+  while (current != null) {
+    if (current is NativiumView) return current.allowsPan(event, horizontal)
+    current = current.parent
+  }
+  return true
 }
 
 private fun View.flingDistance(start: Int, velocity: Int): Int {
@@ -33,11 +36,24 @@ private fun View.flingDistance(start: Int, velocity: Int): Int {
 }
 
 private class Horizontal(context: Context) : HorizontalScrollView(context) {
+  var barsUntil = 0L
+  var stretchedUntil = 0L
+
+  override fun sendAccessibilityEventUnchecked(event: AccessibilityEvent) = Unit
+
+  override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
+    if (clampedX) stretchedUntil = SystemClock.uptimeMillis() + 1000L
+    super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
+  }
+
+  override fun awakenScrollBars(startDelay: Int, invalidate: Boolean): Boolean =
+    super.awakenScrollBars(startDelay, invalidate).also { if (it) barsUntil = SystemClock.uptimeMillis() + startDelay + scrollBarFadeDuration }
+
   override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
-    allowsPan(TOUCH_PAN_X) && (canScrollHorizontally(1) || canScrollHorizontally(-1)) && super.onInterceptTouchEvent(event)
+    allowsPan(event, true) && (canScrollHorizontally(1) || canScrollHorizontally(-1)) && super.onInterceptTouchEvent(event)
 
   @SuppressLint("ClickableViewAccessibility")
-  override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(TOUCH_PAN_X) || super.onTouchEvent(event)
+  override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(event, true) || super.onTouchEvent(event)
 
   override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int =
     if (isRevealing) super.computeScrollDeltaToGetChildRectOnScreen(rect) else 0
@@ -75,6 +91,25 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     }
   }
 
+  override fun sendAccessibilityEventUnchecked(event: AccessibilityEvent) = Unit
+
+  private var barsUntil = 0L
+
+  override fun awakenScrollBars(startDelay: Int, invalidate: Boolean): Boolean =
+    super.awakenScrollBars(startDelay, invalidate).also { if (it) barsUntil = SystemClock.uptimeMillis() + startDelay + scrollBarFadeDuration }
+
+  private var stretchedUntil = 0L
+
+  override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
+    if (clampedY) stretchedUntil = SystemClock.uptimeMillis() + RELEASE_STRETCH
+    super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
+  }
+
+  fun overlaysContent(): Boolean {
+    val now = SystemClock.uptimeMillis()
+    return now < barsUntil || now < stretchedUntil || now < horizontal.barsUntil || now < horizontal.stretchedUntil
+  }
+
   private val horizontal = Horizontal(context)
   val content = Content(context)
   var reportedX = 0f
@@ -93,6 +128,12 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     addView(horizontal, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     setOnScrollChangeListener { _, _, _, _, _ -> if (!silent) onScroll(this) }
     horizontal.setOnScrollChangeListener { _, _, _, _, _ -> if (!silent) onScroll(this) }
+  }
+
+  fun scrollbars(axes: Int) {
+    val shown = axes and NO_SCROLLBARS == 0
+    isVerticalScrollBarEnabled = shown
+    horizontal.isHorizontalScrollBarEnabled = shown
   }
 
   fun overscroll(x: Int, y: Int) {
@@ -232,10 +273,10 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     return true
   }
 
-  override fun onInterceptTouchEvent(event: MotionEvent): Boolean = allowsPan(TOUCH_PAN_Y) && super.onInterceptTouchEvent(event)
+  override fun onInterceptTouchEvent(event: MotionEvent): Boolean = allowsPan(event, false) && super.onInterceptTouchEvent(event)
 
   @SuppressLint("ClickableViewAccessibility")
-  override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(TOUCH_PAN_Y) || super.onTouchEvent(event)
+  override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(event, false) || super.onTouchEvent(event)
 
   override fun dispatchDraw(canvas: Canvas) {
     canvas.save()
@@ -261,5 +302,7 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
   private companion object {
     const val AUTO = 0
     const val NONE = 2
+    const val NO_SCROLLBARS = 4
+    const val RELEASE_STRETCH = 1000L
   }
 }

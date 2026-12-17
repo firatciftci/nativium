@@ -16,9 +16,9 @@ export {
   lowerCss,
   NATIVE,
   type NativeApi,
+  nativeSheet,
   restrict,
   scoped,
-  sheetSource,
   warnUnsupported,
 } from "./plugins.ts";
 export * from "./web-support.ts";

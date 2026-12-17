@@ -153,7 +153,7 @@ impl WasmContext {
 #[napi]
 impl WasmContext {
     #[napi(constructor)]
-    pub fn new(env: Env, callback: Unknown) -> Result<Self> {
+    pub fn new(env: Env, callback: Unknown, can_block: bool) -> Result<Self> {
         let mut reference = ptr::null_mut();
         let status =
             unsafe { sys::napi_create_reference(env.raw(), callback.raw(), 1, &mut reference) };
@@ -170,9 +170,13 @@ impl WasmContext {
         unsafe {
             crate::v8::capture_resize();
             nativium_wasm::linear::set_allocator(allocate);
+            nativium_wasm::sn_wasm_set_waiters(
+                crate::v8::nativium_v8_wait,
+                crate::v8::nativium_v8_notify,
+            );
         }
         let pointer = (&mut *user as *mut User).cast::<c_void>();
-        let context = unsafe { nativium_wasm::sn_wasm_new(Some(call_import), pointer) };
+        let context = unsafe { nativium_wasm::sn_wasm_new(Some(call_import), pointer, can_block) };
         Ok(WasmContext { context, user })
     }
 
@@ -248,16 +252,6 @@ impl WasmContext {
     }
 
     #[napi]
-    pub fn invoke_suspendable(&self, env: Env, func: u32, base: u32) -> u32 {
-        self.inner(&env).invoke_suspendable(func, base)
-    }
-
-    #[napi]
-    pub fn resume(&self, env: Env, call: u32, status: u32, base: u32, width: u32) -> u32 {
-        self.inner(&env).resume(call, status, base, width)
-    }
-
-    #[napi]
     pub fn release(&self, env: Env, handle: u32) {
         self.inner(&env).release(handle);
     }
@@ -301,18 +295,26 @@ impl WasmContext {
 
     #[napi]
     pub fn memory_resizable(&self, env: Env, memory: u32) -> Result<Unknown<'static>> {
-        #[cfg(not(windows))]
-        if let Some(region) = self.inner(&env).memory_region(memory)
-            && region.backing != 0
+        #[cfg(windows)]
         {
-            let backing = unsafe { &*(region.backing as *const V8Backing) };
-            let value = unsafe { backing.value() };
-            return Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) });
+            let _ = (env, memory);
+            Err(napi::Error::from_reason(
+                "WebAssembly.Memory.prototype.toResizableBuffer isn't supported on the Windows headless host",
+            ))
         }
-        let _ = memory;
-        let mut null = ptr::null_mut();
-        unsafe { sys::napi_get_null(env.raw(), &mut null) };
-        Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), null) })
+        #[cfg(not(windows))]
+        {
+            if let Some(region) = self.inner(&env).memory_region(memory)
+                && region.backing != 0
+            {
+                let backing = unsafe { &*(region.backing as *const V8Backing) };
+                let value = unsafe { backing.value() };
+                return Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) });
+            }
+            let mut null = ptr::null_mut();
+            unsafe { sys::napi_get_null(env.raw(), &mut null) };
+            Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), null) })
+        }
     }
 
     #[napi]

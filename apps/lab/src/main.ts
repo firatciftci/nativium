@@ -1,9 +1,7 @@
 import "@nativium/ui/elements.css";
-import { mount } from "svelte";
-import Draw from "./Draw.svelte";
-import Lab from "./Lab.svelte";
 import "./app.css";
 
-mount(new URLSearchParams(location.search).has("draw") ? Draw : Lab, {
-  target: document.body,
-});
+const start = new URLSearchParams(location.search).has("draw")
+  ? import("./draw.ts")
+  : import("./app.ts");
+void start.then(({ default: app }) => app(document.body));

@@ -80,7 +80,7 @@ public enum NotificationContents {
   public static let recordKey = "nativiumRecord"
   public static let plainCategory = "nativium"
 
-  public static func content(_ draft: NotificationDraft, load: @Sendable (URL) async -> Data?) async
+  public static func content(_ draft: NotificationDraft, load: @Sendable (URL) async -> URL?) async
     -> UNMutableNotificationContent
   {
     let content = UNMutableNotificationContent()
@@ -89,8 +89,8 @@ public enum NotificationContents {
     content.sound = draft.isSilent ? nil : .default
     content.userInfo = [idKey: draft.id, silentKey: draft.isSilent, keyKey: draft.key, recordKey: draft.record]
     content.categoryIdentifier = await category(for: draft.buttons)
-    let (source, box) = draft.image.isEmpty ? (draft.icon, CGSize(width: 320, height: 320)) : (draft.image, CGSize(width: 1800, height: 900))
-    if let url = URL(string: source), !source.isEmpty, let data = await load(url), let attachment = attachment(data, fitting: box) {
+    let source = draft.image.isEmpty ? draft.icon : draft.image
+    if let url = URL(string: source), !source.isEmpty, let file = await load(url), let attachment = attachment(file) {
       content.attachments = [attachment]
     }
     return content
@@ -103,30 +103,43 @@ public enum NotificationContents {
     return file
   }
 
-  public static func download(_ url: URL) async -> Data? {
-    try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 90)).0
+  public static func temporary(_ data: Data) -> URL? {
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    return (try? data.write(to: file)).map { file }
   }
 
-  static func attachment(_ data: Data, fitting box: CGSize) -> UNNotificationAttachment? {
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+  public static func download(_ url: URL) async -> URL? {
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    if url.isFileURL { return (try? FileManager.default.copyItem(at: url, to: file)).map { file } }
+    guard let (location, _) = try? await URLSession.shared.download(for: URLRequest(url: url, timeoutInterval: 90)) else { return nil }
+    return (try? FileManager.default.moveItem(at: location, to: file)).map { file }
+  }
+
+  static func attachment(_ file: URL) -> UNNotificationAttachment? {
+    if let named = attachable(file) { return try? UNNotificationAttachment(identifier: "image", url: named) }
+    defer { try? FileManager.default.removeItem(at: file) }
+    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-      let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
-      let height = properties[kCGImagePropertyPixelHeight] as? CGFloat, width > 0, height > 0
+      let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
+      width > 0, height > 0, width * height <= 1_000_000
     else { return nil }
-    let scale = min(1, box.width / width, box.height / height)
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: max(1, (max(width, height) * scale).rounded()),
-    ]
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-    let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
-    guard let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+    let png = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
+    guard let destination = CGImageDestinationCreateWithURL(png as CFURL, UTType.png.identifier as CFString, 1, nil) else {
       return nil
     }
-    CGImageDestinationAddImage(destination, image, nil)
+    CGImageDestinationAddImageFromSource(destination, source, 0, nil)
     guard CGImageDestinationFinalize(destination) else { return nil }
-    return try? UNNotificationAttachment(identifier: "image", url: file)
+    return try? UNNotificationAttachment(identifier: "image", url: png)
+  }
+
+  static func attachable(_ file: URL) -> URL? {
+    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), CGImageSourceGetCount(source) == 1,
+      let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }),
+      let format = [UTType.jpeg, .png, .gif].first(where: type.conforms(to:)), let ext = format.preferredFilenameExtension,
+      let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 10_000_000
+    else { return nil }
+    let named = file.appendingPathExtension(ext)
+    return (try? FileManager.default.moveItem(at: file, to: named)).map { named }
   }
 
   public static func category(for buttons: [NotificationDraft.Button]) async -> String {

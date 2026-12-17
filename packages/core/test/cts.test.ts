@@ -1,5 +1,4 @@
 import type { Plugin } from "vite";
-import { render } from "@nativium/svelte/headless";
 import path from "node:path";
 import process from "node:process";
 import { chromium } from "playwright-core";
@@ -8,7 +7,8 @@ import { describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { DOMException } from "#web/events";
 import * as webgpu from "#web/parts/webgpu";
-import Canvas from "./fixtures/canvas/Canvas.svelte";
+import { launch } from "@nativium/core/headless";
+import Canvas from "./fixtures/Canvas.ts";
 
 const ROOT = process.env.SN_CTS ?? "";
 const QUERIES = (
@@ -78,7 +78,7 @@ async function ours(): Promise<{
   for (const [name, value] of Object.entries(webgpu))
     if (name.startsWith("GPU") || name.startsWith("WGSL"))
       Reflect.set(globalThis, name, value);
-  render(Canvas);
+  launch(Canvas);
   const gpu = (navigator as Navigator & { gpu: GPU }).gpu;
   const { setGPUProvider } = await load<{
     setGPUProvider: (provider: () => GPU) => void;
@@ -169,7 +169,7 @@ async function chromes(listing: Listing): Promise<Record<string, Status>> {
       `import("/@cts-runner").then((module) => module.run(${JSON.stringify(listing)}, ${JSON.stringify(QUERIES)}))`,
     );
   } finally {
-    await chromiumServer.kill();
+    await chromiumServer.close();
     await server.close();
   }
 }

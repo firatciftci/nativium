@@ -130,6 +130,11 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
     [owner serviceFinished];
     return jsi::Value::undefined();
   }));
+  service.setProperty(rt, "body", hostFunction(rt, "body", 2, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    NSData *data = [owner serviceBody:text(rt, args[0]) index:static_cast<NSInteger>(args[1].asNumber())];
+    if (data == nil) return jsi::Value::null();
+    return nativium::detail::arrayBuffer(rt, static_cast<const uint8_t *>(data.bytes), data.length);
+  }));
   host.setProperty(rt, "serviceHost", service);
   host.setProperty(rt, "request", hostFunction(rt, "request", 3, [session, port](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     request(rt, args, count, session, port);
@@ -160,6 +165,7 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
     sn_ports_channel(_root->id, ports);
     auto platform = SNMakeWorkerPlatform(baseURL, files, nil);
     platform->native = nullptr;
+    platform->isMemoryLimited = true;
     NSURLSession *session = _session;
     platform->extend = [host, session](jsi::Runtime &rt, jsi::Object &object, std::shared_ptr<nativium::WorkerPort> port) {
       install(rt, object, std::move(port), host, session);

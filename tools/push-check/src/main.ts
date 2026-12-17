@@ -8,7 +8,12 @@ type Status = {
   subscribeError?: string;
   notifications: Array<{ title: string; tag: string; hasImage: boolean }>;
   events: Array<unknown>;
-  passkey: { created?: string; signedIn?: boolean; error?: string };
+  passkey: {
+    created?: string;
+    signedIn?: boolean;
+    autofilled?: boolean;
+    error?: string;
+  };
 };
 
 const host = Reflect.get(globalThis, "__nativium") as
@@ -33,6 +38,9 @@ function render(): void {
   host?.cache?.set("pushcheck:status", text);
   const out = document.querySelector("#status");
   if (out != null) out.textContent = text;
+  const passkey = document.querySelector("#passkey");
+  if (passkey != null)
+    passkey.textContent = `passkey ${JSON.stringify(status.passkey)}`;
 }
 
 function failed(error: unknown): string {
@@ -139,6 +147,30 @@ async function signIn(): Promise<void> {
     status.passkey = { ...status.passkey, error: failed(error) };
   }
   render();
+  void autofill();
+}
+
+async function autofill(): Promise<void> {
+  if (!(await PublicKeyCredential.isConditionalMediationAvailable())) return;
+  try {
+    const credential = (await navigator.credentials.get({
+      mediation: "conditional",
+      publicKey: {
+        rpId: RP,
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        userVerification: "required",
+      },
+    })) as PublicKeyCredential;
+    status.passkey = {
+      ...status.passkey,
+      autofilled: credential.id === status.passkey.created,
+    };
+    render();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return;
+    status.passkey = { ...status.passkey, error: failed(error) };
+    render();
+  }
 }
 
 const actions: Record<string, () => Promise<void>> = {
@@ -169,3 +201,4 @@ Object.assign(globalThis, {
   __refresh: refresh,
 });
 void refresh();
+void autofill();

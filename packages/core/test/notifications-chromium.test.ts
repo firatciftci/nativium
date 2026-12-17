@@ -1,9 +1,9 @@
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { createServer } from "node:http";
 import { afterAll, expect, it } from "vitest";
+import { launch } from "@nativium/core/headless";
 import { sharedChromium } from "./fixtures/chromium.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 const log = [];
@@ -81,6 +81,26 @@ async function probe(): Promise<unknown> {
       return registration.showNotification("x", options as NotificationOptions);
     });
   out.push(await attempt(() => new Notification("x")));
+  const dedicated = `const attempt = (run) => { try { return ["ok", run()]; } catch (error) { return [error.name, error.message]; } };
+postMessage([
+  [Notification.permission, Notification.maxActions, typeof Notification.requestPermission],
+  Object.getOwnPropertyNames(Notification.prototype).sort().join(),
+  attempt(() => new Notification("x")),
+  attempt(() => new Notification()),
+  [typeof PushManager, typeof PushSubscription, typeof PushSubscriptionOptions, PushManager.supportedContentEncodings],
+  attempt(() => new PushManager()),
+]);`;
+  const worker = new Worker(
+    URL.createObjectURL(new Blob([dedicated], { type: "text/javascript" })),
+  );
+  out.push(
+    await new Promise((resolve) => {
+      worker.addEventListener("message", (event) => {
+        resolve(event.data);
+      });
+    }),
+  );
+  worker.terminate();
   out.push([
     Object.getOwnPropertyNames(Notification.prototype).sort().join(","),
     Object.getOwnPropertyNames(Notification).sort().join(","),
@@ -134,7 +154,7 @@ async function compare(isGranted: boolean): Promise<void> {
   await page.goto(`${origin}/`);
   const expected = await page.evaluate(probe);
   await context.close();
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   if (isGranted) app.permissions.set("notifications", "granted");
   try {
     expect(await probe()).toEqual(expected);
@@ -201,7 +221,7 @@ it("reads icon, image, badge, vibrate, and requireInteraction as Chrome on Andro
     MEDIA,
   );
   await context.close();
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   app.permissions.set("notifications", "granted");
   try {
     const registration = await navigator.serviceWorker.register("/sw.js");
@@ -249,7 +269,7 @@ function titles(list: Array<Notification>): Array<string> {
 }
 
 it("shows, lists, replaces, and closes notifications and fires notification events", async () => {
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   app.permissions.set("notifications", "granted");
   try {
     const container = navigator.serviceWorker;

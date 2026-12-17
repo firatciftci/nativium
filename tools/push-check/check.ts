@@ -14,15 +14,20 @@ import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
+import {
+  adbPath,
+  devices,
+  emulator as guard,
+  adb as guardedAdb,
+} from "../../scripts/adb.ts";
 import { FOLDER, ID, ORIGIN, pushFile, TEAM } from "./kit.ts";
 
 const HERE = import.meta.dirname;
 const CLI = path.join(HERE, "../../packages/cli/src/cli.ts");
 const GROUP = `group.${ID}`;
-const BUDGET = 24 * 1_048_576;
+const BUDGET = 20 * 1_048_576;
 const SDK =
   process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk");
-const ADB = path.join(SDK, "platform-tools/adb");
 
 type Status = {
   permission: string;
@@ -30,7 +35,12 @@ type Status = {
   subscribeError?: string;
   notifications: Array<{ title: string; tag: string; hasImage: boolean }>;
   events: Array<Array<unknown>>;
-  passkey: { created?: string; signedIn?: boolean; error?: string };
+  passkey: {
+    created?: string;
+    signedIn?: boolean;
+    autofilled?: boolean;
+    error?: string;
+  };
 };
 
 type Message = { title: string; body: string; tag: string; image?: string };
@@ -343,10 +353,10 @@ async function ios(): Promise<void> {
   );
   report(
     "extension peak footprint",
-    peak > 0 && peak < BUDGET,
+    peak > 0 && peak <= BUDGET,
     peak === 0
       ? "the extension recorded nothing"
-      : `${(peak / 1_048_576).toFixed(1)} MB of 24 MB`,
+      : `${(peak / 1_048_576).toFixed(1)} MB, at most 20 MB allowed`,
   );
   await ask(
     "Three notifications should be on the iPhone, the last one with an image. Open Push Check from its icon (leave the notifications there). Press Enter here when it's open.",
@@ -381,6 +391,14 @@ async function ios(): Promise<void> {
     return passkey?.signedIn != null || passkey?.error != null ? passkey : null;
   }, 60);
   report("passkey sign-in", signed?.signedIn === true, signed?.error ?? "");
+  await ask(
+    "Tap the Username field, choose the passkey above the keyboard, and confirm. Press Enter here when you have.",
+  );
+  const filled = await until(() => {
+    const passkey = phoneStatus(udid)?.passkey;
+    return passkey?.autofilled != null ? passkey : null;
+  }, 60);
+  report("passkey autofill", filled?.autofilled === true, filled?.error ?? "");
 
   await ask(
     'Tap "Start the sync check", then go to the Home Screen (don\'t quit the app). Press Enter here when you have.',
@@ -398,6 +416,8 @@ async function ios(): Promise<void> {
       `device select ${udid}`,
       "-o",
       `device process attach -n ${executable}`,
+      "-o",
+      "process interrupt",
       "-o",
       'expr -l objc -O -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"dev.nativium.sync"]',
       "-o",
@@ -420,32 +440,83 @@ async function ios(): Promise<void> {
 }
 
 function adb(serial: string, args: Array<string>): string {
-  return run(ADB, ["-s", serial, ...args], { isQuiet: true });
+  return guardedAdb(serial, args, { stdio: ["ignore", "pipe", "pipe"] });
 }
 
-function emulator(): string {
-  if (process.env.ANDROID_SERIAL != null) return process.env.ANDROID_SERIAL;
-  const serials = run(ADB, ["devices"], { isQuiet: true })
-    .split("\n")
-    .slice(1)
-    .filter((line) => line.endsWith("\tdevice"))
-    .map((line) => line.split("\t", 1)[0] ?? "");
-  if (serials.length !== 1)
-    throw new Error(`expected one Android device, found ${serials.length}`);
-  return serials[0] ?? "";
+function device(): { serial: string; isPhone: boolean } {
+  const chosen = process.env.ANDROID_SERIAL;
+  if (chosen != null)
+    return { serial: guard(chosen), isPhone: !chosen.startsWith("emulator-") };
+  const phones = devices().filter((serial) => !serial.startsWith("emulator-"));
+  const [serial] = phones;
+  if (serial == null)
+    throw new Error(
+      "No Android phone is connected: connect one over USB with USB debugging on, or set ANDROID_SERIAL to use an emulator.",
+    );
+  if (phones.length > 1)
+    throw new Error(
+      `${phones.length} Android phones are connected (${phones.join(", ")}): leave only one connected, or set ANDROID_SERIAL to pick one.`,
+    );
+  return { serial: guard(serial), isPhone: true };
+}
+
+const PASSKEY_BUTTONS = [
+  "Continue",
+  "Create",
+  "Sign in",
+  "Use passkey",
+  "Save",
+];
+
+function tapText(serial: string, labels: Array<string>): void {
+  const screen = adb(serial, ["exec-out", "uiautomator", "dump", "/dev/tty"]);
+  for (const label of labels) {
+    const found = new RegExp(
+      String.raw`text="${label}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"`,
+    ).exec(screen);
+    if (found == null) continue;
+    const [, left = 0, top = 0, right = 0, bottom = 0] = found.map(Number);
+    adb(serial, [
+      "shell",
+      "input",
+      "tap",
+      String((left + right) / 2),
+      String((top + bottom) / 2),
+    ]);
+    break;
+  }
+}
+
+function androidPasskey(serial: string): Status["passkey"] | null {
+  const screen = adb(serial, ["exec-out", "uiautomator", "dump", "/dev/tty"]);
+  const found = /text=(["'])passkey (.*?)\1/.exec(screen)?.[2];
+  if (found == null) return null;
+  const text = found
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&#39;", "'")
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
+  return JSON.parse(text) as Status["passkey"];
 }
 
 async function android(): Promise<void> {
   if (!existsSync(pushFile("google-services.json")))
     throw new Error(`no google-services.json in ${FOLDER}`);
   const fcm = { fcm: fcmAccount() };
-  const serial = emulator();
+  const { serial, isPhone } = device();
+  const model = adb(serial, ["shell", "getprop", "ro.product.model"]).trim();
+  if (isPhone)
+    process.stdout.write(
+      `Using ${model} (${serial}). With USB debugging on and the phone unlocked, tap Allow if the phone asks whether to allow USB debugging from this Mac. The app is signed with this Mac's debug key.\n`,
+    );
   build("android", ["--driver"]);
   const apk = readdirSync(path.join(HERE, "dist/android")).find((file) =>
     file.endsWith(".apk"),
   );
   if (apk == null) throw new Error("the APK is missing");
-  spawnSync(ADB, ["-s", serial, "uninstall", ID]);
+  spawnSync(adbPath(), ["-s", serial, "uninstall", ID]);
   adb(serial, ["install", "-r", path.join(HERE, "dist/android", apk)]);
   adb(serial, [
     "shell",
@@ -493,6 +564,9 @@ async function android(): Promise<void> {
       "--es",
       "nativiumServer",
       url,
+      "--es",
+      "nativiumDevice",
+      serial,
     ]);
     const drive = (code: string): string =>
       spawnSync("node", [CLI, "drive", "eval", code, "--on", serial], {
@@ -544,7 +618,7 @@ async function android(): Promise<void> {
     adb(serial, ["shell", "am", "kill", ID]);
     await sleep(2000);
     const isStopped =
-      spawnSync(ADB, ["-s", serial, "shell", "pidof", ID]).status !== 0;
+      spawnSync(adbPath(), ["-s", serial, "shell", "pidof", ID]).status !== 0;
     report("app process ended", isStopped);
     report(
       "push after quit sent",
@@ -583,7 +657,7 @@ async function android(): Promise<void> {
       hasAccount,
       hasAccount
         ? ""
-        : "the emulator has no Google account, so Credential Manager can't save a passkey",
+        : "the device has no Google account, so Credential Manager can't save a passkey",
     );
     if (!hasAccount) return;
     const isLocked = adb(serial, [
@@ -596,71 +670,59 @@ async function android(): Promise<void> {
       isLocked,
       isLocked
         ? ""
-        : "the emulator has no screen lock, which Google Password Manager needs",
+        : "the device has no screen lock, which Google Password Manager needs",
     );
-    adb(serial, [
-      "shell",
-      "am",
-      "start",
-      "-n",
-      activity,
-      "--es",
-      "nativiumServer",
-      url,
-    ]);
-    await sleep(3000);
+    adb(serial, ["shell", "am", "start", "-S", "-n", activity]);
+    await sleep(5000);
     const passkey = async (
-      call: string,
+      button: string,
       field: "created" | "signedIn",
     ): Promise<Status["passkey"] | null> => {
-      drive(
-        `${field === "created" ? "globalThis.__status.passkey = {}, " : ""}globalThis.${call}(), 1`,
-      );
+      if (isPhone)
+        await ask(
+          field === "created"
+            ? 'Tap "Create a passkey" and confirm with your fingerprint or screen lock. Press Enter here when you\'re done.'
+            : 'Tap "Sign in with the passkey" and confirm. Press Enter here when you\'re done.',
+        );
+      else tapText(serial, [button]);
       return until(() => {
-        const screen = adb(serial, [
-          "exec-out",
-          "uiautomator",
-          "dump",
-          "/dev/tty",
-        ]);
-        for (const label of [
-          "Continue",
-          "Create",
-          "Sign in",
-          "Use passkey",
-          "Save",
-        ]) {
-          const found = new RegExp(
-            String.raw`text="${label}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"`,
-          ).exec(screen);
-          if (found == null) continue;
-          const [, left = 0, top = 0, right = 0, bottom = 0] =
-            found.map(Number);
-          adb(serial, [
-            "shell",
-            "input",
-            "tap",
-            String((left + right) / 2),
-            String((top + bottom) / 2),
+        if (!isPhone) {
+          const screen = adb(serial, [
+            "exec-out",
+            "uiautomator",
+            "dump",
+            "/dev/tty",
           ]);
-          break;
+          if (screen.includes("on another device"))
+            adb(serial, ["shell", "input", "keyevent", "KEYCODE_BACK"]);
+          else tapText(serial, PASSKEY_BUTTONS);
         }
-        const text = drive("JSON.stringify(globalThis.__status.passkey)");
-        const state = JSON.parse(
-          JSON.parse(text) as string,
-        ) as Status["passkey"];
-        return state[field] != null || state.error != null ? state : null;
+        const state = androidPasskey(serial);
+        return state?.[field] != null || state?.error != null ? state : null;
       }, 60);
     };
-    const created = await passkey("__create", "created");
+    const created = await passkey("Create a passkey", "created");
     report(
       "passkey created",
       created?.created != null,
       created?.error ?? (created == null ? "no answer" : ""),
     );
     if (created?.created == null) return;
-    const signed = await passkey("__signIn", "signedIn");
+    const signed = await passkey("Sign in with the passkey", "signedIn");
     report("passkey sign-in", signed?.signedIn === true, signed?.error ?? "");
+    if (!isPhone) return;
+    await ask(
+      "Tap the Username field, choose the passkey in the suggestions, and confirm. Press Enter here when you're done.",
+    );
+    const filled = await until(() => {
+      const state = androidPasskey(serial);
+      return state?.autofilled != null ? state : null;
+    }, 60);
+    report(
+      "passkey autofill",
+      filled?.autofilled === true,
+      filled?.error ?? "",
+    );
   } finally {
     server.kill();
   }

@@ -1,18 +1,19 @@
-import { render } from "@nativium/svelte/headless";
 import { describe, expect, it } from "vitest";
+import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
-import Dialogs from "./fixtures/Dialogs.svelte";
-import TopLayer from "./fixtures/TopLayer.svelte";
+import { launch } from "@nativium/core/headless";
+import Dialogs from "./fixtures/Dialogs.ts";
+import TopLayer from "./fixtures/TopLayer.ts";
 
 const viewport = { width: 390, height: 844 };
 
 function setup(): {
-  app: ReturnType<typeof render>;
+  app: Headless;
   byClass: (name: string) => HTMLElement;
   dialog: HTMLDialogElement;
 } {
-  const app = render(Dialogs, { viewport });
+  const app = launch(Dialogs, { viewport });
   installWindow();
   const byClass = (name: string): HTMLElement =>
     app.find((element) => element.classList.contains(name));
@@ -86,7 +87,7 @@ describe("dialogs and popovers", () => {
   });
 
   it("paints a modal dialog and its backdrop in the top layer", async () => {
-    const app = render(TopLayer, { viewport });
+    const app = launch(TopLayer, { viewport });
     installWindow();
     const byClass = (name: string): HTMLElement =>
       app.find((element) => element.classList.contains(name));

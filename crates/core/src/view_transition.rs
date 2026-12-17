@@ -727,6 +727,7 @@ impl Core {
             element.natural = Some(Box::new(Natural {
                 size: (snapshot.size[0], snapshot.size[1]),
                 intrinsic: None,
+                orientation: 0,
             }));
         }
         let node = self.tree.create_pseudo(Kind::Element(element));
@@ -863,6 +864,41 @@ impl Core {
         }
     }
 
+    pub fn stale_captures(&self, changed: &[NodeId], removed: bool) -> Vec<NodeId> {
+        let mut stale: Vec<NodeId> = Vec::new();
+        for transition in self.transitions.list.iter().filter(|t| !t.is_held) {
+            let live: Vec<NodeId> = transition
+                .captures
+                .iter()
+                .filter_map(|capture| Some(capture.new.as_ref()?.0))
+                .collect();
+            if removed {
+                for id in live {
+                    if !stale.contains(&id) {
+                        stale.push(id);
+                    }
+                }
+                continue;
+            }
+            for &id in changed {
+                if transition.nodes.iter().any(|&(node, ..)| node == id) {
+                    continue;
+                }
+                let mut cursor = Some(id);
+                while let Some(node) = cursor {
+                    if transition.hidden.contains(&node) {
+                        if live.contains(&node) && !stale.contains(&node) {
+                            stale.push(node);
+                        }
+                        break;
+                    }
+                    cursor = self.tree.get(node).and_then(|node| node.parent);
+                }
+            }
+        }
+        stale
+    }
+
     pub(crate) fn transition_pseudo(&self, scope: NodeId, tag: &str) -> Option<NodeId> {
         let (part, name) = parse_tag(tag)?;
         let transition = self.transition(scope)?;
@@ -994,7 +1030,8 @@ impl Core {
                     .compute_virtual(&lookup, scope, pseudo, virt, &parent, &initial, &env)
                     .unwrap_or_else(|| ComputedStyle::inheriting(&parent, &initial));
                 let units = values::Units {
-                    medium: env.medium(),
+                    zoom: base.effective_zoom,
+                    medium: env.medium() * base.effective_zoom,
                     em: base.font_size,
                     rem,
                     vw: env.width,
@@ -1070,7 +1107,7 @@ impl Core {
 
 fn transition_sheet(transition: &Transition) -> String {
     let mut out = String::new();
-    let scope = format!(":-sn-transition-scope({})", transition.scope);
+    let scope = format!(":-sn-node({})", transition.scope);
     let suffix = keyframes_suffix(transition.scope);
     let captures = &transition.captures;
     for capture in captures {

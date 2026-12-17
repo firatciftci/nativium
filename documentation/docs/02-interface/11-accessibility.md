@@ -14,7 +14,11 @@ A screen reader says "Like, button" and skips the image because its `alt` is emp
 ## What carries over
 
 - Roles, names, states, and the reading order come from your elements, as they do in a browser.
-- Headings, lists, links, and form controls get the platform's own navigation.
+- VoiceOver's rotor and TalkBack's reading controls jump between headings, links, landmarks, lists, tables, and form fields, the same way they do in Safari and Chrome. TalkBack also reads text by character, word, and line.
+- TalkBack gives each element the same role it has in Chrome (such as "heading 2" or "menu pop up button"); `aria-roledescription` replaces it.
+- VoiceOver can move by row and column in a data table, because each table gives it the same rows, columns, spans, and header cells that Safari gives it.
+- TalkBack announces how many items a list has, where each item sits in it, and a table's rows, columns, and spans, the same way Chrome does.
+- The DPUB-ARIA roles for digital publishing, such as `doc-chapter`, `doc-noteref`, and `doc-toc`, work as they do in the browser.
 - The screen reader announces `aria-live` regions and skips `inert` and `aria-hidden` elements.
 - `document.title` names the screen.
 - A double tap clicks an element. A swipe up or down steps a slider and fires `input` and `change`.
@@ -41,12 +45,29 @@ With a hardware keyboard, Tab moves through the page in Chromium's order. Keep a
 }
 ```
 
+## Where Nativium differs from Safari
+
+On iOS, VoiceOver gets what Safari gives it for the same page. On Android, TalkBack gets what Chrome gives it. There are three exceptions, all places where Safari makes VoiceOver read a name twice. In each, Nativium follows Chrome:
+
+- A `<label>` around a checkbox, radio button, or switch names the control once, unlike Safari, which also exposes the label's text again after the control.
+- A `<summary>` is one button with its name said once, unlike Safari, which puts the name in the button's label twice and adds an inner button for the disclosure triangle.
+- An `<input role="combobox">` reads its placeholder once, unlike Safari, which also exposes the placeholder as static text after the field.
+
 ## Checking it
 
 [`nativium verify`](verifying-an-app) finds controls without a name and flags places where the screen reader sees something other than what you wrote. To look for yourself, print what the screen reader gets:
 
 ```sh
 pnpm nativium drive reader --on ios
+```
+
+UI test tools such as Maestro read the platform's accessibility tree and find elements by the same labels and text that a screen reader announces:
+
+```yaml
+- tapOn: "New todo"
+- inputText: "Buy milk"
+- tapOn: "Add"
+- assertVisible: "Buy milk"
 ```
 
 Nativium's own tests can't swipe through an app with a real screen reader, so try that on a phone before you release.

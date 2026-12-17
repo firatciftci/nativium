@@ -2195,6 +2195,109 @@ export const probes: Record<string, () => unknown> = {
     form.remove();
     return result;
   },
+  offsets() {
+    const root = document.createElement("section");
+    root.innerHTML = `<div id=p style="position:relative;padding:5px;border:3px solid;margin:4px"><div id=s style="height:100px;overflow:auto;margin-top:7px"><div style="height:50px"></div><div id=t style="transform:translateX(20px) scale(2);width:30px;height:10px"></div><div style="height:500px"></div></div></div><div id=tr style="transform:translate(1px,1px);height:40px"><div id=u style="position:fixed;width:6px;height:6px"></div><div id=v style="position:absolute;top:4px;width:6px;height:6px"></div></div><table style="border-spacing:2px"><tr><td id=td style="padding:1px"><div id=bb style="width:7px;height:9px"></div></td></tr></table><div id=fx style="position:fixed;top:3px;left:2px;width:5px;height:5px"></div><div style="display:none"><p id=hid></p></div><div id=c style="contain:paint;margin-left:9px"><div id=in style="margin:2px;width:4px;height:4px"></div></div>`;
+    const others = [...document.body.childNodes];
+    document.body.replaceChildren(root);
+    const read = (element: HTMLElement): Array<unknown> => [
+      element.offsetParent instanceof Element
+        ? element.offsetParent.id || element.offsetParent.nodeName
+        : null,
+      element.offsetLeft,
+      element.offsetTop,
+      element.offsetWidth,
+      element.offsetHeight,
+    ];
+    const result: Record<string, Array<unknown>> = {};
+    for (const element of root.querySelectorAll<HTMLElement>("[id]"))
+      result[element.id] = read(element);
+    const scroller = root.querySelector<HTMLElement>("#s");
+    if (scroller != null) scroller.scrollTop = 30;
+    const target = root.querySelector<HTMLElement>("#t");
+    if (target != null) result.scrolled = read(target);
+    result.body = read(document.body);
+    result.html = read(document.documentElement);
+    const detached = document.createElement("div");
+    result.detached = read(detached);
+    document.body.replaceChildren(...others);
+    return result;
+  },
+  traversalRemoval() {
+    const build = (): HTMLElement => {
+      const root = document.createElement("section");
+      root.innerHTML =
+        "<p id=a><b id=b><u id=u>x</u></b><i id=i></i></p><div id=c><em id=d></em></div><s id=e></s>";
+      document.body.append(root);
+      return root;
+    };
+    const label = (node: Node | null): string =>
+      node instanceof Element ? node.id : String(node?.nodeName ?? null);
+    const state = (iterator: NodeIterator): string =>
+      `${label(iterator.referenceNode)}${iterator.pointerBeforeReferenceNode ? "<" : ">"}`;
+    const results: Record<string, Array<string>> = {};
+    const steps: Array<[string, Array<string>, (root: HTMLElement) => void]> = [
+      [
+        "remove reference after next",
+        ["a", "b"],
+        (root) => root.querySelector("#b")?.remove(),
+      ],
+      [
+        "remove ancestor of reference",
+        ["a", "b", "u"],
+        (root) => root.querySelector("#a")?.remove(),
+      ],
+      [
+        "remove reference, nothing follows",
+        ["a", "b", "u", "i", "c", "d", "e"],
+        (root) => root.querySelector("#e")?.remove(),
+      ],
+      [
+        "remove reference after previous",
+        ["a", "b", "u", "i", "c", "d", "e", "<d", "<c"],
+        (root) => root.querySelector("#c")?.remove(),
+      ],
+      [
+        "move reference elsewhere",
+        ["a", "b"],
+        (root) => root.append(root.querySelector("#b") ?? ""),
+      ],
+      [
+        "unwrap reference",
+        ["a"],
+        (root) => {
+          const node = root.querySelector("#a");
+          if (node == null) return;
+          for (const child of node.childNodes) node.before(child);
+          node.remove();
+        },
+      ],
+      ["remove the root", ["a"], (root) => root.remove()],
+    ];
+    for (const [name, walk, change] of steps) {
+      const root = build();
+      const iterator = document.createNodeIterator(
+        root,
+        NodeFilter.SHOW_ELEMENT,
+      );
+      for (const step of walk)
+        if (step.startsWith("<")) iterator.previousNode();
+        else iterator.nextNode();
+      const seen = [state(iterator)];
+      change(root);
+      seen.push(state(iterator));
+      for (
+        let node = iterator.nextNode();
+        node != null;
+        node = iterator.nextNode()
+      )
+        seen.push(label(node));
+      seen.push(`back ${label(iterator.previousNode())}`);
+      results[name] = seen;
+      root.remove();
+    }
+    return results;
+  },
   traversal() {
     const root = document.createElement("section");
     root.innerHTML =
@@ -2380,6 +2483,91 @@ export const probes: Record<string, () => unknown> = {
     out.push(face.cssText);
     style.remove();
     return out;
+  },
+  fontFaceRuleText() {
+    const style = document.createElement("style");
+    style.textContent =
+      "@font-face { font-family: X; font-width: 75%; font-size: 1px; font-language-override: normal; subscript-size-override: 10%; size-adjust: 90%; }";
+    document.head.append(style);
+    const text = style.sheet?.cssRules[0]?.cssText;
+    style.remove();
+    return text;
+  },
+  hiddenValues() {
+    const div = document.createElement("div");
+    document.body.append(div);
+    const seen: Array<unknown> = [];
+    for (const value of [
+      "until-found",
+      "UNTIL-FOUND",
+      "",
+      "x",
+      0,
+      1,
+      NaN,
+      true,
+      false,
+    ]) {
+      div.hidden = value as boolean;
+      seen.push(
+        div.getAttribute("hidden"),
+        div.hidden,
+        getComputedStyle(div).display,
+      );
+    }
+    div.setAttribute("hidden", "Until-Found");
+    seen.push(div.hidden, getComputedStyle(div).contentVisibility);
+    div.remove();
+    return seen;
+  },
+  legacyPresentationHints() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<table align="center" width="100"></table><table align="right"><tr><td align="middle" valign="top">a</td><th align="absmiddle">b</th><td align="left">c</td></tr></table><textarea wrap="off"></textarea><textarea wrap="hard"></textarea>';
+    document.body.append(host);
+    document.body.setAttribute("leftmargin", "3");
+    document.body.setAttribute("marginheight", "4");
+    const read = (
+      selector: string,
+      names: Array<string>,
+    ): Array<string> | null => {
+      const target = host.querySelector(selector);
+      if (target == null) return null;
+      const computed = getComputedStyle(target);
+      return names.map((name) => computed.getPropertyValue(name));
+    };
+    const body = getComputedStyle(document.body);
+    const seen = [
+      read("table:nth-of-type(2)", ["float"]),
+      read("td", ["text-align", "vertical-align"]),
+      read("th", ["text-align"]),
+      read("td:last-child", ["text-align"]),
+      read("table", ["margin-left", "margin-right", "float"]),
+      read("textarea", [
+        "white-space-collapse",
+        "text-wrap-mode",
+        "overflow-wrap",
+      ]),
+      read("textarea:last-of-type", [
+        "white-space-collapse",
+        "text-wrap-mode",
+        "overflow-wrap",
+      ]),
+      [body.marginLeft, body.marginRight, body.marginTop, body.marginBottom],
+    ];
+    document.body.removeAttribute("leftmargin");
+    document.body.removeAttribute("marginheight");
+    host.remove();
+    return seen;
+  },
+  propertyRuleLastDescriptor() {
+    const style = document.createElement("style");
+    style.textContent =
+      '@property --a { syntax: "*"; inherits: false; initial-value: 0px; syntax: "<length>"; inherits: true; }';
+    document.head.append(style);
+    const text = style.sheet?.cssRules[0]?.cssText;
+    style.remove();
+    return text;
   },
   fontFaceWithoutSource() {
     const style = document.createElement("style");

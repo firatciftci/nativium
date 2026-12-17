@@ -2,7 +2,7 @@ import { binding } from "@nativium/core/internal/binding";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { ChromiumSide, Item } from "./shared.ts";
-import { load, root } from "./shared.ts";
+import { headless, load, root } from "./shared.ts";
 import { css, example, tokens } from "./syntax.ts";
 
 type Binding = {
@@ -54,6 +54,10 @@ const PRELUDES = [
   ' "a"',
   " url(a.css)",
 ];
+const DESCRIPTOR_SAMPLES: Record<string, string> = {
+  "@font-face font-variation-settings": '"wght" 400',
+  "@property syntax": '"<length>"',
+};
 const mdnProperties = load<Record<string, { groups: Array<string> }>>(
   path.join(root, "node_modules", "mdn-data", "css", "properties.json"),
 );
@@ -136,7 +140,9 @@ export function cssPlan(): CssPlan {
   );
   for (const { rule, descriptor } of pairs) {
     const { name, syntax } = descriptor;
-    const sample = syntax == null ? null : example(name, syntax);
+    const sample =
+      DESCRIPTOR_SAMPLES[`${rule.name} ${name}`] ??
+      (syntax == null ? null : example(name, syntax));
     if (rule.name === "@media") media.push(name);
     else if (rule.name === "@container")
       container.push([name, conditions(name, syntax)]);
@@ -254,23 +260,37 @@ export function cssChromium(plan: CssPlan): CssResult {
         matchMedia(`(${name})`).matches !== matchMedia(`not (${name})`).matches,
     ),
     container,
-    descriptors: plan.descriptors.map(([rule, name, value]) => {
-      const preludes: Record<string, string> = {
-        "@property": ' --a { syntax: "*"; inherits: false;',
-        "@counter-style": " a {",
-        "@font-palette-values": " --a {",
-      };
-      const prelude = preludes[rule] ?? " {";
-      try {
-        sheet.insertRule(`${rule}${prelude} ${name}: ${value} }`, 0);
-        const text = sheet.cssRules[0]?.cssText ?? "";
-        sheet.deleteRule(0);
-        return text.includes(`${name}:`);
-      } catch {
-        return false;
-      }
-    }),
+    descriptors: cssDescriptors(plan.descriptors),
   };
+}
+
+export function cssDescriptors(
+  descriptors: Array<[string, string, string]>,
+): Array<boolean> {
+  const style = document.createElement("style");
+  document.head.append(style);
+  const sheet = style.sheet!;
+  const preludes: Record<string, string> = {
+    "@property": ' --a { syntax: "*"; inherits: false; initial-value: 0px;',
+    "@counter-style": " a {",
+    "@font-palette-values": " --a {",
+  };
+  const serialize = (rule: string, body: string): string | null => {
+    try {
+      sheet.insertRule(`${rule}${preludes[rule] ?? " {"}${body} }`, 0);
+      const text = sheet.cssRules[0]?.cssText ?? null;
+      sheet.deleteRule(0);
+      return text;
+    } catch {
+      return null;
+    }
+  };
+  const out = descriptors.map(([rule, name, value]) => {
+    const text = serialize(rule, ` ${name}: ${value};`);
+    return text != null && text !== serialize(rule, "");
+  });
+  style.remove();
+  return out;
 }
 
 export function cssSide(plan: CssPlan, result: CssResult): ChromiumSide {
@@ -383,7 +403,20 @@ const LEGACY_ELEMENTS = new Set([
   "first-line",
 ]);
 
-export function cssCore(items: Array<Item>): Record<string, boolean | null> {
+async function coreDescriptors(
+  descriptors: Array<[string, [string, string, string]]>,
+): Promise<Record<string, boolean>> {
+  if (descriptors.length === 0) return {};
+  await headless();
+  const found = cssDescriptors(descriptors.map(([, check]) => check));
+  return Object.fromEntries(
+    descriptors.map(([id], index) => [id, found[index] ?? false]),
+  );
+}
+
+export async function cssCore(
+  items: Array<Item>,
+): Promise<Record<string, boolean | null>> {
   const native = binding as Binding;
   const core = new native.Core();
   const never = new Set(
@@ -400,6 +433,13 @@ export function cssCore(items: Array<Item>): Record<string, boolean | null> {
       "];",
     ),
   );
+  const named = new Set(
+    rustStrings(
+      "crates/core/src/select.rs",
+      "fn parse_pseudo_element",
+      "other =>",
+    ),
+  );
   const pages = new Set(
     rustStrings(
       "crates/core/src/css.rs",
@@ -407,13 +447,14 @@ export function cssCore(items: Array<Item>): Record<string, boolean | null> {
       "_ => return Err",
     ).map((name) => `:${name}`),
   );
-  const applied = new Set(
-    rustStrings(
+  const applied = new Set([
+    ...rustStrings(
       "crates/core/src/css.rs",
       "impl<'i> AtRuleParser<'i> for SheetParser",
       "fn rule_without_block",
     ).map((name) => `@${name}`),
-  );
+    "@import",
+  ]);
   const container = new Set(
     rustStrings("crates/core/src/container.rs", "fn feature(", "fn value("),
   );
@@ -422,6 +463,7 @@ export function cssCore(items: Array<Item>): Record<string, boolean | null> {
   );
   const out: Record<string, boolean | null> = {};
   const properties: Array<string> = [];
+  const descriptors: Array<[string, [string, string, string]]> = [];
   for (const item of items) {
     const [kind = "", ...rest] = item.id.split(":");
     const name = rest.join(":");
@@ -441,7 +483,8 @@ export function cssCore(items: Array<Item>): Record<string, boolean | null> {
         const key = selectorKey(name);
         const isElement = name.startsWith("::") || LEGACY_ELEMENTS.has(key);
         const isInert = isElement
-          ? unrendered.has(key) || key.startsWith("-webkit-")
+          ? unrendered.has(key) ||
+            (key.startsWith("-webkit-") && !named.has(key))
           : never.has(key);
         out[item.id] =
           pages.has(name) ||
@@ -463,11 +506,17 @@ export function cssCore(items: Array<Item>): Record<string, boolean | null> {
         out[item.id] = container.has(name);
         break;
       }
+      case "descriptor": {
+        const [rule = "", descriptor = ""] = name.split(" ", 2);
+        descriptors.push([item.id, [rule, descriptor, sample]]);
+        break;
+      }
       default: {
         out[item.id] = null;
       }
     }
   }
+  Object.assign(out, await coreDescriptors(descriptors));
   const valued = new Set(
     items
       .filter((item) => item.parent != null && out[item.id] === true)

@@ -9,6 +9,7 @@ import android.graphics.MaskFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
@@ -83,6 +84,14 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val transform = FloatArray(9)
   private var transformed = false
   private val placed = Matrix()
+  private var trackMatrix: Matrix? = null
+  private var trackAlpha: Float? = null
+  var composited = false
+  var isQuiet = false
+    private set
+  private val previous = IntArray(STRIDE)
+  private var previousStrings: List<String?> = emptyList()
+  private var compositing = false
   private var outlineWidth = 0f
   private var outlineStyle = 0
   private var outlineColor = 0
@@ -110,6 +119,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private var boxWidth = 0f
   private var boxHeight = 0f
   private var orientation = 0
+  private var pixelated = false
+  private var imageOrientation = 0
   private val lineWidth get() = if (orientation in 1..4) boxHeight else boxWidth
   private val lineBlock get() = if (orientation in 1..4) boxWidth else boxHeight
   var fillColor = 0
@@ -121,6 +132,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val radiusY = FloatArray(4)
   private val borderInner = IntArray(4)
   private val padding = FloatArray(4)
+  private val clipInset = FloatArray(4)
+  private val clipRadii = FloatArray(8)
   private var color = 0
   private var family = ""
   private var fontSize = 0f
@@ -155,6 +168,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
   private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val picture = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+  private val pixelPicture = Paint().apply { isFilterBitmap = false }
   private val snapshotPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
   var scroll: ScrollBox? = null
@@ -187,6 +201,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   fun recycle() {
     flags = 0
+    clip = null
     blend = 0
     applyEffects(Effects.NONE)
     piecesKey = 0
@@ -226,6 +241,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     placeholderFamily: String?,
     parent: NodeView?,
   ) {
+    val strings = listOf(text, family, image, features, placeholderFamily)
+    var isSame = strings == previousStrings
+    for (k in 0 until STRIDE) {
+      val isPlayed = (k == OPACITY && trackAlpha != null) || (trackMatrix != null && (k in 54..59 || k in 73..75))
+      if (frame[at + k] != previous[k] && !isPlayed) isSame = false
+      previous[k] = frame[at + k]
+    }
+    previousStrings = strings
+    isQuiet = isSame
     parentId = frame[at + 1]
     layerParent = frame[at + 91]
     chainId = frame[at + 92]
@@ -248,7 +272,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     relativeY = Float.fromBits(frame[at + 3])
     boxWidth = Float.fromBits(frame[at + 4])
     boxHeight = Float.fromBits(frame[at + 5])
-    orientation = frame[at + 93]
+    orientation = frame[at + 93] and 0xff
+    pixelated = (frame[at + 93] and 0x100) != 0
+    imageOrientation = (frame[at + 93] shr 9) and 0xf
     flags = frame[at + 6]
     opacity = Float.fromBits(frame[at + 7])
     fillColor = frame[at + 8]
@@ -261,7 +287,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       borderInner[side] = frame[at + 80 + side]
       padding[side] = Float.fromBits(frame[at + 27 + side])
       imageRect[side] = Float.fromBits(frame[at + 42 + side])
+      clipInset[side] = Float.fromBits(frame[at + 94 + side])
     }
+    for (k in 0 until 8) clipRadii[k] = Float.fromBits(frame[at + 98 + k])
     color = frame[at + 21]
     fontSize = Float.fromBits(frame[at + 22])
     fontWeight = frame[at + 23]
@@ -327,12 +355,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     this.features = features ?: ""
     this.image = image
     updateInk()
-    groupAlpha = opacity * effects.opacity
-    alpha = if (groupAlpha < 1f && (overflow() > 0f || blend != 0)) 1f else groupAlpha
+    applyAlpha()
     configureField()
     place(parent)
     updateImage()
     invalidate()
+    isQuiet = false
   }
 
   private fun readClip(values: FloatArray): List<Path> {
@@ -392,8 +420,62 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     return list
   }
 
+  private fun applyAlpha() {
+    groupAlpha = (trackAlpha ?: opacity) * effects.opacity
+    val next = if (groupAlpha < 1f && (overflow() > 0f || blend != 0)) 1f else groupAlpha
+    if (next == 1f && alpha == 1f) invalidate()
+    alpha = next
+  }
+
+  fun playTransform(values: FloatArray?) {
+    if (values == null) {
+      if (trackMatrix == null) return
+      trackMatrix = null
+      setAnimationMatrix(null)
+      (parent as? View)?.invalidate()
+      return
+    }
+    val matrix = trackMatrix ?: Matrix().also {
+      trackMatrix = it
+      (parent as? View)?.invalidate()
+    }
+    val d = root.density
+    matrix.setValues(floatArrayOf(values[0], values[3], values[6] * d, values[1], values[4], values[7] * d, values[2] / d, values[5] / d, values[8]))
+    isQuiet = true
+    setAnimationMatrix(matrix)
+    isQuiet = false
+  }
+
+  fun playOpacity(value: Float?) {
+    if (value == trackAlpha) return
+    trackAlpha = value
+    isQuiet = true
+    applyAlpha()
+    isQuiet = false
+  }
+
+  fun compositedAlpha(track: Float?): Float = (track ?: opacity) * effects.opacity
+
+  fun isComposable(): Boolean =
+    flags and VISIBLE != 0 && proxies == 0 && pieces == null && clipPaths == null && mask == null && blend == 0 && softBlend == 0 &&
+      !effects.needsSoftware && placedTransform() == null && embedded == null && !Backdrop.skips(this)
+
+  fun passesThrough(): Boolean =
+    isComposable() && scroll == null && flags and CLIPS == 0 && groupAlpha == 1f && alpha == 1f && animationMatrix == null && matrix.isIdentity &&
+      resizer == 0 && (outlineStyle == 0 || outlineColor ushr 24 == 0)
+
+  fun recordComposited(canvas: Canvas, dx: Float, dy: Float) {
+    compositing = true
+    try {
+      canvas.translate(dx, dy)
+      draw(canvas)
+    } finally {
+      compositing = false
+    }
+  }
+
   fun placedTransform(): Matrix? {
-    if (!transformed) return null
+    if (!transformed || trackMatrix != null) return null
     val d = root.density
     placed.setValues(
       floatArrayOf(transform[0], transform[2], transform[4] * d, transform[1], transform[3], transform[5] * d, transform[6] / d, transform[7] / d, transform[8]),
@@ -405,6 +487,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   private var svgJobs: List<Loading> = emptyList()
 
+  private fun loaded() {
+    root.transitions.contentChanged()
+    invalidate()
+  }
+
   private fun showSvg(drawing: SvgDrawing?) {
     for (job in svgJobs) job.dispose()
     svg = drawing
@@ -415,15 +502,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
           onError = {
             root.images.broken?.let { drawing.pictures[href] = it }
             drawing.broken.add(href)
-            invalidate()
+            loaded()
           },
           onVector = { vector ->
             drawing.place(href, vector, root.density)
-            invalidate()
+            loaded()
           },
         ) { bitmap ->
           drawing.pictures[href] = bitmap
-          invalidate()
+          loaded()
         }
       } ?: emptyList()
   }
@@ -436,10 +523,20 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
           layer.url?.let { url ->
             root.images.layer(url, layer) { width, height ->
               root.backgroundPainted(nodeId, url, width, height)
-              invalidate()
+              loaded()
             }
           }
-        }
+        } +
+        listOfNotNull(
+          next.borderImage?.let { border ->
+            border.layer.url?.let { url ->
+              root.images.layer(url, border.layer) { width, height ->
+                border.natural = floatArrayOf(width, height)
+                loaded()
+              }
+            }
+          },
+        )
     }
     if (next.backdrop.isNotEmpty() != effects.backdrop.isNotEmpty()) {
       if (next.backdrop.isEmpty()) {
@@ -448,6 +545,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       } else {
         root.viewTreeObserver.addOnPreDrawListener(captureBackdrop)
       }
+      if (next.backdrop.isEmpty() && softBlend == 0) sampling.remove(this) else sampling.add(this)
     }
     effects = next
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -483,6 +581,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   override fun draw(canvas: Canvas) {
     if (rendering) return super.draw(canvas)
+    if (composited && !compositing && canvas.isHardwareAccelerated) return
     if (Backdrop.skips(this)) return
     if (!isolates) return drawBlended(canvas)
     val isolated = canvas.saveLayer(isolationBounds(), null)
@@ -535,6 +634,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       }
     }
     softBlend = mode
+    if (mode == 0 && effects.backdrop.isEmpty()) sampling.remove(this) else sampling.add(this)
   }
 
   private fun captureBlendBackdrop() {
@@ -575,10 +675,17 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   }
 
   private fun drawFaded(canvas: Canvas, bounds: RectF) {
-    val count = if (groupAlpha < 1f && alpha == 1f) canvas.saveLayerAlpha(bounds, (groupAlpha * 255).roundToInt()) else -1
+    val count = if (groupAlpha < 1f && alpha == 1f && !compositing) canvas.saveLayerAlpha(bounds, (groupAlpha * 255).roundToInt()) else -1
     if (effects.needsSoftware) drawFiltered(canvas) else super.draw(canvas)
     if (count >= 0) canvas.restoreToCount(count)
   }
+
+  internal val reach: Float get() = overflow() + effects.reach(root.density)
+
+  internal val sampledReach: Float get() = max(backdropReach(), overflow())
+
+  internal val redrawsWhole: Boolean
+    get() = effects.needsSoftware || isolates || softBlend != 0 || effects.layers.any { it.clip == CLIP_TEXT }
 
   private fun overflow(): Float {
     val outline = if (outlineStyle == 0) 0f else max(0f, (max(outlineWidth, 2f) + outlineOffset) * root.density)
@@ -698,6 +805,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     val fresh = scroll == null
     val box = scroll ?: root.createScroll(nodeId).also { scroll = it; addView(it, 0) }
     box.overscroll(overscroll and 0xff, overscroll shr 8)
+    box.scrollbars(scrollAxes)
     box.isTouchable = pointerEvents
     val left = px(absoluteX)
     val top = px(absoluteY)
@@ -759,6 +867,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
         autocapitalize = attribute("autocapitalize"),
         autocorrect = attribute("autocorrect"),
         spellcheck = attribute("spellcheck"),
+        autocomplete = attribute("autocomplete"),
         maxLength = attribute("maxlength")?.trim()?.toIntOrNull()?.takeIf { it >= 0 } ?: -1,
         readOnly = flags and READONLY != 0,
         disabled = isDisabled,
@@ -836,7 +945,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   internal fun fillPrintImage() {
     val source = image ?: return
-    if (bitmap != null) return
+    if (bitmap != null || source.startsWith(SNAPSHOT_SCHEME)) return
     val width = (imageRect[2] * root.density).roundToInt()
     val height = (imageRect[3] * root.density).roundToInt()
     if (width <= 0 || height <= 0) return
@@ -861,8 +970,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       bitmap = null
       return
     }
-    val width = (imageRect[2] * root.density).roundToInt()
-    val height = (imageRect[3] * root.density).roundToInt()
+    val turned = imageOrientation >= 5
+    val width = (imageRect[if (turned) 3 else 2] * root.density).roundToInt()
+    val height = (imageRect[if (turned) 2 else 3] * root.density).roundToInt()
     if (width <= 0 || height <= 0) return
     val url = root.images.resolve(source)
     val key = "$width $height $url"
@@ -873,7 +983,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       root.images.fetch(url, width, height) { loaded ->
         if (imageKey != key) return@fetch
         bitmap = loaded
-        invalidate()
+        loaded()
       }
   }
 
@@ -922,7 +1032,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     canvas.drawTableEdges(effects.edges, effects.holes, density, fill)
     bitmap?.let { drawImage(canvas, it, w, h) }
     svg?.let { drawSvg(canvas, it, w, h) }
-    text?.let { drawText(canvas, it, shadows = true) }
+    text?.let {
+      val shift = clip?.takeIf { flags and CLIPS != 0 && scroll == null }
+      if (shift == null) return@let drawText(canvas, it, shadows = true)
+      val count = canvas.save()
+      clipOverflow(canvas)
+      canvas.translate(-shift.x, -shift.y)
+      drawText(canvas, it, shadows = true)
+      canvas.restoreToCount(count)
+    }
   }
 
   private fun drawBox(canvas: Canvas, w: Float, h: Float) {
@@ -954,7 +1072,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
         canvas.clipOutRect((hole[0] - dx) * density, (hole[1] - dy) * density, (hole[0] - dx + hole[2]) * density, (hole[1] - dy + hole[3]) * density)
       }
     }
-    canvas.drawBorders(0f, 0f, w, h, outer, Edges(border, borderColor, borderInner, borderStyle), fill)
+    val image = effects.borderImage?.takeIf { it.isReady }
+    if (image != null) {
+      canvas.drawBorderImage(image, root.density, root::borderImagePieces)
+    } else {
+      canvas.drawBorders(0f, 0f, w, h, outer, Edges(border, borderColor, borderInner, borderStyle), fill)
+    }
     canvas.restoreToCount(clipped)
   }
 
@@ -997,6 +1120,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       return rect to roundRect(rect.left, rect.top, rect.right, rect.bottom, insetRadii(outer, edges))
     }
     val base = effects.layers.lastOrNull()?.clip ?: 0
+    val isolated = if (effects.layers.any { it.blend != 0 }) canvas.saveLayer(null, null) else null
     if (fillColor ushr 24 != 0 && base != CLIP_TEXT) {
       fill.color = fillColor
       canvas.drawPath(area(base).second, fill)
@@ -1006,6 +1130,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       val (rect, path) = area(layer.clip)
       canvas.drawLayer(layer, path, rect, density, fill)
     }
+    isolated?.let(canvas::restoreToCount)
     canvas.drawInsetShadows(effects.shadows, area(1).first, insetRadii(outer, border), density, fill)
   }
 
@@ -1023,7 +1148,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     for (clipper in clippers.asReversed()) {
       val (x, y) = offsetIn(clipper, group) ?: return false
       canvas.translate(x, y)
-      clipper.clipPadding(canvas)
+      if (clipper.flags and CLIPS != 0) clipper.clipOverflow(canvas)
+      clipper.clipPaths?.forEach(canvas::clipPath)
       canvas.translate(-x, -y)
     }
     val (x, y) = offsetIn(clippers[0].container, group) ?: return false
@@ -1031,12 +1157,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     return true
   }
 
-  private fun clipPadding(canvas: Canvas) {
+  private fun clipOverflow(canvas: Canvas) {
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
-    val border = borders()
-    if (flags and CLIP_CONTENT != 0) for (side in 0..3) border[side] += padding[side] * root.density
-    canvas.clipPath(roundRect(border[3], border[0], w - border[1], h - border[2], insetRadii(outerRadii(), border)))
+    val d = root.density
+    val radii = FloatArray(8) { clipRadii[it] * d }
+    canvas.clipPath(roundRect(clipInset[3] * d, clipInset[0] * d, w - clipInset[1] * d, h - clipInset[2] * d, radii))
   }
 
   private fun offsetIn(view: View, ancestor: View): Pair<Float, Float>? {
@@ -1095,18 +1221,32 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   }
 
   private fun drawImage(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
-    val density = root.density
     canvas.save()
     if (imageKey?.startsWith(SNAPSHOT_SCHEME) != true) clipContent(canvas, w, h)
-    val left = imageRect[0] * density
-    val top = imageRect[1] * density
-    val right = left + imageRect[2] * density
-    val bottom = top + imageRect[3] * density
-    if (imageKey?.startsWith(SNAPSHOT_SCHEME) == true) {
-      val target = RectF(left.roundToInt().toFloat(), top.roundToInt().toFloat(), right.roundToInt().toFloat(), bottom.roundToInt().toFloat())
-      canvas.drawBitmap(image, null, target, snapshotPaint)
+    val x = px(absoluteX)
+    val y = px(absoluteY)
+    val target =
+      RectF(
+        (px(absoluteX + imageRect[0]) - x).toFloat(),
+        (px(absoluteY + imageRect[1]) - y).toFloat(),
+        (px(absoluteX + imageRect[0] + imageRect[2]) - x).toFloat(),
+        (px(absoluteY + imageRect[1] + imageRect[3]) - y).toFloat(),
+      )
+    val paint =
+      when {
+        imageKey?.startsWith(SNAPSHOT_SCHEME) == true -> snapshotPaint
+        pixelated -> pixelPicture
+        else -> picture
+      }
+    val matrix = undo(imageOrientation)
+    if (matrix == null) {
+      canvas.drawBitmap(image, null, target, paint)
     } else {
-      canvas.drawBitmap(image, null, RectF(left, top, right, bottom), picture)
+      val (halfWidth, halfHeight) =
+        if (imageOrientation >= 5) target.height() / 2 to target.width() / 2 else target.width() / 2 to target.height() / 2
+      canvas.translate(target.centerX(), target.centerY())
+      canvas.concat(matrix)
+      canvas.drawBitmap(image, null, RectF(-halfWidth, -halfHeight, halfWidth, halfHeight), paint)
     }
     canvas.restore()
   }
@@ -1178,11 +1318,20 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     canvas.drawOval(RectF(w * 0.2f, h * 0.2f, w * 0.8f, h * 0.8f), fill)
   }
 
+  private var clip: PointF? = null
+
+  fun clipOffset(offset: PointF?) {
+    if (clip == offset) return
+    clip = offset
+    invalidate()
+  }
+
   override fun dispatchDraw(canvas: Canvas) {
     val clips = flags and CLIPS != 0 && scroll == null
     if (clips) {
       canvas.save()
-      clipPadding(canvas)
+      clipOverflow(canvas)
+      clip?.let { canvas.translate(-it.x, -it.y) }
     }
     super.dispatchDraw(canvas)
     if (clips) canvas.restore()
@@ -1227,10 +1376,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   private fun textPaint(): TextPaint =
     root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing, numeric, features)
-
-  fun drawSelectedText(canvas: Canvas, tint: Int) {
-    text?.let { drawText(canvas, it, tint) }
-  }
 
   private fun updateInk() {
     val decor = decor
@@ -1314,11 +1459,13 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     val density = root.density
     val lines = ink?.lines.orEmpty()
     val highlights = if (highlighted) decor?.highlights.orEmpty() else emptyList()
-    val extent = if (orientation in 1..4) boxWidth else boxHeight
+    val vertical = orientation in 1..4
     for (span in highlights) {
       if (span.isText) continue
       fill.color = span.color
-      canvas.drawRect(span.x * density, 0f, (span.x + span.width) * density, extent * density, fill)
+      val top = if (vertical) 0f else span.y
+      val bottom = if (vertical) boxWidth else span.y + span.height
+      canvas.drawRect(span.x * density, top * density, (span.x + span.width) * density, bottom * density, fill)
     }
     fill.maskFilter = mask
     for (line in lines) if (!line.overText) drawInkLine(canvas, line, shadowColor)
@@ -1382,12 +1529,14 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   companion object {
     const val NONE = -1
+    val sampling: MutableSet<NodeView> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
     private const val REACH = 1e6f
     private const val RESIZER_LEFT = 4
     private const val RESIZER_DARK = 0x99000000.toInt()
     private const val RESIZER_LIGHT = 0x99ffffff.toInt()
     private val resizerPaint = Paint().apply { style = Paint.Style.STROKE }
-    const val STRIDE = 94
+    const val STRIDE = 106
+    private const val OPACITY = 7
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

@@ -1,0 +1,62 @@
+import type { Plugin } from "vite";
+import MagicString from "magic-string";
+
+export const CHUNK_FILES = "__nativium/chunks/[name]-[hash].js";
+const DEFINE = "__nativiumChunk";
+
+const RUNTIME = String.raw`var chunks = Object.create(null);
+var loaded = Object.create(null);
+Object.defineProperty(globalThis, "${DEFINE}", { configurable: true, value: function (file, factory) { chunks[file] = factory; } });
+function resolve(directory, id) {
+  var parts = directory === "" ? [] : directory.split("/");
+  for (var part of id.split("/")) {
+    if (part === "..") parts.pop();
+    else if (part !== ".") parts.push(part);
+  }
+  return parts.join("/");
+}
+function requireFrom(directory) {
+  return function require(id) {
+    if (!id.startsWith(".")) throw new ReferenceError("require is not defined");
+    var file = resolve(directory, id);
+    if (file in loaded) return loaded[file];
+    if (!(file in chunks)) {
+      var host = globalThis.__nativium;
+      var origin = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(host?.scriptBase ?? host?.baseURL ?? globalThis.location?.href ?? "");
+      var url = (origin == null ? "" : origin[0]) + "/" + file;
+      if (host?.load?.(url) !== true || !(file in chunks)) throw new TypeError("Failed to fetch dynamically imported module: " + url);
+    }
+    var exports = (loaded[file] = {});
+    var factory = chunks[file];
+    delete chunks[file];
+    factory(exports, requireFrom(file.slice(0, Math.max(0, file.lastIndexOf("/")))));
+    return exports;
+  };
+}
+`;
+
+export function nativeChunks(): Plugin {
+  return {
+    name: "nativium:chunks",
+    apply: "build",
+    renderChunk(source, chunk, options) {
+      if (options.format !== "cjs") return null;
+      const code = new MagicString(source);
+      if (chunk.isEntry)
+        code
+          .prepend(
+            `"use strict";(function () {\n${RUNTIME}(function (exports, require) {\n`,
+          )
+          .append(
+            `\n})((loaded[${JSON.stringify(chunk.fileName)}] = {}), requireFrom(""));\n})();`,
+          );
+      else
+        code
+          .prepend(
+            `"use strict";${DEFINE}(${JSON.stringify(chunk.fileName)}, function (exports, require) {\n`,
+          )
+          .append("\n});");
+      return { code: code.toString(), map: code.generateMap({ hires: true }) };
+    },
+  };
+}

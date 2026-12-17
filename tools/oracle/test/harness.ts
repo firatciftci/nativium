@@ -1,13 +1,9 @@
 import "#window";
+import type { Headless, HeadlessOptions } from "@nativium/core/headless";
 import type { Page } from "playwright-core";
-import type { Component } from "svelte";
-import {
-  addStyle,
-  removeStyle,
-  styles,
-} from "@nativium/core/internal/renderer";
+import { launch } from "@nativium/core/headless";
+import { addStyle } from "@nativium/core/internal/renderer";
 import { nativium } from "@nativium/vite";
-import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Buffer } from "node:buffer";
 import {
   mkdirSync,
@@ -24,7 +20,7 @@ import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { describe, expect, inject, it, vi } from "vitest";
 import { ahem } from "#ahem";
-import { fixtureNames, loadFixture } from "#fixtures";
+import { fixtureNames, loadFixture, mountFixture } from "#fixtures";
 import { phone, PHONE_ARGS, PHONE_VIEWPORT } from "#phone";
 
 export type Oracle = {
@@ -46,28 +42,15 @@ export const IMAGE_DELAY = 1000;
 
 export const AHEM_STYLE = addStyle("* { font-family: Ahem !important; }");
 
-const owned = new Map<string, Array<string>>();
-const active: Array<number> = [];
-
-export async function isolatedFixture(name: string): Promise<Component> {
-  for (const id of active) removeStyle(id);
-  const before = new Set(styles().keys());
-  const component = await loadFixture(name);
-  const added = [...styles()].filter(
-    ([id, { scope }]) => !before.has(id) && scope == null,
-  );
-  for (const [id] of added) removeStyle(id);
-  if (!owned.has(name))
-    owned.set(
-      name,
-      added.map(([, { css }]) => css),
-    );
-  active.splice(
-    0,
-    active.length,
-    ...(owned.get(name) ?? []).map((css) => addStyle(css)),
-  );
-  return component;
+export async function renderFixture(
+  name: string,
+  options?: HeadlessOptions,
+): Promise<Headless> {
+  const fixture = await loadFixture(name);
+  return launch((target) => {
+    const unmount = mountFixture(fixture, target);
+    return async () => unmount();
+  }, options);
 }
 
 type Test = (name: string, body: () => Promise<void>, timeout?: number) => void;
@@ -157,7 +140,6 @@ export async function startOracle({
     logLevel: "error",
     mode: "development",
     plugins: [
-      svelte(),
       nativium(),
       {
         name: "oracle",
@@ -231,7 +213,7 @@ export async function startOracle({
     },
     open,
     close: async () => {
-      await (launched == null ? browser.close() : launched.kill());
+      await (launched == null ? browser.close() : launched.close());
       await server.close();
     },
   };

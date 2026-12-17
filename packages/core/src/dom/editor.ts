@@ -916,10 +916,6 @@ export function editorCaret(): { rect: Array<number>; color: string } | null {
   return { rect, color: computedOf(native, "caret-color") };
 }
 
-export function activeEditor(): Element | null {
-  return session.host;
-}
-
 function traits(host: Element): EditorTraits {
   const inherited = (name: string): string | null => {
     for (let at: Element | null = host; at != null; at = at.parentElement) {

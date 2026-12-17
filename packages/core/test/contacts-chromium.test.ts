@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -126,7 +126,7 @@ async function chromiumAnswer(
 }
 
 it("matches Chromium's Contact Picker API surface and errors", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   expect(JSON.parse(await probe())).toEqual(await chromiumAnswer(probe, false));
   app.tap(app.byText("Count: 0"));
   expect(JSON.parse(await gestured())).toEqual(

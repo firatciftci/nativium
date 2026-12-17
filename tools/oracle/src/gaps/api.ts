@@ -67,11 +67,9 @@ const LIKE = new Map<string, [Array<string>, Array<string>]>([
 const NAMED = new Set(["operation", "attribute", "const"]);
 const INTERFACES = new Set(["interface", "namespace", "callback interface"]);
 const APP = {
-  "main.ts":
-    'import { mount } from "svelte";\nimport App from "./App.svelte";\n\nmount(App, { target: document.body });\n',
-  "App.svelte": "<p>gaps</p>\n",
+  "main.ts": 'document.body.innerHTML = "<p>gaps</p>";\n',
   "vite.config.ts":
-    'import { svelte } from "@sveltejs/vite-plugin-svelte";\nimport { nativium } from "@nativium/vite";\n\nexport default { plugins: [svelte(), nativium({ entry: "/main.ts" })] };\n',
+    'import { nativium } from "@nativium/vite";\n\nexport default { plugins: [nativium({ entry: "/main.ts" })] };\n',
 };
 const cache: { definitions?: Array<Definition> } = {};
 

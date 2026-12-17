@@ -8,11 +8,9 @@ import {
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
 import type { Op } from "#dev/index";
 import { Controller, HeadlessHost } from "#dev/index";
-
-vi.setConfig({ testTimeout: 30_000 });
 
 type Tree = {
   tag: string;
@@ -27,7 +25,7 @@ const root = mkdtempSync(
 cpSync(fileURLToPath(new URL("fixtures/dev", import.meta.url)), root, {
   recursive: true,
 });
-const app = `${root}/App.svelte`;
+const app = `${root}/app.ts`;
 const source = readFileSync(app, "utf8");
 const main = `${root}/main.ts`;
 const mainSource = readFileSync(main, "utf8");
@@ -35,7 +33,7 @@ const label = `${root}/label.ts`;
 const config = `${root}/vite.config.ts`;
 writeFileSync(
   config,
-  'import { svelte } from "@sveltejs/vite-plugin-svelte";\nimport { nativium } from "@nativium/vite";\n\nexport default { plugins: [svelte(), nativium({ entry: "/main.ts" })] };\n',
+  'import { nativium } from "@nativium/vite";\n\nexport default { plugins: [nativium({ entry: "/main.ts" })] };\n',
 );
 
 function find(tree: Tree, isMatch: (node: Tree) => boolean): Tree | null {
@@ -152,7 +150,9 @@ it("drives the app over the hub", async () => {
   await expect(drive("screenshot")).rejects.toThrow("cannot take screenshots");
   const a11y = JSON.stringify(await drive("a11y"));
   expect(a11y).toContain('"role":"heading","name":"Counter","level":1');
-  expect(a11y).toContain('"role":"button","focusable":true,"name":"+"');
+  expect(a11y).toContain(
+    '"role":"button","focusable":true,"defaultAction":true,"name":"+"',
+  );
 });
 
 it("delivers CSS images to the core", async () => {
@@ -340,7 +340,7 @@ it("logs an error that an event listener throws", async () => {
   ).toBe(true);
 });
 
-it("hot-swaps an edited component on every device", async () => {
+it("hot-swaps an edited module on every device", async () => {
   second.latency = 200;
   onTestFinished(() => {
     second.latency = 0;

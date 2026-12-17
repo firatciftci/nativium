@@ -1,4 +1,9 @@
-import { DOMException, Event, EventTarget } from "./events.ts";
+import {
+  DOMException,
+  Event,
+  EventTarget,
+  QuotaExceededError,
+} from "./events.ts";
 import { Blob, blobBytes, File } from "./form-data.ts";
 import { hostHookNamed, hostHookOf } from "./host-types.ts";
 import { fromCodeUnits } from "./keys.ts";
@@ -31,6 +36,7 @@ const Tag = {
   Exception: 24,
   Host: 25,
   Shared: 26,
+  Quota: 27,
 } as const;
 
 export type Cloned = { bytes: Uint8Array<ArrayBuffer>; ports: Array<number> };
@@ -109,7 +115,11 @@ const UNCLONEABLE = new Set([
   "WeakRef",
   "Symbol",
 ]);
-const CLONE_PREFIX = "Failed to execute 'structuredClone' on 'Window': ";
+const cloneScope = { name: "Window" };
+
+export function setCloneScope(name: string): void {
+  cloneScope.name = name;
+}
 
 const platformPrototypes = new WeakSet<object>();
 
@@ -130,6 +140,7 @@ const SERIALIZABLE = new Set([
   "ImageData",
   "MessagePort",
   "OffscreenCanvas",
+  "QuotaExceededError",
 ]);
 
 export function markPlatform(name: string, value: unknown): void {
@@ -309,12 +320,18 @@ class Writer {
     if (refusal != null) throw cloneError(this.prefix, refusal);
     const encode = this.hosts.has(value) ? hook.transfer : hook.clone;
     if (encode == null)
-      throw cloneError(this.prefix, `${hook.name} object could not be cloned.`);
+      throw cloneError(
+        this.prefix,
+        hook.untransferred ?? `${hook.name} object could not be cloned.`,
+      );
+    const ports = this.hosts.has(value) ? (hook.ports?.(value) ?? []) : [];
     const values = encode(value);
     this.byte(Tag.Host);
     this.string(hook.name);
     this.u32(values.length);
     for (const each of values) this.f64(each);
+    this.u32(ports.length);
+    for (const port of ports) this.u32(this.ports.get(port) ?? 0);
     return true;
   }
 
@@ -347,6 +364,11 @@ class Writer {
     this.reserve(8);
     this.view.setFloat64(this.length, value, true);
     this.length += 8;
+  }
+
+  private optionalNumber(value: number | null): void {
+    this.byte(value == null ? 0 : 1);
+    if (value != null) this.f64(value);
   }
 
   private raw(bytes: Uint8Array): void {
@@ -439,6 +461,13 @@ class Writer {
   }
 
   private error(value: object): void {
+    if (value instanceof QuotaExceededError) {
+      this.byte(Tag.Quota);
+      this.string(value.message);
+      this.optionalNumber(value.quota);
+      this.optionalNumber(value.requested);
+      return;
+    }
     if (value instanceof DOMException || tagOf(value) === "DOMException") {
       this.byte(Tag.Exception);
       this.string(String(Reflect.get(value, "name")));
@@ -520,6 +549,7 @@ class Writer {
         return true;
       }
       case "Error":
+      case "QuotaExceededError":
       case "DOMException": {
         this.error(value);
         return true;
@@ -635,6 +665,10 @@ class Reader {
     const value = this.view.getFloat64(this.offset, true);
     this.offset += 8;
     return value;
+  }
+
+  private optionalNumber(): number | null {
+    return this.byte() === 1 ? this.f64() : null;
   }
 
   private raw(): Uint8Array<ArrayBuffer> {
@@ -781,13 +815,29 @@ class Reader {
         const name = this.string();
         return this.keep(new DOMException(this.string(), name));
       }
+      case Tag.Quota: {
+        const message = this.string();
+        const quota = this.optionalNumber();
+        return this.keep(
+          new QuotaExceededError(message, {
+            quota: quota ?? undefined,
+            requested: this.optionalNumber() ?? undefined,
+          }),
+        );
+      }
       case Tag.Host: {
         const hook = hostHookNamed(this.string());
         const count = this.u32();
         const values: Array<number> = [];
         for (let index = 0; index < count; index++) values.push(this.f64());
+        const ports: Array<object> = [];
+        const portCount = this.u32();
+        for (let index = 0; index < portCount; index++) {
+          const port = this.ports[this.u32()];
+          if (port != null) ports.push(port);
+        }
         if (hook == null) throw corrupt();
-        return this.keep(hook.create(values));
+        return this.keep(hook.create(values, ports));
       }
       default: {
         throw corrupt();
@@ -902,7 +952,8 @@ function didTransferHost(
   if (hook.isDetached?.(item) === true)
     throw cloneError(
       prefix,
-      `${hook.name} at index ${index} is already detached.`,
+      hook.detached?.(index) ??
+        `${hook.name} at index ${index} is already detached.`,
     );
   if (hosts.includes(item))
     throw cloneError(
@@ -911,6 +962,13 @@ function didTransferHost(
     );
   hosts.push(item);
   return true;
+}
+
+function hostPorts(hosts: Array<object>): Array<object> {
+  const ports: Array<object> = [];
+  for (const item of hosts)
+    ports.push(...(hostHookOf(item)?.ports?.(item) ?? []));
+  return ports;
 }
 
 function split(
@@ -954,6 +1012,7 @@ function split(
     else ports.push(item as object);
     index++;
   }
+  ports.push(...hostPorts(hosts));
   return { buffers, indices, ports, hosts };
 }
 
@@ -1015,14 +1074,13 @@ export function deserialize(
 }
 
 export function structuredClone(value: unknown, options?: unknown): unknown {
+  const prefix = `Failed to execute 'structuredClone' on '${cloneScope.name}': `;
   if (arguments.length === 0)
-    throw new TypeError(
-      `${CLONE_PREFIX}1 argument required, but only 0 present.`,
-    );
+    throw new TypeError(`${prefix}1 argument required, but only 0 present.`);
   const { bytes, ports } = serializeMessage(
     value,
-    transferList(options, CLONE_PREFIX),
-    CLONE_PREFIX,
+    transferList(options, prefix),
+    prefix,
   );
   return deserialize(
     bytes,

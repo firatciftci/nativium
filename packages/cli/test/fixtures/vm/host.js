@@ -121,6 +121,7 @@ function apply(words, strings) {
         kind: "element",
         tag: strings[args[1]].toLowerCase(),
       });
+    else if (code === 11) write(`vm sheet ${JSON.stringify(strings[args[1]])}`);
     else if (code === 2 || code === 3 || code === 4)
       node(args[0]).kind = ["text", "comment", "fragment"][code - 2];
     else if (code === 5) {
@@ -326,11 +327,13 @@ globalThis.__nativium = {
     );
   },
   load(url) {
-    const { pathname } = new URL(url);
+    const pathname = url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "");
+    const chunk = globalThis.__vmChunks?.[pathname];
     const file = files[pathname];
-    if (file == null) return false;
+    if (chunk == null && file == null) return false;
     write(`vm used ${pathname}`);
-    (0, eval)(file.body);
+    if (chunk == null) (0, eval)(file.body);
+    else chunk();
     return true;
   },
   evaluate: (source) => (0, eval)(source),

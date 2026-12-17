@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -47,6 +48,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
 import java.util.concurrent.CountDownLatch
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
@@ -59,7 +61,7 @@ import okhttp3.Response
 @DevApi
 public class NativiumView @JvmOverloads public constructor(
   context: Context,
-  origin: String = context.packageName,
+  internal val origin: String = context.packageName,
   private val baseURL: String = "file:///android_asset/",
   url: String = baseURL,
   private val files: String? = null,
@@ -73,7 +75,7 @@ public class NativiumView @JvmOverloads public constructor(
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
-  internal val selection = TextSelectionOverlay(context, { nodeView(it) }, ::editorHost, host::sync)
+  internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
   private var lastScale = density
   private var isHandleDrag = false
   private var resizing = NodeView.NONE
@@ -89,6 +91,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   init {
+    CrashMonitor.begin(context)
     CanvasBridge.typesetter = typesetter
     CanvasBridge.install()
     LivePages.opened()
@@ -96,6 +99,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal val overlays = Overlays(this)
   internal val transitions = Transitions(context, this)
+  internal val tracks = Tracks(this)
+  internal val compositor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Compositor(this) else null
   internal val activity: Activity?
     get() {
       var current: Context? = context
@@ -105,12 +110,13 @@ public class NativiumView @JvmOverloads public constructor(
       }
       return null
     }
-  internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
+  internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName, host::a11yFind, host::a11yFindKeys)
   private var refreshPosted = false
   internal val network = Network(http) { host }
   private val stores = listOf(Storage.of(context, origin), Storage.of(context, "$origin cache"))
   internal val data = DataStore.of(context, "$origin data")
   private val views = HashMap<Int, NodeView>()
+  private val clipOffsets = HashMap<Int, PointF>()
   internal val proxied = LinkedHashSet<NodeView>()
   private val advance =
     ViewTreeObserver.OnPreDrawListener {
@@ -137,6 +143,26 @@ public class NativiumView @JvmOverloads public constructor(
   private var downY = 0f
   private var touching = false
   internal var touchAction = TOUCH_AUTO
+  private val panStart = FloatArray(2)
+  private val panDecided = arrayOfNulls<Boolean>(2)
+
+  internal fun allowsPan(event: MotionEvent, horizontal: Boolean): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      panStart[0] = event.rawX
+      panStart[1] = event.rawY
+      panDecided.fill(null)
+    }
+    val axis = if (horizontal) 0 else 1
+    panDecided[axis]?.let { return it }
+    val delta = if (horizontal) event.rawX - panStart[0] else event.rawY - panStart[1]
+    if (abs(delta) <= ViewConfiguration.get(context).scaledTouchSlop) return touchAction and (if (horizontal) 3 else 12) != 0
+    val needed =
+      when {
+        horizontal -> if (delta > 0) 1 else 2
+        else -> if (delta > 0) 4 else 8
+      }
+    return (touchAction and needed != 0).also { panDecided[axis] = it }
+  }
   private var isTap = false
   private var lastX = 0f
   private var lastY = 0f
@@ -155,6 +181,9 @@ public class NativiumView @JvmOverloads public constructor(
   private var viewportWidth = -1
   private var viewportHeight = -1
   private var canvasColor = Color.WHITE
+  private var themeColor = 0
+  private var statusBarHeight = 0
+  private val themePaint = Paint()
   private var hidden = false
   private var drawn = false
   private var backDispatcher: OnBackPressedDispatcher? = null
@@ -215,6 +244,7 @@ public class NativiumView @JvmOverloads public constructor(
     addView(transitions.layer)
     viewTreeObserver.addOnPreDrawListener {
       transitions.refresh()
+      compositor?.preDraw()
       true
     }
     addView(editor)
@@ -245,6 +275,9 @@ public class NativiumView @JvmOverloads public constructor(
 
   public fun destroy() {
     Choreographer.getInstance().removeFrameCallback(frameCallback)
+    removeCallbacks(dueWake)
+    tracks.stop()
+    compositor?.stop()
     probe?.stop()
     network.cancelAll()
     images.cancelAll()
@@ -324,6 +357,7 @@ public class NativiumView @JvmOverloads public constructor(
       done(encode(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { draw(Canvas(it)) }))
       return
     }
+    compositor?.suspend()
     invalidate()
     Choreographer.getInstance().postFrameCallback {
       post {
@@ -333,6 +367,7 @@ public class NativiumView @JvmOverloads public constructor(
         val finish = { copied: Boolean ->
           if (!copied) draw(Canvas(bitmap))
           composite(bitmap)
+          compositor?.resume()
           done(encode(bitmap))
         }
         try {
@@ -481,6 +516,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun pieces(id: Int): FloatArray = host.pieces(id)
 
+  internal fun staleCaptures(): IntArray = host.staleCaptures()
+
   internal fun clip(id: Int): FloatArray = host.clip(id)
 
   internal fun mask(id: Int): ByteArray = host.mask(id)
@@ -493,6 +530,9 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
     host.layerTile(raw, width, height, ratio)
 
+  internal fun borderImagePieces(raw: FloatArray, width: Float, height: Float): FloatArray =
+    host.borderImagePieces(raw, width, height)
+
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
 
   internal fun input(id: Int, value: String, start: Int, end: Int): String? = host.input(id, value, start, end)
@@ -500,6 +540,8 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun key(id: Int, key: String): Boolean = host.key(id, key)
 
   internal fun paste(id: Int, value: String): Boolean = host.action(id, "paste", value)
+
+  internal fun autofill(id: Int, value: String): Boolean = host.action(id, "setValue", value)
 
   internal fun nodeView(id: Int): NodeView? = views[id]
 
@@ -554,13 +596,18 @@ public class NativiumView @JvmOverloads public constructor(
     sources: Array<String?>,
     cancels: IntArray,
   ) {
+    transitions.damage(frame, count, removed.size)
     applying = true
     try {
-      for (id in removed) views[id]?.let(::unrealize)
+      for (id in removed) {
+        views[id]?.let(::unrealize)
+        clipOffsets.remove(id)
+      }
       place(frame, count, strings)
     } finally {
       applying = false
     }
+    transitions.damage(frame, count, removed.size)
     for (id in cancels) images.cancel(id)
     for ((position, id) in loads.withIndex()) sources[position]?.let { images.load(id, it, views.containsKey(id)) }
     if (pendingFocus != NodeView.NONE) focus(pendingFocus)
@@ -582,7 +629,16 @@ public class NativiumView @JvmOverloads public constructor(
     }
   }
 
+  override fun onDescendantInvalidated(child: View, target: View) {
+    super.onDescendantInvalidated(child, target)
+    compositor?.invalidated(target)
+  }
+
   override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = accessibility.provider(NodeView.NONE, this)
+
+  override fun notifySubtreeAccessibilityStateChanged(child: View, source: View, changeType: Int) {
+    if (source.isPresentedNatively()) super.notifySubtreeAccessibilityStateChanged(child, source, changeType)
+  }
 
   override fun dispatchHoverEvent(event: MotionEvent): Boolean =
     accessibility.hover(NodeView.NONE, this, event) || super.dispatchHoverEvent(event)
@@ -664,6 +720,7 @@ public class NativiumView @JvmOverloads public constructor(
         parentView,
       )
       view.embed(embedded(id))
+      view.clipOffset(clipOffsets[id])
       if (view.proxies > 0) proxied.add(view) else proxied.remove(view)
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)
@@ -708,6 +765,7 @@ public class NativiumView @JvmOverloads public constructor(
     val axes = html?.scrollAxes ?: 0
     val overscroll = html?.overscroll ?: 0
     viewport.overscroll(overscroll and 0xff, overscroll shr 8)
+    viewport.scrollbars(axes)
     fun extent(viewport: Int, frameEnd: Int, origin: Float, content: Float, axis: Int) =
       if (html == null || axes and axis == 0) viewport else max(viewport, max(frameEnd, ceil((origin + content) * density).toInt()))
     viewport.place(
@@ -731,11 +789,23 @@ public class NativiumView @JvmOverloads public constructor(
       canvasColor = canvas
       setBackgroundColor(canvas)
     }
+    val theme = host.themeColor()
+    if (themeColor != theme) {
+      themeColor = theme
+      themePaint.color = theme
+      invalidate()
+    }
     val window = (context as? Activity)?.window ?: return
     val isLight = Color.luminance(canvas) > 0.5f
+    val isStatusLight = if (theme == 0) isLight else Color.luminance(theme) > 0.5f
     val controller = WindowCompat.getInsetsController(window, this)
-    if (controller.isAppearanceLightStatusBars != isLight) controller.isAppearanceLightStatusBars = isLight
+    if (controller.isAppearanceLightStatusBars != isStatusLight) controller.isAppearanceLightStatusBars = isStatusLight
     if (controller.isAppearanceLightNavigationBars != isLight) controller.isAppearanceLightNavigationBars = isLight
+  }
+
+  override fun dispatchDraw(canvas: Canvas) {
+    super.dispatchDraw(canvas)
+    if (themeColor != 0 && statusBarHeight > 0) canvas.drawRect(0f, 0f, width.toFloat(), statusBarHeight.toFloat(), themePaint)
   }
 
   @SuppressLint("ClickableViewAccessibility")
@@ -960,7 +1030,12 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   internal fun scrollTo(id: Int, x: Float, y: Float) {
-    val box = box(id) ?: return host.scroll(id, x, y)
+    val box = box(id) ?: run {
+      if (x == 0f && y == 0f) clipOffsets.remove(id) else clipOffsets[id] = PointF(x * density, y * density)
+      views[id]?.clipOffset(clipOffsets[id])
+      transitions.scrolled()
+      return host.scroll(id, x, y)
+    }
     scripted { box.scrollToExact(x, y, density) }
   }
 
@@ -1002,9 +1077,10 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   private fun scrolled(box: ScrollBox) {
+    transitions.scrolled()
     for (view in proxied) (view.parent as? View)?.invalidate()
     host.scroll(box.nodeId, box.cssX(density), box.cssY(density))
-    accessibility.scrolled()
+    accessibility.scrolled(box.nodeId)
     if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
     if (!programmatic) userScrolls.add(box)
@@ -1024,6 +1100,13 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun requestFrame() {
     frameWanted = true
     postFrame()
+  }
+
+  private val dueWake = Runnable { requestFrame() }
+
+  internal fun wakeAt(delay: Long) {
+    removeCallbacks(dueWake)
+    postDelayed(dueWake, delay)
   }
 
   private fun postFrame() {
@@ -1055,6 +1138,11 @@ public class NativiumView @JvmOverloads public constructor(
     if (!next.contentEquals(safeArea)) {
       safeArea = next
       if (viewportWidth >= 0) updateEnv(viewportWidth, viewportHeight)
+    }
+    val status = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+    if (status != statusBarHeight) {
+      statusBarHeight = status
+      invalidate()
     }
     val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
     if (ime == keyboardInset) return
@@ -1140,6 +1228,7 @@ public class NativiumView @JvmOverloads public constructor(
     if (visibility != VISIBLE) for (store in stores) store.flush()
     if (hidden == (visibility != VISIBLE)) return
     hidden = !hidden
+    CrashMonitor.visible(!hidden)
     host.visibility(hidden)
     if (hidden) Restoration.save(context)
   }

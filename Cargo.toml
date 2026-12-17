@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/crypto", "crates/gl", "crates/gpu", "crates/gpu-node", "crates/layer", "crates/node", "crates/wasm"]
+members = ["crates/audio", "crates/core", "crates/crypto", "crates/gl", "crates/gpu", "crates/gpu-node", "crates/layer", "crates/node", "crates/recorder", "crates/wasm"]
 exclude = ["vendor/taffy", "vendor/wasmtime"]
 
 [workspace.package]
@@ -11,6 +11,46 @@ version = "0.0.0"
 [profile.release]
 lto = true
 codegen-units = 1
+
+[profile.mobile]
+inherits = "release"
+panic = "abort"
+
+[profile.mobile.package.usvg]
+opt-level = "s"
+
+[profile.mobile.package.resvg]
+opt-level = "s"
+
+[profile.mobile.package.roxmltree]
+opt-level = "s"
+
+[profile.mobile.package.svgtypes]
+opt-level = "s"
+
+[profile.mobile.package.wuff]
+opt-level = "s"
+
+[profile.mobile.package.ml-dsa]
+opt-level = "s"
+
+[profile.mobile.package.ml-kem]
+opt-level = "s"
+
+[profile.mobile.package.curve25519-dalek]
+opt-level = "s"
+
+[profile.mobile.package.module-lattice]
+opt-level = "s"
+
+[profile.mobile.package.gimli]
+opt-level = "s"
+
+[profile.mobile.package.rustc-demangle]
+opt-level = "s"
+
+[profile.mobile.package.imagesize]
+opt-level = "s"
 
 [profile.dev]
 debug = "line-tables-only"

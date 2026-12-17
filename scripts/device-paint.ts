@@ -8,6 +8,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { adbPath, emulator, prepareChrome, releaseChrome } from "./adb.ts";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Bitmap = { data: Buffer; width: number; height: number };
@@ -17,16 +18,28 @@ type Shot = {
   dpr: number;
   width: number;
   probes: Array<Rect>;
-  lacking: Array<number>;
+  lacking: Array<[number, string]>;
+  tolerated: Array<Rect>;
+  emulated: Array<[number, number]>;
+  hit?: string;
+  toasted?: string;
+  composited?: Buffer;
+  covered?: Buffer;
+  promoted?: number;
+  returned?: number;
+  scene?: Rect;
+  panned?: [number, number];
+  typed?: [number, number, number];
+  cue?: Buffer;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
 const lab = path.join(root, "apps/lab");
-const adb =
-  process.env.ANDROID_HOME == null
-    ? "adb"
-    : path.join(process.env.ANDROID_HOME, "platform-tools", "adb");
-const serial = process.env.ANDROID_SERIAL;
+const adb = adbPath();
+const serial =
+  process.env.ANDROID_SERIAL == null
+    ? undefined
+    : emulator(process.env.ANDROID_SERIAL);
 const udid = process.env.SN_SIMULATOR_UDID;
 if (serial == null && udid == null)
   throw new Error(
@@ -34,7 +47,9 @@ if (serial == null && udid == null)
   );
 const platform = serial == null ? "ios" : "android";
 const CHROME = "com.android.chrome";
-const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
+const TURNED =
+  "data:image/jpeg;base64,/9j/4QC8RXhpZgAASUkqAAgAAAAGABIBAwABAAAABgAAABoBBQABAAAAVgAAABsBBQABAAAAXgAAACgBAwABAAAAAgAAABMCAwABAAAAAQAAAGmHBAABAAAAZgAAAAAAAAA4YwAA6AMAADhjAADoAwAABgAAkAcABAAAADAyMTABkQcABAAAAAECAwAAoAcABAAAADAxMDABoAMAAQAAAP//AAACoAQAAQAAABAAAAADoAQAAQAAAAgAAAAAAAAA/+IB8ElDQ19QUk9GSUxFAAEBAAAB4GxjbXMEIAAAbW50clJHQiBYWVogB+IAAwAUAAkADgAdYWNzcE1TRlQAAAAAc2F3c2N0cmwAAAAAAAAAAAAAAAAAAPbWAAEAAAAA0y1oYW5keem/Vlo+AbaDI4VVRvdPqgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKZGVzYwAAAPwAAAAkY3BydAAAASAAAAAid3RwdAAAAUQAAAAUY2hhZAAAAVgAAAAsclhZWgAAAYQAAAAUZ1hZWgAAAZgAAAAUYlhZWgAAAawAAAAUclRSQwAAAcAAAAAgZ1RSQwAAAcAAAAAgYlRSQwAAAcAAAAAgbWx1YwAAAAAAAAABAAAADGVuVVMAAAAIAAAAHABzAFIARwBCbWx1YwAAAAAAAAABAAAADGVuVVMAAAAGAAAAHABDAEMAMAAAWFlaIAAAAAAAAPbWAAEAAAAA0y1zZjMyAAAAAAABDD8AAAXd///zJgAAB5AAAP2S///7of///aIAAAPcAADAcVhZWiAAAAAAAABvoAAAOPIAAAOPWFlaIAAAAAAAAGKWAAC3iQAAGNpYWVogAAAAAAAAJKAAAA+FAAC2xHBhcmEAAAAAAAMAAAACZmkAAPKnAAANWQAAE9AAAApb/9sAQwABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB/9sAQwEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB/8AAEQgACAAQAwERAAIRAQMRAf/EABQAAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAACwkK/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AF9Kdv4EOVQGvv//Z";
+
 const PROBES = `<style>
 #sn-paint * { box-sizing: content-box; }
 .g { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; align-items: flex-start; }
@@ -54,6 +69,10 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .cols .collapsed { border-collapse: collapse; border: 3px solid rgb(30 60 200); margin-left: 0.4px; }
 .cols.short { height: 44px; }
 .collapsed td { height: 14px; border: 1px solid rgb(30 200 60); }
+.sub { display: grid; grid-template-columns: 1fr 2fr 1.5fr; grid-template-rows: auto auto; gap: 2.3px; }
+.sub > div { grid-column: 1 / 4; grid-row: span 2; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; padding: 1.7px; background: rgb(220 220 220); }
+.sub b { margin: 0; height: 9.4px; }
+.sub b:nth-child(2) { grid-row: 2; grid-column: 2 / 4; height: 6.3px; background: rgb(30 60 200); }
 .collapsed .wide { border: 4px solid rgb(40 40 40); }
 .g > :nth-child(n+5) { order: 1; }
 .g > .list { order: 0; margin: 0; list-style: disc outside; font: 16px/20px sans-serif; }
@@ -69,6 +88,12 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .g > details.marks { order: 3; }
 .g > .lines ~ .cols { order: 4; }
 .g > .lines ~ .cols ~ .cols { order: 5; }
+.g > .sub { position: absolute; top: 358px; left: 360px; width: 24px; }
+.g > .smil { position: absolute; top: 406px; left: 360px; width: 24px; height: 24px; }
+.smil svg { display: block; }
+.g > .mp { position: absolute; top: 454px; left: 360px; width: 24px; height: 24px; background: rgb(220 220 220); }
+.mp i { position: absolute; width: 8px; height: 4px; background: rgb(30 60 200); offset-path: path("M2 2 L20 2 L20 20"); offset-distance: 26px; }
+.mp b { position: absolute; width: 6px; height: 6px; background: rgb(40 40 40); offset-path: ray(180deg); offset-distance: 6px; offset-rotate: 0deg; }
 .g > .scrolled { order: 1; width: 60px; padding: 2px; border: 0; background: none; font: 16px/20px sans-serif; }
 .carousel { display: flex; width: 60px; height: 24px; overflow: auto; scrollbar-width: none; scroll-marker-group: after; }
 .carousel > b { flex: none; width: 40px; height: 24px; margin: 0; }
@@ -121,6 +146,80 @@ details.marks[open] { anchor-name: --opened; }
 .g > .svt { position: absolute; top: 0; left: 66px; width: 40px; height: 12px; padding: 1px; border-width: 2px; border-radius: 3px; }
 .svt b { position: absolute; left: 3px; top: 3px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); }
 .svt b.moved { left: 26px; top: 6px; width: 14px; height: 7px; background: rgb(30 200 60); }
+.g > .live { position: absolute; top: 34px; left: 238px; width: 40px; height: 12px; padding: 0; border: 0; background: rgb(250 220 220); view-transition-name: sn-live; }
+.live b { position: absolute; left: 2px; top: 2px; width: 10px; height: 8px; margin: 0; background: rgb(40 40 40); }
+.live b.moved { left: 28px; }
+.live i { position: absolute; left: 16px; top: 2px; width: 8px; height: 8px; background: rgb(200 30 30); }
+.live i.shown { background: rgb(30 200 60); }
+::view-transition-old(sn-live) { animation: none; opacity: 0; }
+::view-transition-new(sn-live) { animation: none; }
+.g > .cliprect { position: absolute; top: 0; left: 358px; width: 30px; height: 30px; padding: 0; border: 0; }
+.cliprect b { position: absolute; left: 2.4px; top: 3.3px; width: 30px; height: 22px; margin: 0; background: rgb(40 40 40); clip: rect(3px, 25px, 17px, 4px); }
+.cliprect i { position: absolute; left: 10px; top: 10px; width: 30px; height: 20px; background: rgb(30 60 200); z-index: 2; }
+.cliprect u { position: absolute; left: 14px; top: 12px; width: 14px; height: 14px; background: rgb(200 30 30); z-index: 1; }
+.g > .shut { position: absolute; top: 0; left: 160px; width: 30px; height: 12px; padding: 0; border: 0; overflow: hidden; }
+.shut b { height: 12px; margin: 0; background: rgb(200 30 30); }
+.shut b + b { background: rgb(30 200 60); }
+.g > .scoped { position: absolute; top: 0; left: 200px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(200 30 30); }
+.scoped b { height: 4px; margin: 0; }
+@scope (.scoped) to (.stop) { b { background: rgb(30 200 60); } }
+.scoped .stop b { background: rgb(40 40 40); }
+.g > .imaged { position: absolute; top: 0; left: 238px; width: 42px; height: 30px; padding: 0; border: 0; }
+.imaged i { position: absolute; left: 1px; top: 1px; width: 12px; height: 8px; border: 4px solid rgb(40 40 40); border-image: linear-gradient(90deg, rgb(200 30 30) 50%, rgb(30 60 200) 50%) 8 fill / 1 / 1px stretch; }
+.imaged u { position: absolute; left: 24px; top: 2px; width: 8px; height: 10px; border: 4px solid rgb(40 40 40); border-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAYAAAAGCAIAAABvrngfAAAAOUlEQVR4nG3IMREAIBADwYigTo2ICEMEwk4ODmD4+jM3KVbY2Ca/4KCGTjVrCNRSPXfrbq2MldHQA3ehK63fIpy0AAAAAElFTkSuQmCC") 2 / 4px / 0 round space; }
+.imaged s { position: absolute; left: 2px; top: 22px; width: 30px; height: 2px; border: 3px solid rgb(40 40 40); border-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAYAAAAGCAIAAABvrngfAAAAOUlEQVR4nG3IMREAIBADwYigTo2ICEMEwk4ODmD4+jM3KVbY2Ca/4KCGTjVrCNRSPXfrbq2MldHQA3ehK63fIpy0AAAAAElFTkSuQmCC") 2 fill repeat; }
+.g > .imported { position: absolute; top: 0; left: 120px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(200 30 30); }
+.g > .smoothed { position: absolute; top: 0; left: 284px; width: 30px; height: 12px; padding: 0; border: 0; overflow: auto; scrollbar-width: none; scroll-behavior: smooth; }
+.smoothed b { height: 12px; margin: 0; background: rgb(200 30 30); }
+.smoothed b + b { background: rgb(30 200 60); }
+.g > .target { position: absolute; top: 0; left: 320px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(250 220 220); }
+.target b { width: 20px; height: 12px; margin: 0; scroll-margin-top: 10000px; background: rgb(200 30 30); }
+.target b:target { background: rgb(30 200 60); }
+.g > .target:has(:target) { background: rgb(30 60 200); }
+.g > .crisp { position: absolute; top: 502px; left: 360px; width: 24px; height: 24px; padding: 0; border: 0; background: none; }
+.crisp svg { display: block; }
+.g > .pix { position: absolute; top: 552px; left: 360px; width: 24px; height: 32px; padding: 0; border: 0; background: none; image-rendering: pixelated; }
+.pix img { position: absolute; left: 0; top: 0; width: 16px; height: 16px; }
+.pix i { position: absolute; left: 0; top: 16px; width: 16px; height: 16px; background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=") 0 0 / 16px 16px; }
+.pix b { position: absolute; left: 16px; top: 0; width: 8px; height: 32px; margin: 0; background: linear-gradient(rgb(200 30 30), rgb(30 60 200)), rgb(30 200 60); background-blend-mode: multiply; }
+.g > .ocm { position: absolute; top: 600px; left: 360px; width: 30px; height: 44px; padding: 0; border: 0; background: none; }
+.ocm i { position: absolute; left: 8px; top: 8px; width: 8px; height: 8px; overflow: clip; overflow-clip-margin: 8px; border-radius: 6px; background: rgb(30 60 200); }
+.ocm i b { width: 28px; height: 28px; margin: -10px; background: rgb(200 30 30); }
+.ocm u { position: absolute; left: 7px; top: 30px; width: 16px; height: 8px; overflow-x: clip; background: rgb(30 60 200); }
+.ocm u b { width: 28px; height: 12px; margin: -2px -6px; background: rgb(30 200 60); }
+.g > .lsi { position: absolute; top: 652px; left: 360px; width: 30px; height: 40px; padding: 0; border: 0; background: none; }
+.lsi ul { margin: 0; padding: 0 0 0 8px; font: 16px/18px sans-serif; list-style: inside url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAGCAIAAAB1kpiRAAAAEUlEQVR4nGM4ISeHBzEMXmkATQw88XC6frEAAAAASUVORK5CYII="); }
+.lsi li { height: 18px; }
+.g > .bga { position: absolute; top: 100px; left: 360px; width: 30px; height: 24px; padding: 0; border: 0; background: none; display: flex; gap: 2px; }
+.bga i { width: 12px; height: 24px; background: linear-gradient(90deg, rgb(200 30 30) 0 364px, rgb(30 60 200) 364px 368px, rgb(30 200 60) 368px) fixed; }
+.bga u { width: 12px; height: 20px; border: 2px solid rgb(40 40 40); overflow: auto; scrollbar-width: none; background: linear-gradient(rgb(200 30 30) 0 16px, rgb(30 60 200) 16px 30px, rgb(30 200 60) 30px) local; }
+.bga u b { height: 60px; margin: 0; background: none; }
+.g > .ior { position: absolute; top: 128px; left: 360px; width: 24px; height: 32px; padding: 0; border: 0; background: none; display: flex; flex-wrap: wrap; align-content: flex-start; image-rendering: pixelated; }
+.ior img { display: block; }
+.ior .n { image-orientation: none; }
+.ior i, .ior s { background: url("${TURNED}") no-repeat; }
+.ior i { width: 8px; height: 16px; }
+.ior s { width: 16px; height: 8px; image-orientation: none; }
+.g > .gio { position: absolute; top: 168px; left: 360px; width: 24px; height: 40px; padding: 0; border: 0; background: none; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; font-size: 0; line-height: 0; image-rendering: pixelated; }
+.gio b::before { content: url("${TURNED}"); }
+.gio .n { image-orientation: none; }
+.gio u { content: url("${TURNED}"); }
+.g > .zm { position: absolute; top: 216px; left: 360px; width: 24px; height: 32px; padding: 0; border: 0; background: none; }
+.zm i { display: block; zoom: 2; width: 10px; height: 6px; border: 1px solid rgb(30 60 200); background: rgb(200 30 30); }
+.zm b { display: block; zoom: 1.5; width: 8px; height: 4px; margin: 1px; background: rgb(30 200 60); box-shadow: 1px 1px rgb(30 60 200); }
+.g > .fl { position: absolute; top: 256px; left: 356px; width: 32px; height: 40px; padding: 0; border: 0; background: none; font: 10px/14px sans-serif; color: transparent; }
+.fl p { margin: 0; }
+.fl p::first-line { font-size: 14px; background: rgb(40 40 40); }
+.g > .bio { position: absolute; top: 34px; left: 360px; width: 24px; height: 40px; padding: 0; border: 0; background: none; image-rendering: pixelated; image-orientation: none; }
+.bio i { display: block; width: 8px; height: 0; border: 4px solid; border-image: url("${TURNED}") 4 fill / 4px stretch; }
+.bio u { display: block; margin-top: 2px; width: 16px; height: 8px; background: rgb(30 60 200); mask: url("${TURNED}") 0 0 / 100% 100% no-repeat luminance; }
+.g > .rb { position: absolute; top: 606px; left: 314px; width: 40px; height: 54px; padding: 0; border: 0; background: none; font: 10px/16px sans-serif; color: rgb(40 40 40); }
+.rb ruby { background: rgb(30 200 60); }
+.rb rt { color: rgb(30 60 200); background: rgb(250 220 220); }
+.rb .under { ruby-position: under; }
+.g > .il { position: absolute; top: 507px; left: 306px; width: 40px; height: 34px; padding: 0; border: 0; background: none; font: 8px/8px sans-serif; color: rgb(40 40 40); }
+.il::first-letter { initial-letter: 2; color: rgb(30 60 200); background: rgb(250 220 220); }
+.cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
 <div class="g">
 <div class="probe">${"<b></b>".repeat(6)}</div>
@@ -155,7 +254,70 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe shade far"><i></i></div>
 <div class="probe vt"><b id="sn-vt"></b></div>
 <div class="probe svt"><b id="sn-svt"></b></div>
-</div>`;
+<div class="probe cliprect"><b><i></i></b><u></u><s>visually hidden label</s></div>
+<div class="probe target"><b id="sn-target"></b></div>
+<div class="probe smoothed" id="sn-smoothed"><b></b><b></b></div>
+<div class="probe imported"></div>
+<div class="probe shut" id="sn-hidden"><b></b><b></b></div>
+<div class="probe scoped"><b></b><div class="stop"><b></b></div><div><style>@scope { b { background: rgb(30 60 200); } }</style><b></b></div></div>
+<div class="probe imaged"><i></i><u></u><s></s></div>
+<div class="probe live"><b id="sn-live"></b><i id="sn-shown"></i></div>
+<div class="probe sub"><div><b></b><b></b><b></b></div></div>
+<div class="probe smil"><svg width="24" height="24"><rect width="10" height="24" fill="rgb(200 40 40)"><set attributeName="fill" to="rgb(30 60 200)" /></rect><rect x="12" width="12" height="12" fill="rgb(40 40 40)"><animateTransform attributeName="transform" type="translate" to="0 12" dur="0.01s" fill="freeze" /><animate attributeName="fill-opacity" values="1;0.5" dur="0.01s" fill="freeze" /></rect></svg></div>
+<div class="probe mp"><i></i><b></b></div>
+<div class="probe pix"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=" alt=""><i></i><b></b></div>
+<div class="probe crisp"><svg width="24" height="24"><defs><marker id="sn-dot" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse"><rect width="4" height="4" fill="rgb(200 30 30)" /></marker></defs><rect x="1.3" y="1.6" width="9.4" height="9.2" fill="rgb(40 40 40)" shape-rendering="crispEdges" /><polyline points="13 4 21 4 21 12" fill="none" stroke="rgb(30 60 200)" stroke-width="2" marker-mid="url(#sn-dot)" /><rect x="3" y="14" width="18" height="7" fill="rgb(30 200 60)" stroke="rgb(40 40 40)" stroke-width="3" style="paint-order: stroke" /></svg></div>
+<div class="probe ocm"><i><b></b></i><u><b></b></u></div>
+<div class="probe lsi"><ul><li></li></ul></div>
+<div class="probe bga"><i></i><u id="sn-local"><b></b></u></div>
+<div class="probe ior"><img src="${TURNED}" alt=""><img class="n" src="${TURNED}" alt=""><i></i><s></s></div>
+<div class="probe gio"><b></b><b class="n"></b><u></u></div>
+<div class="probe zm"><i></i><b></b></div>
+<div class="probe fl"><p>ab cd ef gh</p></div>
+<div class="probe bio"><i></i><u></u></div>
+<div class="probe rb">█<ruby>█<rt>██████</rt></ruby>█<br><ruby class="under">██<rt>████████</rt></ruby></div>
+<div class="probe il">███ ██ █</div>
+</div>
+<div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
+<input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
+<span id="sn-field-text" style="position: fixed; left: 0; top: 0; opacity: 0; font: 16px sans-serif">hello</span>`;
+const SCENE = `(() => {
+  document.body.replaceChildren();
+  const style = document.createElement("style");
+  style.textContent = \`
+@keyframes sn-held { from, to { translate: -8px 0; opacity: 0.6; } }
+@keyframes sn-faded { from, to { opacity: 0.7; } }
+#sn-scene { position: fixed; left: 0; right: 0; top: 120px; height: 220px; background: repeating-linear-gradient(rgb(250 220 220) 0 10px, white 10px 20px); }
+.sn-c { position: fixed; width: 60px; height: 30px; }
+#sn-clipped { left: 20px; top: 140px; overflow: hidden; background: rgb(30 200 60); }
+#sn-clipped b { display: block; width: 90px; height: 40px; background: rgb(40 40 40); animation: sn-held 1s linear infinite; }
+#sn-under { left: 20px; top: 200px; z-index: 8; background: rgb(30 200 60); animation: sn-faded 1s linear infinite; }
+#sn-over { left: 50px; top: 210px; z-index: 9; background: rgb(200 30 30); }
+#sn-toast { left: 40px; top: 270px; width: 80px; z-index: 10; border-radius: 6px; background: rgb(30 60 200); box-shadow: 0 2px 6px rgb(0 0 0 / 0.4); animation: sn-held 1s linear infinite; }
+#sn-toast b { display: block; width: 20px; height: 8px; margin: 8px 0 0 8px; background: rgb(250 220 220); }
+#sn-cover { position: fixed; left: 0; top: 0; width: 1px; height: 1px; z-index: 100; }
+\`;
+  document.head.append(style);
+  document.body.insertAdjacentHTML("beforeend", '<div id="sn-scene"></div><div class="sn-c" id="sn-clipped"><b></b></div><div class="sn-c" id="sn-under"></div><div class="sn-c" id="sn-over"></div><div class="sn-c" id="sn-toast"><b></b></div><div id="sn-cover" hidden></div>');
+  document.getElementById("sn-toast").addEventListener("pointerdown", (event) => { globalThis.snToast = event.target.closest("#sn-toast") == null ? "something else" : "the toast"; });
+  return "ok";
+})()`;
+const CUE = `(() => {
+  document.body.replaceChildren();
+  const style = document.createElement("style");
+  style.textContent = "#sn-cue::cue { color: rgb(255 0 128); background: rgb(0 128 128); font-size: 24px; font-family: monospace; text-shadow: 0 6px rgb(20 90 40); outline: 3px solid rgb(90 40 10) }";
+  document.head.append(style);
+  const video = document.createElement("video");
+  video.id = "sn-cue";
+  video.muted = true;
+  video.style.cssText = "display: block; margin-top: 100px; width: 320px; height: 180px";
+  const track = video.addTextTrack("subtitles", "", "en");
+  track.mode = "showing";
+  track.addCue(new VTTCue(0, 600, "Nativium cue"));
+  video.addEventListener("loadedmetadata", () => { video.currentTime = 0.5; }, { once: true });
+  video.src = "/media/clip.mp4";
+  document.body.append(video);
+})()`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
   const host = document.createElement("div");
@@ -174,6 +336,15 @@ const SETUP = `(() => {
       find("sn-revert").backgroundColor = "";
       find("sn-grow").height = "20px";
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
+      location.hash = "#sn-target";
+      document.getElementById("sn-smoothed").scrollTop = 12;
+      document.getElementById("sn-local").scrollTop = 12;
+      const shut = document.getElementById("sn-hidden");
+      shut.scrollTop = 12;
+      shut.addEventListener("pointerdown", (event) => { globalThis.snHit = event.target === shut.lastElementChild ? "the second child" : event.target === shut.firstElementChild ? "the first child" : "the box"; });
+      const imported = document.createElement("style");
+      imported.textContent = '@import url("data:text/css,' + encodeURIComponent("#sn-paint .g > .imported { background: rgb(30 200 60) }") + '");';
+      document.head.append(imported);
       const transition = document.startViewTransition(() => document.getElementById("sn-vt").classList.add("moved"));
       const scope = document.querySelector(".svt");
       if ("startViewTransition" in scope) document.getElementById("sn-svt").style.viewTransitionName = "sn-scoped";
@@ -184,16 +355,73 @@ const SETUP = `(() => {
           animation.pause();
           animation.currentTime = 125;
         }
+        requestAnimationFrame(() => {
+          document.getElementById("sn-live").classList.add("moved");
+          requestAnimationFrame(() => document.getElementById("sn-shown").classList.add("shown"));
+        });
       });
     }, 150);
   }));
 })()`;
+const CHROME_TOLERATED = {
+  ".paged":
+    "before 159 marks the last column scroll marker current after the :target probe's fragment navigation, though scrollLeft stays 0",
+};
+
+const EMULATOR_TOLERATED = { ".imaged": 20, ".mp": 30, ".bio": 16 };
+
+const TOLERATED_SHIFT = {
+  "#sn-paint .vmarks .lr li":
+    "the markers of the 15px vertical lists in probe 25 may sit 1 device pixel off on iOS, because Chromium's 15% ascent adjustment lets the override reach a 44 or 46 device-pixel ascent at 15px but not Safari's 45",
+};
+
 const MEASURE = `JSON.stringify({
   dpr: devicePixelRatio,
   width: innerWidth,
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
-  lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [index] : []),
+  lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [[index, "lacks this feature"]] : Number(navigator.userAgent.split("Chrome/")[1]?.split(".")[0] ?? 999) < 159 ? Object.entries(${JSON.stringify(CHROME_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, reason]) => [index, reason]) : []),
+  emulated: (() => { try { const gl = document.createElement("canvas").getContext("webgl"); const info = gl?.getExtension("WEBGL_debug_renderer_info"); return info != null && String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).includes("SwiftShader"); } catch { return false; } })() ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(EMULATOR_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, limit]) => [index, limit])) : [],
+  tolerated: [...document.querySelectorAll(${JSON.stringify(Object.keys(TOLERATED_SHIFT).join(", "))})].map((item) => { const r = item.getBoundingClientRect(); const top = item.parentElement.getBoundingClientRect().y; const end = item.querySelector("i").getBoundingClientRect().y; return { x: r.x, y: top, width: r.width, height: end - top }; }),
 })`;
+
+const SAFARI_METRICS = new Map<number, string>([
+  [5, "text metrics: Safari on iOS"],
+  [10, "text metrics: Safari on iOS"],
+  [11, "text metrics: Safari on iOS"],
+  [12, "text metrics: Safari on iOS"],
+  [13, "text metrics: Safari on iOS"],
+  [25, "text metrics: Safari on iOS"],
+  [26, "text metrics: Safari on iOS"],
+  [46, "text metrics: Safari on iOS"],
+  [51, "text metrics: Safari on iOS"],
+]);
+
+const withSafariMetrics = (dpr: number): string => String.raw`(() => {
+  const probes = [...document.querySelectorAll("#sn-paint .probe")];
+  const sizes = new Set();
+  for (const index of ${JSON.stringify([...SAFARI_METRICS.keys()])}) {
+    for (const element of [probes[index], ...probes[index].querySelectorAll("*")]) {
+      const style = getComputedStyle(element);
+      if (!style.fontFamily.includes("sans-serif")) continue;
+      const size = parseFloat(style.fontSize);
+      sizes.add(size);
+      element.style.fontFamily = "sn-safari-" + size;
+    }
+  }
+  const dpr = ${dpr};
+  const faces = [...sizes].map((size) => {
+    const ascent = Math.ceil(size * 1577 / 2048);
+    const descent = Math.ceil(size * 471 / 2048);
+    const target = (ascent + Math.ceil((ascent + descent) * 0.15)) * dpr;
+    let chromium = target;
+    while (chromium + Math.floor((chromium + descent * dpr) * 0.15 + 0.5) > target) chromium -= 1;
+    return "@font-face { font-family: sn-safari-" + size + "; src: local('Helvetica'); ascent-override: " + chromium / dpr / size * 100 + "%; descent-override: " + descent / size * 100 + "%; line-gap-override: 0%; }";
+  });
+  const sheet = document.createElement("style");
+  sheet.textContent = faces.join("\n");
+  document.head.append(sheet);
+  return document.fonts.ready.then(() => 0);
+})()`;
 
 function output(command: string, args: Array<string>): string {
   return execFileSync(command, args, {
@@ -247,21 +475,43 @@ function wrongPixels(
   from: [number, number],
   to: [number, number],
   size: [number, number],
-): number {
+  loose: Array<[number, number, number, number]> = [],
+): [number, number] {
+  const isDifferent = (
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+  ): boolean => {
+    const i = ((from[1] + y) * a.width + from[0] + x) * 4;
+    const j = ((to[1] + y + dy) * b.width + to[0] + x + dx) * 4;
+    let difference = 0;
+    for (const c of [0, 1, 2])
+      difference = Math.max(
+        difference,
+        Math.abs((a.data[i + c] ?? 0) - (b.data[j + c] ?? 0)),
+      );
+    return difference > 96;
+  };
   let wrong = 0;
+  let forgiven = 0;
   for (let y = 0; y < size[1]; y++)
     for (let x = 0; x < size[0]; x++) {
-      const i = ((from[1] + y) * a.width + from[0] + x) * 4;
-      const j = ((to[1] + y) * b.width + to[0] + x) * 4;
-      let difference = 0;
-      for (const c of [0, 1, 2])
-        difference = Math.max(
-          difference,
-          Math.abs((a.data[i + c] ?? 0) - (b.data[j + c] ?? 0)),
-        );
-      if (difference > 96) wrong++;
+      if (!isDifferent(x, y, 0, 0)) continue;
+      const isLoose = loose.some(
+        ([left, top, right, bottom]) =>
+          x >= left && x < right && y >= top && y < bottom,
+      );
+      if (
+        isLoose &&
+        [-1, 0, 1].some((dx) =>
+          [-1, 0, 1].some((dy) => !isDifferent(x, y, dx, dy)),
+        )
+      )
+        forgiven++;
+      else wrong++;
     }
-  return wrong;
+  return [wrong, forgiven];
 }
 
 function compare(
@@ -270,6 +520,8 @@ function compare(
   wanted: Array<Rect>,
   got: Array<Rect>,
   dpr: number,
+  tolerated: Array<Rect> = [],
+  emulated: Array<[number, number]> = [],
 ): Array<string> {
   const [ax, ay] = origin(a);
   const [bx, by] = origin(b);
@@ -285,15 +537,28 @@ function compare(
       Math.round(rect.width * dpr) + 4,
       Math.round(rect.height * dpr) + 4,
     ];
-    const wrong = wrongPixels(
+    const left = device(rect.x - marker.x);
+    const top = device(rect.y - marker.y);
+    const local = (value: number, from: number, start: number): number =>
+      Math.round((value - from) * dpr) - start;
+    const loose = tolerated.map((area): [number, number, number, number] => [
+      local(area.x, marker.x, left),
+      local(area.y, marker.y, top),
+      local(area.x + area.width, marker.x, left),
+      local(area.y + area.height, marker.y, top),
+    ]);
+    const [wrong, forgiven] = wrongPixels(
       a,
       b,
-      [ax + device(rect.x - marker.x), ay + device(rect.y - marker.y)],
+      [ax + left, ay + top],
       [bx + device(other.x - gotMarker.x), by + device(other.y - gotMarker.y)],
       size,
+      loose,
     );
+    const allowed = emulated.find(([at]) => at === index)?.[1] ?? 0;
+    const excused = wrong <= allowed ? wrong : 0;
     out.push(
-      `probe ${index}: ${wrong} wrong of ${size[0] * size[1]} device pixels`,
+      `probe ${index}: ${wrong - excused} wrong of ${size[0] * size[1]} device pixels${forgiven > 0 ? ` (${forgiven} within the tolerated shift)` : ""}${excused > 0 ? ` (${excused} within the emulator GPU tolerance)` : ""}`,
     );
   }
   return out;
@@ -346,10 +611,7 @@ function overlay(
 }
 
 async function chrome(): Promise<Shot> {
-  shell(
-    `echo '_ --disable-fre --no-default-browser-check --no-first-run' > ${CHROME_FLAGS}`,
-  );
-  shell("am", "set-debug-app", "--persistent", CHROME);
+  prepareChrome(serial, CHROME);
   const forward = output(adb, [
     "-s",
     serial ?? "",
@@ -371,7 +633,7 @@ async function chrome(): Promise<Shot> {
           const tab = browser
             .contexts()
             .flatMap((context) => context.pages())
-            .find((each) => each.url() === url);
+            .find((each) => each.url().split("#", 1)[0] === url);
           if (tab != null) {
             await tab.waitForLoadState("load");
             await delay(2000);
@@ -395,13 +657,16 @@ async function chrome(): Promise<Shot> {
     }
   } finally {
     shell("am", "force-stop", CHROME);
-    shell("am", "clear-debug-app");
-    shell("rm", "-f", CHROME_FLAGS);
+    releaseChrome(serial);
     output(adb, ["-s", serial ?? "", "forward", "--remove", `tcp:${forward}`]);
   }
 }
 
-async function oracle(dpr: number, width: number): Promise<Shot> {
+async function oracle(
+  dpr: number,
+  width: number,
+  hasSafariMetrics = false,
+): Promise<Shot> {
   const browser = await chromium.launch({
     args: [`--force-device-scale-factor=${dpr}`],
   });
@@ -414,6 +679,7 @@ async function oracle(dpr: number, width: number): Promise<Shot> {
       hasTouch: true,
     });
     await page.goto(`${base}/oracle`);
+    if (hasSafariMetrics) await page.evaluate(withSafariMetrics(dpr));
     await delay(1000);
     const measured = JSON.parse(await page.evaluate<string>(MEASURE)) as Omit<
       Shot,
@@ -430,19 +696,23 @@ async function oracle(dpr: number, width: number): Promise<Shot> {
   }
 }
 
-function drive(devPort: number, script: string): string {
+function drive(
+  devPort: number,
+  script: string | Array<string>,
+  op = "eval",
+): string {
   return output("pnpm", [
     "--dir",
     lab,
     "nativium",
     "drive",
-    "eval",
+    op,
     "--on",
     platform,
     "--port",
     String(devPort),
     "--",
-    script,
+    ...(typeof script === "string" ? [script] : script),
   ]);
 }
 
@@ -511,7 +781,80 @@ async function native(): Promise<Shot> {
     const measured = JSON.parse(
       JSON.parse(drive(devPort, MEASURE)) as string,
     ) as Omit<Shot, "png">;
-    return { ...measured, png: screen() };
+    const png = screen();
+    drive(
+      devPort,
+      "(() => { for (const animation of document.getAnimations()) if (animation.effect?.pseudoElement?.startsWith('::view-transition')) animation.finish(); })()",
+    );
+    await delay(1000);
+    drive(devPort, "#sn-hidden", "tap");
+    const hit = JSON.parse(
+      drive(devPort, 'String(globalThis.snHit ?? "nothing")'),
+    ) as string;
+
+    const [x, y] = JSON.parse(
+      JSON.parse(
+        drive(
+          devPort,
+          'JSON.stringify((({ left, top, width }) => [Math.round(left + width / 2), Math.round(top)])(document.getElementById("sn-pan").getBoundingClientRect()))',
+        ),
+      ) as string,
+    ) as [number, number];
+    const scrolled = (): number =>
+      Number(
+        JSON.parse(
+          drive(devPort, 'String(document.getElementById("sn-pan").scrollTop)'),
+        ),
+      );
+    const panned: [number, number] = [0, 0];
+    const drags: Array<[number, number]> = [
+      [100, 20],
+      [20, 100],
+    ];
+    for (const [index, [from, to]] of drags.entries()) {
+      drive(devPort, [x, y + from, x, y + to, 300].map(String), "drag");
+      await delay(1500);
+      panned[index] = scrolled();
+    }
+    const width = (id: string): number =>
+      Number(
+        JSON.parse(
+          drive(
+            devPort,
+            `String(document.getElementById("${id}").getBoundingClientRect().width)`,
+          ),
+        ),
+      );
+    const empty = width("sn-field");
+    drive(devPort, ["#sn-field", "hello"], "type");
+    await delay(500);
+    const typed: [number, number, number] = [
+      empty,
+      width("sn-field"),
+      width("sn-field-text"),
+    ];
+    drive(devPort, CUE);
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await delay(500);
+      const shown = JSON.parse(
+        drive(
+          devPort,
+          'String(document.getElementById("sn-cue").textTracks[0].activeCues.length)',
+        ),
+      ) as string;
+      if (shown === "1") break;
+    }
+    await delay(1500);
+    const cue = screen();
+    return {
+      ...measured,
+      png,
+      hit,
+      panned,
+      typed,
+      cue,
+      ...(await composite(devPort)),
+    };
   } finally {
     try {
       if (dev.pid != null) process.kill(-dev.pid);
@@ -519,9 +862,57 @@ async function native(): Promise<Shot> {
   }
 }
 
+async function composite(
+  devPort: number,
+): Promise<
+  Pick<
+    Shot,
+    "toasted" | "composited" | "covered" | "promoted" | "returned" | "scene"
+  >
+> {
+  if (serial != null) output(adb, ["-s", serial, "logcat", "-c"]);
+  drive(devPort, SCENE);
+  await delay(3000);
+  drive(
+    devPort,
+    'String(document.querySelector("#sn-toast b").style.background = "rgb(20 160 60)")',
+  );
+  await delay(3000);
+  const composited = screen();
+  const logged =
+    serial == null
+      ? []
+      : output(adb, ["-s", serial, "logcat", "-d", "-s", "Nativium:I"]).split(
+          "\n",
+        );
+  const promoted = logged.filter((line) =>
+    line.includes("on its own surface"),
+  ).length;
+  const returned = logged.filter((line) =>
+    line.includes("back on the window"),
+  ).length;
+  drive(devPort, "#sn-toast", "tap");
+  const toasted = JSON.parse(
+    drive(devPort, 'String(globalThis.snToast ?? "nothing")'),
+  ) as string;
+  const scene = JSON.parse(
+    JSON.parse(
+      drive(
+        devPort,
+        'JSON.stringify(document.getElementById("sn-scene").getBoundingClientRect())',
+      ),
+    ) as string,
+  ) as Rect;
+  drive(devPort, 'String(document.getElementById("sn-cover").hidden = false)');
+  await delay(2000);
+  const covered = screen();
+  return { toasted, composited, covered, promoted, returned, scene };
+}
+
 let expected: Shot;
 let actual: Shot;
 let fallback: Shot | null = null;
+let metrics: Shot | null = null;
 const reference = platform === "android" ? "Chrome" : "Chromium";
 try {
   execFileSync(
@@ -542,6 +933,8 @@ try {
       : await oracle(actual.dpr, actual.width);
   if (expected.lacking.length > 0)
     fallback = await oracle(actual.dpr, Math.round(actual.width));
+  if (platform === "ios")
+    metrics = await oracle(actual.dpr, actual.width, true);
 } finally {
   server.close();
   if (platform === "ios") quietly(["simctl", "shutdown", udid ?? ""]);
@@ -562,7 +955,15 @@ try {
       ],
     );
   const b = await decode(page, actual.png);
-  const lines = compare(a, b, expected.probes, actual.probes, actual.dpr);
+  const lines = compare(
+    a,
+    b,
+    expected.probes,
+    actual.probes,
+    actual.dpr,
+    [],
+    expected.emulated,
+  );
   if (fallback != null) {
     const chromium = compare(
       await decode(page, fallback.png),
@@ -571,15 +972,34 @@ try {
       actual.probes,
       actual.dpr,
     );
-    for (const index of expected.lacking)
+    for (const [index, reason] of expected.lacking)
       lines[index] =
-        `${chromium[index]} against Chromium, since ${reference} lacks this feature`;
+        `${chromium[index]} against Chromium, since ${reference} ${reason}`;
+  }
+  if (metrics != null) {
+    const adjusted = compare(
+      await decode(page, metrics.png),
+      b,
+      metrics.probes,
+      actual.probes,
+      actual.dpr,
+      metrics.tolerated,
+    );
+    for (const [index, reason] of SAFARI_METRICS)
+      lines[index] =
+        `${adjusted[index]} against Chromium with ${reason} (${lines[index]} without)`;
   }
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
+  if (actual.composited != null)
+    writeFileSync(`${saved}-composited.png`, actual.composited);
+  if (actual.covered != null)
+    writeFileSync(`${saved}-covered.png`, actual.covered);
   writeFileSync(`${saved}-actual.png`, actual.png);
+  if (actual.cue != null) writeFileSync(`${saved}-cue.png`, actual.cue);
   if (expected.visible != null)
     writeFileSync(`${saved}-visible.png`, expected.visible);
+  if (metrics != null) writeFileSync(`${saved}-metrics.png`, metrics.png);
   writeFileSync(
     `${saved}-rects.json`,
     JSON.stringify({ expected: expected.probes, actual: actual.probes }),
@@ -590,7 +1010,81 @@ try {
   process.stdout.write(
     `${lines.join("\n")}\nnative against ${reference} at ${actual.dpr}x\n`,
   );
-  if (lines.some((line) => !line.includes(": 0 wrong"))) process.exitCode = 1;
+  process.stdout.write(
+    `a tap on the scrolled overflow: hidden box hit ${actual.hit}\n`,
+  );
+  process.stdout.write(
+    `a tap on the animated fixed toast hit ${actual.toasted}\n`,
+  );
+  let sceneWrong = -1;
+  if (
+    actual.composited != null &&
+    actual.covered != null &&
+    actual.scene != null
+  ) {
+    const one = await decode(page, actual.composited);
+    const two = await decode(page, actual.covered);
+    const top = Math.ceil(actual.scene.y * actual.dpr);
+    const bottom = Math.floor(
+      (actual.scene.y + actual.scene.height) * actual.dpr,
+    );
+    sceneWrong = 0;
+    for (let row = top; row < bottom; row += 1) {
+      for (let column = 0; column < one.width; column += 1) {
+        const at = (row * one.width + column) * 4;
+        if (
+          one.data[at] !== two.data[at] ||
+          one.data[at + 1] !== two.data[at + 1] ||
+          one.data[at + 2] !== two.data[at + 2]
+        )
+          sceneWrong += 1;
+      }
+    }
+    process.stdout.write(
+      `composited scene: ${sceneWrong} wrong of ${(bottom - top) * one.width} device pixels against the main-thread path, with ${actual.promoted} promotions to a surface and ${actual.returned} returns to the window after a content change\n`,
+    );
+  }
+  const [up, down] = actual.panned ?? [0, 0];
+  process.stdout.write(
+    `touch-action: pan-down scrolled to ${up} on an upward drag and to ${down} on the downward drag after it\n`,
+  );
+  const isGated = up > 0 && down === up;
+  const [empty, grown, text] = actual.typed ?? [0, 0, 0];
+  process.stdout.write(
+    `field-sizing: content grew from ${empty} to ${grown} for typed text ${text} wide\n`,
+  );
+  const isSized = Math.abs(grown - (empty - 1 + text)) <= 1;
+  const cued: [number, number, number, number] = [0, 0, 0, 0];
+  if (actual.cue != null) {
+    const shot = await decode(page, actual.cue);
+    const isNear = (at: number, [r, g, b]: [number, number, number]): boolean =>
+      Math.abs((shot.data[at] ?? 0) - r) <= 24 &&
+      Math.abs((shot.data[at + 1] ?? 0) - g) <= 24 &&
+      Math.abs((shot.data[at + 2] ?? 0) - b) <= 24;
+    for (let at = 0; at < shot.data.length; at += 4) {
+      if (isNear(at, [255, 0, 128])) cued[0] += 1;
+      if (isNear(at, [0, 128, 128])) cued[1] += 1;
+      if (isNear(at, [20, 90, 40])) cued[2] += 1;
+      if (isNear(at, [90, 40, 10])) cued[3] += 1;
+    }
+  }
+  process.stdout.write(
+    `::cue: ${cued[0]} text pixels in rgb(255 0 128) on ${cued[1]} background pixels in rgb(0 128 128), ${cued[2]} shadow pixels in rgb(20 90 40), and ${cued[3]} outline pixels in rgb(90 40 10)\n`,
+  );
+  const isCued =
+    cued[0] > 100 && cued[1] > 1000 && cued[2] > 100 && cued[3] > 300;
+  if (
+    sceneWrong !== 0 ||
+    !isGated ||
+    !isSized ||
+    !isCued ||
+    actual.hit !== "the second child" ||
+    actual.toasted !== "the toast" ||
+    (actual.promoted ?? 0) < (platform === "android" ? 2 : 0) ||
+    (actual.returned ?? 0) < (platform === "android" ? 1 : 0) ||
+    lines.some((line) => !line.includes(": 0 wrong"))
+  )
+    process.exitCode = 1;
 } finally {
   await browser.close();
 }

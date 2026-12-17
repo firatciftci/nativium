@@ -1,0 +1,8 @@
+{
+  "name": "styled-export",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./css": "./styled.css"
+  }
+}

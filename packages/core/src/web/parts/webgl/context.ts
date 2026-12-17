@@ -1978,6 +1978,16 @@ const IMPL: Record<string, Impl> = {
     if (first != null) return first;
     return s.host.getError(s.ctx);
   },
+  clearDepth: (s, [depth]) => {
+    s.host.clearDepthf(s.ctx, Number(depth));
+  },
+  depthRange: (s, [near, far]) => {
+    if (Number(near) > Number(far)) {
+      synthesize(s, C.INVALID_OPERATION);
+      return;
+    }
+    s.host.depthRangef(s.ctx, Number(near), Number(far));
+  },
   getSupportedExtensions: (s) =>
     s.isLost ? null : [...supportedExtensions(s)],
   getExtension: (s, [name]) =>
@@ -4442,8 +4452,6 @@ for (const [type, constants] of [
   for (const target of [type, type.prototype])
     for (const [key, value] of Object.entries(constants))
       Object.defineProperty(target, key, { value, enumerable: true });
-
-export type ContextOptions = Record<string, unknown>;
 
 function attributesOf(options: unknown): Attributes {
   const isObject = typeof options === "object" && options !== null;

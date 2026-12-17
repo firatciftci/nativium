@@ -36,14 +36,27 @@ pub fn is_replaced(tag: &str) -> bool {
 fn is_layout_inline(core: &Core, id: NodeId) -> bool {
     core.tree().element(id).is_some_and(|element| {
         !is_replaced(&element.tag)
-            && core
-                .style(id)
-                .is_some_and(|style| style.display == Display::Inline)
+            && core.style(id).is_some_and(|style| {
+                matches!(
+                    style.display,
+                    Display::Inline | Display::Ruby | Display::RubyText
+                )
+            })
     })
 }
 
 fn out_of_flow(core: &Core, id: NodeId) -> bool {
-    core.tree().is_first_letter(id)
+    let tree = core.tree();
+    tree.is_first_letter(id)
+        || crate::tree::is_pseudo(id)
+            && tree
+                .element(id)
+                .is_some_and(|element| *element.tag == *crate::tree::Pseudo::Marker.tag())
+            && tree
+                .node(id)
+                .parent
+                .and_then(|parent| core.style(parent))
+                .is_some_and(|style| !style.generated.list_style_inside)
         || core.style(id).is_some_and(|style| {
             matches!(style.position, Position::Absolute | Position::Fixed)
                 || style.float != crate::style::Float::None
@@ -90,6 +103,7 @@ fn blank_has_layout(core: &Core, parent: NodeId, previous: Option<NodeId>) -> bo
                     | Display::Grid
                     | Display::InlineGrid
                     | Display::WebkitBox
+                    | Display::WebkitInlineBox
             )
         });
     if restricted {
@@ -243,10 +257,12 @@ fn can_ignore_next_to(core: &Core, id: NodeId, is_after: bool, depth: u32) -> bo
     let tree = core.tree();
     match &tree.node(id).kind {
         Kind::Text(text) => {
-            let trimmed = if is_after {
-                text.chars().next()
-            } else {
+            let trimmed = if !is_after {
                 text.chars().last()
+            } else if white_space(core, id).collapses() {
+                first_char(core, id)
+            } else {
+                text.chars().next()
             };
             is_blank(text) || trimmed.is_some_and(|char| char.is_ascii_whitespace())
         }
@@ -333,6 +349,10 @@ pub fn blank_is_relevant(core: &Core, id: NodeId) -> bool {
 
 pub fn is_empty_text(core: &Core, id: NodeId) -> bool {
     matches!(&core.tree().node(id).kind, Kind::Text(text) if text.is_empty())
+}
+
+pub fn preserves_spaces(core: &Core, id: NodeId) -> bool {
+    !white_space(core, id).collapses()
 }
 
 pub fn is_blank_text(core: &Core, id: NodeId) -> bool {
@@ -513,7 +533,6 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
     };
     let mode = white_space(core, id);
     let mut out = collapse(text, mode);
-    let collapsed = out.clone();
     if mode.collapses() {
         let [starts_line, ends_line] = wrapped_edges(core, id);
         if out.starts_with(' ')
@@ -534,6 +553,30 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
         {
             out.pop();
         }
+        if let Some((_, units)) = core.letter_split(id).filter(|&(child, _)| {
+            tree.node(child)
+                .parent
+                .and_then(|pseudo| core.style(pseudo))
+                .is_some_and(|letter| letter.float != crate::style::Float::None)
+        }) {
+            let mut taken = 0;
+            let letters = text
+                .chars()
+                .take_while(|ch| {
+                    taken += ch.len_utf16() as u32;
+                    taken <= units
+                })
+                .filter(|ch| !ch.is_whitespace())
+                .count();
+            let after = out
+                .char_indices()
+                .filter(|&(_, ch)| !ch.is_whitespace())
+                .nth(letters.saturating_sub(1))
+                .map(|(at, ch)| at + ch.len_utf8());
+            if let Some(at) = after.filter(|&at| out[at..].starts_with(' ')) {
+                out.remove(at);
+            }
+        }
     }
     let Some(style) = tree.node(id).parent.and_then(|parent| core.style(parent)) else {
         return out;
@@ -546,18 +589,10 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
         if out.is_empty() {
             return out;
         }
-        let blank = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0c');
-        let mut kept: &str = text;
-        if collapsed.starts_with(' ') && !out.starts_with(' ') {
-            kept = kept.trim_start_matches(blank);
-        }
-        if collapsed.ends_with(' ') && !out.ends_with(' ') {
-            kept = kept.trim_end_matches(blank);
-        }
         let shown = if style.text_transform == TextTransform::None {
-            kept.to_owned()
+            text.to_owned()
         } else {
-            transform(kept, style.text_transform, word_start)
+            transform(text, style.text_transform, word_start)
         };
         return shown.chars().map(|_| mask).collect();
     }

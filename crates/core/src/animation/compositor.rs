@@ -188,6 +188,57 @@ impl Engine {
         Some((span, Key(entries)))
     }
 
+    pub fn plays_on_host(&self, id: NodeId, exported: impl Fn(u8) -> bool) -> bool {
+        let mut any = false;
+        for a in self
+            .animations
+            .iter()
+            .filter(|a| a.target == Some(id) && !a.removed)
+        {
+            if !moving(a) {
+                continue;
+            }
+            if a.rate < 0.0 || a.scroll.is_some() {
+                return false;
+            }
+            if !a
+                .properties()
+                .all(|name| group(name).is_some_and(&exported))
+            {
+                return false;
+            }
+            any = true;
+        }
+        any
+    }
+
+    pub fn next_due(&self, ids: &rustc_hash::FxHashSet<NodeId>) -> Option<f64> {
+        let now = self.time();
+        let mut due: Option<f64> = None;
+        for a in self.animations.iter().filter(|a| {
+            !a.removed && moving(a) && a.target.is_some_and(|target| ids.contains(&target))
+        }) {
+            let Some(start) = a.start_time else { continue };
+            let timing = &a.timing;
+            let local = (now - start) * a.rate;
+            let end = timing.end_time();
+            let boundary = if local < timing.delay {
+                timing.delay
+            } else if matches!(a.kind, super::Kind::Css { .. }) && timing.duration > 0.0 {
+                let position = (local - timing.delay) / timing.duration + timing.iteration_start;
+                timing.delay + (position.floor() + 1.0 - timing.iteration_start) * timing.duration
+            } else {
+                end
+            }
+            .min(end);
+            if boundary.is_finite() && boundary >= local {
+                let at = start + boundary / a.rate;
+                due = Some(due.map_or(at, |due: f64| due.min(at)));
+            }
+        }
+        due
+    }
+
     pub fn sampler<'a>(&'a mut self, id: NodeId, parent: &'a ComputedStyle) -> Option<Sampler<'a>> {
         let base = self.bases.get(&id)?.clone();
         Some(Sampler {

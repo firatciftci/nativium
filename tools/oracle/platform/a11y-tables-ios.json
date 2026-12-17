@@ -1,0 +1,52 @@
+{
+  "source": "Expected answers of UIAccessibilityContainerDataTable for these fixtures, derived from WebKit's WebAccessibilityObjectWrapperIOS.mm (accessibilityElementForRow:andColumn:, accessibilityRowRange, accessibilityColumnRange, accessibilityHeaderElements) and the HTML table model on main; XCUITest cannot query the protocol in Safari.",
+  "tables": {
+    "table": [
+      "table \"Table caption\" rows=3 columns=2",
+      "  row 0: \"Name\" | \"Count\"",
+      "  row 1: \"Apples\" | \"3\"",
+      "  row 2: \"Pears\" | \"5\"",
+      "  cell \"Name\" rows=0+1 columns=0+1",
+      "  cell \"Count\" rows=0+1 columns=1+1",
+      "  cell \"Apples\" rows=1+1 columns=0+1",
+      "  cell \"3\" rows=1+1 columns=1+1",
+      "  cell \"Pears\" rows=2+1 columns=0+1",
+      "  cell \"5\" rows=2+1 columns=1+1",
+      "  row 0 headers: ",
+      "  row 1 headers: ",
+      "  row 2 headers: ",
+      "  column 0 headers: \"Name\"",
+      "  column 1 headers: \"Count\"",
+      "table \"Grid\" rows=2 columns=2",
+      "  row 0: \"Col A\" | \"Col B\"",
+      "  row 1: \"Cell A\" | \"\"",
+      "  cell \"Col A\" rows=0+1 columns=0+1",
+      "  cell \"Col B\" rows=0+1 columns=1+1",
+      "  cell \"Cell A\" rows=1+1 columns=0+1",
+      "  cell \"\" rows=1+1 columns=1+1",
+      "  row 0 headers: ",
+      "  row 1 headers: ",
+      "  column 0 headers: \"Col A\"",
+      "  column 1 headers: \"Col B\""
+    ],
+    "spans": [
+      "table \"Spans\" rows=3 columns=3",
+      "  row 0: \"Region\" | \"Sales\" | \"Sales\"",
+      "  row 1: \"North\" | \"1\" | \"2\"",
+      "  row 2: \"North\" | \"3\" | \"4\"",
+      "  cell \"Region\" rows=0+1 columns=0+1",
+      "  cell \"Sales\" rows=0+1 columns=1+2",
+      "  cell \"North\" rows=1+2 columns=0+1",
+      "  cell \"1\" rows=1+1 columns=1+1",
+      "  cell \"2\" rows=1+1 columns=2+1",
+      "  cell \"3\" rows=2+1 columns=1+1",
+      "  cell \"4\" rows=2+1 columns=2+1",
+      "  row 0 headers: ",
+      "  row 1 headers: \"North\"",
+      "  row 2 headers: \"North\"",
+      "  column 0 headers: \"Region\"",
+      "  column 1 headers: \"Sales\"",
+      "  column 2 headers: \"Sales\""
+    ]
+  }
+}

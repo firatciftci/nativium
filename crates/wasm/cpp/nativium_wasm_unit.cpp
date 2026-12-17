@@ -29,12 +29,19 @@ class Borrowed final : public jsi::MutableBuffer {
   size_t size_;
 };
 
+thread_local facebook::hermes::IHermesSharedMemory *threadWaiters = nullptr;
+
 struct Context {
   SnWasmContext *wasm = nullptr;
   jsi::Runtime *runtime = nullptr;
+  facebook::hermes::IHermesSharedMemory *waiters = nullptr;
   std::optional<jsi::Function> callback;
 
-  ~Context() { sn_wasm_free(wasm); }
+  ~Context() {
+    if (threadWaiters == waiters)
+      threadWaiters = nullptr;
+    sn_wasm_free(wasm);
+  }
 };
 
 uint32_t callImport(void *user, uint32_t import, uint32_t base) {
@@ -111,11 +118,22 @@ jsi::Value text(jsi::Runtime &rt, SnWasmContext *wasm) {
   return jsi::String::createFromUtf8(rt, data, length);
 }
 
-jsi::Object create(jsi::Runtime &rt, jsi::Function callback) {
+int32_t waitAtomics(uint8_t *address, uint64_t expected, bool is64, double timeout) {
+  return threadWaiters == nullptr ? -1 : threadWaiters->waitAtomics(address, expected, is64, timeout);
+}
+
+int64_t notifyAtomics(uint8_t *address, uint32_t count) {
+  return threadWaiters == nullptr ? -1 : threadWaiters->notifyAtomics(address, count);
+}
+
+jsi::Object create(jsi::Runtime &rt, jsi::Function callback, bool canBlock) {
+  sn_wasm_set_waiters(waitAtomics, notifyAtomics);
   auto context = std::make_shared<Context>();
   context->runtime = &rt;
+  context->waiters = jsi::castInterface<facebook::hermes::IHermesSharedMemory>(&rt);
+  threadWaiters = context->waiters;
   context->callback = std::move(callback);
-  context->wasm = sn_wasm_new(callImport, context.get());
+  context->wasm = sn_wasm_new(callImport, context.get(), canBlock);
   jsi::Object host(rt);
   define(rt, host, "scratch", 0, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *, size_t) -> jsi::Value {
     size_t slots = 0;
@@ -155,13 +173,6 @@ jsi::Object create(jsi::Runtime &rt, jsi::Function callback) {
   });
   define(rt, host, "invoke", 2, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
     return jsi::Value(static_cast<double>(sn_wasm_invoke(wasm, whole(args, count, 0), whole(args, count, 1))));
-  });
-  define(rt, host, "invokeSuspendable", 2, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
-    return jsi::Value(static_cast<double>(sn_wasm_invoke_suspendable(wasm, whole(args, count, 0), whole(args, count, 1))));
-  });
-  define(rt, host, "resume", 4, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
-    return jsi::Value(static_cast<double>(
-        sn_wasm_resume(wasm, whole(args, count, 0), whole(args, count, 1), whole(args, count, 2), whole(args, count, 3))));
   });
   define(rt, host, "release", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
     sn_wasm_release(wasm, whole(args, count, 0));
@@ -314,7 +325,11 @@ extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *run
   define(rt, factory, "create", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
     if (count < 1 || !args[0].isObject() || !args[0].getObject(rt).isFunction(rt))
       throw jsi::JSError(rt, "expected an import callback");
-    return create(rt, args[0].getObject(rt).getFunction(rt));
+    return create(rt, args[0].getObject(rt).getFunction(rt), count < 2 || args[1].getBool());
   });
   *static_cast<jsi::Value *>(result) = std::move(factory);
+}
+
+extern "C" __attribute__((visibility("default"))) void sn_unit_set_cache_directory(const char *directory) {
+  sn_wasm_set_cache_directory((std::string(directory) + "/wasm").c_str());
 }

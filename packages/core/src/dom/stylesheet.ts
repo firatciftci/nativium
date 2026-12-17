@@ -1,5 +1,5 @@
 import * as cssom from "@acemir/cssom";
-import type { SNElement, SNNode } from "#renderer";
+import type { SNNode } from "#renderer";
 import {
   addStyle,
   beforeFlush,
@@ -10,6 +10,7 @@ import {
   scheduleFlush,
   slots,
   SNDocument,
+  SNElement,
   SNShadowRoot,
   watchSheetOwners,
 } from "#renderer";
@@ -17,9 +18,11 @@ import { internalFetch, isAllowedInline, isAllowedURL } from "#web/csp";
 import { dispatch, DOMException, Event, trust } from "#web/events";
 import { idl, illegal, unsupportedIndex } from "#web/idl";
 import { elementPolicies, nonceOf } from "./csp.ts";
+import { upgradeRules } from "./css-rules.ts";
 import {
   CSSStyleDeclaration,
   parseInMode,
+  POSITION_TRY_PROPERTIES,
   setParentRule,
   withProperties,
 } from "./style.ts";
@@ -96,6 +99,7 @@ const scopes = new Map<ScopeKey, Scope>();
 const stale = new Set<Scope>();
 const states = new WeakMap<object, SheetState>();
 const owners = new Map<SNElement, Owner>();
+const bundled = new Map<string, string>();
 const mediaOwners = new WeakMap<object, object>();
 const quiet = { depth: 0 };
 const installed = { isDone: false };
@@ -210,6 +214,29 @@ class RuleStyle extends CSSStyleDeclaration {
   }
 }
 
+class CSSPositionTryDescriptors extends RuleStyle {}
+
+function camelCase(name: string): string {
+  return name.replaceAll(/-([a-z])/g, (_, letter: string) =>
+    letter.toUpperCase(),
+  );
+}
+
+for (const name of POSITION_TRY_PROPERTIES) {
+  const keys = new Set([name, camelCase(name)]);
+  for (const key of keys)
+    Object.defineProperty(CSSPositionTryDescriptors.prototype, key, {
+      configurable: true,
+      enumerable: true,
+      get(this: CSSStyleDeclaration) {
+        return this.getPropertyValue(name);
+      },
+      set(this: CSSStyleDeclaration, value: unknown) {
+        this.setProperty(name, value == null ? "" : String(value));
+      },
+    });
+}
+
 class CSSStyleSheet extends cssom.CSSStyleSheet {
   override insertRule(
     ...args: Parameters<cssom.CSSStyleSheet["insertRule"]>
@@ -218,20 +245,12 @@ class CSSStyleSheet extends cssom.CSSStyleSheet {
   }
 
   override get cssRules(): cssom.CSSRuleList {
-    const state = stateOf(this);
-    if (!state.isOriginClean)
+    if (!stateOf(this).isOriginClean)
       throw new DOMException(
         "Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules",
         "SecurityError",
       );
-    const rules = super.cssRules;
-    if (!state.isParsed) {
-      state.isParsed = true;
-      quietly(() =>
-        cssom.parse(state.source, { styleSheet: this, cssRules: rules }),
-      );
-    }
-    return rules;
+    return parsedRules(this);
   }
 
   override get rules(): cssom.CSSRuleList {
@@ -256,6 +275,197 @@ class CSSStyleSheet extends cssom.CSSStyleSheet {
 }
 
 idl(CSSStyleSheet);
+
+function parsedRules(sheet: CSSStyleSheet): cssom.CSSRuleList {
+  const state = stateOf(sheet);
+  const rules: cssom.CSSRuleList = Reflect.get(
+    cssom.CSSStyleSheet.prototype,
+    "cssRules",
+    sheet,
+  );
+  if (!state.isParsed) {
+    state.isParsed = true;
+    quietly(() => {
+      cssom.parse(state.source, { styleSheet: sheet, cssRules: rules });
+      dropInvalidImports(sheet, rules);
+    });
+  }
+  return rules;
+}
+
+function isSupportedImport(rule: cssom.CSSImportRule): boolean {
+  const declaration = /^\s*([-\w]+)\s*:(.*)$/s.exec(rule.supportsText ?? "");
+  if (declaration == null) return true;
+  const css = Reflect.get(globalThis, "CSS") as
+    | { supports?: (name: string, value: string) => boolean }
+    | undefined;
+  return (
+    css?.supports?.(declaration[1] ?? "", (declaration[2] ?? "").trim()) ?? true
+  );
+}
+
+function dropInvalidImports(
+  sheet: CSSStyleSheet,
+  rules: cssom.CSSRuleList,
+): void {
+  let isLeading = Reflect.get(sheet, "__constructed") !== true;
+  for (let index = 0; index < rules.length; index++) {
+    const rule = rules[index];
+    if (rule instanceof cssom.CSSImportRule) {
+      if (isLeading && isSupportedImport(rule)) continue;
+      sheet.deleteRule(index);
+      index -= 1;
+    } else if (!(rule instanceof cssom.CSSLayerStatementRule))
+      isLeading = false;
+  }
+}
+
+const imported = new Map<string, string | null>();
+const importing = new Map<string, Promise<void>>();
+const importSheets = new WeakMap<cssom.CSSImportRule, CSSStyleSheet>();
+
+function topSheet(sheet: cssom.CSSStyleSheet): cssom.CSSStyleSheet {
+  let current = sheet;
+  while (current.ownerRule?.parentStyleSheet != null)
+    current = current.ownerRule.parentStyleSheet;
+  return current;
+}
+
+function importURL(rule: cssom.CSSImportRule): string | null {
+  const parent = rule.parentStyleSheet;
+  try {
+    return new URL(rule.href, parent?.href ?? document.baseURI).href;
+  } catch {
+    return null;
+  }
+}
+
+function startImport(url: string, owner: unknown): void {
+  if (imported.has(url) || importing.has(url)) return;
+  if (url.startsWith("data:") || bundled.has(url)) {
+    imported.set(url, bundled.get(url) ?? decodeData(url));
+    return;
+  }
+  if (
+    owner instanceof SNElement &&
+    !isAllowedURL(elementPolicies(owner), "style-src-elem", url, {
+      nonce: nonceOf(owner),
+    })
+  ) {
+    imported.set(url, null);
+    return;
+  }
+  const loading = (async () => {
+    try {
+      const response = await internalFetch(url);
+      imported.set(url, response.ok ? await response.text() : null);
+    } catch {
+      imported.set(url, null);
+    }
+    importing.delete(url);
+    for (const scope of scopes.values())
+      if (scope.owners.size > 0) markStale(scope);
+  })();
+  importing.set(url, loading);
+}
+
+function importSheet(rule: cssom.CSSImportRule): CSSStyleSheet | null {
+  const known = importSheets.get(rule);
+  if (known != null) return known;
+  const url = importURL(rule);
+  if (url == null) return null;
+  const parent = rule.parentStyleSheet;
+  startImport(
+    url,
+    parent == null ? null : Reflect.get(topSheet(parent), "__ownerNode"),
+  );
+  const source = imported.get(url);
+  if (source == null) return null;
+  const sheet = new CSSStyleSheet();
+  Reflect.set(sheet, "__constructed", false);
+  Reflect.set(sheet, "__href", url);
+  Reflect.set(sheet, "__ownerRule", rule);
+  Reflect.set(rule, "__styleSheet", sheet);
+  const state = stateOf(sheet);
+  state.source = source;
+  state.isParsed = false;
+  state.isOriginClean =
+    url.startsWith("data:") ||
+    new URL(url).origin === new URL(document.URL).origin;
+  importSheets.set(rule, sheet);
+  return sheet;
+}
+
+function importsOf(sheet: CSSStyleSheet): Array<cssom.CSSImportRule> {
+  if (!/@import/i.test(stateOf(sheet).source) && !stateOf(sheet).isDirty)
+    return [];
+  const found: Array<cssom.CSSImportRule> = [];
+  for (const rule of parsedRules(sheet)) {
+    if (rule instanceof cssom.CSSImportRule) found.push(rule);
+    else if (!(rule instanceof cssom.CSSLayerStatementRule)) break;
+  }
+  return found;
+}
+
+function supportsCondition(text: string): string {
+  return /^\s*[-\w]+\s*:/.test(text) ? `(${text})` : text;
+}
+
+function importedText(sheet: CSSStyleSheet, seen: Set<string>): string {
+  const parts: Array<string> = [];
+  for (const rule of importsOf(sheet)) {
+    const inner = importSheet(rule);
+    const url = inner?.href;
+    if (inner == null || url == null || seen.has(url)) continue;
+    let text = `${importedText(inner, new Set([...seen, url]))}\n${stateOf(inner).source}`;
+    if (rule.layerName != null)
+      text = `@layer${rule.layerName === "" ? "" : ` ${rule.layerName}`} {\n${text}\n}`;
+    if (rule.supportsText != null)
+      text = `@supports ${supportsCondition(rule.supportsText)} {\n${text}\n}`;
+    if (rule.media.mediaText !== "")
+      text = `@media ${rule.media.mediaText} {\n${text}\n}`;
+    parts.push(text);
+  }
+  return parts.join("\n");
+}
+
+function pendingImports(sheet: CSSStyleSheet): Array<Promise<void>> {
+  const pending: Array<Promise<void>> = [];
+  for (const rule of importsOf(sheet)) {
+    const inner = importSheet(rule);
+    const url = importURL(rule);
+    const loading = url == null ? undefined : importing.get(url);
+    if (loading != null) pending.push(loading);
+    else if (inner != null) pending.push(...pendingImports(inner));
+  }
+  return pending;
+}
+
+function hasFailedImport(sheet: CSSStyleSheet): boolean {
+  return importsOf(sheet).some((rule) => {
+    const inner = importSheet(rule);
+    return inner == null || hasFailedImport(inner);
+  });
+}
+
+function afterImports(
+  element: SNElement,
+  owner: Owner,
+  sheet: CSSStyleSheet,
+): void {
+  const pending = pendingImports(sheet);
+  if (pending.length > 0) {
+    void (async () => {
+      await Promise.all(pending);
+      afterImports(element, owner, sheet);
+    })();
+    return;
+  }
+  setTimeout(() => {
+    if (owners.get(element) === owner)
+      fire(element, hasFailedImport(sheet) ? "error" : "load");
+  }, 0);
+}
 
 const sheetScopes = new WeakMap<object, Scope>();
 const LIST = Symbol("StyleSheetList");
@@ -435,6 +645,20 @@ function setHidden(object: object, name: string, value: unknown): void {
   }
   fields[name] =
     name === "__cssRules" && Array.isArray(value) ? ruleList(value) : value;
+}
+
+function matchPositionTry(): void {
+  Object.defineProperty(cssom.CSSPositionTryRule.prototype, "__style", {
+    configurable: true,
+    get(this: object): unknown {
+      return hiddenFields.get(this)?.__style;
+    },
+    set(this: object, value: unknown) {
+      if (value instanceof RuleStyle)
+        Object.setPrototypeOf(value, CSSPositionTryDescriptors.prototype);
+      setHidden(this, "__style", value);
+    },
+  });
 }
 
 function hideFields(prototype: object, names: Array<string>): void {
@@ -662,6 +886,20 @@ function normalizeSelectors(): void {
   });
 }
 
+function lastDescriptors(text: string): string {
+  const open = text.indexOf("{");
+  if (open === -1) return text;
+  const body = text.slice(open + 1).replace(/;?\s*\}\s*$/, "");
+  const byName = new Map<string, string>();
+  for (const part of body.split(";")) {
+    const name = part.split(":", 1)[0]?.trim().toLowerCase() ?? "";
+    if (name === "") continue;
+    byName.delete(name);
+    byName.set(name, part.trim());
+  }
+  return `${text.slice(0, open + 1)} ${[...byName.values()].join("; ")};}`;
+}
+
 function closeLastDescriptor(): void {
   const prototype: object = cssom.CSSPropertyRule.prototype;
   const parse: unknown = Reflect.get(prototype, "parse");
@@ -670,7 +908,7 @@ function closeLastDescriptor(): void {
     parse: {
       configurable: true,
       value(this: object, text: string): unknown {
-        return Reflect.apply(parse, this, [text.replace(/;?\s*\}\s*$/, ";}")]);
+        return Reflect.apply(parse, this, [lastDescriptors(text)]);
       },
     },
   }) as object;
@@ -777,7 +1015,7 @@ function matchChromiumRuleErrors(): void {
       },
   );
   const grouping: unknown = Reflect.get(
-    Reflect.get(cssom, "CSSGroupingRule") as object,
+    Reflect.get(cssom, "CSSGroupingRule"),
     "prototype",
   );
   if (typeof grouping !== "object" || grouping === null) return;
@@ -847,6 +1085,18 @@ function setUp(): Record<string, unknown> {
   for (const prototype of [cssom.CSSRule.prototype, cssom.StyleSheet.prototype])
     hideFields(prototype, HIDDEN);
   hideFields(RuleStyle.prototype, ["__starts", "__ends"]);
+  hideFields(cssom.StyleSheet.prototype, ["disabled"]);
+  hideFields(cssom.CSSKeyframesRule.prototype, ["cssRules"]);
+  hideFields(cssom.CSSLayerBlockRule.prototype, ["name"]);
+  hideFields(cssom.CSSLayerStatementRule.prototype, ["nameList"]);
+  Object.defineProperty(cssom.CSSKeyframesRule.prototype, "length", {
+    configurable: true,
+    get(this: { cssRules: cssom.CSSRuleList }) {
+      return this.cssRules.length;
+    },
+  });
+  matchPositionTry();
+  Object.assign(globals, upgradeRules(edited));
   hideMediaLength();
   matchKeyframes();
   closeLastDescriptor();
@@ -857,6 +1107,7 @@ function setUp(): Record<string, unknown> {
     ["CSSRuleList", CSSRuleList],
     ["StyleSheetList", StyleSheetList],
     ["CSSStyleDeclaration", CSSStyleDeclaration],
+    ["CSSPositionTryDescriptors", CSSPositionTryDescriptors],
   ] as const) {
     Object.defineProperty(type, "name", { value: name });
     globals[name] = type;
@@ -908,14 +1159,28 @@ function coreText(sheet: CSSStyleSheet): string {
   const state = stateOf(sheet);
   if (state.isDirty) {
     state.isDirty = false;
-    state.source = Array.from(sheet.cssRules, (rule) => rule.cssText).join(
+    state.source = Array.from(parsedRules(sheet), (rule) => rule.cssText).join(
       "\n",
     );
   }
+  const imports = importedText(sheet, new Set());
+  const source = imports === "" ? state.source : `${imports}\n${state.source}`;
   const { mediaText } = sheet.media;
-  return mediaText === "" || state.source.trim() === ""
-    ? state.source
-    : `@media ${mediaText} {\n${state.source}\n}`;
+  const text =
+    mediaText === "" || source.trim() === ""
+      ? source
+      : `@media ${mediaText} {\n${source}\n}`;
+  const owner = scopeOwner(sheet, text);
+  return owner == null ? text : `@-sn-owner ${owner};\n${text}`;
+}
+
+function scopeOwner(sheet: CSSStyleSheet, text: string): number | null {
+  if (!/@scope/i.test(text)) return null;
+  const node: unknown = Reflect.get(topSheet(sheet), "__ownerNode");
+  if (!(node instanceof SNElement)) return null;
+  const parent = node.parentNode;
+  if (parent instanceof SNShadowRoot) return slots(parent.host).nodeId;
+  return parent instanceof SNElement ? slots(parent).nodeId : null;
 }
 
 function wantedSheets(
@@ -1053,12 +1318,13 @@ async function load(element: SNElement, owner: Owner): Promise<void> {
     })
   )
     return refuse(element, owner);
-  if (owner.key.startsWith("data:")) {
-    const source = decodeData(owner.key);
+  if (owner.key.startsWith("data:") || bundled.has(owner.key)) {
+    const source = bundled.get(owner.key) ?? decodeData(owner.key);
     if (source != null) loaded(element, owner, source);
     await Promise.resolve();
-    if (owners.get(element) === owner)
-      fire(element, source == null ? "error" : "load");
+    if (owners.get(element) !== owner) return;
+    if (owner.sheet == null) fire(element, "error");
+    else afterImports(element, owner, owner.sheet);
     return;
   }
   let source: string;
@@ -1073,7 +1339,14 @@ async function load(element: SNElement, owner: Owner): Promise<void> {
   }
   if (owners.get(element) !== owner) return;
   loaded(element, owner, source);
-  fire(element, "load");
+  if (owner.sheet != null) afterImports(element, owner, owner.sheet);
+}
+
+export function provideSheet(url: string, source: string): void {
+  bundled.set(url, source);
+  for (const [element, owner] of owners)
+    if (owner.key === url && slots(element).tag === "link")
+      loaded(element, owner, source);
 }
 
 function ownerChanged(element: SNElement): void {
@@ -1094,8 +1367,10 @@ function ownerChanged(element: SNElement): void {
         element,
         nonce: nonceOf(element),
       })
-    )
+    ) {
       owner.sheet = ownedSheet(element, scope, key, null);
+      afterImports(element, owner, owner.sheet);
+    }
   } else if (current.sheet != null) describe(current.sheet, element);
   scope.ordered = null;
   markStale(scope);

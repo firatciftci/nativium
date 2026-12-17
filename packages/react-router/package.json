@@ -26,9 +26,6 @@
     "@nativium/core": "workspace:*",
     "@nativium/vite": "workspace:*"
   },
-  "imports": {
-    "#*": "./src/*.ts"
-  },
   "files": [
     "src"
   ],
