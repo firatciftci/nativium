@@ -1,3 +1,4 @@
+import { hasFamily } from "#native/linked";
 import { permissionsChanged } from "#native/permissions";
 import type { PolicyList } from "./csp.ts";
 import type { NetworkReading } from "./device.native.ts";
@@ -497,7 +498,7 @@ export function installWorkerScope(): void {
   }
   installWebAssembly();
   const loadGPU = native.webgpu;
-  if (loadGPU != null) {
+  if (loadGPU != null && hasFamily("webgpu")) {
     const get = function (this: object): unknown {
       if (!navigators.has(this)) throw illegal();
       const webgpu = part("webgpu");
