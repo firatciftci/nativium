@@ -6,6 +6,7 @@ export type Family = {
   elements: Array<string>;
   contexts?: Array<string>;
   members?: Array<string>;
+  keys?: Array<string>;
   purposes: Array<{ permission: string; key: string }>;
   native: NativeConfig;
   units?: { ios?: string; android?: string; hasModules?: boolean };
@@ -187,6 +188,19 @@ export const FAMILIES: Array<Family> = [
     purposes: [],
     native: {},
     units: { android: "credentials" },
+  },
+  {
+    name: "biometrics",
+    globals: [],
+    members: ["authenticationSupported"],
+    keys: ["requireAuthentication"],
+    elements: [],
+    purposes: [{ permission: "biometrics", key: "NSFaceIDUsageDescription" }],
+    native: {
+      android: {
+        manifest: { permissions: ["android.permission.USE_BIOMETRIC"] },
+      },
+    },
   },
   {
     name: "background-sync",

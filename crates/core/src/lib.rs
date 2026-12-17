@@ -71,7 +71,7 @@ use layout::{Frame, Layout, LayoutState, RenderNode, SurfaceSpec};
 use style::{ComputedStyle, Display, Env, Reach, Styler};
 use taffy::style::Overflow;
 use text::TextMeasurer;
-use tree::{Element, HTML, Kind, NodeId, State, Tree};
+use tree::{Element, HTML, Kind, Namespace, NodeId, State, Tree};
 
 pub mod op {
     pub const CREATE_ELEMENT: u32 = 1;
@@ -513,6 +513,8 @@ pub struct Core {
     restructure: bool,
     redraw: rustc_hash::FxHashSet<NodeId>,
     ids_changed: bool,
+    metas_changed: bool,
+    theme_color: Option<values::Rgba>,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
     screen: Option<Env>,
@@ -626,6 +628,8 @@ impl Core {
             restructure: false,
             redraw: rustc_hash::FxHashSet::default(),
             ids_changed: false,
+            metas_changed: false,
+            theme_color: None,
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
             screen: None,
@@ -1042,6 +1046,53 @@ impl Core {
         })
     }
 
+    fn has_metas(&self, id: NodeId) -> bool {
+        self.subtree(id).iter().any(|&node| self.is_meta(node))
+    }
+
+    fn is_meta(&self, id: NodeId) -> bool {
+        self.tree
+            .element(id)
+            .is_some_and(|element| element.tag == "meta" && element.namespace == Namespace::Html)
+    }
+
+    fn scan_metas(&mut self) -> bool {
+        let mut schemes = Vec::new();
+        let mut theme = None;
+        let mut stack = vec![HTML];
+        while let Some(id) = stack.pop() {
+            let Some(element) = self.tree.element(id) else {
+                continue;
+            };
+            if self.is_meta(id)
+                && let Some(name) = element.attr("name")
+                && let Some(content) = element.attr("content")
+            {
+                if name.eq_ignore_ascii_case("color-scheme") {
+                    schemes.push(content);
+                } else if name.eq_ignore_ascii_case("theme-color")
+                    && theme.is_none()
+                    && element
+                        .attr("media")
+                        .is_none_or(|media| style::media_matches(media, &self.env))
+                {
+                    theme = match values::color(content, values::Rgba::BLACK, false) {
+                        Some(values::ColorValue::Rgba(color)) => Some(color),
+                        _ => None,
+                    };
+                }
+            }
+            let children: Vec<NodeId> = self.tree.dom_element_children(id).collect();
+            stack.extend(children.into_iter().rev());
+        }
+        self.theme_color = theme;
+        self.styler.set_page_scheme(schemes)
+    }
+
+    pub fn theme_color(&self) -> Option<values::Rgba> {
+        self.theme_color.filter(|color| color.a >= 1.0)
+    }
+
     fn vector_changed(&mut self, id: NodeId) {
         if let Some(root) = self.tree.get(id).and_then(|_| self.tree.svg_root(id)) {
             self.redraw.insert(root);
@@ -1111,6 +1162,7 @@ impl Core {
     pub fn set_env(&mut self, env: Env) {
         let old = std::mem::replace(&mut self.env, env);
         device::set_env(&env);
+        self.metas_changed = true;
         if old.scale != env.scale {
             self.drawings.clear();
             self.drawing_generation += 1;
@@ -1691,6 +1743,7 @@ impl Core {
                     };
                     for &id in &moved {
                         self.ids_changed |= self.has_ids(id);
+                        self.metas_changed |= self.has_metas(id);
                         if let Some(parent) = self.tree.node(id).parent {
                             self.position_changed(id);
                             self.a11y.mark(&self.tree, parent, false);
@@ -1731,6 +1784,7 @@ impl Core {
                     }
                     self.vector_changed(args[0]);
                     self.ids_changed |= self.has_ids(args[0]);
+                    self.metas_changed |= self.has_metas(args[0]);
                     let parent = self.tree.node(args[0]).parent;
                     let dom_parent = self.tree.dom_parent(args[0]);
                     if let Some(parent) = parent {
@@ -2186,6 +2240,10 @@ impl Core {
         if matches!(name, "id" | "for") {
             self.a11y.relink();
         }
+        if matches!(name, "name" | "content" | "media") && self.is_meta(id) {
+            self.metas_changed = true;
+            self.dirty = true;
+        }
         if !matches!(name, "class" | "style") && !name.starts_with("data-") {
             let subtree = matches!(
                 name,
@@ -2263,6 +2321,10 @@ impl Core {
     fn restyle(&mut self, defer: bool) {
         self.styles.ensure(&self.tree, None);
         self.restyle.ensure(&self.tree, 0);
+        if std::mem::take(&mut self.metas_changed) && self.scan_metas() {
+            self.full_restyle = true;
+            self.a11y.invalidate();
+        }
         let full = std::mem::take(&mut self.full_restyle);
         if full {
             self.styler.prepare(&self.env);

@@ -20,6 +20,7 @@ import type {
 } from "./headless-natives.ts";
 import type { HeadlessNotifications } from "./headless-notifications.ts";
 import type { HeadlessPush } from "./headless-push.ts";
+import type { HeadlessSecureStorage } from "./headless-secure-storage.ts";
 import type { HeadlessSensors } from "./headless-sensors.ts";
 import type { HeadlessSpeech } from "./headless-speech.ts";
 import type { Host, HostStorage } from "./host.ts";
@@ -456,6 +457,7 @@ class Headless {
 
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
+  readonly secureStorage: HeadlessSecureStorage;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
@@ -626,6 +628,7 @@ class Headless {
     this.push = web.push;
     this.mediaSession = web.mediaSession;
     this.audioSession = web.audioSession;
+    this.secureStorage = web.secureStorage;
     this.contacts = web.contacts;
     this.speech = web.speech;
     this.credentials = web.credentials;
@@ -954,6 +957,11 @@ class Headless {
   style(element: Element, property: string): string | null {
     this.settle();
     return this.core.computed(slots(own(element)).nodeId, property);
+  }
+
+  themeColor(): string | null {
+    this.settle();
+    return this.core.themeColor() ?? null;
   }
 
   tap(element: Element): void {
@@ -1396,6 +1404,7 @@ export type {
 } from "./headless-notifications.ts";
 export type { HeadlessPermissions } from "./headless-permissions.ts";
 export type { HeadlessPush } from "./headless-push.ts";
+export type { HeadlessSecureStorage } from "./headless-secure-storage.ts";
 export type {
   HeadlessSensorKind,
   HeadlessSensors,
