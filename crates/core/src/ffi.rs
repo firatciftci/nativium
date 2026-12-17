@@ -1745,7 +1745,7 @@ impl Frames {
         self.removed.clear();
         self.pieces.clear();
         self.stale.clear();
-        if core.rendering_held() {
+        if core.rendering_held() || core.is_updating() {
             return;
         }
         let changes = core.take_changes();
