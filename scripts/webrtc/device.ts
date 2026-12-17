@@ -15,6 +15,7 @@ import {
   answer,
   captureCamera,
   certificates,
+  cropCamera,
   dtmf,
   exchange,
   loopback,
@@ -259,6 +260,17 @@ try {
           (camera.labels ?? []).every((label) => label !== "")
         : camera.state === "prompt";
     results.push(["camera capture", isCamera]);
+    if (platform === "android") {
+      const crop = call(cropCamera);
+      process.stdout.write(`camera crop\n  ours ${JSON.stringify(crop)}\n`);
+      results.push([
+        "camera crop",
+        isDeepStrictEqual(crop, {
+          cropped: [300, 300, "crop-and-scale", 300, 300],
+          applied: [200, 200, "crop-and-scale", 200, 200],
+        }),
+      ]);
+    }
     if (platform === "android") peer = await androidChrome();
     results.push([`wpt ${matched}/${files.length}`, matched === files.length]);
     const browsers = new Set([reference, peer]);
