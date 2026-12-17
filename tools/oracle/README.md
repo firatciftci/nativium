@@ -82,6 +82,8 @@ node scripts/heavy.ts --device=sn-ios pnpm device-a11y
 
 Raw trees from both runs go to `ax-snapshot/build/raw/`.
 
+On Android, the comparison collapses each run of whitespace in an `EditText` value to one space and drops the whitespace at the end before it compares the value. Chrome builds the value of an editing host (an element with `contenteditable`) from its own line breaks, so it moves indentation to the end of the line above and leaves out the last newline, while the host keeps the line breaks that the DOM has. A word or character that differs still counts as a difference.
+
 ## Web gaps
 
 The oracle checks how supported features behave. To find the features that Nativium doesn't support yet, `pnpm web-gaps` reads every CSS, HTML, and web API feature from the W3C's specifications and MDN's compatibility data, and asks Chromium and Nativium which of them they have.
