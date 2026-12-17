@@ -42,6 +42,34 @@ Like a page in a browser, an app has an origin, which is `https://localhost` unl
 - Any other request to that origin goes to the network. If your code calls `fetch("/api/posts")`, set `origin` to the server that answers it.
 - A server on another origin has to allow yours with [CORS](network#the-app-has-an-origin).
 
+## Build variants
+
+To install a staging build next to the production one, give it its own app ID. `nativium build` and `nativium update` take Vite's `--mode`, a mode your config can read, which picks the `.env.[mode]` file that sets `import.meta.env`:
+
+```ts
+/// file: vite.config.ts
+export default defineConfig(({ mode }) => ({
+  plugins: [
+    nativium({
+      app:
+        mode === "staging"
+          ? {
+              name: "Todos Staging",
+              id: "com.example.todos.staging",
+              icon: "./icon-staging.png",
+            }
+          : { name: "Todos", id: "com.example.todos", icon: "./icon.png" },
+    }),
+  ],
+}));
+```
+
+```sh
+pnpm nativium build ios --mode staging
+```
+
+Without `--mode`, a build uses the `production` mode. Nuxt doesn't use Vite modes, so with Nuxt, `--mode` sets the environment name, which applies the `$env` overrides of `nuxt.config`. Because an update goes only to apps with the same ID, build each variant's update with its own mode.
+
 ## The web app manifest
 
 If your app has a web app manifest (`manifest.webmanifest`, `manifest.json`, or `site.webmanifest` in `static/` or `public/`), the build reads it, so the app on a phone gets the config your web app already uses.

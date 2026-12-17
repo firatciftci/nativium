@@ -170,12 +170,13 @@ async function dev(
 
 async function build(
   root: string,
-  { outDir }: { outDir: string | undefined },
+  { outDir, mode }: { outDir: string | undefined; mode: string | undefined },
 ): Promise<Build> {
   const astro = await loadAstro(root);
   const state: { value: Captured | null } = { value: null };
   await astro.build({
     root,
+    ...(mode != null && { mode }),
     logLevel: "warn",
     vite: {
       plugins: [
