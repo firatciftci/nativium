@@ -39,8 +39,6 @@ These are the ones you're most likely to see:
 - on Android, the `origin` in a passkey's `clientDataJSON` is `android:apk-key-hash:` followed by the hash of the app's signing key, not the page's origin, because Credential Manager reports native apps that way. Your server has to accept that origin too
 - when an async function has resumed after an `await`, its stack traces leave out the `at async` lines that Chromium adds for the async functions awaiting it
 - on iOS, a `PictureInPictureWindow` starts with an estimated size (60 percent of the screen's short side, at the video's aspect ratio), because iOS doesn't tell an app how big the window is. For Media Source Extensions and streams, the window fires `resize` with the real size once the video has rendered and iOS reports it. For other videos, the estimate stays
-- in an encoded transform, if you clone an `RTCEncodedAudioFrame` or `RTCEncodedVideoFrame` with `structuredClone()` or `postMessage()` after you write the frame to the transformer's `writable`, the clone throws a `DataCloneError` (as the spec requires), while Chromium still clones it. Clone a frame before you write it
-- once a camera, microphone, or Web Audio track has ended, `getSettings()` returns only `deviceId`, `groupId`, and `facingMode` (as the spec requires), while Chromium still reports the rest of the settings. Read the settings you need before you stop the track
 
 ## Intl
 

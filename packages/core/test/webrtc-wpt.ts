@@ -26,23 +26,12 @@ export const WEBRTC_SUBSET = SUBSET.filter((name) => !isEncoded(name));
 export const WEBRTC_ENCODED = SUBSET.filter((name) => isEncoded(name));
 const TIMEOUT = 20_000;
 const DIFFERENT = new Set([
-  "Receiver and sender read/write frames (inplace, audio).",
-  "Receiver and sender read/write frames (detach, audio).",
-  "Receiver and sender read/write frames (overwrite, audio).",
-  "Receiver and sender read/write frames (clone-frame, audio).",
-  "Receiver and sender read/write frames (inplace, video).",
-  "Receiver and sender read/write frames (detach, video).",
-  "Receiver and sender read/write frames (overwrite, video).",
-  "Receiver and sender read/write frames (clone-frame, video).",
   "video metadata: captureTime",
   "video passes through untransformed once the sender transform is cleared",
   "RTCEncodedVideoFrame clone works with buffer from a different window",
   "RTCEncodedVideoFrame copy c'tor works with buffer from a different window",
   "RTCEncodedAudioFrame clone works with buffer from a different window",
   "RTCEncodedAudioFrame copy c'tor works with buffer from a different window",
-  "getSettings() of an ended camera track only exposes inherent properties",
-  "getSettings() of an ended microphone track only exposes inherent properties",
-  "getSettings() of an ended WebAudio track only exposes inherent properties",
 ]);
 
 export function isKnownDifference(line: string): boolean {
