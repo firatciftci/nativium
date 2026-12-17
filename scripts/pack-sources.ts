@@ -1,5 +1,6 @@
 import {
   cpSync,
+  existsSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -41,7 +42,7 @@ const DEPENDENCIES = new Set([
   "optionalDependencies",
   "devDependencies",
 ]);
-const DROPPED = new Set([
+const SOURCE_ONLY = new Set([
   "publishConfig",
   "scripts",
   "imports",
@@ -105,7 +106,7 @@ function publishable(
 ): Manifest {
   const manifest: Manifest = { name: source.name, version: source.version };
   for (const [field, value] of Object.entries(source)) {
-    if (DROPPED.has(field)) continue;
+    if (SOURCE_ONLY.has(field)) continue;
     manifest[field] = DEPENDENCIES.has(field)
       ? resolved(
           value as Record<string, string>,
@@ -176,7 +177,9 @@ export function buildSource(
     directory,
   );
   const source = read(directory);
-  const extra = (source.files ?? []).filter((entry) => entry !== "src");
+  const extra = (source.files ?? []).filter(
+    (entry) => entry !== "src" && existsSync(path.join(directory, entry)),
+  );
   for (const entry of extra)
     cpSync(path.join(directory, entry), path.join(dist, entry), {
       recursive: true,
