@@ -98,7 +98,14 @@ it("links nothing for an app that uses no family", async () => {
   expect(app.linked.families).toEqual([]);
   const parts = readdirSync(path.join(app.bundle, "__nativium"));
   expect(parts).toContain("streams.js");
-  for (const name of ["recorder", "wasm", "webaudio", "webrtc"])
+  for (const name of [
+    "recorder",
+    "wasm",
+    "webaudio",
+    "webgl",
+    "webgpu",
+    "webrtc",
+  ])
     expect(parts).not.toContain(`${name}.js`);
   const { info, manifest, dependencies } = declarations(app);
   expect(dependencies).not.toContain("NativiumGeolocation");

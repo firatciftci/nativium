@@ -32,6 +32,7 @@ import {
   PLATFORMS,
   targets,
 } from "./devices.ts";
+import { doctor, report, system } from "./doctor.ts";
 import { DEV_APP, host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
@@ -50,6 +51,7 @@ import {
 import { findServer, recordServer } from "./servers.ts";
 import { rebuildCommand } from "./stamp.ts";
 import { artifact, submitAndroid, submitIos } from "./submit.ts";
+import { symbolicate } from "./symbolicate.ts";
 import { screenshot, verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
 
@@ -482,6 +484,29 @@ async function submit(
   return submitIos(upload, { key, issuer }, print);
 }
 
+async function checkSetup(
+  rest: Array<string>,
+  isJson: boolean,
+): Promise<number> {
+  const platforms = rest.filter(
+    (platform): platform is NativePlatform =>
+      platform === "ios" || platform === "android",
+  );
+  if (platforms.length !== rest.length)
+    throw new Error("usage: nativium doctor [ios] [android]");
+  const checks = await doctor(
+    system(),
+    platforms.length === 0 ? undefined : platforms,
+  );
+  const isOk = checks.every((check) => check.status !== "error");
+  process.stdout.write(
+    isJson
+      ? `${JSON.stringify({ ok: isOk, checks }, null, 2)}\n`
+      : report(checks),
+  );
+  return isOk ? 0 : 1;
+}
+
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -508,6 +533,9 @@ async function main(): Promise<number> {
       controller.close();
       return 0;
     }
+    case "doctor": {
+      return checkSetup(rest, values.json);
+    }
     case "drive": {
       const [op = "", ...args] = rest;
       await drive(op, args, values.on ?? [], values.out, values.port);
@@ -518,6 +546,7 @@ async function main(): Promise<number> {
         simulator: values.simulator,
         team: values.team,
         driver: values.driver,
+        mode: values.mode,
       });
       for (const output of outputs) print(output);
       return exit();
@@ -525,7 +554,13 @@ async function main(): Promise<number> {
     case "update": {
       if (values.key == null)
         throw new Error("usage: nativium update --key <file>");
-      print(await update(readFileSync(values.key, "utf8"), values.driver));
+      print(
+        await update(
+          readFileSync(values.key, "utf8"),
+          values.driver,
+          values.mode,
+        ),
+      );
       return exit();
     }
     case "submit": {
@@ -540,6 +575,12 @@ async function main(): Promise<number> {
           ui: values.ui,
         }),
       );
+      return 0;
+    }
+    case "symbolicate": {
+      const [file] = rest;
+      const stack = readFileSync(file ?? 0, "utf8");
+      process.stdout.write(symbolicate(stack, process.cwd()));
       return 0;
     }
     case "verify": {

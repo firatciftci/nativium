@@ -1,10 +1,11 @@
-import type { License } from "@nativium/core/internal/build";
-import { LICENSES } from "@nativium/core/internal/build";
+import type { License } from "@nativium/core/internal/output";
+import { LICENSES } from "@nativium/core/internal/output";
 import { spawnSync } from "cross-spawn";
 import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -171,11 +172,50 @@ export function stage(
   });
 }
 
+const IDENTIFIERS: Array<[string, RegExp]> = [
+  [
+    "Apache-2.0",
+    /apache(?:[\s-]|(?: software)? license,?\s+)(?:version\s+)?2/i,
+  ],
+  ["MIT", /\bmit\b|permission is hereby granted, free of charge/i],
+  ["BSD-3-Clause", /bsd.?3|3-clause|neither the name/i],
+  [
+    "BSD-2-Clause",
+    /bsd.?2|2-clause|redistribution and use in source and binary/i,
+  ],
+  ["ISC", /\bisc\b|permission to use, copy, modify, and\/or distribute/i],
+  ["MPL-2.0", /mozilla public license,?\s+(?:version\s+)?2/i],
+];
+
+export function licenseIdentifier(text: string): string | null {
+  return IDENTIFIERS.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
+}
+
+export function sourceLicense(
+  name: string,
+  version: string,
+  directory: string,
+): License {
+  const files = readdirSync(directory)
+    .filter((file) => /^(?:licen[cs]e|copying|notice)/i.test(file))
+    .toSorted((a, b) => a.localeCompare(b));
+  const text = files
+    .map((file) => readFileSync(path.join(directory, file), "utf8").trim())
+    .join("\n\n");
+  return {
+    name,
+    version,
+    identifier: licenseIdentifier(text) ?? "NOASSERTION",
+    text,
+  };
+}
+
 export function stageLicenses(
   bundle: string,
   target: string,
   platform: NativePlatform,
   units: Array<string>,
+  native: Array<License> = [],
 ): void {
   const licenses = hostLicenses(platform);
   const bundled = path.join(bundle, LICENSES);
@@ -184,6 +224,7 @@ export function stageLicenses(
     JSON.stringify([
       ...(licenses[""] ?? []),
       ...units.flatMap((unit) => licenses[unit] ?? []),
+      ...native,
       ...(existsSync(bundled)
         ? (JSON.parse(readFileSync(bundled, "utf8")) as Array<License>)
         : []),

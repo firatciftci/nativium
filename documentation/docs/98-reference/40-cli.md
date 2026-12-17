@@ -37,6 +37,18 @@ Options:
 
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
 
+## nativium doctor
+
+Checks that this computer can build and run Nativium apps: Node.js, Xcode, the iOS simulator runtime, a JDK, the Android SDK and NDK, adb, and running devices. For each problem, it prints the fix and exits with an error if a check fails. Name `ios` or `android` to check one platform.
+
+```sh
+nativium doctor [ios] [android]
+```
+
+Options:
+
+- `--json`: Prints the result as JSON, for scripts and agents.
+
 ## nativium drive
 
 Runs one driver operation on a connected device and prints the result.
@@ -64,6 +76,7 @@ Options:
 - `--simulator`: Builds for the iOS simulator instead of a device.
 - `--team <id>`: Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`. In `dev`, it signs the dev app for the iPhone you name with `--on`. Without it, `dev` takes `DEVELOPMENT_TEAM` from `native.ios.settings`, or else the only team with an Apple Development certificate in your keychain.
 - `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android.
+- `--mode <mode>`: Builds the app in this Vite mode instead of `production`, which picks the `.env.[mode]` file and what a config function sees as `mode` (with Nuxt, it sets the environment name).
 
 ## nativium update
 
@@ -77,6 +90,7 @@ Options:
 
 - `--key <file>`: `update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must match `updates.publicKey`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.
 - `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android.
+- `--mode <mode>`: Builds the app in this Vite mode instead of `production`, which picks the `.env.[mode]` file and what a config function sees as `mode` (with Nuxt, it sets the environment name).
 
 ## nativium submit
 
@@ -104,6 +118,14 @@ Options:
 - `--template <svelte|sveltekit|preact|react-router|tanstack-start|next|nuxt|astro>`: Picks the framework of the app (default: `svelte`).
 - `--tailwind`: Adds Tailwind CSS.
 - `--ui`: Adds `@nativium/ui`, whose custom elements (dialogs, sheets, menus, and more) use native controls on iOS and Android.
+
+## nativium symbolicate
+
+Maps a stack trace from a release app back to your source files and prints it. It reads the stack from the file or from standard input and maps it with the source maps that `nativium build` wrote to `dist/native`.
+
+```sh
+nativium symbolicate [file]
+```
 
 ## nativium verify
 

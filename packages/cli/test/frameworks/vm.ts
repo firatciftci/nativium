@@ -65,7 +65,7 @@ function served(folder: string): Served {
   return files;
 }
 
-async function runOnVm(file: string): Promise<Array<string>> {
+export async function runOnVm(file: string): Promise<Array<string>> {
   const { stdout } = await run(
     vm ?? "",
     [

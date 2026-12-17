@@ -282,9 +282,9 @@ public class NativiumView @JvmOverloads public constructor(
     prepare()
     val started = sinceLaunch()
     when (bundle) {
-      null -> host.run(context.assets, "main.hbc")
-      is BundleSource.Assets -> host.run(context.assets, "${bundle.root}/main.hbc")
-      is BundleSource.Folder -> bundle.open("main.hbc")?.let { host.evaluate(it, "$files/main.hbc") }
+      null -> host.run(context.assets, "main.hbc", MAIN_SCRIPT)
+      is BundleSource.Assets -> host.run(context.assets, "${bundle.root}/main.hbc", MAIN_SCRIPT)
+      is BundleSource.Folder -> bundle.open("main.hbc")?.let { host.evaluate(it, MAIN_SCRIPT) }
     }
     scriptSpan = started to sinceLaunch()
   }
@@ -1382,6 +1382,7 @@ public class NativiumView @JvmOverloads public constructor(
   private companion object {
     private const val TAG = "Nativium"
     private const val DEV_ENGINE = "nativium-dev:engine"
+    private const val MAIN_SCRIPT = "main.js"
     private const val HIGH_TEXT_CONTRAST = "high_text_contrast_enabled"
     private const val FLING_GRACE = 100L
     private const val POOL_LIMIT = 256

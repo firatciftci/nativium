@@ -93,7 +93,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     scale: Float,
   ) = nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, highContrast, safeArea[0], safeArea[1], safeArea[2], safeArea[3], scale)
 
-  fun run(assets: AssetManager, path: String) = nativeRun(handle, assets, path)
+  fun run(assets: AssetManager, path: String, url: String) = nativeRun(handle, assets, path, url)
 
   fun workerScript(url: String): ByteArray? = view.workerScript(url)
 
@@ -597,7 +597,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     left: Float,
     scale: Float,
   )
-  private external fun nativeRun(handle: Long, assets: AssetManager, path: String)
+  private external fun nativeRun(handle: Long, assets: AssetManager, path: String, url: String)
   private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)

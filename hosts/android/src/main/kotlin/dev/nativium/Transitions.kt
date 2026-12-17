@@ -3,6 +3,7 @@ package dev.nativium
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Picture
 import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.RectF
@@ -183,33 +184,44 @@ internal class Transitions(context: Context, private val root: NativiumView) {
   private fun capture(shot: Shot, dirty: RectF?) {
     val source: View = source(shot) ?: return
     if (source.width <= 0 || source.height <= 0) return
-    val reused = images[shot.image]?.takeIf { it.width == source.width && it.height == source.height }
+    if (dirty == null) {
+      val picture = Picture()
+      draw(shot, source, picture.beginRecording(source.width, source.height))
+      picture.endRecording()
+      show(shot, Bitmap.createBitmap(picture))
+      return
+    }
+    val reused = images[shot.image]?.takeIf { it.isMutable && it.width == source.width && it.height == source.height }
     val bitmap = reused ?: Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    if (dirty != null) {
-      val partial = reused != null && dirty !== FULL
-      val touched = if (partial) RectF(dirty).apply { lagging[shot.image]?.let { union(it) } } else null
-      val behind = samplers(touched, source)
-      if (behind.isEmpty) lagging.remove(shot.image) else lagging[shot.image] = behind
-      if (partial && touched != null) {
-        touched.union(behind)
-        val area = Rect(floor(touched.left).toInt() - 1, floor(touched.top).toInt() - 1, ceil(touched.right).toInt() + 1, ceil(touched.bottom).toInt() + 1)
-        if (!area.intersect(0, 0, bitmap.width, bitmap.height)) return
-        canvas.clipRect(area)
-        canvas.drawColor(0, PorterDuff.Mode.CLEAR)
-      } else {
-        bitmap.eraseColor(0)
-      }
-    } else {
-      reused?.eraseColor(0)
+    val partial = reused != null && dirty !== FULL
+    val touched = if (partial) RectF(dirty).apply { lagging[shot.image]?.let { union(it) } } else null
+    val behind = samplers(touched, source)
+    if (behind.isEmpty) lagging.remove(shot.image) else lagging[shot.image] = behind
+    if (partial && touched != null) {
+      touched.union(behind)
+      val area = Rect(floor(touched.left).toInt() - 1, floor(touched.top).toInt() - 1, ceil(touched.right).toInt() + 1, ceil(touched.bottom).toInt() + 1)
+      if (!area.intersect(0, 0, bitmap.width, bitmap.height)) return
+      canvas.clipRect(area)
+      canvas.drawColor(0, PorterDuff.Mode.CLEAR)
+    } else if (reused != null) {
+      bitmap.eraseColor(0)
     }
+    draw(shot, source, canvas)
+    show(shot, bitmap)
+  }
+
+  private fun draw(shot: Shot, source: View, canvas: Canvas) {
     val hidden = shot.exclude.mapNotNull { id -> root.nodeView(id)?.let { it to it.alpha } }
     for ((view, _) in hidden) view.alpha = 0f
     if (shot.opacity < 1f) {
-      canvas.saveLayerAlpha(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), (shot.opacity * 255).roundToInt())
+      canvas.saveLayerAlpha(0f, 0f, source.width.toFloat(), source.height.toFloat(), (shot.opacity * 255).roundToInt())
     }
     source.draw(canvas)
     for ((view, saved) in hidden) view.alpha = saved
+  }
+
+  private fun show(shot: Shot, bitmap: Bitmap) {
     images[shot.image] = bitmap
     viewers[shot.image]?.get()?.showSnapshot(bitmap)
   }

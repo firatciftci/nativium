@@ -3149,14 +3149,17 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetCacheDirectory(JNIE
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeRun(JNIEnv* env, jobject, jlong handle, jobject assets,
-                                                                  jstring path) {
+                                                                  jstring path, jstring sourceURL) {
   Host* host = from(handle);
   const char* name = env->GetStringUTFChars(path, nullptr);
   AAsset* asset = AAssetManager_open(AAssetManager_fromJava(env, assets), name, AASSET_MODE_BUFFER);
-  std::string url = name;
+  std::string file = name;
   env->ReleaseStringUTFChars(path, name);
+  const char* chars = env->GetStringUTFChars(sourceURL, nullptr);
+  std::string url = chars;
+  env->ReleaseStringUTFChars(sourceURL, chars);
   if (asset == nullptr) {
-    __android_log_print(ANDROID_LOG_ERROR, TAG, "missing asset %s", url.c_str());
+    __android_log_print(ANDROID_LOG_ERROR, TAG, "missing asset %s", file.c_str());
     return;
   }
   auto buffer = std::make_shared<AssetBuffer>(asset);
@@ -3166,7 +3169,7 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeRun(JNIEnv* env, jobje
   }
   const uint8_t* start = buffer->data();
   if (start == nullptr) {
-    __android_log_print(ANDROID_LOG_ERROR, TAG, "unreadable asset %s", url.c_str());
+    __android_log_print(ANDROID_LOG_ERROR, TAG, "unreadable asset %s", file.c_str());
     return;
   }
   host->evaluate(std::make_shared<Bytes>(std::vector<uint8_t>(start, start + buffer->size())), url);

@@ -42,6 +42,34 @@ Like a page in a browser, an app has an origin, which is `https://localhost` unl
 - Any other request to that origin goes to the network. If your code calls `fetch("/api/posts")`, set `origin` to the server that answers it.
 - A server on another origin has to allow yours with [CORS](network#the-app-has-an-origin).
 
+## Build variants
+
+To install a staging build next to the production one, give it its own app ID. `nativium build` and `nativium update` take Vite's `--mode`, a mode your config can read, which picks the `.env.[mode]` file that sets `import.meta.env`:
+
+```ts
+/// file: vite.config.ts
+export default defineConfig(({ mode }) => ({
+  plugins: [
+    nativium({
+      app:
+        mode === "staging"
+          ? {
+              name: "Todos Staging",
+              id: "com.example.todos.staging",
+              icon: "./icon-staging.png",
+            }
+          : { name: "Todos", id: "com.example.todos", icon: "./icon.png" },
+    }),
+  ],
+}));
+```
+
+```sh
+pnpm nativium build ios --mode staging
+```
+
+Without `--mode`, a build uses the `production` mode. Nuxt doesn't use Vite modes, so with Nuxt, `--mode` sets the environment name, which applies the `$env` overrides of `nuxt.config`. Because an update goes only to apps with the same ID, build each variant's update with its own mode.
+
 ## The web app manifest
 
 If your app has a web app manifest (`manifest.webmanifest`, `manifest.json`, or `site.webmanifest` in `static/` or `public/`), the build reads it, so the app on a phone gets the config your web app already uses.
@@ -132,7 +160,7 @@ On iOS, the app's `Info.plist` sets `ITSAppUsesNonExemptEncryption` to `false`, 
 
 ## Open-source licenses
 
-The build writes `licenses.json` next to your app's other files. It lists the npm packages in your bundle, which Vite's [`build.license`](https://vite.dev/config/build-options#build-license) collects. On iOS and Android, it also lists the native parts of Nativium that the app links: Nativium itself, Hermes, and the Rust crates of the engine, such as Taffy and Wasmtime. Each entry has the shape of Vite's license metadata:
+The build writes `licenses.json` next to your app's other files. It lists the npm packages in your bundle, which Vite's [`build.license`](https://vite.dev/config/build-options#build-license) collects. On iOS and Android, it also lists the native code the app links: Nativium itself, Hermes, the Rust crates of the engine (such as Taffy and Wasmtime), the video and audio codecs that recording and playback use, the Swift packages of the iOS app (such as Nuke), and the Maven libraries of the Android app. For a Maven library, the entry holds the license name and URL from the library's POM file instead of the full text, as Google's `oss-licenses-plugin` does. Each entry has the shape of Vite's license metadata:
 
 ```json
 {
@@ -151,6 +179,30 @@ const licenses = await response.json();
 ```
 
 To name the file differently on the web, set `build.license` in your Vite config. Native builds always write `licenses.json`, which dev servers don't serve.
+
+## Stack traces
+
+A release app runs Hermes bytecode, so `error.stack` gives each frame a bytecode address instead of a source line and column:
+
+```
+Error: empty name
+    at check (address at main.js:1:4821)
+```
+
+The build writes a source map beside each bytecode file in `dist/native`, with `main.hbc.map` for `main.js` and one map for each chunk in `__nativium/chunks`. Use `nativium symbolicate` to map a stack back to your source with these maps. Give it a file that holds the stack, or pipe the stack in:
+
+```sh
+pnpm nativium symbolicate stack.txt
+```
+
+```
+Error: empty name
+    at check (src/lib/check.ts:4:31)
+```
+
+Keep `dist/native` for every build you release, because only the maps from the build that made the app fit its addresses.
+
+To read these stacks in an error service, upload the maps with the service's own tool when you release. Upload each map under the name of the script that the frames show: `main.hbc.map` as the map of `main.js`, and a chunk's map as the map of the chunk's URL. In every frame the line is 1 and the column is the address.
 
 ## Over-the-air updates
 
