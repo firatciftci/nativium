@@ -86,7 +86,7 @@ These elements are not supported:
 
 These attributes and values are not supported:
 
-`drawable`, `<a hreftranslate>`, `<area shape="circle">`, `<area shape="default">`, `<area shape="poly">`, `<area shape="rect">`, `<iframe allow="web-share">`, `<img sizes="auto">`, `<link rel="expect">`, `<meta http-equiv="content-language">`, `<meta http-equiv="refresh">`, `<meta http-equiv="accept-ch">`, `<meta http-equiv="default-style">`, `<meta name="application-title">`, `<meta name="color-scheme">`, `<meta name="referrer">`, `<meta name="responsive-embedded-sizing">`, `<meta name="theme-color">`, `<object classid>`, `<table rules="none">`, `<table rules="groups">`, `<table rules="rows">`, `<table rules="all">`
+`drawable`, `<a hreftranslate>`, `<area shape="circle">`, `<area shape="default">`, `<area shape="poly">`, `<area shape="rect">`, `<iframe allow="web-share">`, `<img sizes="auto">`, `<link rel="expect">`, `<meta http-equiv="content-language">`, `<meta http-equiv="refresh">`, `<meta http-equiv="accept-ch">`, `<meta http-equiv="default-style">`, `<meta name="application-title">`, `<meta name="referrer">`, `<meta name="responsive-embedded-sizing">`, `<object classid>`, `<table rules="none">`, `<table rules="groups">`, `<table rules="rows">`, `<table rules="all">`
 
 ## SVG
 

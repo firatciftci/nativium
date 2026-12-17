@@ -29,6 +29,11 @@ export {
   permissionDetails,
   requestPermission,
 } from "./native/web-permissions.ts";
+export { SecureStorage, secureStorage } from "./native/web-secure-storage.ts";
+export type {
+  SecureStorageGetOptions,
+  SecureStorageSetOptions,
+} from "./native/web-secure-storage.ts";
 export { BundleUpdates, updates } from "./native/web-updates.ts";
 export type { BundleVersion } from "./native/web-updates.ts";
 

@@ -219,6 +219,9 @@ async function launchAndroid(
     "--es",
     "nativiumServer",
     url,
+    "--es",
+    "nativiumDevice",
+    device.name,
   ]);
 }
 

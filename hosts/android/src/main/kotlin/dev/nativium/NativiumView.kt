@@ -61,7 +61,7 @@ import okhttp3.Response
 @DevApi
 public class NativiumView @JvmOverloads public constructor(
   context: Context,
-  origin: String = context.packageName,
+  internal val origin: String = context.packageName,
   private val baseURL: String = "file:///android_asset/",
   url: String = baseURL,
   private val files: String? = null,
@@ -179,6 +179,9 @@ public class NativiumView @JvmOverloads public constructor(
   private var viewportWidth = -1
   private var viewportHeight = -1
   private var canvasColor = Color.WHITE
+  private var themeColor = 0
+  private var statusBarHeight = 0
+  private val themePaint = Paint()
   private var hidden = false
   private var drawn = false
   private var backDispatcher: OnBackPressedDispatcher? = null
@@ -532,6 +535,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun paste(id: Int, value: String): Boolean = host.action(id, "paste", value)
 
+  internal fun autofill(id: Int, value: String): Boolean = host.action(id, "setValue", value)
+
   internal fun nodeView(id: Int): NodeView? = views[id]
 
   internal val viewportView: View get() = viewport
@@ -773,11 +778,23 @@ public class NativiumView @JvmOverloads public constructor(
       canvasColor = canvas
       setBackgroundColor(canvas)
     }
+    val theme = host.themeColor()
+    if (themeColor != theme) {
+      themeColor = theme
+      themePaint.color = theme
+      invalidate()
+    }
     val window = (context as? Activity)?.window ?: return
     val isLight = Color.luminance(canvas) > 0.5f
+    val isStatusLight = if (theme == 0) isLight else Color.luminance(theme) > 0.5f
     val controller = WindowCompat.getInsetsController(window, this)
-    if (controller.isAppearanceLightStatusBars != isLight) controller.isAppearanceLightStatusBars = isLight
+    if (controller.isAppearanceLightStatusBars != isStatusLight) controller.isAppearanceLightStatusBars = isStatusLight
     if (controller.isAppearanceLightNavigationBars != isLight) controller.isAppearanceLightNavigationBars = isLight
+  }
+
+  override fun dispatchDraw(canvas: Canvas) {
+    super.dispatchDraw(canvas)
+    if (themeColor != 0 && statusBarHeight > 0) canvas.drawRect(0f, 0f, width.toFloat(), statusBarHeight.toFloat(), themePaint)
   }
 
   @SuppressLint("ClickableViewAccessibility")
@@ -1110,6 +1127,11 @@ public class NativiumView @JvmOverloads public constructor(
     if (!next.contentEquals(safeArea)) {
       safeArea = next
       if (viewportWidth >= 0) updateEnv(viewportWidth, viewportHeight)
+    }
+    val status = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+    if (status != statusBarHeight) {
+      statusBarHeight = status
+      invalidate()
     }
     val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
     if (ime == keyboardInset) return
