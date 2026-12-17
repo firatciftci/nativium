@@ -53,6 +53,8 @@ While moving them, we found that a part's own modules could also end up in the m
 
 For the counter, `main.hbc` went from 3.33 MB to 2.94 MB. The app as a whole shrank only a little, to 19.11 MB installed on iOS and 20.30 MB for the arm64 APK, because the parts still ship (xpath 0.09 MB, indexeddb 0.12 MB, and canvas 0.06 MB). The counter's gain is less bytecode to load at launch.
 
+At launch on `sn-android-28` (three rounds of five launches each, before and after the split), the Hermes heap after `main.hbc` runs dropped from 4.67 MB to 4.22 MB in every launch. The median time to evaluate the script fell from 96 ms to 73 ms. Total PSS at launch shrank from 50.9 MB to 49.7 MB. The median time to the first frame fell from 357 ms to 320 ms, but it varies by more than that between rounds on the emulator.
+
 We measured building the whole core at opt-level s and didn't take it. The benchmark laid out 600 cards that use flex, grid, text, and selectors, on the Mac, in three alternating rounds of five runs each. At opt-level 3 the first style, layout, and commit took 56 ms, a restyle took 57 ms, and a relayout after a width change took 27 ms. At s they took 68 ms, 69 ms, and 32 ms, which is about 20% slower. In exchange, s makes the binary 15% smaller (0.97 MB of `libnativium.so` on arm64). The core stays at opt-level 3; only the cold crates build at s.
 
 ### 2026-12-17: Memory under pressure beside the native twins
