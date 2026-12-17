@@ -63,6 +63,16 @@ const INSTALLS: Array<{ stamp: string; files: Array<[string, string]> }> = [
   },
 ];
 
+const CDP_INSTALL = {
+  stamp: "hosts/ios/Frameworks/hermes-cdp/KEY",
+  files: [
+    [
+      "ios/hermesvm.xcframework",
+      "hosts/ios/Frameworks/hermes-cdp/hermesvm.xcframework",
+    ],
+  ] as Array<[string, string]>,
+};
+
 const COMPILERS = [
   {
     name: "linux",
@@ -146,30 +156,48 @@ export function hermesKey(checkout = root): string {
   return `${VERSION}-${hash.digest("hex").slice(0, 12)}`;
 }
 
+export function cdpKey(checkout = root): string {
+  return `${hermesKey(checkout)}-cdp`;
+}
+
 function artifacts(): string {
   return path.join(cache, hermesKey());
+}
+
+function copyInstall(
+  checkout: string,
+  out: string,
+  key: string,
+  { stamp, files }: { stamp: string; files: Array<[string, string]> },
+): void {
+  const stampPath = path.join(checkout, stamp);
+  if (existsSync(stampPath) && readFileSync(stampPath, "utf8") === key) return;
+  for (const [from, to] of files) {
+    const target = path.join(checkout, to);
+    rmSync(target, { recursive: true, force: true });
+    mkdirSync(path.dirname(target), { recursive: true });
+    cpSync(path.join(out, from), target, { recursive: true });
+  }
+  writeFileSync(stampPath, key);
 }
 
 export function installHermes(checkout = root, directory = cache): void {
   const key = hermesKey(checkout);
   const out = path.join(directory, key);
-  for (const { stamp, files } of INSTALLS) {
-    const stampPath = path.join(checkout, stamp);
+  for (const install of INSTALLS) {
+    const stampPath = path.join(checkout, install.stamp);
     if (existsSync(stampPath) && readFileSync(stampPath, "utf8") === key)
       continue;
     if (!existsSync(path.join(out, "DONE")))
       throw new Error(`Hermes ${key} isn't built yet; run pnpm hermes`);
-    for (const [from, to] of files) {
-      const target = path.join(checkout, to);
-      rmSync(target, { recursive: true, force: true });
-      mkdirSync(path.dirname(target), { recursive: true });
-      cpSync(path.join(out, from), target, { recursive: true });
-    }
-    writeFileSync(stampPath, key);
+    copyInstall(checkout, out, key, install);
   }
+  const cdp = path.join(directory, cdpKey(checkout));
+  if (existsSync(path.join(cdp, "DONE")))
+    copyInstall(checkout, cdp, cdpKey(checkout), CDP_INSTALL);
 }
 
-const KEY = /^\d+\.\d+\.\d+-[0-9a-f]{12}$/;
+const KEY = /^\d+\.\d+\.\d+-[0-9a-f]{12}(?:-cdp)?$/;
 export const DEVICE_SYMBOLS = "ios/hermesvm.framework.dSYM";
 const KEPT = 3;
 const UNFINISHED_AGE = 24 * 60 * 60 * 1000;
@@ -189,7 +217,8 @@ function keysInUse(): Set<string> {
   for (const checkout of worktrees()) {
     if (!existsSync(checkout)) continue;
     keys.add(hermesKey(checkout));
-    for (const { stamp } of INSTALLS) {
+    keys.add(cdpKey(checkout));
+    for (const { stamp } of [...INSTALLS, CDP_INSTALL]) {
       const stampPath = path.join(checkout, stamp);
       if (existsSync(stampPath)) keys.add(readFileSync(stampPath, "utf8"));
     }
@@ -371,63 +400,96 @@ function checkBytecode(hermesc: string): void {
   );
 }
 
-function buildApple(out: string): void {
+function hostCompilers(): string {
   const host = path.join(builds, "host");
   cmake(host, {
     JSI_DIR: path.join(source, "API", "jsi"),
     CMAKE_BUILD_TYPE: "Release",
   });
   run("cmake", ["--build", host, "--target", "hermesc", "-j", JOBS]);
+  return host;
+}
 
-  for (const { platform, archs, target } of SLICES) {
-    const build = path.join(builds, platform);
-    cmake(build, {
-      HERMES_APPLE_TARGET_PLATFORM: platform,
-      CMAKE_OSX_ARCHITECTURES: archs,
-      CMAKE_OSX_DEPLOYMENT_TARGET: target,
-      HERMES_ENABLE_DEBUGGER: "false",
-      HERMES_ENABLE_INTL: "true",
-      HERMES_ENABLE_LIBFUZZER: "false",
-      HERMES_ENABLE_FUZZILLI: "false",
-      HERMES_ENABLE_TEST_SUITE: "false",
-      HERMES_ENABLE_BITCODE: "false",
-      HERMES_BUILD_APPLE_FRAMEWORK: "true",
-      HERMES_BUILD_SHARED_JSI: "false",
-      CMAKE_CXX_FLAGS: "-gdwarf",
-      CMAKE_C_FLAGS: "-gdwarf",
-      IMPORT_HOST_COMPILERS: path.join(host, "ImportHostCompilers.cmake"),
-      JSI_DIR: path.join(source, "API", "jsi"),
-      HERMES_RELEASE_VERSION: VERSION,
-      CMAKE_BUILD_TYPE: "MinSizeRel",
-    });
-    const targets =
-      platform === "macosx" ? ["hermesvm", "hermesc", "hermes"] : ["hermesvm"];
-    run("cmake", ["--build", build, "--target", ...targets, "-j", JOBS]);
-  }
+function appleSlice(
+  host: string,
+  { platform, archs, target }: (typeof SLICES)[number],
+  isDebugger: boolean,
+): string {
+  const build = path.join(builds, isDebugger ? `${platform}-cdp` : platform);
+  cmake(build, {
+    HERMES_APPLE_TARGET_PLATFORM: platform,
+    CMAKE_OSX_ARCHITECTURES: archs,
+    CMAKE_OSX_DEPLOYMENT_TARGET: target,
+    HERMES_ENABLE_DEBUGGER: String(isDebugger),
+    HERMES_ENABLE_INTL: "true",
+    HERMES_ENABLE_LIBFUZZER: "false",
+    HERMES_ENABLE_FUZZILLI: "false",
+    HERMES_ENABLE_TEST_SUITE: "false",
+    HERMES_ENABLE_BITCODE: "false",
+    HERMES_BUILD_APPLE_FRAMEWORK: "true",
+    HERMES_BUILD_SHARED_JSI: "false",
+    CMAKE_CXX_FLAGS: "-gdwarf",
+    CMAKE_C_FLAGS: "-gdwarf",
+    IMPORT_HOST_COMPILERS: path.join(host, "ImportHostCompilers.cmake"),
+    JSI_DIR: path.join(source, "API", "jsi"),
+    HERMES_RELEASE_VERSION: VERSION,
+    CMAKE_BUILD_TYPE: "MinSizeRel",
+  });
+  return build;
+}
 
+function iosFramework(out: string, device: string, simulator: string): void {
   rmSync(path.join(out, "ios"), { recursive: true, force: true });
-  rmSync(path.join(out, "macos"), { recursive: true, force: true });
-  const device = path.join(out, "ios", "device", "hermesvm.framework");
-  cpSync(path.join(builds, "iphoneos", "lib", "hermesvm.framework"), device, {
+  const framework = path.join(out, "ios", "device", "hermesvm.framework");
+  cpSync(path.join(builds, device, "lib", "hermesvm.framework"), framework, {
     recursive: true,
     verbatimSymlinks: true,
   });
   run("dsymutil", [
-    path.join(device, "hermesvm"),
+    path.join(framework, "hermesvm"),
     "-o",
     path.join(out, DEVICE_SYMBOLS),
   ]);
-  run("strip", ["-x", path.join(device, "hermesvm")]);
+  run("strip", ["-x", path.join(framework, "hermesvm")]);
   run("xcodebuild", [
     "-create-xcframework",
     "-framework",
-    device,
+    framework,
     "-framework",
-    path.join(builds, "iphonesimulator", "lib", "hermesvm.framework"),
+    path.join(builds, simulator, "lib", "hermesvm.framework"),
     "-output",
     path.join(out, "ios", "hermesvm.xcframework"),
   ]);
-  rmSync(path.dirname(device), { recursive: true, force: true });
+  rmSync(path.dirname(framework), { recursive: true, force: true });
+}
+
+function buildCdp(): void {
+  const out = path.join(cache, cdpKey());
+  if (existsSync(path.join(out, "DONE"))) return;
+  prepareSource();
+  const host = hostCompilers();
+  for (const slice of SLICES) {
+    if (slice.platform === "macosx") continue;
+    const build = appleSlice(host, slice, true);
+    run("cmake", ["--build", build, "--target", "hermesvm", "-j", JOBS]);
+  }
+  iosFramework(out, "iphoneos-cdp", "iphonesimulator-cdp");
+  writeFileSync(path.join(out, "DONE"), `${cdpKey()}\n`);
+}
+
+function buildApple(out: string): void {
+  const host = hostCompilers();
+  for (const slice of SLICES) {
+    const build = appleSlice(host, slice, false);
+    const targets =
+      slice.platform === "macosx"
+        ? ["hermesvm", "hermesc", "hermes"]
+        : ["hermesvm"];
+    run("cmake", ["--build", build, "--target", ...targets, "-j", JOBS]);
+  }
+
+  rmSync(path.join(out, "macos"), { recursive: true, force: true });
+  iosFramework(out, "iphoneos", "iphonesimulator");
   const include = path.join(out, "ios", "include");
   for (const [from, to] of [
     ["public/hermes/Public", "hermes/Public"],
@@ -577,6 +639,11 @@ if (import.meta.main) {
       buildAndroid(artifacts());
       break;
     }
+    case "cdp": {
+      buildCdp();
+      installAndPrune();
+      break;
+    }
     case "install": {
       installAndPrune();
       break;
@@ -588,7 +655,7 @@ if (import.meta.main) {
         process.stdout.write(`Hermes ${hermesKey()}: ${artifacts()}\n`);
       } else
         throw new Error(
-          `unknown command ${command}; run scripts/hermes.ts to build, or scripts/hermes.ts install, compilers, android, or check <hermesc>`,
+          `unknown command ${command}; run scripts/hermes.ts to build, or scripts/hermes.ts install, cdp, compilers, android, or check <hermesc>`,
         );
     }
   }

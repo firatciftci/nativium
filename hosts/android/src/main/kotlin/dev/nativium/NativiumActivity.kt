@@ -101,6 +101,7 @@ public open class NativiumActivity : ComponentActivity() {
           Clients.http(this),
           hub,
           onMessage = next::receive,
+          onInspect = next::inspect,
           onDrop = { reason ->
             Log.w(TAG, "the hub at $hub is unreachable ($reason)")
             main.postDelayed({ if (next === prerenders.active) load(next.url) }, RETRY)
@@ -108,6 +109,7 @@ public open class NativiumActivity : ComponentActivity() {
         )
       sockets[next] = connection
       next.onSend = connection::send
+      next.onInspected = connection::sendNow
     }
     return next
   }

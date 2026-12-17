@@ -228,7 +228,7 @@ export class Objects {
         };
       } catch {}
     }
-    const objectId = String(++this.nextId);
+    const objectId = `js:${++this.nextId}`;
     this.values.set(objectId, value);
     if (options.group != null) {
       const group = this.groups.get(options.group) ?? new Set<string>();

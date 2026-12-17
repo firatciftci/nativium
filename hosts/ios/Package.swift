@@ -11,6 +11,8 @@ let optional = ["NativiumAudio", "NativiumGPU", "NativiumRecorder", "NativiumWas
   FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/\($0).xcframework")
 }
 
+let cdp = FileManager.default.fileExists(atPath: Context.packageDirectory + "/CDP")
+
 let package = Package(
   name: "Nativium",
   platforms: [.iOS(.v26)],
@@ -26,14 +28,17 @@ let package = Package(
   ],
   targets: [
     .binaryTarget(name: "NativiumCore", path: "Frameworks/NativiumCore.xcframework"),
-    .binaryTarget(name: "hermesvm", path: "Frameworks/hermesvm.xcframework"),
+    .binaryTarget(
+      name: "hermesvm",
+      path: cdp ? "Frameworks/hermes-cdp/hermesvm.xcframework" : "Frameworks/hermesvm.xcframework"
+    ),
     .binaryTarget(name: "NativiumGL", path: "Frameworks/NativiumGL.xcframework"),
     .target(name: "NativiumCrypto"),
     .target(
       name: "NativiumEngine",
       dependencies: ["NativiumCore", "NativiumCrypto", "hermesvm"],
       cSettings: [.define("SN_TOUCHES", .when(configuration: .debug))],
-      cxxSettings: [.headerSearchPath("../../Frameworks/hermes/include")],
+      cxxSettings: [.headerSearchPath("../../Frameworks/hermes/include")] + (cdp ? [.define("NATIVIUM_CDP")] : []),
       linkerSettings: [.linkedFramework("Security"), .linkedLibrary("compression"), .linkedLibrary("icucore")]
     ),
     .target(

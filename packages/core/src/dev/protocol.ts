@@ -2,6 +2,7 @@ import type { HostEnv } from "#host";
 
 export const HUB_PATH = "/__nativium";
 export const INSPECTOR_PATH = "/__nativium/inspector";
+export const SOURCE_MAP_PATH = "/__nativium/map";
 export const CLIENT_PATH = "/__nativium/client.js";
 export const RELEASE_DRIVER = Symbol.for("nativium.driver");
 
