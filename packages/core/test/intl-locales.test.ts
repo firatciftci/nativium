@@ -93,6 +93,7 @@ async function withHost(
   languages: Array<string>,
   intlData: (kind: string, locale: string, request: string) => string,
   run: () => void,
+  platform?: string,
 ): Promise<void> {
   const saved = Object.getOwnPropertyDescriptor(Intl, "DateTimeFormat");
   const toLocaleString = Object.getOwnPropertyDescriptor(
@@ -103,7 +104,7 @@ async function withHost(
   const file = path.join(directory, "intl.mjs");
   writeFileSync(file, await intlSource(["en"]));
   try {
-    Reflect.set(globalThis, "__nativium", { languages, intlData });
+    Reflect.set(globalThis, "__nativium", { languages, intlData, platform });
     Object.defineProperty(Intl, "DateTimeFormat", {
       value: deficient(),
       writable: true,
@@ -418,6 +419,224 @@ it("takes time zone offsets from the platform instead of bundled zone data", asy
           timeZoneName: "shortOffset",
         }).format(0),
       ).toBe("1/1/1970, GMT");
+    },
+  );
+}, 60_000);
+
+const STEMS = [..."甲乙丙丁戊己庚辛壬癸"];
+const BRANCHES = [..."子丑寅卯辰巳午未申酉戌亥"];
+const CHINESE_DAYS = [
+  "初一",
+  "初二",
+  "初三",
+  "初四",
+  "初五",
+  "初六",
+  "初七",
+  "初八",
+  "初九",
+  "初十",
+  "十一",
+  "十二",
+  "十三",
+  "十四",
+  "十五",
+  "十六",
+  "十七",
+  "十八",
+  "十九",
+  "二十",
+  "廿一",
+  "廿二",
+  "廿三",
+  "廿四",
+  "廿五",
+  "廿六",
+  "廿七",
+  "廿八",
+  "廿九",
+  "三十",
+];
+
+function safariCalendar(
+  tag: string,
+  calendar: string,
+  facts: ReturnType<typeof factsFrom>,
+): object {
+  if (calendar === "iso8601")
+    return {
+      ...facts,
+      dateStyles: { ...facts.dateStyles, short: "y-MM-dd" },
+      timeStyles: {
+        full: "HH:mm:ss zzzz",
+        long: "HH:mm:ss z",
+        medium: "HH:mm:ss",
+        short: "HH:mm",
+      },
+      formats: { ...facts.formats, Gy: "G y" },
+    };
+  if (calendar === "buddhist")
+    return { ...facts, eras: [["BE"], ["BE"], ["仏暦"]] };
+  if (calendar === "islamic-tbla")
+    return {
+      ...facts,
+      eras: [["AH"], ["AH"], ["Anno Hegirae"]],
+      dateStyles: { ...facts.dateStyles, long: "MMMM d, y G" },
+      months: [0, 1, 2].map(() => [
+        "Muharram",
+        "Safar",
+        "Rabiʻ I",
+        "Rabiʻ II",
+        "Jumada I",
+        "Jumada II",
+        "Rajab",
+        "Shaʻban",
+        "Ramadan",
+        "Shawwal",
+        "Dhuʻl-Qiʻdah",
+        "Dhuʻl-Hijjah",
+      ]),
+    };
+  if (calendar === "chinese" && tag.split("-", 1)[0] === "zh")
+    return {
+      ...facts,
+      eras: [["0"], ["0"], ["0"]],
+      dateStyles: { ...facts.dateStyles, long: "rU年MMMddd" },
+      months: [0, 1, 2].map(() => [
+        "正月",
+        "二月",
+        "三月",
+        "四月",
+        "五月",
+        "六月",
+        "七月",
+        "八月",
+        "九月",
+        "十月",
+        "冬月",
+        "腊月",
+      ]),
+      yearNames: Array.from(
+        { length: 60 },
+        (_, index) => `${STEMS[index % 10]}${BRANCHES[index % 12]}`,
+      ),
+      days: {
+        d: Array.from({ length: 30 }, (_, index) => String(index + 1)),
+        ddd: CHINESE_DAYS,
+      },
+    };
+  return facts;
+}
+
+const CALENDAR_DATES: Record<string, Array<number>> = {
+  buddhist: [0, 2569, 11, 10, 4],
+  chinese: [78, 43, 9, 21, 4, 0, 9, 2026],
+  "islamic-tbla": [0, 1448, 5, 20, 4],
+};
+
+function inUtc(
+  tag: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(tag, { ...options, timeZone: "UTC" });
+}
+
+it("formats non-Gregorian calendars as Safari does on iOS", async () => {
+  const requested: Array<string> = [];
+  await withHost(
+    ["en-US"],
+    (kind, tag, request) => {
+      const parsed = JSON.parse(request) as {
+        calendar?: string;
+        skeletons: Array<string>;
+      };
+      if (kind === "calendarDate")
+        return JSON.stringify(CALENDAR_DATES[parsed.calendar ?? ""] ?? []);
+      if (kind !== "DateTimeFormat") return "";
+      requested.push(parsed.calendar ?? "");
+      const facts = factsFrom(rawDate(tag.split("-", 1)[0] ?? tag), parsed);
+      return JSON.stringify(
+        parsed.calendar == null
+          ? facts
+          : safariCalendar(tag, parsed.calendar, facts),
+      );
+    },
+    () => {
+      expect(
+        inUtc("en-u-ca-iso8601", {
+          dateStyle: "short",
+          timeStyle: "short",
+        }).format(DATE),
+      ).toBe("2026-12-10, 09:30");
+      expect(
+        inUtc("ja-u-ca-iso8601", { era: "short", year: "numeric" }).format(
+          DATE,
+        ),
+      ).toBe("西暦 2026");
+      expect(
+        inUtc("ja-u-ca-buddhist", { era: "short", year: "numeric" }).format(
+          DATE,
+        ),
+      ).toBe("BE2569年");
+      expect(inUtc("zh-u-ca-chinese", { dateStyle: "long" }).format(DATE)).toBe(
+        "2026丙午年十月廿一",
+      );
+      const islamic = inUtc("en-u-ca-islamic", { dateStyle: "long" });
+      expect(islamic.resolvedOptions().calendar).toBe("islamic-tbla");
+      expect(islamic.format(DATE)).toBe("Jumada II 20, 1448 AH");
+      expect(requested).toContain("islamic-tbla");
+    },
+    "ios",
+  );
+}, 60_000);
+
+it("formats the ISO 8601 calendar as Chromium does", async () => {
+  const locales = ["en", "de", "ja", "ko", "hi"];
+  const probes = PROBES.filter((options) => options.era == null);
+  const expected = locales.flatMap((locale) =>
+    probes.map((options) =>
+      chromium(
+        new Intl.DateTimeFormat(`${locale}-u-ca-iso8601`, {
+          ...options,
+          timeZone: "UTC",
+        }).format(DATE),
+      ),
+    ),
+  );
+  await withHost(
+    ["en-US"],
+    (kind, tag, request) => {
+      const raw = rawDate(tag.split("-", 1)[0] ?? tag);
+      const parsed = JSON.parse(request) as {
+        skeletons: Array<string>;
+        zone: string;
+      };
+      if (kind === "zone")
+        return JSON.stringify(raw.timeZoneName[parsed.zone] ?? null);
+      return kind === "DateTimeFormat"
+        ? JSON.stringify(factsFrom(raw, parsed))
+        : "";
+    },
+    () => {
+      expect(
+        locales.flatMap((locale) =>
+          probes.map((options) =>
+            chromium(
+              new Intl.DateTimeFormat(`${locale}-u-ca-iso8601`, {
+                ...options,
+                timeZone: "UTC",
+              }).format(DATE),
+            ),
+          ),
+        ),
+      ).toEqual(expected);
+      expect(
+        new Intl.DateTimeFormat("en-u-ca-iso8601", {
+          era: "long",
+          year: "numeric",
+          timeZone: "UTC",
+        }).format(DATE),
+      ).toBe("Anno Domini 2026");
     },
   );
 }, 60_000);

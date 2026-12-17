@@ -191,7 +191,7 @@ overrides:
 
 patchedDependencies:
   '@acemir/cssom@0.10.1': 500b5f7b97114c525f2f90661e76349777d5a0a46c0e6aafb58ce2cdfdff9a2d
-  '@formatjs/intl-datetimeformat@8.2.3': b5a57be5d316b62ae6099e627708a3a627b9601fa18acc714788a9b9c1e24ef4
+  '@formatjs/intl-datetimeformat@8.2.3': 1fccad790f98d44afcfd651e840b9e54e1182621d9792f611901a7625051fde5
   '@formatjs/intl-enumerator@2.1.2': e18d205a883aac29af73e96557309807191ac65590c445ea6c7900967e7cae93
   '@formatjs/intl-locale@5.5.3': ea13dc954a9b763ab9faac794a16d9d5eafa9815a843a0278e115afb8e998b4d
   '@formatjs/intl-numberformat@10.2.1': 036ce95a0fa71ded918afe27acb2da8907d0ba0aee1910af697f0269f7cd09fa
@@ -1096,7 +1096,7 @@ importers:
         version: 1.4.0
       '@formatjs/intl-datetimeformat':
         specifier: 8.2.3
-        version: 8.2.3(patch_hash=b5a57be5d316b62ae6099e627708a3a627b9601fa18acc714788a9b9c1e24ef4)
+        version: 8.2.3(patch_hash=1fccad790f98d44afcfd651e840b9e54e1182621d9792f611901a7625051fde5)
       '@jsquash/png':
         specifier: 3.1.1
         version: 3.1.1
@@ -1469,7 +1469,7 @@ importers:
     dependencies:
       '@formatjs/intl-datetimeformat':
         specifier: 8.2.3
-        version: 8.2.3(patch_hash=b5a57be5d316b62ae6099e627708a3a627b9601fa18acc714788a9b9c1e24ef4)
+        version: 8.2.3(patch_hash=1fccad790f98d44afcfd651e840b9e54e1182621d9792f611901a7625051fde5)
       '@formatjs/intl-displaynames':
         specifier: 8.0.6
         version: 8.0.6
@@ -12270,7 +12270,7 @@ snapshots:
 
   '@formatjs/icu-skeleton-parser@2.1.13': {}
 
-  '@formatjs/intl-datetimeformat@8.2.3(patch_hash=b5a57be5d316b62ae6099e627708a3a627b9601fa18acc714788a9b9c1e24ef4)':
+  '@formatjs/intl-datetimeformat@8.2.3(patch_hash=1fccad790f98d44afcfd651e840b9e54e1182621d9792f611901a7625051fde5)':
     dependencies:
       '@formatjs/intl-localematcher': 0.10.4
 
