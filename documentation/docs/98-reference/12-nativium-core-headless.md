@@ -78,6 +78,7 @@ export interface Headless {
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
   readonly appReview: HeadlessAppReview;
+  readonly extensionStorage: HeadlessExtensionStorage;
   readonly crashReports: HeadlessCrashReports;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
@@ -581,6 +582,22 @@ export type HeadlessFrame = {
   reply: (data: unknown, origin?: string) => void;
   open: (url: string) => void;
 };
+```
+
+<!-- end generated -->
+
+### HeadlessExtensionStorage
+
+`app.extensionStorage` stands in for the storage that the app shares with its extensions. `values` holds what the app stored. `reloads` lists each `reloadWidgets()` call by the kind it named (an empty string for all widgets).
+
+<!-- generated: headless-HeadlessExtensionStorage -->
+
+```ts
+export interface HeadlessExtensionStorage {
+  readonly values;
+  readonly reloads: Array<string>;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
 ```
 
 <!-- end generated -->
