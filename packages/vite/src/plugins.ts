@@ -820,9 +820,15 @@ function shareBuilds(option: unknown): void {
 
 export const WEB_OUT_DIR = "dist/web";
 export const ENGINE_MODULES = [
-  ...[GLOBALS, DRIVER, ELEMENT_BASE, DOM].map((file) =>
-    path.posix.join("/@fs", file),
-  ),
+  ...[
+    GLOBALS,
+    DRIVER,
+    ELEMENT_BASE,
+    DOM,
+    IMPORTED_STYLES,
+    VITE_CLIENT,
+    modulePath("integration"),
+  ].map((file) => path.posix.join("/@fs", file)),
   INTL_MODULE,
 ];
 
