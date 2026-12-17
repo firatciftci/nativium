@@ -190,6 +190,25 @@ function acts(args: Array<string>, code: string, expected: string): Step {
   };
 }
 
+const CLICKED = "nativium-apps-device-clicked";
+
+function navigates(selector: string, code: string, expected: string): Step {
+  return async (target) => {
+    await target.read(
+      `${FIND}(${JSON.stringify(selector)}).addEventListener("click", () => sessionStorage.setItem("${CLICKED}", String(performance.timeOrigin + performance.now()))), 1`,
+    );
+    await target.act(["tap", selector]);
+    if (!(await isShowing(target, code, expected))) return false;
+    const elapsed = await target.read(
+      `(() => { const clicked = Number(sessionStorage.getItem("${CLICKED}")); const painted = performance.getEntriesByName("first-contentful-paint")[0]; return performance.timeOrigin > clicked && painted != null ? String(Math.round(performance.timeOrigin + painted.startTime - clicked)) : "in-document"; })()`,
+    );
+    say(
+      `  ${selector}: ${/^\d+$/.test(elapsed) ? `next page painted ${elapsed} ms after the click` : elapsed}`,
+    );
+    return true;
+  };
+}
+
 function counter(title: string, port: number): App {
   return {
     folder: `frameworks/${title.toLowerCase()}`,
@@ -373,7 +392,7 @@ async function isWorking(
     acts(["type", ".name", "Ada"], text(".echo"), "Hello, Ada"),
     ...(app.routes
       ? [
-          acts(["tap", ".about"], text(".message"), "From the server"),
+          navigates(".about", text(".message"), "From the server"),
           acts(["tap", ".home"], text("h1"), app.title),
         ]
       : []),
