@@ -5738,7 +5738,14 @@ fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
             false,
         ),
         "pointer" | "any-pointer" => (MediaValue::Ident(pointer), false),
-        "color-gamut" => (MediaValue::Ident("srgb"), false),
+        "color-gamut" => (
+            MediaValue::Ident(if env.profile == Profile::Ios {
+                "p3"
+            } else {
+                "srgb"
+            }),
+            false,
+        ),
         "dynamic-range" => (MediaValue::Ident("standard"), false),
         "update" => (
             MediaValue::Ident(if env.print { "none" } else { "fast" }),
@@ -5767,6 +5774,12 @@ fn media_truthy(value: MediaValue) -> bool {
 fn media_compare(actual: MediaValue, op: &str, value: MediaValue, name: &str) -> Option<bool> {
     let (a, b) = match (actual, value) {
         (MediaValue::Ident(a), MediaValue::Ident(b)) => {
+            let gamut = |ident: &str| ["srgb", "p3", "rec2020"].iter().position(|g| *g == ident);
+            if name == "color-gamut"
+                && let (Some(a), Some(b)) = (gamut(a), gamut(b))
+            {
+                return Some(op == "=" && b <= a);
+            }
             return (!b.is_empty()).then_some(op == "=" && !a.is_empty() && a == b);
         }
         (MediaValue::Length(a), MediaValue::Length(b))
