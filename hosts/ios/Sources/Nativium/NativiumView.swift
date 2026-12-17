@@ -35,7 +35,9 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   private var fontGeneration = UInt32(0)
   private let stores: [Storage]
   let data: DataStore
-  private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+  private let name =
+    UserDefaults.standard.string(forKey: "nativiumDevice") ?? ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]
+    ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
   private let grip = ResizeGrip()

@@ -250,6 +250,8 @@ typedef struct {
   uint32_t generation;
 } SnFontFaces;
 
+typedef bool (*SnLocalFontLookup)(SnStr name);
+
 typedef struct {
   float x;
   float y;
@@ -703,6 +705,12 @@ void sn_core_set_image_data(SnCore *core, SnStr url, const uint8_t *data, size_t
 void sn_core_invalidate_fonts(SnCore *core);
 
 SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
+
+size_t sn_font_data(SnStr url, uint8_t *out, size_t capacity);
+
+void sn_set_local_fonts(SnLocalFontLookup lookup);
+
+size_t sn_local_font(SnStr name, uint8_t *out, size_t capacity, uint32_t *face);
 
 SnIds sn_core_font_coverage(SnCore *core, const uint8_t *data, size_t len);
 

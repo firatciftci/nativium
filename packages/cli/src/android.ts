@@ -16,6 +16,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
+import { devEngine } from "./engine.ts";
 import {
   DEV_APP,
   escapeXml,
@@ -61,6 +62,8 @@ function gradle(android: Host, project: string, tasks: Array<string>): void {
     project,
   );
 }
+
+const ENGINE_ASSETS = "src/engine";
 
 function kotlinPath(file: string): string {
   return JSON.stringify(file.replaceAll("\\", "/")).replaceAll(
@@ -252,7 +255,7 @@ function appBuild(
     .map((directory) => `\n    kotlin.srcDir(${kotlinPath(directory)})`)
     .join("");
   const devSources = isDev
-    ? `\n    manifest.srcFile(${kotlinPath(path.join(devapp, "AndroidManifest.xml"))})\n    res.srcDir(${kotlinPath(path.join(devapp, "res"))})`
+    ? `\n    manifest.srcFile(${kotlinPath(path.join(devapp, "AndroidManifest.xml"))})\n    res.srcDir(${kotlinPath(path.join(devapp, "res"))})\n    assets.srcDir(${kotlinPath(ENGINE_ASSETS)})`
     : "";
   const resources = (linked.android.resources ?? [])
     .map((directory) => `\n    res.srcDir(${kotlinPath(directory)})`)
@@ -277,7 +280,7 @@ function appBuild(
     .map((file) => `, file(${kotlinPath(file)})`)
     .join("");
   const release = isDev
-    ? ""
+    ? `\n  androidResources {\n    noCompress += "hbc"\n  }\n`
     : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("nativiumKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("nativiumKeyAlias").orNull\n        keyPassword = providers.gradleProperty("nativiumKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    val assets = file("src/main/assets")\n    noCompress += fileTree(assets).matching { include("**/*.hbc"); exclude("**/worker-runtime.hbc") }.map { it.relativeTo(assets).invariantSeparatorsPath }\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
   const plugins = project.gradle.plugins
     .map((plugin) => `\n  id(${JSON.stringify(plugin.id)})`)
@@ -489,21 +492,25 @@ function buildAndroidApp(app: App): Array<string> {
   return [apk, aab];
 }
 
-export function buildAndroidDevApp(
+export async function buildAndroidDevApp(
   shell: Shell,
   abis: Array<string> = [],
-): string {
+): Promise<string> {
   const release = lockHost("android");
   try {
-    return buildAndroidDevShell(shell, abis);
+    return await buildAndroidDevShell(shell, abis);
   } finally {
     release();
   }
 }
 
-function buildAndroidDevShell(shell: Shell, abis: Array<string>): string {
+async function buildAndroidDevShell(
+  shell: Shell,
+  abis: Array<string>,
+): Promise<string> {
   const android = host("android");
   const project = path.join(shell.root, ".nativium", "dev-android");
+  await devEngine(path.join(project, "app", ENGINE_ASSETS));
   generate(shell, android, project);
   gradle(android, project, [
     ":app:assembleDebug",

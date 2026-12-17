@@ -40,5 +40,5 @@ if (serial == null)
     "name the emulator with --device, or run this under heavy.ts --device",
   );
 const abi = adb(serial, ["shell", "getprop", "ro.product.cpu.abi"]).trim();
-const apk = buildAndroidDevApp(await devShell(root, "android"), [abi]);
+const apk = await buildAndroidDevApp(await devShell(root, "android"), [abi]);
 adb(serial, ["install", "-r", apk], { stdio: "inherit" });

@@ -186,4 +186,10 @@ private let log = Logger(subsystem: "dev.nativium", category: "hub")
     prerenders?.attach(view)
     sessions[ObjectIdentifier(view)]?.start()
   }
+
+  public func stop() {
+    prerenders?.cancelAll()
+    for session in sessions.values { session.stop() }
+    sessions.removeAll()
+  }
 }

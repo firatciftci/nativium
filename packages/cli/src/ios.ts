@@ -12,6 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
+import { DEV_ENGINE, devEngine } from "./engine.ts";
 import {
   escapeXml,
   host,
@@ -22,6 +23,7 @@ import {
   xcodeCache,
 } from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
+import { DEV_SCHEME } from "./phones.ts";
 import { embedNativeWasm, precompileWasm } from "./wasm.ts";
 
 const OPTIONAL_UNITS = new Set([
@@ -421,6 +423,23 @@ function wasmSources(
     : [];
 }
 
+function linkProperties(
+  id: string,
+  urlSchemes: Array<string> | undefined,
+  isDev: boolean,
+): Record<string, unknown> {
+  const schemes = [...(urlSchemes ?? []), ...(isDev ? [DEV_SCHEME] : [])];
+  return {
+    ...(schemes.length > 0 && {
+      CFBundleURLTypes: [{ CFBundleURLName: id, CFBundleURLSchemes: schemes }],
+    }),
+    ...(isDev && {
+      NSLocalNetworkUsageDescription:
+        "Nativium connects to the dev server on your computer over your local network.",
+    }),
+  };
+}
+
 export function iosProject(
   shell: Shell,
   ios: Host,
@@ -485,7 +504,12 @@ export function iosProject(
             buildPhase: "resources",
           })),
           ...(isDev
-            ? [path.join(ios.directory, "DevApp", "App")]
+            ? [
+                path.join(ios.directory, "DevApp", "App"),
+                ...[path.join(project, "engine", DEV_ENGINE)]
+                  .filter((file) => existsSync(file))
+                  .map((file) => ({ path: file, buildPhase: "resources" })),
+              ]
             : [
                 "Sources",
                 { path: "app", type: "folder", buildPhase: "resources" },
@@ -542,14 +566,7 @@ export function iosProject(
             ...(native.backgroundModes != null && {
               UIBackgroundModes: native.backgroundModes,
             }),
-            ...(native.urlSchemes != null && {
-              CFBundleURLTypes: [
-                {
-                  CFBundleURLName: shell.id,
-                  CFBundleURLSchemes: native.urlSchemes,
-                },
-              ],
-            }),
+            ...linkProperties(shell.id, native.urlSchemes, isDev),
             ...native.info,
             NSUserActivityTypes: activityTypes(native.info),
             ...(isGrouped && { nativiumAppGroup: group }),
@@ -751,33 +768,50 @@ async function buildIosApp(
   return [copy];
 }
 
-export async function buildIosDevApp(shell: Shell): Promise<string> {
+export type Phone = { udid: string; team: string };
+
+export async function buildIosDevApp(
+  shell: Shell,
+  phone?: Phone,
+): Promise<string> {
   const release = lockHost("ios");
   try {
-    return await buildIosDevShell(shell);
+    return await buildIosDevShell(shell, phone);
   } finally {
     release();
   }
 }
 
-async function buildIosDevShell(shell: Shell): Promise<string> {
+export function devBuildSettings(phone?: Phone): Array<string> {
+  return phone == null
+    ? [
+        "-destination",
+        "generic/platform=iOS Simulator",
+        "CODE_SIGN_IDENTITY=-",
+        "CODE_SIGN_STYLE=Manual",
+      ]
+    : [
+        "-destination",
+        `id=${phone.udid}`,
+        "-allowProvisioningUpdates",
+        `DEVELOPMENT_TEAM=${phone.team}`,
+        "CODE_SIGN_STYLE=Automatic",
+      ];
+}
+
+async function buildIosDevShell(shell: Shell, phone?: Phone): Promise<string> {
   const ios = host("ios");
   await prepare(ios, shell);
   const project = path.join(shell.root, ".nativium", "dev-ios");
+  await devEngine(path.join(project, "engine"));
   generate(shell, ios, project);
-  xcodebuild(shell, project, "Debug", [
-    "-destination",
-    "generic/platform=iOS Simulator",
-    "CODE_SIGN_IDENTITY=-",
-    "CODE_SIGN_STYLE=Manual",
-    "build",
-  ]);
+  xcodebuild(shell, project, "Debug", [...devBuildSettings(phone), "build"]);
   return path.join(
     project,
     "build",
     "Build",
     "Products",
-    "Debug-iphonesimulator",
+    phone == null ? "Debug-iphonesimulator" : "Debug-iphoneos",
     `${shell.product}.app`,
   );
 }
