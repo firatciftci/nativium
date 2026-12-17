@@ -206,7 +206,9 @@ internal class Fonts(
       return
     }
     if (source.local) {
-      val typeface = Typeface.create(source.url, Typeface.NORMAL).takeIf { it !== Typeface.DEFAULT }
+      val typeface = host().localFont(source.url)?.let { (file, face) ->
+        runCatching { Typeface.Builder(file).setTtcIndex(face).build() }.getOrNull()
+      }
       if (typeface == null) return attempt(face, index + 1)
       face.state = WebFace.State.Loaded(null, typeface)
       loaded(face)

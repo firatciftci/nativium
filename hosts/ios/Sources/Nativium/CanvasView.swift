@@ -198,6 +198,7 @@ enum CanvasText {
     guard !isInstalled else { return }
     isInstalled = true
     sn_canvas_set_text(callback, nil)
+    sn_set_local_fonts(LocalFonts.lookup)
   }
 
   private static let callback: SnTextPath = { _, text, font, rtl, sink in
