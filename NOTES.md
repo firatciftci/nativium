@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: nativium create module
+
+- `nativium create module <directory>` (and `pnpm create nativium module <directory>`) writes a package with one native module, named after the directory in PascalCase. The package holds the spec and the web version in `src`, the Swift class in `ios`, and the Kotlin class in `android` (in a package named after the directory). It also has a fake in `test` and a contract test, which runs the same checks on the web version and on the fake through `launch()` from `@nativium/core/headless`. Its `package.json` has an empty `nativium` field, because the build links a dependency only when that field is there. `scaffold()` in `create-nativium` picks between an app and a module for both commands.
+- The module has one synchronous method and one asynchronous one, so that a new author sees both shapes and the threading rule. Events, permissions, and native objects stay in the guide, not in the template.
+- Proof: `packages/cli/test/scaffold.test.ts` writes a module and checks its files. Then it runs the module's own test with Vitest from the module's folder. It also links the module into a new Svelte app that depends on it, where `link()` finds both implementing classes. On Karger, `compile-hosts` built the iOS and Android dev apps for such an app. Both generated registries list `GreeterModule`. A type check with the repo's `tsconfig.json` found no errors in the files it writes. In the workspace, `tsc` in the package itself follows `@nativium/core` into its sources, so the test doesn't run it.
+- Prior art checked: `create-expo-module`, which writes a module package with an example app beside it. Here the contract test and the headless host take the place of the example app. `pnpm dlx nativium create` makes an app when a device check is needed.
+
 ### 2026-12-16: Conditional passkey requests on Android
 
 - A `get()` with `mediation: "conditional"` now offers passkeys in the autofill suggestions of each text field whose `autocomplete` ends in `webauthn`, as Chrome on Android does. The `credentials` unit wraps the request in a `PendingGetCredentialRequest` (`androidx.credentials` 1.5.0 and later) and sets it on those fields as `pendingGetCredentialRequest`. `PasskeyFields` in the host keeps track of the fields, so that a field appearing while the request waits gets it too and a field whose `autocomplete` changes loses it. When the user picks a passkey, the request resolves and the fields drop it. As in Chrome, dismissing a suggestion doesn't reject the request, which waits until the page aborts it or starts another request.
