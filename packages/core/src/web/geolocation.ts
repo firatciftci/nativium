@@ -560,7 +560,7 @@ export function geolocationVisibility(isHidden: boolean): void {
 }
 
 function isLinked(): boolean {
-  return Native.supported && hasFamily("geolocation");
+  return hasFamily("geolocation") && Native.supported;
 }
 
 const element: { type: unknown } = { type: null };

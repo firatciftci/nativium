@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+import type { HeadlessNatives } from "#headless-natives";
+import { LINKED_FAMILIES } from "#native/linked";
 import { launch } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.ts";
 
@@ -271,4 +273,17 @@ it("checks on-device availability before listening locally", async () => {
   recognition.abort();
   await tick();
   await app.destroy();
+});
+
+it("leaves the speech modules unbound at startup when the build didn't link them", async () => {
+  Reflect.set(globalThis, LINKED_FAMILIES, []);
+  const app = launch(Counter);
+  try {
+    const natives = app.natives as HeadlessNatives;
+    expect(natives.isBound("sn.speech")).toBe(false);
+    expect(natives.isBound("sn.recognition")).toBe(false);
+  } finally {
+    Reflect.deleteProperty(globalThis, LINKED_FAMILIES);
+    await app.destroy();
+  }
 });
