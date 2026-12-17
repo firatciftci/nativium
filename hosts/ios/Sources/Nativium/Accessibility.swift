@@ -944,7 +944,7 @@ final class Accessibility {
         collect(child, start: start, container: list, owner: owner, into: &inner)
       }
       closeRun()
-      guard !inner.isEmpty || liveRoles.contains(roleName(item.role)) else {
+      guard !inner.isEmpty || liveRoles.contains(roleName(item.role)) || landmarkRoles.contains(roleName(item.role)) else {
         if ["generic", "SvgRoot"].contains(roleName(item.role)), item.source != nameFromContents {
           out.append(element(id, in: container))
         }
