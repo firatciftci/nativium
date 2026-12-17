@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: SVG shapes with listeners
+
+- An untitled SVG shape with a click listener (`rect`, `circle`, `path`, and the other basic shapes, or `use`) is a `graphics-symbol` in the core, as in Chromium. iOS exposes it as an image, as Safari does, and Android keeps an unnamed one out of the reading order, as Chrome does.
+- Safari also exposes shapes that have only pointer or mouse listeners, but Chromium doesn't. The core builds one tree for both platforms, which the oracle checks against Chromium, so those shapes stay out on iOS. Revisit this only if a real app shows the difference.
+
 ### 2026-12-16: maplibre-gl measured against Safari
 
 - The measurement used maplibre-gl 6.22.0, unmodified, in a 360 by 600 map with 3000 hexagons, 600 lines, and 4000 circles from generated GeoJSON. It timed the load to the first `idle`, a 4-second `easeTo` with zoom, bearing, and pitch (the gaps between `render` events), the settle to `idle` after it, and a `setData` with new data to `idle`. The page ran as a scratch corpus route, in Safari from the web build and in Nativium from a release build (`pnpm verify:device`). It isn't in the repo, because the corpus checks behavior, not speed.
@@ -43,6 +48,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Android calls `performHapticFeedback` on the root view, which needs no permission and follows the system setting for touch feedback. The impacts map to `KEYBOARD_TAP` (light and soft), `VIRTUAL_KEY` (medium), `LONG_PRESS` (heavy), and `CONTEXT_CLICK` (rigid). Success maps to `CONFIRM`, and warning and error map to `REJECT` on Android 11 and later (on older versions they fall back to `VIRTUAL_KEY` and `LONG_PRESS`). Selection maps to `CLOCK_TICK`.
 - On the web, `haptics` calls `navigator.vibrate()` with a short pattern for each kind and reports `supported` from it.
 - Prior art checked: Expo Haptics has the same three calls with the same UIKit styles. On Android it plays them with the `Vibrator`, which ignores the touch feedback setting, and it offers `performHapticFeedback` only through a separate Android-only call. React Native's own Vibration API only takes patterns.
+
 ### 2026-12-16: Android surfaces for animations during long tasks
 
 - On Android 13 and later, an element whose animations are all `opacity` or translate-only `transform` tracks moves onto its own `SurfaceControl` when no other element paints over it and no ancestor clips, scrolls, fades, transforms, or draws an outline. The viewport is the exception: it qualifies unless its scrollbars are showing or an overscroll stretch is running. The host draws the element into the surface with `lockHardwareCanvas`. A thread with its own `Choreographer` samples the tracks every vsync and sets the position, alpha, and crop through a `SurfaceControl.Transaction`, so the animation keeps moving while JavaScript holds the UI thread. Because the element stays in the view tree, hit testing and accessibility don't change, but it skips its draw in the window. `applyTransactionOnDraw` shows the surface in the same frame in which the window stops drawing the element.
@@ -51,6 +57,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Measured on sn-android with a 500 ms busy loop every two seconds, over three rounds: a composited toast and a composited pulse froze for at most 0 ms, against 425 to 445 ms on the main-thread path and 0 to 144 ms in Chrome. In the paint check on the device, the scene with a promoted toast matches the main-thread path on all 590,848 device pixels, and a tap on the moving toast still hits it.
 - When the element's content or any descendant changes, or the element moves or its clip changes, the host hands it back to the window in the same frame, which keeps a stale buffer from showing. The host promotes the element again once its new buffer is drawn. The first handover waits 50 ms for the buffer to latch, during which the animation runs on the main-thread path.
 - Prior art checked: Chrome's compositor-thread animations through viz, `SurfaceControl.Transaction` (alpha and position from API 29, `AttachedSurfaceControl` and `applyTransactionOnDraw` from API 33), `HardwareRenderer` and `RenderNode` (API 29), and the `SurfaceView` handover.
+
 ### 2026-12-16: The dev app embeds the engine's bytecode
 
 - Each dev document ran the engine's modules again from source: the core globals, the driver, and the DOM, about 335 modules and 4 MB of transformed code, fetched over the hub and compiled by Hermes on every navigation. The dev app now carries them as Hermes bytecode in `nativium-engine.hbc`. When the CLI builds a dev app, `devEngine()` runs the Vite plugin in an empty folder, walks the engine's modules from their entry points, and wraps each module's transformed code in an async function. A table keys each function by `moduleKey()`, the hash of the module's id and code that the hub uses. hermesc compiles the table with the release flags and reads the table's source map (composed with each module's transform map) through `-source-map`. That source map is why a stack frame in embedded code names the source file, line, and column.
