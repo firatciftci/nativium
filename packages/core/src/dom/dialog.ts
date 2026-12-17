@@ -32,6 +32,7 @@ import {
   didProcessCloseWatchers,
   didRequestClose as didRequestWatcherClose,
   establish,
+  hasCloseWatcher,
 } from "./close-watchers.ts";
 
 type ToggleState = "open" | "closed";
@@ -96,6 +97,7 @@ function publish(): void {
 export const fullscreenHooks = {
   removed: (_element: SNElement): void => {},
   didRequestClose: (): boolean => false,
+  isActive: (): boolean => false,
 };
 
 export function isPopoverShowing(element: SNElement): boolean {
@@ -574,6 +576,10 @@ function didRequestClose(): boolean {
   return fullscreenHooks.didRequestClose() || didProcessCloseWatchers();
 }
 
+function canRequestClose(): boolean {
+  return fullscreenHooks.isActive() || hasCloseWatcher();
+}
+
 const light: { target: SNElement | null; dialog: SNElement | null } = {
   target: null,
   dialog: null,
@@ -675,6 +681,7 @@ const hooks: DialogHooks = {
   isBlocked,
   didInvoke,
   didRequestClose,
+  canRequestClose,
   pointerDown: (target, point) => {
     light.target = target;
     light.dialog = clickedDialog(target, point);

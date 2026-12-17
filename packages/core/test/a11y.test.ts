@@ -901,3 +901,29 @@ it("presents an empty focusable generic as a reading stop when the screen reader
     ' "" is missing from the screen reader tree',
   ]);
 });
+
+it("leaves an unnamed graphics symbol out of a screen reader that collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      { id: 2, role: "graphics-symbol", kind: "image", name: "", children: [] },
+      { id: 3, role: "StaticText", kind: "text", name: "End" },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [{ id: 3, kind: "text", label: "End", frame: [0, 0, 0, 0] }],
+        next: [3],
+        previous: [3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});

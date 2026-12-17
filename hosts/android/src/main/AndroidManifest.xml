@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.VIBRATE" />
-  <application>
+  <application android:enableOnBackInvokedCallback="true">
     <activity
       android:name="dev.nativium.PictureInPictureActivity"
       android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"

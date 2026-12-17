@@ -1,5 +1,5 @@
 export type WebRTCHost = {
-  webrtcLoad: (deliver: () => void) => boolean;
+  webrtcLoad: (deliver: () => void) => number;
   webrtcCall: (
     op: number,
     args: ArrayBuffer,
@@ -45,6 +45,16 @@ export const OP = {
   headerExtensions: 30,
   setHeaderExtensions: 31,
   setJitterTarget: 32,
+  createTransform: 33,
+  bindTransform: 34,
+  attachTransform: 35,
+  writeFrame: 36,
+  cloneFrame: 37,
+  retainFrame: 38,
+  readFrame: 39,
+  setFrameData: 40,
+  keyFrameRequest: 41,
+  transferChannel: 42,
 } as const;
 
 export const EVENT = {
@@ -67,6 +77,7 @@ export const EVENT = {
   iceGathering: 17,
   iceCandidate: 18,
   icePair: 19,
+  frame: 20,
 } as const;
 
 const encoder = new TextEncoder();
@@ -162,6 +173,19 @@ export class Wire {
 
   result(): Reader {
     return new Reader(this.out);
+  }
+
+  read(op: number): Reader | null {
+    const slots = this.at;
+    const args = this.buffer.slice(0, slots * 8);
+    for (;;) {
+      const length = this.call(op);
+      if (length === 0) return null;
+      if (length <= this.out.byteLength) return new Reader(this.out, length);
+      this.out = new ArrayBuffer(length * 2);
+      new Uint8Array(this.buffer).set(new Uint8Array(args));
+      this.at = slots;
+    }
   }
 
   poll(): Reader | null {

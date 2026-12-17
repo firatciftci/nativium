@@ -2,9 +2,11 @@ import type { Message } from "#dev/protocol";
 import { host } from "#host";
 import { cssCommand, Styles } from "./css.ts";
 import { domCommand, Nodes } from "./dom.ts";
+import { Network } from "./network.ts";
 import { Objects } from "./objects.ts";
 import { Overlay, overlayCommand } from "./overlay.ts";
 import { Runtime, watchConsole } from "./runtime.ts";
+import { snapshotCommand } from "./snapshot.ts";
 
 type Request = { id: number; method: string; params?: Record<string, unknown> };
 
@@ -13,8 +15,6 @@ const QUIET = new Set([
   "Log.enable",
   "Log.disable",
   "Log.startViolationsReport",
-  "Network.enable",
-  "Network.disable",
   "Network.setAttachDebugStack",
   "Network.clearAcceptedEncodingsOverride",
   "Network.setBlockedURLs",
@@ -150,6 +150,7 @@ class Session {
   private readonly styles: Styles;
   private readonly overlay: Overlay;
   private readonly runtime: Runtime;
+  private readonly network: Network;
   private readonly id: number;
 
   constructor(id: number) {
@@ -161,6 +162,7 @@ class Session {
     this.styles = new Styles(this.nodes, emit);
     this.overlay = new Overlay(emit);
     this.runtime = new Runtime(this.objects, emit);
+    this.network = new Network(emit);
   }
 
   private async dispatch(
@@ -192,6 +194,12 @@ class Session {
       }
       case "Page": {
         return pageCommand(name);
+      }
+      case "Network": {
+        return this.network.command(name, params);
+      }
+      case "DOMSnapshot": {
+        return snapshotCommand(name, params);
       }
       default: {
         return undefined;
@@ -227,6 +235,7 @@ class Session {
     this.overlay.close();
     this.nodes.close();
     this.runtime.close();
+    this.network.close();
   }
 }
 

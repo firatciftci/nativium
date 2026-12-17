@@ -103,8 +103,18 @@ export class MediaStreamAudioDestinationNode extends AudioNode {
           );
       },
     });
+    const deviceId = `WebAudio-${crypto.randomUUID()}`;
     const track = trackFromHost(audioHost().call(nodeId(this), "track", []), {
       label: "MediaStreamAudioDestinationNode",
+      settings: () => ({ deviceId, latency: 0.01, sampleSize: 16 }),
+      capabilities: () => ({
+        autoGainControl: [false],
+        deviceId,
+        echoCancellation: [false],
+        noiseSuppression: [false],
+        sampleSize: { max: 16, min: 16 },
+        voiceIsolation: [false],
+      }),
     });
     destinations.set(this, new MediaStream([track]));
     contextSlot(found)?.keep.add(this);

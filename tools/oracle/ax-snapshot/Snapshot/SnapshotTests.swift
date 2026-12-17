@@ -54,8 +54,22 @@ private func send(_ url: URL, _ body: Data?) throws -> Data {
   return try result.get()
 }
 
+@MainActor private func swipe(_ app: XCUIApplication, _ action: Dictionary<String, Any>) -> String {
+  guard let from = action["from"] as? Array<Double>, let to = action["to"] as? Array<Double>, from.count == 2,
+    to.count == 2
+  else { return "missing points" }
+  let origin = app.coordinate(withNormalizedOffset: .zero)
+  let start = origin.withOffset(CGVector(dx: from[0], dy: from[1]))
+  let end = origin.withOffset(CGVector(dx: to[0], dy: to[1]))
+  start.press(
+    forDuration: 0.05, thenDragTo: end, withVelocity: XCUIGestureVelocity(action["velocity"] as? Double ?? 600),
+    thenHoldForDuration: action["hold"] as? Double ?? 0)
+  return "ok"
+}
+
 @MainActor private func act(_ app: XCUIApplication, _ action: Dictionary<String, Any>) -> String {
   let op = action["op"] as? String ?? ""
+  if op == "swipe" { return swipe(app, action) }
   let find = action["find"] as? String ?? ""
   let scope: XCUIElement = action["web"] as? Bool == true ? app.webViews.firstMatch : app
   let editable = NSPredicate(

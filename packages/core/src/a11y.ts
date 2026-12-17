@@ -788,6 +788,13 @@ function shownAt(node: AXNode, how: Presentation): Array<AXNode> | undefined {
     (how.isTrimmed && (labelText(node) != null || isPopupList(node)));
   if (!isLeaf) return undefined;
   if (node.kind === "text" && presentedName(node, how) === "") return [];
+  if (
+    how.isCollapsed &&
+    node.role === "graphics-symbol" &&
+    node.focusable !== true &&
+    (node.name ?? "").trim() === ""
+  )
+    return [];
   return how.isTrimmed && node.kind === "link"
     ? [node, ...images(node)]
     : [node];

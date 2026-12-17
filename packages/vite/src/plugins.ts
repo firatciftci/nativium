@@ -8,6 +8,7 @@ import {
   CSS_TARGET,
   modulePath,
   RELEASE_DRIVER,
+  SOURCE_MAP_PATH,
   SOURCE_ROOT,
   specModule,
   specOutput,
@@ -762,6 +763,29 @@ async function buildDevClient(): Promise<string> {
 
 const devClient = cached(buildDevClient);
 
+async function serveSourceMap(
+  server: ViteDevServer,
+  address: string | undefined,
+  response: ServerResponse,
+  next: () => void,
+): Promise<void> {
+  const url = new URL(address ?? "", "http://localhost").searchParams.get(
+    "url",
+  );
+  const node =
+    url == null
+      ? undefined
+      : await server.environments[NATIVE]?.moduleGraph.getModuleByUrl(url);
+  const map = node?.transformResult?.map;
+  if (map == null) {
+    next();
+    return;
+  }
+  response.setHeader("Content-Type", "application/json");
+  response.setHeader("Access-Control-Allow-Origin", "*");
+  response.end(JSON.stringify(map));
+}
+
 async function serveDevClient(
   response: ServerResponse,
   next: (error: unknown) => void,
@@ -1043,6 +1067,9 @@ function native(
         if (!hub.inspectors.serve(request, response, origin())) next();
       });
       mirrorLoopback(server);
+      server.middlewares.use(SOURCE_MAP_PATH, (request, response, next) => {
+        void serveSourceMap(server, request.url, response, next);
+      });
       server.middlewares.use(CLIENT_PATH, (_, response, next) => {
         void serveDevClient(response, next);
       });

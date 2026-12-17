@@ -128,7 +128,22 @@ class VirtualClock implements Clock {
 
 const clock = new VirtualClock();
 const intervals = new Map<number, number>();
-export const state: DevState = { logs, clock, waiting: [] };
+const inspections: Array<[number, string | undefined]> = [];
+
+export const state: DevState = {
+  logs,
+  clock,
+  waiting: [],
+  inspect: (session, message) => {
+    inspections.push([session, message]);
+  },
+};
+
+export function inspectWith(inspect: DevState["inspect"]): void {
+  state.inspect = inspect;
+  for (const [session, message] of inspections.splice(0))
+    inspect(session, message);
+}
 setDevState(state);
 performance.now = () => clock.now();
 Object.assign(globalThis, {
@@ -182,7 +197,7 @@ export function listen(
     const message = JSON.parse(text) as Message;
     if (message.channel === "drive") void run(message);
     else if (message.channel === "inspect")
-      state.inspect?.(message.session, message.message);
+      state.inspect(message.session, message.message);
     else receive(message);
   };
   const platform = (native.platform ?? "headless") as Platform;

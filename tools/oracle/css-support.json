@@ -2513,7 +2513,7 @@
     "selector::after": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":after"},
     "selector::animated-image": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":":animated-image"},
     "selector::any-link": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":any-link"},
-    "selector::autofill": {"chromium":true,"bcd":true,"core":false,"status":"PLATFORM","example":":autofill"},
+    "selector::autofill": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":autofill"},
     "selector::before": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":before"},
     "selector::blank": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":":blank"},
     "selector::buffering": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":":buffering"},

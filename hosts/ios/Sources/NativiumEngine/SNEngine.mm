@@ -14,6 +14,10 @@
 #include <NativiumCore/nativium_units.hpp>
 #include <NativiumCore/nativium_workers.hpp>
 #include <hermes/hermes.h>
+#ifdef NATIVIUM_CDP
+#include <hermes/cdp/CDPAgent.h>
+#include <hermes/cdp/CDPDebugAPI.h>
+#endif
 #include <jsi/jsi.h>
 
 #include <algorithm>
@@ -267,7 +271,8 @@ std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *baseURL
   platform->native = swiftWorkerNative;
   platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"},
                     {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"},
-                    {"audio", "@rpath/NativiumAudio.framework/NativiumAudio"}};
+                    {"audio", "@rpath/NativiumAudio.framework/NativiumAudio"},
+                    {"webrtc", "@rpath/NativiumWebRTC.framework/NativiumWebRTC"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -325,6 +330,12 @@ static void wakePorts(void *context) {
   __weak id<SNEngineDelegate> _delegate;
   nativium::UnitQueue *_units;
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
+#ifdef NATIVIUM_CDP
+  std::unique_ptr<facebook::hermes::cdp::CDPDebugAPI> _cdp;
+  std::map<int, std::unique_ptr<facebook::hermes::cdp::CDPAgent>> _agents;
+  std::map<int, std::unordered_set<int>> _droppedReplies;
+  std::mutex _agentsLock;
+#endif
   std::unordered_map<uint32_t, Timer> _timers;
   uint32_t _nextTimer;
   std::vector<std::pair<uint32_t, jsi::Function>> _frames;
@@ -668,6 +679,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       });
     });
     _runtime = nativium::makeRuntime();
+#ifdef NATIVIUM_CDP
+    _cdp = facebook::hermes::cdp::CDPDebugAPI::create(*_runtime);
+    _runtime->registerForProfiling();
+#endif
     [self installGlobals:name baseURL:baseURL url:url];
   }
   return self;
@@ -681,6 +696,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _units->close();
   _frames.clear();
   _timers.clear();
+#ifdef NATIVIUM_CDP
+  _agents.clear();
+  _cdp.reset();
+  if (_runtime != nullptr) _runtime->unregisterForProfiling();
+#endif
   _runtime.reset();
   _workers.reset();
 }
@@ -1021,6 +1041,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   method(host, "openURL", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineOpenURL:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "setHistory", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineSetHistory:static_cast<int32_t>(args[0].asNumber())
+                                 action:static_cast<int32_t>(args[1].asNumber())];
     return jsi::Value::undefined();
   });
   method(host, "wordBreaks", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1415,10 +1440,10 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "focused", static_cast<double>(target)); });
 }
 
-- (BOOL)back {
+- (BOOL)back:(BOOL)animated {
   bool handled = false;
   enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "back");
+    jsi::Value result = callHost(rt, "back", static_cast<bool>(animated));
     handled = result.isBool() && result.getBool();
   });
   return handled;
@@ -1493,6 +1518,92 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 - (void)receive:(NSString *)text {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "receive", jsString(rt, text)); });
 }
+
+#ifndef NATIVIUM_CDP
+- (BOOL)inspect:(NSString *)text {
+  return NO;
+}
+#else
+static bool isAgentMethod(NSString *method, NSDictionary *params) {
+  for (NSString *domain in @[ @"Debugger.", @"Profiler.", @"HeapProfiler." ])
+    if ([method hasPrefix:domain]) return true;
+  id objectId = params[@"objectId"];
+  return [objectId isKindOfClass:[NSString class]] && ![objectId hasPrefix:@"js:"];
+}
+
+- (void)sendInspect:(int)session message:(const std::string &)message {
+  NSString *text = [NSString stringWithUTF8String:message.c_str()];
+  NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+  NSDictionary *reply = data == nil ? nil : [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  id replyId = [reply isKindOfClass:[NSDictionary class]] ? reply[@"id"] : nil;
+  if ([replyId isKindOfClass:[NSNumber class]]) {
+    std::lock_guard<std::mutex> guard(_agentsLock);
+    if (_droppedReplies[session].erase([replyId intValue]) > 0) return;
+  }
+  if ([reply isKindOfClass:[NSDictionary class]] && [reply[@"method"] isEqual:@"Runtime.executionContextCreated"]) return;
+  NSDictionary *envelope = @{@"channel" : @"inspect", @"session" : @(session), @"message" : text};
+  NSData *json = [NSJSONSerialization dataWithJSONObject:envelope options:0 error:nil];
+  if (json != nil) [_delegate engineSend:[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]];
+}
+
+- (facebook::hermes::cdp::CDPAgent *)agent:(int)session {
+  std::lock_guard<std::mutex> guard(_agentsLock);
+  auto found = _agents.find(session);
+  if (found != _agents.end()) return found->second.get();
+  __weak SNEngine *weak = self;
+  auto agent = facebook::hermes::cdp::CDPAgent::create(
+      1,
+      *_cdp,
+      [weak](facebook::hermes::debugger::RuntimeTask task) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          SNEngine *engine = weak;
+          if (engine == nil || engine->_runtime == nullptr) return;
+          enter(engine, [&](jsi::Runtime &) { task(*engine->_runtime); });
+        });
+      },
+      [weak, session](const std::string &message) {
+        std::string copy = message;
+        dispatch_block_t send = ^{
+          [weak sendInspect:session message:copy];
+        };
+        if ([NSThread isMainThread]) send();
+        else dispatch_async(dispatch_get_main_queue(), send);
+      });
+  auto *pointer = agent.get();
+  _agents[session] = std::move(agent);
+  return pointer;
+}
+
+- (BOOL)inspect:(NSString *)text {
+  if (![text containsString:@"\"channel\":\"inspect\""]) return NO;
+  NSDictionary *envelope = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+  if (![envelope isKindOfClass:[NSDictionary class]]) return NO;
+  int session = [envelope[@"session"] intValue];
+  NSString *message = envelope[@"message"];
+  if (![message isKindOfClass:[NSString class]]) {
+    std::lock_guard<std::mutex> guard(_agentsLock);
+    _agents.erase(session);
+    _droppedReplies.erase(session);
+    return NO;
+  }
+  NSDictionary *command = [NSJSONSerialization JSONObjectWithData:[message dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+  if (![command isKindOfClass:[NSDictionary class]]) return NO;
+  NSString *method = command[@"method"];
+  NSDictionary *params = [command[@"params"] isKindOfClass:[NSDictionary class]] ? command[@"params"] : @{};
+  if (![method isKindOfClass:[NSString class]]) return NO;
+  if ([method isEqualToString:@"Runtime.enable"]) {
+    {
+      std::lock_guard<std::mutex> guard(_agentsLock);
+      _droppedReplies[session].insert([command[@"id"] intValue]);
+    }
+    [self agent:session]->handleCommand(message.UTF8String);
+    return NO;
+  }
+  if (!isAgentMethod(method, params)) return NO;
+  [self agent:session]->handleCommand(message.UTF8String);
+  return YES;
+}
+#endif
 
 - (void)setViewportWidth:(double)width height:(double)height {
   _viewport[0] = width;

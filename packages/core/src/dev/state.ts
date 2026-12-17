@@ -13,7 +13,7 @@ export type DevState = {
   logs: Array<Log>;
   clock: Clock;
   drive?: (op: Op, args: Array<string>) => Promise<unknown>;
-  inspect?: (session: number, message: string | undefined) => void;
+  inspect: (session: number, message: string | undefined) => void;
   hotContext?: (url: string) => unknown;
   waiting: Array<() => void> | null;
 };

@@ -10,6 +10,7 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { Blob, blobBytes, bytesOfView } from "#web/form-data";
+import { registerHostType } from "#web/host-types";
 import { idl } from "#web/idl";
 import {
   hostTrack,
@@ -112,10 +113,12 @@ type NativeError = {
   message: string;
 };
 
-const engine: { wire: Wire | null; nextRequest: number } = {
-  wire: null,
-  nextRequest: 1,
-};
+const engine: {
+  wire: Wire | null;
+  channel: number;
+  nextRequest: number;
+  frames: ((transform: number, reader: Reader) => void) | null;
+} = { wire: null, channel: 0, nextRequest: 1, frames: null };
 const requests = new Map<number, Pending>();
 const peers = new Map<number, RTCPeerConnection>();
 const channels = new Map<number, RTCDataChannel>();
@@ -132,11 +135,13 @@ function host(): Wire {
   const native = (globalThis as typeof globalThis & { __nativium?: Host })
     .__nativium;
   const loaded: WebRTCHost | null = native?.webrtc?.() ?? null;
-  if (!loaded?.webrtcLoad(deliver))
+  const channel = loaded?.webrtcLoad(deliver) ?? 0;
+  if (loaded == null || channel === 0)
     throw new DOMException(
       "Failed to initialize native PeerConnection.",
       "NotSupportedError",
     );
+  engine.channel = channel;
   engine.wire = new Wire(loaded);
   return engine.wire;
 }
@@ -227,11 +232,34 @@ function describe(found: Description): RTCSessionDescription | null {
   return known;
 }
 
+export function webrtcWire(): Wire {
+  return host();
+}
+
+export function webrtcChannel(): number {
+  host();
+  return engine.channel;
+}
+
+export function releaseHandle(id: number): void {
+  engine.wire?.host.webrtcRelease(id);
+}
+
+export function receiveFrames(
+  sink: (transform: number, reader: Reader) => void,
+): void {
+  engine.frames = sink;
+}
+
 function deliver(): void {
   const reader = engine.wire?.poll();
   if (reader == null) return;
   const kind = reader.number();
   const id = reader.number();
+  if (kind === EVENT.frame) {
+    engine.frames?.(id, reader);
+    return;
+  }
   if (kind === EVENT.result) {
     const pending = requests.get(id);
     if (pending == null) return;
@@ -838,6 +866,7 @@ export class RTCPeerConnection extends EventTarget {
       });
       host()
         .number(id)
+        .number(engine.channel)
         .flag(isRsa)
         .number(modulus)
         .number(expires)
@@ -855,6 +884,7 @@ export class RTCPeerConnection extends EventTarget {
         "InvalidAccessError",
       );
     const target = host();
+    target.number(engine.channel);
     writeConfiguration(target, config);
     target.number(config.certificates.length);
     for (const handle of config.certificates) target.number(handle.id);
@@ -1866,6 +1896,7 @@ type ChannelSlot = {
   binaryType: (typeof BINARY_TYPES)[number];
   maxMessageSize: number;
   isClosedByOwner: boolean;
+  isTransferable: boolean;
 };
 
 const channelSlots = new WeakMap<object, ChannelSlot>();
@@ -1903,11 +1934,43 @@ function readChannel(reader: Reader): RTCDataChannel {
     binaryType: "arraybuffer",
     maxMessageSize: Infinity,
     isClosedByOwner: false,
+    isTransferable: true,
   });
   channels.set(id, channel);
-  registry.register(channel, id);
+  registry.register(channel, id, channel);
+  setTimeout(() => {
+    channelSlot(channel).isTransferable = false;
+  }, 0);
   return channel;
 }
+
+registerHostType({
+  name: "RTCDataChannel",
+  matches: (value) => channelSlots.has(value),
+  isDetached: (value) => !channelSlot(value).isTransferable,
+  detached: () =>
+    "RTCDataChannel at index is no longer transferable. Transfers must occur on creation, and before any calls to send().",
+  transfer: (value) => {
+    const slot = channelSlot(value);
+    slot.isTransferable = false;
+    slot.readyState = "closed";
+    channels.delete(slot.id);
+    registry.unregister(value);
+    host().number(slot.id).number(0).call(OP.transferChannel);
+    return [slot.id, slot.binaryType === "blob" ? 1 : 0];
+  },
+  create: ([id = 0, isBlob = 0]) => {
+    const target = host();
+    if (target.number(id).number(engine.channel).call(OP.transferChannel) === 0)
+      throw new DOMException("The RTCDataChannel is gone.", "DataCloneError");
+    const reader = target.result();
+    const channel = readChannel(reader);
+    const slot = channelSlot(channel);
+    slot.bufferedAmount = reader.number();
+    if (isBlob === 1) slot.binaryType = "blob";
+    return channel;
+  },
+});
 
 function detailName(detail: number): string {
   const name = ERROR_DETAILS[detail];
@@ -2093,6 +2156,7 @@ export class RTCDataChannel extends EventTarget {
     if (args.length === 0)
       throw missingArguments("RTCDataChannel", 1, 0, "send");
     const slot = channelSlot(this);
+    slot.isTransferable = false;
     const prefix = "Failed to execute 'send' on 'RTCDataChannel': ";
     const [data] = args;
     let bytes: Uint8Array;

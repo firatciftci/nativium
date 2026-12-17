@@ -7,9 +7,9 @@ import type {
 import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner";
 import { host } from "#host";
 import type { DevState } from "./state.ts";
-import { listen, record, send, state } from "./device.ts";
+import { inspectWith, listen, record, send, state } from "./device.ts";
 import { Prefetcher } from "./prefetch.ts";
-import { ENGINE_GLOBAL, ENGINE_URL } from "./protocol.ts";
+import { ENGINE_GLOBAL, ENGINE_URL, SOURCE_MAP_PATH } from "./protocol.ts";
 
 type Payload = { type?: string; err?: { message?: string; stack?: string } };
 type Factory = (...context: Array<unknown>) => Promise<void>;
@@ -131,6 +131,35 @@ function servedURL(file: string, root: string): string {
     : `${/^[a-z][\w+.-]*:\/\/[^/?#]*/iu.exec(base)?.[0] ?? ""}${encodeURI(served)}`;
 }
 
+async function didRunWithURL(
+  context: ModuleRunnerContext,
+  code: string,
+  module?: Readonly<EvaluatedModuleNode>,
+): Promise<boolean> {
+  if (
+    module == null ||
+    native.baseURL == null ||
+    native.platform === "headless"
+  )
+    return false;
+  const map = new URL(
+    `${SOURCE_MAP_PATH}?url=${encodeURIComponent(module.url)}`,
+    native.baseURL,
+  );
+  const run: unknown = native.evaluate?.(
+    `(async function (${CONTEXT.join(", ")}) {"use strict";${code}\n})\n//# sourceMappingURL=${map.href}`,
+    new URL(module.url, native.baseURL).href,
+  );
+  if (typeof run !== "function") return false;
+  await (Reflect.apply(
+    run,
+    undefined,
+    CONTEXT.map((name): unknown => Reflect.get(context, name)),
+  ) as Promise<void>);
+  Object.seal(context.__vite_ssr_exports__);
+  return true;
+}
+
 class Evaluator extends ESModulesEvaluator {
   override async runInlinedModule(
     context: ModuleRunnerContext,
@@ -141,7 +170,8 @@ class Evaluator extends ESModulesEvaluator {
     const key: unknown = meta == null ? undefined : Reflect.get(meta, "key");
     const built = typeof key === "string" ? engine[key] : undefined;
     if (built == null || meta == null) {
-      await super.runInlinedModule(context, code);
+      if (!(await didRunWithURL(context, code, module)))
+        await super.runInlinedModule(context, code);
       return;
     }
     const urls = Reflect.get(meta, "urls") as
@@ -214,11 +244,11 @@ async function boot(
       await runner.import<Required<Pick<DevState, "drive" | "inspect">>>(
         driver,
       );
-    state.inspect = inspect;
     try {
       await runner.import(entry);
     } finally {
       state.drive = drive;
+      inspectWith(inspect);
       const waiting = state.waiting ?? [];
       state.waiting = null;
       for (const run of waiting) run();
