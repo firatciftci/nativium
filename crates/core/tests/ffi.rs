@@ -1496,3 +1496,70 @@ fn a_commit_shares_the_parts_whose_keys_did_not_change() {
         sn_core_free(core);
     }
 }
+
+static INVALIDATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+unsafe extern "C" fn invalidate_once(core: *mut SnCore) {
+    if !INVALIDATED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        unsafe { sn_core_invalidate_fonts(core) };
+    }
+}
+
+#[test]
+fn texts_survive_a_font_swap_during_the_commit() {
+    let words_text: Vec<String> = (0..24)
+        .map(|index| format!("Words of line {index}"))
+        .collect();
+    let mut strings: Vec<&str> = vec!["div", "div { text-decoration: underline; }"];
+    strings.extend(words_text.iter().map(String::as_str));
+    let mut words = vec![op::ADD_SHEET, 1, 1];
+    for index in 0..words_text.len() as u32 {
+        let element = 2 + 2 * index;
+        words.extend([
+            op::CREATE_ELEMENT,
+            element,
+            0,
+            op::CREATE_TEXT,
+            element + 1,
+            2 + index,
+            op::INSERT,
+            element,
+            element + 1,
+            op::NONE,
+            op::INSERT,
+            1,
+            element,
+            op::NONE,
+        ]);
+    }
+    let mut host = Reentrant {
+        core: std::ptr::null_mut(),
+        reenter: None,
+        fonts: 0,
+    };
+    unsafe {
+        let core = sn_core_new((&raw mut host).cast(), reentrant_measure, None);
+        host.core = core;
+        assert!(apply(core, &words, &strings));
+        host.reenter = Some(invalidate_once);
+        let commit = sn_core_commit(core, true, false);
+        host.reenter = None;
+        let changes = sn_commit_changes(commit);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let mut texts: Vec<String> = nodes
+            .iter()
+            .filter(|node| node.text.len > 0)
+            .map(|node| {
+                String::from_utf8_lossy(std::slice::from_raw_parts(node.text.ptr, node.text.len))
+                    .into_owned()
+            })
+            .collect();
+        texts.sort();
+        let mut expected = words_text.clone();
+        expected.sort();
+        assert!(host.fonts > 0 && INVALIDATED.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(texts, expected);
+        sn_commit_free(commit);
+        sn_core_free(core);
+    }
+}
