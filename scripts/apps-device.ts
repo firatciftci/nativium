@@ -804,14 +804,17 @@ async function isWorkingOnWeb(
   }
 }
 
+function scope(name: string, app: App): "all" | "dev" | "none" {
+  if (isPhone || !app.folder.startsWith("frameworks/") || app.release === "hub")
+    return "all";
+  return platform === "headless" && positionals.includes(name) ? "dev" : "none";
+}
+
 async function runApp(name: string, app: App): Promise<Array<boolean>> {
   const cwd = path.join(root, app.folder);
   say(`== ${name}`);
-  if (
-    !isPhone &&
-    app.folder.startsWith("frameworks/") &&
-    app.release !== "hub"
-  ) {
+  const runs = scope(name, app);
+  if (runs === "none") {
     say(
       `${name} skipped: packages/cli/test/frameworks runs it ${platform === "web" ? "in Chromium" : "headless"}`,
     );
@@ -849,6 +852,7 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
   } finally {
     await dev.close();
   }
+  if (runs === "dev") return results;
   try {
     if (isPhone) results.push(...(await phoneRelease(name, app, cwd)));
     else if (platform === "headless")
