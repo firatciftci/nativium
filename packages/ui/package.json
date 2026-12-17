@@ -22,6 +22,7 @@
     "./select": "./src/select.ts",
     "./combobox": "./src/combobox.ts",
     "./alert-dialog": "./src/alert-dialog.ts",
+    "./element": "./src/native-element.ts",
     "./elements.css": "./src/elements.css",
     "./svelte": {
       "types": "./src/svelte.d.ts"
@@ -42,6 +43,10 @@
     "#present": {
       "nativium": "./src/present/native.ts",
       "default": "./src/present/web.ts"
+    },
+    "#platform": {
+      "nativium": "./src/platform/native.ts",
+      "default": "./src/platform/web.ts"
     }
   },
   "files": [
@@ -52,6 +57,7 @@
     "linkDirectory": false
   },
   "devDependencies": {
+    "@nativium/vite": "workspace:*",
     "preact": "^11.3.0",
     "svelte": "^5.60.2"
   },

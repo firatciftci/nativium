@@ -26,7 +26,22 @@ function box(quad: Quad, color: Color): HTMLElement {
   return element;
 }
 
+type Outlined = { element: Element; color: Color };
+
+const LAYOUT_COLORS = {
+  grid: { r: 255, g: 0, b: 255 },
+  flex: { r: 154, g: 75, b: 255 },
+};
+
+function outline(element: Element, color: Color, style: string): HTMLElement {
+  const rect = element.getBoundingClientRect();
+  const frame = own(document.createElement("div"));
+  frame.style.cssText = `position: absolute; left: ${rect.left + scrollX}px; top: ${rect.top + scrollY}px; width: ${rect.width}px; height: ${rect.height}px; border: 1px ${style} ${rgba(color)}; box-sizing: border-box; pointer-events: none; margin: 0; padding: 0;`;
+  return frame;
+}
+
 export class Overlay {
+  private readonly layouts = new Map<"grid" | "flex", HTMLElement>();
   private layer: HTMLElement | null = null;
   private isInspecting = false;
   private config: Config = {};
@@ -73,6 +88,22 @@ export class Overlay {
     this.layer = null;
   }
 
+  showLayouts(kind: "grid" | "flex", containers: Array<Outlined>): void {
+    this.layouts.get(kind)?.remove();
+    this.layouts.delete(kind);
+    if (containers.length === 0) return;
+    const layer = own(document.createElement("div"));
+    layer.style.cssText =
+      "position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2147483646; pointer-events: none;";
+    for (const { element, color } of containers) {
+      layer.append(outline(element, color, "dashed"));
+      for (const child of element.children)
+        layer.append(outline(child, color, "dotted"));
+    }
+    document.documentElement.append(layer);
+    this.layouts.set(kind, layer);
+  }
+
   inspect(mode: string, config: Config): void {
     this.isInspecting = mode !== "none";
     this.config = config;
@@ -85,7 +116,27 @@ export class Overlay {
 
   close(): void {
     this.inspect("none", {});
+    for (const layer of this.layouts.values()) layer.remove();
+    this.layouts.clear();
   }
+}
+
+function outlined(
+  nodes: Nodes,
+  configs: unknown,
+  colorOf: (entry: Record<string, unknown>) => Color | undefined,
+  fallback: Color,
+): Array<Outlined> {
+  const found: Array<Outlined> = [];
+  const entries = Array.isArray(configs)
+    ? (configs as Array<Record<string, unknown>>)
+    : [];
+  for (const entry of entries) {
+    const element = nodes.node(Number(entry.nodeId));
+    if (element instanceof Element)
+      found.push({ element, color: colorOf(entry) ?? fallback });
+  }
+  return found;
 }
 
 export function overlayCommand(
@@ -112,11 +163,43 @@ export function overlayCommand(
       overlay.inspect(String(params.mode), config);
       return {};
     }
+    case "setShowGridOverlays": {
+      overlay.showLayouts(
+        "grid",
+        outlined(
+          nodes,
+          params.gridNodeHighlightConfigs,
+          (entry) => {
+            const grid = entry.gridHighlightConfig as
+              | Partial<Record<"gridBorderColor" | "cellBorderColor", Color>>
+              | undefined;
+            return grid?.gridBorderColor ?? grid?.cellBorderColor;
+          },
+          LAYOUT_COLORS.grid,
+        ),
+      );
+      return {};
+    }
+    case "setShowFlexOverlays": {
+      overlay.showLayouts(
+        "flex",
+        outlined(
+          nodes,
+          params.flexNodeHighlightConfigs,
+          (entry) => {
+            const flex = entry.flexContainerHighlightConfig as
+              | { containerBorder?: { color?: Color } }
+              | undefined;
+            return flex?.containerBorder?.color;
+          },
+          LAYOUT_COLORS.flex,
+        ),
+      );
+      return {};
+    }
     case "enable":
     case "disable":
     case "setShowViewportSizeOnResize":
-    case "setShowGridOverlays":
-    case "setShowFlexOverlays":
     case "setShowScrollSnapOverlays":
     case "setShowContainerQueryOverlays":
     case "setShowIsolatedElements":
