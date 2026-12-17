@@ -55,7 +55,13 @@ const PROCESSED_RATE = 48_000;
 const LATENCY = 0.01;
 const SAMPLE_SIZE = 16;
 const ANY: Range = { min: -Infinity, max: Infinity };
-const ECHO_CANCELLATION = [true, false, "remote-only", "all"];
+const ECHO_CANCELLATION: Set<unknown> = new Set([
+  true,
+  false,
+  "remote-only",
+  "all",
+]);
+const MAX_STRING = 500;
 const SUPPORTED = [
   "aspectRatio",
   "autoGainControl",
@@ -215,16 +221,33 @@ function choices(value: unknown): {
   return { exact: null, ideal: list(value) };
 }
 
+function asFlag(value: unknown): boolean | null {
+  if (typeof value === "boolean") return value;
+  return ECHO_CANCELLATION.has(value) ? true : null;
+}
+
 function flag(value: unknown): {
   exact: boolean | null;
   ideal: boolean | null;
 } {
-  if (typeof value === "boolean") return { exact: null, ideal: value };
-  if (!isObject(value)) return { exact: null, ideal: null };
-  return {
-    exact: typeof value.exact === "boolean" ? value.exact : null,
-    ideal: typeof value.ideal === "boolean" ? value.ideal : null,
-  };
+  if (!isObject(value) || Array.isArray(value))
+    return { exact: null, ideal: asFlag(value) };
+  return { exact: asFlag(value.exact), ideal: asFlag(value.ideal) };
+}
+
+function echoMode(value: unknown): string | null {
+  const given = isObject(value) ? (value.exact ?? value.ideal) : value;
+  return typeof given === "string" && ECHO_CANCELLATION.has(given)
+    ? given
+    : null;
+}
+
+function hasLongString(value: unknown): boolean {
+  if (typeof value === "string") return value.length > MAX_STRING;
+  if (!isObject(value)) return false;
+  for (const entry of Object.values(value))
+    if (hasLongString(entry)) return true;
+  return false;
 }
 
 function distance(actual: number, ideal: number | null): number {
@@ -352,7 +375,7 @@ function identity(
   const value = values[key];
   if (value == null) return null;
   const { exact } = choices(constraint);
-  return exact == null || exact.includes(value);
+  return exact == null || (value !== "" && exact.includes(value));
 }
 
 function canApplyVideo(
@@ -846,6 +869,8 @@ function captureTrack(selected: Selected, id: number): MediaStreamTrack {
     cloned: () => init({ ...current }),
     constraints: normalized(current.constraints),
     apply: (given) => {
+      if (hasLongString(given))
+        throw new OverconstrainedError("", "Cannot parse constraints");
       try {
         Object.assign(
           current,
@@ -890,11 +915,18 @@ function select(
     const ofKind = found.filter((device) => device.kind === kind);
     if (ofKind.length === 0)
       throw new DOMException("Requested device not found", "NotFoundError");
-    picks.push(
+    const pick =
       kind === "audioinput"
         ? selectAudio(ofKind, wanted)
-        : selectVideo(ofKind, wanted),
-    );
+        : selectVideo(ofKind, wanted);
+    const mode = echoMode(wanted.echoCancellation);
+    if (
+      kind === "audioinput" &&
+      mode != null &&
+      pick.settings.echoCancellation === true
+    )
+      pick.settings.echoCancellation = mode;
+    picks.push(pick);
   }
   return picks;
 }
@@ -946,6 +978,8 @@ export class MediaDevices extends EventTarget {
       throw new TypeError(
         `${PREFIX}At least one of audio and video must be requested`,
       );
+    if (hasLongString(audio) || hasLongString(video))
+      throw new TypeError(`${PREFIX}Constraint string too long.`);
     useFamily("media-capture");
     if (audio != null) await ensurePermission("microphone");
     if (video != null) await ensurePermission("camera");

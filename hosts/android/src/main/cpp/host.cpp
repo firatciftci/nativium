@@ -997,7 +997,8 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared
   platform->name = "android";
   platform->units = {{"webgpu", "libnativium_gpu.so"},
                      {"wasm", "libnativium_wasm.so"},
-                     {"audio", "libnativium_audio.so"}};
+                     {"audio", "libnativium_audio.so"},
+                     {"webrtc", "libnativium_webrtc.so"}};
   platform->fetch = [scripts](const std::string& url) -> std::shared_ptr<const facebook::jsi::Buffer> {
     std::optional<std::vector<uint8_t>> bytes = scripts->fetch(url);
     return bytes ? std::make_shared<nativium::detail::Bytes>(std::move(*bytes)) : nullptr;

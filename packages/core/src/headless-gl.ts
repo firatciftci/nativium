@@ -23,10 +23,11 @@ const DAWN: Record<string, string> = {
 
 type Addon = GLHost &
   WebGPUHost &
-  Omit<WebRTCHost, "webrtcLoad"> & {
+  Omit<WebRTCHost, "webrtcLoad" | "webrtcPoll"> & {
     init: (egl: string, gles: string, platform: number) => boolean;
     webgpuLoad: (path: string) => boolean;
-    webrtcLoad: (path: string, deliver: () => void, tracks: number) => boolean;
+    webrtcLoad: (path: string, deliver: () => void, tracks: number) => number;
+    webrtcPoll: (channel: number, out: ArrayBuffer) => number;
   };
 
 const loaded: {
@@ -90,12 +91,20 @@ export function headlessWebRTC(): WebRTCHost | null {
   );
   if (!existsSync(library)) return null;
   const native = addon();
+  const attached = { channel: 0 };
   loaded.webrtc = {
-    webrtcLoad: (deliver) =>
-      native.webrtcLoad(library, deliver, trackBinding.tracksTable()),
+    webrtcLoad: (deliver) => {
+      if (attached.channel === 0)
+        attached.channel = native.webrtcLoad(
+          library,
+          deliver,
+          trackBinding.tracksTable(),
+        );
+      return attached.channel;
+    },
     webrtcCall: (op, args, out, data, offset, length) =>
       native.webrtcCall(op, args, out, data, offset, length),
-    webrtcPoll: (out) => native.webrtcPoll(out),
+    webrtcPoll: (out) => native.webrtcPoll(attached.channel, out),
     webrtcRelease: (id) => native.webrtcRelease(id),
   };
   return loaded.webrtc;

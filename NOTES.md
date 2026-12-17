@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: encoded transforms
+
+- `RTCRtpScriptTransform` runs on libwebrtc's `FrameTransformerInterface`, as Chromium does. Each sender and receiver gets one relay, which `SetFrameTransformer` installs the first time a transform is set. Clearing the transform makes the relay's callbacks short-circuit, so frames skip it until a new transform is set. A cleared video sender also asks its encoder for a key frame.
+- Frames reach the worker on the worker's own runtime. The engine keeps one event channel per runtime (`sn_webrtc_init` returns its id and `sn_webrtc_detach` drops it). Each frame event names the transform. The worker reads metadata and data lazily by handle, and writes frames back in the order its stream writes them. Until the worker has its `rtctransform` event, the relay holds up to 60 frames. The first frame a transform sees is therefore the first one the encoder produced.
+- `RTCDataChannel` transfers to a dedicated worker the way Chromium allows: only before the first `send()` and in the task that created it. The engine moves the channel's observer to the worker's channel and replays its state.
+- `getMetadata()`, the frame constructors, and the copy checks follow Chromium 159, error messages included. Two differences remain, both in WPT files in the subset. Cloning a frame after it was written throws `DataCloneError`, which the spec and the WPT expect but Chromium doesn't do. Sent video frames report `captureTime`, which Chromium leaves out.
+- Prior art checked: Chromium 159 (probed with the webrtc-encoded-transform WPT directory and its own probes: metadata, constructors, clones, `sendKeyFrameRequest`, `generateKeyFrame`, and data channel transfer), Blink's `RTCEncodedVideoStreamTransformer` and `RTCRtpScriptTransform`, and libwebrtc's `RTPSenderVideoFrameTransformerDelegate` and `ChannelReceiveFrameTransformerDelegate`.
+
 ### 2026-12-16: extensionStorage and the App Group of extension targets
 
 - `extensionStorage` in `@nativium/core/native` keeps strings, finite numbers, and booleans where the app's extensions can read them, with `get()`, `set()`, `delete()`, `keys()`, and `reloadWidgets(kind)`. The calls are synchronous, like `localStorage`, because both stores keep their values in memory and write them to disk later. Other values throw a `TypeError`, since `@AppStorage` and `SharedPreferences` have no type for them. No JavaScript runs in an extension.
@@ -35,6 +43,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Android calls `performHapticFeedback` on the root view, which needs no permission and follows the system setting for touch feedback. The impacts map to `KEYBOARD_TAP` (light and soft), `VIRTUAL_KEY` (medium), `LONG_PRESS` (heavy), and `CONTEXT_CLICK` (rigid). Success maps to `CONFIRM`, and warning and error map to `REJECT` on Android 11 and later (on older versions they fall back to `VIRTUAL_KEY` and `LONG_PRESS`). Selection maps to `CLOCK_TICK`.
 - On the web, `haptics` calls `navigator.vibrate()` with a short pattern for each kind and reports `supported` from it.
 - Prior art checked: Expo Haptics has the same three calls with the same UIKit styles. On Android it plays them with the `Vibrator`, which ignores the touch feedback setting, and it offers `performHapticFeedback` only through a separate Android-only call. React Native's own Vibration API only takes patterns.
+
 ### 2026-12-16: Android surfaces for animations during long tasks
 
 - On Android 13 and later, an element whose animations are all `opacity` or translate-only `transform` tracks moves onto its own `SurfaceControl` when no other element paints over it and no ancestor clips, scrolls, fades, transforms, or draws an outline. The viewport is the exception: it qualifies unless its scrollbars are showing or an overscroll stretch is running. The host draws the element into the surface with `lockHardwareCanvas`. A thread with its own `Choreographer` samples the tracks every vsync and sets the position, alpha, and crop through a `SurfaceControl.Transaction`, so the animation keeps moving while JavaScript holds the UI thread. Because the element stays in the view tree, hit testing and accessibility don't change, but it skips its draw in the window. `applyTransactionOnDraw` shows the surface in the same frame in which the window stops drawing the element.
@@ -3237,6 +3246,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- In `RTCRtpScriptTransform-late-transform.https.html`, after the file's earlier tests have run, the video encoder sometimes stops after its first frame while a transform drops every frame. Because the encoder stops, clearing the transform doesn't bring video back (about one run in three headless). The same steps pass when run alone. When the transform is the first test, it gets about 20 frames a second.
 - In `pnpm device-paint` on sn-android, probe 53 (ruby annotations, the `.rb` probe) differs from Chrome by 61 of 15,914 device pixels. origin/main shows the same difference without the Android surface work, so this predates it.
 - In `packages/vite/src/loopback.ts`, the loopback mirror's error handler closes the mirror on any error, so an `EADDRINUSE` on its port fails silently and the mirror just isn't there.
 - Because `scripts/pack.ts` packs only the packages in `SOURCES` (core, vite, svelte, sveltekit, ui, cli, and create), it leaves out the astro, next, nuxt, push, react-router, and tanstack-start integrations.

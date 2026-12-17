@@ -7,6 +7,7 @@ export type HostHook = {
   refuse?: (value: object) => string | null;
   ports?: (value: object) => Array<object>;
   untransferred?: string;
+  unstorable?: string;
   detached?: (index: number) => string;
   create: (values: Array<number>, ports: Array<object>) => object;
 };
@@ -32,3 +33,13 @@ export function hostHookNamed(name: string): HostHook | undefined {
   if (!hostHooks.has(name)) lazyHostTypes.get(name)?.();
   return hostHooks.get(name);
 }
+
+export const workerTransform: {
+  isWorker: (value: unknown) => boolean;
+  post: (
+    worker: unknown,
+    value: unknown,
+    prefix: string,
+    transfer: Array<unknown>,
+  ) => void;
+} = { isWorker: () => false, post: () => {} };

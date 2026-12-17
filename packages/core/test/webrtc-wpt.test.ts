@@ -3,20 +3,23 @@ import process from "node:process";
 import vm from "node:vm";
 import { afterAll, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
+import { headlessAudio } from "#headless-audio";
 import { canvasRun } from "#headless-canvas";
 import { headlessWebRTC } from "#headless-gl";
 import { headlessTracks } from "#headless-tracks";
 import { connectCanvas } from "#web/canvas-commands";
-import { ConstructedDOMException } from "#web/events";
+import { ConstructedDOMException, grantActivation } from "#web/events";
 import { FileReader } from "#web/file-reader";
 import { Blob, File } from "#web/form-data";
 import * as capture from "#web/parts/capture";
 import * as mediastream from "#web/parts/mediastream";
+import * as webaudio from "#web/parts/webaudio";
 import * as webrtc from "#web/parts/webrtc";
 import type { WptResult } from "./wasm-wpt.ts";
 import { wptDifferences } from "./wasm-wpt.ts";
 import {
   hasWebRTCWpt,
+  isKnownDifference,
   WEBRTC_SUBSET,
   webrtcBrowser,
   webrtcBundle,
@@ -28,6 +31,7 @@ installWindow();
 Reflect.set(globalThis, "__nativium", {
   webrtc: headlessWebRTC,
   tracks: headlessTracks,
+  audio: headlessAudio,
 });
 connectCanvas(canvasRun);
 const globals = Object.entries({
@@ -38,6 +42,7 @@ const globals = Object.entries({
   ...webrtc,
   ...mediastream,
   ...capture,
+  ...webaudio,
 });
 for (const [name, value] of globals)
   if (/^[A-Z]/.test(name)) Reflect.set(globalThis, name, value);
@@ -65,8 +70,11 @@ it.skipIf(!isReady).for(cases)(
     const page = await webrtcPage(browser, context);
     const expected = await page.evaluate<WptResult>(bundle);
     await page.close();
+    grantActivation();
     const actual = (await vm.runInThisContext(bundle)) as WptResult;
-    const differences = wptDifferences(actual, expected);
+    const differences = wptDifferences(actual, expected).filter(
+      (line) => !isKnownDifference(line),
+    );
     if (report != null)
       appendFileSync(
         report,

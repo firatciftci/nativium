@@ -263,7 +263,8 @@ std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *baseURL
   platform->native = swiftWorkerNative;
   platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"},
                     {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"},
-                    {"audio", "@rpath/NativiumAudio.framework/NativiumAudio"}};
+                    {"audio", "@rpath/NativiumAudio.framework/NativiumAudio"},
+                    {"webrtc", "@rpath/NativiumWebRTC.framework/NativiumWebRTC"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
