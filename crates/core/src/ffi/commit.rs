@@ -3,16 +3,25 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap as HashMap;
 
 use super::{
-    Frames, PaintBuffers, SN_EFFECT_TEXT, SnBorderImage, SnChanges, SnClip, SnCore, SnFloats,
-    SnIds, SnMask, SnNode, SnPaint, SnStop, SnStr, SnSvg, SnSvgCommand, SnSvgPath, SnTextPaint,
-    SnTrack, SnTracks, TextBuffers, export_svg, padded, paint_of, shifted, svg_path, text_paint_of,
+    Frames, PaintBuffers, SN_EFFECT_TEXT, SnBorderImage, SnBytes, SnChanges, SnClip, SnCore,
+    SnFloats, SnIds, SnMask, SnNode, SnPaint, SnStop, SnStr, SnSvg, SnSvgCommand, SnSvgPath,
+    SnTextPaint, SnTrack, SnTracks, TextBuffers, export_svg, padded, paint_of, shifted, svg_path,
+    text_paint_of,
 };
 use crate::Core;
-use crate::vector::{Command, DisplayList, MaskImage, span};
+use crate::vector::{Command, DisplayList, GroupFilter, MaskImage, span};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    Off,
+    Full,
+    On,
+}
 
 struct PaintPart {
     _buffers: PaintBuffers,
     _urls: Vec<Box<str>>,
+    filters: Vec<GroupFilter>,
     paint: SnPaint,
 }
 
@@ -50,6 +59,8 @@ pub struct SnNodeData {
     pieces: Arc<[f32]>,
 }
 
+pub struct SnSvgImage(SvgPart);
+
 pub struct SnCommit {
     nodes: Vec<SnNode>,
     data: Vec<Arc<SnNodeData>>,
@@ -58,6 +69,8 @@ pub struct SnCommit {
     wanted_images: String,
     _tracks: Vec<crate::compositor::Track>,
     sn_tracks: Vec<SnTrack>,
+    a11y: Vec<u8>,
+    a11y_full: bool,
 }
 
 unsafe impl Send for PaintPart {}
@@ -71,6 +84,7 @@ unsafe impl Sync for ClipPart {}
 unsafe impl Send for SnNodeData {}
 unsafe impl Sync for SnNodeData {}
 unsafe impl Send for SnCommit {}
+unsafe impl Send for SnSvgImage {}
 
 impl SnCommit {
     pub fn changed(&self) -> usize {
@@ -124,9 +138,13 @@ fn paint_part(core: &mut Core, frames: &Frames, id: u32) -> PaintPart {
         layer.url = keep(&mut urls, layer.url);
     }
     paint.border_image.layer.url = keep(&mut urls, paint.border_image.layer.url);
+    let filters = core
+        .filter_steps(id)
+        .map_or_else(Vec::new, |(steps, _)| steps.into_iter().cloned().collect());
     PaintPart {
         _buffers: buffers,
         _urls: urls,
+        filters,
         paint,
     }
 }
@@ -153,6 +171,15 @@ fn svg_part(core: &mut Core, id: u32) -> SvgPart {
             (list, commands, [0.0, 0.0])
         }
     };
+    exported(list, commands, origin, key)
+}
+
+fn exported(
+    list: Option<Box<DisplayList>>,
+    commands: Vec<Command>,
+    origin: [f32; 2],
+    key: u64,
+) -> SvgPart {
     let mut out = Vec::new();
     let mut clips = Vec::new();
     let mut stops = Vec::new();
@@ -295,6 +322,7 @@ pub fn commit(
     core: &mut Core,
     frames: &mut Frames,
     mut committed: Option<&mut Committed>,
+    reader: Option<&mut Reader>,
     changes: bool,
     tracks: bool,
 ) -> SnCommit {
@@ -306,6 +334,8 @@ pub fn commit(
         wanted_images: String::new(),
         _tracks: Vec::new(),
         sn_tracks: Vec::new(),
+        a11y: Vec::new(),
+        a11y_full: false,
     };
     if changes {
         frames.collect(core);
@@ -329,6 +359,19 @@ pub fn commit(
         }
         out.stale = frames.stale.clone();
         out.wanted_images = core.take_wanted_images().join("\n");
+        match reader {
+            Some(reader) if *reader == Reader::Full => {
+                crate::a11y::wire::tree(core.accessibility(), &mut out.a11y);
+                core.accessibility_changes();
+                out.a11y_full = true;
+                *reader = Reader::On;
+            }
+            Some(Reader::On) => {
+                let diff = core.accessibility_changes();
+                crate::a11y::wire::diff(core.accessibility(), &diff, &mut out.a11y);
+            }
+            _ => {}
+        }
     }
     if tracks {
         out._tracks = core.compositor();
@@ -367,12 +410,14 @@ pub unsafe extern "C" fn sn_core_commit(
         core,
         frames,
         committed,
+        reader,
         ..
     } = unsafe { &mut *core };
     Box::into_raw(Box::new(commit(
         core,
         frames,
         Some(committed),
+        Some(reader),
         changes,
         tracks,
     )))
@@ -392,7 +437,7 @@ pub unsafe extern "C" fn sn_core_print_commit(core: *mut SnCore) -> *mut SnCommi
     if screen_frames.is_none() {
         *screen_frames = Some(std::mem::take(frames));
     }
-    Box::into_raw(Box::new(commit(core, frames, None, true, false)))
+    Box::into_raw(Box::new(commit(core, frames, None, None, true, false)))
 }
 
 /// # Safety
@@ -467,6 +512,82 @@ pub unsafe extern "C" fn sn_commit_tracks(commit: *const SnCommit) -> SnTracks {
 }
 
 /// # Safety
+/// `commit` must be live. Holds the accessibility tree's changes since the previous commit while
+/// the reader is on (`sn_core_set_reader`), or the whole tree when `sn_commit_a11y_full` is true,
+/// in the wire format of `a11y::wire`. Empty while the reader is off.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_a11y(commit: *const SnCommit) -> SnBytes {
+    let commit = unsafe { &*commit };
+    SnBytes {
+        ptr: commit.a11y.as_ptr(),
+        len: commit.a11y.len(),
+    }
+}
+
+/// # Safety
+/// `commit` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_a11y_full(commit: *const SnCommit) -> bool {
+    unsafe { &*commit }.a11y_full
+}
+
+/// # Safety
+/// `core` must be live. Turning the reader on makes the next commit carry the whole accessibility
+/// tree and every later commit carry its changes; turning it off stops both.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_reader(core: *mut SnCore, on: bool) {
+    let reader = unsafe { &mut (*core).reader };
+    *reader = match (on, *reader) {
+        (false, _) => Reader::Off,
+        (true, Reader::Off) => Reader::Full,
+        (true, state) => state,
+    };
+}
+
+/// # Safety
+/// `core` must be live. Draws the `svg` element `id` into a `width` by `height` box, whether or
+/// not it is rendered, into an image the caller owns until `sn_svg_image_free`. The image has no
+/// commands when `id` is not an `svg` element.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_svg_image(
+    core: *mut SnCore,
+    id: u32,
+    width: f32,
+    height: f32,
+) -> *mut SnSvgImage {
+    let core = unsafe { &mut (*core).core };
+    let list = core.svg_image(id, [width, height]).map(Box::new);
+    let key = u64::from(list.is_some());
+    let commands = list
+        .as_ref()
+        .map_or_else(Vec::new, |list| list.commands.clone());
+    Box::into_raw(Box::new(SnSvgImage(exported(
+        list,
+        commands,
+        [0.0, 0.0],
+        key,
+    ))))
+}
+
+/// # Safety
+/// `image` must be live. Commands are in paint order, in the box the image was drawn into.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_svg_image_svg(image: *const SnSvgImage) -> SnSvg {
+    SnSvg {
+        ..unsafe { &*image }.0.svg
+    }
+}
+
+/// # Safety
+/// `image` must come from `sn_core_svg_image` and not be used afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_svg_image_free(image: *mut SnSvgImage) {
+    if !image.is_null() {
+        drop(unsafe { Box::from_raw(image) });
+    }
+}
+
+/// # Safety
 /// `data` must come from `sn_commit_node_data` and not be used afterward.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_node_data_release(data: *const SnNodeData) {
@@ -502,6 +623,39 @@ pub unsafe extern "C" fn sn_node_data_paint(data: *const SnNodeData) -> SnPaint 
         },
         |part| SnPaint { ..part.paint },
     )
+}
+
+/// # Safety
+/// `data` must be live or null, and `pixels` must hold `width * height` premultiplied RGBA pixels
+/// covering the area at `x`, `y` of size `w` by `h` in the node's own coordinates. Runs the
+/// node's SVG filter step `index` over the pixels in place and returns false when it has none.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn sn_node_data_svg_filter(
+    data: *const SnNodeData,
+    index: u32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    width: u32,
+    height: u32,
+    pixels: *mut u8,
+) -> bool {
+    let data = unsafe { data.as_ref() }.unwrap_or(&EMPTY);
+    let Some(filter) = data
+        .paint
+        .as_ref()
+        .and_then(|part| part.filters.get(index as usize))
+    else {
+        return false;
+    };
+    if pixels.is_null() {
+        return false;
+    }
+    let pixels =
+        unsafe { std::slice::from_raw_parts_mut(pixels, width as usize * height as usize * 4) };
+    filter.apply([x, y, w, h], width, height, pixels)
 }
 
 /// # Safety

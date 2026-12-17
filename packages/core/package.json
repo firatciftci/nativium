@@ -30,7 +30,8 @@
     "./internal/dev-client": "./src/dev/client-api.ts",
     "./integration": "./src/integration.ts",
     "./internal/navigation": "./src/navigation.ts",
-    "./internal/build": "./src/build.ts"
+    "./internal/build": "./src/build.ts",
+    "./internal/output": "./src/native/output.ts"
   },
   "dependencies": {
     "@acemir/cssom": "0.10.1",

@@ -37,6 +37,8 @@ import { precompileAndroidWasm } from "./wasm.ts";
 const ABIS =
   'providers.gradleProperty("nativiumAbis").getOrElse("arm64-v8a,x86_64").split(",")';
 
+export const COMPILE_SDK = 37;
+export const NDK_VERSION = "30.0.16248370";
 const LOCATION = path.join(".gradle", "nativium-location");
 const BUILD_STATE = [".gradle", ".kotlin", ".cxx", "build"];
 
@@ -350,7 +352,7 @@ function appBuild(
   const plugins = project.gradle.plugins
     .map((plugin) => `\n  id(${JSON.stringify(plugin.id)})`)
     .join("");
-  return `plugins {\n  id("com.android.application")${plugins}\n}\n\nval keystore = providers.gradleProperty("nativiumKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "30.0.16248370"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n${isDev ? "" : MAVEN_LICENSES}`;
+  return `plugins {\n  id("com.android.application")${plugins}\n}\n\nval keystore = providers.gradleProperty("nativiumKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = ${COMPILE_SDK}\n  ndkVersion = "${NDK_VERSION}"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n${isDev ? "" : MAVEN_LICENSES}`;
 }
 
 export function appManifest(shell: Shell): string {

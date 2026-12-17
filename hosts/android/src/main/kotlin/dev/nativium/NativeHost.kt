@@ -93,7 +93,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     scale: Float,
   ) = nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, highContrast, safeArea[0], safeArea[1], safeArea[2], safeArea[3], scale)
 
-  fun run(assets: AssetManager, path: String) = nativeRun(handle, assets, path)
+  fun run(assets: AssetManager, path: String, url: String) = nativeRun(handle, assets, path, url)
 
   fun workerScript(url: String): ByteArray? = view.workerScript(url)
 
@@ -220,7 +220,9 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun focused(id: Int) { if (handle != 0L) nativeFocused(handle, id) }
 
-  fun a11y(full: Boolean): ByteArray = if (handle == 0L) ByteArray(0) else nativeA11y(handle, full)
+  fun a11y(): Array<ByteArray> = if (handle == 0L) emptyArray() else nativeA11y(handle)
+
+  fun setReader(on: Boolean) { if (handle != 0L) nativeSetReader(handle, on) }
 
   fun roleName(code: Int): String = nativeRoleName(code)
 
@@ -595,7 +597,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     left: Float,
     scale: Float,
   )
-  private external fun nativeRun(handle: Long, assets: AssetManager, path: String)
+  private external fun nativeRun(handle: Long, assets: AssetManager, path: String, url: String)
   private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
@@ -677,7 +679,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeInput(handle: Long, id: Int, value: String, start: Int, end: Int): String?
   private external fun nativeKey(handle: Long, id: Int, key: String): Boolean
   private external fun nativeFocused(handle: Long, id: Int)
-  private external fun nativeA11y(handle: Long, full: Boolean): ByteArray
+  private external fun nativeA11y(handle: Long): Array<ByteArray>
+  private external fun nativeSetReader(handle: Long, on: Boolean)
   private external fun nativeRoleName(code: Int): String
   private external fun nativeA11yFind(handle: Long, start: Int, key: String, forwards: Boolean): Int
   private external fun nativeA11yFindKeys(): String

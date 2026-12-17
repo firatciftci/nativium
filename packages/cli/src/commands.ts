@@ -16,6 +16,7 @@ export const OPTIONS = {
   on: { type: "string", multiple: true },
   out: { type: "string" },
   port: { type: "string" },
+  json: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;
 
@@ -67,6 +68,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
     summary:
       "Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.",
   },
+  json: { summary: "Prints the result as JSON, for scripts and agents." },
   help: { summary: "Prints this help." },
 };
 
@@ -84,6 +86,12 @@ export const COMMANDS: Record<
     args: "",
     flags: ["port"],
     summary: "Lists the devices connected to the running dev server.",
+  },
+  doctor: {
+    args: "[ios] [android]",
+    flags: ["json"],
+    summary:
+      "Checks that this computer can build and run Nativium apps: Node.js, Xcode, the iOS simulator runtime, a JDK, the Android SDK and NDK, adb, and running devices. For each problem, it prints the fix and exits with an error if a check fails. Name `ios` or `android` to check one platform.",
   },
   drive: {
     args: "<op> [args...]",
@@ -114,6 +122,12 @@ export const COMMANDS: Record<
     flags: ["template", "tailwind", "ui"],
     summary:
       "Creates a new app in the directory, which must be empty or missing. `nativium create module <directory>` creates a package with a native module instead (a spec, Swift, Kotlin, and web versions of the module, a fake, and a test). `pnpm create nativium` runs the same command.",
+  },
+  symbolicate: {
+    args: "[file]",
+    flags: [],
+    summary:
+      "Maps a stack trace from a release app back to your source files and prints it. It reads the stack from the file or from standard input and maps it with the source maps that `nativium build` wrote to `dist/native`.",
   },
   verify: {
     args: "",

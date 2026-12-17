@@ -219,7 +219,8 @@ private class Layout {
 
 internal class Accessibility(
   private val root: NativiumView,
-  private val read: (Boolean) -> ByteArray,
+  private val read: () -> Array<ByteArray>,
+  private val setReader: (Boolean) -> Unit,
   private val act: (Int, String, String) -> Boolean,
   private val roleName: (Int) -> String,
   private val find: (Int, String, Boolean) -> Int,
@@ -239,7 +240,6 @@ internal class Accessibility(
   private var focus = 0
   private var accessibilityFocus = HOST
   private var hovered = HOST
-  private var isStale = false
   private var refreshes = 0
   private var refreshNanos = 0L
   var isForced = false
@@ -267,13 +267,14 @@ internal class Accessibility(
   private fun activate() {
     if (isActive) return
     isActive = true
-    apply(read(true), true)
-    val _ = read(false)
+    setReader(true)
+    for (update in read()) apply(update)
     root.post { if (isActive && accessibilityFocus == HOST && (items[focus]?.flags ?: 0) and EDITABLE != 0) followFocus() }
   }
 
   private fun deactivate() {
     isActive = false
+    setReader(false)
     items.clear()
     parents.clear()
     layouts.clear()
@@ -296,23 +297,29 @@ internal class Accessibility(
 
   fun scrolled(id: Int) {
     if (!isActive) return
-    isStale = true
     val target = if (id != rootId && isPresented(id)) id else HOST
     providerFor(id)?.send(target, AccessibilityEvent.TYPE_VIEW_SCROLLED)
   }
 
-  private fun catchUp() {
-    if (isStale) refresh()
-  }
+  private fun catchUp() = refresh()
 
   @Suppress("DEPRECATION")
   fun refresh() {
     if (!isActive) return
-    isStale = false
+    val updates = read()
+    if (updates.isEmpty()) return
     val start = System.nanoTime()
     val previousFocus = focus
     val previousSurfaces = surfaces()
-    val (structure, live, moved) = apply(read(false), false)
+    var structure = false
+    val live = ArrayList<Pair<Int, Int>>()
+    val moved = ArrayList<Int>()
+    for (update in updates) {
+      val (changed, announced, shifted) = apply(update)
+      structure = structure || changed
+      live += announced
+      moved += shifted
+    }
     refreshes += 1
     refreshNanos += System.nanoTime() - start
     if (!structure && focus == previousFocus) {
@@ -344,11 +351,11 @@ internal class Accessibility(
 
   private fun surfaces(): Set<Int> = items.filterValues { it.flags and SURFACE != 0 }.keys
 
-  private fun apply(bytes: ByteArray, full: Boolean): Triple<Boolean, List<Pair<Int, Int>>, List<Int>> {
+  private fun apply(bytes: ByteArray): Triple<Boolean, List<Pair<Int, Int>>, List<Int>> {
     if (bytes.size < 24) return Triple(false, emptyList(), emptyList())
     val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
     buffer.int
-    val isFull = buffer.int != 0 || full
+    val isFull = buffer.int != 0
     rootId = buffer.int
     focus = buffer.int
     val count = buffer.int

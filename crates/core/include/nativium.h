@@ -19,6 +19,8 @@ typedef struct SnNodeData SnNodeData;
 
 typedef struct SnPathSink SnPathSink;
 
+typedef struct SnSvgImage SnSvgImage;
+
 typedef bool (*SnMeasureView)(void *context,
                               uint32_t node,
                               float known_width,
@@ -198,64 +200,6 @@ typedef struct {
 } SnBorderLine;
 
 typedef struct {
-  const uint8_t *verbs;
-  size_t verb_count;
-  const float *points;
-  size_t point_count;
-  float transform[6];
-  uint8_t rule;
-} SnSvgPath;
-
-typedef struct {
-  uint8_t kind;
-  SnColor color;
-  float start[2];
-  float end[2];
-  float radius;
-  float start_radius;
-  float transform[6];
-  uint8_t spread;
-  const SnStop *stops;
-  size_t stop_count;
-  const uint8_t *pixels;
-  uint32_t pixel_width;
-  uint32_t pixel_height;
-} SnSvgPaint;
-
-typedef struct {
-  uint8_t kind;
-  uint32_t node;
-  SnSvgPath path;
-  SnSvgPaint paint;
-  float width;
-  uint8_t cap;
-  uint8_t join;
-  float miter;
-  const float *dashes;
-  size_t dash_count;
-  float dash_offset;
-  float opacity;
-  const SnSvgPath *clips;
-  size_t clip_count;
-  float rect[4];
-  const uint8_t *pixels;
-  uint32_t pixel_width;
-  uint32_t pixel_height;
-  const uint8_t *text;
-  size_t text_len;
-  uint8_t align;
-  bool slice;
-  SnFont font;
-  SnSvgPaint stroke_paint;
-} SnSvgCommand;
-
-typedef struct {
-  const SnSvgCommand *commands;
-  size_t count;
-  uint64_t key;
-} SnSvg;
-
-typedef struct {
   const uint8_t *ptr;
   size_t len;
 } SnBytes;
@@ -430,6 +374,64 @@ typedef struct {
   const SnTrack *tracks;
   size_t count;
 } SnTracks;
+
+typedef struct {
+  const uint8_t *verbs;
+  size_t verb_count;
+  const float *points;
+  size_t point_count;
+  float transform[6];
+  uint8_t rule;
+} SnSvgPath;
+
+typedef struct {
+  uint8_t kind;
+  SnColor color;
+  float start[2];
+  float end[2];
+  float radius;
+  float start_radius;
+  float transform[6];
+  uint8_t spread;
+  const SnStop *stops;
+  size_t stop_count;
+  const uint8_t *pixels;
+  uint32_t pixel_width;
+  uint32_t pixel_height;
+} SnSvgPaint;
+
+typedef struct {
+  uint8_t kind;
+  uint32_t node;
+  SnSvgPath path;
+  SnSvgPaint paint;
+  float width;
+  uint8_t cap;
+  uint8_t join;
+  float miter;
+  const float *dashes;
+  size_t dash_count;
+  float dash_offset;
+  float opacity;
+  const SnSvgPath *clips;
+  size_t clip_count;
+  float rect[4];
+  const uint8_t *pixels;
+  uint32_t pixel_width;
+  uint32_t pixel_height;
+  const uint8_t *text;
+  size_t text_len;
+  uint8_t align;
+  bool slice;
+  SnFont font;
+  SnSvgPaint stroke_paint;
+} SnSvgCommand;
+
+typedef struct {
+  const SnSvgCommand *commands;
+  size_t count;
+  uint64_t key;
+} SnSvg;
 
 typedef struct {
   float x;
@@ -671,8 +673,6 @@ SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
 int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector, uint32_t scope);
 
-SnColor sn_core_background_color(SnCore *core, uint32_t id);
-
 SnColor sn_core_theme_color(SnCore *core);
 
 uint32_t sn_core_resizer_at(SnCore *core, uint32_t surface, float x, float y);
@@ -713,17 +713,6 @@ size_t sn_local_font(SnStr name, uint8_t *out, size_t capacity, uint32_t *face);
 
 SnIds sn_core_font_coverage(SnCore *core, const uint8_t *data, size_t len);
 
-bool sn_core_svg_filter(SnCore *core,
-                        uint32_t id,
-                        uint32_t index,
-                        float x,
-                        float y,
-                        float w,
-                        float h,
-                        uint32_t width,
-                        uint32_t height,
-                        uint8_t *pixels);
-
 size_t sn_border_image_pieces(const SnBorderImage *image, float width, float height, float *out);
 
 void sn_layer_tile(const SnLayer *layer, float width, float height, float ratio, float *out);
@@ -753,11 +742,7 @@ bool sn_border_line(bool dotted,
                     float scale,
                     SnBorderLine *out);
 
-SnSvg sn_core_svg_image(SnCore *core, uint32_t id, float width, float height);
-
 SnBytes sn_core_a11y_tree(SnCore *core);
-
-SnBytes sn_core_a11y_changes(SnCore *core);
 
 SnIds sn_core_a11y_focus_order(SnCore *core);
 
@@ -890,9 +875,31 @@ SnStr sn_commit_wanted_images(const SnCommit *commit);
 
 SnTracks sn_commit_tracks(const SnCommit *commit);
 
+SnBytes sn_commit_a11y(const SnCommit *commit);
+
+bool sn_commit_a11y_full(const SnCommit *commit);
+
+void sn_core_set_reader(SnCore *core, bool on);
+
+SnSvgImage *sn_core_svg_image(SnCore *core, uint32_t id, float width, float height);
+
+SnSvg sn_svg_image_svg(const SnSvgImage *image);
+
+void sn_svg_image_free(SnSvgImage *image);
+
 void sn_node_data_release(const SnNodeData *data);
 
 SnPaint sn_node_data_paint(const SnNodeData *data);
+
+bool sn_node_data_svg_filter(const SnNodeData *data,
+                             uint32_t index,
+                             float x,
+                             float y,
+                             float w,
+                             float h,
+                             uint32_t width,
+                             uint32_t height,
+                             uint8_t *pixels);
 
 SnTextPaint sn_node_data_text_paint(const SnNodeData *data);
 

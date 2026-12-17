@@ -62,3 +62,5 @@ To start without a framework, see [other frameworks](other-frameworks#without-a-
 - for Android, the Android SDK and JDK 21
 
 You don't need Rust or the Android NDK, because the native parts of Nativium come prebuilt.
+
+To check them, run `pnpm nativium doctor` in your app, which lists what's missing and the command that fixes each problem.
