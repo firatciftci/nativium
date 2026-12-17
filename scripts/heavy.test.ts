@@ -550,7 +550,12 @@ it.skipIf(process.platform === "win32")(
     const marker = path.join(home, "started");
     const heavy = spawn(
       process.execPath,
-      ["scripts/heavy.ts", "sh", "-c", `touch ${marker}; sleep 30`],
+      [
+        "scripts/heavy.ts",
+        "sh",
+        "-c",
+        `node scripts/heavy.ts sh -c 'sleep 1; touch ${marker}'; sleep 30`,
+      ],
       {
         cwd: root,
         stdio: ["pipe", "ignore", "ignore"],
@@ -565,6 +570,7 @@ it.skipIf(process.platform === "win32")(
     const started = Date.now();
     while (!existsSync(marker) && Date.now() - started < 10_000)
       await delay(100);
+    expect(existsSync(marker)).toBe(true);
     heavy.stdin.end();
     const code = await new Promise<number | null>((resolve) =>
       heavy.on("exit", resolve),
