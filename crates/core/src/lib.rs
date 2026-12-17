@@ -39,6 +39,7 @@ pub mod ports;
 mod pseudo;
 pub mod reference;
 pub mod resizer;
+pub mod script_fonts;
 mod scroll_markers;
 pub mod select;
 mod selection;
@@ -1228,6 +1229,7 @@ impl Core {
     }
 
     pub fn invalidate_fonts(&mut self) {
+        crate::canvas::text::fonts_changed();
         if self.updating {
             self.fonts_invalid = true;
             return;
@@ -6304,6 +6306,13 @@ impl Core {
     }
 
     pub fn font_status(&self, face: &font::FontFace) -> u8 {
+        let has_data = face
+            .sources
+            .first()
+            .is_some_and(|source| crate::script_fonts::data(&source.url).is_some());
+        if has_data {
+            return 2;
+        }
         self.font_status.get(&face.key()).copied().unwrap_or(0)
     }
 
@@ -6330,7 +6339,7 @@ impl Core {
         let key = face.key();
         let (block, swap) = font::periods(face.display);
         let (start, loaded) = self.font_times.get(&key).copied().unwrap_or((now, None));
-        match self.font_status.get(&key).copied().unwrap_or(0) {
+        match self.font_status(face) {
             0 => (font::Gate::Swap, None),
             1 if now - start < block => (font::Gate::Blocked, Some(start + block)),
             1 if now - start < block + swap => (

@@ -78,6 +78,7 @@ type Waiter = { resolve: (body: string) => void };
 export type IosAction = {
   op: string;
   find: string;
+  until: string;
   text?: string;
   web: boolean;
 };

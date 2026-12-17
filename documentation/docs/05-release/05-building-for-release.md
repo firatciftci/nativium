@@ -176,19 +176,19 @@ nativium({
 
 The keys for iOS:
 
-| Key               | What it sets                                                                                        |
-| ----------------- | --------------------------------------------------------------------------------------------------- |
-| `info`            | keys of `Info.plist`                                                                                |
-| `entitlements`    | entitlements                                                                                        |
-| `privacy`         | the privacy manifest                                                                                |
-| `packages`        | Swift packages (`url`, `from` or `exact`, and `products`)                                           |
-| `frameworks`      | system frameworks                                                                                   |
-| `resources`       | files and folders to copy into the app                                                              |
-| `settings`        | Xcode build settings                                                                                |
-| `backgroundModes` | what the app may do in the background, such as `audio`                                              |
-| `urlSchemes`      | URL schemes that open the app                                                                       |
-| `extensions`      | app extensions, each with a `kind` and a `sources` folder                                           |
-| `purposes`        | the `Info.plist` key of each permission that a [native module](native-modules#permissions) declares |
+| Key               | What it sets                                                                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `info`            | keys of `Info.plist`                                                                                                                                       |
+| `entitlements`    | entitlements                                                                                                                                               |
+| `privacy`         | the privacy manifest                                                                                                                                       |
+| `packages`        | Swift packages (`url`, `from` or `exact`, and `products`)                                                                                                  |
+| `frameworks`      | system frameworks                                                                                                                                          |
+| `resources`       | files and folders to copy into the app                                                                                                                     |
+| `settings`        | Xcode build settings                                                                                                                                       |
+| `backgroundModes` | what the app may do in the background, such as `audio`                                                                                                     |
+| `urlSchemes`      | URL schemes that open the app                                                                                                                              |
+| `extensions`      | app extensions, each with a `kind` and a `sources` folder, in one App Group with the app (see [`extensionStorage`](nativium-core-native#extensionstorage)) |
+| `purposes`        | the `Info.plist` key of each permission that a [native module](native-modules#permissions) declares                                                        |
 
 The keys for Android:
 

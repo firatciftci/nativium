@@ -91,6 +91,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   init {
+    CrashMonitor.begin(context)
     CanvasBridge.typesetter = typesetter
     CanvasBridge.install()
     LivePages.opened()
@@ -293,6 +294,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   internal fun workerScript(url: String): ByteArray? {
+    if (url == DEV_ENGINE) return runCatching { context.assets.open("nativium-engine.hbc").use { it.readBytes() } }.getOrNull()
     val script = url.substringBefore('?')
     val bytecode = if (script.endsWith(".js") || script.endsWith(".mjs")) appFiles.asset("${script.substringBeforeLast('.')}.hbc") else null
     if (bytecode != null) return appFiles.bytes(bytecode)
@@ -1227,6 +1229,7 @@ public class NativiumView @JvmOverloads public constructor(
     if (visibility != VISIBLE) for (store in stores) store.flush()
     if (hidden == (visibility != VISIBLE)) return
     hidden = !hidden
+    CrashMonitor.visible(!hidden)
     host.visibility(hidden)
     if (hidden) Restoration.save(context)
   }
@@ -1306,6 +1309,7 @@ public class NativiumView @JvmOverloads public constructor(
 
   private companion object {
     private const val TAG = "Nativium"
+    private const val DEV_ENGINE = "nativium-dev:engine"
     private const val HIGH_TEXT_CONTRAST = "high_text_contrast_enabled"
     private const val FLING_GRACE = 100L
     private const val POOL_LIMIT = 256

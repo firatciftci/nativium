@@ -133,7 +133,7 @@ async function ensureDevApp(
   await install(
     platform === "ios"
       ? await buildIosDevApp(shell)
-      : buildAndroidDevApp(shell),
+      : await buildAndroidDevApp(shell),
   );
 }
 

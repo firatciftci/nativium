@@ -1,6 +1,8 @@
 import { devShell } from "nativium/internal/build";
+import { DEV_ENGINE, devEngine } from "nativium/internal/engine";
 import { buildIosDevApp } from "nativium/internal/ios";
 import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
@@ -46,8 +48,20 @@ function builtStamp(): string | null {
   }
 }
 
+const engine = path.join(root, ".nativium", "dev-ios", "engine", DEV_ENGINE);
+await devEngine(path.dirname(engine));
+const builtEngine = path.join(built, DEV_ENGINE);
 const app =
-  shell.stamp != null && builtStamp() === shell.stamp
+  shell.stamp != null &&
+  builtStamp() === shell.stamp &&
+  existsSync(builtEngine) &&
+  readFileSync(builtEngine).equals(readFileSync(engine))
     ? built
     : await buildIosDevApp(shell);
-simctl(["install", device, app]);
+try {
+  simctl(["install", device, app]);
+} catch (error) {
+  if (!String(error).includes("Connection interrupted")) throw error;
+  simctl(["bootstatus", device, "-b"]);
+  simctl(["install", device, app]);
+}

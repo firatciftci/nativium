@@ -14,6 +14,7 @@
   "exports": {
     "./internal/android": "./src/android.ts",
     "./internal/build": "./src/build.ts",
+    "./internal/engine": "./src/engine.ts",
     "./internal/hosts": "./src/hosts.ts",
     "./internal/ios": "./src/ios.ts",
     "./internal/servers": "./src/servers.ts",

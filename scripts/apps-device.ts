@@ -4,10 +4,12 @@ import { DEV_APP } from "nativium/internal/hosts";
 import { sourceStamp } from "nativium/internal/stamp";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -802,14 +804,17 @@ async function isWorkingOnWeb(
   }
 }
 
+function scope(name: string, app: App): "all" | "dev" | "none" {
+  if (isPhone || !app.folder.startsWith("frameworks/") || app.release === "hub")
+    return "all";
+  return platform === "headless" && positionals.includes(name) ? "dev" : "none";
+}
+
 async function runApp(name: string, app: App): Promise<Array<boolean>> {
   const cwd = path.join(root, app.folder);
   say(`== ${name}`);
-  if (
-    !isPhone &&
-    app.folder.startsWith("frameworks/") &&
-    app.release !== "hub"
-  ) {
+  const runs = scope(name, app);
+  if (runs === "none") {
     say(
       `${name} skipped: packages/cli/test/frameworks runs it ${platform === "web" ? "in Chromium" : "headless"}`,
     );
@@ -836,17 +841,18 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
   const results: Array<boolean> = [];
   const dev = await devServer(`${name}-dev`, cwd, app.port + OFFSET);
   try {
-    results.push(
-      await isWorking(
-        app,
-        driven(dev.drive),
-        `${name} dev`,
-        driverLogs(dev.drive),
-      ),
+    const isDevWorking = await isWorking(
+      app,
+      driven(dev.drive),
+      `${name} dev`,
+      driverLogs(dev.drive),
     );
+    results.push(isDevWorking);
+    if (!isDevWorking) keepViteCache(name, cwd);
   } finally {
     await dev.close();
   }
+  if (runs === "dev") return results;
   try {
     if (isPhone) results.push(...(await phoneRelease(name, app, cwd)));
     else if (platform === "headless")
@@ -857,6 +863,15 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
     results.push(false);
   }
   return results;
+}
+
+function keepViteCache(name: string, cwd: string): void {
+  const cache = path.join(cwd, "node_modules/.vite");
+  if (!existsSync(cache)) return;
+  const kept = path.join(logs, `${name}-vite-cache`);
+  rmSync(kept, { recursive: true, force: true });
+  cpSync(cache, kept, { recursive: true });
+  say(`  kept the dependency cache in ${kept}`);
 }
 
 const names = positionals.flatMap((name) => GROUPS[name] ?? [name]);

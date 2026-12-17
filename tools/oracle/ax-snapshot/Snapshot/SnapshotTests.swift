@@ -69,7 +69,12 @@ private func send(_ url: URL, _ body: Data?) throws -> Data {
   let element = scope.descendants(matching: .any).matching(predicate).firstMatch
   guard element.waitForExistence(timeout: 8) else { return "missing" }
   switch op {
-  case "click": element.tap()
+  case "click":
+    element.tap()
+    if let until = action["until"] as? String, !until.isEmpty {
+      _ = scope.descendants(matching: .any).matching(NSPredicate(format: "label == %@", until)).firstMatch
+        .waitForExistence(timeout: 8)
+    }
   case "setText":
     element.tap()
     if !app.keyboards.firstMatch.waitForExistence(timeout: 3) {

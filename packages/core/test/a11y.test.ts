@@ -833,3 +833,23 @@ it("accepts text that the platform stitches into one element, as Safari does", (
     'swiping forward reaches the end where the document has text "beta"',
   ]);
 });
+
+function stop(): void {}
+
+function shadowButton(body: HTMLElement): () => void {
+  const host = document.createElement("div");
+  body.append(host);
+  host.attachShadow({ mode: "open" }).innerHTML = "<button>Count</button>";
+  return stop;
+}
+
+it("puts accessibility focus on a focused control inside a shadow root", async () => {
+  const app = launch(shadowButton, { profile: "android" });
+  const button = document
+    .querySelector("div")
+    ?.shadowRoot?.querySelector("button");
+  if (button == null) throw new Error("the shadow root has no button");
+  expect(app.act(button, "click")).toBe(true);
+  expect(a11yChanges(app).focus).toBe(nodeIdOf(button));
+  await app.destroy();
+});

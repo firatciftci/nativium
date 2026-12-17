@@ -1,3 +1,14 @@
+export { AppReview, appReview } from "./native/app-review.ts";
+export type { ExtensionValue } from "./native/extension-storage.ts";
+export {
+  ExtensionStorage,
+  extensionStorage,
+} from "./native/extension-storage.ts";
+export { Haptics, haptics } from "./native/haptics.ts";
+export type {
+  HapticImpactStyle,
+  HapticNotificationType,
+} from "./native/haptics.ts";
 export { defineModule } from "./native/module.ts";
 export { NativeObject } from "./native/object.ts";
 export type {
