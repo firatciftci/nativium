@@ -16,6 +16,7 @@ export { INTL_APIS, INTL_SCRIPT } from "./intl-specs.ts";
 export { modulePath, SOURCE_ROOT } from "./modules.ts";
 export * from "./native/codegen.ts";
 export { transformSpec } from "./native/generate-js.ts";
+export * from "./native/output.ts";
 export {
   buildScript,
   cached,
