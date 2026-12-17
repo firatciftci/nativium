@@ -645,8 +645,6 @@ SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);
 
 uint32_t sn_core_tick(SnCore *core, double now);
 
-uint32_t sn_core_tick_scrolled(SnCore *core, double now);
-
 void sn_core_task(SnCore *core, double start, double end, bool rendering);
 
 void sn_core_background(SnCore *core,
@@ -864,6 +862,12 @@ SnPageMargins sn_core_page_margins(SnCore *core);
 void sn_core_end_print(SnCore *core);
 
 SnCommit *sn_core_commit(SnCore *core, bool changes, bool tracks);
+
+void sn_core_request_scroll(SnCore *core, uint32_t id, float x, float y);
+
+size_t sn_commit_scroll_count(const SnCommit *commit);
+
+void sn_commit_scroll(const SnCommit *commit, size_t index, uint32_t *id, float *out);
 
 SnCommit *sn_core_print_commit(SnCore *core);
 

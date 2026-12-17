@@ -703,13 +703,6 @@ impl Core {
         self.dirty = true;
     }
 
-    pub fn tick_scrolled(&mut self, now: f64) -> u32 {
-        if self.animation.animating_except(&self.host_played) {
-            return ffi::SN_TICK_CHANGED;
-        }
-        self.tick(now)
-    }
-
     pub fn tick(&mut self, now: f64) -> u32 {
         self.frame_update();
         let mut moved = std::mem::take(&mut self.timelines_moved);

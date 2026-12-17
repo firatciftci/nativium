@@ -506,6 +506,12 @@ private let measureView: SnMeasureView = {
       }
     }
     accessibility.take(commit)
+    for index in 0..<sn_commit_scroll_count(commit) {
+      var id: UInt32 = 0
+      var offset: Array<Float> = [0, 0]
+      sn_commit_scroll(commit, index, &id, &offset)
+      applyScroll(id, x: Double(offset[0]), y: Double(offset[1]))
+    }
     for index in 0..<sn_commit_snap_count(commit) {
       var id: UInt32 = 0
       let snap = sn_commit_snap(commit, index, &id)
@@ -590,7 +596,8 @@ private let measureView: SnMeasureView = {
   }
 
   func hit(at point: CGPoint, surface: UInt32) -> UInt32 {
-    surface == noNode
+    engine?.takeScrolls()
+    return surface == noNode
       ? sn_core_hit_test(core, Float(point.x), Float(point.y))
       : sn_core_hit_test_surface(core, surface, Float(point.x), Float(point.y))
   }
@@ -669,7 +676,8 @@ private let measureView: SnMeasureView = {
   }
 
   func isResizer(at point: CGPoint, surface: UInt32) -> Bool {
-    sn_core_resizer_at(core, surface, Float(point.x), Float(point.y)) != noNode
+    engine?.takeScrolls()
+    return sn_core_resizer_at(core, surface, Float(point.x), Float(point.y)) != noNode
   }
 
   func beginResize(at point: CGPoint, surface: UInt32) -> UInt32 {
@@ -1449,10 +1457,10 @@ private let measureView: SnMeasureView = {
     if window != nil, !contentEditor.isEditing { _ = becomeFirstResponder() }
   }
 
-  public func engineScrollTo(_ target: UInt32, x: Double, y: Double) {
+  private func applyScroll(_ target: UInt32, x: Double, y: Double) {
     guard let scroller = scroller(for: target) else {
       renderer.restore(target, at: CGPoint(x: x, y: y))
-      setScroll(target, x: x, y: y)
+      renderer.scroll(target, to: CGPoint(x: x, y: y))
       return
     }
     let next = scroller.offset(for: CGPoint(x: x, y: y))
