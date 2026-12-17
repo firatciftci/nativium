@@ -1,5 +1,6 @@
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
+#include <malloc.h>
 #include <hermes/hermes.h>
 #ifdef NATIVIUM_CDP
 #include <hermes/cdp/CDPAgent.h>
@@ -3418,6 +3419,13 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFrame(JNIEnv*, jobject
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSync(JNIEnv*, jobject, jlong handle) {
   from(handle)->sync(true);
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePurge(JNIEnv*, jobject, jlong handle) {
+  Host* host = from(handle);
+  host->enter([&] { host->runtime->instrumentation().collectGarbage("memory pressure"); });
+  host->workers->purge();
+  mallopt(M_PURGE, 0);
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeLoaded(JNIEnv*, jobject, jlong handle, jint id, jint width,

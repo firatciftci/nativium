@@ -60,9 +60,9 @@ public final class NativiumSceneDelegate: UIResponder, UIWindowSceneDelegate {
     let launch =
       options.urlContexts.first?.url ?? options.userActivities.lazy.compactMap(\.webpageURL).first
       ?? options.shortcutItem.flatMap { URL(string: $0.type) }
-    Restoration.begin(
-      isRestoring: launch == nil && session.stateRestorationActivity?.activityType == Restoration.activityType)
-    window.rootViewController = NativiumViewController(launch: launch)
+    let isRestoring = launch == nil && session.stateRestorationActivity?.activityType == Restoration.activityType
+    Restoration.begin(isRestoring: isRestoring)
+    window.rootViewController = NativiumViewController(launch: launch, isRestoring: isRestoring)
     window.makeKeyAndVisible()
     self.window = window
   }
@@ -133,9 +133,10 @@ public final class NativiumViewController: NativiumHostController {
   private var script: Data?
   private var hub: HubSessions?
   private let web: WebAppLaunch
+  private let launches: LaunchConfig
   private let launch: URL?
 
-  public init(bundle: Bundle = .main, launch: URL? = nil) {
+  public init(bundle: Bundle = .main, launch: URL? = nil, isRestoring: Bool = false) {
     files = BundleUpdates.launch(embedded: bundle.bundleURL.appending(path: "app"))
     origin =
       (bundle.object(forInfoDictionaryKey: "nativiumOrigin") as? String).flatMap(URL.init(string:))
@@ -144,8 +145,14 @@ public final class NativiumViewController: NativiumHostController {
       bundle.object(forInfoDictionaryKey: "nativiumDriver") as? Bool == true
       ? UserDefaults.standard.string(forKey: "nativiumServer").flatMap(URL.init(string:)) : nil
     web = WebAppLaunch(bundle: bundle, origin: origin)
-    self.launch = launch.flatMap(web.target(for:))
+    launches = LaunchConfig(bundle: bundle, web: web)
+    let pending = launch.flatMap(launches.launch(for:))
+    self.launch = pending?.url
     super.init(nibName: nil, bundle: nil)
+    if !isRestoring {
+      Launches.reset()
+      Launches.queue(pending ?? PendingLaunch(url: web.start))
+    }
   }
 
   override public var prefersStatusBarHidden: Bool {
@@ -157,8 +164,13 @@ public final class NativiumViewController: NativiumHostController {
   }
 
   func open(_ url: URL) {
-    guard let target = web.target(for: url) else { return }
-    (view as? NativiumView)?.navigate(to: target)
+    guard let pending = launches.launch(for: url) else { return }
+    if launches.isFocusExisting, isViewLoaded {
+      Launches.focus(pending)
+      return
+    }
+    Launches.queue(pending)
+    (view as? NativiumView)?.navigate(to: pending.url)
   }
 
   @available(*, unavailable)

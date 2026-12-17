@@ -1889,9 +1889,59 @@ export function createFetch(
         }
       },
     };
-  return async function fetch(
+  const followServiceRedirect = async (
+    request: Request,
+    answered: Response,
+    hops: number,
+  ): Promise<Response> => {
+    const target = answered.headers.get("location");
+    if (target == null || !REDIRECT_STATUS.has(answered.status))
+      return answered;
+    if (request.redirect === "manual")
+      return setResponse(new Response(null), {
+        status: 0,
+        type: "opaqueredirect",
+        url: answered.url,
+      });
+    if (request.redirect === "error" || hops >= MAX_REDIRECTS) throw failed();
+    const next = new URL(
+      target,
+      answered.url === "" ? request.url : answered.url,
+    );
+    const isGet =
+      answered.status === 303
+        ? request.method !== "HEAD"
+        : (answered.status === 301 || answered.status === 302) &&
+          request.method === "POST";
+    const headers = new Headers(request.headers);
+    if (isGet)
+      for (const name of [
+        "content-type",
+        "content-encoding",
+        "content-language",
+        "content-location",
+      ])
+        headers.delete(name);
+    const followed = await fetchWith(
+      next.href,
+      {
+        method: isGet ? "GET" : request.method,
+        headers,
+        body:
+          isGet || request.body == null ? null : await request.arrayBuffer(),
+        credentials: request.credentials,
+        mode: request.mode,
+        cache: request.cache,
+        signal: request.signal,
+      },
+      hops + 1,
+    );
+    return setResponse(followed, { redirected: true });
+  };
+  async function fetchWith(
     input: string | URL | Request,
-    init?: RequestInit,
+    init: RequestInit | undefined,
+    hops: number,
   ): Promise<Response> {
     const request = new Request(input, init);
     const { signal } = request;
@@ -1910,7 +1960,7 @@ export function createFetch(
       );
     const local = answeredLocally(input, request);
     const answered = local == null ? null : await local;
-    if (answered != null) return answered;
+    if (answered != null) return followServiceRedirect(request, answered, hops);
     const stream =
       Uploads.supported && !payloads.has(request) ? request.body : null;
     const body =
@@ -1970,6 +2020,12 @@ export function createFetch(
         location,
       });
     return response;
+  }
+  return async function fetch(
+    input: string | URL | Request,
+    init?: RequestInit,
+  ): Promise<Response> {
+    return fetchWith(input, init, 0);
   };
 
   function fail(id: number, error: unknown): void {

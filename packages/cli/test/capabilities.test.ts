@@ -195,6 +195,30 @@ it("asks for READ_CONTACTS only below Android 17 for an app that uses the Contac
   );
 }, 60_000);
 
+it("links Sign in with Apple with its entitlement on iOS and its callback scheme on Android", async () => {
+  const app = await build("apple-sign-in");
+  expect(app.linked.families).toEqual(["apple-sign-in"]);
+  const project = iosProject(app, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  });
+  expect(project.plists[app.product]?.entitlements).toEqual({
+    "com.apple.developer.applesignin": ["Default"],
+  });
+  const { manifest, dependencies } = declarations(app);
+  expect(dependencies).toContain('{"product-name":"NativiumAppleSignIn"');
+  expect(manifest).toContain(
+    `<data android:scheme="${app.id.toLowerCase()}.auth" />`,
+  );
+  expect(manifest).toContain(
+    '<activity android:name="dev.nativium.NativiumActivity" android:exported="true">',
+  );
+  const unused = await build("unused");
+  expect(manifestOverlay(unused, androidProject(unused))).not.toContain(
+    ".auth",
+  );
+}, 60_000);
+
 it("links a family the analysis can't see when capabilities.include names it", async () => {
   const app = await build("dynamic");
   expect(app.linked.families).toEqual(["geolocation"]);

@@ -718,7 +718,7 @@ impl crate::Core {
     ) -> Option<ComputedStyle> {
         let frame = if widget == Widget::Progress && pseudo == Pseudo::After {
             let element = self.tree.element(id)?;
-            let style = self.styles[id].as_ref()?;
+            let style = self.styles[id].as_deref()?;
             if spins(element, style) {
                 let now = self.animation.time();
                 let entry = self.spinners.entry(id).or_insert((now, 0));
@@ -733,7 +733,7 @@ impl crate::Core {
         };
         let facts = Facts {
             element: self.tree.element(id)?,
-            style: self.styles[id].as_ref()?,
+            style: self.styles[id].as_deref()?,
             initial,
             disabled: self.tree.is_disabled(id),
             frame,

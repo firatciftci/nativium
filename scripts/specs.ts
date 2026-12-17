@@ -17,6 +17,7 @@ const folders = ["native", "web"].map((folder) =>
 const sources = path.join(out, "hosts/ios/Sources");
 const swift = path.join(sources, "Nativium/Specs");
 const units: Record<string, string> = {
+  "sn.appleSignIn": "NativiumAppleSignIn",
   "sn.appReview": "NativiumReview",
   "sn.capture": "NativiumCapture",
   "sn.contacts": "NativiumContacts",
