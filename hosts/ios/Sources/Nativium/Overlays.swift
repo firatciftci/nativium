@@ -269,7 +269,7 @@ private final class Presented: Overlay {
   private var isShaded: Bool { name == "sheet" && props["modal"] as? Bool != false }
 
   private var shadeColor: UIColor {
-    let color = node(props["overlay"]).flatMap { overlays.owner.computedBackground($0) } ?? .clear
+    let color = node(props["overlay"]).flatMap { overlays.owner.background($0) } ?? .clear
     guard !detents.isEmpty else { return color }
     let selected = max(0, Int(number(props["selected"]) ?? 0))
     return selected >= Int(number(props["fade"]) ?? 0) ? color : .clear
@@ -317,8 +317,7 @@ private final class Presented: Overlay {
   }
 
   override func rendered() {
-    guard isSized, let rect = overlays.owner.rect(surface), rect.width > 0 else { return }
-    let next = CGSize(width: rect.width, height: rect.height)
+    guard isSized, let next = overlays.owner.size(surface), next.width > 0 else { return }
     if next != size {
       size = next
       container.frame = CGRect(origin: container.frame.origin, size: next)

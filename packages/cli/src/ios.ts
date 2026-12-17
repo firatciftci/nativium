@@ -50,15 +50,21 @@ const OPTIONAL_UNITS = new Set([
   "NativiumWebRTC",
 ]);
 
+export const MINIMUM_IOS = "26.0";
+
+export function xcodeError(output: string): string | null {
+  const version = /Xcode (\d+)\.(\d+)/.exec(output);
+  const major = Number(version?.[1] ?? 0);
+  if (major > 27 || (major === 27 && Number(version?.[2] ?? 0) >= 2))
+    return null;
+  return `building for iOS needs Xcode 27.2 or later, which reads Xcode's JSON project format; this Mac has ${version?.[0] ?? "no Xcode"}`;
+}
+
 function checkXcode(): void {
-  const version = /Xcode (\d+)\.(\d+)/.exec(
+  const error = xcodeError(
     execFileSync("xcodebuild", ["-version"], { encoding: "utf8" }),
   );
-  const major = Number(version?.[1] ?? 0);
-  if (major > 27 || (major === 27 && Number(version?.[2] ?? 0) >= 2)) return;
-  throw new Error(
-    `building for iOS needs Xcode 27.2 or later, which reads Xcode's JSON project format; this Mac has ${version?.[0] ?? "no Xcode"}`,
-  );
+  if (error != null) throw new Error(error);
 }
 
 async function prepare(ios: Host, shell: Shell): Promise<void> {
@@ -381,7 +387,7 @@ const PROJECT_SETTINGS: XcodeSettings = {
   "ENABLE_TESTABILITY[config=Debug]": "YES",
   "GCC_OPTIMIZATION_LEVEL[config=Debug]": "0",
   "GCC_PREPROCESSOR_DEFINITIONS[config=Debug]": ["DEBUG=1", "$(inherited)"],
-  IPHONEOS_DEPLOYMENT_TARGET: "26.0",
+  IPHONEOS_DEPLOYMENT_TARGET: MINIMUM_IOS,
   LD_RUNPATH_SEARCH_PATHS: [
     "$(inherited)",
     "@executable_path/Frameworks",

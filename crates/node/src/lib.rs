@@ -674,6 +674,7 @@ impl Core {
             &mut self.inner,
             &mut self.frames,
             Some(&mut self.committed),
+            None,
             true,
             false,
         );

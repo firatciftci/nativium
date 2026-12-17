@@ -560,6 +560,7 @@ struct AXTableGrid {
 @MainActor
 final class Accessibility {
   private let core: () -> OpaquePointer
+  private let commit: () -> Void
   private let engine: () -> SNEngine?
   private let control: (UInt32) -> (any TextControl)?
   private let keep: (Set<UInt32>) -> Void
@@ -586,16 +587,17 @@ final class Accessibility {
   private var surfaces: Set<UInt32> = []
   private(set) var isActive = false
   private var refreshes = 0
-  private var isStale = false
+  private var pending: Array<Data> = []
   private var refreshSeconds = 0.0
   var isForced = false
 
   init(
-    core: @escaping () -> OpaquePointer, engine: @escaping () -> SNEngine?,
+    core: @escaping () -> OpaquePointer, commit: @escaping () -> Void, engine: @escaping () -> SNEngine?,
     control: @escaping (UInt32) -> (any TextControl)?, keep: @escaping (Set<UInt32>) -> Void,
     embedded: @escaping (UInt32) -> UIView?, container: @escaping (UInt32) -> UIView?
   ) {
     self.core = core
+    self.commit = commit
     self.engine = engine
     self.control = control
     self.keep = keep
@@ -619,9 +621,9 @@ final class Accessibility {
     lists = [:]
     linkedImages = []
     editedLinks = []
-    _ = apply(sn_core_a11y_tree(core()), full: true)
-    _ = sn_core_a11y_changes(core())
-    keepControls()
+    pending = []
+    sn_core_set_reader(core(), true)
+    commit()
   }
 
   private func keepControls() {
@@ -631,6 +633,8 @@ final class Accessibility {
 
   func deactivate() {
     isActive = false
+    sn_core_set_reader(core(), false)
+    pending = []
     keep([])
     items = [:]
     parents = [:]
@@ -660,17 +664,20 @@ final class Accessibility {
     ]
   }
 
-  func scrolled() {
-    if isActive { isStale = true }
+  func take(_ commit: OpaquePointer) {
+    let bytes = sn_commit_a11y(commit)
+    guard isActive, let base = bytes.ptr, bytes.len > 0 else { return }
+    pending.append(Data(bytes: base, count: bytes.len))
   }
 
   private func catchUp() {
-    if isStale { refresh() }
+    if !pending.isEmpty { refresh() }
   }
 
   func refresh() {
-    guard isActive else { return }
-    isStale = false
+    guard isActive, !pending.isEmpty else { return }
+    let updates = pending
+    pending = []
     let start = CACurrentMediaTime()
     defer {
       refreshes += 1
@@ -678,7 +685,20 @@ final class Accessibility {
     }
     let previousFocus = focus
     let previousSurfaces = surfaces
-    let changed = apply(sn_core_a11y_changes(core()), full: false)
+    var changed = (structure: false, announcements: Array<(String, Bool)>())
+    var isFull = false
+    for update in updates {
+      let next = update.withUnsafeBytes { raw in
+        apply(SnBytes(ptr: raw.baseAddress?.assumingMemoryBound(to: UInt8.self), len: raw.count))
+      }
+      isFull = isFull || next.isFull
+      changed.structure = changed.structure || next.structure
+      changed.announcements += next.announcements
+    }
+    if isFull {
+      keepControls()
+      return
+    }
     guard changed.structure || focus != previousFocus else { return }
     keepControls()
     lists = [:]
@@ -703,11 +723,13 @@ final class Accessibility {
     }
   }
 
-  private func apply(_ bytes: SnBytes, full: Bool) -> (structure: Bool, announcements: Array<(String, Bool)>) {
-    guard let base = bytes.ptr, bytes.len >= 24 else { return (false, []) }
+  private func apply(_ bytes: SnBytes) -> (
+    structure: Bool, announcements: Array<(String, Bool)>, isFull: Bool
+  ) {
+    guard let base = bytes.ptr, bytes.len >= 24 else { return (false, [], false) }
     var reader = Reader(bytes: UnsafeRawBufferPointer(start: base, count: bytes.len))
     _ = reader.u32()
-    let isFull = reader.u32() != 0 || full
+    let isFull = reader.u32() != 0
     root = reader.u32()
     focus = reader.u32()
     let count = reader.u32()
@@ -737,7 +759,7 @@ final class Accessibility {
     }
     syncTitle()
     surfaces = Set(items.compactMap { $0.value.flags & flagSurface != 0 ? $0.key : nil })
-    return (structure, announcements(live))
+    return (structure, announcements(live), isFull)
   }
 
   private func syncTitle() {

@@ -37,6 +37,18 @@ Options:
 
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
 
+## nativium doctor
+
+Checks that this computer can build and run Nativium apps: Node.js, Xcode, the iOS simulator runtime, a JDK, the Android SDK and NDK, adb, and running devices. For each problem, it prints the fix and exits with an error if a check fails. Name `ios` or `android` to check one platform.
+
+```sh
+nativium doctor [ios] [android]
+```
+
+Options:
+
+- `--json`: Prints the result as JSON, for scripts and agents.
+
 ## nativium drive
 
 Runs one driver operation on a connected device and prints the result.
@@ -106,6 +118,14 @@ Options:
 - `--template <svelte|sveltekit|preact|react-router|tanstack-start|next|nuxt|astro>`: Picks the framework of the app (default: `svelte`).
 - `--tailwind`: Adds Tailwind CSS.
 - `--ui`: Adds `@nativium/ui`, whose custom elements (dialogs, sheets, menus, and more) use native controls on iOS and Android.
+
+## nativium symbolicate
+
+Maps a stack trace from a release app back to your source files and prints it. It reads the stack from the file or from standard input and maps it with the source maps that `nativium build` wrote to `dist/native`.
+
+```sh
+nativium symbolicate [file]
+```
 
 ## nativium verify
 

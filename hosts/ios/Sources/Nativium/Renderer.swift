@@ -16,6 +16,15 @@ final class NodeData {
     sn_node_data_release(raw)
   }
 
+  @MainActor func filter(_ index: Int, _ rect: CGRect, _ pixels: inout Pixels) {
+    guard !rect.isNull else { return }
+    pixels.withBytes { bytes, width, height in
+      _ = sn_node_data_svg_filter(
+        raw, UInt32(index), Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height), width, height,
+        bytes)
+    }
+  }
+
   func attribute(_ name: String) -> String? {
     var name = name
     return name.withUTF8 { bytes in
@@ -422,7 +431,9 @@ final class Renderer {
       entry.mask = (node.mask, node.mask == 0 ? nil : SvgDrawing.mask(sn_node_data_mask(data)))
     }
     guard node.effectsKey != entry.effects.key else { return }
-    var effects = node.hasBoxEffects ? owner.paint(node.id, sn_node_data_paint(data), key: node.effectsKey) : .none
+    var effects =
+      node.hasBoxEffects
+      ? Effects(sn_node_data_paint(data), key: node.effectsKey, svg: entry.data.map { data in { data.filter($0, $1, &$2) } }) : .none
     effects.key = node.effectsKey
     effects.text = node.hasTextPaint ? TextPaint(sn_node_data_text_paint(data)) : nil
     entry.effects = effects
