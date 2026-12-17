@@ -22,5 +22,24 @@
     { "protocol": "web+notes", "url": "/notes/open?u=%s" },
     { "protocol": "web+Bad1", "url": "/notes/open?u=%s" },
     { "protocol": "mailto", "url": "/notes/mail?to=%s" }
-  ]
+  ],
+  "share_target": {
+    "action": "/notes/share",
+    "method": "post",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "name",
+      "text": "description",
+      "files": [
+        { "name": "photos", "accept": ["image/*", ".HEIC"] },
+        { "name": "notes", "accept": ".nts" }
+      ]
+    }
+  },
+  "file_handlers": [
+    { "action": "/notes/open-file", "accept": { "text/markdown": [".md"], "application/x-notes": ".nts" } },
+    { "action": "/elsewhere", "accept": { "text/plain": [".txt"] } },
+    { "action": "/notes/bad", "accept": { "not a type": [".x"] } }
+  ],
+  "launch_handler": { "client_mode": ["bogus", "focus-existing"] }
 }

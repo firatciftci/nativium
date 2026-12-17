@@ -82,6 +82,7 @@ export interface Headless {
   readonly digitalGoods: HeadlessDigitalGoods;
   readonly extensionStorage: HeadlessExtensionStorage;
   readonly crashReports: HeadlessCrashReports;
+  readonly launches: HeadlessLaunch;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
@@ -686,6 +687,65 @@ export type HeadlessAuthSession = {
   state: "pending" | "done" | "canceled";
   finish: (url: string) => void;
   cancel: () => void;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessLaunch
+
+`app.launches` stands in for the system when it launches the app with a share or a file in a headless test. Use `file()` to write a file into the folder where the host keeps launched files. It returns the file. `record()` builds a launch at a URL, with files and, for a share, the share's title, text, and share target. To test a cold launch, push a record onto `pending` before the app starts. Pass it to `focus()` to deliver it to the running page, the way a warm `focus-existing` launch does.
+
+<!-- generated: headless-HeadlessLaunch -->
+
+```ts
+export interface HeadlessLaunch {
+  readonly pending: Array<HeadlessLaunchRecord>;
+  file(
+    name: string,
+    type: string,
+    contents: string | Uint8Array,
+  ): HeadlessLaunchFile;
+  record(
+    url: string,
+    options?: {
+      files?: Array<HeadlessLaunchFile>;
+      share?: { title?: string; text?: string; target: object } | null;
+    },
+  ): HeadlessLaunchRecord;
+  focus(record: HeadlessLaunchRecord): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessLaunchFile
+
+A launched file that `app.launches.file()` returns. `path` is where the host stored it (relative to the launch folder).
+
+<!-- generated: headless-HeadlessLaunchFile -->
+
+```ts
+export type HeadlessLaunchFile = { path: string; name: string; type: string };
+```
+
+<!-- end generated -->
+
+### HeadlessLaunchRecord
+
+One launch that `app.launches.record()` builds, with `files` listing the launched files and `target` holding the share target as JSON. `isShare` is `true` for a share.
+
+<!-- generated: headless-HeadlessLaunchRecord -->
+
+```ts
+export type HeadlessLaunchRecord = {
+  url: string;
+  isShare: boolean;
+  title: string;
+  text: string;
+  files: Array<HeadlessLaunchFile>;
+  target: string;
 };
 ```
 

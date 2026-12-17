@@ -1013,3 +1013,13 @@ export function installFileSystem(hasSyncAccess: boolean): void {
     configurable: true,
   });
 }
+
+export const LAUNCH_ORIGIN = "nativium-launch";
+
+export function launchedFileHandle(path: string): FileSystemFileHandle {
+  return new FileSystemFileHandle(TOKEN, {
+    origin: LAUNCH_ORIGIN,
+    names: path.split("/"),
+    kind: "file",
+  });
+}

@@ -513,6 +513,7 @@ internal class NativeModules(
         "sn.digitalGoods" to ::DigitalGoodsHost,
         "sn.extensionStorage" to ::ExtensionStorageHost,
         "sn.crashReports" to ::CrashReportsHost,
+        "sn.launch" to ::LaunchHost,
         "sn.forms" to ::FormsHost,
         "sn.editor" to ::EditorHost,
         "sn.frame" to ::SnFrameViewModule,

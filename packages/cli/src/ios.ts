@@ -477,6 +477,46 @@ function pushService(
   };
 }
 
+const SHARE_SERVICE = "NativiumShare";
+
+export function shareScheme(id: string): string {
+  return `${id.toLowerCase()}.share`;
+}
+
+function shareService(
+  shell: Shell,
+  project: string,
+  group: string,
+  rule: string,
+): TargetSpec {
+  return {
+    name: SHARE_SERVICE,
+    type: "app-extension",
+    folders: [
+      { path: path.join(project, "Generated", SHARE_SERVICE, "Sources") },
+    ],
+    files: [],
+    products: [{ product: "NativiumShareExtension" }],
+    settings: {
+      PRODUCT_NAME: SHARE_SERVICE,
+      PRODUCT_BUNDLE_IDENTIFIER: `${shell.id}.${SHARE_SERVICE}`,
+    },
+    info: {
+      CFBundleDisplayName: shell.name,
+      CFBundleShortVersionString: shell.version,
+      CFBundleVersion: String(shell.build),
+      NSExtension: {
+        NSExtensionPointIdentifier: "com.apple.share-services",
+        NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController",
+        NSExtensionAttributes: { NSExtensionActivationRule: rule },
+      },
+      nativiumAppGroup: group,
+      nativiumShareScheme: shareScheme(shell.id),
+    },
+    entitlements: { "com.apple.security.application-groups": [group] },
+  };
+}
+
 function swiftPackages(
   packages: Array<SwiftPackage>,
 ): XcodeProject["packages"] {
@@ -505,8 +545,13 @@ function linkProperties(
   id: string,
   urlSchemes: Array<string> | undefined,
   isDev: boolean,
+  isShared: boolean,
 ): Record<string, unknown> {
-  const schemes = [...(urlSchemes ?? []), ...(isDev ? [DEV_SCHEME] : [])];
+  const schemes = [
+    ...(urlSchemes ?? []),
+    ...(isDev ? [DEV_SCHEME] : []),
+    ...(isShared ? [shareScheme(id)] : []),
+  ];
   return {
     ...(schemes.length > 0 && {
       CFBundleURLTypes: [{ CFBundleURLName: id, CFBundleURLSchemes: schemes }],
@@ -624,7 +669,12 @@ function appInfo(
     ...(native.backgroundModes != null && {
       UIBackgroundModes: native.backgroundModes,
     }),
-    ...linkProperties(shell.id, native.urlSchemes, isDev),
+    ...linkProperties(
+      shell.id,
+      native.urlSchemes,
+      isDev,
+      native.shareService != null,
+    ),
     ...native.info,
     NSUserActivityTypes: activityTypes(native.info),
     ...(group != null && { nativiumAppGroup: group }),
@@ -652,6 +702,7 @@ export function iosProject(
   const group = native.appGroup ?? `group.${shell.id}`;
   const isGrouped =
     native.pushService === true ||
+    native.shareService != null ||
     native.appGroup != null ||
     (native.extensions?.length ?? 0) > 0;
   const extensions = [
@@ -661,6 +712,9 @@ export function iosProject(
     ...(native.pushService === true
       ? [pushService(shell, project, group, isDev || shell.driver)]
       : []),
+    ...(native.shareService == null
+      ? []
+      : [shareService(shell, project, group, native.shareService)]),
   ];
   const entitlements = isGrouped
     ? {
@@ -831,6 +885,13 @@ export function generateIosProject(
     write(
       path.join(service, "NotificationService.swift"),
       "import NativiumServiceExtension\n\nfinal class NotificationService: NativiumNotificationService, @unchecked Sendable {}\n",
+    );
+  const share = path.join(generated, SHARE_SERVICE, "Sources");
+  rmSync(share, { recursive: true, force: true });
+  if (linked.ios.shareService != null)
+    write(
+      path.join(share, "ShareViewController.swift"),
+      "import NativiumShareExtension\n\nfinal class ShareViewController: NativiumShareViewController {}\n",
     );
   const spec = iosProject(shell, ios, project, {
     modules,

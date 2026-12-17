@@ -66,11 +66,11 @@ it("writes the manifest's settings into the iOS project", () => {
     CFBundleURLTypes: [
       {
         CFBundleURLName: "com.example.notes",
-        CFBundleURLSchemes: ["web+notes", "mailto"],
+        CFBundleURLSchemes: ["web+notes", "mailto", "com.example.notes.share"],
       },
     ],
   });
-  expect(target?.entitlements).toEqual({
+  expect(target?.entitlements).toMatchObject({
     "com.apple.developer.associated-domains": [
       "applinks:app.example.com",
       "webcredentials:app.example.com",
@@ -195,4 +195,126 @@ it("lets the shell profile driver builds and only those", () => {
     '<profileable android:shell="true" />',
   );
   expect(appManifest({ ...app, driver: false })).not.toContain("profileable");
+});
+
+const SHARE_TARGET = {
+  action: "https://app.example.com/notes/share",
+  method: "POST",
+  enctype: "multipart/form-data",
+  params: { title: "name", text: "description" },
+  files: [
+    { name: "photos", accept: ["image/*", ".heic"] },
+    { name: "notes", accept: [".nts"] },
+  ],
+};
+
+const FILE_HANDLERS = [
+  {
+    action: "https://app.example.com/notes/open-file",
+    types: ["text/markdown", "application/x-notes"],
+    extensions: [".md", ".nts"],
+  },
+];
+
+it("adds a share extension and document types on iOS for the manifest's share target and file handlers", () => {
+  const spec = iosProject(app, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  });
+  const info = spec.plists[app.product]?.info ?? {};
+  expect(JSON.parse(String(info.nativiumShareTarget))).toEqual(SHARE_TARGET);
+  expect(JSON.parse(String(info.nativiumFileHandlers))).toEqual(FILE_HANDLERS);
+  expect(info.nativiumClientMode).toBe("focus-existing");
+  expect(info.CFBundleDocumentTypes).toEqual([
+    {
+      CFBundleTypeName: "Files",
+      CFBundleTypeRole: "Viewer",
+      LSHandlerRank: "Alternate",
+      LSItemContentTypes: [
+        "net.daringfireball.markdown",
+        "dev.nativium.type.application-x-notes",
+        "dev.nativium.file.nts",
+      ],
+    },
+  ]);
+  expect(info.UTImportedTypeDeclarations).toEqual([
+    {
+      UTTypeIdentifier: "dev.nativium.type.application-x-notes",
+      UTTypeConformsTo: ["public.data"],
+      UTTypeTagSpecification: { "public.mime-type": ["application/x-notes"] },
+    },
+    {
+      UTTypeIdentifier: "dev.nativium.file.nts",
+      UTTypeConformsTo: ["public.data"],
+      UTTypeTagSpecification: { "public.filename-extension": ["nts"] },
+    },
+  ]);
+  expect(info.CFBundleURLTypes).toEqual([
+    {
+      CFBundleURLName: "com.example.notes",
+      CFBundleURLSchemes: ["web+notes", "mailto", "com.example.notes.share"],
+    },
+  ]);
+  const share = spec.plists.NativiumShare;
+  expect(share?.info).toMatchObject({
+    nativiumShareScheme: "com.example.notes.share",
+    NSExtension: {
+      NSExtensionPointIdentifier: "com.apple.share-services",
+      NSExtensionAttributes: {
+        NSExtensionActivationRule:
+          'SUBQUERY(extensionItems, $e, SUBQUERY($e.attachments, $a, ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.image" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.heic" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "dev.nativium.file.nts" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url").@count >= 1).@count >= 1',
+      },
+    },
+  });
+  expect(share?.entitlements).toEqual({
+    "com.apple.security.application-groups": ["group.com.example.notes"],
+  });
+  expect(spec.plists[app.product]?.entitlements).toMatchObject({
+    "com.apple.security.application-groups": ["group.com.example.notes"],
+  });
+});
+
+it("adds share and view intent filters on Android for the manifest's share target and file handlers", () => {
+  const overlay = manifestOverlay(app, androidProject(app));
+  expect(overlay).toContain(
+    '<action android:name="android.intent.action.SEND" />\n        <action android:name="android.intent.action.SEND_MULTIPLE" />',
+  );
+  for (const type of ["text/plain", "image/*", "image/heic"])
+    expect(overlay).toContain(`<data android:mimeType="${type}" />`);
+  expect(overlay).toContain('<data android:scheme="content" />');
+  expect(overlay).toContain('<data android:mimeType="text/markdown" />');
+  expect(overlay).toContain('<data android:mimeType="application/x-notes" />');
+  expect(overlay).toContain(
+    'android:name="dev.nativium.clientMode" android:value="focus-existing"',
+  );
+  expect(overlay).toContain('android:name="dev.nativium.shareTarget"');
+  expect(overlay).toContain('android:name="dev.nativium.fileHandlers"');
+});
+
+function target(share: object): unknown {
+  return webApp("/app/static/manifest.webmanifest", "https://localhost", {
+    share_target: share,
+  }).native.ios?.info?.nativiumShareTarget;
+}
+
+it("drops a share target that the spec rejects", () => {
+  expect(target({ action: "/s", method: "PUT" })).toBeUndefined();
+  expect(
+    target({ action: "/s", method: "GET", enctype: "multipart/form-data" }),
+  ).toBeUndefined();
+  expect(
+    target({
+      action: "/s",
+      method: "POST",
+      params: { files: [{ name: "f", accept: "image/*" }] },
+    }),
+  ).toBeUndefined();
+  expect(target({ action: "https://elsewhere.example/s" })).toBeUndefined();
+  expect(JSON.parse(String(target({ params: { text: "t" } })))).toEqual({
+    action: "https://localhost/manifest.webmanifest",
+    method: "GET",
+    enctype: "application/x-www-form-urlencoded",
+    params: { text: "t" },
+    files: [],
+  });
 });

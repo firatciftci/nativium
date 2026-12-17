@@ -43,6 +43,9 @@ public object AuthSessions {
     return true
   }
 
+  internal val isPending: Boolean
+    get() = pending != null
+
   public fun paused() {
     pending?.wasPaused = true
   }
@@ -97,6 +100,11 @@ internal class AuthHost : SnAuthSpec() {
   }
 
   override fun cancel() {
+    if (!AuthSessions.isPending) return
     AuthSessions.finish("")
+    val host = activity ?: return
+    host.runOnUiThread {
+      host.startActivity(Intent(host, host.javaClass).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    }
   }
 }
