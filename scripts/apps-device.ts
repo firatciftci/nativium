@@ -85,6 +85,12 @@ if (isPhone && (device == null || (serial == null && udid == null)))
 const on = device ?? platform;
 const OFFSET = { ios: 0, android: 1000, headless: 2000, web: 3000 }[platform];
 const logs = path.join(tmpdir(), "nativium-apps-device", on);
+const PACKED_SIDE = {
+  ios: "iOS",
+  android: "Android",
+  headless: "the web",
+  web: "the web",
+}[platform];
 const PACKED_APP = path.join(
   realpathSync(tmpdir()),
   "nativium-packed-app",
@@ -343,10 +349,8 @@ const APPS: Record<string, App> = {
     hasNativeCode: true,
     steps: [
       shows(text("h1"), "Welcome to Nativium"),
-      shows(
-        text("#greeting"),
-        `Hello, Ada, from ${{ ios: "iOS", android: "Android", headless: "the web", web: "the web" }[platform]}`,
-      ),
+      shows(text("#greeting"), `Hello, Ada, from ${PACKED_SIDE}`),
+      shows(text("#inline"), `Hello, Bo, from ${PACKED_SIDE}`),
       acts(["tap", "button"], text("button"), "Count: 1"),
     ],
   },

@@ -12,13 +12,13 @@ const directory = realpathSync(
   mkdtempSync(path.join(tmpdir(), "sn-packed-app-")),
 );
 const execFileAsync = promisify(execFile);
-const PAINTED = `performance.getEntriesByName("first-contentful-paint").length > 0 ? ["h1", "#greeting"].map((selector) => document.querySelector(selector)?.textContent).join(" | ") : "not painted"`;
+const PAINTED = `performance.getEntriesByName("first-contentful-paint").length > 0 ? ["h1", "#greeting", "#inline"].map((selector) => document.querySelector(selector)?.textContent).join(" | ") : "not painted"`;
 
 afterAll(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-it("runs an app created from the packed packages, with a module installed from its tarball, to its first frame", async () => {
+it("runs an app created from the packed packages, with a module installed from its tarball and one in its own folder, to its first frame", async () => {
   const project = packedApp(directory);
   const cli = packedCli(project);
   const child = spawn(
@@ -55,7 +55,9 @@ it("runs an app created from the packed packages, with a module installed from i
       if (painted.startsWith(`"`) && painted !== `"not painted"`) break;
       await delay(500);
     }
-    expect(painted).toBe(`"Welcome to Nativium | Hello, Ada, from the web"`);
+    expect(painted).toBe(
+      `"Welcome to Nativium | Hello, Ada, from the web | Hello, Bo, from the web"`,
+    );
   } finally {
     child.kill();
   }

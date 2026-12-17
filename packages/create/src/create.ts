@@ -205,7 +205,11 @@ function packageJson(
   { template, tailwind, ui }: Options,
 ): string {
   const framework = FRAMEWORKS[template];
-  const runtime = [...framework.runtime, ...(ui ? ["@nativium/ui"] : [])];
+  const runtime = [
+    "@nativium/core",
+    ...framework.runtime,
+    ...(ui ? ["@nativium/ui"] : []),
+  ];
   const build = OWN_BUILD[template];
   const tools = [
     "nativium",

@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Native modules in the app's own folder
+
+- A native module can live inside the app itself, with no package: the spec and its web version go in `src`, the Swift class in `ios`, and the Kotlin class in `android`, as `apps/native` does in this repo. Expo calls these inline modules. `link()` already reads specs and native code from the app's root without a `nativium` field. The plugin compiles the spec the same way it compiles any `.native.ts` file.
+- In an app that create-nativium made, the spec failed in the dev server because its `import { defineModule } from "@nativium/core/native"` didn't resolve. The app depended on `@nativium/core` only through other packages, and pnpm doesn't let an app import a package it doesn't list. Every app template now lists `@nativium/core` in `dependencies`, as the guide for adding Nativium to an existing app already does.
+- Proof: `scripts/packed-app.ts` scaffolds a second module with the packed create-nativium and copies its `src`, `ios`, and `android` folders into the packed app. `node scripts/apps-device.ts packed` checks that both modules, which `scripts/packed-app.test.ts` calls on the headless host, answer from iOS and from Android.
+- Prior art checked: Expo SDK 54 to 59, whose inline modules let an app keep its native modules in its own folder.
+
 ### 2026-12-17: Native modules installed from npm
 
 - A package that `nativium create module` wrote, packed with `pnpm pack` and installed in an app from its tarball, failed in the dev server with `defineModule("Greeter") must be the default export of a *.native.ts file`. Vite's dependency optimizer pre-bundled the package with Rolldown, which doesn't run the plugin's transforms, so the spec reached the app untransformed. The optimizer now runs the spec transform as a Rolldown plugin (`nativium:optimized-specs`) in both environments, as vite-plugin-svelte does for `.svelte` files in dependencies. In dev, because the web and native outputs of a spec are the same, one plugin serves both.
