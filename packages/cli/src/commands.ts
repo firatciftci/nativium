@@ -93,6 +93,18 @@ export const COMMANDS: Record<
     summary:
       "Checks that this computer can build and run Nativium apps: Node.js, Xcode, the iOS simulator runtime, a JDK, the Android SDK and NDK, adb, and running devices. For each problem, it prints the fix and exits with an error if a check fails. Name `ios` or `android` to check one platform.",
   },
+  ps: {
+    args: "",
+    flags: ["json"],
+    summary:
+      "Lists the dev servers running for the app in the current directory. For each server it shows the URL, the process ID, and the start time, along with the devices connected to it.",
+  },
+  events: {
+    args: "",
+    flags: ["json", "port"],
+    summary:
+      "Prints what happens on the running dev server until it stops: devices connecting and disconnecting, console output and errors with source-mapped stacks, and hot updates. With `--json`, it prints one JSON object per line.",
+  },
   drive: {
     args: "<op> [args...]",
     flags: ["on", "out", "port"],
