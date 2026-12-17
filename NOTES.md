@@ -11,7 +11,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Hit testing follows Blink's `ContouredRect::IntersectsQuad`: a probe hits a shaped box when some of the probe's area lies inside the contour. For example, a `notch` box at 50% radius isn't hit, because it has no area left.
 - The reference painter paints a ring with shaped corners once for each side, as Blink's border painter does, so antialiased edges get the same coverage as in Chromium.
 - Dashed and dotted borders are not shape-aware yet: around shaped corners, they follow the round path. A `scoop` ring at 50% radius differs at the tips, because the reference painter doesn't copy Blink's side clip for inner corners that overlap.
-- `tools/oracle/fixtures/CornerShape.html` and `CornerShapePaint.html` (pixels at 1x, 2.625x, and 3x) compare with Chromium, as does `CornerShapeHits.html`. Device paint probe 45 checks iOS and Android.
+- `tools/oracle/fixtures/CornerShape.html` and `CornerShapePaint.html` (pixels at 1x, 2.625x, and 3x) compare with Chromium, as does `CornerShapeHits.html`. Device paint probe 56 checks iOS and Android.
 
 ### 2026-12-17: FedCM
 

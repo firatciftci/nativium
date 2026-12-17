@@ -279,7 +279,6 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe mp"><i></i><b></b></div>
 <div class="probe pix"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=" alt=""><i></i><b></b></div>
 <div class="probe crisp"><svg width="24" height="24"><defs><marker id="sn-dot" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse"><rect width="4" height="4" fill="rgb(200 30 30)" /></marker></defs><rect x="1.3" y="1.6" width="9.4" height="9.2" fill="rgb(40 40 40)" shape-rendering="crispEdges" /><polyline points="13 4 21 4 21 12" fill="none" stroke="rgb(30 60 200)" stroke-width="2" marker-mid="url(#sn-dot)" /><rect x="3" y="14" width="18" height="7" fill="rgb(30 200 60)" stroke="rgb(40 40 40)" stroke-width="3" style="paint-order: stroke" /></svg></div>
-<div class="probe cs"><b class="squircle"></b><b class="bevel"></b><b class="scoop"></b><b class="clip"><i></i></b></div>
 <div class="probe ocm"><i><b></b></i><u><b></b></u></div>
 <div class="probe lsi"><ul><li></li></ul></div>
 <div class="probe bga"><i></i><u id="sn-local"><b></b></u></div>
@@ -290,6 +289,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe bio"><i></i><u></u></div>
 <div class="probe rb">X<ruby>X<rt>XXXXXX</rt></ruby>X<br><ruby class="under">XX<rt>XXXXXXXX</rt></ruby></div>
 <div class="probe il">XX X X</div>
+<div class="probe cs"><b class="squircle"></b><b class="bevel"></b><b class="scoop"></b><b class="clip"><i></i></b></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">

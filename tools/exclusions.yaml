@@ -293,7 +293,7 @@
 - file: scripts/device-paint.ts
   match: .cs
   kind: tolerance
-  reason: "On Android, the corner-shape probe (45) allows up to 8 wrong pixels. Its scoop cell has an inset box shadow offset by 2px 3px, which lands at 5.25 and 7.875 device pixels at 2.625x. Along the edge of the shadow's hole, about 5 device pixels land on the other side of the antialiased edge than they do in Chrome. The probe's other cells, and the same cell on iOS at 3x, compare exactly. The difference is likely in how Chrome positions a fractional inset shadow offset, not in the corner shapes."
+  reason: "On Android, the corner-shape probe (56) allows up to 8 wrong pixels. Its scoop cell has an inset box shadow offset by 2px 3px, which lands at 5.25 and 7.875 device pixels at 2.625x. Along the edge of the shadow's hole, about 5 device pixels land on the other side of the antialiased edge than they do in Chrome. The probe's other cells, and the same cell on iOS at 3x, compare exactly. The difference is likely in how Chrome positions a fractional inset shadow offset, not in the corner shapes."
   track: css
 - file: scripts/device-paint.ts
   match: .mp
