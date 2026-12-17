@@ -26,9 +26,12 @@ Each device shows up as its own target, named after the app and the device.
 | JavaScript Profiler | A CPU profile of the app's JavaScript, recorded on the device. Open it from **More tools**.                                                                |
 | Memory              | Heap snapshots of the app's JavaScript.                                                                                                                    |
 | Network             | Requests from `fetch` and `XMLHttpRequest` with their status, headers, timing, and response bodies, plus the images, stylesheets, and fonts the app loads. |
+| Layout              | The app's flex and grid containers. Turning on an overlay outlines the container and its items on the device.                                              |
 
 Hovering over a node in the Elements panel highlights it on the device. The **Select an element** tool lets you tap an element on the device to select it in the panel.
 
 The reload button reloads the app on the device.
+
+The **Toggle screencast** button shows a live picture of the device's screen next to the panels.
 
 While the app is paused at a breakpoint, the device stops drawing and handling touches until you resume, just as a browser tab does.

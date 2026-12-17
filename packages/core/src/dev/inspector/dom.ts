@@ -314,6 +314,23 @@ function parseAttributes(text: string): Array<[string, string]> {
 
 type Params = Record<string, unknown>;
 
+function elementsByStyle(
+  root: Node,
+  styles: Array<{ name: string; value: string }>,
+): Array<Element> {
+  const found: Array<Element> = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node != null; node = walker.nextNode()) {
+    if (isOwned(node) || !(node instanceof Element)) continue;
+    const style = getComputedStyle(node);
+    if (
+      styles.some(({ name, value }) => style.getPropertyValue(name) === value)
+    )
+      found.push(node);
+  }
+  return found;
+}
+
 export function nodeOf(nodes: Nodes, objects: Objects, params: Params): Node {
   let node: Node | null;
   if (params.objectId != null)
@@ -390,6 +407,14 @@ function readCommand(
     }
     case "getBoxModel": {
       return { model: boxModel(element()) };
+    }
+    case "getNodesForSubtreeByStyle": {
+      return {
+        nodeIds: elementsByStyle(
+          nodes.node(Number(params.nodeId)),
+          params.computedStyles as Array<{ name: string; value: string }>,
+        ).map((found) => nodes.push(found)),
+      };
     }
     case "getNodeForLocation": {
       const found = document.elementFromPoint(
