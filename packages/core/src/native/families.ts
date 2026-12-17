@@ -197,12 +197,22 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "review",
-    globals: [],
+    globals: ["appReview.request"],
     members: ["requestReview"],
     elements: [],
     purposes: [],
     native: {},
     units: { ios: "NativiumReview", android: "review", hasModules: true },
+  },
+  {
+    name: "apple-sign-in",
+    globals: ["appleSignIn.signIn"],
+    elements: [],
+    purposes: [],
+    native: {
+      ios: { entitlements: { "com.apple.developer.applesignin": ["Default"] } },
+    },
+    units: { ios: "NativiumAppleSignIn", hasModules: true },
   },
   {
     name: "digital-goods",

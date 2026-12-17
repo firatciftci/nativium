@@ -8,6 +8,7 @@ import type { DeviceSystem } from "./web/user-agent.ts";
 import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
 import { HeadlessAppReview } from "./headless-app-review.ts";
+import { HeadlessAppleSignIn } from "./headless-apple-sign-in.ts";
 import { HeadlessAudioSession } from "./headless-audio-session.ts";
 import { HeadlessAuth } from "./headless-auth.ts";
 import { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
@@ -26,6 +27,7 @@ import {
 import { HeadlessGamepads } from "./headless-gamepad.ts";
 import { HeadlessGeolocation } from "./headless-geolocation.ts";
 import { HeadlessHaptics } from "./headless-haptics.ts";
+import { HeadlessLaunch } from "./headless-launch.ts";
 import { HeadlessMediaSession } from "./headless-media-session.ts";
 import { HeadlessNotifications } from "./headless-notifications.ts";
 import { HeadlessPush } from "./headless-push.ts";
@@ -164,10 +166,14 @@ export class HeadlessWeb {
   readonly secureStorage = new HeadlessSecureStorage();
   readonly haptics = new HeadlessHaptics();
   readonly appReview = new HeadlessAppReview();
+  readonly appleSignIn = new HeadlessAppleSignIn();
   readonly auth = new HeadlessAuth();
   readonly digitalGoods = new HeadlessDigitalGoods();
   readonly extensionStorage = new HeadlessExtensionStorage();
   readonly crashReports = new HeadlessCrashReports();
+  readonly launches = new HeadlessLaunch((event, detail) => {
+    this.emit("sn.launch", event, detail);
+  });
 
   readonly push = new HeadlessPush((event, detail) => {
     this.emit("sn.push", event, detail);
@@ -508,10 +514,12 @@ export class HeadlessWeb {
       "sn.secureStorage": this.secureStorage.stubs(),
       "sn.haptics": this.haptics.stubs(),
       "sn.appReview": this.appReview.stubs(),
+      "sn.appleSignIn": this.appleSignIn.stubs(),
       "sn.auth": this.auth.stubs(),
       "sn.digitalGoods": this.digitalGoods.stubs(),
       "sn.extensionStorage": this.extensionStorage.stubs(),
       "sn.crashReports": this.crashReports.stubs(),
+      "sn.launch": this.launches.stubs(),
       "sn.contacts": this.contacts.stubs(),
       "sn.speech": this.speech.speechStubs(),
       "sn.recognition": this.speech.recognitionStubs(),

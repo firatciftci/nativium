@@ -39,6 +39,7 @@ async function redirect(url: URL): Promise<string | null> {
 export class HeadlessAuth {
   readonly sessions: Array<HeadlessAuthSession> = [];
   followsRedirects = true;
+  scheme = "dev.nativium.headless.auth";
 
   private async follow(session: HeadlessAuthSession): Promise<void> {
     let at = new URL(session.url);
@@ -86,6 +87,7 @@ export class HeadlessAuth {
         for (const open of this.sessions)
           if (open.state === "pending") open.cancel();
       },
+      scheme: () => this.scheme,
     };
   }
 }

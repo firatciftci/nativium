@@ -186,6 +186,7 @@ export type AppConfig = {
       }>;
       appGroup?: string;
       pushService?: boolean;
+      shareService?: string;
       storeKit?: string;
     };
     android?: {
