@@ -3,6 +3,7 @@ import type {
   AndroidProject,
   IntentFilter,
 } from "@nativium/core/internal/specs";
+import { generateComposeStyle } from "@nativium/core/internal/specs";
 import {
   cpSync,
   existsSync,
@@ -442,6 +443,10 @@ function generate(shell: Shell, android: Host, project: string): void {
     ...Object.fromEntries(
       specs.map((spec) => [`app/src/generated/kotlin/${spec.name}`, spec.text]),
     ),
+    ...(shell.linked.android.compose === true && {
+      "app/src/generated/kotlin/dev/nativium/specs/NativeComposeStyle.kt":
+        generateComposeStyle(),
+    }),
     "gradle.properties": properties,
     "gradle/gradle-daemon-jvm.properties": readFileSync(
       path.join(android.directory, "gradle", "gradle-daemon-jvm.properties"),

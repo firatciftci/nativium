@@ -3649,6 +3649,9 @@ impl<'a> Layout<'a> {
                         .element(id)
                         .is_some_and(|element| element.attr(crate::NATIVE_VIEW).is_some())
                 }));
+                let font_size = view
+                    .and_then(|(_, id)| self.style(id))
+                    .map_or(16.0, |style| style.font_size);
                 taffy::compute_leaf_layout(
                     inputs,
                     &self.state.boxes[b].style,
@@ -3667,6 +3670,7 @@ impl<'a> Layout<'a> {
                                 id,
                                 [known.width, known.height],
                                 [space(available.width), space(available.height)],
+                                font_size,
                             )
                         });
                         let [width, height] = measured.unwrap_or([natural.0, natural.1]);

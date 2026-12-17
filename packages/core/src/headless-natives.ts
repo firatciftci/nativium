@@ -92,6 +92,7 @@ type SurfaceCore = {
           knownHeight: number,
           availableWidth: number,
           availableHeight: number,
+          fontSize: number,
         ) => Array<number> | null)
       | null,
   ) => void;
@@ -222,11 +223,12 @@ export class HeadlessNatives implements HeadlessNativeTools {
     for (const [name, stub] of Object.entries(modules)) this.module(name, stub);
     for (const [name, stub] of Object.entries(views))
       this.viewStubs.set(name, stub);
-    core.setViewMeasure((node, knownWidth, knownHeight, width, height) =>
+    core.setViewMeasure((node, knownWidth, knownHeight, width, height, size) =>
       this.measure(
         node,
         knownWidth < 0 ? width : knownWidth,
         knownHeight < 0 ? height : knownHeight,
+        size,
       ),
     );
   }
@@ -235,6 +237,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
     node: number,
     width: number,
     height: number,
+    fontSize: number,
   ): Array<number> | null {
     for (const view of this.specViews) {
       if (this.elements?.idOf(view.element) !== node) continue;
@@ -243,6 +246,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
             this: HeadlessViewContext,
             width: number,
             height: number,
+            fontSize: number,
           ) => { width: number; height: number })
         | undefined;
       if (measure == null) return null;
@@ -250,6 +254,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
         { props: view.props, emit: () => {} },
         width,
         height,
+        fontSize,
       );
       return [size.width, size.height];
     }

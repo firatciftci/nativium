@@ -1548,6 +1548,7 @@ pub type SnMeasureView = Option<
         known_height: f32,
         available_width: f32,
         available_height: f32,
+        font_size: f32,
         out: *mut f32,
     ) -> bool,
 >;
@@ -1555,7 +1556,8 @@ pub type SnMeasureView = Option<
 /// Sets the function that measures native views during layout. `known_width` and
 /// `known_height` are negative when unknown, and an available size is infinite for max-content.
 /// The function writes the width and height to `out` and returns false when it has no view
-/// for `node`, in which case the core uses the natural size.
+/// for `node`, in which case the core uses the natural size. `font_size` is the element's computed
+/// font size, which sets the text size of the view's stock controls.
 ///
 /// # Safety
 /// `core` must come from `sn_core_new`, and `measure` must stay callable with `context` until it
@@ -1569,7 +1571,7 @@ pub unsafe extern "C" fn sn_core_set_view_measure(
     let core = unsafe { &mut (*core).core };
     let context = context as usize;
     core.set_view_measure(measure.map(|measure| -> crate::ViewMeasure {
-        Box::new(move |node, known, available| {
+        Box::new(move |node, known, available, font_size| {
             let mut out = [0.0f32; 2];
             measure(
                 context as *mut c_void,
@@ -1578,6 +1580,7 @@ pub unsafe extern "C" fn sn_core_set_view_measure(
                 known[1].unwrap_or(-1.0),
                 available[0],
                 available[1],
+                font_size,
                 out.as_mut_ptr(),
             )
             .then_some(out)
