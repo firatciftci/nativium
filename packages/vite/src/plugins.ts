@@ -1196,6 +1196,7 @@ export async function nativium({
   const workers: WorkerFiles = {
     assets: new Map(),
     workers: new Set(),
+    canReachRuntime: false,
     serve: (file) => file,
   };
   return own([

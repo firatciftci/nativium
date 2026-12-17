@@ -14,6 +14,7 @@ import {
   REALM_PATH,
   realmRuntime,
   RUNTIME_PATH,
+  SOURCE_ROOT,
   TARGET,
   workerRuntime,
 } from "@nativium/core/internal/build";
@@ -171,8 +172,11 @@ export const originalMetaURL = optimizerPlugin(import.meta.filename, {
 export type WorkerFiles = {
   assets: Map<string, string | Uint8Array>;
   workers: Set<string>;
+  canReachRuntime: boolean;
   serve: (file: string) => string;
 };
+
+const RUNTIME_USE = /\b(?:Worker|SharedWorker|serviceWorker|\w*Worklet)\b/u;
 
 async function workerURL(
   config: ResolvedConfig,
@@ -256,6 +260,18 @@ const vitestHooks = {
 export function workerPlugins(context: WorkerFiles): Array<Plugin> {
   return [
     {
+      name: "nativium:worker-use",
+      transform(code, id) {
+        if (
+          !context.canReachRuntime &&
+          !id.startsWith(SOURCE_ROOT) &&
+          RUNTIME_USE.test(code)
+        )
+          context.canReachRuntime = true;
+        return null;
+      },
+    },
+    {
       name: "nativium:worker-import",
       enforce: "pre",
       async load(id) {
@@ -315,7 +331,10 @@ export async function emitWorkers(
   context: WorkerFiles,
 ): Promise<void> {
   const assets = new Map(context.assets);
-  const scripts = [PARSER_FILE, RUNTIME_FILE, REALM_FILE];
+  const isRuntime = context.canReachRuntime || context.workers.size > 0;
+  const scripts = isRuntime
+    ? [PARSER_FILE, RUNTIME_FILE, REALM_FILE]
+    : [PARSER_FILE, REALM_FILE];
   const add = (
     fileName: string,
     built: { code: string; map: string | null },
@@ -329,7 +348,7 @@ export async function emitWorkers(
     if (built.map != null) assets.set(`${fileName}.map`, built.map);
   };
   add(PARSER_FILE, await releaseParser());
-  add(RUNTIME_FILE, await releaseRuntime());
+  if (isRuntime) add(RUNTIME_FILE, await releaseRuntime());
   add(REALM_FILE, await releaseRealm());
   assets.set(MANIFEST_FILE, JSON.stringify([...scripts, ...context.workers]));
   for (const [fileName, source] of assets)
