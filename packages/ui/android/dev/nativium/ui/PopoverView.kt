@@ -25,13 +25,17 @@ class PopoverView(context: Context, private val events: NvPopoverEvents) : View(
       )
     val current = presentation
     if (current != null) {
-      current.update(next)
+      if (props.presented) current.update(next) else current.close()
       return
     }
+    if (!props.presented) return
     val surface = props.content ?: return
     val events = events
     presentation =
-      Popover(surface, next, events.instance, { events.dismissRequest(PopoverRequest(it)) ?: true }, { events.dismissed() })
+      Popover(surface, next, events.instance, { events.dismissRequest(PopoverRequest(it)) ?: true }) {
+        close()
+        events.dismissed()
+      }
   }
 
   override fun nativeFrame() {
@@ -41,10 +45,6 @@ class PopoverView(context: Context, private val events: NvPopoverEvents) : View(
   override fun close() {
     presentation?.destroy()
     presentation = null
-  }
-
-  override fun dismiss() {
-    presentation?.close()
   }
 
   override fun userDismiss(reason: String): Boolean = presentation?.userDismiss(reason) ?: false

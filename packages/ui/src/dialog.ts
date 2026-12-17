@@ -1,6 +1,9 @@
-import { present } from "#present";
-import type { Overlay, OverlayProps, Presented } from "./present/overlay.ts";
-import { adopt, Base, BOX, define, forward, upgrade } from "./element.ts";
+import type { ViewProps } from "@nativium/core/native";
+import { trackView } from "#platform";
+import type { NvDialog as DialogSpec } from "./dialog.native.ts";
+import DialogView from "./dialog.native.ts";
+import { adopt, BOX, define, forward, upgrade } from "./element.ts";
+import { NativeElement } from "./native-element.ts";
 
 const STYLE = `
 :host {
@@ -37,6 +40,17 @@ const hasClosedBy =
 
 export type ClosedBy = (typeof CLOSED_BY)[number];
 
+export type Presentation = Pick<
+  ViewProps<DialogSpec>,
+  | "detents"
+  | "selected"
+  | "fade"
+  | "grabber"
+  | "modal"
+  | "dismissible"
+  | "backdrop"
+>;
+
 function isOutside(dialog: HTMLDialogElement, event: MouseEvent): boolean {
   if (event.target !== dialog) return false;
   const rect = dialog.getBoundingClientRect();
@@ -48,16 +62,26 @@ function isOutside(dialog: HTMLDialogElement, event: MouseEvent): boolean {
   );
 }
 
-export class NvDialog extends Base {
-  static readonly observedAttributes = ["open", "closedby", ...LABELS];
-  #presented: Presented | null = null;
+export class NvDialog extends NativeElement<DialogSpec> {
+  static override readonly view = DialogView;
+  static override readonly presents = true;
+
+  static override get observedAttributes(): Array<string> {
+    return [...super.observedAttributes, "open", "closedby", ...LABELS];
+  }
+
   #isReflecting = false;
-  protected readonly kind: Overlay["name"] = "dialog";
+  #isPresenting = false;
+  #isShown = false;
+  #isRequested = false;
+  #untrack: (() => void) | null = null;
+  protected readonly kind: "dialog" | "alert" | "sheet" = "dialog";
   protected readonly dialog: HTMLDialogElement;
 
   constructor() {
     super();
-    const root = this.attachShadow({ mode: "open" });
+    const root = this.shadowRoot;
+    if (root == null) throw new Error("nv-dialog has no shadow root");
     adopt(root, STYLE);
     this.dialog = document.createElement("dialog");
     this.dialog.part.add("dialog");
@@ -91,25 +115,47 @@ export class NvDialog extends Base {
     }
     if (this.isModal()) this.dialog.showModal();
     else this.dialog.show();
-    if (this.dialog.open) this.#presented = present(this.#overlay());
+    if (this.dialog.open) this.#present();
     else this.#reflect(false);
   }
 
-  #overlay(): Overlay {
-    return {
+  #present(): void {
+    if (!this.dialog.open || !this.isNative || this.#isShown) return;
+    if (!this.#isPresenting)
+      this.dialog.dataset.nativiumSurface =
+        this.kind === "alert" ? "fit" : "fill";
+    this.#isPresenting = true;
+    this.#isShown = true;
+    this.#isRequested = false;
+    this.#untrack ??= trackView({
       name: this.kind,
-      host: this,
       surface: this.dialog,
-      props: () => this.props(),
-      request: (reason) => this.request(reason),
-      dismissed: () => {
-        this.#presented = null;
-        if (this.dialog.open) this.dialog.close();
-      },
-      detent: (index) => {
-        this.snapped(index);
-      },
-    };
+      anchor: null,
+      mode: null,
+      isOpen: () => this.#isPresenting,
+      userDismiss: (reason) => this.methods?.userDismiss(reason) ?? false,
+    });
+    this.refresh();
+  }
+
+  #reset(): void {
+    this.#untrack?.();
+    this.#untrack = null;
+    this.#isPresenting = false;
+    this.#isShown = false;
+    this.#isRequested = false;
+  }
+
+  #dismissed(): void {
+    this.#reset();
+    this.refresh();
+    this.#present();
+  }
+
+  #request(reason: string): boolean {
+    this.#isRequested = true;
+    this.#isRequested = this.request(reason);
+    return this.#isRequested;
   }
 
   #inner(event: Event): void {
@@ -119,7 +165,10 @@ export class NvDialog extends Base {
       event.newState === "closed"
     ) {
       this.#reflect(false);
-      this.#presented?.dismiss();
+      if (this.#isShown && !this.#isRequested) {
+        this.#isShown = false;
+        this.refresh();
+      }
     }
     const outer = forward(event);
     if (!this.dispatchEvent(outer)) event.preventDefault();
@@ -206,24 +255,31 @@ export class NvDialog extends Base {
     }
   }
 
-  connectedCallback(): void {
+  override connectedCallback(): void {
     upgrade(this, ["open", "closedBy", "returnValue"]);
+    super.connectedCallback();
     this.#closedBy();
     if (this.kind === "alert") this.dialog.setAttribute("role", "alertdialog");
     this.#sync();
   }
 
-  disconnectedCallback(): void {
-    this.#presented?.destroy();
-    this.#presented = null;
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#reset();
   }
 
-  attributeChangedCallback(name: string): void {
+  override attributeChangedCallback(
+    name: string,
+    previous: string | null,
+    next: string | null,
+  ): void {
     if (name === "open") {
       if (!this.#isReflecting) this.#sync();
     } else if (name === "closedby") this.#closedBy();
     else if (LABELS.has(name)) this.#label(name);
-    else this.updated();
+    else if (name === "class" || name === "style")
+      super.attributeChangedCallback(name, previous, next);
+    else this.updated(name);
   }
 
   get open(): boolean {
@@ -288,14 +344,40 @@ export class NvDialog extends Base {
     return true;
   }
 
-  protected props(): OverlayProps {
-    return {};
+  protected presentation(): Presentation {
+    return {
+      detents: [],
+      selected: -1,
+      fade: 0,
+      grabber: false,
+      modal: this.isModal(),
+      dismissible: true,
+      backdrop: [],
+    };
   }
 
   protected snapped(_index: number): void {}
 
-  protected updated(): void {
-    this.#presented?.update();
+  protected override viewProps(): Partial<ViewProps<DialogSpec>> {
+    return {
+      kind: this.kind,
+      presented: this.#isShown,
+      content: this.#isPresenting ? this.dialog : null,
+      ...this.presentation(),
+      ondismissrequest: ({ reason }) => this.#request(reason),
+      ondismissed: () => {
+        this.#dismissed();
+      },
+      ondetent: ({ index }) => {
+        this.snapped(index);
+      },
+    };
+  }
+
+  protected override updated(name: string | null): void {
+    if (name != null) this.refresh();
+    else if (this.isNative) this.#present();
+    else if (this.#isPresenting) this.#reset();
   }
 }
 

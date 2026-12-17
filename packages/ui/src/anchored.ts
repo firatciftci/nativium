@@ -1,6 +1,9 @@
-import { present } from "#present";
-import type { OverlayProps, Presented } from "./present/overlay.ts";
-import { adopt, Base, BOX, forward, upgrade } from "./element.ts";
+import type { ViewProps } from "@nativium/core/native";
+import { trackView } from "#platform";
+import type { NvPopover as PopoverSpec } from "./popover.native.ts";
+import { adopt, BOX, forward, upgrade } from "./element.ts";
+import { NativeElement } from "./native-element.ts";
+import PopoverView from "./popover.native.ts";
 
 const STYLE = `
 :host {
@@ -74,17 +77,26 @@ function alignOf(value: string | undefined): Align {
   return value === "start" || value === "end" ? value : "center";
 }
 
-export class NvAnchored extends Base {
-  static readonly observedAttributes = [
-    "open",
-    "for",
-    "placement",
-    "distance",
-    "skidding",
-    "arrow",
-  ];
+export class NvAnchored extends NativeElement<PopoverSpec> {
+  static override readonly view = PopoverView;
+  static override readonly presents = true;
 
-  #presented: Presented | null = null;
+  static override get observedAttributes(): Array<string> {
+    return [
+      ...super.observedAttributes,
+      "open",
+      "for",
+      "placement",
+      "distance",
+      "skidding",
+      "arrow",
+    ];
+  }
+
+  #isPresenting = false;
+  #isShown = false;
+  #isRequested = false;
+  #untrack: (() => void) | null = null;
   #anchor: HTMLElement | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #isLongPressed = false;
@@ -100,7 +112,8 @@ export class NvAnchored extends Base {
 
   constructor() {
     super();
-    const root = this.attachShadow({ mode: "open" });
+    const root = this.shadowRoot;
+    if (root == null) throw new Error("the element has no shadow root");
     adopt(root, STYLE);
     this.#surface = document.createElement("div");
     this.#surface.part.add("popover");
@@ -143,7 +156,10 @@ export class NvAnchored extends Base {
     ) {
       this.#reflect(false);
       this.#hold(false);
-      this.#presented?.dismiss();
+      if (this.#isShown && !this.#isRequested) {
+        this.#isShown = false;
+        this.refresh();
+      }
     }
     if (!this.dispatchEvent(forward(event))) event.preventDefault();
     if (!(event instanceof ToggleEvent && event.type === "toggle")) {
@@ -179,20 +195,44 @@ export class NvAnchored extends Base {
       this.#hold(false);
       return;
     }
-    this.#presented = present({
+    this.#present();
+  }
+
+  #present(): void {
+    if (
+      !this.#surface.matches(":popover-open") ||
+      !this.isNative ||
+      this.#isShown
+    )
+      return;
+    if (!this.#isPresenting) this.#surface.dataset.nativiumSurface = "fit";
+    this.#isPresenting = true;
+    this.#isShown = true;
+    this.#isRequested = false;
+    this.#untrack ??= trackView({
       name: "popover",
-      host: this,
       surface: this.#surface,
-      props: () => this.#props(),
-      request: () => {
-        this.#surface.hidePopover();
-        return !this.#surface.matches(":popover-open");
-      },
-      dismissed: () => {
-        this.#presented = null;
-        if (this.#surface.matches(":popover-open")) this.#surface.hidePopover();
-      },
+      anchor: this.#anchor,
+      mode: null,
+      isOpen: () => this.#isPresenting,
+      userDismiss: (reason) => this.methods?.userDismiss(reason) ?? false,
     });
+    this.refresh();
+  }
+
+  #reset(): void {
+    this.#untrack?.();
+    this.#untrack = null;
+    this.#isPresenting = false;
+    this.#isShown = false;
+    this.#isRequested = false;
+  }
+
+  #request(): boolean {
+    this.#isRequested = true;
+    this.#surface.hidePopover();
+    this.#isRequested = !this.#surface.matches(":popover-open");
+    return this.#isRequested;
   }
 
   #mode(): string {
@@ -223,18 +263,6 @@ export class NvAnchored extends Base {
       side === "top" || side === "bottom"
         ? `${skidding}px 0`
         : `0 ${skidding}px`;
-  }
-
-  #props(): OverlayProps {
-    const { side, align } = this.#placement();
-    return {
-      anchor: this.#anchor,
-      side,
-      align,
-      sideOffset: this.#number("distance"),
-      alignOffset: this.#number("skidding"),
-      haptic: this.kind !== "popover",
-    };
   }
 
   #expanded(): void {
@@ -350,8 +378,35 @@ export class NvAnchored extends Base {
     }
   }
 
-  connectedCallback(): void {
+  protected override viewProps(): Partial<ViewProps<PopoverSpec>> {
+    const { side, align } = this.#placement();
+    return {
+      presented: this.#isShown,
+      content: this.#isPresenting ? this.#surface : null,
+      anchor: this.#anchor,
+      side,
+      align,
+      sideOffset: this.#number("distance"),
+      alignOffset: this.#number("skidding"),
+      haptic: this.kind !== "popover",
+      ondismissrequest: () => this.#request(),
+      ondismissed: () => {
+        this.#reset();
+        this.refresh();
+        this.#present();
+      },
+    };
+  }
+
+  protected override updated(name: string | null): void {
+    if (name != null) this.refresh();
+    else if (this.isNative) this.#present();
+    else if (this.#isPresenting) this.#reset();
+  }
+
+  override connectedCallback(): void {
     upgrade(this, ["open"]);
+    super.connectedCallback();
     this.#surface.popover = this.#mode();
     const role = ROLES[this.kind];
     if (role != null) this.#surface.setAttribute("role", role);
@@ -359,24 +414,32 @@ export class NvAnchored extends Base {
     this.#sync();
   }
 
-  disconnectedCallback(): void {
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#reset();
     this.#cancel();
     this.#hold(false);
-    this.#presented?.destroy();
-    this.#presented = null;
     for (const [type, listener] of this.#listeners)
       this.#anchor?.removeEventListener(type, listener, true);
     this.#listeners = [];
   }
 
-  attributeChangedCallback(name: string): void {
+  override attributeChangedCallback(
+    name: string,
+    previous: string | null,
+    next: string | null,
+  ): void {
     if (name === "open") {
       if (!this.#isReflecting) this.#sync();
       return;
     }
+    if (name === "class" || name === "style") {
+      super.attributeChangedCallback(name, previous, next);
+      return;
+    }
     if (name === "for") this.#bind();
     this.#layout();
-    this.#presented?.update();
+    this.updated(name);
   }
 
   get open(): boolean {

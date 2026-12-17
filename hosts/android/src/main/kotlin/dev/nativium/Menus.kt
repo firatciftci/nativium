@@ -61,7 +61,7 @@ internal class SnMenuView(context: Context, private val events: SnMenuEvents) : 
 
   override fun update(props: SnMenuProps, changed: SnMenuChanges) {
     val node = props.anchor
-    if (mode == "context" && anchor != null && anchor != node) anchor?.let { events.instance.nativeLongPress(it, null) }
+    if (mode == "context" && (anchor != node || props.mode != "context")) anchor?.let { events.instance.nativeLongPress(it, null) }
     anchor = node
     mode = props.mode
     if (mode == "context" && node != null) events.instance.nativeLongPress(node) { open(it) }
