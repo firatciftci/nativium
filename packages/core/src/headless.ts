@@ -453,6 +453,7 @@ class Headless {
   private readonly core = shared;
   private readonly internal: HeadlessInternals;
   private readonly host: Host;
+  private backState = { step: 0, action: 0 };
   readonly permissions: HeadlessPermissions = new HeadlessPermissions();
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
@@ -528,6 +529,9 @@ class Headless {
       ...(url != null && { url }),
       ...(prerendering === true && { prerendering }),
       profile,
+      setHistory: (step, action) => {
+        this.backState = { step, action };
+      },
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
       scrollSize: (id) => this.core.scrollSize(id),
@@ -1168,6 +1172,21 @@ class Headless {
   activate(): void {
     this.host.activate?.();
     this.settle();
+  }
+
+  back({ animated = false }: { animated?: boolean } = {}): boolean {
+    const isDone = this.host.back?.(animated) ?? false;
+    this.settle();
+    return isDone;
+  }
+
+  backAction(): { step: number; action: "none" | "close" | "history" } {
+    this.settle();
+    const { step, action } = this.backState;
+    return {
+      step,
+      action: action === 1 ? "close" : action === 2 ? "history" : "none",
+    };
   }
 
   setHidden(isHidden: boolean): void {

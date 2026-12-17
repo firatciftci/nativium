@@ -222,7 +222,7 @@ Object.defineProperty(
 );
 
 function isLinked(): boolean {
-  return Native.supported && hasFamily("contacts");
+  return hasFamily("contacts") && Native.supported;
 }
 
 export function installContacts(): Record<string, unknown> {

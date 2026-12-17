@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.LocaleList
 import android.os.Looper
 import android.view.WindowManager
+import android.view.autofill.AutofillManager
 import android.widget.EditText
 import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
@@ -29,7 +30,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     nativeSetCacheDirectory(UnitCache.directory(view.context).path)
   }
 
+  private val inspector = Any()
+  private val droppedReplies = HashMap<Int, MutableSet<Int>>()
   private var handle = nativeCreate(measured, DeviceName.value, baseURL, url, LocaleList.getDefault().toLanguageTags())
+  private val isInspectable = nativeIsInspectable()
 
   init {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) nativePlayTracks(handle)
@@ -242,7 +246,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
       else IntlCollation.data(kind, tag, request) ?: IntlData.data(view.context, kind, tag, request)
     }
 
-  fun back(): Boolean = handle != 0L && nativeBack(handle)
+  fun back(animated: Boolean = false): Boolean = handle != 0L && nativeBack(handle, animated)
 
   fun allowsLoad(directive: String, url: String): Boolean {
     if (handle == 0L) return true
@@ -288,8 +292,46 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     modules.reset()
     for (runnable in timers.values) handler.removeCallbacks(runnable)
     timers.clear()
-    nativeDestroy(handle)
-    handle = 0
+    synchronized(inspector) {
+      nativeDestroy(handle)
+      handle = 0
+    }
+  }
+
+  fun inspect(text: String): Boolean {
+    if (!isInspectable || !text.contains("\"channel\":\"inspect\"")) return false
+    val envelope = JSONObject(text)
+    val session = envelope.getInt("session")
+    val message = if (envelope.has("message")) envelope.getString("message") else null
+    synchronized(inspector) {
+      if (handle == 0L) return false
+      if (message == null) {
+        nativeCloseInspector(handle, session)
+        droppedReplies.remove(session)
+        return false
+      }
+      val command = JSONObject(message)
+      val method = command.optString("method")
+      if (method == "Runtime.enable") droppedReplies.getOrPut(session) { HashSet() }.add(command.getInt("id"))
+      else if (!isAgentMethod(method, command.optJSONObject("params"))) return false
+      nativeInspect(handle, session, message.toByteArray())
+      return method != "Runtime.enable"
+    }
+  }
+
+  @Suppress("unused")
+  fun inspected(session: Int, bytes: ByteArray) {
+    val message = String(bytes, Charsets.UTF_8)
+    val reply = JSONObject(message)
+    if (reply.has("id") && synchronized(inspector) { droppedReplies[session]?.remove(reply.getInt("id")) == true }) return
+    if (reply.optString("method") == "Runtime.executionContextCreated") return
+    view.onInspected?.invoke(JSONObject().put("channel", "inspect").put("session", session).put("message", message).toString())
+  }
+
+  private fun isAgentMethod(method: String, params: JSONObject?): Boolean {
+    if (AGENT_DOMAINS.any(method::startsWith)) return true
+    val objectId = params?.opt("objectId")
+    return objectId is String && !objectId.startsWith("js:")
   }
 
   fun measure(
@@ -476,6 +518,14 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     return answer
   }
 
+  fun setHistory(step: Int, action: Int) {
+    view.historyChanged(step, action)
+  }
+
+  fun commitAutofill() {
+    view.context.getSystemService(AutofillManager::class.java)?.commit()
+  }
+
   fun openURL(url: String) {
     val _ = runCatching {
       view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -625,7 +675,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeBrokenImage(): String
   private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
   private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
-  private external fun nativeBack(handle: Long): Boolean
+  private external fun nativeBack(handle: Long, animated: Boolean): Boolean
 
   private external fun nativeCheckLoad(handle: Long, directive: String, url: String): Int
 
@@ -668,8 +718,15 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeCompleted(handle: Long, id: Int, error: String?)
   private external fun nativeDestroy(handle: Long)
 
+  private external fun nativeIsInspectable(): Boolean
+
+  private external fun nativeInspect(handle: Long, session: Int, message: ByteArray)
+
+  private external fun nativeCloseInspector(handle: Long, session: Int)
+
   companion object {
     private val NO_INTRINSIC = floatArrayOf(-1f, -1f, -1f)
+    private val AGENT_DOMAINS = listOf("Debugger.", "Profiler.", "HeapProfiler.")
     private const val BLOCKED = 1
     private const val VIOLATED = 2
 

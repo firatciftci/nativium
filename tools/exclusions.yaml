@@ -1480,3 +1480,15 @@
   kind: known difference
   reason: "Safari lists the marker of a list item whose content includes a block (a paragraph or a nested list) as its own element, and the item's text without it. Nativium stitches the marker with that text, as Safari does for list items with only inline content (Known differences: list markers; coordinator decision, 2026-12-16)."
   track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: +   > staticText "const x = 1;" [staticText]'
+  kind: known difference
+  reason: "Safari keeps the trailing newline of a pre element's text in its static text, while Nativium trims it. VoiceOver doesn't speak a trailing newline, so users hear the same text (coordinator decision, 2026-12-17)."
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app corpus-marked: -   > staticText "const x = 1;\n" [staticText]'
+  kind: known difference
+  reason: "Safari keeps the trailing newline of a pre element's text in its static text, while Nativium trims it. VoiceOver doesn't speak a trailing newline, so users hear the same text (coordinator decision, 2026-12-17)."
+  track: a11y

@@ -2,9 +2,12 @@ import type { Message } from "#dev/protocol";
 import { host } from "#host";
 import { cssCommand, Styles } from "./css.ts";
 import { domCommand, Nodes } from "./dom.ts";
+import { Network } from "./network.ts";
 import { Objects } from "./objects.ts";
 import { Overlay, overlayCommand } from "./overlay.ts";
 import { Runtime, watchConsole } from "./runtime.ts";
+import { Screencast } from "./screencast.ts";
+import { snapshotCommand } from "./snapshot.ts";
 
 type Request = { id: number; method: string; params?: Record<string, unknown> };
 
@@ -13,8 +16,6 @@ const QUIET = new Set([
   "Log.enable",
   "Log.disable",
   "Log.startViolationsReport",
-  "Network.enable",
-  "Network.disable",
   "Network.setAttachDebugStack",
   "Network.clearAcceptedEncodingsOverride",
   "Network.setBlockedURLs",
@@ -26,8 +27,6 @@ const QUIET = new Set([
   "Page.setLifecycleEventsEnabled",
   "Page.setAdBlockingEnabled",
   "Page.setBypassCSP",
-  "Page.startScreencast",
-  "Page.stopScreencast",
   "Target.setAutoAttach",
   "Target.setDiscoverTargets",
   "Target.setRemoteLocations",
@@ -150,6 +149,8 @@ class Session {
   private readonly styles: Styles;
   private readonly overlay: Overlay;
   private readonly runtime: Runtime;
+  private readonly network: Network;
+  private readonly screencast: Screencast;
   private readonly id: number;
 
   constructor(id: number) {
@@ -161,6 +162,8 @@ class Session {
     this.styles = new Styles(this.nodes, emit);
     this.overlay = new Overlay(emit);
     this.runtime = new Runtime(this.objects, emit);
+    this.network = new Network(emit);
+    this.screencast = new Screencast(emit);
   }
 
   private async dispatch(
@@ -191,10 +194,36 @@ class Session {
         );
       }
       case "Page": {
-        return pageCommand(name);
+        return this.page(name);
+      }
+      case "Network": {
+        return this.network.command(name, params);
+      }
+      case "DOMSnapshot": {
+        return snapshotCommand(name, params);
       }
       default: {
         return undefined;
+      }
+    }
+  }
+
+  private page(method: string): object | undefined {
+    switch (method) {
+      case "startScreencast": {
+        this.screencast.start();
+        return {};
+      }
+      case "screencastFrameAck": {
+        this.screencast.acknowledge();
+        return {};
+      }
+      case "stopScreencast": {
+        this.screencast.stop();
+        return {};
+      }
+      default: {
+        return pageCommand(method);
       }
     }
   }
@@ -227,6 +256,8 @@ class Session {
     this.overlay.close();
     this.nodes.close();
     this.runtime.close();
+    this.network.close();
+    this.screencast.stop();
   }
 }
 
