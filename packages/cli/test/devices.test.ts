@@ -114,13 +114,13 @@ describe("launches", () => {
       "--on names two iOS simulators (iPhone 17 (AAAA-1111) and iPhone 17 Pro (BBBB-2222)); pass --on once per platform",
     );
     expect(() => launches(devices, ["ios"], ["iPhone 17", "Galaxy"])).toThrow(
-      "no simulator or emulator matches Galaxy",
+      "no simulator, emulator, or phone matches Galaxy",
     );
   });
 
   it("lists what's running when nothing matches", () => {
     expect(() => launches(devices, ["ios"], ["Galaxy"])).toThrow(
-      "no simulator or emulator matches Galaxy; running: iPhone 17 (AAAA-1111), Pixel_9 (emulator-5586)",
+      "no simulator, emulator, or phone matches Galaxy; running: iPhone 17 (AAAA-1111), Pixel_9 (emulator-5586)",
     );
   });
 
@@ -252,7 +252,7 @@ describe("leased emulators", () => {
       "emulator-5582",
     ]);
     expect(() => launches(found, [], ["sn-android-"])).toThrow(
-      "no simulator or emulator matches sn-android-",
+      "no simulator, emulator, or phone matches sn-android-",
     );
     expect(
       await targets(

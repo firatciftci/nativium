@@ -4,8 +4,8 @@ import type { Plugin, Rolldown } from "vite";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import {
   FAMILIES,
-  parseSpec,
   SOURCE_ROOT,
+  specModule,
 } from "@nativium/core/internal/build";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -240,8 +240,8 @@ function bundleCapabilities(
   for (const [id, rendered] of modules) {
     if (rendered.renderedLength === 0) continue;
     const file = id.split("?", 1)[0] ?? id;
-    const spec = file.endsWith(".native.ts")
-      ? parseSpec(file, readFileSync(file, "utf8"))
+    const spec = /\.native\.[jt]s$/.test(file)
+      ? specModule(file, readFileSync(file, "utf8"))?.spec
       : null;
     if (spec != null) specs.add(spec.name);
     const uses = found.get(id) ?? [];

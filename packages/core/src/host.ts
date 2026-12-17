@@ -248,6 +248,9 @@ export type Host = Backend & {
   loadFont?: (index: number) => void;
   fontsChanged?: () => void;
   send?: (text: string) => void;
+  heldModules?: () => Array<string>;
+  moduleCode?: (key: string) => string | null;
+  keepModule?: (key: string, code: string) => void;
   receive?: (text: string) => void;
   portChannel?: () => Array<number>;
   portPost?: (

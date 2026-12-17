@@ -15,6 +15,7 @@ import android.view.WindowManager
 import android.widget.EditText
 import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
+import java.io.File
 import java.nio.ByteBuffer
 import org.json.JSONObject
 
@@ -163,6 +164,13 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     nativeBorderImagePieces(raw, width, height)
 
   fun decodeFont(data: ByteArray): ByteArray = if (handle == 0L) ByteArray(0) else nativeDecodeFont(handle, data)
+
+  fun scriptFont(url: String): ByteArray? = nativeScriptFont(url)
+
+  fun localFont(name: String): Pair<File, Int>? {
+    val found = nativeLocalFont(name) ?: return null
+    return File(found.substringAfter(':')) to found.substringBefore(':').toInt()
+  }
 
   fun fontCoverage(data: ByteArray): IntArray? = if (handle == 0L) null else nativeFontCoverage(handle, data)
 
@@ -570,6 +578,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   private external fun nativeBorderImagePieces(raw: FloatArray, width: Float, height: Float): FloatArray
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
+
+  private external fun nativeScriptFont(url: String): ByteArray?
+
+  private external fun nativeLocalFont(name: String): String?
 
   private external fun nativeFontCoverage(handle: Long, data: ByteArray): IntArray?
 

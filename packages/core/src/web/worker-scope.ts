@@ -36,6 +36,7 @@ import {
 import { isTrustworthy } from "./fetch.ts";
 import { FileReaderSync } from "./file-reader.ts";
 import { installFileSystem } from "./file-system.ts";
+import { FontFace, FontFaceSet, workerFonts } from "./font-faces.ts";
 import { FileList } from "./form-data.ts";
 import { exposeInterfaces, idl, illegal } from "./idl.ts";
 import {
@@ -413,6 +414,14 @@ export function installWorkerScope(): void {
   for (const [name, value] of Object.entries(reportingGlobals))
     define(name, value);
   define("FileReaderSync", FileReaderSync);
+  define("FontFace", FontFace);
+  define("FontFaceSet", FontFaceSet);
+  const fonts = workerFonts();
+  Object.defineProperty(WorkerGlobalScope.prototype, "fonts", {
+    get: () => fonts,
+    enumerable: true,
+    configurable: true,
+  });
   define("WorkerGlobalScope", WorkerGlobalScope);
   define(
     service != null

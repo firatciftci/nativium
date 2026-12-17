@@ -17,7 +17,7 @@ export type Build = { root: string; outDir: string; api: NativeApi };
 export type Runner = {
   dev: (
     root: string,
-    options: { port: number | undefined },
+    options: { port: number | undefined; host?: string },
   ) => Promise<DevServer>;
   build: (
     root: string,

@@ -160,6 +160,10 @@ std::shared_ptr<const facebook::jsi::Buffer> bufferOf(NSData *_Nullable data) {
 
 std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
   @autoreleasepool {
+    if (address == "nativium-dev:engine") {
+      NSString *engine = [NSBundle.mainBundle pathForResource:@"nativium-engine" ofType:@"hbc"];
+      return engine == nil ? nullptr : bufferOf([NSData dataWithContentsOfFile:engine options:NSDataReadingMappedIfSafe error:nil]);
+    }
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address.c_str()] ?: @""];
     if (url == nil) return nullptr;
     if (NSString *file = bundledFile(url, base, files))

@@ -270,6 +270,14 @@ lines</textarea></label>
 <dialog aria-labelledby="title"><h2 id="title">Dialog title</h2><p>Dialog body</p><button>Close</button></dialog>`,
     setup: `document.querySelector("dialog").showModal();`,
   },
+  dialogs: {
+    html: `<dialog open style="position: static"><h2>Heading first</h2><p>Body text</p><button>Close</button></dialog>
+<dialog open style="position: static"><p>Text first</p><h3>Heading second</h3></dialog>
+<dialog open style="position: static"><button>Only a button</button></dialog>
+<div role="dialog"><p>Only text</p></div>
+<div role="alertdialog"><h2>Alert heading</h2><p>Alert body</p></div>
+<p>End</p>`,
+  },
   parts: {
     html: `<h1>Parts</h1>
 <div contenteditable="true" style="min-height: 2em"></div>
@@ -705,8 +713,8 @@ export const appFlows: Record<string, AppFlow> = {
   ]),
   "example-shuffle": exampleFlow("shuffle", []),
   "example-signup": exampleFlow("signup", [
-    { action: "setText", find: "Name", arg: "Ada" },
     { action: "click", find: "Sit outside" },
+    { action: "setText", find: "Name", arg: "Ada" },
     { action: "read" },
   ]),
   ...Object.fromEntries(

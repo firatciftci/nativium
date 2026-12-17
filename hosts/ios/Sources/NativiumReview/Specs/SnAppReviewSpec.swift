@@ -1,6 +1,7 @@
 // Generated from app-review.native.ts by Nativium. Edits are overwritten.
 
 import Foundation
+import Nativium
 
 @MainActor
 protocol SnAppReviewSpec: NativeModule {

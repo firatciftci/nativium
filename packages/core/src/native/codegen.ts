@@ -5,5 +5,12 @@ export type { KotlinView } from "./generate-kotlin.ts";
 export { generateKotlin, KOTLIN_PACKAGE } from "./generate-kotlin.ts";
 export type { SwiftView } from "./generate-swift.ts";
 export { generateSwift } from "./generate-swift.ts";
-export { parseSpec, pascal, SpecError } from "./spec.ts";
+export {
+  parseSpec,
+  pascal,
+  SPEC_SOURCES,
+  SpecError,
+  specModule,
+  specOutput,
+} from "./spec.ts";
 export type { Spec } from "./spec.ts";

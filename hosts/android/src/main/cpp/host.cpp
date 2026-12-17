@@ -3428,6 +3428,39 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeBorderImagePiec
   return out;
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeScriptFont(JNIEnv* env, jobject, jstring url) {
+  const char* chars = env->GetStringUTFChars(url, nullptr);
+  SnStr key{reinterpret_cast<const uint8_t*>(chars), std::strlen(chars)};
+  size_t size = sn_font_data(key, nullptr, 0);
+  jbyteArray out = nullptr;
+  if (size > 0) {
+    std::vector<uint8_t> bytes(size);
+    if (sn_font_data(key, bytes.data(), size) == size) {
+      out = env->NewByteArray(static_cast<jsize>(size));
+      env->SetByteArrayRegion(out, 0, static_cast<jsize>(size), reinterpret_cast<const jbyte*>(bytes.data()));
+    }
+  }
+  env->ReleaseStringUTFChars(url, chars);
+  return out;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeLocalFont(JNIEnv* env, jobject, jstring name) {
+  const char* chars = env->GetStringUTFChars(name, nullptr);
+  SnStr key{reinterpret_cast<const uint8_t*>(chars), std::strlen(chars)};
+  uint32_t face = 0;
+  size_t size = sn_local_font(key, nullptr, 0, &face);
+  jstring out = nullptr;
+  if (size > 0) {
+    std::string path(size, '\0');
+    if (sn_local_font(key, reinterpret_cast<uint8_t*>(path.data()), size, &face) == size) {
+      std::string encoded = std::to_string(face) + ":" + path;
+      out = env->NewStringUTF(encoded.c_str());
+    }
+  }
+  env->ReleaseStringUTFChars(name, chars);
+  return out;
+}
+
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeDecodeFont(JNIEnv* env, jobject, jlong handle,
                                                                                jbyteArray data) {
   jsize length = env->GetArrayLength(data);

@@ -1045,6 +1045,9 @@ importers:
       playwright-core:
         specifier: ^1.65.2
         version: 1.65.2
+      uqr:
+        specifier: 0.1.3
+        version: 0.1.3
     devDependencies:
       vite:
         specifier: ^8.4.2
@@ -1527,6 +1530,19 @@ importers:
         version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.4)(yaml@2.9.1)
     linkDirectory: false
     publishDirectory: dist
+
+  tools/dev-check:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+    devDependencies:
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
+      nativium:
+        specifier: workspace:*
+        version: link:../../packages/cli
 
   tools/oracle:
     dependencies:

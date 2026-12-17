@@ -58,6 +58,7 @@ import {
 import {
   cloneAttribute,
   installNodeMembers,
+  invalidCharacter,
   qualifyName,
 } from "./dom/node-members.ts";
 import { installObservable } from "./dom/observable.ts";
@@ -4952,6 +4953,11 @@ export class SNDocument extends EventTarget {
   createElement(given: unknown, options?: unknown): SNElement {
     const name = String(given);
     const { customName, registry } = creationOptions(options, "createElement");
+    if (name === "" || invalidCharacter(name, true) != null)
+      throw new DOMException(
+        `${executing("createElement", "Document")}The tag name provided ('${name}') is not a valid name.`,
+        "InvalidCharacterError",
+      );
     const { contentType } = slots(this);
     const isHTML = contentType === "text/html";
     return createdIn(this, () =>
@@ -9524,11 +9530,11 @@ function focusElement(
   if (isSelectable(next)) selectFocused(next, isFromHost);
   focus.isEdited = false;
   if (isKeyboard) focus.isPointer = false;
+  hostFocus(next, FOCUS);
   setFocusState(
     next,
     FOCUS | (!focus.isPointer || isTextControl(next) ? FOCUS_VISIBLE : 0),
   );
-  hostFocus(next, FOCUS);
   if (!isFromHost && isTextControl(next)) host?.focus?.(slots(next).nodeId);
   fire(next, "focus", { relatedTarget: previous });
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });

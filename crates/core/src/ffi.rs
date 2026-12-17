@@ -2625,6 +2625,57 @@ pub unsafe extern "C" fn sn_core_decode_font(
 }
 
 /// # Safety
+/// `url` must be valid and `out` must point to `capacity` writable bytes, or be null. Returns the
+/// size of the font a script added under `url` (a `nativium-font:` URL), copying it into `out`
+/// when it fits; 0 means there is no such font or its data has not arrived yet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_font_data(url: SnStr, out: *mut u8, capacity: usize) -> usize {
+    let url = unsafe { url.to_string() };
+    let Some(data) = crate::script_fonts::data(&url) else {
+        return 0;
+    };
+    if !out.is_null() && capacity >= data.len() {
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), out, data.len()) };
+    }
+    data.len()
+}
+
+pub type SnLocalFontLookup = unsafe extern "C" fn(name: SnStr) -> bool;
+
+/// # Safety
+/// `lookup` must be safe to call from any thread for the life of the process. It answers whether
+/// a system font has `name` as its full name or PostScript name, ignoring case.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_set_local_fonts(lookup: SnLocalFontLookup) {
+    crate::local_fonts::install(Box::new(move |name| unsafe { lookup(SnStr::of(name)) }));
+}
+
+/// # Safety
+/// `name` must be valid, and `out` must point to `capacity` writable bytes or be null. Finds the
+/// system font file whose full name or PostScript name is `name`, ignoring case, as `local()`
+/// matches it; returns the path's length (0 when there is none), copies the path into `out` when
+/// it fits, and writes the face's index in the file to `face`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_local_font(
+    name: SnStr,
+    out: *mut u8,
+    capacity: usize,
+    face: *mut u32,
+) -> usize {
+    let name = unsafe { name.to_string() };
+    let Some((path, index)) = crate::local_fonts::find(&name) else {
+        return 0;
+    };
+    if !face.is_null() {
+        unsafe { *face = index };
+    }
+    if !out.is_null() && capacity >= path.len() {
+        unsafe { std::ptr::copy_nonoverlapping(path.as_ptr(), out, path.len()) };
+    }
+    path.len()
+}
+
+/// # Safety
 /// `core` must be live and `data` must point to `len` readable bytes of an OpenType font. The
 /// result lists the covered code points as inclusive start and end pairs and stays valid until
 /// the next call on `core`; `valid` is false when the font has no usable `cmap`.
