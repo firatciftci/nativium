@@ -43,6 +43,7 @@ import { INTL_MODULE, intlPolyfills } from "./intl.ts";
 import {
   documentHeaders,
   isCrossOriginIsolated,
+  reportingEndpoints,
   responseHeaders,
   securityPolicies,
 } from "./isolation.ts";
@@ -90,6 +91,8 @@ const UNDECLARED_POLICIES =
   "const DECLARED_POLICIES = [] as Array<DeclaredPolicy>;";
 const UNDECLARED_RESPONSE_POLICIES =
   "const RESPONSE_POLICIES = [] as Array<DeclaredPolicy>;";
+const REPORTING = modulePath("web/crash-reporting");
+const UNDECLARED_ENDPOINTS = 'const REPORTING_ENDPOINTS = "";';
 const DOM = modulePath("dom/index");
 const STYLESHEET = modulePath("dom/stylesheet");
 const IMPORTED_STYLES = modulePath("dom/imported-styles");
@@ -446,6 +449,7 @@ function nativeSource(source: Source): Array<Plugin> {
   let isTest = false;
   let hasDriver = false;
   let isIsolated = false;
+  let endpoints = "";
   let server: ViteDevServer | null = null;
   const preamble: Array<string> = [];
   let policies: Record<
@@ -461,6 +465,7 @@ function nativeSource(source: Source): Array<Plugin> {
       },
       configResolved(config) {
         isIsolated = isCrossOriginIsolated(documentHeaders(config));
+        endpoints = reportingEndpoints(documentHeaders(config));
         policies = {
           document: securityPolicies(documentHeaders(config)),
           response: securityPolicies(responseHeaders(config)),
@@ -530,6 +535,14 @@ function nativeSource(source: Source): Array<Plugin> {
             code: code.replace(
               UNDECLARED_ISOLATION,
               "const IS_DECLARED = true;",
+            ),
+            map: null,
+          };
+        if (endpoints !== "" && file === REPORTING)
+          return {
+            code: code.replace(
+              UNDECLARED_ENDPOINTS,
+              () => `const REPORTING_ENDPOINTS = ${JSON.stringify(endpoints)};`,
             ),
             map: null,
           };
@@ -915,6 +928,7 @@ function native(
                 new NativeDevEnvironment(name, config, {
                   hot: true,
                   transport: hub.channel,
+                  remoteRunner: { inlineSourceMap: false },
                 }),
             },
             build: {

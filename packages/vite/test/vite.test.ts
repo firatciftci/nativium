@@ -7,6 +7,7 @@ import { documentSource } from "#document-markup";
 import {
   documentHeaders,
   isCrossOriginIsolated,
+  reportingEndpoints,
   securityPolicies,
 } from "#isolation";
 import { lowerCss, scoped } from "#plugins";
@@ -200,6 +201,39 @@ it("declares the document's Content Security Policy from the config and integrat
     { text: "img-src 'none'", disposition: "enforce" },
     { text: "connect-src 'self'", disposition: "report" },
   ]);
+});
+
+it("declares the document's reporting endpoints from the config and integrations", () => {
+  const integration: Plugin = {
+    name: "integration",
+    api: {
+      nativium: {
+        documentHeaders: () => ({
+          "Reporting-Endpoints": 'crash-reporting="https://r.example/c"',
+        }),
+      },
+    },
+  };
+  expect(
+    reportingEndpoints(
+      documentHeaders(
+        config(
+          "build",
+          {},
+          {
+            "Reporting-Endpoints": [
+              'default="https://r.example/d"',
+              'main="https://r.example/m"',
+            ],
+          },
+        ),
+      ),
+    ),
+  ).toBe('default="https://r.example/d", main="https://r.example/m"');
+  expect(
+    reportingEndpoints(documentHeaders(config("serve", {}, {}, [integration]))),
+  ).toBe('crash-reporting="https://r.example/c"');
+  expect(reportingEndpoints(documentHeaders(config("serve", {}, {})))).toBe("");
 });
 
 it("keeps a font shorthand before the font longhands that follow it when lowering", () => {

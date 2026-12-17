@@ -62,8 +62,13 @@ internal class Autofill(val hints: Array<String>, val importance: Int) {
         "impp" to null,
       )
 
+    private fun tokens(autocomplete: String?): List<String> =
+      autocomplete?.lowercase()?.split(' ', '\t', '\n', '\r', '\u000c')?.filter { it.isNotEmpty() }.orEmpty()
+
+    fun isPasskey(autocomplete: String?): Boolean = tokens(autocomplete).lastOrNull() == "webauthn"
+
     fun field(autocomplete: String?): String? {
-      val tokens = autocomplete?.lowercase()?.split(' ', '\t', '\n', '\r', '\u000c')?.filter { it.isNotEmpty() }.orEmpty()
+      val tokens = tokens(autocomplete)
       if (tokens == listOf("webauthn")) return "username"
       return (if (tokens.size > 1 && tokens.last() == "webauthn") tokens.dropLast(1) else tokens).lastOrNull()
     }

@@ -91,6 +91,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   init {
+    CrashMonitor.begin(context)
     CanvasBridge.typesetter = typesetter
     CanvasBridge.install()
     LivePages.opened()
@@ -1217,6 +1218,7 @@ public class NativiumView @JvmOverloads public constructor(
     if (visibility != VISIBLE) for (store in stores) store.flush()
     if (hidden == (visibility != VISIBLE)) return
     hidden = !hidden
+    CrashMonitor.visible(!hidden)
     host.visibility(hidden)
     if (hidden) Restoration.save(context)
   }

@@ -4,10 +4,12 @@ import { DEV_APP } from "nativium/internal/hosts";
 import { sourceStamp } from "nativium/internal/stamp";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -187,6 +189,25 @@ function acts(args: Array<string>, code: string, expected: string): Step {
   return async (target) => {
     await target.act(args);
     return isShowing(target, code, expected);
+  };
+}
+
+const CLICKED = "nativium-apps-device-clicked";
+
+function navigates(selector: string, code: string, expected: string): Step {
+  return async (target) => {
+    await target.read(
+      `${FIND}(${JSON.stringify(selector)}).addEventListener("click", () => sessionStorage.setItem("${CLICKED}", String(performance.timeOrigin + performance.now()))), 1`,
+    );
+    await target.act(["tap", selector]);
+    if (!(await isShowing(target, code, expected))) return false;
+    const elapsed = await target.read(
+      `(() => { const clicked = Number(sessionStorage.getItem("${CLICKED}")); const painted = performance.getEntriesByName("first-contentful-paint")[0]; return performance.timeOrigin > clicked && painted != null ? String(Math.round(performance.timeOrigin + painted.startTime - clicked)) : "in-document"; })()`,
+    );
+    say(
+      `  ${selector}: ${/^\d+$/.test(elapsed) ? `next page painted ${elapsed} ms after the click` : elapsed}`,
+    );
+    return true;
   };
 }
 
@@ -373,7 +394,7 @@ async function isWorking(
     acts(["type", ".name", "Ada"], text(".echo"), "Hello, Ada"),
     ...(app.routes
       ? [
-          acts(["tap", ".about"], text(".message"), "From the server"),
+          navigates(".about", text(".message"), "From the server"),
           acts(["tap", ".home"], text("h1"), app.title),
         ]
       : []),
@@ -817,14 +838,14 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
   const results: Array<boolean> = [];
   const dev = await devServer(`${name}-dev`, cwd, app.port + OFFSET);
   try {
-    results.push(
-      await isWorking(
-        app,
-        driven(dev.drive),
-        `${name} dev`,
-        driverLogs(dev.drive),
-      ),
+    const isDevWorking = await isWorking(
+      app,
+      driven(dev.drive),
+      `${name} dev`,
+      driverLogs(dev.drive),
     );
+    results.push(isDevWorking);
+    if (!isDevWorking) keepViteCache(name, cwd);
   } finally {
     await dev.close();
   }
@@ -838,6 +859,15 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
     results.push(false);
   }
   return results;
+}
+
+function keepViteCache(name: string, cwd: string): void {
+  const cache = path.join(cwd, "node_modules/.vite");
+  if (!existsSync(cache)) return;
+  const kept = path.join(logs, `${name}-vite-cache`);
+  rmSync(kept, { recursive: true, force: true });
+  cpSync(cache, kept, { recursive: true });
+  say(`  kept the dependency cache in ${kept}`);
 }
 
 const names = positionals.flatMap((name) => GROUPS[name] ?? [name]);
