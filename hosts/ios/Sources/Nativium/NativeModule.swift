@@ -35,10 +35,14 @@ public protocol NativeFrameObserver: AnyObject {
 }
 
 @MainActor
+public protocol NativePresentingView: UIView {}
+
+@MainActor
 open class NativeObject: Equatable {
   var nativeHandle = 0.0
   var nativeBase = 0
   weak var nativeOwner: NativeModules?
+  private var presenting: UIView?
 
   public init() {}
 
@@ -64,7 +68,13 @@ open class NativeObject: Equatable {
   }
 
   public func nativeEmbed(_ view: UIView?, node: Int) {
-    nativeOwner?.embed(view, node: UInt32(node))
+    guard view is NativePresentingView || (view == nil && presenting != nil) else {
+      nativeOwner?.embed(view, node: UInt32(node))
+      return
+    }
+    if let presenting { nativeOwner?.observe(presenting, isObserved: false) }
+    presenting = view
+    if let view { nativeOwner?.observe(view, isObserved: true) }
   }
 
   public func nativeMeasure(_ view: UIView) -> (width: Double, height: Double) {
@@ -855,6 +865,11 @@ final class NativeModules {
       views[node] = nil
     }
     host?.embed(node)
+  }
+
+  func observe(_ view: UIView, isObserved: Bool) {
+    guard let observer = view as? NativeFrameObserver else { return }
+    if isObserved { observers.add(observer) } else { observers.remove(observer) }
   }
 
   func frame() {

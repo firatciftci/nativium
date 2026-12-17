@@ -387,10 +387,13 @@ public interface NativeFrameObserver {
   public fun nativeFrame()
 }
 
+public interface NativePresentingView
+
 public abstract class NativeObject {
   internal var nativeHandle = 0.0
   internal var nativeBase = 0
   internal var nativeOwner: NativeModules? = null
+  private var presenting: View? = null
 
   internal val nativeView: NativiumView?
     get() = nativeOwner?.view
@@ -414,6 +417,12 @@ public abstract class NativeObject {
 
   protected fun nativeEmbed(view: View?, node: Int, attached: () -> Unit) {
     val root = nativeOwner?.view ?: return
+    if (view is NativePresentingView || (view == null && presenting != null)) {
+      presenting?.let { root.presenters.remove(it) }
+      presenting = view
+      view?.let { root.presenters.add(it) }
+      return
+    }
     root.embedNative(node, view)
     if (view == null || view.isAttachedToWindow) return
     view.addOnAttachStateChangeListener(

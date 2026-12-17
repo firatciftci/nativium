@@ -317,10 +317,10 @@ async function drag(args: Array<string>): Promise<unknown> {
   const native = host();
   if (native.drag == null) throw new Error("this host cannot drag");
   const path = dragOf(args);
-  native.drag(...path.from, ...path.to, path.duration);
+  const isTouched = native.drag(...path.from, ...path.to, path.duration);
   await new Promise((resolve) => setTimeout(resolve, path.duration + 100));
   settle();
-  return path;
+  return { ...path, touches: isTouched !== false };
 }
 
 async function longpress(args: Array<string>): Promise<unknown> {

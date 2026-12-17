@@ -1,7 +1,7 @@
 import Nativium
 import UIKit
 
-final class DialogView: UIView, NvDialogViewSpec, NativeFrameObserver {
+final class DialogView: UIView, NvDialogViewSpec, NativeFrameObserver, NativePresentingView {
   private let events: NvDialogEvents
   private var presentation: Presentation?
 
