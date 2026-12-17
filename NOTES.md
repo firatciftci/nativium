@@ -64,6 +64,9 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Threads: the host builds the launch on the UI thread from the intent or the scene's URL. `sn.launch.take()` copies the files off both threads and settles on the JavaScript thread. The host posts the `focused` event for a warm launch to the JavaScript thread.
 - A cold `POST` share loads the `action` page first, then replaces it when the service worker answers, so that the page can paint for a frame.
 - Prior art checked: Chromium's `WebApkShareTargetUtil` and `HostBrowserLauncherParams` (the field mapping and the form), the WebAPK shell manifest (share intent filters but no file handlers, since File Handling ships only on desktop Chrome), the File Handling and Launch Handler explainers, and `NSExtensionActivationRule` predicates in Apple's share extension docs.
+- A warm `focus-existing` launch crashed the app on Android, because the host emitted the `focused` event from the IO dispatcher that copies the files. The frame that the event requested needs a thread with a looper. The host now copies the files on the IO dispatcher and emits the event on the main thread, which is the JavaScript thread on Android today.
+- On iOS the share sheet shows one entry per app. When the share target also accepts a file's type, the app's entry in the Files app's share sheet is the share extension, so the file arrives as a share and not through `launchQueue`. The Files app offers the document types only for types that the share target doesn't accept.
+- Proof for `focus-existing` and the Files app: on sn-ios, with the app in front, a Markdown file opened through `simctl openurl` reached `launchQueue` without reloading the page. In a build without a share target, the same file opened from the Files app (Quick Look, then Share, then the app) also reached `launchQueue` without a reload. With the share target in the build, the Files app sent the file to the share extension instead. On sn-android-2, a `VIEW` intent for the file reached `launchQueue` without a reload, both from the background and with the app in front.
 
 ### 2026-12-17: Sign-in popups and redirects
 
@@ -126,6 +129,40 @@ Chrome keeps decoded images that no visible tile uses in a discardable cache, wi
 A photo's pixels are freed only after a Java collection finds its `Bitmap` unreachable. After it empties the cache, the host runs a Java collection on a background thread, waits until the collected references are processed, and then returns the freed pages to the system. Until now nothing was returned on Android 9, because Android 9's malloc ignores `mallopt(M_PURGE)`: its jemalloc wrapper handles only `M_DECAY_TIME`. When `M_PURGE` does nothing, the host sets the decay time to 0, which purges every dirty page at once. It then sets the decay time back to 1, the value zygote gives apps.
 
 On `sn-android-28` with the low-RAM profile, total PSS 45 seconds into the feed is unchanged over three rounds each (182.4, 182.5, and 173.3 MB before, 181.1, 180.1, and 182.1 MB after). Chrome on a 2 GB device would show the same. After a `RUNNING_CRITICAL` trim, PSS drops to 127.7, 128.0, and 127.5 MB, where it used to stay at 171.0, 171.1, and 171.4 MB. For comparison, the Compose twin uses between 37.4 and 37.7 MB before the trim and between 36.6 and 36.9 MB after it.
+
+### 2026-12-17: Build time beside a blank Expo app
+
+We timed release builds of the counter with `nativium build` against a blank Expo app (Expo 58.1.3, React Native 0.88.2, with the counter screen in `App.js`). Each case ran three times on this Mac, which other agents were also using, so the load average varied between 7 and 78. Dependency caches (Gradle, CocoaPods, and SwiftPM downloads) were warm. A clean build deletes the project's build outputs (DerivedData, or the Gradle build folders), an edit build follows a one-line change to the app's JavaScript, and a no-op build changes nothing. The table shows medians in seconds, with both Android builds running Gradle without a daemon.
+
+| Build | Nativium iOS | Expo iOS | Nativium Android | Expo Android |
+| ----- | ------------ | -------- | ---------------- | ------------ |
+| Clean | 35.6         | 27.1     | 47.2             | 78.6         |
+| Edit  | 42.0         | 15.7     | 27.9, now 20.2   | 16.0         |
+| No-op | 39.3         | 10.9     | 37.0, now 19.3   | 12.4         |
+
+The iOS numbers come from the repository checkout, where every build first rebuilds the host's XCFrameworks (the core, GL, and the units), a step that takes 21 to 29 seconds. A project that installs Nativium from npm gets those frameworks prebuilt and skips the step. Without it, a no-op iOS build takes about 15 seconds: 9.5 for the JavaScript bundle, 0.8 to resolve Swift packages, and 4.0 in `xcodebuild`. An edit build takes about 12 seconds. A clean iOS build takes about 14 seconds when Xcode's compilation cache is warm. With an empty compilation cache, it takes 68 to 70 seconds, 57 of them in `xcodebuild`, because the Swift host (30,600 lines in 13 targets) and Nuke compile from source in every app. Every project pays that on its first build and again after a Nativium update.
+
+An Android build used to run Gradle twice, once to collect the Maven licenses and once to assemble the app. Each run starts a new JVM and configures the project. The CLI now keeps the license list with a hash of the build scripts it came from and runs the license task only when a script changed. That cut the edit build from 27.9 to 20.2 seconds and the no-op build from 37.0 to 19.3 seconds.
+
+The JavaScript bundle takes 7 to 10 seconds of every build on both platforms. Inside it, building the Intl polyfills takes 2.9 seconds even when nothing changed, and compiling `main.js` with `hermesc` takes 3 to 4 seconds.
+
+Next, in order: ship the Swift host as prebuilt XCFrameworks so that an app compiles only its own code, cache the Intl polyfill build, and skip rebuilding an XCFramework in the checkout when its inputs haven't changed, which only saves time for contributors and the gate.
+
+### 2026-12-17: Baseline Profile for the Android host
+
+The host now ships `hosts/android/src/main/baseline-prof.txt`. AGP packs it into the host's AAR and merges it into every app's binary profile. It has 4,668 rules for the host and the libraries it brings in (Coil, OkHttp, Okio, Kotlin, and coroutines). AndroidX rules are left out because AndroidX ships its own. We collected the rules on `sn-android` (API 37) from unminified release builds of the counter and the feed: four cold launches of each, with three swipes and a tap in the feed, then `pm dump-profiles --dump-classes-and-methods`. To refresh the profile, build an app with `isMinifyEnabled = false`, repeat those launches, and keep only the rules outside `com.example`, `androidx`, `android`, `java`, and `dalvik`. In the counter, the binary profile grows from 1.8 KB to 3.1 KB, and the merged profile has 2,773 rules after R8. The dex size doesn't change.
+
+Startup doesn't depend on how the Java code is compiled. On `sn-android-2`, with 18 cold launches each (after dropping the page cache), the counter's median time to first frame was 443 ms when interpreted (`verify`) and 466 ms when fully compiled (`speed`). With `speed-profile`, it was 362 ms with only the AndroidX profile and 383 ms with the host profile added. The time goes to loading the native libraries, starting Hermes, and running the app's JavaScript, not to the host's Kotlin. The spread between rounds (380 to 705 ms) is larger than any of these differences. The profile is meant for the first minutes after an install, when the code that scrolls and loads images would otherwise run in the interpreter. We haven't measured that.
+
+We didn't take the per-app startup profile (`src/main/baselineProfiles/startup-prof.txt`). With it, R8 lays out the dex for startup and splits it in two, which makes the counter's dex 2.11 MB to 2.28 MB. Startup didn't change on `sn-android` (three rounds of five launches each for the counter and the feed).
+
+### 2026-12-17: Long tasks on Android, per thread
+
+We profiled a release build of `tools/long-tasks` on `sn-android` with simpleperf (`-e cpu-clock -g`, 4,000 samples a second, three rounds of each action, 3 seconds from the action). Symbols come from the unstripped `libhermesvm.so` and `libnativium.so`, with the same build IDs as the ones in the APK. The profile confirms the earlier UI-thread numbers: each route change takes 281 ms of UI-thread time (Chrome's main thread 108 ms), each list insert 40 ms (Chrome 8 ms), and each dialog open 50 ms (Chrome 28 ms). The RenderThread comes on top of that: about 1.9 seconds of CPU per route change and about 490 ms per dialog open on this emulator, which renders without a GPU.
+
+On the route, the core takes half of the UI thread's time. In its own code, `Core::run_update` takes 19 ms a route, `paint_tree` 11 ms, `frame_timed` 8 ms, `Frames::collect` 7.5 ms, `commit` 6 ms, `restyle` 3.4 ms, and `device_frames` 2.6 ms. Hermes and the host each take 19 percent: Hermes mostly in the interpreter loop, the host in `Host::visit` and the view updates. Allocation shows up everywhere: scudo's malloc, realloc, and free take about 21 ms a route. On the list insert and the dialog open, Hermes takes the largest share (36 and 28 percent), ahead of the core and the host. In the core, `shared_paint_tree`, `Frames::collect`, and `commit` lead.
+
+The next cuts on the route are in the core and in allocation. `run_update` inlines most of the update, so the Rust core needs line tables to show its parts. String formatting is about 1 percent of the route: `ffi::node_of`, `shape::rounded`, and `vector::clip` build strings on every update.
 
 ### 2026-12-17: App size beside a native twin, React Native, and Flutter
 
