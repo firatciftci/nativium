@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Chrome DevTools for native apps
+
+- `nativium dev` serves the Chrome DevTools Protocol. The hub answers `/json`, `/json/list`, and `/json/version` on the dev server's port and on `127.0.0.1:9222`, which `chrome://inspect` checks by default. Each connected device shows up as a `page` target with a WebSocket at `/__nativium/inspector/<device id>`. The hub relays CDP messages to the device over the dev client's socket, on a new `inspect` channel with a session number.
+- The device answers in JavaScript in `packages/core/src/dev/inspector`, which the driver loads so that it runs in the app's realm. It serves Runtime (evaluate, callFunctionOn, getProperties, console messages with replay, uncaught errors), DOM (the tree, mutations through a MutationObserver, edits, the box model, and querySelector), CSS (computed styles, matched rules, inline styles, and live edits), Overlay (highlighting a node on the device, and tap to select), and Page (the frame tree, reload, and layout metrics). Any other method gets Chrome's "wasn't found" error.
+- The core cannot read matched rules yet, so the CSS domain walks `document.styleSheets`, matches each selector with `Element.matches`, and orders the rules by specificity and then source order, as Chrome's protocol does. Each sheet is served as synthetic text with one rule per line, so that `CSS.setStyleTexts` finds the rule by its line and sets `rule.style.cssText`. The DOM domain hides the highlight, which is a set of fixed-position elements that carry a symbol mark.
+- `packages/core/test/inspector.test.ts` runs a fixture on the headless host and in headless Chromium emulating a phone. It checks that the DOM tree, computed values, matched rules, box model edges, and Runtime object shapes are the same.
+- Debugger, Profiler, and HeapProfiler come next. They go through Hermes's public `CDPAgent`, which the Android debug AAR already exports. iOS needs a debugger-enabled hermesvm that only dev apps link.
+- Prior art checked: React Native DevTools runs the Chrome DevTools frontend against Hermes through Metro's inspector proxy, which lists targets at `/json/list`. It has Console, Sources, Network, Performance, and Memory, plus React panels, but no Elements panel, since a React Native app has no DOM. We took the `/json/list` discovery and the per-device target. The Elements, Styles, and Computed panels come from the engine's own DOM and cascade, which React Native can't offer.
+
 ### 2026-12-17: The dev app on phones
 
 - `nativium dev --on <phone>` installs and launches the dev app on an iPhone that Xcode has paired (over USB or Wi-Fi) or on an Android phone that `adb devices` lists. `devices.ts` lists iPhones from `xcrun devicectl list devices` (physical, iOS, and paired). It treats every adb serial that doesn't start with `emulator-` as a phone, named by its `ro.product.model`. `nativium dev` never picks a phone unless `--on` names it.
@@ -20,6 +29,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The counter on sn-android needs no change of this kind. It showed its first frame after 196 ms (`am start -W` reported 219 ms): 22 ms to the activity, 25 ms to load the native library and create the host, 43 ms to evaluate the bundle, and about 60 ms for the system's first draw.
 - These numbers come from the simulator; the owner's phone will show whether the three frameworks cost as much on a device.
 - Prior art checked: Apple's launch-time guidance (load fewer dynamic libraries and defer work until it's needed), React Native 0.76, which made native modules load lazily, and Expo's guide to startup metrics, which names unused native modules as a launch cost.
+- `pnpm dev:check ios|android` is the owner's check on a real phone. It starts `nativium dev --on <phone> --lan` in `tools/dev-check` and checks that the app renders, that a hot update applies without a reload, that Chrome DevTools can inspect the app, and that the QR link connects over Wi-Fi. It also checks that reopening the app connects again. The same script runs on the simulator or emulator under heavy.ts on sn-ios and sn-android. On iOS, it passes the link to the dev app as the `-nativiumLink` launch argument, because `simctl openurl` stops at an "Open in" prompt. On Android, it opens the link with `am start -a android.intent.action.VIEW`.
 
 ### 2026-12-16: maplibre-gl measured against Safari
 

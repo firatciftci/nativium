@@ -1012,6 +1012,15 @@ function native(
       );
       const http = httpServerOf(server);
       if (http != null) hub.attach(http);
+      const origin = (): string =>
+        server.resolvedUrls?.local[0] ??
+        `http://localhost:${server.config.server.port}/`;
+      http?.once("listening", () => {
+        hub.inspectors.listen(origin);
+      });
+      server.middlewares.use((request, response, next) => {
+        if (!hub.inspectors.serve(request, response, origin())) next();
+      });
       mirrorLoopback(server);
       server.middlewares.use(CLIENT_PATH, (_, response, next) => {
         void serveDevClient(response, next);
