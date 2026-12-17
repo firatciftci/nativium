@@ -217,6 +217,10 @@ struct ReleaseData {
   void operator()(const SnNodeData* data) const { sn_node_data_release(data); }
 };
 
+struct ReleaseSnap {
+  void operator()(const SnSnap* snap) const { sn_snap_release(snap); }
+};
+
 struct Node {
   SnNode data{};
   std::unique_ptr<const SnNodeData, ReleaseData> committed;
@@ -1149,6 +1153,7 @@ struct Host {
   std::unordered_set<uint32_t> reorder;
   std::unordered_set<uint32_t> stale;
   std::vector<std::vector<uint8_t>> readerUpdates;
+  std::unordered_map<uint32_t, std::unique_ptr<const SnSnap, ReleaseSnap>> snaps;
   bool syncing = false;
   bool again = false;
   int32_t sentTheme = 0;
@@ -1370,6 +1375,12 @@ struct Host {
     for (size_t i = 0; i < changes.count; ++i) take(changes.nodes[i], sn_commit_node_data(commit, i), images);
     SnIds captures = sn_commit_stale_captures(commit);
     stale.insert(captures.ptr, captures.ptr + captures.len);
+    for (size_t i = 0; i < sn_commit_snap_count(commit); ++i) {
+      uint32_t id = 0;
+      const SnSnap* snap = sn_commit_snap(commit, i, &id);
+      if (snap == nullptr) snaps.erase(id);
+      else snaps[id].reset(snap);
+    }
     SnBytes a11y = sn_commit_a11y(commit);
     if (a11y.len > 0) readerUpdates.emplace_back(a11y.ptr, a11y.ptr + a11y.len);
     for (uint32_t parent : reorder) {
@@ -3724,8 +3735,12 @@ JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeTouchAction(JNIEnv*, j
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSnap(JNIEnv* env, jobject, jlong handle, jint id,
                                                                          jfloat x, jfloat y, jfloat dx, jfloat dy) {
+  Host* host = from(handle);
+  auto found = host->snaps.find(static_cast<uint32_t>(id));
   float out[2] = {0, 0};
-  if (!sn_core_snap(from(handle)->core, static_cast<uint32_t>(id), x, y, dx, dy, out)) return nullptr;
+  uint32_t areas[2] = {0, 0};
+  if (found == host->snaps.end() || !sn_snap_land(found->second.get(), x, y, dx, dy, areas, out)) return nullptr;
+  sn_core_snapped(host->core, static_cast<uint32_t>(id), areas);
   jfloatArray result = env->NewFloatArray(2);
   env->SetFloatArrayRegion(result, 0, 2, out);
   return result;
