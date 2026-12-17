@@ -5,7 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import * as mediastream from "#web/parts/mediastream";
+import * as mediastream from "#web/mediastream";
 import * as webaudio from "#web/parts/webaudio";
 import { launch } from "@nativium/core/headless";
 import type { WptResult } from "./wasm-wpt.ts";

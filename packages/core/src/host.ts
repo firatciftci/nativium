@@ -2,7 +2,7 @@ import type { PermissionControls } from "./native/permissions.ts";
 import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
-import type { TrackHost } from "./web/parts/mediastream.ts";
+import type { TrackHost } from "./web/mediastream.ts";
 import type { RecorderHost } from "./web/parts/recorder.ts";
 import type { WasmFactory } from "./web/parts/wasm/host.ts";
 import type { AudioHost } from "./web/parts/webaudio/host.ts";

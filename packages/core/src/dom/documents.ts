@@ -41,7 +41,6 @@ import { observableGlobals } from "./observable.ts";
 import { rangeGlobals } from "./opaque-range.ts";
 import { sanitizerGlobals } from "./sanitizer.ts";
 import { viewTransitionGlobals } from "./view-transitions.ts";
-import { xpathGlobals } from "./xpath.ts";
 
 const TOKEN = Symbol("DOMImplementation");
 const implementations = new WeakMap<object, DOMImplementation>();
@@ -470,7 +469,6 @@ export function methodGlobals(): Record<string, unknown> {
     DOMImplementation,
     XMLDocument: xmlDocument(),
     CDATASection: cdataSection(),
-    ...xpathGlobals,
     ...viewTransitionGlobals,
     ...documentGlobals,
     ...rangeGlobals,
