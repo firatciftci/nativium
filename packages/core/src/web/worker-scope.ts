@@ -59,6 +59,7 @@ import {
   SERVICE,
   setRuntimeURL,
   STORAGE,
+  TRANSFORM,
 } from "./messaging.ts";
 import {
   evaluateModule,
@@ -530,6 +531,19 @@ export function installWorkerScope(): void {
         ],
   );
   define("navigator", new WorkerNavigator(WORKER_NAVIGATOR));
+  const hasWebRTC =
+    settings.webrtc === true &&
+    native.webrtc != null &&
+    !isShared &&
+    service == null;
+  if (hasWebRTC)
+    defineFrom("webrtc", [
+      "RTCDataChannel",
+      "RTCEncodedAudioFrame",
+      "RTCEncodedVideoFrame",
+      "RTCRtpScriptTransformer",
+      "RTCTransformEvent",
+    ]);
 
   function changed(kind: unknown, value: unknown): void {
     if (kind === "network") {
@@ -616,6 +630,17 @@ export function installWorkerScope(): void {
         hold(() => receiveService(data, ports));
         break;
       }
+      case TRANSFORM: {
+        hold(() => {
+          const opened = open(data, ports);
+          if (opened != null)
+            part("webrtc").startTransformer(opened.data, (event) => {
+              trust(event);
+              dispatch(scope, event);
+            });
+        });
+        break;
+      }
       case MESSAGE: {
         hold(() => receive(data, ports));
         break;
@@ -672,7 +697,13 @@ export function installWorkerScope(): void {
     service == null
       ? {
           name: settings.name,
-          handlers: isShared ? ["onconnect"] : ["onmessage", "onmessageerror"],
+          handlers: isShared
+            ? ["onconnect"]
+            : [
+                "onmessage",
+                "onmessageerror",
+                ...(hasWebRTC ? ["onrtctransform"] : []),
+              ],
           report: isShared ? null : reportError,
         }
       : null,

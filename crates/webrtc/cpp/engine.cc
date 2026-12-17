@@ -21,6 +21,7 @@
 #include "api/audio_codecs/builtin_audio_encoder_factory.h"
 #include "api/create_modular_peer_connection_factory.h"
 #include "api/enable_media.h"
+#include "api/frame_transformer_interface.h"
 #include "api/environment/environment_factory.h"
 #include "api/jsep.h"
 #include "api/peer_connection_interface.h"
@@ -46,6 +47,12 @@
 #include "p2p/client/basic_port_allocator.h"
 #include "rtc_base/network.h"
 #include "rtc_base/thread.h"
+
+namespace webrtc {
+std::unique_ptr<TransformableAudioFrameInterface> CloneSenderAudioFrame(TransformableAudioFrameInterface *original);
+std::unique_ptr<TransformableAudioFrameInterface> CloneReceiverAudioFrame(TransformableAudioFrameInterface *original);
+std::unique_ptr<TransformableVideoFrameInterface> CloneSenderVideoFrame(TransformableVideoFrameInterface *original);
+}
 
 namespace nativium::webrtc_unit {
 
@@ -84,6 +91,16 @@ enum Op : uint32_t {
   kHeaderExtensions = 30,
   kSetHeaderExtensions = 31,
   kSetJitterTarget = 32,
+  kCreateTransform = 33,
+  kBindTransform = 34,
+  kAttachTransform = 35,
+  kWriteFrame = 36,
+  kCloneFrame = 37,
+  kRetainFrame = 38,
+  kReadFrame = 39,
+  kSetFrameData = 40,
+  kKeyFrameRequest = 41,
+  kTransferChannel = 42,
 };
 
 enum Event : uint32_t {
@@ -106,6 +123,7 @@ enum Event : uint32_t {
   kIceGathering = 17,
   kIceCandidate = 18,
   kIcePair = 19,
+  kFrame = 20,
 };
 
 class Reader {
@@ -283,22 +301,14 @@ const char *sdpName(webrtc::SdpType type) {
 
 class Queue {
  public:
-  void setWake(SnWebRTCWake wake, void *context) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    wake_ = wake;
-    context_ = context;
-  }
+  Queue(SnWebRTCWake wake, void *context) : wake_(wake), context_(context) {}
 
   void push(Writer &writer) {
-    SnWebRTCWake wake = nullptr;
-    void *context = nullptr;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       events_.push_back(writer.take());
-      wake = wake_;
-      context = context_;
     }
-    if (wake != nullptr) wake(context);
+    if (wake_ != nullptr) wake_(context_);
   }
 
   size_t poll(void *out, size_t size) {
@@ -315,16 +325,36 @@ class Queue {
  private:
   std::mutex mutex_;
   std::deque<std::vector<uint8_t>> events_;
-  SnWebRTCWake wake_ = nullptr;
-  void *context_ = nullptr;
+  SnWebRTCWake wake_;
+  void *context_;
 };
 
-Queue &queue() {
-  static Queue *instance = new Queue();
-  return *instance;
+std::atomic<uint32_t> nextHandle{1};
+
+std::mutex queuesMutex;
+std::unordered_map<uint32_t, std::shared_ptr<Queue>> queues;
+
+std::shared_ptr<Queue> queue(uint32_t channel) {
+  std::lock_guard<std::mutex> lock(queuesMutex);
+  auto found = queues.find(channel);
+  return found == queues.end() ? nullptr : found->second;
 }
 
-std::atomic<uint32_t> nextHandle{1};
+uint32_t attach(SnWebRTCWake wake, void *context) {
+  uint32_t channel = nextHandle++;
+  std::lock_guard<std::mutex> lock(queuesMutex);
+  queues[channel] = std::make_shared<Queue>(wake, context);
+  return channel;
+}
+
+void detach(uint32_t channel) {
+  std::lock_guard<std::mutex> lock(queuesMutex);
+  queues.erase(channel);
+}
+
+void post(uint32_t channel, Writer &writer) {
+  if (std::shared_ptr<Queue> found = queue(channel)) found->push(writer);
+}
 
 std::atomic<const SnMediaTracks *> hostTracks{nullptr};
 
@@ -414,12 +444,15 @@ class HostAudioSource : public webrtc::Notifier<webrtc::AudioSourceInterface> {
       channels_ = frame.channels;
       rate_ = frame.sample_rate;
     }
+    int64_t start = webrtc::TimeMillis() - static_cast<int64_t>((pending_.size() / channels_) * 1000 / rate_);
     pending_.insert(pending_.end(), frame.samples, frame.samples + static_cast<size_t>(frame.frames) * frame.channels);
     size_t chunk = static_cast<size_t>(rate_ / 100) * channels_;
     size_t at = 0;
-    for (; at + chunk <= pending_.size(); at += chunk)
+    for (; at + chunk <= pending_.size(); at += chunk) {
+      int64_t when = start + static_cast<int64_t>((at / channels_) * 1000 / rate_);
       for (webrtc::AudioTrackSinkInterface *sink : sinks_)
-        sink->OnData(pending_.data() + at, 16, static_cast<int>(rate_), channels_, rate_ / 100);
+        sink->OnData(pending_.data() + at, 16, static_cast<int>(rate_), channels_, rate_ / 100, when);
+    }
     pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(at));
   }
 
@@ -506,39 +539,62 @@ class IncomingAudio final : public webrtc::AudioTrackSinkInterface {
 
 class ChannelObserver final : public webrtc::DataChannelObserver {
  public:
-  ChannelObserver(uint32_t id, webrtc::DataChannelInterface *channel) : id_(id), channel_(channel) {}
+  ChannelObserver(uint32_t id, webrtc::DataChannelInterface *channel, uint32_t runtime)
+      : id_(id), channel_(channel), runtime_(runtime) {}
+
+  uint32_t runtime() const { return runtime_.load(); }
+
+  void move(uint32_t runtime) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    runtime_.store(runtime);
+    if (runtime == 0) return;
+    for (Writer &writer : held_) post(runtime, writer);
+    held_.clear();
+  }
 
   void OnStateChange() override {
     Writer writer;
     writer.number(kChannelState).number(id_).string(channelName(channel_->state()));
     writer.number(channel_->id());
     writer.error(channel_->error());
-    queue().push(writer);
+    emit(writer);
   }
 
   void OnMessage(const webrtc::DataBuffer &buffer) override {
     Writer writer;
     writer.number(kChannelMessage).number(id_).flag(buffer.binary).bytes(buffer.data.cdata(), buffer.size());
-    queue().push(writer);
+    emit(writer);
   }
 
   void OnBufferedAmountChange(uint64_t sent) override {
     Writer writer;
     writer.number(kChannelBuffered).number(id_).number(static_cast<double>(sent));
-    queue().push(writer);
+    emit(writer);
   }
 
   void OnMaxMessageSize(int size) override {
     Writer writer;
     writer.number(kChannelMaxMessage).number(id_).number(size);
-    queue().push(writer);
+    emit(writer);
   }
 
   bool IsOkToCallOnTheNetworkThread() override { return true; }
 
  private:
+  void emit(Writer &writer) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    uint32_t runtime = runtime_.load();
+    if (runtime == 0)
+      held_.push_back(writer);
+    else
+      post(runtime, writer);
+  }
+
   uint32_t id_;
   webrtc::DataChannelInterface *channel_;
+  std::atomic<uint32_t> runtime_;
+  std::mutex mutex_;
+  std::vector<Writer> held_;
 };
 
 struct Channel {
@@ -553,17 +609,18 @@ struct Channel {
 
 class TransportObserver final : public webrtc::SctpTransportObserverInterface {
  public:
-  explicit TransportObserver(uint32_t peer) : peer_(peer) {}
+  TransportObserver(uint32_t peer, uint32_t runtime) : peer_(peer), runtime_(runtime) {}
 
   void OnStateChange(webrtc::SctpTransportInformation info) override {
     Writer writer;
     writer.number(kSctpState).number(peer_).string(sctpName(info.state()));
     writer.number(info.MaxMessageSize().value_or(-1)).number(info.MaxChannels().value_or(-1));
-    queue().push(writer);
+    post(runtime_, writer);
   }
 
  private:
   uint32_t peer_;
+  uint32_t runtime_;
 };
 
 std::atomic<uint64_t> sequence{0};
@@ -593,14 +650,14 @@ void writePair(Writer &writer, const webrtc::IceTransportInternal *ice) {
 
 class DtlsObserver final : public webrtc::DtlsTransportObserverInterface {
  public:
-  DtlsObserver(uint32_t peer, uint32_t id) : peer_(peer), id_(id) {}
+  DtlsObserver(uint32_t peer, uint32_t id, uint32_t runtime) : peer_(peer), id_(id), runtime_(runtime) {}
 
   void OnStateChange(webrtc::DtlsTransportInformation info) override {
     Writer writer;
     writer.number(kDtlsState).number(peer_).number(id_).number(static_cast<double>(++sequence));
     writer.string(dtlsName(info.state()));
     writeCertificates(writer, info);
-    queue().push(writer);
+    post(runtime_, writer);
   }
 
   void OnError(webrtc::RTCError) override {}
@@ -608,11 +665,13 @@ class DtlsObserver final : public webrtc::DtlsTransportObserverInterface {
  private:
   uint32_t peer_;
   uint32_t id_;
+  uint32_t runtime_;
 };
 
 struct IceWatch {
   uint32_t peer = 0;
   uint32_t id = 0;
+  uint32_t runtime = 0;
   std::vector<webrtc::Candidate> candidates;
 
   Writer event(Event kind) const {
@@ -626,25 +685,25 @@ void watchIce(const std::shared_ptr<IceWatch> &watch, webrtc::IceTransportIntern
   ice->AddGatheringStateCallback(watch.get(), [watch](webrtc::IceTransportInternal *transport) {
     Writer writer = watch->event(kIceGathering);
     writer.string(iceGatheringName(transport->gathering_state()));
-    queue().push(writer);
+    post(watch->runtime, writer);
   });
   ice->SubscribeCandidateGathered(watch.get(),
                                   [watch](webrtc::IceTransportInternal *, const webrtc::Candidate &candidate) {
                                     watch->candidates.push_back(candidate);
                                     Writer writer = watch->event(kIceCandidate);
                                     writeCandidate(writer, candidate);
-                                    queue().push(writer);
+                                    post(watch->runtime, writer);
                                   });
   ice->SubscribeIceTransportStateChanged(watch.get(), [watch](webrtc::IceTransportInternal *transport) {
     Writer writer = watch->event(kIceState);
     writer.string(iceName(transport->GetIceTransportState()));
-    queue().push(writer);
+    post(watch->runtime, writer);
   });
   ice->SubscribeNetworkRouteChanged(watch.get(), [watch, ice](std::optional<webrtc::NetworkRoute>) {
     if (!ice->GetSelectedCandidatePair().has_value()) return;
     Writer writer = watch->event(kIcePair);
     writePair(writer, ice);
-    queue().push(writer);
+    post(watch->runtime, writer);
   });
 }
 
@@ -681,7 +740,7 @@ void writeDescriptions(Writer &writer, webrtc::PeerConnectionInterface &pc) {
 
 class PeerObserver final : public webrtc::PeerConnectionObserver {
  public:
-  explicit PeerObserver(uint32_t id) : id_(id) {}
+  PeerObserver(uint32_t id, uint32_t runtime) : id_(id), runtime_(runtime) {}
 
   void attach(webrtc::PeerConnectionInterface *pc) { pc_ = pc; }
 
@@ -692,19 +751,19 @@ class PeerObserver final : public webrtc::PeerConnectionObserver {
   void OnNegotiationNeededEvent(uint32_t event) override {
     Writer writer;
     writer.number(kNegotiationNeeded).number(id_).number(event);
-    queue().push(writer);
+    post(runtime_, writer);
   }
 
   void OnConnectionChange(webrtc::PeerConnectionInterface::PeerConnectionState state) override {
     Writer writer;
     writer.number(kConnectionState).number(id_).string(connectionName(state));
-    queue().push(writer);
+    post(runtime_, writer);
   }
 
   void OnIceGatheringChange(webrtc::PeerConnectionInterface::IceGatheringState state) override {
     Writer writer;
     writer.number(kGatheringState).number(id_).string(gatheringName(state));
-    queue().push(writer);
+    post(runtime_, writer);
   }
 
   void OnIceCandidate(const webrtc::IceCandidate *candidate) override {
@@ -713,18 +772,19 @@ class PeerObserver final : public webrtc::PeerConnectionObserver {
     writer.number(candidate->sdp_mline_index()).string(candidate->candidate().username());
     writer.string(candidate->server_url());
     writeDescriptions(writer, *pc_);
-    queue().push(writer);
+    post(runtime_, writer);
   }
 
   void OnIceCandidateError(const std::string &address, int port, const std::string &url, int code,
                            const std::string &text) override {
     Writer writer;
     writer.number(kCandidateError).number(id_).string(address).number(port).string(url).number(code).string(text);
-    queue().push(writer);
+    post(runtime_, writer);
   }
 
  private:
   uint32_t id_;
+  uint32_t runtime_;
   webrtc::PeerConnectionInterface *pc_ = nullptr;
 };
 
@@ -732,6 +792,7 @@ struct Transceiver;
 
 struct Peer {
   uint32_t id;
+  uint32_t runtime = 0;
   std::recursive_mutex lock;
   std::vector<std::shared_ptr<Transceiver>> transceivers;
   std::unique_ptr<PeerObserver> observer;
@@ -879,11 +940,11 @@ void writeChannel(Writer &writer, const Channel &entry) {
   writer.flag(channel.negotiated()).number(channel.priority().value()).string(channelName(channel.state()));
 }
 
-std::shared_ptr<Channel> wrap(webrtc::scoped_refptr<webrtc::DataChannelInterface> channel) {
+std::shared_ptr<Channel> wrap(webrtc::scoped_refptr<webrtc::DataChannelInterface> channel, uint32_t runtime) {
   auto entry = std::make_shared<Channel>();
   entry->id = nextHandle++;
   entry->channel = std::move(channel);
-  entry->observer = std::make_unique<ChannelObserver>(entry->id, entry->channel.get());
+  entry->observer = std::make_unique<ChannelObserver>(entry->id, entry->channel.get(), runtime);
   engine().add(entry);
   entry->channel->RegisterObserver(entry->observer.get());
   if (entry->channel->state() != webrtc::DataChannelInterface::kConnecting) entry->observer->OnStateChange();
@@ -891,11 +952,11 @@ std::shared_ptr<Channel> wrap(webrtc::scoped_refptr<webrtc::DataChannelInterface
 }
 
 void PeerObserver::OnDataChannel(webrtc::scoped_refptr<webrtc::DataChannelInterface> channel) {
-  std::shared_ptr<Channel> entry = wrap(std::move(channel));
+  std::shared_ptr<Channel> entry = wrap(std::move(channel), runtime_);
   Writer writer;
   writer.number(kDataChannel).number(id_);
   writeChannel(writer, *entry);
-  queue().push(writer);
+  post(runtime_, writer);
 }
 
 void writeDtls(Writer &writer, Peer &peer, const webrtc::scoped_refptr<webrtc::DtlsTransportInterface> &transport) {
@@ -912,7 +973,7 @@ void writeDtls(Writer &writer, Peer &peer, const webrtc::scoped_refptr<webrtc::D
     auto created = std::make_unique<DtlsEntry>();
     created->id = nextHandle++;
     created->transport = transport;
-    created->observer = std::make_unique<DtlsObserver>(peer.id, created->id);
+    created->observer = std::make_unique<DtlsObserver>(peer.id, created->id, peer.runtime);
     entry = created.get();
     peer.dtls.push_back(std::move(created));
   }
@@ -925,6 +986,7 @@ void writeDtls(Writer &writer, Peer &peer, const webrtc::scoped_refptr<webrtc::D
     watch = std::make_shared<IceWatch>();
     watch->peer = peer.id;
     watch->id = nextHandle++;
+    watch->runtime = peer.runtime;
     peer.ice.push_back(IceEntry{ice, watch});
   }
   engine().network()->BlockingCall([&] {
@@ -953,7 +1015,7 @@ void writeTransports(Writer &writer, Peer &peer) {
     if (peer.sctp != nullptr) engine().network()->BlockingCall([&] { peer.sctp->UnregisterObserver(); });
     peer.sctp = sctp;
     peer.sctpId = nextHandle++;
-    peer.sctpObserver = std::make_unique<TransportObserver>(peer.id);
+    peer.sctpObserver = std::make_unique<TransportObserver>(peer.id, peer.runtime);
     engine().network()->BlockingCall([&] { peer.sctp->RegisterObserver(peer.sctpObserver.get()); });
   }
   webrtc::SctpTransportInformation info = sctp->Information();
@@ -990,23 +1052,239 @@ std::atomic<int> audible{0};
 
 class DtmfObserver : public webrtc::DtmfSenderObserverInterface {
  public:
-  DtmfObserver(uint32_t peer, uint32_t transceiver) : peer_(peer), transceiver_(transceiver) {}
+  DtmfObserver(uint32_t peer, uint32_t transceiver, uint32_t runtime)
+      : peer_(peer), transceiver_(transceiver), runtime_(runtime) {}
   ~DtmfObserver() override = default;
 
   void OnToneChange(const std::string &tone, const std::string &) override {
     Writer writer;
     writer.number(kDtmfTone).number(peer_).number(transceiver_).string(tone);
-    queue().push(writer);
+    post(runtime_, writer);
   }
 
  private:
   uint32_t peer_;
   uint32_t transceiver_;
+  uint32_t runtime_;
+};
+
+class Relay;
+
+struct ScriptTransform {
+  uint32_t id = 0;
+  std::mutex lock;
+  uint32_t runtime = 0;
+  webrtc::scoped_refptr<Relay> relay;
+  bool isVideoReceiver = false;
+  bool wasVideoReceiver = false;
+  webrtc::scoped_refptr<webrtc::RtpReceiverInterface> receiver;
+  std::deque<std::unique_ptr<webrtc::TransformableFrameInterface>> early;
+};
+
+constexpr size_t kEarlyFrames = 60;
+
+struct FrameSlot {
+  std::mutex lock;
+  std::unique_ptr<webrtc::TransformableFrameInterface> frame;
+  webrtc::scoped_refptr<Relay> relay;
+  bool isVideo = false;
+  int refs = 1;
+};
+
+std::mutex framesMutex;
+std::unordered_map<uint32_t, std::shared_ptr<FrameSlot>> frames;
+std::unordered_map<uint32_t, std::shared_ptr<ScriptTransform>> transforms;
+
+std::shared_ptr<FrameSlot> frameSlot(uint32_t handle) {
+  std::lock_guard<std::mutex> lock(framesMutex);
+  auto found = frames.find(handle);
+  return found == frames.end() ? nullptr : found->second;
+}
+
+std::shared_ptr<ScriptTransform> scriptTransform(uint32_t id) {
+  std::lock_guard<std::mutex> lock(framesMutex);
+  auto found = transforms.find(id);
+  return found == transforms.end() ? nullptr : found->second;
+}
+
+uint32_t keepFrame(std::unique_ptr<webrtc::TransformableFrameInterface> frame, webrtc::scoped_refptr<Relay> relay,
+                   bool isVideo) {
+  auto slot = std::make_shared<FrameSlot>();
+  slot->frame = std::move(frame);
+  slot->relay = std::move(relay);
+  slot->isVideo = isVideo;
+  uint32_t handle = nextHandle++;
+  std::lock_guard<std::mutex> lock(framesMutex);
+  frames[handle] = std::move(slot);
+  return handle;
+}
+
+double microseconds(std::optional<webrtc::Timestamp> time) { return time.has_value() ? static_cast<double>(time->us()) : -1; }
+
+void writeFrame(Writer &writer, webrtc::TransformableFrameInterface &frame, bool isVideo) {
+  writer.number(webrtc::TimeMicros());
+  writer.number(frame.GetSsrc()).number(frame.GetPayloadType());
+  webrtc::RtpTimestampInfo timestamp = frame.GetRtpTimestampInfo();
+  writer.number(std::visit([](auto value) { return static_cast<double>(value.value); }, timestamp));
+  writer.number(microseconds(frame.ReceiveTime()));
+  std::optional<webrtc::Timestamp> capture = frame.CaptureTime();
+  bool isRemote = frame.GetDirection() == webrtc::TransformableFrameInterface::Direction::kReceiver;
+  writer.flag(isRemote).number(microseconds(capture));
+  std::optional<webrtc::TimeDelta> offset = frame.SenderCaptureTimeOffset();
+  writer.flag(offset.has_value()).number(offset.has_value() ? static_cast<double>(offset->us()) : 0);
+  writer.string(frame.GetMimeType());
+  if (isVideo) {
+    auto &video = static_cast<webrtc::TransformableVideoFrameInterface &>(frame);
+    webrtc::VideoFrameMetadata metadata = video.Metadata();
+    const std::vector<uint32_t> &csrcs = metadata.GetCsrcs();
+    writer.number(static_cast<double>(csrcs.size()));
+    for (uint32_t csrc : csrcs) writer.number(csrc);
+    webrtc::VideoFrameType type = metadata.GetFrameType();
+    writer.string(type == webrtc::VideoFrameType::kEmptyFrame ? "empty" : video.IsKeyFrame() ? "key" : "delta");
+    std::optional<int64_t> frameId = metadata.GetFrameId();
+    writer.flag(frameId.has_value()).number(frameId.has_value() ? static_cast<double>(*frameId) : 0);
+    std::optional<std::span<const int64_t>> dependencies = metadata.GetDependencies();
+    writer.number(dependencies.has_value() ? static_cast<double>(dependencies->size()) : -1);
+    if (dependencies.has_value())
+      for (int64_t dependency : *dependencies) writer.number(static_cast<double>(dependency));
+    writer.number(metadata.GetWidth()).number(metadata.GetHeight());
+    writer.number(metadata.GetSpatialIndex()).number(metadata.GetTemporalIndex());
+  } else {
+    auto &audio = static_cast<webrtc::TransformableAudioFrameInterface &>(frame);
+    std::span<const uint32_t> csrcs = audio.GetContributingSources();
+    writer.number(static_cast<double>(csrcs.size()));
+    for (uint32_t csrc : csrcs) writer.number(csrc);
+    std::optional<uint16_t> sequence = audio.SequenceNumber();
+    writer.number(sequence.has_value() ? *sequence : -1);
+    std::optional<uint8_t> level = audio.AudioLevel();
+    writer.number(level.has_value() ? *level : -1);
+  }
+  std::span<const uint8_t> data = frame.GetData();
+  writer.bytes(data.data(), data.size());
+}
+
+class Relay : public webrtc::FrameTransformerInterface {
+ public:
+  Relay(bool isVideo) : isVideo_(isVideo) {}
+
+  void attach(std::shared_ptr<ScriptTransform> transform) {
+    std::vector<webrtc::scoped_refptr<webrtc::TransformedFrameCallback>> all;
+    bool isIdle = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      bool wasIdle = transform_ == nullptr;
+      transform_ = std::move(transform);
+      isIdle = transform_ == nullptr;
+      if (wasIdle == isIdle) return;
+      all = callbacks();
+    }
+    for (auto &callback : all) {
+      if (isIdle)
+        callback->StartShortCircuiting();
+      else
+        callback->StopShortCircuiting();
+    }
+  }
+
+  void Transform(std::unique_ptr<webrtc::TransformableFrameInterface> frame) override {
+    std::shared_ptr<ScriptTransform> transform;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      transform = transform_;
+    }
+    if (transform == nullptr) {
+      send(std::move(frame));
+      return;
+    }
+    std::lock_guard<std::mutex> lock(transform->lock);
+    if (transform->runtime == 0) {
+      if (transform->early.size() < kEarlyFrames) transform->early.push_back(std::move(frame));
+      return;
+    }
+    dispatch(*transform, std::move(frame));
+  }
+
+  void dispatch(ScriptTransform &transform, std::unique_ptr<webrtc::TransformableFrameInterface> frame) {
+    std::shared_ptr<Queue> target = queue(transform.runtime);
+    if (target == nullptr) {
+      send(std::move(frame));
+      return;
+    }
+    Writer writer;
+    writer.number(kFrame).number(transform.id);
+    webrtc::TransformableFrameInterface &kept = *frame;
+    uint32_t handle = keepFrame(std::move(frame), webrtc::scoped_refptr<Relay>(this), isVideo_);
+    writer.number(handle).flag(isVideo_);
+    writeFrame(writer, kept, isVideo_);
+    target->push(writer);
+  }
+
+  void send(std::unique_ptr<webrtc::TransformableFrameInterface> frame) {
+    webrtc::scoped_refptr<webrtc::TransformedFrameCallback> callback;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      auto found = sinks_.find(frame->GetSsrc());
+      if (found != sinks_.end())
+        callback = found->second;
+      else if (callback_ != nullptr)
+        callback = callback_;
+      else if (sinks_.size() == 1)
+        callback = sinks_.begin()->second;
+    }
+    if (callback != nullptr) callback->OnTransformedFrame(std::move(frame));
+  }
+
+  void RegisterTransformedFrameCallback(webrtc::scoped_refptr<webrtc::TransformedFrameCallback> callback) override {
+    bool isIdle = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      callback_ = callback;
+      isIdle = transform_ == nullptr;
+    }
+    if (isIdle) callback->StartShortCircuiting();
+  }
+
+  void RegisterTransformedFrameSinkCallback(webrtc::scoped_refptr<webrtc::TransformedFrameCallback> callback,
+                                            uint32_t ssrc) override {
+    bool isIdle = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      sinks_[ssrc] = callback;
+      isIdle = transform_ == nullptr;
+    }
+    if (isIdle) callback->StartShortCircuiting();
+  }
+
+  void UnregisterTransformedFrameCallback() override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    callback_ = nullptr;
+  }
+
+  void UnregisterTransformedFrameSinkCallback(uint32_t ssrc) override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sinks_.erase(ssrc);
+  }
+
+ private:
+  std::vector<webrtc::scoped_refptr<webrtc::TransformedFrameCallback>> callbacks() {
+    std::vector<webrtc::scoped_refptr<webrtc::TransformedFrameCallback>> all;
+    if (callback_ != nullptr) all.push_back(callback_);
+    for (auto &[ssrc, callback] : sinks_) all.push_back(callback);
+    return all;
+  }
+
+  bool isVideo_;
+  std::mutex mutex_;
+  std::shared_ptr<ScriptTransform> transform_;
+  webrtc::scoped_refptr<webrtc::TransformedFrameCallback> callback_;
+  std::map<uint32_t, webrtc::scoped_refptr<webrtc::TransformedFrameCallback>> sinks_;
 };
 
 struct Transceiver {
   uint32_t id = 0;
   webrtc::scoped_refptr<webrtc::RtpTransceiverInterface> transceiver;
+  webrtc::scoped_refptr<Relay> senderRelay;
+  webrtc::scoped_refptr<Relay> receiverRelay;
   uint32_t source = 0;
   uint32_t track = 0;
   std::unique_ptr<IncomingVideo> video;
@@ -1057,7 +1335,7 @@ std::shared_ptr<Transceiver> adopt(Peer &peer, webrtc::scoped_refptr<webrtc::Rtp
   entry->transceiver = std::move(transceiver);
   peer.transceivers.push_back(entry);
   if (webrtc::scoped_refptr<webrtc::DtmfSenderInterface> dtmf = entry->transceiver->sender()->GetDtmfSender()) {
-    entry->dtmf = std::make_unique<DtmfObserver>(peer.id, entry->id);
+    entry->dtmf = std::make_unique<DtmfObserver>(peer.id, entry->id, peer.runtime);
     dtmf->RegisterObserver(entry->dtmf.get());
   }
   const SnMediaTracks *table = hostTracks.load();
@@ -1229,6 +1507,8 @@ double capabilities(Reader &reader, void *out, size_t size) {
   return 1;
 }
 
+double attachTransform(Transceiver &entry, Reader &reader);
+
 double rtpOp(Peer &peer, uint32_t op, Reader &reader, void *out, size_t size) {
   std::shared_ptr<Transceiver> entry = findTransceiver(peer, static_cast<uint32_t>(reader.number()));
   Writer writer;
@@ -1264,6 +1544,8 @@ double rtpOp(Peer &peer, uint32_t op, Reader &reader, void *out, size_t size) {
       extensions.emplace_back(uri, webrtc::RtpHeaderExtensionId(1), parseDirection(reader.string()));
     }
     error = transceiver.SetHeaderExtensionsToNegotiate(extensions);
+  } else if (op == kAttachTransform) {
+    attachTransform(*entry, reader);
   } else if (op == kSetJitterTarget) {
     double target = reader.number();
     transceiver.receiver()->SetJitterBufferMinimumDelay(target < 0 ? std::nullopt : std::optional<double>(target));
@@ -1276,6 +1558,217 @@ double rtpOp(Peer &peer, uint32_t op, Reader &reader, void *out, size_t size) {
   return 1;
 }
 
+double createTransform() {
+  auto transform = std::make_shared<ScriptTransform>();
+  transform->id = nextHandle++;
+  std::lock_guard<std::mutex> lock(framesMutex);
+  transforms[transform->id] = transform;
+  return transform->id;
+}
+
+double bindTransform(Reader &reader) {
+  std::shared_ptr<ScriptTransform> transform = scriptTransform(static_cast<uint32_t>(reader.number()));
+  if (transform == nullptr) return 0;
+  std::lock_guard<std::mutex> lock(transform->lock);
+  transform->runtime = static_cast<uint32_t>(reader.number());
+  if (transform->relay != nullptr)
+    for (auto &frame : transform->early) transform->relay->dispatch(*transform, std::move(frame));
+  transform->early.clear();
+  return 1;
+}
+
+void detachTransform(Transceiver &entry, bool isSender) {
+  webrtc::scoped_refptr<Relay> &relay = isSender ? entry.senderRelay : entry.receiverRelay;
+  if (relay == nullptr) return;
+  relay->attach(nullptr);
+  std::vector<std::shared_ptr<ScriptTransform>> all;
+  {
+    std::lock_guard<std::mutex> guard(framesMutex);
+    for (auto &[id, transform] : transforms) all.push_back(transform);
+  }
+  bool wasAttached = false;
+  for (auto &transform : all) {
+    std::lock_guard<std::mutex> lock(transform->lock);
+    if (transform->relay != relay) continue;
+    wasAttached = true;
+    for (auto &frame : transform->early) relay->send(std::move(frame));
+    transform->early.clear();
+    transform->relay = nullptr;
+    transform->isVideoReceiver = false;
+    transform->receiver = nullptr;
+  }
+  if (wasAttached && isSender && entry.transceiver->media_type() == webrtc::MediaType::VIDEO)
+    entry.transceiver->sender()->GenerateKeyFrame({});
+}
+
+double attachTransform(Transceiver &entry, Reader &reader) {
+  bool isSender = reader.flag();
+  uint32_t id = static_cast<uint32_t>(reader.number());
+  detachTransform(entry, isSender);
+  std::shared_ptr<ScriptTransform> transform = id == 0 ? nullptr : scriptTransform(id);
+  if (transform == nullptr) return 1;
+  bool isVideo = entry.transceiver->media_type() == webrtc::MediaType::VIDEO;
+  webrtc::scoped_refptr<Relay> &relay = isSender ? entry.senderRelay : entry.receiverRelay;
+  bool isNew = relay == nullptr;
+  if (isNew) relay = webrtc::make_ref_counted<Relay>(isVideo);
+  {
+    std::lock_guard<std::mutex> lock(transform->lock);
+    transform->relay = relay;
+    transform->isVideoReceiver = isVideo && !isSender;
+    transform->wasVideoReceiver = transform->wasVideoReceiver || transform->isVideoReceiver;
+    transform->receiver = isSender ? nullptr : entry.transceiver->receiver();
+  }
+  relay->attach(transform);
+  if (isNew) {
+    if (isSender)
+      entry.transceiver->sender()->SetFrameTransformer(relay);
+    else
+      entry.transceiver->receiver()->SetFrameTransformer(relay);
+  }
+  return 1;
+}
+
+double keyFrameRequest(Reader &reader) {
+  std::shared_ptr<ScriptTransform> transform = scriptTransform(static_cast<uint32_t>(reader.number()));
+  if (transform == nullptr) return 0;
+  webrtc::scoped_refptr<webrtc::RtpReceiverInterface> receiver;
+  {
+    std::lock_guard<std::mutex> lock(transform->lock);
+    if (!transform->wasVideoReceiver) return 0;
+    if (transform->isVideoReceiver) receiver = transform->receiver;
+  }
+  if (receiver == nullptr) return 1;
+  webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> track = receiver->track();
+  if (track != nullptr && track->kind() == webrtc::MediaStreamTrackInterface::kVideoKind)
+    static_cast<webrtc::VideoTrackInterface *>(track.get())->GetSource()->GenerateKeyFrame();
+  return 1;
+}
+
+double writeFrameBack(Reader &reader, const void *data, size_t length) {
+  std::shared_ptr<FrameSlot> slot = frameSlot(static_cast<uint32_t>(reader.number()));
+  bool hasData = reader.flag();
+  if (slot == nullptr) return 0;
+  std::unique_ptr<webrtc::TransformableFrameInterface> frame;
+  webrtc::scoped_refptr<Relay> relay;
+  {
+    std::lock_guard<std::mutex> lock(slot->lock);
+    if (slot->frame == nullptr || slot->relay == nullptr) return 0;
+    frame = std::move(slot->frame);
+    relay = slot->relay;
+  }
+  if (hasData) frame->SetData(std::span<const uint8_t>(static_cast<const uint8_t *>(data), length));
+  relay->send(std::move(frame));
+  return 1;
+}
+
+double setFrameData(Reader &reader, const void *data, size_t length) {
+  std::shared_ptr<FrameSlot> slot = frameSlot(static_cast<uint32_t>(reader.number()));
+  if (slot == nullptr) return 0;
+  std::lock_guard<std::mutex> lock(slot->lock);
+  if (slot->frame == nullptr) return 0;
+  slot->frame->SetData(std::span<const uint8_t>(static_cast<const uint8_t *>(data), length));
+  return 1;
+}
+
+double retainFrame(Reader &reader) {
+  std::shared_ptr<FrameSlot> slot = frameSlot(static_cast<uint32_t>(reader.number()));
+  if (slot == nullptr) return 0;
+  std::lock_guard<std::mutex> lock(slot->lock);
+  slot->refs += 1;
+  return 1;
+}
+
+double readFrame(Reader &reader, void *out, size_t size) {
+  std::shared_ptr<FrameSlot> slot = frameSlot(static_cast<uint32_t>(reader.number()));
+  if (slot == nullptr) return 0;
+  Writer writer;
+  {
+    std::lock_guard<std::mutex> lock(slot->lock);
+    if (slot->frame == nullptr) return 0;
+    writer.flag(slot->isVideo);
+    writeFrame(writer, *slot->frame, slot->isVideo);
+  }
+  return static_cast<double>(writer.copy(out, size));
+}
+
+double cloneFrame(Reader &reader) {
+  std::shared_ptr<FrameSlot> slot = frameSlot(static_cast<uint32_t>(reader.number()));
+  if (slot == nullptr) return 0;
+  std::unique_ptr<webrtc::TransformableFrameInterface> clone;
+  bool hasTimestamp = reader.flag();
+  uint32_t timestamp = static_cast<uint32_t>(reader.number());
+  {
+    std::lock_guard<std::mutex> lock(slot->lock);
+    if (slot->frame == nullptr) return 0;
+    if (slot->isVideo) {
+      auto *video = static_cast<webrtc::TransformableVideoFrameInterface *>(slot->frame.get());
+      std::unique_ptr<webrtc::TransformableVideoFrameInterface> copy = webrtc::CloneSenderVideoFrame(video);
+      bool hasFrameId = reader.flag();
+      double frameId = reader.number();
+      int count = reader.integer();
+      std::vector<int64_t> dependencies;
+      for (int index = 0; index < count; index++) dependencies.push_back(static_cast<int64_t>(reader.number()));
+      webrtc::VideoFrameMetadata metadata = copy->Metadata();
+      if (hasFrameId) metadata.SetFrameId(static_cast<int64_t>(frameId));
+      if (count >= 0) metadata.SetDependencies(std::span<const int64_t>(dependencies));
+      copy->SetMetadata(metadata);
+      clone = std::move(copy);
+    } else {
+      auto *audio = static_cast<webrtc::TransformableAudioFrameInterface *>(slot->frame.get());
+      std::unique_ptr<webrtc::TransformableAudioFrameInterface> copy =
+          audio->GetDirection() == webrtc::TransformableFrameInterface::Direction::kReceiver
+              ? webrtc::CloneReceiverAudioFrame(audio)
+              : webrtc::CloneSenderAudioFrame(audio);
+      bool hasPayload = reader.flag();
+      int payload = reader.integer();
+      bool hasCapture = reader.flag();
+      double capture = reader.number();
+      bool hasLevel = reader.flag();
+      int level = reader.integer();
+      if (hasPayload && copy->CanSetPayloadType()) copy->SetPayloadType(static_cast<uint8_t>(payload));
+      if (hasCapture && copy->CanSetCaptureTime())
+        copy->SetCaptureTime(webrtc::Timestamp::Micros(webrtc::TimeMicros() + static_cast<int64_t>(capture)));
+      if (hasLevel && copy->CanSetAudioLevel())
+        copy->SetAudioLevel(level < 0 ? std::nullopt : std::optional<uint8_t>(static_cast<uint8_t>(level)));
+      clone = std::move(copy);
+    }
+  }
+  if (clone == nullptr) return 0;
+  if (hasTimestamp) clone->SetRTPTimestamp(timestamp);
+  return keepFrame(std::move(clone), nullptr, slot->isVideo);
+}
+
+double transferChannel(Reader &reader, void *out, size_t size) {
+  std::shared_ptr<Channel> channel = engine().channel(static_cast<uint32_t>(reader.number()));
+  if (channel == nullptr) return 0;
+  uint32_t runtime = static_cast<uint32_t>(reader.number());
+  channel->observer->move(runtime);
+  Writer writer;
+  writeChannel(writer, *channel);
+  writer.number(static_cast<double>(channel->channel->buffered_amount()));
+  writer.copy(out, size);
+  if (runtime != 0 && channel->channel->state() != webrtc::DataChannelInterface::kConnecting)
+    channel->observer->OnStateChange();
+  return 1;
+}
+
+void releaseFrame(uint32_t handle) {
+  std::shared_ptr<FrameSlot> slot;
+  {
+    std::lock_guard<std::mutex> lock(framesMutex);
+    auto found = frames.find(handle);
+    if (found == frames.end()) {
+      transforms.erase(handle);
+      return;
+    }
+    slot = found->second;
+    std::lock_guard<std::mutex> guard(slot->lock);
+    slot->refs -= 1;
+    if (slot->refs > 0) return;
+    frames.erase(found);
+  }
+}
+
 void writeState(Writer &writer, Peer &peer) {
   webrtc::PeerConnectionInterface &pc = *peer.pc;
   writer.string(signalingName(pc.signaling_state()));
@@ -1286,24 +1779,25 @@ void writeState(Writer &writer, Peer &peer) {
 
 class DescriptionObserver : public webrtc::CreateSessionDescriptionObserver {
  public:
-  explicit DescriptionObserver(uint32_t request) : request_(request) {}
+  DescriptionObserver(uint32_t request, uint32_t runtime) : request_(request), runtime_(runtime) {}
 
   void OnSuccess(webrtc::SessionDescriptionInterface *description) override {
     std::unique_ptr<webrtc::SessionDescriptionInterface> owned(description);
     Writer writer;
     writer.number(kResult).number(request_).flag(true);
     writeDescription(writer, owned.get());
-    queue().push(writer);
+    post(runtime_, writer);
   }
 
   void OnFailure(webrtc::RTCError error) override {
     Writer writer;
     writer.number(kResult).number(request_).flag(false).error(error);
-    queue().push(writer);
+    post(runtime_, writer);
   }
 
  private:
   uint32_t request_;
+  uint32_t runtime_;
 };
 
 struct WriteValue {
@@ -1347,7 +1841,7 @@ struct WriteValue {
 
 class StatsObserver : public webrtc::RTCStatsCollectorCallback {
  public:
-  explicit StatsObserver(uint32_t request) : request_(request) {}
+  StatsObserver(uint32_t request, uint32_t runtime) : request_(request), runtime_(runtime) {}
 
   void OnStatsDelivered(const webrtc::scoped_refptr<const webrtc::RTCStatsReport> &report) override {
     Writer writer;
@@ -1363,11 +1857,12 @@ class StatsObserver : public webrtc::RTCStatsCollectorCallback {
         std::visit(WriteValue{writer}, attribute.as_variant());
       }
     }
-    queue().push(writer);
+    post(runtime_, writer);
   }
 
  private:
   uint32_t request_;
+  uint32_t runtime_;
 };
 
 double dtmf(Peer &peer, uint32_t op, Reader &reader) {
@@ -1386,7 +1881,7 @@ double getStats(Peer &peer, Reader &reader) {
   uint32_t request = static_cast<uint32_t>(reader.number());
   int selector = reader.integer();
   std::shared_ptr<Transceiver> entry = selector == 0 ? nullptr : findTransceiver(peer, static_cast<uint32_t>(reader.number()));
-  auto observer = webrtc::make_ref_counted<StatsObserver>(request);
+  auto observer = webrtc::make_ref_counted<StatsObserver>(request, peer.runtime);
   if (entry == nullptr)
     peer.pc->GetStats(observer.get());
   else if (selector == 1)
@@ -1396,34 +1891,38 @@ double getStats(Peer &peer, Reader &reader) {
   return 1;
 }
 
-void completeSet(uint32_t request, const std::weak_ptr<Peer> &weak, const webrtc::RTCError &error) {
+void completeSet(uint32_t request, uint32_t runtime, const std::weak_ptr<Peer> &weak, const webrtc::RTCError &error) {
   Writer writer;
   writer.number(kResult).number(request).flag(error.ok());
   if (!error.ok()) writer.error(error);
   std::shared_ptr<Peer> peer = weak.lock();
   if (error.ok() && peer != nullptr) writeState(writer, *peer);
-  queue().push(writer);
+  post(runtime, writer);
 }
 
 class SetLocalObserver : public webrtc::SetLocalDescriptionObserverInterface {
  public:
-  SetLocalObserver(uint32_t request, std::weak_ptr<Peer> peer) : request_(request), peer_(std::move(peer)) {}
+  SetLocalObserver(uint32_t request, uint32_t runtime, std::weak_ptr<Peer> peer)
+      : request_(request), runtime_(runtime), peer_(std::move(peer)) {}
 
-  void OnSetLocalDescriptionComplete(webrtc::RTCError error) override { completeSet(request_, peer_, error); }
+  void OnSetLocalDescriptionComplete(webrtc::RTCError error) override { completeSet(request_, runtime_, peer_, error); }
 
  private:
   uint32_t request_;
+  uint32_t runtime_;
   std::weak_ptr<Peer> peer_;
 };
 
 class SetRemoteObserver : public webrtc::SetRemoteDescriptionObserverInterface {
  public:
-  SetRemoteObserver(uint32_t request, std::weak_ptr<Peer> peer) : request_(request), peer_(std::move(peer)) {}
+  SetRemoteObserver(uint32_t request, uint32_t runtime, std::weak_ptr<Peer> peer)
+      : request_(request), runtime_(runtime), peer_(std::move(peer)) {}
 
-  void OnSetRemoteDescriptionComplete(webrtc::RTCError error) override { completeSet(request_, peer_, error); }
+  void OnSetRemoteDescriptionComplete(webrtc::RTCError error) override { completeSet(request_, runtime_, peer_, error); }
 
  private:
   uint32_t request_;
+  uint32_t runtime_;
   std::weak_ptr<Peer> peer_;
 };
 
@@ -1459,6 +1958,7 @@ size_t fail(Writer &writer, const webrtc::RTCError &error, void *out, size_t siz
 }
 
 double createPeer(Reader &reader, void *out, size_t size) {
+  uint32_t runtime = static_cast<uint32_t>(reader.number());
   webrtc::PeerConnectionInterface::RTCConfiguration config;
   config.set_stats_timestamp_with_environment_clock(false);
   readConfiguration(reader, config);
@@ -1468,7 +1968,8 @@ double createPeer(Reader &reader, void *out, size_t size) {
       config.certificates.push_back(found);
   auto peer = std::make_shared<Peer>();
   peer->id = nextHandle++;
-  peer->observer = std::make_unique<PeerObserver>(peer->id);
+  peer->runtime = runtime;
+  peer->observer = std::make_unique<PeerObserver>(peer->id, runtime);
   webrtc::PeerConnectionDependencies deps(peer->observer.get());
   deps.allocator = engine().allocator();
   auto result = engine().factory()->CreatePeerConnectionOrError(config, std::move(deps));
@@ -1507,10 +2008,10 @@ std::unique_ptr<webrtc::SessionDescriptionInterface> description(const std::stri
   return result;
 }
 
-void fireResult(uint32_t request, const webrtc::RTCError &error) {
+void fireResult(uint32_t request, uint32_t runtime, const webrtc::RTCError &error) {
   Writer writer;
   writer.number(kResult).number(request).flag(false).error(error);
-  queue().push(writer);
+  post(runtime, writer);
 }
 
 double setDescription(std::shared_ptr<Peer> peer, Reader &reader, bool isLocal) {
@@ -1519,19 +2020,20 @@ double setDescription(std::shared_ptr<Peer> peer, Reader &reader, bool isLocal) 
   std::string type = reader.string();
   std::string sdp = reader.string();
   if (isLocal && isImplicit) {
-    peer->pc->SetLocalDescription(webrtc::make_ref_counted<SetLocalObserver>(request, peer));
+    peer->pc->SetLocalDescription(webrtc::make_ref_counted<SetLocalObserver>(request, peer->runtime, peer));
     return 1;
   }
   webrtc::RTCError error;
   std::unique_ptr<webrtc::SessionDescriptionInterface> parsed = description(type, sdp, isLocal, error);
   if (parsed == nullptr) {
-    fireResult(request, error);
+    fireResult(request, peer->runtime, error);
     return 1;
   }
   if (isLocal)
-    peer->pc->SetLocalDescription(std::move(parsed), webrtc::make_ref_counted<SetLocalObserver>(request, peer));
+    peer->pc->SetLocalDescription(std::move(parsed), webrtc::make_ref_counted<SetLocalObserver>(request, peer->runtime, peer));
   else
-    peer->pc->SetRemoteDescription(std::move(parsed), webrtc::make_ref_counted<SetRemoteObserver>(request, peer));
+    peer->pc->SetRemoteDescription(std::move(parsed),
+                                   webrtc::make_ref_counted<SetRemoteObserver>(request, peer->runtime, peer));
   return 1;
 }
 
@@ -1542,13 +2044,14 @@ double addCandidate(std::shared_ptr<Peer> peer, Reader &reader) {
   int index = reader.integer();
   std::unique_ptr<webrtc::IceCandidate> parsed(webrtc::CreateIceCandidate(mid, index, candidate, nullptr));
   std::weak_ptr<Peer> weak = peer;
-  peer->pc->AddIceCandidate(std::move(parsed), [request, weak](webrtc::RTCError error) {
+  uint32_t runtime = peer->runtime;
+  peer->pc->AddIceCandidate(std::move(parsed), [request, runtime, weak](webrtc::RTCError error) {
     Writer writer;
     writer.number(kResult).number(request).flag(error.ok());
     if (!error.ok()) writer.error(error);
     std::shared_ptr<Peer> peer = weak.lock();
     if (peer != nullptr) writeState(writer, *peer);
-    queue().push(writer);
+    post(runtime, writer);
   });
   return 1;
 }
@@ -1572,7 +2075,7 @@ double createChannel(Peer &peer, Reader &reader, void *out, size_t size) {
     fail(writer, result.error(), out, size);
     return 0;
   }
-  std::shared_ptr<Channel> entry = wrap(result.MoveValue());
+  std::shared_ptr<Channel> entry = wrap(result.MoveValue(), peer.runtime);
   writeChannel(writer, *entry);
   writer.copy(out, size);
   return entry->id;
@@ -1582,21 +2085,23 @@ double send(Channel &channel, Reader &reader, const void *data, size_t length) {
   bool isBinary = reader.flag();
   webrtc::DataBuffer buffer(webrtc::CopyOnWriteBuffer(std::span<const uint8_t>(static_cast<const uint8_t *>(data), length)), isBinary);
   uint32_t id = channel.id;
-  channel.channel->SendAsync(std::move(buffer), [id](webrtc::RTCError error) {
+  uint32_t runtime = channel.observer->runtime();
+  channel.channel->SendAsync(std::move(buffer), [id, runtime](webrtc::RTCError error) {
     if (error.ok()) return;
     Writer writer;
     writer.number(kChannelSendFailed).number(id).error(error);
-    queue().push(writer);
+    post(runtime, writer);
   });
   return 1;
 }
 
 double generateCertificate(Reader &reader) {
   uint32_t request = static_cast<uint32_t>(reader.number());
+  uint32_t runtime = static_cast<uint32_t>(reader.number());
   bool isRsa = reader.flag();
   int modulus = reader.integer();
   double expires = reader.number();
-  std::thread([request, isRsa, modulus, expires] {
+  std::thread([request, runtime, isRsa, modulus, expires] {
     webrtc::KeyParams params = isRsa ? webrtc::KeyParams::RSA(modulus, webrtc::kRsaDefaultExponent) : webrtc::KeyParams::ECDSA(webrtc::EC_NIST_P256);
     std::optional<uint64_t> lifetime;
     if (expires >= 0) lifetime = static_cast<uint64_t>(expires);
@@ -1613,12 +2118,24 @@ double generateCertificate(Reader &reader) {
       double expiry = static_cast<double>(certificate->Expires());
       writer.flag(true).number(engine().addCertificate(certificate)).number(expiry).string(fingerprint->algorithm).string(value);
     }
-    queue().push(writer);
+    post(runtime, writer);
   }).detach();
   return 1;
 }
 
 double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data, size_t length) {
+  switch (op) {
+    case kCreateTransform: return createTransform();
+    case kBindTransform: return bindTransform(reader);
+    case kWriteFrame: return writeFrameBack(reader, data, length);
+    case kCloneFrame: return cloneFrame(reader);
+    case kRetainFrame: return retainFrame(reader);
+    case kReadFrame: return readFrame(reader, out, size);
+    case kSetFrameData: return setFrameData(reader, data, length);
+    case kKeyFrameRequest: return keyFrameRequest(reader);
+    case kTransferChannel: return transferChannel(reader, out, size);
+    default: break;
+  }
   if (op == kCreatePeer) return createPeer(reader, out, size);
   if (op == kGenerateCertificate) return generateCertificate(reader);
   if (op == kCapabilities) return capabilities(reader, out, size);
@@ -1648,7 +2165,7 @@ double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data
       options.ice_restart = reader.flag();
       options.offer_to_receive_audio = reader.integer();
       options.offer_to_receive_video = reader.integer();
-      auto observer = webrtc::make_ref_counted<DescriptionObserver>(request);
+      auto observer = webrtc::make_ref_counted<DescriptionObserver>(request, peer->runtime);
       if (op == kCreateOffer)
         peer->pc->CreateOffer(observer.get(), options);
       else
@@ -1674,7 +2191,8 @@ double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data
     case kSetCodecPreferences:
     case kHeaderExtensions:
     case kSetHeaderExtensions:
-    case kSetJitterTarget: return rtpOp(*peer, op, reader, out, size);
+    case kSetJitterTarget:
+    case kAttachTransform: return rtpOp(*peer, op, reader, out, size);
     case kTransceivers: {
       Writer writer;
       writeTransceivers(writer, *peer);
@@ -1693,11 +2211,15 @@ double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data
 
 using nativium::webrtc_unit::Engine;
 
-extern "C" __attribute__((visibility("default"))) uint8_t sn_webrtc_init(SnWebRTCWake wake, void *context) {
+extern "C" __attribute__((visibility("default"))) uint32_t sn_webrtc_init(SnWebRTCWake wake, void *context) {
   static std::once_flag once;
   std::call_once(once, [] { nativium::webrtc_unit::instance = new Engine(); });
-  nativium::webrtc_unit::queue().setWake(wake, context);
-  return nativium::webrtc_unit::instance->isReady() ? 1 : 0;
+  if (!nativium::webrtc_unit::instance->isReady()) return 0;
+  return nativium::webrtc_unit::attach(wake, context);
+}
+
+extern "C" __attribute__((visibility("default"))) void sn_webrtc_detach(uint32_t channel) {
+  nativium::webrtc_unit::detach(channel);
 }
 
 extern "C" __attribute__((visibility("default"))) double sn_webrtc_call(uint32_t op, const void *args, size_t args_len, void *out, size_t out_len,
@@ -1707,10 +2229,15 @@ extern "C" __attribute__((visibility("default"))) double sn_webrtc_call(uint32_t
   return nativium::webrtc_unit::run(op, reader, out, out_len, data, data_len);
 }
 
-extern "C" __attribute__((visibility("default"))) size_t sn_webrtc_poll(void *out, size_t out_len) { return nativium::webrtc_unit::queue().poll(out, out_len); }
+extern "C" __attribute__((visibility("default"))) size_t sn_webrtc_poll(uint32_t channel, void *out, size_t out_len) {
+  std::shared_ptr<nativium::webrtc_unit::Queue> found = nativium::webrtc_unit::queue(channel);
+  return found == nullptr ? 0 : found->poll(out, out_len);
+}
 
 extern "C" __attribute__((visibility("default"))) void sn_webrtc_release(uint32_t id) {
-  if (nativium::webrtc_unit::instance != nullptr) nativium::webrtc_unit::instance->release(id);
+  if (nativium::webrtc_unit::instance == nullptr) return;
+  nativium::webrtc_unit::instance->release(id);
+  nativium::webrtc_unit::releaseFrame(id);
 }
 
 extern "C" __attribute__((visibility("default"))) void sn_unit_set_tracks(const void *table) {

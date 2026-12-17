@@ -114,9 +114,11 @@ class DevActivity : ComponentActivity() {
         onMessage = next::receive,
         onDrop = { reason -> onMain(current) { if (next === prerenders.active) retry(reason) } },
         onOpen = { failures = 0 },
+        onInspect = next::inspect,
       )
     sockets[next] = connection
     next.onSend = connection::send
+    next.onInspected = connection::sendNow
     return next
   }
 

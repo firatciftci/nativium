@@ -149,6 +149,11 @@ export const eventProbes = {
       make("FormDataEvent", "formdata"),
       make("FormDataEvent", "formdata", {}),
       make("SnapEvent", "snapchanged"),
+      make("PopStateEvent", "popstate", {
+        state: 1,
+        hasUAVisualTransition: true,
+      }),
+      make("PopStateEvent", "popstate", { hasUAVisualTransition: 0 }),
     ];
   },
   eventInterfaceShapes() {

@@ -16,7 +16,7 @@ import { headlessAudio } from "./headless-audio.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { codec, codecPush } from "./headless-codec.ts";
 import { fileSystemStub, workerOwner } from "./headless-file-system.ts";
-import { headlessWebGPU } from "./headless-gl.ts";
+import { headlessWebGPU, headlessWebRTC } from "./headless-gl.ts";
 import { hermesGlobals } from "./headless-globals.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { relaySync, syncCall } from "./headless-sync.ts";
@@ -97,6 +97,7 @@ const host: Host = {
   webgpu: headlessWebGPU,
   wasm: headlessWasm,
   audio: headlessAudio,
+  webrtc: headlessWebRTC,
   requestSync,
   natives: webNatives({ "sn.fs": fileSystemStub(workerOwner(threadId)) }),
   scriptTools: {

@@ -74,22 +74,29 @@ private let log = Logger(subsystem: "dev.nativium", category: "hub")
   }
 
   private func listen(_ task: URLSessionWebSocketTask) {
+    receive(task, view.inspector)
+  }
+
+  private nonisolated func receive(_ task: URLSessionWebSocketTask, _ inspector: Inspector) {
     task.receive { [weak self] result in
       guard let self else { return }
-      self.onMain {
-        guard task === self.socket else { return }
-        switch result {
-        case .success(.string(let text)):
-          self.listen(task)
-          self.view.receive(text)
-        case .success(.data(let data)):
-          self.listen(task)
-          self.view.receive(String(decoding: data, as: UTF8.self))
-        case .success:
-          self.listen(task)
-        case .failure:
+      let text: String?
+      switch result {
+      case .success(.string(let string)): text = string
+      case .success(.data(let data)): text = String(decoding: data, as: UTF8.self)
+      case .success: text = nil
+      case .failure:
+        self.onMain {
+          guard task === self.socket else { return }
           self.drop(task)
         }
+        return
+      }
+      self.receive(task, inspector)
+      guard let text, !inspector.inspect(text) else { return }
+      self.onMain {
+        guard task === self.socket else { return }
+        self.view.receive(text)
       }
     }
   }

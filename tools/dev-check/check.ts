@@ -251,55 +251,98 @@ function byId(node: Described, id: string): Described | null {
   return null;
 }
 
-async function devtools(device: Device): Promise<string> {
+type Inspector = {
+  send: (
+    method: string,
+    params?: Record<string, unknown>,
+  ) => Promise<Record<string, unknown>>;
+  next: (method: string) => Promise<Record<string, unknown>>;
+  close: () => void;
+};
+
+async function inspector(device: Device): Promise<Inspector | null> {
   const response = await fetch(new URL("/json/list", LOCAL));
   const targets = (await response.json()) as Array<{
     id: string;
     webSocketDebuggerUrl: string;
   }>;
   const found = targets.find(({ id }) => id === device.id);
-  if (found == null) return "chrome://inspect doesn't list the device";
+  if (found == null) return null;
   const socket = new WebSocket(found.webSocketDebuggerUrl);
   const replies = new Map<number, (result: Record<string, unknown>) => void>();
+  const waiting = new Map<string, (params: Record<string, unknown>) => void>();
   socket.addEventListener("message", (event) => {
     const reply = JSON.parse(String(event.data)) as {
       id?: number;
+      method?: string;
+      params?: Record<string, unknown>;
       result?: Record<string, unknown>;
+      error?: unknown;
     };
-    if (reply.id != null) replies.get(reply.id)?.(reply.result ?? {});
+    if (reply.id != null)
+      replies.get(reply.id)?.(reply.result ?? { error: reply.error });
+    else if (reply.method != null)
+      waiting.get(reply.method)?.(reply.params ?? {});
   });
   await new Promise((resolve) => {
     socket.addEventListener("open", resolve, { once: true });
   });
   let nextId = 0;
-  const send = async (
-    method: string,
-    params: Record<string, unknown> = {},
-  ): Promise<Record<string, unknown>> =>
-    new Promise((resolve) => {
-      const id = ++nextId;
-      replies.set(id, resolve);
-      socket.send(JSON.stringify({ id, method, params }));
-    });
-  try {
-    const { root } = (await send("DOM.getDocument", { depth: -1 })) as {
-      root: Described;
-    };
-    const message = byId(root, "message");
-    if (message == null) return "the Elements panel has no #message";
-    const { computedStyle } = (await send("CSS.getComputedStyleForNode", {
-      nodeId: message.nodeId,
-    })) as { computedStyle?: Array<unknown> };
-    if ((computedStyle?.length ?? 0) === 0) return "no computed styles";
-    await send("Overlay.highlightNode", { nodeId: message.nodeId });
-    await send("Overlay.hideHighlight");
-    const { result } = (await send("Runtime.evaluate", {
-      expression: "document.querySelector('#message').textContent",
-    })) as { result?: { value?: unknown } };
-    return result?.value === "after" ? "" : "the console can't read the page";
-  } finally {
-    socket.close();
-  }
+  return {
+    send: async (method, params = {}) =>
+      new Promise((resolve) => {
+        const id = ++nextId;
+        replies.set(id, resolve);
+        socket.send(JSON.stringify({ id, method, params }));
+      }),
+    next: async (method) =>
+      new Promise((resolve) => {
+        waiting.set(method, resolve);
+      }),
+    close: () => {
+      socket.close();
+    },
+  };
+}
+
+async function devtools({ send }: Inspector): Promise<string> {
+  const { root } = (await send("DOM.getDocument", { depth: -1 })) as {
+    root: Described;
+  };
+  const message = byId(root, "message");
+  if (message == null) return "the Elements panel has no #message";
+  const { computedStyle } = (await send("CSS.getComputedStyleForNode", {
+    nodeId: message.nodeId,
+  })) as { computedStyle?: Array<unknown> };
+  if ((computedStyle?.length ?? 0) === 0) return "no computed styles";
+  await send("Overlay.highlightNode", { nodeId: message.nodeId });
+  await send("Overlay.hideHighlight");
+  const { result } = (await send("Runtime.evaluate", {
+    expression: "document.querySelector('#message').textContent",
+  })) as { result?: { value?: unknown } };
+  return result?.value === "after" ? "" : "the console can't read the page";
+}
+
+async function debugs({ send, next }: Inspector): Promise<string> {
+  const enabled = await send("Debugger.enable");
+  if (enabled.error != null)
+    return "the dev app runs Hermes without its debugger (run pnpm hermes cdp)";
+  const paused = next("Debugger.paused");
+  const evaluated = send("Runtime.evaluate", {
+    expression: "(() => { const local = 41; debugger; return local + 1; })()",
+  });
+  const { callFrames } = (await paused) as {
+    callFrames: Array<{ callFrameId: string }>;
+  };
+  const { result } = (await send("Debugger.evaluateOnCallFrame", {
+    callFrameId: callFrames[0]?.callFrameId,
+    expression: "local",
+  })) as { result?: { value?: unknown } };
+  await send("Debugger.resume");
+  const returned = (await evaluated) as { result?: { value?: unknown } };
+  await send("Debugger.disable");
+  if (result?.value !== 41) return "the paused frame can't be read";
+  return returned.result?.value === 42 ? "" : "the app didn't resume";
 }
 
 const original = readFileSync(MESSAGE, "utf8");
@@ -347,8 +390,19 @@ try {
     updated === true && kept === 1,
     updated === true ? `mark ${String(kept)}` : "the text didn't change",
   );
-  const inspected = await devtools(first);
-  report("Chrome DevTools inspects the app", inspected === "", inspected);
+  const session = await inspector(first);
+  try {
+    const inspected =
+      session == null
+        ? "chrome://inspect doesn't list the device"
+        : await devtools(session);
+    report("Chrome DevTools inspects the app", inspected === "", inspected);
+    const debugged =
+      session == null ? "no DevTools session" : await debugs(session);
+    report("Chrome DevTools pauses at a breakpoint", debugged === "", debugged);
+  } finally {
+    session?.close();
+  }
   writeFileSync(MESSAGE, original);
   await openLink(
     device,

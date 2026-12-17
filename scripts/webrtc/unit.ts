@@ -119,6 +119,7 @@ export function buildHeadless(): string {
       ...MAC_FRAMEWORKS.flatMap((name) => ["-framework", name]),
       "-Wl,-dead_strip",
       "-Wl,-exported_symbol,_sn_webrtc_init",
+      "-Wl,-exported_symbol,_sn_webrtc_detach",
       "-Wl,-exported_symbol,_sn_webrtc_call",
       "-Wl,-exported_symbol,_sn_webrtc_poll",
       "-Wl,-exported_symbol,_sn_webrtc_release",

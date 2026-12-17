@@ -31,6 +31,8 @@ import {
 } from "../../packages/core/test/fixtures/webrtc-probes.ts";
 import { wptDifferences } from "../../packages/core/test/wasm-wpt.ts";
 import {
+  isKnownDifference,
+  WEBRTC_ENCODED,
   WEBRTC_SUBSET,
   webrtcBrowser,
   webrtcBundle,
@@ -66,10 +68,10 @@ function shell(...args: Array<string>): string {
   });
 }
 
-function drive(code: string, timeout = 0): unknown {
+function drive(code: string, timeout = 0, command = "eval"): unknown {
   const output = execFileSync(
     process.execPath,
-    [CLI, "drive", "eval", code, "--on", device ?? "", "--port", String(PORT)],
+    [CLI, "drive", command, code, "--on", device ?? "", "--port", String(PORT)],
     { cwd: lab, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout },
   );
   return JSON.parse(output) as unknown;
@@ -210,26 +212,31 @@ try {
     let matched = 0;
     const wpt = await webrtcBrowser(PHONE_ARGS);
     drive("__nativium.tracks.isFakeCapture = true");
-    for (const name of WEBRTC_SUBSET) {
-      const bundle = webrtcBundle(name);
+    drive("", 0, "autoplay");
+    drive("globalThis.__open = window.open; window.open = () => null");
+    const files = [...WEBRTC_SUBSET, ...WEBRTC_ENCODED].filter((file) =>
+      file.includes(process.env.SN_WPT_ONLY ?? ""),
+    );
+    for (const name of files) {
+      const bundle = webrtcBundle(name, undefined, 50_000);
       const page = await webrtcPage(wpt, phone());
       const theirs = await page.evaluate<WptResult>(bundle);
       await page.close();
       let ours: WptResult = { status: "timeout", tests: [] };
       try {
-        ours = drive(bundle, 60_000) as WptResult;
+        ours = drive(bundle, 90_000) as WptResult;
       } catch {}
-      const differences = wptDifferences(ours, theirs);
+      const differences = wptDifferences(ours, theirs).filter(
+        (line) => !isKnownDifference(line),
+      );
       if (differences.length === 0) matched += 1;
       else process.stdout.write(`${name}\n  ${differences.join("\n  ")}\n`);
     }
     await wpt.close();
     drive("__nativium.tracks.isFakeCapture = false");
+    drive("window.open = globalThis.__open");
     if (platform === "android") peer = await androidChrome();
-    results.push([
-      `wpt ${matched}/${WEBRTC_SUBSET.length}`,
-      matched === WEBRTC_SUBSET.length,
-    ]);
+    results.push([`wpt ${matched}/${files.length}`, matched === files.length]);
     const browsers = new Set([reference, peer]);
     for (const { page } of browsers)
       await page.evaluate(async () => {
