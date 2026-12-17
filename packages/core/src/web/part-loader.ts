@@ -1,9 +1,16 @@
 import type { Host } from "#host";
+import { useFamily } from "#native/linked";
 import type { Parts } from "./parts.ts";
 
 export const PARTS_GLOBAL = "__nativiumParts";
 export const PARTS_PATH = "/__nativium/";
 export const SHARED_GLOBAL = "__nativiumShared";
+export const PART_FAMILIES: Readonly<Partial<Record<keyof Parts, string>>> = {
+  recorder: "media-recorder",
+  wasm: "wasm",
+  webaudio: "audio",
+  webrtc: "webrtc",
+};
 
 const listeners = new Map<string, Array<() => void>>();
 
@@ -28,7 +35,11 @@ export function part<Name extends keyof Parts>(name: Name): Parts[Name] {
     (Reflect.get(globalThis, "location") as { href: string } | undefined)?.href;
   const url = new URL(`${PARTS_PATH}${name}.js`, base).href;
   const exports = host?.load?.(url) === true ? loaded()[name] : null;
-  if (exports == null) throw new Error(`could not load ${url}`);
+  if (exports == null) {
+    const family = PART_FAMILIES[name];
+    if (family != null) useFamily(family);
+    throw new Error(`could not load ${url}`);
+  }
   const callbacks = listeners.get(name) ?? [];
   listeners.delete(name);
   for (const callback of callbacks) callback();
