@@ -191,6 +191,7 @@ const results = await Promise.all([
         { name: "specs", command: "node", args: ["scripts/specs.ts", scratch] },
         ...[
           "hosts/ios/Sources/Nativium/Specs",
+          "hosts/ios/Sources/NativiumCapture/Specs",
           "hosts/ios/Sources/NativiumContacts/Specs",
           "hosts/ios/Sources/NativiumCredentials/Specs",
           "hosts/ios/Sources/NativiumGeolocation/Specs",

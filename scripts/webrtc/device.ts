@@ -8,10 +8,12 @@ import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright-core";
 import { phone, PHONE_ARGS } from "#oracle/phone";
 import type { WptResult } from "../../packages/core/test/wasm-wpt.ts";
+import { DEV_APP } from "../../packages/cli/src/hosts.ts";
 import {
   acceptCanvas,
   acceptVideo,
   answer,
+  captureCamera,
   certificates,
   dtmf,
   exchange,
@@ -235,6 +237,28 @@ try {
     await wpt.close();
     drive("__nativium.tracks.isFakeCapture = false");
     drive("window.open = globalThis.__open");
+    if (platform === "android")
+      for (const permission of ["CAMERA", "RECORD_AUDIO"])
+        shell("pm", "grant", DEV_APP, `android.permission.${permission}`);
+    const camera = call(
+      captureCamera,
+      platform === "android" ? "ask" : "query",
+    ) as {
+      kinds: Array<string>;
+      state: string;
+      size?: Array<number>;
+      shades?: number;
+      labels?: Array<string>;
+    };
+    process.stdout.write(`camera capture\n  ours ${JSON.stringify(camera)}\n`);
+    const isCamera =
+      platform === "android"
+        ? camera.state === "granted" &&
+          (camera.size?.[0] ?? 0) > 0 &&
+          (camera.shades ?? 0) > 1 &&
+          (camera.labels ?? []).every((label) => label !== "")
+        : camera.state === "prompt";
+    results.push(["camera capture", isCamera]);
     if (platform === "android") peer = await androidChrome();
     results.push([`wpt ${matched}/${files.length}`, matched === files.length]);
     const browsers = new Set([reference, peer]);
