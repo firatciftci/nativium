@@ -9,6 +9,7 @@ import androidx.annotation.Keep
 import dev.nativium.specs.SnCanvasViewModule
 import dev.nativium.specs.SnFrameViewModule
 import dev.nativium.specs.SnMediaViewModule
+import dev.nativium.specs.SnMenuViewModule
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.coroutines.cancellation.CancellationException
@@ -33,6 +34,19 @@ public data class NativeStyle(
   public val isDark: Boolean = false,
   public val fontScale: Float = 1f,
 )
+
+public interface NativePage {
+  public val view: View
+  public val density: Float
+  public val isDark: Boolean
+  public val isCanvasDark: Boolean
+  public val reducedMotion: Boolean
+  public val safeArea: FloatArray
+
+  public fun screenWidth(): Float
+
+  public fun screenHeight(): Int
+}
 
 public interface NativeStyled {
   public fun nativeStyle(style: NativeStyle)
@@ -365,6 +379,14 @@ public class BlobRef(
 
 public data class NativeNode(val id: Int)
 
+public interface NativeViewInstance {
+  public fun close()
+}
+
+public interface NativeFrameObserver {
+  public fun nativeFrame()
+}
+
 public abstract class NativeObject {
   internal var nativeHandle = 0.0
   internal var nativeBase = 0
@@ -418,7 +440,7 @@ public abstract class NativeObject {
     return view.measuredWidth / density to view.measuredHeight / density
   }
 
-  protected fun nativePresenter(): android.app.Activity? {
+  public fun nativePresenter(): android.app.Activity? {
     var context = nativeOwner?.view?.context
     while (context is android.content.ContextWrapper) {
       if (context is android.app.Activity) return context
@@ -427,12 +449,16 @@ public abstract class NativeObject {
     return null
   }
 
-  protected fun nativeAnchor(node: NativeNode): Pair<android.graphics.Rect, View>? {
+  public fun nativeAnchor(node: NativeNode): Pair<android.graphics.Rect, View>? {
     val view = nativeOwner?.view?.nodeView(node.id) ?: return null
     if (!view.isAttachedToWindow) return null
     val origin = IntArray(2)
     view.getLocationInWindow(origin)
     return android.graphics.Rect(origin[0], origin[1], origin[0] + view.width, origin[1] + view.height) to view
+  }
+
+  public fun nativeLongPress(node: NativeNode, handler: ((IntArray) -> Unit)?) {
+    nativeOwner?.view?.longPresses?.set(node.id, handler)
   }
 
   protected fun nativeFailed(error: Throwable) {
@@ -560,6 +586,7 @@ internal class NativeModules(
         "sn.haptics" to ::HapticsHost,
         "sn.appReview" to ::AppReviewHost,
         "sn.auth" to ::AuthHost,
+        "sn.identity" to ::IdentityHost,
         "sn.digitalGoods" to ::DigitalGoodsHost,
         "sn.extensionStorage" to ::ExtensionStorageHost,
         "sn.crashReports" to ::CrashReportsHost,
@@ -569,6 +596,7 @@ internal class NativeModules(
         "sn.frame" to ::SnFrameViewModule,
         "sn.canvas" to ::SnCanvasViewModule,
         "sn.media" to ::SnMediaViewModule,
+        "sn.menu" to ::SnMenuViewModule,
       )
     private val nextObject = java.util.concurrent.atomic.AtomicLong()
   }
@@ -719,6 +747,7 @@ internal class NativeModules(
     jobs.clear()
     streams.clear()
     val released = synchronized(objects) { objects.values.map { it.first }.also { objects.clear() } }
+    for (value in released) (value as? NativeViewInstance)?.close()
     for (value in released) value.onRelease()
     generation += 1
     next = 0

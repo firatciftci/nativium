@@ -325,23 +325,35 @@ const APPS: Record<string, App> = {
   feed: ladder("feed", "Feed", 5364, [
     shows('document.querySelectorAll("article.post").length > 0', "true"),
   ]),
-  notes: ladder("notes", "Notes", 5366, [
-    async (target) => {
-      await target.act(["type", ".new", "Milk"]);
-      await target.act(["tap", ".add"]);
-      return isShowing(target, listsMilk("li.note p"), "true");
-    },
-  ]),
+  notes: {
+    ...ladder("notes", "Notes", 5366, [
+      async (target) => {
+        await target.act(["type", ".new", "Milk"]);
+        await target.act(["tap", ".add"]);
+        return isShowing(target, listsMilk("li.note p"), "true");
+      },
+    ]),
+    hasNativeCode: true,
+  },
   examples: ladder("examples", "Lisbon", 5368, [
     shows('document.querySelector("time").textContent.length > 0', "true"),
   ]),
-  lab: ladder("lab", "Lab", 5370, [
-    acts(
-      ["tap", ".dialog-trigger"],
-      'document.querySelector("#edit-profile").open === true',
-      "true",
-    ),
-  ]),
+  lab: {
+    ...ladder("lab", "Lab", 5370, [
+      acts(
+        ["tap", ".dialog-trigger"],
+        'document.querySelector("#edit-profile").open === true',
+        "true",
+      ),
+      reads(/Change your name/),
+      acts(
+        ["eval", 'document.querySelector("#edit-profile").close()'],
+        'document.querySelector("#edit-profile").open',
+        "false",
+      ),
+    ]),
+    hasNativeCode: true,
+  },
   native: {
     ...ladder("native", "", 5372),
     hasNativeCode: true,

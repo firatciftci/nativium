@@ -61,7 +61,9 @@ export default defineConfig({
 });
 ```
 
-Each report is a `POST` of `application/reports+json`, with the body that Chrome sends. On Android, `reason` is `oom` when the phone ran out of memory while the app was in front, and `unresponsive` when the app stopped responding. Because iOS doesn't tell the app why it ended, Nativium sends a report without a reason when the system ends the app while it's in front.
+Each report is a `POST` of `application/reports+json`, with the body that Chrome sends. `reason` is `oom` when the app ran out of memory, including when the JavaScript heap is full, and `unresponsive` when the app ended while JavaScript had kept it busy for two seconds or more. On Android, `oom` also covers a low-memory kill while the app was in front. Because iOS doesn't tell the app why it ended, Nativium sends `oom` there only when the system warned about memory before it ended the app in front. For any other kill while the app is in front, the report has no reason.
+
+When the document opts in with `Document-Policy: include-js-call-stacks-in-crash-reports`, as in Chrome, an `unresponsive` report also carries `stack`: the JavaScript stack that was running when the app stopped responding, in the same form as `error.stack`. In a release build, its frames point into the Hermes bytecode, and `nativium symbolicate` maps them back to your source files.
 
 ## In-app purchases
 
@@ -163,6 +165,16 @@ export async function POST(request: Request): Promise<Response> {
 On the web, `signIn()` loads Sign in with Apple JS from Apple and opens its popup, which means the page's domain has to be one of the Services ID's domains.
 
 When the person cancels, `signIn()` rejects with an `AbortError`. To cancel a sign-in from your code, pass an `AbortSignal` as `signal`. In headless tests, `app.appleSignIn` stands in for the iOS sheet and `app.auth` for the sign-in browser on Android.
+
+### FedCM
+
+`navigator.credentials.get()` with `identity` signs the person in through an identity provider that supports FedCM, as it does in Chrome. The app fetches the provider's well-known file, its config file, and the person's accounts with the provider's cookies from the app's own cookie jar. It then shows the account chooser in a sheet. When the person picks an account, the app posts to the provider's ID assertion endpoint and resolves with an `IdentityCredential` that holds the token. A returning account that already shared its details with the app signs in again without the chooser. `IdentityCredential.disconnect()` and `navigator.login.setStatus()` work as they do in Chrome.
+
+When the person isn't signed in to the provider, the chooser offers to continue. The app then opens the provider's `login_url` in a web view that shares the app's cookies. The provider's page reports the result with `navigator.login.setStatus()` and `IdentityProvider.close()`. When the assertion endpoint answers with `continue_on`, the app opens that URL the same way. The page then finishes with `IdentityProvider.resolve(token)`. Some providers refuse to show their sign-in page in a web view, so for those providers the person has to be signed in already.
+
+On Android, when Google is the only provider (`https://accounts.google.com/gsi/fedcm.json`), the request goes through Sign in with Google in Credential Manager instead. The token is then a Google ID token for the `clientId`, which has to be your web client ID.
+
+In headless tests, `app.identity` stands in for the chooser and the sign-in web view, and `app.credentials.google` stands in for Credential Manager.
 
 ## Back gestures
 

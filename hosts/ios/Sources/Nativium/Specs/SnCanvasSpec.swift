@@ -248,7 +248,7 @@ final class SnCanvasViewModule: SnCanvasSpec {
   init() {}
 }
 
-final class SnCanvasInstance: NativeObject, SnCanvasInstanceSpec {
+final class SnCanvasInstance: NativeObject, SnCanvasInstanceSpec, NativeViewInstance {
   private let node: Int
   private var view: SnCanvasView?
   private lazy var events = SnCanvasEvents(self)

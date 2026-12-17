@@ -1,5 +1,6 @@
 package dev.nativium
 
+import android.app.ActivityManager
 import android.content.Context
 import coil3.ImageLoader
 import coil3.disk.DiskCache
@@ -46,7 +47,11 @@ public object Clients {
             add(BlobFetcher.Factory)
             add(OkHttpNetworkFetcherFactory(callFactory = { network }))
           }
-          .memoryCache { MemoryCache.Builder().maxSizePercent(application, MEMORY_CACHE_PERCENT).build() }
+          .memoryCache {
+            MemoryCache.Builder()
+              .apply { if (isLowEnd(application)) maxSizeBytes(LOW_END_CACHE_BYTES) else maxSizePercent(application, MEMORY_CACHE_PERCENT) }
+              .build()
+          }
           .diskCache {
             DiskCache.Builder().directory(application.cacheDir.resolve("nativium-images").toOkioPath()).maxSizeBytes(IMAGE_CACHE_BYTES).build()
           }
@@ -55,7 +60,20 @@ public object Clients {
       }
     }
 
+  internal fun relieve(isCritical: Boolean) {
+    val cache = images?.memoryCache ?: return
+    if (isCritical) cache.clear() else cache.trimToSize(cache.maxSize / 4)
+  }
+
+  private fun isLowEnd(context: Context): Boolean {
+    val memory = ActivityManager.MemoryInfo()
+    context.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+    return memory.totalMem in 1..LOW_END_BYTES
+  }
+
   private const val HTTP_CACHE_BYTES = 50L * 1024 * 1024
   private const val IMAGE_CACHE_BYTES = 250L * 1024 * 1024
   private const val MEMORY_CACHE_PERCENT = 0.15
+  private const val LOW_END_BYTES = 1024L * 1024 * 1024
+  private const val LOW_END_CACHE_BYTES = 1024L * 1024
 }

@@ -1,6 +1,3 @@
-export type NativeDetail = Record<string, unknown>;
-export type NativeListener = (type: string, detail: NativeDetail) => unknown;
-
 type Invoke = (fn: string, args: Array<unknown>) => unknown;
 type Slot = { invoke: Invoke | null };
 
@@ -37,13 +34,13 @@ export type MenuEntry =
       destructive?: boolean;
       checked?: boolean;
       shortcut?: string;
-      icon?: number;
+      icon?: Element;
     }
   | {
       kind: "submenu";
       id: string;
       title: string;
       disabled?: boolean;
-      icon?: number;
+      icon?: Element;
       children: Array<MenuEntry>;
     };

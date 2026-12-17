@@ -1,5 +1,11 @@
-import type { MenuEntry } from "@nativium/core/internal/native";
-import { NativeView, nodeIdOf } from "@nativium/core/internal/native";
+import type { MenuEntry, PresentedView } from "@nativium/core/internal/native";
+import {
+  menuItems,
+  MenuView,
+  mountView,
+  raiseView,
+  trackView,
+} from "@nativium/core/internal/native";
 import type { AttachMenu, MenuHost } from "./overlay.ts";
 
 const KINDS: Record<string, "item" | "checkbox" | "radio"> = {
@@ -28,16 +34,16 @@ function collapse(text: string): string {
 function textOf(element: Element): {
   title: string;
   shortcut: string;
-  icon: number | null;
+  icon: Element | null;
 } {
   let title = "";
   let shortcut = "";
-  let icon: number | null = null;
+  let icon: Element | null = null;
   const visit = (parent: Element): void => {
     for (const node of parent.childNodes) {
       if (!(node instanceof Element)) title += node.textContent;
       else if (node.localName === "svg") {
-        if (icon == null && title.trim() === "") icon = nodeIdOf(node);
+        if (icon == null && title.trim() === "") icon = node;
       } else if (node.localName === "kbd") shortcut += node.textContent;
       else if (node.getAttribute("aria-hidden") !== "true") visit(node);
     }
@@ -151,55 +157,62 @@ function find(root: Element, key: string): HTMLElement | null {
 
 export const attachMenu: AttachMenu = (host: MenuHost) => {
   let isShown = false;
+  const raised: { view: PresentedView | null } = { view: null };
   if (host.isChecked != null) checkers.set(host.root, host.isChecked);
-  const view = new NativeView(
-    "menu",
-    { anchor: nodeIdOf(host.anchor), mode: host.mode, open: false },
-    (type, detail) => {
-      switch (type) {
-        case "menu-request": {
-          isShown = true;
-          view.update({ open: true });
-          host.opened();
-          return entries(host.root);
-        }
-        case "select": {
-          const element = find(host.root, String(detail.id ?? ""));
-          const isKept = element != null && host.select(element);
-          if (!isKept) {
-            isShown = false;
-            view.update({ open: false });
-            host.closed();
-            return { keep: false };
-          }
-          return { keep: true, items: entries(host.root) };
-        }
-        case "dismissed": {
-          isShown = false;
-          host.closed();
-          return null;
-        }
-        default: {
-          return null;
-        }
-      }
+  const view = mountView(MenuView, host.root, {
+    anchor: host.anchor,
+    mode: host.mode,
+    onrequest: () => {
+      isShown = true;
+      if (raised.view != null) raiseView(raised.view);
+      host.opened();
+      return menuItems(entries(host.root));
     },
-  );
+    onselect: ({ id }) => {
+      const element = find(host.root, id);
+      if (element != null && host.select(element))
+        return { keep: true, items: menuItems(entries(host.root)) };
+      isShown = false;
+      host.closed();
+      return { keep: false, items: [] };
+    },
+    ondismissed: () => {
+      isShown = false;
+      host.closed();
+    },
+  });
+  if (view == null) return null;
+  const tracked: PresentedView = {
+    name: "menu",
+    surface: null,
+    anchor: host.anchor,
+    mode: host.mode,
+    isOpen: () => isShown,
+    userDismiss: () => view.methods.userDismiss(),
+    userOpen: () => {
+      view.methods.userOpen();
+    },
+    userSelect: (id, title) => {
+      view.methods.userSelect(id, title);
+    },
+  };
+  raised.view = tracked;
+  const untrack = trackView(tracked);
   return {
     show: () => {
       if (isShown) return;
       isShown = true;
-      view.update({ open: true });
-      view.call("present", { items: entries(host.root) });
+      raiseView(tracked);
+      view.methods.show(menuItems(entries(host.root)));
     },
     hide: () => {
       if (!isShown) return;
       isShown = false;
-      view.update({ open: false });
-      view.call("dismiss");
+      view.methods.dismiss();
     },
     destroy: () => {
-      view.destroy();
+      untrack();
+      view.close();
     },
   };
 };
