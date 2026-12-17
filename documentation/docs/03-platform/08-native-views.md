@@ -2,7 +2,7 @@
 title: Native views
 ---
 
-A native view puts a map, a camera preview, or any other UIKit, SwiftUI, Android, or Compose view in the page. It fills an element that you place and size with CSS.
+A native view puts a map, a camera preview, or any other UIKit, SwiftUI, Android, or Compose view in the page. The view fills an element, which you place and size with CSS.
 
 You declare a view the same way as a [native module](native-modules). This page builds a slider.
 
@@ -131,15 +131,56 @@ view?.close();
 
 If the app doesn't contain the view, `mount()` returns `null`. In a Svelte app, the view is a [component](svelte#native-views) instead.
 
+## Make it an element
+
+To use the view as an HTML element in any framework, extend `NativeElement` from `@nativium/ui` and give it a tag:
+
+```ts
+/// file: src/volume-slider.ts
+import { NativeElement } from "@nativium/ui/element";
+import slider, { type Slider } from "./slider.native.ts";
+
+export class VolumeSlider extends NativeElement<Slider> {
+  static override readonly view = slider;
+  static override readonly props = { value: 0, min: 0, max: 100, label: "" };
+
+  #input = document.createElement("input");
+  declare value: number;
+
+  protected override skeleton(root: ShadowRoot): void {
+    this.#input.type = "range";
+    this.#input.oninput = () =>
+      this.emit("change", { value: this.#input.valueAsNumber });
+    root.append(this.#input);
+  }
+
+  protected override updated(): void {
+    this.#input.value = `${this.value}`;
+  }
+}
+
+customElements.define("volume-slider", VolumeSlider);
+```
+
+```html
+<volume-slider aria-label="Volume" max="10"></volume-slider>
+```
+
+`props` gives each prop its default. Because each prop becomes a property and an attribute, `max="10"` and `slider.max = 10` do the same thing. A `Bindable` prop, such as `value`, works like an input's `value`: the attribute sets where it starts, and the property holds what the person picked.
+
+Each event fires on the element as a DOM event, with the detail in `event.detail`, after `value` has taken the new value. An event whose result is `boolean` can be canceled: when a listener calls `preventDefault()`, the native side gets `false`. A `label` prop gets the text of `aria-label` or `aria-labelledby` unless you set it.
+
+On iOS and Android, the element shows the native view. On the web, it calls `skeleton()` to build its content in its shadow root (`emit()` fires an event as the native side would). `updated()` runs after each change of a prop. Because the element is `inline-block`, give it `display: block` to fill its row.
+
 ## Size and methods
 
-The element takes the natural size of the native view, unless you give it a `width` or a `height` in CSS. If the natural size changes on its own, the native side calls `events.invalidateSize()`.
+Because the page measures the native view during layout, with the width that the element gets, a view whose height depends on its width comes out right. A `width` or a `height` in CSS wins over the measured size. If the size changes on its own, the native side calls `events.invalidateSize()`.
 
 Everything in a view runs on the main thread, its asynchronous methods included.
 
 ## On the web
 
-A view needs a web version, because a browser has no native code to run. Export a function that fills the element and returns the same three things as `mount()`:
+A view that you show with `mount()` needs a web version, because a browser has no native code to run. An element's skeleton takes that role, so a view that you only use in an element can leave out `web`. Export a function that fills the element and returns the same three things as `mount()`:
 
 ```ts
 /// file: src/slider.web.ts

@@ -264,6 +264,11 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
       this.#changed(LABEL);
   }
 
+  protected emit(name: string, detail: unknown): boolean {
+    const event = this.#shape?.events.find((each) => each.name === name);
+    return this.#fire(name, event?.cancelable ?? false, detail) !== false;
+  }
+
   protected skeleton(_root: ShadowRoot): void {}
 
   protected updated(_name: string | null): void {}

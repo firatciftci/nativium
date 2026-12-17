@@ -327,6 +327,27 @@ const APPS: Record<string, App> = {
       ...(platform === "headless"
         ? []
         : [
+            shows(
+              '(({ width, height }) => width > 200 && height > 10)(document.querySelector("native-volume").getBoundingClientRect())',
+              "true",
+            ),
+          ]),
+      ...(platform === "ios" || platform === "android"
+        ? [
+            shows(
+              'document.querySelector("native-volume").hasAttribute("data-nativium-view")',
+              "true",
+            ),
+            acts(
+              ["eval", 'document.querySelector("native-volume").reset()'],
+              'document.querySelector(".volume").textContent',
+              "Volume 0",
+            ),
+          ]
+        : []),
+      ...(platform === "headless"
+        ? []
+        : [
             acts(
               [
                 "eval",

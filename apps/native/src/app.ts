@@ -4,13 +4,12 @@ import {
   permissionDetails,
 } from "@nativium/core/native";
 import type { Meter } from "./meter.native.ts";
-import type { Slider } from "./slider.native.ts";
 import Contacts from "./contacts.native.ts";
 import Device, { Probe } from "./device.native.ts";
 import Hasher from "./hasher.native.ts";
 import Lab from "./lab.native.ts";
 import meterView from "./meter.native.ts";
-import sliderView from "./slider.native.ts";
+import "./volume.ts";
 
 const LINES = [
   "volume",
@@ -52,7 +51,7 @@ function weighed(lead: Probe): number {
 export default function app(body: HTMLElement): () => void {
   const row = (...labels: Array<string>): string =>
     `<div class="actions">${labels.map((label) => `<button>${label}</button>`).join(" ")}</div>`;
-  body.innerHTML = `<main><h1></h1> <div class="slider" style="align-self: stretch"></div> <p class="volume"></p> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash")} ${LINES.slice(
+  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash")} ${LINES.slice(
     2,
   )
     .map((line) => `<p class="${line}"></p>`)
@@ -93,23 +92,16 @@ export default function app(body: HTMLElement): () => void {
   showPeople();
   showTaps();
 
-  const sliderProps = (): ViewProps<Slider> => ({
-    value: volume,
-    min: 0,
-    max: 100,
-    step: 1,
-    label: "Volume",
-    onchange: ({ value }: { value: number }) => setVolume(value),
-  });
   const meterProps = (): ViewProps<Meter> => ({
     level: volume,
     label: "Level",
     onpinged: ({ level }: { level: number }) => Math.round(level * 2),
   });
-  const slider = sliderView.mount(
-    body.querySelector(".slider") ?? body,
-    sliderProps(),
-  );
+  const slider = body.querySelector("native-volume");
+  if (slider != null) {
+    slider.value = volume;
+    slider.addEventListener("change", () => setVolume(slider.value));
+  }
   const meter = meterView.mount(
     body.querySelector(".meter") ?? body,
     meterProps(),
@@ -117,7 +109,7 @@ export default function app(body: HTMLElement): () => void {
   function setVolume(value: number): void {
     volume = value;
     line("volume", `Volume ${volume}`);
-    slider?.update(sliderProps());
+    if (slider != null) slider.value = volume;
     meter?.update(meterProps());
   }
   line("volume", `Volume ${volume}`);
@@ -144,7 +136,7 @@ export default function app(body: HTMLElement): () => void {
       tick.textContent = "Tick";
     }
   });
-  on("Reset", () => slider?.methods.reset());
+  on("Reset", () => slider?.reset());
   on("Ping", async () => {
     if (meter == null) return;
     const answer = meter.methods.ping();
@@ -267,7 +259,6 @@ export default function app(body: HTMLElement): () => void {
   return () => {
     stopTicks?.();
     for (const stop of stops) stop();
-    slider?.close();
     meter?.close();
     body.replaceChildren();
   };
