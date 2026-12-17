@@ -398,6 +398,15 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun printPaper(): FloatArray = dev.nativium.printPaper()
 
+  fun measureView(
+    node: Int,
+    knownWidth: Float,
+    knownHeight: Float,
+    availableWidth: Float,
+    availableHeight: Float,
+    out: FloatArray,
+  ): Boolean = view.measureEmbedded(node, knownWidth, knownHeight, availableWidth, availableHeight, out)
+
   fun snapshot(request: String) = view.snapshot(request)
 
   fun printPages(

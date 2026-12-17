@@ -589,6 +589,28 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun embedded(id: Int): View? = nativeViews[id]
 
+  internal fun measureEmbedded(
+    id: Int,
+    knownWidth: Float,
+    knownHeight: Float,
+    availableWidth: Float,
+    availableHeight: Float,
+    out: FloatArray,
+  ): Boolean {
+    val view = nativeViews[id]?.takeIf { it.isAttachedToWindow } ?: return false
+    fun spec(known: Float, available: Float): Int =
+      when {
+        known >= 0 -> View.MeasureSpec.makeMeasureSpec((known * density).roundToInt(), View.MeasureSpec.EXACTLY)
+        available.isFinite() ->
+          View.MeasureSpec.makeMeasureSpec((available * density).roundToInt(), View.MeasureSpec.AT_MOST)
+        else -> View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+      }
+    view.measure(spec(knownWidth, availableWidth), spec(knownHeight, availableHeight))
+    out[0] = view.measuredWidth / density
+    out[1] = view.measuredHeight / density
+    return true
+  }
+
   internal fun embedNative(id: Int, view: View?) {
     if (view == null) nativeViews.remove(id) else nativeViews[id] = view
     embed(id)

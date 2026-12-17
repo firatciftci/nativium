@@ -17,6 +17,22 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     .carets(text, font.pointee, rtl, UnsafeMutableBufferPointer(start: out, count: count))
 }
 
+private let measureView: SnMeasureView = { context, node, knownWidth, knownHeight, availableWidth, availableHeight, out in
+  guard let context, let out else { return false }
+  let owner = Unmanaged<NativiumView>.fromOpaque(context).takeUnretainedValue()
+  let size = MainActor.assumeIsolated {
+    owner.measureEmbedded(
+      node,
+      width: knownWidth >= 0 ? knownWidth : availableWidth,
+      height: knownHeight >= 0 ? knownHeight : availableHeight,
+      isWidthKnown: knownWidth >= 0)
+  }
+  guard let size else { return false }
+  out[0] = Float(size.width)
+  out[1] = Float(size.height)
+  return true
+}
+
 @MainActor
 @_spi(Dev) public final class NativiumView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate,
   UIGestureRecognizerDelegate
@@ -95,6 +111,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     fonts = FontLoader(base: baseURL)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     super.init(frame: .zero)
+    sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     textEngine.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
@@ -255,6 +272,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     engine = nil
     sn_core_free(core)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
+    sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     engine = makeEngine()
     renderer.reset()
     accessibility.reset()
@@ -1289,6 +1307,17 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
 
   func embedded(_ node: UInt32) -> UIView? {
     modules.view(for: node)
+  }
+
+  func measureEmbedded(_ node: UInt32, width: Float, height: Float, isWidthKnown: Bool) -> CGSize? {
+    guard let view = modules.view(for: node) else { return nil }
+    let proposal = CGSize(
+      width: width.isFinite ? CGFloat(width) : .infinity, height: height.isFinite ? CGFloat(height) : .infinity)
+    if let sizing = view as? NativeSizing { return sizing.nativeSize(fitting: proposal) }
+    return view.systemLayoutSizeFitting(
+      CGSize(width: width.isFinite ? CGFloat(width) : 0, height: 0),
+      withHorizontalFittingPriority: isWidthKnown ? .required : .fittingSizeLevel,
+      verticalFittingPriority: .fittingSizeLevel)
   }
 
   public func engineTap(x: Double, y: Double, surface: UInt32) {
