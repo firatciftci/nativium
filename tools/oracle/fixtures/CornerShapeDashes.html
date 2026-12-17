@@ -1,0 +1,30 @@
+<div class="grid" data-pixels>
+  <div class="box dashed" style="corner-shape: squircle"></div>
+  <div class="box dashed" style="corner-shape: bevel"></div>
+  <div class="box dashed" style="corner-shape: scoop"></div>
+  <div class="box dotted" style="corner-shape: squircle"></div>
+  <div class="box dotted" style="corner-shape: bevel"></div>
+  <div class="box dotted" style="corner-shape: notch"></div>
+</div>
+
+<style>
+  html {
+    background: rgb(255 255 255);
+  }
+  .grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px;
+  }
+  .box {
+    width: 60px;
+    height: 36px;
+    border: 5px dashed rgb(30 60 200);
+    border-radius: 14px;
+    background: rgb(250 220 160);
+  }
+  .dotted {
+    border-style: dotted;
+  }
+</style>

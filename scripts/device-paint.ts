@@ -149,9 +149,9 @@ details.marks[open] { anchor-name: --opened; }
 .g > .vt { position: absolute; top: 0; left: 20px; width: 40px; height: 12px; padding: 0; border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(30 60 200); view-transition-name: sn-frame; view-transition-group: contain; }
 .vt b { position: absolute; left: 1px; top: 1px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); view-transition-name: sn-probe; }
 .vt b.moved { left: 24px; top: 4px; width: 14px; height: 7px; background: rgb(30 60 200); }
-.g > .svt { position: absolute; top: 0; left: 66px; width: 40px; height: 12px; padding: 1px; border-width: 2px; border-radius: 3px; }
+.g > .svt { position: absolute; top: 0; left: 66px; width: 40px; height: 8px; padding: 1px; border-radius: 3px; }
 .svt b { position: absolute; left: 3px; top: 3px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); }
-.svt b.moved { left: 26px; top: 6px; width: 14px; height: 7px; background: rgb(30 200 60); }
+.svt b.moved { left: 26px; top: 3px; width: 14px; height: 7px; background: rgb(30 200 60); }
 .g > .live { position: absolute; top: 34px; left: 238px; width: 40px; height: 12px; padding: 0; border: 0; background: rgb(250 220 220); view-transition-name: sn-live; }
 .live b { position: absolute; left: 2px; top: 2px; width: 10px; height: 8px; margin: 0; background: rgb(40 40 40); }
 .live b.moved { left: 28px; }
@@ -228,7 +228,7 @@ details.marks[open] { anchor-name: --opened; }
 .g > .cs { position: absolute; top: 105px; left: 124px; width: 108px; height: 26px; padding: 0; border: 0; background: none; display: grid; grid-template-columns: repeat(4, 24px); grid-auto-rows: 26px; gap: 4px; }
 .cs > * { box-sizing: border-box; background: rgb(30 200 60); border-radius: 8px; }
 .cs .squircle { corner-shape: squircle; border: 3px solid rgb(30 60 200); }
-.cs .bevel { corner-shape: bevel; }
+.cs .bevel { corner-shape: bevel; border: 3px dotted rgb(30 60 200); }
 .cs .scoop { corner-shape: scoop; border: 2px solid rgb(30 60 200); box-shadow: inset 2px 3px 0 rgb(200 40 60); }
 .cs .clip { corner-shape: superellipse(-0.5) squircle; overflow: hidden; }
 .cs .clip i { display: block; width: 30px; height: 30px; margin: -3px; background: rgb(40 40 40); }
@@ -378,6 +378,8 @@ const SETUP = `(() => {
   }));
 })()`;
 const CHROME_TOLERATED = {
+  ".cs":
+    "before 159 applies the contoured border outsets before pixel snapping, so dots around shaped corners land elsewhere",
   ".paged":
     "before 159 marks the last column scroll marker current after the :target probe's fragment navigation, though scrollLeft stays 0",
 };
@@ -387,8 +389,8 @@ const EMULATOR_TOLERATED = { ".imaged": 20, ".mp": 30, ".bio": 16 };
 const ANDROID_TOLERATED = {
   ".rb": [1000, "Chrome on Android rounding"],
   ".il": [160, "Chrome on Android rounding"],
-  ".svt": [100, "unsnapped transition"],
   ".cs": [8, "fractional inset shadow"],
+  ".svt": [40, "snapped moving snapshot"],
 };
 
 const TOLERATED_SHIFT = {

@@ -566,6 +566,17 @@ fn fit([_, _, width, height]: [f32; 4], radii: [f32; 8]) -> [f32; 8] {
 }
 
 pub fn path(rect: [f32; 4], radii: [f32; 8], shapes: [f32; 4], insets: [f32; 4]) -> Vec<Segment> {
+    path_from(rect, radii, shapes, insets, 1)
+}
+
+pub fn path_from(
+    rect: [f32; 4],
+    radii: [f32; 8],
+    shapes: [f32; 4],
+    insets: [f32; 4],
+    first: usize,
+) -> Vec<Segment> {
+    let order: [usize; 4] = std::array::from_fn(|step| (first + step) % 4);
     let radii = fit(rect, radii);
     let curvature = curvatures(radii, shapes);
     let (bounds, target_radii) = inset(rect, radii, insets);
@@ -573,8 +584,8 @@ pub fn path(rect: [f32; 4], radii: [f32; 8], shapes: [f32; 4], insets: [f32; 4])
     let raw = corners(bounds, target_radii, curvature);
     let mut path = Vec::new();
     if insets == [0.0; 4] {
-        path.push(Segment::Move(origin[1].start()));
-        for at in [1, 2, 3, 0] {
+        path.push(Segment::Move(origin[first].start()));
+        for at in order {
             curved(&mut path, &origin[at]);
         }
         path.push(Segment::Close);
@@ -583,7 +594,7 @@ pub fn path(rect: [f32; 4], radii: [f32; 8], shapes: [f32; 4], insets: [f32; 4])
     let [top, right, bottom, left] = insets;
     let edges = [(left, top), (top, right), (right, bottom), (bottom, left)];
     let mut runs: Vec<Vec<Point>> = Vec::new();
-    for at in [1, 2, 3, 0] {
+    for at in order {
         let (inset_start, inset_end) = edges[at];
         let origin = origin[at];
         let target = raw[at];

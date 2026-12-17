@@ -623,14 +623,17 @@ impl Painter<'_> {
                     let dotted = style == 2;
                     if curved {
                         let scale = self.scale;
-                        let (middle, middle_radii) = inset(
-                            outer,
-                            radii,
-                            w.map(|edge| (edge * scale / 2.0).floor() / scale),
-                        );
+                        let halves = w.map(|edge| (edge * scale / 2.0).floor() / scale);
+                        let (middle, middle_radii) = inset(outer, radii, halves);
                         let widest = thickness.max(w[(side + 1) % 4]).max(w[(side + 3) % 4]);
-                        match paint::rounded_dashes(dotted, thickness, middle, middle_radii, scale)
-                        {
+                        let dashes = if contour::is_round(shapes) {
+                            paint::rounded_dashes(dotted, thickness, middle, middle_radii, scale)
+                        } else {
+                            paint::contoured_dashes(
+                                dotted, thickness, outer, radii, shapes, halves, scale,
+                            )
+                        };
+                        match dashes {
                             Some(dashes) if dashes.round => {
                                 let mut dots = PathBuilder::new();
                                 for [x, y] in dashes.pieces.iter().filter_map(|piece| piece.first())
@@ -656,7 +659,7 @@ impl Painter<'_> {
                                         }
                                     }
                                     None => {
-                                        if let Some(path) = rounded(middle, middle_radii) {
+                                        if let Some(path) = shape(halves) {
                                             lines.push_path(&path);
                                         }
                                     }
