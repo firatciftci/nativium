@@ -5740,7 +5740,11 @@ fn media_condition(
         return media_in_parens(input, env, agent).map(|v| v.map(|v| !v));
     }
     let mut result = media_in_parens(input, env, agent)?;
+    let mut joiner: Option<String> = None;
     while let Ok(op) = input.try_parse(|i| i.expect_ident().map(|n| n.to_ascii_lowercase())) {
+        if joiner.as_ref().is_some_and(|joiner| *joiner != op) {
+            return Err(ParseError::custom(()));
+        }
         let next = media_in_parens(input, env, agent)?;
         result = match (op.as_str(), result, next) {
             ("and", Some(false), _) | ("and", _, Some(false)) => Some(false),
@@ -5750,6 +5754,7 @@ fn media_condition(
             ("and" | "or", _, _) => None,
             _ => return Err(ParseError::custom(())),
         };
+        joiner = Some(op);
     }
     Ok(result)
 }
@@ -5762,13 +5767,13 @@ fn media_in_parens(
     input.expect_parenthesis_block()?;
     input.parse_nested_block(|inner| {
         if let Ok(result) = inner.try_parse(|i| {
-            media_feature(i, env, agent)
+            media_condition(i, env, agent)
                 .and_then(|r| i.expect_exhausted().map(|()| r).map_err(Into::into))
         }) {
             return Ok(result);
         }
         if let Ok(result) = inner.try_parse(|i| {
-            media_condition(i, env, agent)
+            media_feature(i, env, agent)
                 .and_then(|r| i.expect_exhausted().map(|()| r).map_err(Into::into))
         }) {
             return Ok(result);
@@ -5779,7 +5784,10 @@ fn media_in_parens(
 }
 
 fn media_query(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
-    if let Ok(result) = input.try_parse(|i| media_condition(i, env, agent)) {
+    if let Ok(result) = input.try_parse(|i| {
+        media_condition(i, env, agent)
+            .and_then(|r| i.expect_exhausted().map(|()| r).map_err(Into::into))
+    }) {
         return Ok(result == Some(true));
     }
     let negate = input.try_parse(|i| i.expect_ident_matching("not")).is_ok();
@@ -5880,7 +5888,12 @@ pub fn media_matches(query: &str, env: &Env) -> bool {
 fn media_list_matches(query: &str, env: &Env, agent: bool) -> bool {
     Parser::new(query)
         .parse_comma_separated(|q| {
-            Ok::<bool, ParseError<()>>(media_query(q, env, agent).unwrap_or(false))
+            let result = q.try_parse(|q| {
+                media_query(q, env, agent)
+                    .and_then(|r| q.expect_exhausted().map(|()| r).map_err(Into::into))
+            });
+            while q.next().is_ok() {}
+            Ok::<bool, ParseError<()>>(result.unwrap_or(false))
         })
         .map(|results| results.into_iter().any(|r| r))
         .unwrap_or(false)
