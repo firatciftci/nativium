@@ -332,8 +332,8 @@ export async function bundleApp(
     path.join(bundle, "main.js"),
     '\n;globalThis[Symbol.for("nativium.started")]?.();\n',
   );
-  for (const [name, family] of Object.entries(PART_FAMILIES))
-    if (!linked.families.includes(family))
+  for (const [name, families] of Object.entries(PART_FAMILIES))
+    if (families.every((family) => !linked.families.includes(family)))
       rmSync(path.join(bundle, PARTS_PATH, `${name}.js`), { force: true });
   if (hasBytecode) compile(bundle);
   writeBundleManifest(bundle, runtimeVersion(linked));

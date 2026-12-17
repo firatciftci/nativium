@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: The counter's size, parts that follow their API family
+
+A release build now leaves out the parts of API families that the app never reaches, as it already did for the WebRTC, Wasm, Web Audio, and MediaRecorder parts. Four new families cover parts that carry no native code: `canvas` (the `<canvas>` element, the 2D and bitmap contexts, `OffscreenCanvas`, `createImageBitmap`, and the other canvas interfaces), `indexeddb` (`indexedDB` and the `IDB*` interfaces), `web-crypto` (`crypto.subtle`, `SubtleCrypto`, and `CryptoKey`), and `xpath` (`document.evaluate`, `createExpression`, and the XPath interfaces). Three more parts now go with existing families: FedCM's public suffix list (`domains`, 0.24 MB) goes with `credentials`, `getUserMedia`'s part goes with `media-capture`, and the MediaSource part goes with `media`, which now also covers `MediaSource`, `ManagedMediaSource`, `SourceBuffer`, and `navigator.mediaCapabilities`.
+
+A part stays in the build when any of its families is linked. The canvas part also stays for `gl` and `webgpu`, because every `<canvas>` element needs it. The WebCrypto part also stays for `push` and `webrtc`, because push decrypts its messages through it and WebRTC makes its certificates with it. When a part is left out, its globals aren't defined, and its first use throws a `NotSupportedError` that names the family to add to `capabilities.include`. In dev, the first use of a canvas, an `indexedDB` call, or an XPath call reports the family to the hub, which warns when the build can't see it. `crypto.subtle` doesn't report, since push reaches it from inside the engine.
+
+Android release APKs now store every `.hbc` file compressed, except `main.hbc`. The host maps only `main.hbc` from the APK; it reads the other scripts (parts, `intl.hbc`, the worker and realm runtimes) into memory through `AppFiles`, so compressing them costs only the time it takes to inflate them on first use. Hermes bytecode deflates to about half its size.
+
+For the counter, the iOS app went from 19.47 MB to 18.81 MB installed, and the arm64 APK went from 20.60 MB to 19.30 MB. The counter now links no families. The rest of the gap to Flutter (13.36 MB and 14.18 MB) is mostly native code: the core and the host make up 11.38 MB of the iOS executable, and `libnativium.so` is 7.89 MB.
+
 ### 2026-12-17: The hub sends a new device the modules of the last session
 
 - On sn-android, a warm cold start of apps/kit loads 1,643 modules. With temporary probes in the dev client, we timed where the JavaScript time goes: compiling module source in Hermes took about 150 ms. The dev server spent under 50 ms in `fetchModule`. The JavaScript thread sat idle for 1.0 to 1.4 s of the 1.7 to 2.1 s from the dev client's start to the first render. The idle time was the import waterfall: the Prefetcher learns a module's imports only when the module arrives, so each level of the graph costs another round trip through `adb reverse`.
