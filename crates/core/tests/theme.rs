@@ -1,8 +1,9 @@
+use nativium_core::ffi::{sn_commit_changes, sn_core_commit};
 use std::ffi::c_void;
 
 use nativium_core::ffi::{
-    SnColor, SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_core_apply, sn_core_changes,
-    sn_core_free, sn_core_new, sn_core_press, sn_core_set_env,
+    SnColor, SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_core_apply, sn_core_free,
+    sn_core_new, sn_core_press, sn_core_set_env,
 };
 use nativium_core::op;
 use nativium_core::tree::BODY;
@@ -119,7 +120,7 @@ struct Rendered {
 impl Rendered {
     fn refresh(&mut self) {
         unsafe {
-            let changes = sn_core_changes(self.core);
+            let changes = sn_commit_changes(sn_core_commit(self.core, true, false));
             for node in std::slice::from_raw_parts(changes.nodes, changes.count) {
                 match self.nodes.iter_mut().find(|known| known.id == node.id) {
                     Some(known) => *known = *node,

@@ -1,3 +1,4 @@
+use nativium_core::ffi::{committed_data, sn_commit_free, sn_core_commit, sn_node_data_paint};
 use nativium_core::layout::Frame;
 use nativium_core::style::Env;
 use nativium_core::text::Ahem;
@@ -86,9 +87,7 @@ impl Builder {
     }
 
     fn ffi(&self) -> *mut nativium_core::ffi::SnCore {
-        use nativium_core::ffi::{
-            SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_changes, sn_core_new,
-        };
+        use nativium_core::ffi::{SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_new};
         extern "C" fn measure(
             _: *mut std::ffi::c_void,
             text: SnStr,
@@ -131,7 +130,7 @@ impl Builder {
                 strings.as_ptr(),
                 strings.len(),
             ));
-            sn_core_changes(core);
+            sn_commit_free(sn_core_commit(core, true, false));
             core
         }
     }
@@ -2812,7 +2811,7 @@ fn svg_filters_cover_foreign_objects_and_html_elements() {
     assert_eq!(alpha(25, 10), 255);
     let host = b.ffi();
     for id in [group, box_] {
-        let paint = unsafe { nativium_core::ffi::sn_core_paint(host, id) };
+        let paint = unsafe { sn_node_data_paint(committed_data(host, id)) };
         let filters = unsafe { std::slice::from_raw_parts(paint.filters, paint.filter_count) };
         assert_eq!(
             filters.iter().map(|filter| filter.kind).collect::<Vec<_>>(),

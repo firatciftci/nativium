@@ -1,13 +1,16 @@
+use nativium_core::ffi::{
+    committed_data, sn_commit_changes, sn_commit_free, sn_commit_node_data,
+    sn_commit_stale_captures, sn_core_commit, sn_node_data_attribute, sn_node_data_clip,
+    sn_node_data_mask, sn_node_data_paint, sn_node_data_release, sn_node_data_svg,
+};
 use std::ffi::c_void;
 
 use nativium_core::ffi::{
     SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_core_a11y_changes, sn_core_a11y_tree,
-    sn_core_animations, sn_core_apply, sn_core_attribute, sn_core_background_color,
-    sn_core_changes, sn_core_clip, sn_core_computed, sn_core_free, sn_core_hit_test,
-    sn_core_hit_test_surface, sn_core_invalidate_fonts, sn_core_mask, sn_core_new, sn_core_paint,
+    sn_core_animations, sn_core_apply, sn_core_background_color, sn_core_computed, sn_core_free,
+    sn_core_hit_test, sn_core_hit_test_surface, sn_core_invalidate_fonts, sn_core_new,
     sn_core_press, sn_core_query, sn_core_rect, sn_core_scroll_size, sn_core_set_env,
-    sn_core_set_scroll, sn_core_set_surface, sn_core_stale_captures, sn_core_svg,
-    sn_core_svg_image, sn_core_tick,
+    sn_core_set_scroll, sn_core_set_surface, sn_core_svg_image, sn_core_tick,
 };
 use nativium_core::op;
 
@@ -100,7 +103,7 @@ fn host_drives_the_core_through_the_c_abi() {
             ffi_strings.len(),
         ));
 
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let button = nodes
             .iter()
@@ -127,17 +130,20 @@ fn host_drives_the_core_through_the_c_abi() {
         assert_eq!(sn_core_hit_test(core, 299.0, 599.0), 0);
 
         sn_core_press(core, 3);
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let pressed = nodes.iter().find(|node| node.id == 2).expect("button");
         assert_eq!(pressed.background.g, 1.0);
         sn_core_press(core, u32::MAX);
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].id, 2);
         assert_eq!(changes.removed_count, 0);
-        assert_eq!(sn_core_changes(core).count, 0);
+        assert_eq!(
+            sn_commit_changes(sn_core_commit(core, true, false)).count,
+            0
+        );
 
         let value = sn_core_computed(core, 2, str_of(strings[3]));
         let value = std::slice::from_raw_parts(value.ptr, value.len);
@@ -151,7 +157,7 @@ fn host_drives_the_core_through_the_c_abi() {
             ffi_strings.as_ptr(),
             ffi_strings.len(),
         ));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         assert!(
             nodes
@@ -224,7 +230,7 @@ fn checkboxes_keep_native_appearance_under_author_borders() {
             ffi_strings.as_ptr(),
             ffi_strings.len(),
         ));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let appearance = |id: u32| {
             nodes
@@ -282,7 +288,7 @@ fn stale_ids_are_ignored_across_the_c_abi() {
             op::NONE,
         ];
         assert!(apply(core, &build, &strings));
-        sn_core_changes(core);
+        sn_commit_free(sn_core_commit(core, true, false));
 
         let teardown = [
             op::SET_ATTR,
@@ -323,7 +329,7 @@ fn stale_ids_are_ignored_across_the_c_abi() {
             0,
         ];
         assert!(apply(core, &late, &strings));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let removed = std::slice::from_raw_parts(changes.removed, changes.removed_count);
         assert!(removed.contains(&2) && removed.contains(&3));
 
@@ -339,15 +345,18 @@ fn stale_ids_are_ignored_across_the_c_abi() {
             sn_core_press(core, u32::MAX);
             assert_eq!(sn_core_computed(core, id, str_of(strings[5])).len, 0);
             assert_eq!(sn_core_background_color(core, id).a, 0.0);
-            assert_eq!(sn_core_attribute(core, id, str_of(strings[2])).len, 0);
+            assert_eq!(
+                sn_node_data_attribute(committed_data(core, id), str_of(strings[2])).len,
+                0
+            );
             assert_eq!(sn_core_query(core, id, str_of(strings[6])).len, 0);
-            assert_eq!(sn_core_paint(core, id).layer_count, 0);
-            assert_eq!(sn_core_svg(core, id).count, 0);
+            assert_eq!(sn_node_data_paint(committed_data(core, id)).layer_count, 0);
+            assert_eq!(sn_node_data_svg(committed_data(core, id)).count, 0);
             assert_eq!(sn_core_svg_image(core, id, 10.0, 10.0).count, 0);
         }
         sn_core_a11y_tree(core);
         sn_core_a11y_changes(core);
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         assert!(nodes.iter().all(|node| node.id != 2 && node.id != 3));
         sn_core_free(core);
@@ -379,7 +388,7 @@ fn changes_list_a_new_parent_before_its_children() {
             op::NONE,
         ];
         assert!(apply(core, &page, &strings));
-        sn_core_changes(core);
+        sn_commit_free(sn_core_commit(core, true, false));
 
         let checkbox = [
             op::CREATE_ELEMENT,
@@ -416,7 +425,7 @@ fn changes_list_a_new_parent_before_its_children() {
             op::NONE,
         ];
         assert!(apply(core, &checkbox, &strings));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let sent: Vec<u32> = nodes.iter().map(|node| node.id).collect();
         let input = nodes
@@ -695,7 +704,7 @@ fn svg_images_lay_out_and_fit_like_chromium() {
     unsafe {
         let core = sn_core_new((&raw mut calls).cast(), measure, None);
         assert!(apply(core, &words, &strings));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let fitted = |id: u32| {
             nodes
@@ -817,7 +826,7 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
     unsafe {
         let core = sn_core_new((&raw mut calls).cast(), measure, None);
         assert!(apply(core, &words, &strings));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let node = |id: u32| nodes.iter().find(|node| node.id == id).expect("sent");
         assert_eq!(node(2).svg, 0);
@@ -831,7 +840,7 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
         assert!(runs[0].index < node(4).index);
         assert!(node(5).index < runs[1].index);
         assert_eq!([runs[0].x, runs[0].y, runs[0].height], [9.0, 0.0, 11.0]);
-        let drawn = sn_core_svg(core, runs[0].id);
+        let drawn = sn_node_data_svg(committed_data(core, runs[0].id));
         assert_eq!(drawn.key, runs[0].svg);
         let commands = std::slice::from_raw_parts(drawn.commands, drawn.count);
         assert_eq!(commands.len(), 1);
@@ -840,7 +849,7 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
         assert_eq!(hit, 7);
         assert_ne!(node(4).clip, 0);
         assert_eq!(node(5).clip, 0);
-        let clip = sn_core_clip(core, 4);
+        let clip = sn_node_data_clip(committed_data(core, 4));
         assert_eq!(
             std::slice::from_raw_parts(clip.levels, clip.level_count),
             [1]
@@ -853,8 +862,8 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
         assert_eq!(path.transform, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
         assert_ne!(node(4).mask, 0);
         assert_eq!(node(5).mask, 0);
-        assert_eq!(sn_core_mask(core, 5).width, 0);
-        let mask = sn_core_mask(core, 4);
+        assert_eq!(sn_node_data_mask(committed_data(core, 5)).width, 0);
+        let mask = sn_node_data_mask(committed_data(core, 4));
         assert_eq!(
             mask.rect.map(|value| (value * 10.0).round()),
             [-50.0, -50.0, 550.0, 550.0]
@@ -925,7 +934,7 @@ fn boxes_snap_to_device_pixels_from_their_exact_position() {
             op::NONE,
         ];
         assert!(apply(core, &page, &strings));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let device = |id: u32| {
             let node = nodes.iter().find(|node| node.id == id).expect("sent");
@@ -1002,7 +1011,7 @@ fn column_fragments_snap_from_their_exact_position() {
             op::NONE,
         ];
         assert!(apply(core, &page, &strings));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let mut columns: Vec<[f32; 2]> = nodes
             .iter()
@@ -1064,7 +1073,7 @@ fn groove_and_double_borders_pick_their_style_in_device_pixels() {
             ]);
         }
         assert!(apply(core, &page, &strings));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let style = |id: u32| {
             nodes
@@ -1124,20 +1133,21 @@ fn a_live_capture_goes_stale_when_a_wrapped_inline_inside_it_changes() {
             op::NONE,
         ];
         assert!(apply(core, &build, &strings));
-        sn_core_changes(core);
+        sn_commit_free(sn_core_commit(core, true, false));
         for step in ["transitionBegin", "transitionCapture", "transitionStart"] {
             let body = format!(r#"{{"op":"{step}"}}"#);
             sn_core_animations(core, str_of(&body));
         }
-        sn_core_changes(core);
+        sn_commit_free(sn_core_commit(core, true, false));
         sn_core_tick(core, 50.0);
-        sn_core_changes(core);
+        sn_commit_free(sn_core_commit(core, true, false));
         assert!(apply(core, &[op::SET_ATTR, 3, 5, 6], &strings));
         sn_core_tick(core, 66.0);
-        let changes = sn_core_changes(core);
+        let commit = sn_core_commit(core, true, false);
+        let changes = sn_commit_changes(commit);
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         assert!(nodes.iter().any(|node| node.id & 0x8000_0000 != 0));
-        let ids = sn_core_stale_captures(core);
+        let ids = sn_commit_stale_captures(commit);
         assert_eq!(std::slice::from_raw_parts(ids.ptr, ids.len), [2]);
         sn_core_free(core);
     }
@@ -1189,25 +1199,25 @@ fn a_view_transition_refreshes_a_live_capture_only_when_its_element_changes() {
             op::NONE,
         ];
         assert!(apply(core, &build, &strings));
-        sn_core_changes(core);
+        sn_commit_free(sn_core_commit(core, true, false));
         for step in ["transitionBegin", "transitionCapture", "transitionStart"] {
             let body = format!(r#"{{"op":"{step}"}}"#);
             sn_core_animations(core, str_of(&body));
         }
-        sn_core_changes(core);
+        sn_commit_free(sn_core_commit(core, true, false));
         let stale = |core: *mut SnCore| {
-            let ids = sn_core_stale_captures(core);
-            std::slice::from_raw_parts(ids.ptr, ids.len).to_vec()
+            let commit = sn_core_commit(core, true, false);
+            let ids = sn_commit_stale_captures(commit);
+            let out = std::slice::from_raw_parts(ids.ptr, ids.len).to_vec();
+            sn_commit_free(commit);
+            out
         };
         sn_core_tick(core, 50.0);
-        sn_core_changes(core);
         assert_eq!(stale(core), Vec::<u32>::new());
         assert!(apply(core, &[op::SET_ATTR, 3, 5, 6], &strings));
         sn_core_tick(core, 66.0);
-        sn_core_changes(core);
         assert_eq!(stale(core), vec![2]);
         sn_core_tick(core, 83.0);
-        sn_core_changes(core);
         assert_eq!(stale(core), Vec::<u32>::new());
         sn_core_free(core);
     }
@@ -1220,7 +1230,7 @@ struct Reentrant {
 }
 
 unsafe extern "C" fn update(core: *mut SnCore) {
-    unsafe { sn_core_changes(core) };
+    unsafe { sn_commit_changes(sn_core_commit(core, true, false)) };
 }
 
 extern "C" fn reentrant_measure(
@@ -1304,11 +1314,11 @@ fn reenter_from_measure(reenter: unsafe extern "C" fn(*mut SnCore)) {
         ];
         assert!(apply(core, &build, &strings));
         host.reenter = Some(reenter);
-        assert!(sn_core_changes(core).count > 0);
+        assert!(sn_commit_changes(sn_core_commit(core, true, false)).count > 0);
         host.reenter = None;
         let first = host.fonts;
         assert!(first >= 3);
-        sn_core_changes(core);
+        sn_commit_free(sn_core_commit(core, true, false));
         assert!(host.fonts > first);
         sn_core_free(core);
     }
@@ -1322,4 +1332,158 @@ fn a_measure_that_invalidates_fonts_defers_the_reset_until_layout_ends() {
 #[test]
 fn a_measure_that_updates_the_core_skips_the_nested_update() {
     reenter_from_measure(update);
+}
+
+#[test]
+fn a_commit_owns_what_it_points_to_after_the_core_moves_on() {
+    let strings = [
+        "div",
+        "style",
+        "width: 40px; height: 20px; box-shadow: 0 0 4px red; background: linear-gradient(red, blue)",
+        "Hello",
+        "aria-label",
+        "Card",
+        "width: 60px; height: 20px; box-shadow: 0 0 4px red; background: linear-gradient(red, blue)",
+        "left: 0",
+    ];
+    let ffi_strings: Vec<SnStr> = strings.iter().map(|text| str_of(text)).collect();
+    let apply = |core: *mut SnCore, words: &[u32]| unsafe {
+        sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            ffi_strings.as_ptr(),
+            ffi_strings.len(),
+        )
+    };
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
+        assert!(apply(
+            core,
+            &[
+                op::CREATE_ELEMENT,
+                2,
+                0,
+                op::SET_ATTR,
+                2,
+                1,
+                2,
+                op::SET_ATTR,
+                2,
+                4,
+                5,
+                op::CREATE_TEXT,
+                3,
+                3,
+                op::INSERT,
+                2,
+                3,
+                op::NONE,
+                op::INSERT,
+                1,
+                2,
+                op::NONE,
+            ],
+        ));
+        let first = sn_core_commit(core, true, false);
+        let changes = sn_commit_changes(first);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let index = nodes.iter().position(|node| node.id == 2).expect("box");
+        let card = sn_commit_node_data(first, index);
+        let label = sn_node_data_attribute(card, str_of("aria-label"));
+        assert_eq!(std::slice::from_raw_parts(label.ptr, label.len), b"Card");
+        let paint = sn_node_data_paint(card);
+        assert_eq!(paint.shadow_count, 1);
+        assert_eq!(paint.layer_count, 1);
+        assert_eq!(nodes[index].width, 40.0);
+
+        assert!(apply(core, &[op::SET_ATTR, 2, 1, 6, op::SET_ATTR, 2, 4, 7]));
+        let second = sn_core_commit(core, true, false);
+        let moved = std::slice::from_raw_parts(
+            sn_commit_changes(second).nodes,
+            sn_commit_changes(second).count,
+        );
+        assert_eq!(
+            moved.iter().find(|node| node.id == 2).expect("box").width,
+            60.0
+        );
+        assert_eq!(nodes[index].width, 40.0);
+        assert_eq!(
+            std::slice::from_raw_parts(nodes[index].tag.ptr, nodes[index].tag.len),
+            b"div"
+        );
+        sn_commit_free(second);
+        sn_core_free(core);
+
+        assert_eq!(std::slice::from_raw_parts(label.ptr, label.len), b"Card");
+        let layers = std::slice::from_raw_parts(paint.layers, paint.layer_count);
+        assert_eq!(layers[0].stop_count, 2);
+        sn_commit_free(first);
+        assert_eq!(sn_node_data_paint(card).shadow_count, 1);
+        sn_node_data_release(card);
+    }
+}
+
+#[test]
+fn a_commit_shares_the_parts_whose_keys_did_not_change() {
+    let strings = [
+        "div",
+        "style",
+        "width: 40px; height: 20px; box-shadow: 0 0 4px red",
+        "title",
+        "a",
+        "b",
+    ];
+    let ffi_strings: Vec<SnStr> = strings.iter().map(|text| str_of(text)).collect();
+    let apply = |core: *mut SnCore, words: &[u32]| unsafe {
+        sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            ffi_strings.as_ptr(),
+            ffi_strings.len(),
+        )
+    };
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
+        assert!(apply(
+            core,
+            &[
+                op::CREATE_ELEMENT,
+                2,
+                0,
+                op::SET_ATTR,
+                2,
+                1,
+                2,
+                op::SET_ATTR,
+                2,
+                3,
+                4,
+                op::INSERT,
+                1,
+                2,
+                op::NONE,
+            ],
+        ));
+        sn_commit_free(sn_core_commit(core, true, false));
+        let before = sn_node_data_paint(committed_data(core, 2)).shadows;
+        assert!(apply(core, &[op::SET_ATTR, 2, 3, 5]));
+        let commit = sn_core_commit(core, true, false);
+        assert!(
+            std::slice::from_raw_parts(
+                sn_commit_changes(commit).nodes,
+                sn_commit_changes(commit).count
+            )
+            .iter()
+            .any(|node| node.id == 2)
+        );
+        let title = sn_node_data_attribute(committed_data(core, 2), str_of("title"));
+        assert_eq!(std::slice::from_raw_parts(title.ptr, title.len), b"b");
+        assert_eq!(sn_node_data_paint(committed_data(core, 2)).shadows, before);
+        sn_commit_free(commit);
+        sn_core_free(core);
+    }
 }
