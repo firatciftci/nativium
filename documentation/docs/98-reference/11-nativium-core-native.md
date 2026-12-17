@@ -15,6 +15,8 @@ import {
   openPermissionSettings,
   permissionDetails,
   requestPermission,
+  secureStorage,
+  SecureStorage,
   updates,
 } from "@nativium/core/native";
 ```
@@ -122,6 +124,40 @@ export function requestPermission(
   name: string,
   options?: Record<string, unknown>,
 ): Promise<PermissionState>;
+```
+
+<!-- end generated -->
+
+## SecureStorage
+
+The class of `secureStorage`.
+
+<!-- generated: native-SecureStorage -->
+
+```ts
+export class SecureStorage {
+  get supported(): boolean;
+  get authenticationSupported(): boolean;
+  get(key: string, options?: SecureStorageGetOptions): Promise<string | null>;
+  set(
+    key: string,
+    value: string,
+    options?: SecureStorageSetOptions,
+  ): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+```
+
+<!-- end generated -->
+
+## secureStorage
+
+Keeps small secrets, such as tokens and passwords, in the iOS keychain or the Android keystore. With `requireAuthentication`, the user unlocks each value with biometrics when the app reads it. On the web, it keeps values encrypted in IndexedDB (see [secrets](storage#secrets) for details).
+
+<!-- generated: native-secureStorage -->
+
+```ts
+export const secureStorage: SecureStorage;
 ```
 
 <!-- end generated -->
@@ -323,6 +359,30 @@ The state of a permission, as `PermissionStatus.state` reports it.
 
 ```ts
 export type PermissionState = "granted" | "denied" | "prompt";
+```
+
+<!-- end generated -->
+
+### SecureStorageGetOptions
+
+The options of `secureStorage.get()`: `prompt` is the text that the biometric prompt shows when the value needs authentication.
+
+<!-- generated: native-SecureStorageGetOptions -->
+
+```ts
+export type SecureStorageGetOptions = { prompt?: string };
+```
+
+<!-- end generated -->
+
+### SecureStorageSetOptions
+
+The options of `secureStorage.set()`: with `requireAuthentication`, the user has to unlock the value with biometrics each time the app reads it.
+
+<!-- generated: native-SecureStorageSetOptions -->
+
+```ts
+export type SecureStorageSetOptions = { requireAuthentication?: boolean };
 ```
 
 <!-- end generated -->

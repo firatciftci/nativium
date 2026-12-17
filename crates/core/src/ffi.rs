@@ -2360,6 +2360,14 @@ pub unsafe extern "C" fn sn_core_background_color(core: *mut SnCore, id: u32) ->
 }
 
 /// # Safety
+/// `core` must be live. The color is transparent when the document has no opaque theme color.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_theme_color(core: *mut SnCore) -> SnColor {
+    let core = unsafe { &mut *core };
+    core.core.theme_color().unwrap_or(Rgba::TRANSPARENT).into()
+}
+
+/// # Safety
 /// `core` must be live and `name` valid. The result stays valid until the next call on `core`;
 /// its `ptr` is null when the attribute is absent.
 #[unsafe(no_mangle)]

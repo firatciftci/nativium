@@ -1131,6 +1131,7 @@ struct Host {
   std::unordered_set<uint32_t> stale;
   bool syncing = false;
   bool again = false;
+  int32_t sentTheme = 0;
   bool pending = false;
   bool deferred = false;
   std::vector<int32_t> frame;
@@ -1543,7 +1544,9 @@ struct Host {
   }
 
   void deliver() {
-    if (emitted.empty() && removed.empty() && loads.empty() && cancels.empty()) return;
+    int32_t theme = argb(sn_core_theme_color(core));
+    if (emitted.empty() && removed.empty() && loads.empty() && cancels.empty() && theme == sentTheme) return;
+    sentTheme = theme;
     JNIEnv* e = env();
     size_t count = emitted.size();
     frame.assign(count * STRIDE, 0);
@@ -3292,6 +3295,10 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeSvgPixels(JNIEnv
     at += size;
   }
   return out;
+}
+
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeThemeColor(JNIEnv*, jobject, jlong handle) {
+  return argb(sn_core_theme_color(from(handle)->core));
 }
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
