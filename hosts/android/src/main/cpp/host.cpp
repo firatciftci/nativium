@@ -3463,7 +3463,13 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePurge(JNIEnv*, jobject
   Host* host = from(handle);
   host->enter([&] { host->runtime->instrumentation().collectGarbage("memory pressure"); });
   host->workers->purge();
-  mallopt(M_PURGE, 0);
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReturnFreed(JNIEnv*, jobject) {
+  if (mallopt(M_PURGE, 0) == 0) {
+    mallopt(M_DECAY_TIME, 0);
+    mallopt(M_DECAY_TIME, 1);
+  }
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeLoaded(JNIEnv*, jobject, jlong handle, jint id, jint width,
