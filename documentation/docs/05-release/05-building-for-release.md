@@ -109,6 +109,21 @@ adb shell am start -n com.example.todos/dev.nativium.NativiumActivity --es nativ
 
 Don't upload a build with `--driver`, because it also allows connections without encryption.
 
+## Upload to the stores
+
+`nativium submit` uploads the release build to the store through the store's own API, so you don't need Xcode, Transporter, or Play Console for each build.
+
+```sh
+pnpm nativium submit ios --key ~/keys/AuthKey_ABC123DEF4.p8 --issuer 69a6de70-0000-47e3-e053-5b8c7c11a4d1
+pnpm nativium submit android --key ~/keys/play-service-account.json
+```
+
+On iOS, it uploads the signed `.ipa` from `dist/ios/device` to App Store Connect and waits while Apple processes it. Once processing finishes, the build shows up in TestFlight. You need an App Store Connect API key with the App Manager role, which you create under Users and Access > Integrations. Keep the file name that App Store Connect gives it, since the name carries the key ID. You also need the issuer ID, which is shown above the list of keys. The app must already exist under Apps in App Store Connect.
+
+On Android, it uploads the `.aab` from `dist/android` to the internal testing track of Google Play. The key is the JSON key of a Google Cloud service account that you invite to Play Console under Users and permissions, with permission to release to testing tracks. The first upload of a new app still goes through Play Console, which creates the app. If the app has never been published, Google Play keeps the release as a draft that you roll out in Play Console.
+
+To upload a build from somewhere else, name its file after the platform: `nativium submit ios path/to/App.ipa --key ...`.
+
 ## Store privacy answers
 
 Apple asks what data your app collects in the App Privacy section of App Store Connect, and Google asks the same question in the Data safety form of Play Console. For each release build, `nativium build` writes a draft of those answers (`privacy.md` in `dist/ios` or `dist/android`) from the web APIs that your app's code calls. For each API that reads personal data, such as `navigator.geolocation` or `getUserMedia()`, the draft lists the store's data types and the lines that call it. Because the stores only ask about data that leaves the device, keep the data types that your app sends to a server and answer the rest of the form yourself.
