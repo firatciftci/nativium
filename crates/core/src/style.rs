@@ -6208,6 +6208,7 @@ pub struct Styler {
     first_line: bool,
     first_line_only: std::cell::Cell<bool>,
     first_letter_only: std::cell::Cell<bool>,
+    backdrop_only: std::cell::Cell<bool>,
     columns: bool,
     highlight_refs: VarRefs,
     font_generation: u32,
@@ -7003,6 +7004,7 @@ impl Styler {
             first_line: false,
             first_line_only: std::cell::Cell::new(false),
             first_letter_only: std::cell::Cell::new(false),
+            backdrop_only: std::cell::Cell::new(false),
             columns: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
@@ -8068,12 +8070,14 @@ impl Styler {
     ) -> Option<ComputedStyle> {
         let mut matched: Vec<Matched> = Vec::new();
         self.collect(lookup, id, Some(pseudo), None, false, &mut matched);
-        if matched.is_empty() && pseudo != PseudoElement::Marker {
+        if matched.is_empty() && !matches!(pseudo, PseudoElement::Marker | PseudoElement::Backdrop)
+        {
             return None;
         }
         self.first_line_only.set(pseudo == PseudoElement::FirstLine);
         self.first_letter_only
             .set(pseudo == PseudoElement::FirstLetter);
+        self.backdrop_only.set(pseudo == PseudoElement::Backdrop);
         let (style, _) = self.resolve(
             lookup,
             id,
@@ -8086,6 +8090,7 @@ impl Styler {
         );
         self.first_line_only.set(false);
         self.first_letter_only.set(false);
+        self.backdrop_only.set(false);
         Some(style)
     }
 
@@ -8913,6 +8918,11 @@ impl Styler {
                     style.overflow_auto[axis] = true;
                 }
             }
+        }
+        if self.backdrop_only.get()
+            && matches!(style.position, Position::Static | Position::Relative)
+        {
+            style.position = Position::Absolute;
         }
         let is_out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
         if is_out_of_flow {
