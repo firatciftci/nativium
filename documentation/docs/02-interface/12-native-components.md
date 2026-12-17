@@ -8,12 +8,13 @@ title: Native components
 pnpm add @nativium/ui
 ```
 
-Import the elements you use, and the stylesheet that hides them until they're defined:
+Import the elements you use, along with the stylesheet that hides them until they're defined. If you want the plain look on the web (a border, the page's colors, and some padding), import the baseline stylesheet too.
 
 ```ts
 import "@nativium/ui/dialog";
 import "@nativium/ui/menu";
 import "@nativium/ui/elements.css";
+import "@nativium/ui/baseline.css";
 ```
 
 `@nativium/ui` on its own defines all of them.
@@ -27,7 +28,7 @@ import "@nativium/ui/elements.css";
 | `<nv-popover>`, `<nv-tooltip>`, `<nv-link-preview>` | a popover            | a popup window  | a popover                                |
 | `<nv-combobox>`                                     | a popover            | a popover       | a popover                                |
 
-You style each element with your own classes. The platform draws the container, with its corners and shadow, and the dim behind it. The element's background color fills the container, but its own position, margins, borders, and shadow don't apply.
+You style each element with your own classes; they win over the baseline because its selectors have no specificity. If you leave the baseline out, the elements keep their behavior and draw nothing of their own. The platform draws the container, with its corners and shadow, and the dim behind it. The element's background color fills the container, but its own position, margins, borders, and shadow don't apply. You style the pieces inside an element, such as the sheet's handle, with `::part()` (for example, `nv-sheet::part(handle)`).
 
 ## Dialogs and sheets
 

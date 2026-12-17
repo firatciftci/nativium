@@ -8,8 +8,6 @@ const STYLE = `
   width: 100%;
   max-width: 100%;
   max-height: calc(100% - 2em);
-  border: none;
-  border-radius: 12px 12px 0 0;
   box-sizing: border-box;
 }
 dialog {
@@ -28,9 +26,6 @@ dialog.dragging {
   height: 5px;
   margin: -0.5em auto 0.5em;
   padding: 0.5em 2em;
-  background: currentColor content-box;
-  border-radius: 999px;
-  opacity: 0.3;
   touch-action: none;
   cursor: grab;
 }

@@ -1,0 +1,35 @@
+:where(
+  nv-dialog,
+  nv-alert-dialog,
+  nv-sheet,
+  nv-popover,
+  nv-tooltip,
+  nv-link-preview,
+  nv-menu,
+  nv-select,
+  nv-combobox
+) {
+  border: solid;
+  background-color: Canvas;
+  color: CanvasText;
+  padding: 0.25em;
+}
+
+:where(nv-dialog, nv-alert-dialog, nv-sheet) {
+  padding: 1em;
+}
+
+:where(nv-sheet) {
+  border: none;
+  border-radius: 12px 12px 0 0;
+}
+
+:where(nv-sheet)::part(handle) {
+  background: currentColor content-box;
+  border-radius: 999px;
+  opacity: 0.3;
+}
+
+:where(nv-menu, nv-select, nv-combobox) {
+  min-width: 8rem;
+}

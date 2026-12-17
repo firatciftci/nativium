@@ -9,10 +9,6 @@ const STYLE = `
   height: fit-content;
   max-width: calc(100% - 6px - 2em);
   max-height: calc(100% - 6px - 2em);
-  padding: 1em;
-  border: solid;
-  background-color: Canvas;
-  color: CanvasText;
   overflow: auto;
 }
 dialog {
