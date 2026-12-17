@@ -20,15 +20,18 @@ final class PopoverView: UIView, NvPopoverViewSpec, NativeFrameObserver, NativeP
     let next = PresentationProps(
       kind: "popover", haptic: props.haptic, anchor: props.anchor, side: props.side, sideOffset: props.sideOffset)
     if let presentation {
-      presentation.update(next)
+      if props.presented { presentation.update(next) } else { presentation.dismiss() }
       return
     }
-    guard let surface = props.content else { return }
+    guard props.presented, let surface = props.content else { return }
     let events = events
     presentation = Presentation(
       surface: surface, props: next, object: events.instance,
       onRequest: { reason in events.dismissRequest(PopoverRequest(reason: reason)) ?? true },
-      onDismissed: { events.dismissed() })
+      onDismissed: { [weak self] in
+        self?.close()
+        events.dismissed()
+      })
   }
 
   func nativeFrame() {
@@ -38,10 +41,6 @@ final class PopoverView: UIView, NvPopoverViewSpec, NativeFrameObserver, NativeP
   func close() {
     presentation?.destroy()
     presentation = nil
-  }
-
-  func dismiss() {
-    presentation?.dismiss()
   }
 
   func userDismiss(reason: String) -> Bool {

@@ -1,5 +1,4 @@
-import type { ClosedBy } from "./dialog.ts";
-import type { Overlay, OverlayProps } from "./present/overlay.ts";
+import type { ClosedBy, Presentation } from "./dialog.ts";
 import { NvDialog } from "./dialog.ts";
 import { adopt, define } from "./element.ts";
 
@@ -55,13 +54,15 @@ function pixelsOf(detent: Detent): number {
 }
 
 export class NvSheet extends NvDialog {
-  static override readonly observedAttributes = [
-    ...NvDialog.observedAttributes,
-    "snap-points",
-    "snap-point",
-    "modal",
-    "backdrop-from",
-  ];
+  static override get observedAttributes(): Array<string> {
+    return [
+      ...super.observedAttributes,
+      "snap-points",
+      "snap-point",
+      "modal",
+      "backdrop-from",
+    ];
+  }
 
   #drag: {
     y: number;
@@ -70,7 +71,7 @@ export class NvSheet extends NvDialog {
     samples: Array<{ y: number; time: number }>;
   } | null = null;
 
-  protected override readonly kind: Overlay["name"] = "sheet";
+  protected override readonly kind = "sheet";
 
   constructor() {
     super();
@@ -201,7 +202,7 @@ export class NvSheet extends NvDialog {
     return this.getAttribute("modal") !== "false";
   }
 
-  protected override props(): OverlayProps {
+  protected override presentation(): Presentation {
     const points = this.#points();
     return {
       detents: points.map((point) => detentOf(point)),
@@ -223,9 +224,9 @@ export class NvSheet extends NvDialog {
     this.#snap(index);
   }
 
-  protected override updated(): void {
+  protected override updated(name: string | null): void {
     this.#layout();
-    super.updated();
+    super.updated(name);
   }
 }
 

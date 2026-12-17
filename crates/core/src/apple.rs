@@ -272,6 +272,10 @@ const TEXT_STYLES: [(&str, &str, u16, [u8; 12]); 17] = [
     ),
 ];
 
+pub(crate) fn is_ios() -> bool {
+    IOS.get()
+}
+
 pub(crate) fn set_env(env: &crate::style::Env) {
     IOS.set(env.profile == crate::style::Profile::Ios);
     MORE_CONTRAST.set(env.more_contrast);

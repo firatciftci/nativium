@@ -27,13 +27,17 @@ class DialogView(context: Context, private val events: NvDialogEvents) : View(co
       )
     val current = presentation
     if (current != null) {
-      current.update(next)
+      if (props.presented) current.update(next) else current.close()
       return
     }
+    if (!props.presented) return
     val surface = props.content ?: return
     val events = events
     val request = { reason: String -> events.dismissRequest(DialogRequest(reason)) ?: true }
-    val dismissed = { events.dismissed() }
+    val dismissed = {
+      close()
+      events.dismissed()
+    }
     presentation =
       if (props.kind == "sheet") {
         Sheet(surface, next, events.instance, request, dismissed) { events.detent(DialogDetentChange(it)) }
@@ -49,10 +53,6 @@ class DialogView(context: Context, private val events: NvDialogEvents) : View(co
   override fun close() {
     presentation?.destroy()
     presentation = null
-  }
-
-  override fun dismiss() {
-    presentation?.close()
   }
 
   override fun userDismiss(reason: String): Boolean = presentation?.userDismiss(reason) ?: false

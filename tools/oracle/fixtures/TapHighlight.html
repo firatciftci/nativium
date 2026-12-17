@@ -1,0 +1,71 @@
+<div class="row"><a class="link" href="#a">XXX</a></div>
+<div class="row narrow"><a class="wrapped" href="#b">XXXX XXXX XXXX</a></div>
+<div class="row"><div class="pointer">XX</div></div>
+<div class="row"><div class="outer"><span class="inner">XX</span> X</div></div>
+<div class="row"><div class="listened" onclick="void 0">XX</div></div>
+<div class="row"><a class="nested" href="#c">X<b>X</b>X</a></div>
+<div class="row"><input class="field" /></div>
+<div class="row"><a class="contained" href="#g">X<span>X</span></a></div>
+<div class="row"><div class="stop"><div class="pointer inside">XX</div></div></div>
+<div class="row"><a class="clear" href="#d">XX</a></div>
+<div class="row"><a class="tinted" href="#e">XX</a></div>
+<div class="row"><button class="button">XX</button></div>
+<div class="row"><a class="block" href="#f">XX<span class="spill">XXXXX</span></a></div>
+<div class="row"><div class="rounded">XX</div></div>
+
+<style>
+  body {
+    margin: 0;
+    font: 10px/10px Ahem;
+    color: black;
+  }
+  a {
+    color: black;
+  }
+  .row {
+    height: 30px;
+    padding: 5px 10px;
+  }
+  .narrow {
+    width: 45px;
+  }
+  .pointer,
+  .outer,
+  .inner,
+  .rounded {
+    cursor: pointer;
+    width: 40px;
+  }
+  .stop {
+    cursor: default;
+  }
+  .clear {
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tinted {
+    -webkit-tap-highlight-color: rgba(255, 0, 0, 0.5);
+  }
+  .button {
+    appearance: none;
+    border: 0;
+    padding: 0;
+    background: none;
+    font: inherit;
+  }
+  .field {
+    appearance: none;
+    border: 1px solid black;
+    background: white;
+    outline: none;
+    caret-color: transparent;
+  }
+  .contained,
+  .block {
+    display: block;
+    width: 20px;
+  }
+  .rounded {
+    border-radius: 8px;
+    padding: 3px;
+  }
+</style>

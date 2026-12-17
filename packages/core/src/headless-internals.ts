@@ -65,6 +65,7 @@ export type NativeCore = {
   fragments: (id: number) => Array<number>;
   hitTest: (x: number, y: number) => number | null;
   hitTestSurface: (surface: number, x: number, y: number) => number | null;
+  tapHighlight: (id: number) => Array<number>;
   resizeBegin: (x: number, y: number, surface?: number) => number | null;
   resizeMove: (x: number, y: number) => Array<number>;
   paintLayers: () => Array<number>;

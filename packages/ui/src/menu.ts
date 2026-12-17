@@ -1,6 +1,13 @@
-import { attachMenu } from "#present";
-import type { MenuView } from "./present/overlay.ts";
+import type {
+  Menu,
+  MenuItem,
+  PresentedView,
+} from "@nativium/core/internal/native";
+import type { ViewProps } from "@nativium/core/native";
+import { menuItems, MenuView, raiseView, trackView } from "#platform";
 import { adopt, Base, BOX, define, forward, upgrade } from "./element.ts";
+import { entries, find } from "./menu-entries.ts";
+import { NativeElement } from "./native-element.ts";
 
 const STYLE = `
 :host {
@@ -30,16 +37,20 @@ function isEnabled(item: HTMLElement): boolean {
   return !item.hasAttribute("disabled");
 }
 
-export class NvMenu extends Base {
-  static readonly observedAttributes: Array<string> = [
-    "open",
-    "for",
-    "context",
-  ];
+export class NvMenu extends NativeElement<Menu> {
+  static override readonly view = MenuView;
+  static override readonly presents = true;
+
+  static override get observedAttributes(): Array<string> {
+    return [...super.observedAttributes, "open", "for", "context"];
+  }
 
   readonly #surface: HTMLElement;
   #anchor: HTMLElement | null = null;
-  #native: MenuView | null = null;
+  #isShown = false;
+  #isMounted = false;
+  #tracked: PresentedView | null = null;
+  #untrack: (() => void) | null = null;
   #listeners: Array<[string, (event: Event) => void]> = [];
   #timer: ReturnType<typeof setTimeout> | null = null;
   #isLongPressed = false;
@@ -48,7 +59,8 @@ export class NvMenu extends Base {
 
   constructor() {
     super();
-    const root = this.attachShadow({ mode: "open" });
+    const root = this.shadowRoot;
+    if (root == null) throw new Error("the element has no shadow root");
     adopt(root, STYLE);
     this.#surface = document.createElement("div");
     this.#surface.part.add("menu");
@@ -88,11 +100,59 @@ export class NvMenu extends Base {
     this.#isReflecting = false;
   }
 
+  #isNativeMenu(): boolean {
+    return (
+      this.#anchor != null &&
+      !Object.hasOwn(this.dataset, "sub") &&
+      this.isNative
+    );
+  }
+
+  #items(): Array<MenuItem> {
+    return menuItems(entries(this, (item) => this.checked(item)));
+  }
+
+  #raise(): void {
+    if (this.#tracked != null) raiseView(this.#tracked);
+  }
+
+  #track(): void {
+    this.#untrack?.();
+    this.#untrack = null;
+    this.#tracked = null;
+    const anchor = this.#anchor;
+    if (anchor == null || !this.#isNativeMenu()) return;
+    this.#tracked = {
+      name: "menu",
+      surface: null,
+      anchor,
+      mode: this.mode(),
+      isOpen: () => this.#isShown,
+      userDismiss: () => this.methods?.userDismiss() ?? false,
+      userOpen: () => {
+        this.methods?.userOpen();
+      },
+      userSelect: (id, title) => {
+        this.methods?.userSelect(id, title);
+      },
+    };
+    this.#untrack = trackView(this.#tracked);
+  }
+
+  #closed(): void {
+    this.#isShown = false;
+    this.#reflect(false);
+  }
+
   #sync(): void {
     if (!this.isConnected) return;
-    if (this.#native != null) {
-      if (this.open) this.#native.show();
-      else this.#native.hide();
+    if (this.#isNativeMenu()) {
+      if (this.open === this.#isShown) return;
+      this.#isShown = this.open;
+      if (this.open) {
+        this.#raise();
+        this.methods?.show(this.#items());
+      } else this.methods?.dismiss();
       return;
     }
     const isShown = this.#surface.matches(":popover-open");
@@ -141,7 +201,7 @@ export class NvMenu extends Base {
         ?.show();
       return;
     }
-    if (event.defaultPrevented || this.#native != null || this.#select(item))
+    if (event.defaultPrevented || this.#isNativeMenu() || this.#select(item))
       return;
     this.close();
     for (
@@ -217,8 +277,6 @@ export class NvMenu extends Base {
     for (const [type, listener] of this.#listeners)
       this.#anchor?.removeEventListener(type, listener, true);
     this.#listeners = [];
-    this.#native?.destroy();
-    this.#native = null;
     const parent = this.parentElement;
     const isSub = parent?.localName === "nv-submenu";
     this.toggleAttribute("data-sub", isSub);
@@ -229,28 +287,16 @@ export class NvMenu extends Base {
       : id == null || !(root instanceof Document || root instanceof ShadowRoot)
         ? null
         : root.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+    this.refresh();
+    if (this.#isMounted) this.#track();
     const anchor = this.#anchor;
     if (anchor == null || !this.isConnected) return;
     if (isSub) {
       anchor.setAttribute("aria-haspopup", "menu");
       return;
     }
-    const mode = this.mode();
-    const isContext = mode === "context";
+    const isContext = this.mode() === "context";
     if (!isContext) anchor.setAttribute("aria-haspopup", this.popup());
-    this.#native = attachMenu({
-      anchor,
-      mode,
-      root: this,
-      isChecked: (item) => this.checked(item),
-      select: (item) => this.#choose(item),
-      opened: () => {
-        this.#reflect(true);
-      },
-      closed: () => {
-        this.#reflect(false);
-      },
-    });
     const on = (type: string, listener: (event: Event) => void): void => {
       anchor.addEventListener(type, listener, { capture: true });
       this.#listeners.push([type, listener]);
@@ -259,7 +305,7 @@ export class NvMenu extends Base {
       this.#pressedOpen = this.open;
       if (
         !isContext ||
-        this.#native != null ||
+        this.#isNativeMenu() ||
         !(event instanceof PointerEvent) ||
         event.pointerType === "mouse"
       )
@@ -341,25 +387,76 @@ export class NvMenu extends Base {
     return item.hasAttribute("keepopen");
   }
 
-  connectedCallback(): void {
+  protected override viewProps(): Partial<ViewProps<Menu>> {
+    return {
+      anchor: Object.hasOwn(this.dataset, "sub") ? null : this.#anchor,
+      mode: this.mode(),
+      onrequest: () => {
+        this.#isShown = true;
+        this.#raise();
+        this.#reflect(true);
+        return this.#items();
+      },
+      onselect: ({ id }) => {
+        const element = find(this, id);
+        if (element != null && this.#choose(element))
+          return { keep: true, items: this.#items() };
+        this.#closed();
+        return { keep: false, items: [] };
+      },
+      ondismissed: () => {
+        this.#closed();
+      },
+    };
+  }
+
+  protected override updated(name: string | null): void {
+    if (name != null) return;
+    this.#isMounted = this.isNative;
+    this.#track();
+    if (!this.#isNativeMenu()) this.#isShown = false;
+  }
+
+  override connectedCallback(): void {
     upgrade(this, ["open"]);
+    super.connectedCallback();
     this.#surface.popover = "auto";
     this.#bind();
     this.#sync();
   }
 
-  disconnectedCallback(): void {
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#isMounted = false;
+    this.#untrack?.();
+    this.#untrack = null;
+    this.#tracked = null;
+    this.#isShown = false;
     this.#cancel();
     for (const [type, listener] of this.#listeners)
       this.#anchor?.removeEventListener(type, listener, true);
     this.#listeners = [];
-    this.#native?.destroy();
-    this.#native = null;
   }
 
-  attributeChangedCallback(name: string): void {
-    if (name !== "open") this.#bind();
-    else if (!this.#isReflecting) this.#sync();
+  override attributeChangedCallback(
+    name: string,
+    previous: string | null,
+    next: string | null,
+  ): void {
+    switch (name) {
+      case "open": {
+        if (!this.#isReflecting) this.#sync();
+        break;
+      }
+      case "for":
+      case "context": {
+        this.#bind();
+        break;
+      }
+      default: {
+        super.attributeChangedCallback(name, previous, next);
+      }
+    }
   }
 
   get open(): boolean {

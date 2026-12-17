@@ -5,9 +5,10 @@ export interface PopoverRequest {
   reason: string;
 }
 
-/** Presents a popover next to its anchor with the platform's own presentation. */
+/** Presents a popover next to its anchor with the platform's own presentation while `presented` is true, and dismisses it with its animation when `presented` turns false. */
 export interface NvPopover {
   props: {
+    presented: boolean;
     content: HTMLElement | null;
     anchor: Element | null;
     side: string;
@@ -21,8 +22,6 @@ export interface NvPopover {
     dismissed: Event<void>;
   };
   methods: {
-    /** Dismisses the popover with its animation. */
-    dismiss(): void;
     /** Acts out a user's dismissal for the driver, asking the page first. */
     userDismiss(reason: string): boolean;
   };
