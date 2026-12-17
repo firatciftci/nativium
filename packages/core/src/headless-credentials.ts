@@ -111,6 +111,15 @@ export class HeadlessCredentials {
 
   hasSmsBackend = true;
 
+  google: (request: {
+    clientId: string;
+    nonce: string;
+    isAutoSelect: boolean;
+    isAuthorizedOnly: boolean;
+  }) => Promise<string> = async () => {
+    throw new DOMException("No Google account is signed in.", "NetworkError");
+  };
+
   private async create(request: Request): Promise<string> {
     const { publicKey } = request;
     const rpId = publicKey.rp?.id ?? "";
@@ -262,6 +271,12 @@ export class HeadlessCredentials {
         this.create(JSON.parse(request) as Request),
       get: async (request: string) => this.get(JSON.parse(request) as Request),
       cancel: () => {},
+      googleIdToken: async (
+        clientId: string,
+        nonce: string,
+        isAutoSelect: boolean,
+        isAuthorizedOnly: boolean,
+      ) => this.google({ clientId, nonce, isAutoSelect, isAuthorizedOnly }),
       receiveOtp: async () => {
         if (!this.hasSmsBackend) return { status: "unavailable", message: "" };
         return new Promise((resolve) => {

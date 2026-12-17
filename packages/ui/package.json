@@ -51,8 +51,17 @@
     }
   },
   "files": [
+    "android",
+    "ios",
     "src"
   ],
+  "nativium": {
+    "android": {
+      "dependencies": [
+        "com.google.android.material:material:1.14.0"
+      ]
+    }
+  },
   "publishConfig": {
     "directory": "dist",
     "linkDirectory": false

@@ -2846,6 +2846,10 @@ impl Core {
         }
     }
 
+    pub fn is_updating(&self) -> bool {
+        self.updating
+    }
+
     pub fn frame_update(&mut self) {
         let framing = std::mem::replace(&mut self.framing, true);
         self.update();
@@ -4781,6 +4785,12 @@ impl Core {
 
     pub fn take_changes(&mut self) -> Changes {
         self.frame_update();
+        for _ in 0..3 {
+            if !self.dirty {
+                break;
+            }
+            self.frame_update();
+        }
         if self.changes.layout
             || !self.changes.moved.is_empty()
             || !self.changes.inserted.is_empty()

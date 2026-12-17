@@ -1,67 +1,118 @@
-import { NativeView, nodeIdOf } from "@nativium/core/internal/native";
+import type { PresentedView } from "@nativium/core/internal/native";
+import type { ViewProps } from "@nativium/core/native";
+import { mountView, trackView } from "@nativium/core/internal/native";
+import type { NvDialog } from "./dialog.native.ts";
 import type { Overlay, Present, Presented } from "./overlay.ts";
+import type { NvPopover } from "./popover.native.ts";
+import DialogView from "./dialog.native.ts";
+import PopoverView from "./popover.native.ts";
 
 const FALLBACK = 1000;
 
-function propsOf(overlay: Overlay): Record<string, unknown> {
-  const props: Record<string, unknown> = { surface: nodeIdOf(overlay.surface) };
-  for (const [name, value] of Object.entries(overlay.props()))
-    props[name] = (typeof value === "object" ? nodeIdOf(value) : null) ?? value;
-  return props;
+type Mounted = {
+  methods: { dismiss: () => void; userDismiss: (reason: string) => boolean };
+  update: () => void;
+  close: () => void;
+};
+
+type Handlers = {
+  ondismissrequest: (detail: { reason: string }) => boolean;
+  ondismissed: () => void;
+};
+
+function mount(overlay: Overlay, handlers: Handlers): Mounted | null {
+  if (overlay.name === "popover") {
+    const props = (): ViewProps<NvPopover> => {
+      const each = overlay.props();
+      return {
+        content: overlay.surface,
+        anchor: each.anchor ?? null,
+        side: each.side ?? "bottom",
+        align: each.align ?? "center",
+        sideOffset: each.sideOffset ?? 0,
+        alignOffset: each.alignOffset ?? 0,
+        haptic: each.haptic === true,
+        ...handlers,
+      };
+    };
+    const view = mountView(PopoverView, overlay.host, props());
+    return view == null
+      ? null
+      : { ...view, update: () => view.update(props()) };
+  }
+  const props = (): ViewProps<NvDialog> => {
+    const each = overlay.props();
+    return {
+      kind: overlay.name,
+      content: overlay.surface,
+      detents: each.detents ?? [],
+      selected: each.selected ?? -1,
+      fade: each.fade ?? 0,
+      grabber: each.grabber === true,
+      modal: each.modal !== false,
+      dismissible: each.dismissible !== false,
+      backdrop: each.backdrop ?? [],
+      ondetent: (detail: { index: number }) => overlay.detent?.(detail.index),
+      ...handlers,
+    };
+  };
+  const view = mountView(DialogView, overlay.host, props());
+  return view == null ? null : { ...view, update: () => view.update(props()) };
 }
 
-function open(overlay: Overlay): Presented {
+function open(overlay: Overlay): Presented | null {
   const { surface } = overlay;
   surface.dataset.nativiumSurface =
     overlay.name === "alert" || overlay.name === "popover" ? "fit" : "fill";
   let isRequested = false;
+  let isOpen = true;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let isDone = false;
-  const views: Array<NativeView> = [];
-  const finish = (): void => {
-    if (isDone) return;
-    isDone = true;
+  let view: Mounted | null = null;
+  let untrack: (() => void) | null = null;
+  const close = (): void => {
+    isOpen = false;
     if (timer != null) clearTimeout(timer);
-    for (const view of views) view.destroy();
+    untrack?.();
+    view?.close();
+    view = null;
     delete surface.dataset.nativiumSurface;
+  };
+  const finish = (): void => {
+    if (!isOpen) return;
+    close();
     overlay.dismissed();
   };
-  const view = new NativeView(
-    overlay.name,
-    propsOf(overlay),
-    (type, detail) => {
-      switch (type) {
-        case "dismiss-request": {
-          isRequested = true;
-          isRequested = overlay.request(String(detail.reason ?? "outside"));
-          return isRequested;
-        }
-        case "dismissed": {
-          finish();
-          return null;
-        }
-        default: {
-          return overlay.event?.(type, detail) ?? null;
-        }
-      }
+  view = mount(overlay, {
+    ondismissrequest: ({ reason }) => {
+      isRequested = true;
+      isRequested = overlay.request(reason);
+      return isRequested;
     },
-  );
-  views.push(view);
+    ondismissed: finish,
+  });
+  if (view == null) {
+    delete surface.dataset.nativiumSurface;
+    return null;
+  }
+  const tracked: PresentedView = {
+    name: overlay.name,
+    surface,
+    anchor: overlay.props().anchor ?? null,
+    mode: null,
+    isOpen: () => isOpen,
+    userDismiss: (reason) => view?.methods.userDismiss(reason) ?? false,
+  };
+  untrack = trackView(tracked);
   return {
     update: () => {
-      if (!isDone) view.update(propsOf(overlay));
+      if (isOpen) view?.update();
     },
     dismiss: () => {
-      if (isDone || isRequested || timer != null) return;
-      view.call("dismiss");
+      if (!isOpen || isRequested || timer != null) return;
+      view?.methods.dismiss();
       timer = setTimeout(finish, FALLBACK);
     },
-    destroy: () => {
-      isDone = true;
-      if (timer != null) clearTimeout(timer);
-      view.destroy();
-      delete surface.dataset.nativiumSurface;
-    },
+    destroy: close,
   };
 }
 

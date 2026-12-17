@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { documentSource } from "#document-markup";
 import {
   documentHeaders,
+  documentPolicy,
   isCrossOriginIsolated,
   reportingEndpoints,
   securityPolicies,
@@ -255,6 +256,21 @@ it("declares the document's reporting endpoints from the config and integrations
     reportingEndpoints(documentHeaders(config("serve", {}, {}, [integration]))),
   ).toBe('crash-reporting="https://r.example/c"');
   expect(reportingEndpoints(documentHeaders(config("serve", {}, {})))).toBe("");
+});
+
+it("declares the document policy from the config", () => {
+  expect(
+    documentPolicy(
+      documentHeaders(
+        config(
+          "build",
+          {},
+          { "Document-Policy": "include-js-call-stacks-in-crash-reports" },
+        ),
+      ),
+    ),
+  ).toBe("include-js-call-stacks-in-crash-reports");
+  expect(documentPolicy(documentHeaders(config("serve", {}, {})))).toBe("");
 });
 
 it("keeps a font shorthand before the font longhands that follow it when lowering", () => {

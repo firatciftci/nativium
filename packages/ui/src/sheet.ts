@@ -1,5 +1,5 @@
 import type { ClosedBy } from "./dialog.ts";
-import type { Overlay } from "./present/overlay.ts";
+import type { Overlay, OverlayProps } from "./present/overlay.ts";
 import { NvDialog } from "./dialog.ts";
 import { adopt, define } from "./element.ts";
 
@@ -201,7 +201,7 @@ export class NvSheet extends NvDialog {
     return this.getAttribute("modal") !== "false";
   }
 
-  protected override props(): Record<string, unknown> {
+  protected override props(): OverlayProps {
     const points = this.#points();
     return {
       detents: points.map((point) => detentOf(point)),
@@ -219,13 +219,8 @@ export class NvSheet extends NvDialog {
     };
   }
 
-  protected override nativeEvent(
-    type: string,
-    detail: Record<string, unknown>,
-  ): unknown {
-    if (type === "detent" && typeof detail.index === "number")
-      this.#snap(detail.index);
-    return null;
+  protected override snapped(index: number): void {
+    this.#snap(index);
   }
 
   protected override updated(): void {

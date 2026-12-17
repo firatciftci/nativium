@@ -691,9 +691,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       });
     });
     _runtime = nativium::makeRuntime();
+    _runtime->registerForProfiling();
 #ifdef NATIVIUM_CDP
     _cdp = facebook::hermes::cdp::CDPDebugAPI::create(*_runtime);
-    _runtime->registerForProfiling();
 #endif
     [self installGlobals:name baseURL:baseURL url:url];
   }
@@ -711,8 +711,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 #ifdef NATIVIUM_CDP
   _agents.clear();
   _cdp.reset();
-  if (_runtime != nullptr) _runtime->unregisterForProfiling();
 #endif
+  if (_runtime != nullptr) _runtime->unregisterForProfiling();
   _runtime.reset();
   _workers.reset();
 }
@@ -984,13 +984,6 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "nativeMemory", 2, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     args[0].asObject(rt).setExternalMemoryPressure(rt, static_cast<size_t>(args[1].asNumber()));
     return jsi::Value::undefined();
-  });
-  method(host, "native", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    NSString *result = [engine->_delegate engineNative:args[0].asNumber()
-                                                  name:string(rt, args[1])
-                                                method:string(rt, args[2])
-                                                 props:string(rt, args[3])];
-    return jsi::Value(jsString(rt, result));
   });
   method(host, "setEnv", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     jsi::Object env = args[0].asObject(rt);
@@ -1394,15 +1387,6 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   return out;
 }
 
-- (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail {
-  NSString *out = @"";
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "nativeEvent", handle, jsString(rt, type), jsString(rt, detail));
-    if (result.isString()) out = string(rt, result);
-  });
-  return out;
-}
-
 - (BOOL)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y {
   bool proceed = false;
   enter(self, [&](jsi::Runtime &rt) {
@@ -1685,6 +1669,19 @@ static SNWorkerNatives workerNatives{};
 extern "C" void SNSetWorkerNatives(SNWorkerNatives natives) { workerNatives = natives; }
 
 extern "C" void SNSetCanvasWindow(uint32_t canvas, void *window) { nativium::setUnitWindow(canvas, window); }
+
+static void pingJavaScriptThread() {
+  dispatch_async_f(dispatch_get_main_queue(), nullptr, [](void *) { nativium::HealthWatch::answer(); });
+}
+
+extern "C" void SNWatchHealth(NSString *directory) {
+#ifdef NATIVIUM_CDP
+  bool isSampled = false;
+#else
+  bool isSampled = true;
+#endif
+  nativium::HealthWatch::start(directory.fileSystemRepresentation, pingJavaScriptThread, isSampled);
+}
 
 static nativium::NativeOutcome outcomeOf(const SNValue &value) {
   using Kind = nativium::NativeOutcome::Kind;

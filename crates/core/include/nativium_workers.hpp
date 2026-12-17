@@ -14,17 +14,24 @@
 #include "nativium_subtle.hpp"
 #include "nativium_units.hpp"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -51,6 +58,105 @@ inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime(bool isWorke
   if (memory != nullptr) memory->setAgentCanBlock(isWorker);
   return runtime;
 }
+
+class HealthWatch {
+ public:
+  static void start(const std::string &directory, void (*ping)(), bool isSampled) {
+    static std::once_flag once;
+    std::call_once(once, [&] {
+      std::string marker = directory + "/oom";
+      if (marker.size() < sizeof(oomMarker_)) std::memcpy(oomMarker_, marker.c_str(), marker.size() + 1);
+      auto *root = facebook::jsi::castInterface<facebook::hermes::IHermesRootAPI>(facebook::hermes::makeHermesRootAPI());
+      if (root != nullptr) root->setFatalHandler(fatal);
+      auto *watch = new HealthWatch(directory + "/hang.json", ping, isSampled && root != nullptr);
+      instance_ = watch;
+      std::thread([watch] { watch->run(); }).detach();
+    });
+  }
+
+  static void answer() {
+    if (instance_ != nullptr) instance_->answered_ = true;
+  }
+
+ private:
+  static constexpr auto TICK = std::chrono::milliseconds(500);
+  static constexpr auto THRESHOLD = std::chrono::seconds(2);
+  static constexpr auto SAMPLING = std::chrono::milliseconds(50);
+  static constexpr double SAMPLING_HZ = 1000;
+
+  inline static char oomMarker_[1024] = {};
+  inline static HealthWatch *instance_ = nullptr;
+
+  HealthWatch(std::string file, void (*ping)(), bool isSampled) : file_(std::move(file)), ping_(ping), isSampled_(isSampled) {}
+
+  static void fatal(const std::string &message) {
+    if (message.rfind("OOM", 0) == 0 && oomMarker_[0] != 0) {
+      int descriptor = open(oomMarker_, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+      if (descriptor >= 0) {
+        ssize_t written = write(descriptor, message.data(), message.size());
+        (void)written;
+        close(descriptor);
+      }
+    }
+    abort();
+  }
+
+  void run() {
+    pthread_setname_np(
+#ifndef __APPLE__
+        pthread_self(),
+#endif
+        "nativium.health");
+    auto last = std::chrono::steady_clock::now();
+    auto sent = last;
+    bool isWaiting = false;
+    bool isHung = false;
+    for (;;) {
+      std::this_thread::sleep_for(TICK);
+      auto now = std::chrono::steady_clock::now();
+      bool wasSuspended = now - last > TICK * 4;
+      last = now;
+      if (isWaiting && answered_.exchange(false)) {
+        isWaiting = false;
+        if (isHung) unlink(file_.c_str());
+        isHung = false;
+      }
+      if (wasSuspended) isWaiting = false;
+      if (!isWaiting) {
+        isWaiting = true;
+        sent = now;
+        ping_();
+      } else if (!isHung && now - sent >= THRESHOLD) {
+        isHung = true;
+        record(isSampled_ ? sample() : "");
+      }
+    }
+  }
+
+  void record(const std::string &trace) {
+    std::string partial = file_ + ".partial";
+    int descriptor = open(partial.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (descriptor < 0) return;
+    ssize_t written = write(descriptor, trace.data(), trace.size());
+    close(descriptor);
+    if (written == static_cast<ssize_t>(trace.size())) rename(partial.c_str(), file_.c_str());
+  }
+
+  static std::string sample() {
+    auto *root = facebook::jsi::castInterface<facebook::hermes::IHermesRootAPI>(facebook::hermes::makeHermesRootAPI());
+    root->enableSamplingProfiler(SAMPLING_HZ);
+    std::this_thread::sleep_for(SAMPLING);
+    root->disableSamplingProfiler();
+    std::ostringstream out;
+    root->dumpSampledTraceToStream(out);
+    return out.str();
+  }
+
+  std::string file_;
+  void (*ping_)();
+  bool isSampled_;
+  std::atomic<bool> answered_{false};
+};
 
 enum class LogLevel { Log, Info, Debug, Warn, Error };
 

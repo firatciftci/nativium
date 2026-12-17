@@ -18,6 +18,7 @@ import type { HeadlessExtensionStorage } from "./headless-extension-storage.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
 import type { HeadlessHaptics } from "./headless-haptics.ts";
+import type { HeadlessIdentity } from "./headless-identity.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
 import type { HeadlessLaunch } from "./headless-launch.ts";
 import type { HeadlessMediaSession } from "./headless-media-session.ts";
@@ -119,7 +120,10 @@ import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
-import { setReportingEndpoints } from "./web/crash-reporting.ts";
+import {
+  setDocumentPolicy,
+  setReportingEndpoints,
+} from "./web/crash-reporting.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
 import {
   ConstructedDOMException,
@@ -337,6 +341,7 @@ export type HeadlessOptions = {
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
   reportingEndpoints?: string;
+  documentPolicy?: string;
   prerendering?: boolean;
 };
 
@@ -480,6 +485,7 @@ class Headless {
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
+  readonly identity: HeadlessIdentity;
   readonly gamepads: HeadlessGamepads;
 
   constructor(
@@ -498,6 +504,7 @@ class Headless {
       contentSecurityPolicy,
       contentSecurityPolicyReportOnly,
       reportingEndpoints = "",
+      documentPolicy = "",
       prerendering,
     }: HeadlessOptions = {},
   ) {
@@ -588,8 +595,6 @@ class Headless {
       scrollTo: (id, x, y) => {
         this.scrollTo(id, x, y);
       },
-      native: (handle, name, method, props) =>
-        natives.call(handle, name, method, props),
       natives: natives.specs,
       permissions: this.permissions,
       request: (id, method, url, headers, body, hasCredentials) => {
@@ -663,6 +668,7 @@ class Headless {
     this.contacts = web.contacts;
     this.speech = web.speech;
     this.credentials = web.credentials;
+    this.identity = web.identity;
     this.gamepads = web.gamepads;
     expose(this, this.internal);
     Object.assign(host, workers.host());
@@ -711,7 +717,6 @@ class Headless {
     connection.settle = () => {
       this.settle();
     };
-    natives.connect(host);
     web.connect(host, (name, event, detail) =>
       natives.isBound(name) ? natives.emit(name, event, detail) : null,
     );
@@ -751,6 +756,7 @@ class Headless {
           ]),
     ]);
     setReportingEndpoints(reportingEndpoints);
+    setDocumentPolicy(documentPolicy);
     if (crossOriginIsolated != null)
       setCrossOriginIsolated(crossOriginIsolated);
     forbidMainThreadWait();
@@ -1385,8 +1391,7 @@ class Headless {
     this.internal.workers.close();
     if (typeof this.stop === "function") await (this.stop as () => unknown)();
     this.settle();
-    for (const handle of this.internal.natives.views.keys())
-      this.internal.natives.call(handle, "", "destroy", "");
+    this.internal.natives.closeAll();
     this.internal.web.close();
   }
 }
@@ -1445,6 +1450,11 @@ export type {
   HeadlessPosition,
 } from "./headless-geolocation.ts";
 export type { HeadlessHaptics } from "./headless-haptics.ts";
+export type {
+  HeadlessIdentity,
+  HeadlessIdentityAnswer,
+  HeadlessIdentitySheet,
+} from "./headless-identity.ts";
 export type {
   HeadlessLaunch,
   HeadlessLaunchFile,
