@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Native styling in CSS
+
+- Native styling uses standard CSS and the browsers' own extensions, with no CSS functions or properties of our own. NativeWind adds `platformColor()`, `hairlineWidth()`, `pixelRatio()`, `fontScale()`, `elevation-*`, `ripple-*`, and corner utilities because React Native has no CSS engine. Each of those has a standard form here: semantic colors, `0.5px` borders, `resolution` media queries, `rem` that follows the system text size, `box-shadow` and Material surfaces, the stock controls of native components, and `corner-shape`.
+- Semantic colors are part of 1.0. On iOS, the core resolves WebKit's `-apple-system-*` color keywords as Safari on iOS does, following dark mode and increased contrast. WebKit's text styles (`font: -apple-system-body` and the rest) follow Dynamic Type. On Android, Material You's dynamic colors, which follow the wallpaper and dark mode, are custom properties on `:root` under Material's own web token names (`--md-sys-color-primary` and the rest).
+- `corner-shape` and its longhands are part of 1.0, because iOS draws continuous corners and native components need them for their `base` renderings.
+- Standard CSS that matters most in a native app gets a 1.0 audit, with each feature checked against the platform setting it maps to: `prefers-reduced-transparency`, `prefers-contrast`, `inverted-colors`, `prefers-reduced-motion`, `color-gamut`, `dynamic-range`, `-webkit-touch-callout`, `-webkit-tap-highlight-color`, `overscroll-behavior`, `touch-action`, `env(keyboard-inset-*)`, `linear()` easing, and `@starting-style`.
+- The optional Tailwind preset is plain CSS: `@custom-variant` lines for `ios`, `android`, `native`, and `web` over the platform custom media, and `@theme` tokens for the semantic colors. None of it depends on Tailwind's own code.
+- Prior art checked: NativeWind v5 (https://www.nativewind.dev/v5/core-concepts/functions-and-directives and https://www.nativewind.dev/v5/customization/theme).
+
 ### 2026-12-17: Native components
 
 - Tier 2 elements render each platform's stock controls (SwiftUI or UIKit on iOS, Compose or Views on Android). Each idea gets one element, with platform attributes where a platform needs them. An element that exists on only one platform says so in its name.
