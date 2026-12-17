@@ -174,7 +174,12 @@ internal class LaunchHost : SnLaunchSpec() {
   override fun observe(member: SnLaunchObservable, active: Boolean) {
     Launches.listen(
       if (active) {
-        { launch -> scope.launch { emitFocused(Launches.record(context, launch)) } }
+        { launch ->
+          scope.launch {
+            val record = Launches.record(context, launch)
+            withContext(Dispatchers.Main) { emitFocused(record) }
+          }
+        }
       } else {
         null
       },
