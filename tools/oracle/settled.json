@@ -1,0 +1,353 @@
+{
+  "css": {
+    "at-rule:@charset": {
+      "shipped": false,
+      "reason": "Chromium reads @charset only to choose the encoding of a style sheet's bytes and never keeps it as a rule (insertRule rejects it). The core decodes every sheet as UTF-8, which is what Chromium does for a UTF-8 sheet."
+    },
+    "property:size": {
+      "shipped": true,
+      "reason": "Chromium parses size as a property, the @page descriptor that Blink implements as one, and CSS.supports() accepts it. BCD lists it only as a descriptor."
+    },
+    "value:font-family ui-serif": {
+      "shipped": true,
+      "reason": "Any identifier is a valid family name, so Chromium accepts these values. BCD tracks whether Chromium maps them to a system font, which it doesn't (crbug.com/40194142)."
+    },
+    "value:font-family ui-sans-serif": {
+      "shipped": true,
+      "reason": "Any identifier is a valid family name, so Chromium accepts these values. BCD tracks whether Chromium maps them to a system font, which it doesn't (crbug.com/40194142)."
+    },
+    "value:font-family ui-monospace": {
+      "shipped": true,
+      "reason": "Any identifier is a valid family name, so Chromium accepts these values. BCD tracks whether Chromium maps them to a system font, which it doesn't (crbug.com/40194142)."
+    },
+    "value:font-family ui-rounded": {
+      "shipped": true,
+      "reason": "Any identifier is a valid family name, so Chromium accepts these values. BCD tracks whether Chromium maps them to a system font, which it doesn't (crbug.com/40194142)."
+    }
+  },
+  "html": {
+    "attribute:col char": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:col charoff": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:colgroup char": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:colgroup charoff": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:tbody char": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:tbody charoff": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:td char": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:td charoff": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:tfoot char": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:tfoot charoff": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:th char": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:th charoff": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:thead char": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:thead charoff": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:tr char": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute:tr charoff": {
+      "shipped": true,
+      "reason": "Chromium reflects these attributes (ch and chOff) and, as BCD notes, gives them no effect."
+    },
+    "attribute-value:form autocomplete=new-password": {
+      "shipped": false,
+      "reason": "Autofill tokens belong to form controls, where the report covers them. <form autocomplete> takes only on and off, and Chromium's form.autocomplete returns on for any other value."
+    },
+    "attribute-value:form autocomplete=one-time-code": {
+      "shipped": false,
+      "reason": "Autofill tokens belong to form controls, where the report covers them. <form autocomplete> takes only on and off, and Chromium's form.autocomplete returns on for any other value."
+    },
+    "attribute-value:form autocomplete=webauthn": {
+      "shipped": false,
+      "reason": "Autofill tokens belong to form controls, where the report covers them. <form autocomplete> takes only on and off, and Chromium's form.autocomplete returns on for any other value."
+    },
+    "attribute-value:iframe allow=browsing-topics": {
+      "shipped": false,
+      "reason": "Chromium removed the Topics API: permissions_policy_features.json5 no longer has browsing-topics, and HTMLIFrameElement has no browsingTopics."
+    },
+    "attribute:iframe browsingtopics": {
+      "shipped": false,
+      "reason": "Chromium removed the Topics API: permissions_policy_features.json5 no longer has browsing-topics, and HTMLIFrameElement has no browsingTopics."
+    },
+    "attribute-value:iframe allow=gamepad": {
+      "shipped": true,
+      "reason": "Chromium lists the feature in document.featurePolicy.features(). BCD has no Chrome version for it yet."
+    },
+    "attribute-value:iframe allow=magnetometer": {
+      "shipped": true,
+      "reason": "Chromium lists the feature in document.featurePolicy.features(). BCD has no Chrome version for it yet."
+    },
+    "attribute-value:iframe allow=publickey-credentials-create": {
+      "shipped": true,
+      "reason": "Chromium lists the feature in document.featurePolicy.features(). BCD has no Chrome version for it yet."
+    },
+    "attribute-value:iframe allow=speaker-selection": {
+      "shipped": true,
+      "reason": "Chromium lists the feature in document.featurePolicy.features(). BCD has no Chrome version for it yet."
+    },
+    "attribute-value:iframe allow=web-share": {
+      "shipped": true,
+      "reason": "Chrome on Android has Web Share, and permissions_policy_features.json5 lists web-share whenever WebShare is on. The oracle's headless desktop build leaves it out of featurePolicy.features() even with WebShare enabled."
+    },
+    "attribute-value:iframe allow=wildcards": {
+      "shipped": false,
+      "reason": "BCD's wildcards entry describes origin wildcards in allowlists. It isn't a feature name."
+    },
+    "attribute-value:link rel=expect": {
+      "shipped": true,
+      "reason": "Blink handles rel=expect (link_rel_attribute.cc) but leaves it out of the supported tokens in rel_list.cc, so relList.supports() returns false."
+    },
+    "attribute:object codebase": {
+      "shipped": true,
+      "reason": "Chromium reflects codeBase. BCD lists no support because the attribute does nothing."
+    },
+    "attribute:template shadowrootslotassignment": {
+      "shipped": true,
+      "reason": "Chromium 159 reflects shadowRootSlotAssignment. BCD has no Chrome version for it yet."
+    },
+    "attribute-value:textarea autocomplete=new-password": {
+      "shipped": true,
+      "reason": "Chromium accepts every autofill token on textarea, as on input. BCD's textarea entry lacks this one."
+    },
+    "attribute-value:track kind=descriptions": {
+      "shipped": true,
+      "reason": "Chromium accepts descriptions as a kind (track.kind reflects it). BCD records that Chromium doesn't present description cues."
+    },
+    "attribute-value:a target=unfencedTop": {
+      "shipped": false,
+      "reason": "Chromium removed fenced frames (BCD notes that the Fence class only throws), so _unfencedTop has no frame to target."
+    },
+    "attribute:iframe cross-origin-top-navigation-by-user-activation": {
+      "shipped": false,
+      "reason": "BCD's entry describes how Chromium treats top-level navigation from cross-origin frames. It isn't an attribute."
+    },
+    "attribute:a hreftranslate": {
+      "shipped": true,
+      "reason": "Chrome on Android reflects hrefTranslate, which Blink's HrefTranslate feature ties to the browser's translate service. The oracle's headless build has no translate service.",
+      "example": "hrefTranslate"
+    }
+  },
+  "api": {
+    "interface:CSSFontFeatureValuesMap": {
+      "shipped": false,
+      "reason": "Chromium implements the interface but gives it no global: Blink's IDL marks it LegacyNoInterfaceObject or leaves out [Exposed]. BCD tracks the objects that scripts receive."
+    },
+    "interface:FileSystem": {
+      "shipped": false,
+      "reason": "Chromium implements the interface but gives it no global: Blink's IDL marks it LegacyNoInterfaceObject or leaves out [Exposed]. BCD tracks the objects that scripts receive."
+    },
+    "interface:FileSystemDirectoryEntry": {
+      "shipped": false,
+      "reason": "Chromium implements the interface but gives it no global: Blink's IDL marks it LegacyNoInterfaceObject or leaves out [Exposed]. BCD tracks the objects that scripts receive."
+    },
+    "interface:FileSystemDirectoryReader": {
+      "shipped": false,
+      "reason": "Chromium implements the interface but gives it no global: Blink's IDL marks it LegacyNoInterfaceObject or leaves out [Exposed]. BCD tracks the objects that scripts receive."
+    },
+    "interface:FileSystemEntry": {
+      "shipped": false,
+      "reason": "Chromium implements the interface but gives it no global: Blink's IDL marks it LegacyNoInterfaceObject or leaves out [Exposed]. BCD tracks the objects that scripts receive."
+    },
+    "interface:FileSystemFileEntry": {
+      "shipped": false,
+      "reason": "Chromium implements the interface but gives it no global: Blink's IDL marks it LegacyNoInterfaceObject or leaves out [Exposed]. BCD tracks the objects that scripts receive."
+    },
+    "interface:SpeechRecognitionAlternative": {
+      "shipped": false,
+      "reason": "Chromium implements the interface but gives it no global: Blink's IDL marks it LegacyNoInterfaceObject or leaves out [Exposed]. BCD tracks the objects that scripts receive."
+    },
+    "interface:SpeechRecognitionResult": {
+      "shipped": false,
+      "reason": "Chromium implements the interface but gives it no global: Blink's IDL marks it LegacyNoInterfaceObject or leaves out [Exposed]. BCD tracks the objects that scripts receive."
+    },
+    "interface:SpeechRecognitionResultList": {
+      "shipped": false,
+      "reason": "Chromium implements the interface but gives it no global: Blink's IDL marks it LegacyNoInterfaceObject or leaves out [Exposed]. BCD tracks the objects that scripts receive."
+    },
+    "interface:StorageAccessHandle": {
+      "shipped": false,
+      "reason": "Chromium implements the interface but gives it no global: Blink's IDL marks it LegacyNoInterfaceObject or leaves out [Exposed]. BCD tracks the objects that scripts receive."
+    },
+    "member:Navigator.adAuctionComponents": {
+      "shipped": false,
+      "reason": "Chromium removed Protected Audience (BCD: runAdAuction is gone since 157) and fenced frames, so Chromium 159 has neither member."
+    },
+    "member:Navigator.deprecatedReplaceInURN": {
+      "shipped": false,
+      "reason": "Chromium removed Protected Audience (BCD: runAdAuction is gone since 157) and fenced frames, so Chromium 159 has neither member."
+    },
+    "member:Navigator.globalPrivacyControl": {
+      "shipped": false,
+      "reason": "Chromium exposes it only with the GlobalPrivacyControlApi feature, which is off by default: content_switch_dependent_feature_overrides.cc turns it on only with experimental web platform features."
+    },
+    "worker-member:WorkerNavigator.globalPrivacyControl": {
+      "shipped": false,
+      "reason": "Chromium exposes it only with the GlobalPrivacyControlApi feature, which is off by default: content_switch_dependent_feature_overrides.cc turns it on only with experimental web platform features."
+    },
+    "member:Performance.measureUserAgentSpecificMemory": {
+      "shipped": true,
+      "reason": "Blink exposes it only in cross-origin isolated contexts ([CrossOriginIsolated]), and the probe page isn't isolated. MeasureMemory is stable."
+    },
+    "interface:XSLTProcessor": {
+      "shipped": false,
+      "reason": "Chromium removed XSLT: the XSLT runtime feature ships only through an origin trial."
+    },
+    "interface:ContactAddress": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactAddress.addressLine": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactAddress.city": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactAddress.country": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactAddress.dependentLocality": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactAddress.organization": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactAddress.phone": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactAddress.postalCode": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactAddress.recipient": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactAddress.region": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactAddress.sortingCode": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactAddress.toJSON": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "interface:ContactsManager": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactsManager.getProperties": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:ContactsManager.select": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "member:Navigator.contacts": {
+      "shipped": true,
+      "reason": "Chrome on Android ships the Contact Picker (ContactsManager is stable on Android only), and the oracle enables it as Chrome on Android does. BCD's desktop entry says no."
+    },
+    "interface:SpeechGrammar": {
+      "shipped": true,
+      "reason": "Chromium exposes SpeechGrammar without a prefix. BCD lists only webkitSpeechGrammar."
+    },
+    "member:Window.orientation": {
+      "shipped": true,
+      "reason": "Chromium exposes window.orientation on mobile, which the oracle's phone emulation turns on. BCD's desktop entry says no."
+    },
+    "worker-interface:WebGLActiveInfo": {
+      "shipped": true,
+      "reason": "Chromium exposes the WebGL interfaces in workers for OffscreenCanvas. BCD's worker data for them says no."
+    },
+    "worker-interface:WebGLBuffer": {
+      "shipped": true,
+      "reason": "Chromium exposes the WebGL interfaces in workers for OffscreenCanvas. BCD's worker data for them says no."
+    },
+    "worker-interface:WebGLContextEvent": {
+      "shipped": true,
+      "reason": "Chromium exposes the WebGL interfaces in workers for OffscreenCanvas. BCD's worker data for them says no."
+    },
+    "worker-interface:WebGLFramebuffer": {
+      "shipped": true,
+      "reason": "Chromium exposes the WebGL interfaces in workers for OffscreenCanvas. BCD's worker data for them says no."
+    },
+    "worker-interface:WebGLProgram": {
+      "shipped": true,
+      "reason": "Chromium exposes the WebGL interfaces in workers for OffscreenCanvas. BCD's worker data for them says no."
+    },
+    "worker-interface:WebGLRenderbuffer": {
+      "shipped": true,
+      "reason": "Chromium exposes the WebGL interfaces in workers for OffscreenCanvas. BCD's worker data for them says no."
+    },
+    "worker-interface:WebGLRenderingContext": {
+      "shipped": true,
+      "reason": "Chromium exposes the WebGL interfaces in workers for OffscreenCanvas. BCD's worker data for them says no."
+    },
+    "worker-interface:WebGLShader": {
+      "shipped": true,
+      "reason": "Chromium exposes the WebGL interfaces in workers for OffscreenCanvas. BCD's worker data for them says no."
+    },
+    "worker-interface:WebGLShaderPrecisionFormat": {
+      "shipped": true,
+      "reason": "Chromium exposes the WebGL interfaces in workers for OffscreenCanvas. BCD's worker data for them says no."
+    },
+    "worker-interface:WebGLTexture": {
+      "shipped": true,
+      "reason": "Chromium exposes the WebGL interfaces in workers for OffscreenCanvas. BCD's worker data for them says no."
+    },
+    "worker-interface:WebGLUniformLocation": {
+      "shipped": true,
+      "reason": "Chromium exposes the WebGL interfaces in workers for OffscreenCanvas. BCD's worker data for them says no."
+    }
+  }
+}

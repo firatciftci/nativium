@@ -23,6 +23,7 @@ import { installRealmRuntime, realmHost } from "#web/classic-script";
 import { internalFetch } from "#web/csp";
 import { dialogs, whileUnloading } from "#web/dialogs";
 import {
+  beforeUnloadEvent,
   dispatch,
   Event,
   EVENT_OWNER,
@@ -588,7 +589,7 @@ export class FrameContext {
       token === this.token && window != null && this.window === window;
     const beforeUnload = (): void => {
       if (unload !== "fired" && !this.isInitial)
-        this.fire(new Event("beforeunload", { cancelable: true }), true);
+        this.fire(beforeUnloadEvent(), true);
     };
     if (unload === "now") beforeUnload();
     void this.markup(url, source).then((markup) => {

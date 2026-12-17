@@ -1,0 +1,75 @@
+<div class="row"><div class="clip framed"><div class="raised">a</div></div> <div class="after">b</div></div> <div class="row"><div class="clip scroll"><div class="spacer"></div> <div class="raised">c</div> <div class="filler"></div></div> <div class="after">d</div></div> <div class="row"><div class="clip round"><div class="inner scroll"><div class="spacer"></div> <div class="raised wide">e</div> <div class="filler"></div></div></div> <div class="after">f</div></div> <div class="row"><div class="clip scroll"><div class="sunk">g</div> <div class="filler"></div></div> <div class="after">h</div></div>
+
+<style>
+  .row {
+    position: relative;
+    height: 100px;
+    isolation: isolate;
+  }
+
+  .clip {
+    overflow: hidden;
+    width: 160px;
+    height: 60px;
+    background: tan;
+  }
+
+  .framed {
+    border: 6px solid sienna;
+    border-radius: 16px;
+  }
+
+  .scroll {
+    overflow: auto;
+  }
+
+  .round {
+    border-radius: 20px;
+    padding: 8px;
+    background: lightsteelblue;
+  }
+
+  .inner {
+    height: 44px;
+    background: wheat;
+  }
+
+  .spacer {
+    height: 40px;
+  }
+
+  .filler {
+    height: 120px;
+  }
+
+  .raised {
+    position: relative;
+    z-index: 1;
+    top: 12px;
+    left: 30px;
+    width: 120px;
+    height: 50px;
+    background: teal;
+  }
+
+  .wide {
+    width: 200px;
+  }
+
+  .after {
+    margin-top: -24px;
+    margin-left: 60px;
+    width: 160px;
+    height: 40px;
+    background: khaki;
+  }
+
+  .sunk {
+    position: relative;
+    z-index: -1;
+    left: 40px;
+    width: 140px;
+    height: 70px;
+    background: olive;
+  }
+</style>

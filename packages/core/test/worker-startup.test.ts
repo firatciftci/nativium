@@ -1,11 +1,11 @@
-import { render } from "@nativium/svelte/headless";
 import { performance } from "node:perf_hooks";
 import { expect, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 import Echo from "./fixtures/workers/echo.ts?worker";
 
 it("builds the worker runtime off the page's thread when the first worker starts", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const start = performance.eventLoopUtilization();
   const worker = new Echo();
   const reply = new Promise<unknown>((resolve) => {

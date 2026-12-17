@@ -3179,6 +3179,32 @@ fn font_source(nodes: &[Node]) -> Option<String> {
     Some(out)
 }
 
+const FONT_FACE_DESCRIPTORS: [&str; 14] = [
+    "ascent-override",
+    "descent-override",
+    "font-display",
+    "font-family",
+    "font-feature-settings",
+    "font-stretch",
+    "font-style",
+    "font-variant",
+    "font-variation-settings",
+    "font-weight",
+    "line-gap-override",
+    "size-adjust",
+    "src",
+    "unicode-range",
+];
+
+fn font_face_descriptor(name: &str) -> Option<&str> {
+    let name = if name == "font-width" {
+        "font-stretch"
+    } else {
+        name
+    };
+    FONT_FACE_DESCRIPTORS.contains(&name).then_some(name)
+}
+
 fn descriptor(name: &str, value: &str) -> Option<String> {
     let value = value.trim();
     let nodes = parse(value);
@@ -3250,7 +3276,17 @@ pub fn request(op: &serde_json::Value) -> Option<serde_json::Value> {
         None => parse_block(text("text"), quirks),
     };
     Some(match text("action") {
-        "descriptor" => serde_json::json!({ "value": descriptor(text("name"), text("value")) }),
+        "descriptor" => {
+            let name = if op.get("parsing").and_then(serde_json::Value::as_bool) == Some(true) {
+                font_face_descriptor(text("name"))
+            } else {
+                Some(text("name"))
+            };
+            serde_json::json!({
+                "name": name,
+                "value": name.and_then(|name| descriptor(name, text("value"))),
+            })
+        }
         "set" => {
             let important = op.get("important").and_then(serde_json::Value::as_bool) == Some(true);
             let verbatim = op.get("verbatim").and_then(serde_json::Value::as_bool) == Some(true);
@@ -3406,6 +3442,9 @@ mod tests {
         );
         assert_eq!(descriptor("font-weight", "1001"), None);
         assert_eq!(descriptor("src", "bogus"), None);
+        assert_eq!(font_face_descriptor("font-width"), Some("font-stretch"));
+        assert_eq!(font_face_descriptor("font-size"), None);
+        assert_eq!(font_face_descriptor("font-language-override"), None);
     }
 
     #[test]

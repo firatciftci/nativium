@@ -68,7 +68,6 @@ afterAll(async () => {
   await browser.close();
   await server.close();
   rmSync(out, { recursive: true, force: true });
-  rmSync(path.join(root, "dist"), { recursive: true, force: true });
 }, 60_000);
 
 async function serve(directory: string): Promise<Server> {
@@ -136,8 +135,16 @@ it("puts CSS that the app's JS imports into the head as style elements, in devel
   expect(chromiumResult[0]).toMatchObject({
     head: [
       ["style"],
-      ["style", "type=text/css", `data-vite-dev-id=${root}/first.css`],
-      ["style", "type=text/css", `data-vite-dev-id=${root}/second.css`],
+      [
+        "style",
+        "type=text/css",
+        `data-vite-dev-id=${root.replaceAll("\\", "/")}/first.css`,
+      ],
+      [
+        "style",
+        "type=text/css",
+        `data-vite-dev-id=${root.replaceAll("\\", "/")}/second.css`,
+      ],
     ],
     first: "rgb(18, 52, 86)",
     second: "rgb(101, 67, 33)",
@@ -161,7 +168,7 @@ it("puts CSS that the app's JS imports into the head as style elements, in devel
 
 it("links the CSS that the app's JS imports from the head of a release build", async () => {
   const { bundle } = await built;
-  const web = await serve(path.join(root, "dist", "web"));
+  const web = await serve(path.join(out, "web"));
   const native = await serve(bundle);
   try {
     const chromiumResult = await inChromium(origin(web));

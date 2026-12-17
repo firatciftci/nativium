@@ -7,7 +7,6 @@
     "@nativium/push": "workspace:*"
   },
   "devDependencies": {
-    "@nativium/vite": "workspace:*",
-    "nativium": "workspace:*"
+    "@nativium/vite": "workspace:*"
   }
 }

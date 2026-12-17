@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -59,6 +60,9 @@ import java.nio.ByteBuffer
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+
+internal fun mediaAttributes(): AudioAttributes =
+  AudioAttributes.Builder().setUsage(AudioSessionPolicy.usage).setContentType(AudioSessionPolicy.contentType).build()
 
 @OptIn(UnstableApi::class)
 internal class SnMediaView(
@@ -190,7 +194,7 @@ internal class SnMediaView(
 
   init {
     setBackgroundColor(Color.TRANSPARENT)
-    player.setAudioAttributes(AudioSessionPolicy.attributes, false)
+    player.setAudioAttributes(mediaAttributes(), false)
     player.addListener(this)
     texture.surfaceTextureListener = this
     player.setVideoTextureView(texture)
@@ -296,12 +300,12 @@ internal class SnMediaView(
 
   private fun apply() {
     sourcePlayer?.let { source ->
-      if (wantsPlaying) source.exo.setAudioAttributes(AudioSessionPolicy.attributes, false)
+      if (wantsPlaying) source.exo.setAudioAttributes(mediaAttributes(), false)
       source.setPlaying(wantsPlaying)
       return
     }
     isApplying = true
-    if (wantsPlaying) player.setAudioAttributes(AudioSessionPolicy.attributes, false)
+    if (wantsPlaying) player.setAudioAttributes(mediaAttributes(), false)
     player.playWhenReady = wantsPlaying && hasMetadata
     isApplying = false
     if (player.playWhenReady) main.post(ticker)

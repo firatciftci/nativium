@@ -1,9 +1,9 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, assert, describe, expect, inject, it } from "vitest";
 import { document, SNElement } from "#renderer";
+import { launch } from "@nativium/core/headless";
 import { RESIZER_CASES } from "./fixtures/resizer-cases.ts";
-import Resizer from "./fixtures/Resizer.svelte";
+import Resizer from "./fixtures/Resizer.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -107,7 +107,7 @@ async function chromiumResults(): Promise<Array<Result>> {
 const expected = await chromiumResults();
 
 describe("dragging the resizer matches Chromium", () => {
-  const app = render(Resizer, { viewport: { width: 390, height: 844 } });
+  const app = launch(Resizer, { viewport: { width: 390, height: 844 } });
   const areas = [...document.querySelectorAll("textarea")].filter(
     (node) => node instanceof SNElement,
   );

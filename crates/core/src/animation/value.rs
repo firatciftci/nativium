@@ -410,6 +410,7 @@ pub fn write(
                     "flex-basis" => style.flex_basis = Some(len),
                     "row-gap" => style.row_gap = Some(len),
                     "column-gap" => style.column_gap = Some(len),
+                    "offset-distance" => Rc::make_mut(&mut style.paint).offset_distance = len,
                     _ => {
                         style.set(name, &len.css(), parent, units);
                     }

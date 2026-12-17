@@ -1,8 +1,8 @@
-import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -45,7 +45,7 @@ async function compare(file: string): Promise<void> {
   const source = inWorker(file);
   const expected: unknown = JSON.parse(String(await page.evaluate(source)));
   expect(expected).not.toHaveProperty("fail");
-  const app = render(Counter, { url: ORIGIN });
+  const app = launch(Counter, { url: ORIGIN });
   try {
     expect(JSON.parse(String(await evaluate(source)))).toEqual(expected);
   } finally {
@@ -80,7 +80,7 @@ it("constructs and clones QuotaExceededError as Chromium does, in a window and a
     "utf8",
   );
   const expected: unknown = await page.evaluate(source);
-  const app = render(Counter, { url: ORIGIN });
+  const app = launch(Counter, { url: ORIGIN });
   try {
     expect(await evaluate(source)).toEqual(expected);
   } finally {

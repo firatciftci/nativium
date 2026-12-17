@@ -1,8 +1,8 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { clientPolicy } from "#web/fetch";
-import Dialogs from "./fixtures/Dialogs.svelte";
+import { launch } from "@nativium/core/headless";
+import Dialogs from "./fixtures/Dialogs.ts";
 
 function meta(content: string): void {
   const element = document.createElement("meta");
@@ -12,7 +12,7 @@ function meta(content: string): void {
 }
 
 it("takes the document's referrer policy from the last valid meta element", async () => {
-  const app = render(Dialogs, { viewport: { width: 390, height: 844 } });
+  const app = launch(Dialogs, { viewport: { width: 390, height: 844 } });
   installWindow();
   expect(clientPolicy.read()).toBe("");
   meta(" Never ");

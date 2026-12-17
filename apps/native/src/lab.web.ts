@@ -1,4 +1,4 @@
-import type { WebModule } from "@nativium/svelte/native";
+import type { WebModule } from "@nativium/core/native";
 import type { Lab } from "./lab.native.ts";
 import { Probe } from "./device.web.ts";
 

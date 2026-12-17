@@ -1,6 +1,7 @@
+import type { TransformList, TransformOperation } from "#web/geometry";
 import { once } from "#once";
 import { interfaces, SNElement } from "#renderer";
-import { DOMMatrix } from "#web/geometry";
+import { DOMMatrix, installMatrixStrings } from "#web/geometry";
 import type { Property } from "./css-properties.ts";
 import type { CSSStyleDeclaration } from "./style.ts";
 import type { CSSTransformComponent, Token } from "./typed-om.ts";
@@ -387,6 +388,225 @@ function transformValue(tokens: Array<Token>): CSSTransformValue | null {
     list.push(item);
   }
   return list.length === 0 ? null : new CSSTransformValue(list);
+}
+
+const ABSOLUTE: Record<string, number> = {
+  px: 1,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  q: 96 / 101.6,
+  in: 96,
+  pt: 96 / 72,
+  pc: 16,
+};
+const DEGREES: Record<string, number> = {
+  deg: 1,
+  grad: 0.9,
+  rad: 180 / Math.PI,
+  turn: 360,
+};
+const THREE_D = new Set([
+  "translate3d",
+  "translatez",
+  "scale3d",
+  "scalez",
+  "rotate3d",
+  "rotatex",
+  "rotatey",
+  "perspective",
+  "matrix3d",
+]);
+
+type Want = "L" | "P" | "A" | "N" | "S";
+
+const FACTORS: Record<Want, Record<string, number>> = {
+  L: ABSOLUTE,
+  P: ABSOLUTE,
+  A: DEGREES,
+  N: { number: 1 },
+  S: { number: 1 },
+};
+type Quantity = number | "syntax" | "relative";
+
+function resolved(value: CSSNumericValue, unit: string): number | null {
+  try {
+    return value.to(unit).value;
+  } catch {
+    return null;
+  }
+}
+
+function mathQuantity(token: Token, want: Want): Quantity {
+  const value = parseMath(token);
+  if (value == null) return "syntax";
+  const base = baseOf(value);
+  if (want === "A")
+    return base === "angle" ? (resolved(value, "deg") ?? "syntax") : "syntax";
+  if (want === "N" || want === "S")
+    return base === "number"
+      ? (resolved(value, "number") ?? "syntax")
+      : "syntax";
+  const isLength =
+    base === "length" ||
+    (want === "P" &&
+      (base === "percent" || (base == null && isLengthOrPercent(value))));
+  return isLength ? (resolved(value, "px") ?? "relative") : "syntax";
+}
+
+function quantity(token: Token | undefined, want: Want): Quantity {
+  if (token == null) return "syntax";
+  if (token.type === "function") return mathQuantity(token, want);
+  if (token.type !== "number") return "syntax";
+  const { value, unit } = token;
+  if (want === "S" && unit === "percent") return value / 100;
+  const factor = FACTORS[want][unit];
+  if (factor != null) return value * factor;
+  if (unit === "number" && value === 0) return 0;
+  if (want !== "L" && want !== "P") return "syntax";
+  if (unit === "percent") return want === "P" ? "relative" : "syntax";
+  return categoryOf(unit) === "length" ? "relative" : "syntax";
+}
+
+const SHAPES: Record<string, Array<string>> = {
+  translate: ["P", "PP"],
+  translatex: ["P"],
+  translatey: ["P"],
+  translatez: ["L"],
+  translate3d: ["PPL"],
+  scale: ["S", "SS"],
+  scalex: ["S"],
+  scaley: ["S"],
+  scalez: ["S"],
+  scale3d: ["SSS"],
+  rotate: ["A"],
+  rotatex: ["A"],
+  rotatey: ["A"],
+  rotatez: ["A"],
+  rotate3d: ["NNNA"],
+  skew: ["A", "AA"],
+  skewx: ["A"],
+  skewy: ["A"],
+  perspective: ["L"],
+  matrix: ["NNNNNN"],
+  matrix3d: ["N".repeat(16)],
+};
+
+function transformOperation(
+  name: string,
+  args: Array<Token | undefined>,
+): TransformOperation | "syntax" | "relative" {
+  const shape = SHAPES[name]?.find((wants) => wants.length === args.length);
+  if (shape == null) return "syntax";
+  const [only] = args;
+  if (name === "perspective" && only?.type === "ident")
+    return only.value.toLowerCase() === "none"
+      ? { kind: "perspective", depth: null }
+      : "syntax";
+  const values = [...shape].map((want, index) =>
+    quantity(args[index], want as Want),
+  );
+  const numbers = values.filter((value) => typeof value === "number");
+  if (numbers.length === values.length)
+    return operationOf(name, numbers, args.length);
+  return values.includes("syntax") ? "syntax" : "relative";
+}
+
+function operationOf(
+  name: string,
+  values: Array<number>,
+  count: number,
+): TransformOperation | "syntax" {
+  const [a = 0, b = 0, c = 0, d = 0] = values;
+  switch (name) {
+    case "translate":
+    case "translate3d": {
+      return { kind: "translate", x: a, y: b, z: c };
+    }
+    case "translatex": {
+      return { kind: "translate", x: a, y: 0, z: 0 };
+    }
+    case "translatey": {
+      return { kind: "translate", x: 0, y: a, z: 0 };
+    }
+    case "translatez": {
+      return { kind: "translate", x: 0, y: 0, z: a };
+    }
+    case "scale": {
+      return { kind: "scale", x: a, y: count === 2 ? b : a, z: 1 };
+    }
+    case "scalex": {
+      return { kind: "scale", x: a, y: 1, z: 1 };
+    }
+    case "scaley": {
+      return { kind: "scale", x: 1, y: a, z: 1 };
+    }
+    case "scalez": {
+      return { kind: "scale", x: 1, y: 1, z: a };
+    }
+    case "scale3d": {
+      return { kind: "scale", x: a, y: b, z: c };
+    }
+    case "rotate":
+    case "rotatez": {
+      return { kind: "rotate", x: 0, y: 0, z: 1, angle: a };
+    }
+    case "rotatex": {
+      return { kind: "rotate", x: 1, y: 0, z: 0, angle: a };
+    }
+    case "rotatey": {
+      return { kind: "rotate", x: 0, y: 1, z: 0, angle: a };
+    }
+    case "rotate3d": {
+      return { kind: "rotate", x: a, y: b, z: c, angle: d };
+    }
+    case "skew": {
+      return { kind: "skew", x: a, y: b };
+    }
+    case "skewx": {
+      return { kind: "skew", x: a, y: 0 };
+    }
+    case "skewy": {
+      return { kind: "skew", x: 0, y: a };
+    }
+    case "perspective": {
+      return a < 0 ? "syntax" : { kind: "perspective", depth: a };
+    }
+    default: {
+      return { kind: "matrix", values };
+    }
+  }
+}
+
+function transformList(text: string): TransformList {
+  const list = significant(tokenize(text) ?? []);
+  const [first] = list;
+  if (first == null) return "syntax";
+  if (list.length === 1 && first.type === "ident")
+    return first.value.toLowerCase() === "none"
+      ? { operations: [], isFlat: true }
+      : "syntax";
+  const operations: Array<TransformOperation> = [];
+  let isRelative = false;
+  for (const token of list) {
+    if (token.type !== "function") return "syntax";
+    const name = token.name.toLowerCase();
+    const args = splitArgs(token.args).map((arg) => {
+      const [only, extra] = significant(arg);
+      return extra == null ? only : undefined;
+    });
+    const operation = transformOperation(name, args);
+    if (operation === "syntax") return "syntax";
+    if (operation === "relative") isRelative = true;
+    else operations.push(operation);
+  }
+  if (isRelative) return "relative";
+  return {
+    operations,
+    isFlat: list.every(
+      (token) =>
+        token.type === "function" && !THREE_D.has(token.name.toLowerCase()),
+    ),
+  };
 }
 
 const EDGES: Record<string, [string, number]> = {
@@ -912,5 +1132,6 @@ export function installStyleMaps(
       get: getter,
     });
   }
+  installMatrixStrings(transformList);
   return { StylePropertyMapReadOnly, StylePropertyMap, ...typedOmGlobals };
 }

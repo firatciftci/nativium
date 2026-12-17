@@ -1,9 +1,9 @@
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { createServer } from "node:http";
 import { afterAll, expect, it } from "vitest";
+import { launch } from "@nativium/core/headless";
 import { sharedChromium } from "./fixtures/chromium.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 const tell = async (value) => { for (const client of await self.clients.matchAll({ includeUncontrolled: true })) client.postMessage(value); };
@@ -154,7 +154,7 @@ it("subscribes a service worker to cookie changes and fires cookiechange as Chro
   await page.goto(`${origin}/dir/page`);
   const expected = await page.evaluate(probe);
   await context.close();
-  const app = render(Counter, { url: `${origin}/dir/page` });
+  const app = launch(Counter, { url: `${origin}/dir/page` });
   try {
     expect(await probe()).toEqual(expected);
   } finally {

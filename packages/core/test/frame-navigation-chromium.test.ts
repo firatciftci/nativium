@@ -1,10 +1,10 @@
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const LISTENERS =
   "addEventListener('DOMContentLoaded', () => parent.log.push([NAME + ' dcl'])); addEventListener('load', (e) => parent.log.push([NAME + ' load', e.target === document])); addEventListener('pageshow', (e) => parent.log.push([NAME + ' pageshow', e.persisted, e.target === document])); addEventListener('pagehide', (e) => parent.log.push([NAME + ' pagehide', e.persisted])); addEventListener('beforeunload', () => parent.log.push([NAME + ' beforeunload'])); document.addEventListener('visibilitychange', () => parent.log.push([NAME + ' vis', document.visibilityState])); document.addEventListener('readystatechange', () => parent.log.push([NAME + ' ready', document.readyState]));";
@@ -49,7 +49,7 @@ async function compare(name: string): Promise<void> {
   await tab.goto(`${origin}/`);
   const expected: unknown = await tab.evaluate(source);
   await tab.close();
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   try {
     expect(JSON.parse(String(await evaluate(source)))).toEqual(
       JSON.parse(String(expected)),

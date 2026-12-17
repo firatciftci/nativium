@@ -1,9 +1,9 @@
+import { installWindow } from "@nativium/core/headless";
 import { nativeHost } from "@nativium/core/internal/renderer";
-import { installWindow, render } from "@nativium/svelte/headless";
 import { afterAll, expect } from "vitest";
 import { platformProbes } from "#platform-probes";
 import {
-  isolatedFixture,
+  renderFixture,
   sharded,
   startOracle,
   withClipboard,
@@ -286,8 +286,7 @@ async function chromium(probe: Case): Promise<unknown> {
 }
 
 async function headless(probe: Case): Promise<unknown> {
-  const component = await isolatedFixture(FIXTURE);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   app.settle();
   const result = probe(document, tools(document));
   await app.destroy();
@@ -414,8 +413,7 @@ group(
       const source = platformProbes.selectionModify?.toString() ?? "";
       await oracle.open(FIXTURE);
       const theirs = await page.evaluate(`({ ${source} }).selectionModify({})`);
-      const component = await isolatedFixture(FIXTURE);
-      const app = render(component, { viewport: oracle.viewport });
+      const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
       app.settle();
       const ours = await platformProbes.selectionModify?.({ edit: () => {} });
       await app.destroy();
@@ -521,8 +519,7 @@ async function chromiumGestures(steps: Array<Step>): Promise<unknown> {
 }
 
 async function headlessGestures(steps: Array<Step>): Promise<unknown> {
-  const component = await isolatedFixture(FIXTURE);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   app.settle();
   for (const step of steps) {
     const { x, y } = pointOf(document, step);
@@ -628,8 +625,9 @@ async function headlessWord(
   index: number,
   breaks?: (text: string) => Array<number>,
 ): Promise<string> {
-  const component = await isolatedFixture("SelectionWords");
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture("SelectionWords", {
+    viewport: oracle.viewport,
+  });
   app.settle();
   const host = nativeHost();
   if (host == null) throw new Error("no host");
@@ -929,11 +927,12 @@ const HARNESS_STYLE = "* { font-family: Ahem !important; }";
 async function headlessCopy(
   copied: Copy,
 ): Promise<{ text: string; html: string }> {
-  const component = await isolatedFixture(copied.fixture);
   const style = document.createElement("style");
   style.textContent = HARNESS_STYLE;
   document.head.append(style);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(copied.fixture, {
+    viewport: oracle.viewport,
+  });
   app.settle();
   if (copied.press != null) {
     const [id, dx, dy] = copied.press;

@@ -1,4 +1,3 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { ReadableStream } from "web-streams-polyfill";
@@ -24,13 +23,14 @@ import { BroadcastChannel, MessagePort } from "#web/messaging";
 import { TextDecoderStream, TextEncoderStream } from "#web/streams";
 import { WebSocket } from "#web/websocket";
 import { XMLHttpRequest } from "#web/xhr";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 import { probes } from "./fixtures/dom-probes.ts";
 import { errorProbes } from "./fixtures/error-probes.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
-render(Counter);
+launch(Counter);
 const host = nativeHost();
 if (host == null) throw new Error("the headless host is not connected");
 const ORIGIN = "http://app.test/";

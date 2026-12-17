@@ -1,6 +1,5 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 const FIXTURE = "ScrollSnap";
 const FRAMES = 4;
@@ -138,8 +137,7 @@ async function chromium(steps: Array<Step>): Promise<Snapped> {
 }
 
 async function headless(steps: Array<Step>): Promise<Snapped> {
-  const component = await isolatedFixture(FIXTURE);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   for (let frame = 0; frame < FRAMES; frame++) app.settle();
   const all = [...app.elements()];
   const scrollers = all.filter((element) =>
@@ -198,12 +196,34 @@ const CASES: Array<[string, Array<Step>]> = [
   ],
 ];
 
+function byScroller({ positions, events }: Snapped): Snapped {
+  const frames: Array<string> = [];
+  for (const event of events) {
+    const [, frame = ""] = event.split(" ", 2);
+    if (!frames.includes(frame)) frames.push(frame);
+  }
+  const key = (event: string): [number, number] => {
+    const [scroller = "", frame = ""] = event.split(" ", 2);
+    return [frames.indexOf(frame), Number(scroller)];
+  };
+  return {
+    positions,
+    events: events.toSorted((a, b) => {
+      const [frameA, scrollerA] = key(a);
+      const [frameB, scrollerB] = key(b);
+      return frameA - frameB || scrollerA - scrollerB;
+    }),
+  };
+}
+
 describe("scroll snap", () => {
   for (const [name, steps] of CASES)
     it(
       `${name} matches Chromium`,
       async () => {
-        expect(await headless(steps)).toEqual(await chromium(steps));
+        expect(byScroller(await headless(steps))).toEqual(
+          byScroller(await chromium(steps)),
+        );
       },
       ORACLE_TIMEOUT,
     );

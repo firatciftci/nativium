@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { MutationObserver } from "#dom/mutation";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
-it("reports Svelte's updates in a microtask, after the update", async () => {
-  const app = render(Counter);
+it("reports a text update in a microtask, after the update", async () => {
+  const app = launch(Counter);
   const button = app.byTag("button");
   const seen: Array<unknown> = [];
   const observer = new MutationObserver((records) => {

@@ -99,8 +99,8 @@ class FDBDatabase extends FakeEventTarget {
     const objectStoreNames = [...this.objectStoreNames];
     const transactionObjectStoreNames = [...transaction.objectStoreNames];
     const rawObjectStore = new ObjectStore(this._rawDatabase, name, keyPath, autoIncrement);
-    this.objectStoreNames._push(name);
-    this.objectStoreNames._sort();
+    this._objectStoreNames._push(name);
+    this._objectStoreNames._sort();
     transaction._scope.add(name);
     transaction._createdObjectStores.add(rawObjectStore);
     this._rawDatabase.rawObjectStores.set(name, rawObjectStore);
@@ -145,9 +145,9 @@ class FDBDatabase extends FakeEventTarget {
     transaction._rollbackLog.push(() => {
       store.deleted = false;
       this._rawDatabase.rawObjectStores.set(store.name, store);
-      this.objectStoreNames._push(store.name);
-      transaction.objectStoreNames._push(store.name);
-      this.objectStoreNames._sort();
+      this._objectStoreNames._push(store.name);
+      transaction._objectStoreNames._push(store.name);
+      this._objectStoreNames._sort();
       if (objectStore && prevIndexNames) {
         objectStore._indexNames = new FakeDOMStringList(...prevIndexNames);
       }

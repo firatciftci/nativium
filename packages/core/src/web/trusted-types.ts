@@ -466,10 +466,6 @@ export function trustedValueOf(value: unknown, kind: Kind): string | null {
     : null;
 }
 
-export function isTrustedTypeRequired(): boolean {
-  return trustedTypeRequirements(policyState.current()).length > 0;
-}
-
 export function trustedString(
   kind: Kind,
   value: unknown,

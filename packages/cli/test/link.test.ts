@@ -94,7 +94,7 @@ it("rejects two modules with one name", () => {
 
 const VIEW = `import { defineView, type Event } from "@nativium/core/native";
 export interface Dial { props: { level: number }; events: { turn: Event<{ level: number }> } }
-export const { Component } = defineView<Dial>("Dial", { web: async () => import("./Dial.svelte") });
+export default defineView<Dial>("Dial", { web: async () => import("./dial.web.ts") });
 `;
 
 it("finds the kind of each view's implementation", () => {
@@ -150,7 +150,9 @@ it("reports a view without an implementation", () => {
 });
 
 it("links nothing for an app without native code", () => {
-  const linked = link(app({ "src/App.svelte": "<p>hi</p>" }));
+  const linked = link(
+    app({ "src/main.ts": 'document.body.textContent = "hi";' }),
+  );
   expect(linked.specs).toEqual([]);
   expect(linked.ios.sources).toEqual([]);
 });

@@ -1,9 +1,9 @@
-import { render } from "@nativium/svelte/headless";
 import vm from "node:vm";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
+import { launch } from "@nativium/core/headless";
 import type { WptResult } from "./wasm-wpt.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 import { hasWpt, wptBundle, wptCases, wptDifferences } from "./wasm-wpt.ts";
 
 const DIFFERENT_PRIVATE_FIELDS = new Set([
@@ -30,7 +30,7 @@ it.skipIf(!hasWpt()).for(cases)(
   async (name) => {
     const bundle = wptBundle(name);
     const expected = await page.evaluate<WptResult>(bundle);
-    const app = render(Counter);
+    const app = launch(Counter);
     try {
       const actual = (await vm.runInThisContext(bundle)) as WptResult;
       const differences = wptDifferences(actual, expected);

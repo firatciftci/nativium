@@ -1,8 +1,8 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { walk } from "#a11y";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -205,7 +205,7 @@ it("clamps the element's style like Chromium", async () => {
     `(${String(sample)})(${JSON.stringify(CASES)}, ${JSON.stringify(PROPERTIES)}, ${JSON.stringify(ICON)})`,
   );
   await page.close();
-  const app = render(Counter);
+  const app = launch(Counter);
   const actual = sample(CASES, PROPERTIES, ICON);
   await app.destroy();
   expect(styles(actual)).toEqual(styles(expected));
@@ -298,7 +298,7 @@ it("validates the element's visibility and style like Chromium", async () => {
     markup,
   ]);
   const expected = chromiumValidity(indexed);
-  const app = render(Counter);
+  const app = launch(Counter);
   const actual: Array<unknown> = [];
   for (let start = 0; start < indexed.length; start += ROWS)
     actual.push(...(await validity(indexed.slice(start, start + ROWS))));
@@ -441,7 +441,7 @@ it("activates the element like Chromium", async () => {
   );
   const actual: Array<unknown> = [];
   for (const scenario of SCENARIOS) {
-    const app = render(Counter);
+    const app = launch(Counter);
     app.permissions.set(
       "geolocation",
       scenario.isGranted ? "granted" : "prompt",
@@ -512,7 +512,7 @@ it("shapes the element like Chromium", async () => {
   const page = await open(true);
   const expected = await page.evaluate(`(${String(shape)})()`);
   await page.close();
-  const app = render(Counter);
+  const app = launch(Counter);
   const actual = shape();
   await app.destroy();
   expect(actual).toEqual(expected);
@@ -539,7 +539,7 @@ it("labels the element like Chromium", async () => {
     .filter((node) => !node.ignored && node.role?.value === "button")
     .map((node) => node.name?.value);
   await page.close();
-  const app = render(Counter);
+  const app = launch(Counter);
   document.body.innerHTML = markup;
   const actual = [...walk(app.a11y())]
     .filter((node) => node.role === "button")

@@ -1,28 +1,20 @@
 {
   "name": "lab",
   "type": "module",
-  "imports": {
-    "#utils": "./src/lib/utils.ts",
-    "#lib/*": "./src/lib/*"
-  },
   "private": true,
   "scripts": {
     "dev": "nativium dev",
     "build": "vite build"
   },
   "dependencies": {
-    "@nativium/svelte": "workspace:*",
+    "@nativium/core": "workspace:*",
     "@nativium/ui": "workspace:*",
     "chart.js": "4.6.3",
-    "clsx": "2.1.1",
     "idb": "8.0.4",
-    "signature_pad": "5.1.9",
-    "svelte": "^5.60.2",
-    "tailwind-merge": "3.7.3"
+    "signature_pad": "5.1.9"
   },
   "devDependencies": {
     "@nativium/vite": "workspace:*",
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "4.3.5",
     "nativium": "workspace:*",
     "tailwindcss": "4.3.5"

@@ -76,7 +76,7 @@ export async function fetchDawn(names: ReadonlyArray<string>): Promise<void> {
     const scratch = mkdtempSync(path.join(dawnCache(), `${archive}-`));
     const file = path.join(scratch, "archive.tar.gz");
     writeFileSync(file, bytes);
-    execFileSync("tar", ["-xzf", file, "-C", scratch]);
+    execFileSync("tar", ["-xzf", path.basename(file)], { cwd: scratch });
     for (const name of missing) {
       const { archive: owner, slice } = PREBUILT[name]!;
       if (owner !== archive) continue;

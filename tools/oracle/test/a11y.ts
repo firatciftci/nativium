@@ -1,11 +1,11 @@
 import "#window";
 import type { HeadlessAXNode } from "@nativium/core/headless";
 import type { CDPSession } from "playwright-core";
+import { installWindow } from "@nativium/core/headless";
 import { nodeIdOf } from "@nativium/core/internal/headless";
-import { installWindow, render } from "@nativium/svelte/headless";
 import { afterAll, expect } from "vitest";
 import { fixtureNames } from "#fixtures";
-import { isolatedFixture, sharded, startOracle } from "./harness.ts";
+import { renderFixture, sharded, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -277,9 +277,8 @@ function coreLines(
 }
 
 async function coreSnapshot(name: string): Promise<Snapshot> {
-  const component = await isolatedFixture(name);
   document.title = "";
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(name, { viewport: oracle.viewport });
   for (let round = 0; round < 10; round++) await Promise.resolve();
   app.settle();
   const tree: Array<string> = [];

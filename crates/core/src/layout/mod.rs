@@ -889,6 +889,7 @@ pub struct LayoutState {
     vertical: bool,
     icb: [f32; 2],
     cuts: HashMap<NodeId, u8>,
+    initial_letters: HashMap<u64, (f32, bool)>,
     fragment_lines: HashMap<NodeId, Vec<[f32; 4]>>,
     fragment_tables: HashMap<NodeId, TablePaint>,
     pub remembered: HashMap<NodeId, [f32; 2]>,

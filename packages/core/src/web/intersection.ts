@@ -67,6 +67,7 @@ idl(IntersectionObserverEntry);
 type Options = {
   root?: SNElement | SNDocument | null;
   rootMargin?: string;
+  scrollMargin?: string;
   threshold?: number | Array<number>;
 };
 
@@ -76,7 +77,9 @@ type Callback = (
 ) => void;
 
 const observers = new Set<IntersectionObserver>();
-const state = { isScheduled: false, scrollers: new Map<SNElement, boolean>() };
+type Overflow = "visible" | "clip" | "scroll";
+
+const state = { isScheduled: false, scrollers: new Map<SNElement, Overflow>() };
 
 function readOnly({ x, y, width, height }: Box): DOMRectReadOnly {
   return new DOMRectReadOnly(x, y, width, height);
@@ -91,14 +94,18 @@ function intersect(a: Box, b: Box): Box | null {
   return { x, y, width: right - x, height: bottom - y };
 }
 
-function isClipping(element: SNElement): boolean {
+function overflowOf(element: SNElement): Overflow {
   const cached = state.scrollers.get(element);
   if (cached != null) return cached;
   const computed = nativeHost()?.computed;
   const overflow = `${computed?.(slots(element).nodeId, "overflow-x") ?? ""} ${computed?.(slots(element).nodeId, "overflow-y") ?? ""}`;
-  const doesClip = /hidden|scroll|auto|clip/.test(overflow);
-  state.scrollers.set(element, doesClip);
-  return doesClip;
+  const kind = /hidden|scroll|auto/.test(overflow)
+    ? "scroll"
+    : overflow.includes("clip")
+      ? "clip"
+      : "visible";
+  state.scrollers.set(element, kind);
+  return kind;
 }
 
 function viewport(): Box {
@@ -111,24 +118,27 @@ const MARGIN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(px|%)$/i;
 
 type Margin = { value: number; isPercent: boolean };
 
-function parseMargins(text: string): [Margin, Margin, Margin, Margin] {
+function parseMargins(
+  text: string,
+  name: string,
+): [Margin, Margin, Margin, Margin] {
   const parts = text.split(/[\t\n\f\r ]+/).filter((part) => part !== "");
   const parsed: Array<Margin> = [];
   for (const part of parts) {
     if (parsed.length === 4)
       throw new DOMException(
-        `${CONSTRUCT}Extra text found at the end of rootMargin.`,
+        `${CONSTRUCT}Extra text found at the end of ${name}.`,
         "SyntaxError",
       );
     const match = MARGIN.exec(part);
     if (match == null)
       throw new DOMException(
-        `${CONSTRUCT}rootMargin must be specified in absolute length units or percent.`,
+        `${CONSTRUCT}${name} must be specified in absolute length units or percent.`,
         "SyntaxError",
       );
     const isPercent = match[2] === "%";
     const value = Number(match[1]);
-    parsed.push({ value: isPercent ? value : Math.trunc(value), isPercent });
+    parsed.push({ value: isPercent ? value : Math.floor(value), isPercent });
   }
   const zero = { value: 0, isPercent: false };
   const [top = zero, right = top, bottom = top, left = right] = parsed;
@@ -137,6 +147,25 @@ function parseMargins(text: string): [Margin, Margin, Margin, Margin] {
 
 function marginValue({ value, isPercent }: Margin, size: number): number {
   return isPercent ? (value / 100) * size : value;
+}
+
+function serializeMargins(margins: Array<Margin>): string {
+  return margins
+    .map(({ value, isPercent }) => `${value}${isPercent ? "%" : "px"}`)
+    .join(" ");
+}
+
+function expand(box: Box, margins: Array<Margin>): Box {
+  const [top = 0, right = 0, bottom = 0, left = 0] = margins.map(
+    (margin, index) =>
+      marginValue(margin, index % 2 === 0 ? box.height : box.width),
+  );
+  return {
+    x: box.x - left,
+    y: box.y - top,
+    width: box.width + left + right,
+    height: box.height + top + bottom,
+  };
 }
 
 function thresholdsOf(threshold: number | Array<number>): Array<number> {
@@ -161,8 +190,8 @@ type ObserverSlot = {
   targets: Map<SNElement, { index: number; isIntersecting: boolean }>;
   records: Array<IntersectionObserverEntry>;
   margins: [Margin, Margin, Margin, Margin];
+  scrollMargins: [Margin, Margin, Margin, Margin];
   root: SNElement | SNDocument | null;
-  rootMargin: string;
   thresholds: ReadonlyArray<number>;
 };
 
@@ -181,8 +210,14 @@ function measure(
     visible != null && ancestor instanceof SNElement && ancestor !== slot.root;
     ancestor = slots(ancestor).parent
   ) {
-    if (ancestor !== html && isClipping(ancestor))
+    const overflow = ancestor === html ? "visible" : overflowOf(ancestor);
+    if (overflow === "clip")
       visible = intersect(visible, ancestor.getBoundingClientRect());
+    else if (overflow === "scroll")
+      visible = intersect(
+        visible,
+        expand(ancestor.getBoundingClientRect(), slot.scrollMargins),
+      );
   }
   visible = visible == null ? null : intersect(visible, bounds);
   const area = box.width * box.height;
@@ -190,7 +225,7 @@ function measure(
     visible == null
       ? 0
       : area > 0
-        ? (visible.width * visible.height) / area
+        ? Math.fround((visible.width * visible.height) / area)
         : 1;
   return new IntersectionObserverEntry(ENTRY, {
     target,
@@ -214,18 +249,7 @@ function check(observer: IntersectionObserver): void {
   const { root, margins, thresholds } = slot;
   const rootBox =
     root instanceof SNElement ? root.getBoundingClientRect() : viewport();
-  const [top, right, bottom, left] = [
-    marginValue(margins[0], rootBox.height),
-    marginValue(margins[1], rootBox.width),
-    marginValue(margins[2], rootBox.height),
-    marginValue(margins[3], rootBox.width),
-  ];
-  const bounds: Box = {
-    x: rootBox.x - left,
-    y: rootBox.y - top,
-    width: rootBox.width + left + right,
-    height: rootBox.height + top + bottom,
-  };
+  const bounds = expand(rootBox, margins);
   const time = performance.now();
   for (const [target, previous] of slot.targets) {
     const entry = measure(slot, target, bounds, time);
@@ -245,16 +269,13 @@ function check(observer: IntersectionObserver): void {
 
 export class IntersectionObserver {
   constructor(callback: Callback, options: Options = {}) {
-    const margins = parseMargins(options.rootMargin ?? "");
     intersections.slots.set(this, {
       callback,
       targets: new Map(),
       records: [],
-      margins,
+      margins: parseMargins(options.rootMargin ?? "", "rootMargin"),
+      scrollMargins: parseMargins(options.scrollMargin ?? "", "scrollMargin"),
       root: options.root ?? null,
-      rootMargin: margins
-        .map(({ value, isPercent }) => `${value}${isPercent ? "%" : "px"}`)
-        .join(" "),
       thresholds: thresholdsOf(options.threshold ?? 0),
     });
   }
@@ -264,7 +285,11 @@ export class IntersectionObserver {
   }
 
   get rootMargin(): string {
-    return intersections.slot(this).rootMargin;
+    return serializeMargins(intersections.slot(this).margins);
+  }
+
+  get scrollMargin(): string {
+    return serializeMargins(intersections.slot(this).scrollMargins);
   }
 
   get thresholds(): ReadonlyArray<number> {

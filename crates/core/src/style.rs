@@ -762,6 +762,7 @@ pub struct ComputedStyle {
     pub pointer_events: u8,
     pub touch_action: u8,
     pub field_sizing_content: bool,
+    pub initial_letter: Option<crate::letter::InitialLetter>,
     pub user_select: u8,
     pub user_modify: u8,
     pub user_drag: u8,
@@ -1267,6 +1268,7 @@ impl ComputedStyle {
             pointer_events: 0,
             touch_action: TOUCH_AUTO,
             field_sizing_content: false,
+            initial_letter: None,
             user_select: 0,
             user_modify: 0,
             user_drag: 0,
@@ -3219,6 +3221,7 @@ impl ComputedStyle {
             "object-fit" => self.object_fit = from.object_fit,
             "touch-action" => self.touch_action = from.touch_action,
             "field-sizing" => self.field_sizing_content = from.field_sizing_content,
+            "initial-letter" => self.initial_letter = from.initial_letter,
             "user-select" => self.user_select = from.user_select,
             "-webkit-user-modify" => self.user_modify = from.user_modify,
             "-webkit-user-drag" => self.user_drag = from.user_drag,
@@ -4121,6 +4124,13 @@ impl ComputedStyle {
                 self.touch_action = action;
                 true
             }
+            "initial-letter" => {
+                let Some(letter) = crate::letter::InitialLetter::parse(value, units) else {
+                    return false;
+                };
+                self.initial_letter = letter;
+                true
+            }
             "field-sizing" => {
                 self.field_sizing_content = match value {
                     "content" => true,
@@ -4743,6 +4753,9 @@ impl ComputedStyle {
             .to_owned(),
             "pointer-events" => POINTER_EVENTS[usize::from(self.pointer_events)].to_owned(),
             "touch-action" => touch_action_css(self.touch_action),
+            "initial-letter" => self
+                .initial_letter
+                .map_or_else(|| "normal".to_owned(), |letter| letter.to_string()),
             "field-sizing" => if self.field_sizing_content {
                 "content"
             } else {
@@ -5059,6 +5072,123 @@ fn parse_clip(value: &str, units: &Units) -> Option<Option<[Option<f32>; 4]>> {
 fn trim_float(value: f32) -> String {
     values::serialize_number(value)
 }
+
+const FIRST_LETTER: &[&str] = &[
+    "-webkit-border-horizontal-spacing",
+    "-webkit-border-image",
+    "-webkit-border-vertical-spacing",
+    "-webkit-font-smoothing",
+    "background-attachment",
+    "background-blend-mode",
+    "background-clip",
+    "background-color",
+    "background-image",
+    "background-origin",
+    "background-position-x",
+    "background-position-y",
+    "background-repeat",
+    "background-size",
+    "border-block-end-color",
+    "border-block-end-style",
+    "border-block-end-width",
+    "border-block-start-color",
+    "border-block-start-style",
+    "border-block-start-width",
+    "border-bottom-color",
+    "border-bottom-left-radius",
+    "border-bottom-right-radius",
+    "border-bottom-style",
+    "border-bottom-width",
+    "border-end-end-radius",
+    "border-end-start-radius",
+    "border-image-outset",
+    "border-image-repeat",
+    "border-image-slice",
+    "border-image-source",
+    "border-image-width",
+    "border-inline-end-color",
+    "border-inline-end-style",
+    "border-inline-end-width",
+    "border-inline-start-color",
+    "border-inline-start-style",
+    "border-inline-start-width",
+    "border-left-color",
+    "border-left-style",
+    "border-left-width",
+    "border-right-color",
+    "border-right-style",
+    "border-right-width",
+    "border-start-end-radius",
+    "border-start-start-radius",
+    "border-top-color",
+    "border-top-left-radius",
+    "border-top-right-radius",
+    "border-top-style",
+    "border-top-width",
+    "box-shadow",
+    "color",
+    "corner-bottom-left-shape",
+    "corner-bottom-right-shape",
+    "corner-end-end-shape",
+    "corner-end-start-shape",
+    "corner-start-end-shape",
+    "corner-start-start-shape",
+    "corner-top-left-shape",
+    "corner-top-right-shape",
+    "float",
+    "font-family",
+    "font-feature-settings",
+    "font-kerning",
+    "font-optical-sizing",
+    "font-palette",
+    "font-size",
+    "font-size-adjust",
+    "font-stretch",
+    "font-style",
+    "font-synthesis-small-caps",
+    "font-synthesis-style",
+    "font-synthesis-weight",
+    "font-variant-alternates",
+    "font-variant-caps",
+    "font-variant-east-asian",
+    "font-variant-emoji",
+    "font-variant-ligatures",
+    "font-variant-numeric",
+    "font-variant-position",
+    "font-variation-settings",
+    "font-weight",
+    "initial-letter",
+    "letter-spacing",
+    "line-height",
+    "margin-block-end",
+    "margin-block-start",
+    "margin-bottom",
+    "margin-inline-end",
+    "margin-inline-start",
+    "margin-left",
+    "margin-right",
+    "margin-top",
+    "opacity",
+    "padding-bottom",
+    "padding-left",
+    "padding-right",
+    "padding-top",
+    "text-decoration-color",
+    "text-decoration-inset",
+    "text-decoration-line",
+    "text-decoration-skip-ink",
+    "text-decoration-skip-spaces",
+    "text-decoration-style",
+    "text-decoration-thickness",
+    "text-justify",
+    "text-shadow",
+    "text-transform",
+    "text-underline-offset",
+    "text-underline-position",
+    "vertical-align",
+    "visibility",
+    "word-spacing",
+];
 
 const FIRST_LINE: &[&str] = &[
     "background-attachment",
@@ -6023,6 +6153,7 @@ pub struct Styler {
     first_letter: bool,
     first_line: bool,
     first_line_only: std::cell::Cell<bool>,
+    first_letter_only: std::cell::Cell<bool>,
     columns: bool,
     highlight_refs: VarRefs,
     font_generation: u32,
@@ -6334,25 +6465,29 @@ fn table_hints(
     {
         css.push_str(&format!("background-color: {};", color.trim()));
     }
-    if tag != "table" {
-        if let Some(align) = element
-            .attr("valign")
-            .map(str::trim)
-            .map(str::to_ascii_lowercase)
-            && matches!(align.as_str(), "top" | "middle" | "bottom" | "baseline")
-        {
-            css.push_str(&format!("vertical-align: {align};"));
-        }
-        if let Some(align) = element
-            .attr("align")
-            .map(str::trim)
-            .map(str::to_ascii_lowercase)
-            && matches!(align.as_str(), "left" | "right" | "center" | "justify")
-        {
-            css.push_str(&format!("text-align: {align};"));
-        }
+    if let Some(align) = element.attr("valign").and_then(hint_value) {
+        css.push_str(&format!("vertical-align: {align};"));
+    }
+    if tag != "table"
+        && let Some(align) = element.attr("align").and_then(hint_value)
+    {
+        let align = match align.to_ascii_lowercase().as_str() {
+            "middle" | "center" => "-webkit-center",
+            "absmiddle" => "center",
+            "left" => "-webkit-left",
+            "right" => "-webkit-right",
+            _ => align,
+        };
+        css.push_str(&format!("text-align: {align};"));
     }
     if tag == "table" {
+        if let Some(align) = element.attr("align").and_then(hint_value) {
+            if align.eq_ignore_ascii_case("center") {
+                css.push_str("margin-inline-start: auto; margin-inline-end: auto;");
+            } else {
+                css.push_str(&format!("float: {align};"));
+            }
+        }
         if let Some(spacing) = element.attr("cellspacing").and_then(pixels) {
             css.push_str(&format!("border-spacing: {spacing}px;"));
         }
@@ -6392,6 +6527,46 @@ fn table_hints(
         .is_some_and(|value| pixels(value).unwrap_or(1) > 0)
     {
         css.push_str("border-width: 1px; border-style: inset; border-color: inherit;");
+    }
+}
+
+fn hint_value(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty() && !value.contains([';', '{', '}', '!'])).then_some(value)
+}
+
+fn body_hints(element: &crate::tree::Element, css: &mut String) {
+    if element.tag != "body" {
+        return;
+    }
+    let margin = |names: [&str; 2]| {
+        names
+            .iter()
+            .rev()
+            .find_map(|name| element.attr(name).and_then(pixels))
+    };
+    if let Some(width) = margin(["leftmargin", "marginwidth"]) {
+        css.push_str(&format!("margin-right: {width}px; margin-left: {width}px;"));
+    }
+    if let Some(height) = margin(["topmargin", "marginheight"]) {
+        css.push_str(&format!(
+            "margin-bottom: {height}px; margin-top: {height}px;"
+        ));
+    }
+}
+
+fn textarea_hints(element: &crate::tree::Element, css: &mut String) {
+    if element.tag != "textarea" {
+        return;
+    }
+    match element.attr("wrap") {
+        Some(wrap) if wrap.eq_ignore_ascii_case("off") => css.push_str(
+            "white-space-collapse: preserve; text-wrap-mode: nowrap; overflow-wrap: normal;",
+        ),
+        Some(_) => css.push_str(
+            "white-space-collapse: preserve; text-wrap-mode: wrap; overflow-wrap: break-word;",
+        ),
+        None => {}
     }
 }
 
@@ -6543,6 +6718,8 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         list_hints(element, &mut css);
         font_hints(element, &mut css);
         table_hints(tree, id, element, &mut css);
+        body_hints(element, &mut css);
+        textarea_hints(element, &mut css);
         return css::parse_style_attribute(&css);
     }
     let in_foreign_object = tree
@@ -6770,6 +6947,7 @@ impl Styler {
             first_letter: false,
             first_line: false,
             first_line_only: std::cell::Cell::new(false),
+            first_letter_only: std::cell::Cell::new(false),
             columns: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
@@ -7830,6 +8008,8 @@ impl Styler {
             return None;
         }
         self.first_line_only.set(pseudo == PseudoElement::FirstLine);
+        self.first_letter_only
+            .set(pseudo == PseudoElement::FirstLetter);
         let (style, _) = self.resolve(
             lookup,
             id,
@@ -7841,6 +8021,7 @@ impl Styler {
             &HashMap::default(),
         );
         self.first_line_only.set(false);
+        self.first_letter_only.set(false);
         Some(style)
     }
 
@@ -8300,6 +8481,12 @@ impl Styler {
                     continue;
                 }
                 if self.first_line_only.get() && !FIRST_LINE.contains(&longhand.as_str()) {
+                    continue;
+                }
+                if self.first_letter_only.get()
+                    && !longhand.starts_with("--")
+                    && !FIRST_LETTER.contains(&longhand.as_str())
+                {
                     continue;
                 }
                 let longhand = if relative {
