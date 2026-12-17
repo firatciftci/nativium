@@ -5,8 +5,30 @@ let noNode = UInt32.max
 let transitionRoot = "::view-transition"
 let snapshotScheme = "nativium-snapshot:"
 
+final class NodeData {
+  let raw: OpaquePointer
+
+  init(_ raw: OpaquePointer) {
+    self.raw = raw
+  }
+
+  deinit {
+    sn_node_data_release(raw)
+  }
+
+  func attribute(_ name: String) -> String? {
+    var name = name
+    return name.withUTF8 { bytes in
+      let value = sn_node_data_attribute(raw, SnStr(ptr: bytes.baseAddress, len: bytes.count))
+      return value.ptr == nil ? nil : String(value)
+    }
+  }
+}
+
 final class Entry {
   var node: Node
+  var data: NodeData?
+  var svg: SvgDrawing?
   var children: Array<UInt32> = []
   var layers: Array<UInt32> = []
   var painted: Array<UInt32> = []
@@ -142,7 +164,8 @@ final class Renderer {
     images.removeAll()
   }
 
-  func apply(_ changes: SnChanges) -> Bool {
+  func apply(_ commit: OpaquePointer) -> Bool {
+    let changes = sn_commit_changes(commit)
     begin()
     defer { isBusy = false }
     CATransaction.begin()
@@ -172,8 +195,9 @@ final class Renderer {
     changed.reserveCapacity(changes.count)
     var needsCull = false
     var canvas = false
-    for raw in UnsafeBufferPointer(start: changes.nodes, count: changes.count) {
+    for (index, raw) in UnsafeBufferPointer(start: changes.nodes, count: changes.count).enumerated() {
       let node = Node(raw)
+      let data = sn_commit_node_data(commit, index).map(NodeData.init)
       if node.parent == noNode, node.id == 0 { top = node.id }
       if node.id == 0 || node.id == 1 { canvas = true }
       if let entry = entries[node.id] {
@@ -202,10 +226,12 @@ final class Renderer {
           dirty.insert(node.layerParent)
         }
         entry.node = node
+        entry.data = data
         if old.image != node.image { source(entry) }
         refresh(entry)
       } else {
         let entry = Entry(node)
+        entry.data = data
         entries[node.id] = entry
         entries[node.parent]?.children.append(node.id)
         dirty.insert(node.parent)
@@ -375,21 +401,25 @@ final class Renderer {
 
   private func refresh(_ entry: Entry) {
     let node = entry.node
+    let data = entry.data?.raw
+    if node.svg != entry.svg?.key {
+      entry.svg = node.svg == 0 ? nil : SvgDrawing(sn_node_data_svg(data))
+    }
     if node.pieces != entry.pieces.key {
-      let (context, list) = node.pieces == 0 ? (0, []) : owner.pieces(node.id)
+      let (context, list) = node.pieces == 0 ? (0, []) : Piece.list(sn_node_data_pieces(data))
       entry.pieces = (node.pieces, context, list)
       if node.pieces == 0 { pieced.remove(node.id) } else { pieced.insert(node.id) }
     }
     if node.clip != entry.clip.key {
-      entry.clip = (node.clip, node.clip == 0 ? nil : owner.clip(node.id))
+      entry.clip = (node.clip, node.clip == 0 ? nil : SvgDrawing.clip(sn_node_data_clip(data)))
     }
     if node.mask != entry.mask.key {
-      entry.mask = (node.mask, node.mask == 0 ? nil : owner.mask(node.id))
+      entry.mask = (node.mask, node.mask == 0 ? nil : SvgDrawing.mask(sn_node_data_mask(data)))
     }
     guard node.effectsKey != entry.effects.key else { return }
-    var effects = node.hasBoxEffects ? owner.paint(node.id, key: node.effectsKey) : .none
+    var effects = node.hasBoxEffects ? owner.paint(node.id, sn_node_data_paint(data), key: node.effectsKey) : .none
     effects.key = node.effectsKey
-    effects.text = node.hasTextPaint ? owner.textPaint(node.id) : nil
+    effects.text = node.hasTextPaint ? TextPaint(sn_node_data_text_paint(data)) : nil
     entry.effects = effects
   }
 
@@ -417,7 +447,7 @@ final class Renderer {
       return
     }
     let url = imageURL(node.image)
-    images.source(node.id, url: url, eager: owner.attribute(node.id, "loading")?.lowercased() != "lazy")
+    images.source(node.id, url: url, eager: entry.data?.attribute("loading")?.lowercased() != "lazy")
   }
 
   private func place(_ entry: Entry) {
@@ -536,14 +566,15 @@ final class Renderer {
     configured += 1
     let frame = entries[node.parent]?.view?.childFrame(node.frame) ?? node.frame
     let owner = owner
+    let data = entry.data
     let field =
       node.isTextControl
       ? FieldConfig(
         node, font: text.font(for: node.textStyle) as UIFont,
         placeholderFont: text.font(for: node.placeholderStyle) as UIFont, inForm: isInForm(entry),
-        attribute: { owner.attribute(node.id, $0) })
+        attribute: { data?.attribute($0) })
       : nil
-    let value = node.isTextControl ? owner.attribute(node.id, "value") ?? "" : nil
+    let value = node.isTextControl ? data?.attribute("value") ?? "" : nil
     var effects = entry.effects
     for index in effects.backgrounds.indices where effects.backgrounds[index].kind == 1 {
       placeBackground(&effects.backgrounds[index], for: node.id)
@@ -575,7 +606,7 @@ final class Renderer {
     } else if !node.image.isEmpty {
       images.show(node.id, in: view, rect: node.drawnRect, scale: scale)
     }
-    view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { svgPicture($0, rect: $1, transform: $2, align: $3, for: node.id) })
+    view.showSvg(node, scale: scale, text: text, load: { entry.svg ?? SvgDrawing(sn_node_data_svg(nil)) }, picture: { svgPicture($0, rect: $1, transform: $2, align: $3, for: node.id) })
     if node.id == top {
       root.update(content: node.contentSize, origin: node.scrollOrigin, axes: node.scroll, overscroll: node.overscroll)
     }
@@ -790,7 +821,7 @@ final class Renderer {
       node.visible && (isButton || isToggle || (!isLabelPart && !node.text.isEmpty && !node.isTextControl))
     view.accessibilityLabel =
       isToggle
-      ? owner.attribute(node.id, "aria-label")
+      ? entry.data?.attribute("aria-label")
       : isButton ? label(entry) : node.text.trimmingCharacters(in: .whitespacesAndNewlines)
     var traits: UIAccessibilityTraits = isButton || isToggle ? .button : node.text.isEmpty ? .none : .staticText
     if node.disabled, isButton || isToggle { traits.insert(.notEnabled) }

@@ -15,6 +15,9 @@ use crate::tree::State;
 use crate::values::ColorValue;
 use crate::values::Rgba;
 
+mod commit;
+pub use commit::*;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SnStr {
@@ -742,8 +745,6 @@ pub struct SnCore {
     svg_clips: Vec<SnSvgPath>,
     svg_stops: Vec<SnStop>,
     svg_image: crate::vector::DisplayList,
-    clip_paths: Vec<SnSvgPath>,
-    clip_levels: Vec<usize>,
     frames: Frames,
     screen_frames: Option<Frames>,
     value: String,
@@ -754,12 +755,9 @@ pub struct SnCore {
     faces: Vec<SnFontFace>,
     font_sources: Vec<SnFontSource>,
     font_ranges: Vec<u32>,
-    paint: PaintBuffers,
-    text: TextBuffers,
     font_data: Vec<u8>,
     bytes: Vec<u8>,
-    tracks: Vec<crate::compositor::Track>,
-    sn_tracks: Vec<SnTrack>,
+    committed: Committed,
 }
 
 #[repr(C)]
@@ -793,78 +791,12 @@ pub struct SnPageMargins {
     pub len: usize,
 }
 
-/// # Safety
-/// `core` must be live. When the BSP sort splits a plane of the node's 3D rendering context,
-/// the result lists the context root's id (as float bits), then each of the node's fragments:
-/// its position in the context's drawing order, its point count (0 when the fragment is the
-/// whole node), and that many x and y pairs of a clip polygon in the node's own coordinates.
-/// It stays valid until the next frame.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_pieces(core: *mut SnCore, id: u32) -> SnFloats {
-    let core = unsafe { &*core };
-    let pieces = core.frames.pieces.get(&id).map_or(&[][..], Vec::as_slice);
-    SnFloats {
-        ptr: pieces.as_ptr(),
-        len: pieces.len(),
-    }
-}
-
-/// # Safety
-/// `core` must be live. The result stays valid until the next frame. Lists the elements captured
-/// live by a running view transition whose rendering changed in the last frame.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_stale_captures(core: *mut SnCore) -> SnIds {
-    let core = unsafe { &*core };
-    SnIds {
-        ptr: core.frames.stale.as_ptr(),
-        len: core.frames.stale.len(),
-        valid: true,
-    }
-}
-
 #[repr(C)]
 pub struct SnClip {
     pub paths: *const SnSvgPath,
     pub count: usize,
     pub levels: *const usize,
     pub level_count: usize,
-}
-
-/// # Safety
-/// `core` must be live. The result stays valid until the next call on `core`. Describes the clip
-/// of a node whose `clip` field isn't 0: `level_count` levels, where level `i` is the union of the
-/// next `levels[i]` paths in `paths` and the node shows only where every level covers it. Each
-/// path's transform maps its coordinates into the node's border box, and its `rule` is the
-/// `clip-rule` that fills it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_clip(core: *mut SnCore, id: u32) -> SnClip {
-    let SnCore {
-        core,
-        frames,
-        clip_paths,
-        clip_levels,
-        ..
-    } = unsafe { &mut *core };
-    core.frame_update();
-    clip_paths.clear();
-    clip_levels.clear();
-    let shift = frames.subpixels.get(&id).copied().unwrap_or_default();
-    if let Some((list, levels)) = core.svg_clip(id) {
-        for &level in levels {
-            clip_levels.push(level.1);
-            clip_paths.extend(
-                list.clips[crate::vector::span(level)]
-                    .iter()
-                    .map(|shape| shifted(svg_path(list, shape), shift)),
-            );
-        }
-    }
-    SnClip {
-        paths: clip_paths.as_ptr(),
-        count: clip_paths.len(),
-        levels: clip_levels.as_ptr(),
-        level_count: clip_levels.len(),
-    }
 }
 
 pub(crate) fn shifted(mut path: SnSvgPath, [x, y]: [f32; 2]) -> SnSvgPath {
@@ -879,32 +811,6 @@ pub struct SnMask {
     pub width: u32,
     pub height: u32,
     pub rect: [f32; 4],
-}
-
-/// # Safety
-/// `core` must be live. The result stays valid until the next call on `core`. Describes the mask
-/// of a node whose `mask` field isn't 0: `alpha` holds `width` by `height` coverage bytes, row by
-/// row, stretched over `rect` (x, y, width, height in the node's border box). The node shows only
-/// inside `rect`, with each pixel's alpha multiplied by the coverage there. `width` is 0 when the
-/// node has no mask.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_mask(core: *mut SnCore, id: u32) -> SnMask {
-    let core = unsafe { &mut (*core).core };
-    core.frame_update();
-    core.svg_mask(id).map_or(
-        SnMask {
-            alpha: std::ptr::null(),
-            width: 0,
-            height: 0,
-            rect: [0.0; 4],
-        },
-        |mask| SnMask {
-            alpha: mask.alpha.as_ptr(),
-            width: mask.width,
-            height: mask.height,
-            rect: mask.rect,
-        },
-    )
 }
 
 #[repr(C)]
@@ -1603,8 +1509,6 @@ pub unsafe extern "C" fn sn_core_new(
         svg_clips: Vec::new(),
         svg_stops: Vec::new(),
         svg_image: crate::vector::DisplayList::default(),
-        clip_paths: Vec::new(),
-        clip_levels: Vec::new(),
         frames: Frames::default(),
         screen_frames: None,
         value: String::new(),
@@ -1615,12 +1519,9 @@ pub unsafe extern "C" fn sn_core_new(
         faces: Vec::new(),
         font_sources: Vec::new(),
         font_ranges: Vec::new(),
-        paint: PaintBuffers::default(),
-        text: TextBuffers::default(),
         font_data: Vec::new(),
         bytes: Vec::new(),
-        tracks: Vec::new(),
-        sn_tracks: Vec::new(),
+        committed: HashMap::default(),
     }))
 }
 
@@ -1679,21 +1580,6 @@ pub unsafe extern "C" fn sn_core_set_env(core: *mut SnCore, env: SnEnv) {
         scale: env.scale,
         ..core.core.env()
     });
-}
-
-/// # Safety
-/// `core` must be live. The result stays valid until the next call on `core`; copy any strings
-/// a node points to before then.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_changes(core: *mut SnCore) -> SnChanges {
-    let SnCore { core, frames, .. } = unsafe { &mut *core };
-    frames.collect(core);
-    SnChanges {
-        nodes: frames.nodes.as_ptr(),
-        count: frames.nodes.len(),
-        removed: frames.removed.as_ptr(),
-        removed_count: frames.removed.len(),
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1842,6 +1728,10 @@ pub struct Frames {
 }
 
 impl Frames {
+    pub(crate) fn size(&self, id: u32) -> Option<[f32; 2]> {
+        self.seen.get(&id).map(|sent| sent.size)
+    }
+
     pub fn known(&self) -> Vec<(u32, u64, u32)> {
         let mut known: Vec<(u32, u64, u32)> = self
             .seen
@@ -2201,41 +2091,6 @@ fn padded(values: &[f32]) -> [f32; 9] {
 }
 
 /// # Safety
-/// `core` must be live. Times and values are in the host's media clock, in milliseconds; a track
-/// with `count` 0 removes the node's host animation for that property. The result stays valid
-/// until the next call on `core`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_tracks(core: *mut SnCore) -> SnTracks {
-    let SnCore {
-        core,
-        tracks,
-        sn_tracks,
-        ..
-    } = unsafe { &mut *core };
-    *tracks = core.compositor();
-    sn_tracks.clear();
-    for track in tracks.iter() {
-        sn_tracks.push(SnTrack {
-            node: track.node,
-            property: track.property,
-            count: track.times.len() as u32,
-            times: track.times.as_ptr(),
-            values: track.values.as_ptr(),
-            has_after: !track.after.is_empty(),
-            before: padded(&track.before),
-            after: padded(&track.after),
-            begin: track.begin,
-            period: track.period,
-            repeat: track.repeat,
-        });
-    }
-    SnTracks {
-        tracks: sn_tracks.as_ptr(),
-        count: sn_tracks.len(),
-    }
-}
-
-/// # Safety
 /// `core` must be live. Times are in the host's clock, in milliseconds.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_task(core: *mut SnCore, start: f64, end: f64, rendering: bool) {
@@ -2413,22 +2268,6 @@ pub unsafe extern "C" fn sn_core_theme_color(core: *mut SnCore) -> SnColor {
 }
 
 /// # Safety
-/// `core` must be live and `name` valid. The result stays valid until the next call on `core`;
-/// its `ptr` is null when the attribute is absent.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_attribute(core: *mut SnCore, id: u32, name: SnStr) -> SnStr {
-    let core = unsafe { &mut *core };
-    let name = unsafe { name.to_string() };
-    match core.core.attribute(id, &name) {
-        Some(value) => {
-            core.value = value.into_owned();
-            SnStr::of(&core.value)
-        }
-        None => SnStr::EMPTY,
-    }
-}
-
-/// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_resizer_at(
@@ -2580,17 +2419,6 @@ pub unsafe extern "C" fn sn_core_fonts(core: *mut SnCore) -> SnStr {
 pub unsafe extern "C" fn sn_core_set_font_status(core: *mut SnCore, index: u32, status: u8) {
     let core = unsafe { &mut *core };
     core.core.set_font_status(index as usize, status);
-}
-
-/// # Safety
-/// `core` must be live. The result stays valid until the next call on `core`. It lists, one per
-/// line and as written, the image URLs that CSS masks wait on and that the host has not been asked
-/// for yet; the host answers each with `sn_core_set_image`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_wanted_images(core: *mut SnCore) -> SnStr {
-    let core = unsafe { &mut *core };
-    core.value = core.core.take_wanted_images().join("\n");
-    SnStr::of(&core.value)
 }
 
 /// # Safety
@@ -2772,22 +2600,6 @@ pub unsafe extern "C" fn sn_core_svg_filter(
     core.svg_filter(id, index as usize, [x, y, w, h], width, height, pixels)
 }
 
-/// # Safety
-/// `core` must be live. The result stays valid until the next call on `core`. Layers are
-/// listed topmost first; rects are relative to the node's border box.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
-    let SnCore {
-        core,
-        paint,
-        frames,
-        ..
-    } = unsafe { &mut *core };
-    let shift = frames.subpixels.get(&id).copied().unwrap_or_default();
-    let size = frames.seen.get(&id).map(|sent| sent.size);
-    paint_of(core, paint, id, shift, size)
-}
-
 #[derive(Default)]
 pub(crate) struct TextBuffers {
     lines: Vec<SnTextLine>,
@@ -2798,13 +2610,7 @@ pub(crate) struct TextBuffers {
     highlights: Vec<SnTextSpan>,
 }
 
-/// # Safety
-/// `core` must be live. The result stays valid until the next call on `core`. Describes the
-/// decoration lines, shadows, and emphasis marks of a text node whose `effects` include
-/// `SN_EFFECT_TEXT`, in the node's coordinates. Shadows are listed topmost first.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTextPaint {
-    let SnCore { core, text, .. } = unsafe { &mut *core };
+pub(crate) fn text_paint_of(core: &mut Core, text: &mut TextBuffers, id: u32) -> SnTextPaint {
     core.frame_update();
     let paint = core
         .render_position(id)
@@ -3271,7 +3077,7 @@ pub(crate) fn paint_of(
 }
 
 /// # Safety
-/// `image` must point to a border image from `sn_core_paint`, and `out` to room for nine
+/// `image` must point to a border image from `sn_node_data_paint`, and `out` to room for nine
 /// pieces of 14 floats: the source rect in the image's natural units, the destination rect,
 /// the tile size, the first tile's origin, and the step between tiles. `width` and `height`
 /// are the image's natural size. Returns the number of pieces written.
@@ -3328,7 +3134,7 @@ pub unsafe extern "C" fn sn_border_image_pieces(
 }
 
 /// # Safety
-/// `layer` must point to a layer from `sn_core_paint`, and `out` to six writable floats: the
+/// `layer` must point to a layer from `sn_node_data_paint`, and `out` to six writable floats: the
 /// anchor tile's rect, then the step between tiles on each axis, which is 0 when the axis does
 /// not repeat. `width` and `height` are the image's natural size, negative where it has none,
 /// and `ratio` its natural aspect ratio, or 0 when it has none.
@@ -3627,53 +3433,6 @@ pub unsafe extern "C" fn sn_border_line(
     }
     unsafe { out.write(result) };
     true
-}
-
-/// # Safety
-/// `core` must be live. The result stays valid until the next call on `core`. Commands are in
-/// paint order; every path transform maps path coordinates into the node's border box. An image
-/// command draws `pixels`, premultiplied RGBA rows of `pixel_width` by `pixel_height`, into `rect`
-/// (x, y, width, height in the border box). A picture command draws the image at the URL in `text`
-/// into `rect` through `path.transform`, fitted by `align` (0 for `none`, then `xMinYMin` through
-/// `xMaxYMax` row by row) and `slice`. A text command draws the string in `text` in `font` through
-/// `path.transform`, with its baseline starting at `rect[0]`, `rect[1]`, filled with `paint` and
-/// stroked `width` wide with `stroke_paint`, each in `path.transform` coordinates like a shape's
-/// paint, and skipped when its kind is none. A pattern paint tiles `pixels`, premultiplied RGBA rows
-/// of `pixel_width` by `pixel_height`, with `transform` mapping tile pixels into the paint's
-/// coordinates; the tile already holds the paint's opacity. `key` matches the node's `svg` field, and is 0 when the node draws no SVG.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
-    let SnCore {
-        core,
-        svg_commands,
-        svg_clips,
-        svg_stops,
-        ..
-    } = unsafe { &mut *core };
-    core.frame_update();
-    let key = core.svg_key(id);
-    if let Some((list, commands, origin)) = core.run_drawing(id) {
-        return export_svg(
-            Some(list),
-            &commands,
-            origin,
-            key,
-            svg_commands,
-            svg_clips,
-            svg_stops,
-        );
-    }
-    let list = core.drawing(id);
-    let commands = list.map_or(&[][..], |list| &list.commands);
-    export_svg(
-        list,
-        commands,
-        [0.0, 0.0],
-        key,
-        svg_commands,
-        svg_clips,
-        svg_stops,
-    )
 }
 
 /// # Safety
@@ -4615,30 +4374,6 @@ pub unsafe extern "C" fn sn_core_print_root(core: *mut SnCore) -> SnPrintRoot {
             x: 0.0,
             y: 0.0,
         },
-    }
-}
-
-/// # Safety
-/// `core` must be live and printing. The whole print tree, as if to an empty renderer, for a
-/// host that draws the pages apart from its screen views. Until `sn_core_end_print`,
-/// `sn_core_pieces` answers for this tree. Valid until the next call on `core`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_print_changes(core: *mut SnCore) -> SnChanges {
-    let SnCore {
-        core,
-        frames,
-        screen_frames,
-        ..
-    } = unsafe { &mut *core };
-    if screen_frames.is_none() {
-        *screen_frames = Some(std::mem::take(frames));
-    }
-    frames.collect(core);
-    SnChanges {
-        nodes: frames.nodes.as_ptr(),
-        count: frames.nodes.len(),
-        removed: frames.removed.as_ptr(),
-        removed_count: frames.removed.len(),
     }
 }
 

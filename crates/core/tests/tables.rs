@@ -1,8 +1,9 @@
+use nativium_core::ffi::{committed_data, sn_commit_changes, sn_core_commit, sn_node_data_paint};
 use std::ffi::c_void;
 
 use nativium_core::ffi::{
     SN_EFFECT_TABLE, SnCore, SnEdge, SnFont, SnMeasured, SnNode, SnStr, sn_core_apply,
-    sn_core_changes, sn_core_free, sn_core_new, sn_core_paint, sn_core_rect,
+    sn_core_free, sn_core_new, sn_core_rect,
 };
 use nativium_core::op;
 use nativium_core::tree::BODY;
@@ -91,7 +92,7 @@ impl Page {
                 strings.as_ptr(),
                 strings.len(),
             ));
-            let changes = sn_core_changes(core);
+            let changes = sn_commit_changes(sn_core_commit(core, true, false));
             let nodes = std::slice::from_raw_parts(changes.nodes, changes.count).to_vec();
             Rendered { core, nodes }
         }
@@ -112,26 +113,26 @@ impl Rendered {
     }
 
     fn area(&self, id: u32) -> [f32; 4] {
-        unsafe { sn_core_paint(self.core, id).area }
+        unsafe { sn_node_data_paint(committed_data(self.core, id)).area }
     }
 
     fn edges(&self, id: u32) -> Vec<SnEdge> {
         unsafe {
-            let paint = sn_core_paint(self.core, id);
+            let paint = sn_node_data_paint(committed_data(self.core, id));
             std::slice::from_raw_parts(paint.edges, paint.edge_count).to_vec()
         }
     }
 
     fn holes(&self, id: u32) -> Vec<[f32; 4]> {
         unsafe {
-            let paint = sn_core_paint(self.core, id);
+            let paint = sn_node_data_paint(committed_data(self.core, id));
             std::slice::from_raw_parts(paint.holes, paint.hole_count).to_vec()
         }
     }
 
     fn clips(&self, id: u32) -> Vec<[f32; 4]> {
         unsafe {
-            let paint = sn_core_paint(self.core, id);
+            let paint = sn_node_data_paint(committed_data(self.core, id));
             if paint.clip_count == 0 {
                 return Vec::new();
             }

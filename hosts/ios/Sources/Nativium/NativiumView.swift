@@ -380,56 +380,12 @@ private let measureView: SnMeasureView = { context, node, knownWidth, knownHeigh
     return Float(UIFontMetrics.default.scaledValue(for: 100, compatibleWith: traits) / 100)
   }
 
-  func attribute(_ id: UInt32, _ name: String) -> String? {
-    var name = name
-    return name.withUTF8 { bytes in
-      let value = sn_core_attribute(core, id, SnStr(ptr: bytes.baseAddress, len: bytes.count))
-      return value.ptr == nil ? nil : String(value)
-    }
-  }
-
-  func svg(_ id: UInt32) -> SvgDrawing {
-    SvgDrawing(sn_core_svg(core, id))
-  }
-
   func svgImage(_ id: UInt32, size: CGSize) -> UIImage? {
     SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
   }
 
-  func clip(_ id: UInt32) -> CGPath? {
-    SvgDrawing.clip(sn_core_clip(core, id))
-  }
-
-  func mask(_ id: UInt32) -> (image: CGImage, rect: CGRect)? {
-    SvgDrawing.mask(sn_core_mask(core, id))
-  }
-
-  func pieces(_ id: UInt32) -> (UInt32, Array<Piece>) {
-    let list = sn_core_pieces(core, id)
-    guard list.len > 0, let base = list.ptr else { return (0, []) }
-    let values = UnsafeBufferPointer(start: base, count: list.len)
-    var pieces: Array<Piece> = []
-    var at = 1
-    while at < values.count {
-      let count = Int(values[at + 1])
-      let start = at + 2
-      var path: CGPath?
-      if count > 0 {
-        let polygon = CGMutablePath()
-        polygon.addLines(between: (0..<count).map {
-          CGPoint(x: CGFloat(values[start + $0 * 2]), y: CGFloat(values[start + $0 * 2 + 1]))
-        })
-        polygon.closeSubpath()
-        path = polygon
-      }
-      pieces.append(Piece(order: values[at], path: path))
-      at = start + count * 2
-    }
-    return (values[0].bitPattern, pieces.sorted { $0.order < $1.order })
-  }
-
-  func paint(_ id: UInt32, key: UInt64) -> Effects {
-    Effects(sn_core_paint(core, id), key: key) { [weak self] index, rect, pixels in
+  func paint(_ id: UInt32, _ raw: SnPaint, key: UInt64) -> Effects {
+    Effects(raw, key: key) { [weak self] index, rect, pixels in
       guard let self, !rect.isNull else { return }
       pixels.withBytes { bytes, width, height in
         _ = sn_core_svg_filter(
@@ -437,10 +393,6 @@ private let measureView: SnMeasureView = { context, node, knownWidth, knownHeigh
           width, height, bytes)
       }
     }
-  }
-
-  func textPaint(_ id: UInt32) -> TextPaint {
-    TextPaint(sn_core_text_paint(core, id))
   }
 
   func setImage(_ source: String, _ image: CGImage) {
@@ -526,17 +478,19 @@ private let measureView: SnMeasureView = { context, node, knownWidth, knownHeigh
   private func render() {
     syncFonts()
     let start = CACurrentMediaTime()
-    let changes = sn_core_changes(core)
-    let stale = sn_core_stale_captures(core)
+    guard let commit = sn_core_commit(core, true, true) else { return }
+    defer { sn_commit_free(commit) }
+    let changes = sn_commit_changes(commit)
+    let stale = sn_commit_stale_captures(commit)
     if let base = stale.ptr { staleCaptures.formUnion(UnsafeBufferPointer(start: base, count: stale.len)) }
-    let maskImages = String(sn_core_wanted_images(core))
+    let maskImages = String(sn_commit_wanted_images(commit))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
     renderer.transitions.damage(changes, renderer: renderer)
-    let canvas = renderer.apply(changes)
+    let canvas = renderer.apply(commit)
     renderer.transitions.damage(changes, renderer: renderer)
     if !maskImages.isEmpty { renderer.want(maskImages) }
-    renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
+    renderer.compositor.sync(sn_commit_tracks(commit), lag: engine?.frameLag ?? 0, renderer: renderer)
     CATransaction.commit()
     renderer.timing = (applied - start, CACurrentMediaTime() - applied)
     if canvas, let html = renderer.node(0) {
@@ -1255,7 +1209,10 @@ private let measureView: SnMeasureView = { context, node, knownWidth, knownHeigh
     let sheet = Scroller(nodeID: 0)
     sheet.frame = CGRect(x: 0, y: 0, width: pages.map { $0[1] }.max() ?? first[1], height: last[0] + last[2])
     let printer = Renderer(owner: self, root: sheet, text: textEngine)
-    _ = printer.apply(sn_core_print_changes(core))
+    if let commit = sn_core_print_commit(core) {
+      _ = printer.apply(commit)
+      sn_commit_free(commit)
+    }
     sheet.layoutIfNeeded()
     guard root.node != UInt32.max else {
       return PrintJob(
