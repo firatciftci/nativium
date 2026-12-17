@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Store privacy drafts and export compliance
+
+- Each release build writes `dist/<platform>/privacy.md`, a draft of Apple's App Privacy answers or Play's Data safety form. `packages/cli/src/privacy.ts` reads the family locations in `nativium.json`, maps each API family that reads personal data to the store's data types, and lists the lines that call it. Families that read nothing personal, such as notifications and WebGPU, don't appear. The draft says the stores only ask about data that leaves the device, which the build can't know.
+- The iOS app's `Info.plist` sets `ITSAppUsesNonExemptEncryption` to `false` by default, a value that `ios.info` can override. HTTPS and the Web Crypto API (which implements standard algorithms) are exempt.
+- Prior art checked from training knowledge, not re-fetched: Expo sets the same key from `ios.config.usesNonExemptEncryption`. None of Expo, React Native, or Flutter drafts the store privacy answers.
+
 ### 2026-12-17: Open-source license notices
 
 - Every build writes `licenses.json` in the shape of the JSON that Vite's `build.license` writes (`name`, `version`, `identifier`, and `text`). The plugin turns on `build.license` with that file name for the native build. On the web build, it is on too unless the app sets it. The app serves the file at its origin, so `fetch(import.meta.env.BASE_URL + "licenses.json")` reads it on every platform.
