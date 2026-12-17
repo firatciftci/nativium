@@ -26,3 +26,5 @@ packages/cli/test/.scaffold-*/
 *.xcodeproj/project.xcworkspace/
 hosts/ios/licenses.json
 hosts/android/licenses.json
+hosts/ios/Sources/*/Specs/
+hosts/android/src/main/kotlin/dev/nativium/specs/
