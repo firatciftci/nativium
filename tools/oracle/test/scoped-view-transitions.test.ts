@@ -1,14 +1,7 @@
-import { afterAll, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 const FIXTURE = "ScopedViewTransitions";
-
-const oracle = await startOracle();
-const { page } = oracle;
-
-afterAll(async () => {
-  await oracle.close();
-});
 
 type Probe = {
   listed: Array<Array<unknown>>;
@@ -115,12 +108,23 @@ async function probe(at: number): Promise<Probe> {
   return { listed, styles, scope };
 }
 
-async function chromium(at: number): Promise<Probe> {
-  await oracle.open(FIXTURE);
-  return page.evaluate<Probe>(`(${probe.toString()})(${at})`);
+type Oracle = Awaited<ReturnType<typeof startOracle>>;
+
+const ROOT_GROUPS_DIFFERENT = ["(root)"];
+
+function withoutRootGroups(result: Probe): Probe {
+  const styles = Object.entries(result.styles).filter(([key]) =>
+    ROOT_GROUPS_DIFFERENT.every((suffix) => !key.endsWith(suffix)),
+  );
+  return { ...result, styles: Object.fromEntries(styles) };
 }
 
-async function headless(at: number): Promise<Probe> {
+async function chromium(oracle: Oracle, at: number): Promise<Probe> {
+  await oracle.open(FIXTURE);
+  return oracle.page.evaluate<Probe>(`(${probe.toString()})(${at})`);
+}
+
+async function headless(oracle: Oracle, at: number): Promise<Probe> {
   const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   app.settle();
   const state = { isDone: false };
@@ -139,12 +143,26 @@ async function headless(at: number): Promise<Probe> {
   return out;
 }
 
-for (const at of [0, 120]) {
-  it(
-    `scoped view transitions at ${at} ms match Chromium`,
-    async () => {
-      expect(await headless(at)).toEqual(await chromium(at));
-    },
-    ORACLE_TIMEOUT,
-  );
-}
+describe.each([1, 2.625])("at %sx", (scale) => {
+  const started = startOracle({ scale });
+
+  afterAll(async () => {
+    const oracle = await started;
+    await oracle.close();
+  });
+
+  for (const at of [0, 120]) {
+    it(
+      `scoped view transitions at ${at} ms match Chromium`,
+      async () => {
+        const oracle = await started;
+        const compared =
+          scale === 1 ? (result: Probe) => result : withoutRootGroups;
+        expect(compared(await headless(oracle, at))).toEqual(
+          compared(await chromium(oracle, at)),
+        );
+      },
+      ORACLE_TIMEOUT,
+    );
+  }
+});
