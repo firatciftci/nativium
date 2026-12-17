@@ -7,6 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
 #import <mach/mach.h>
+#import <objc/runtime.h>
 #import <malloc/malloc.h>
 #import <os/log.h>
 
@@ -22,6 +23,10 @@
 #include <jsi/jsi.h>
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <functional>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -29,7 +34,6 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
-#include <vector>
 #include <vector>
 
 using namespace facebook;
@@ -298,6 +302,116 @@ jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
 
 }
 
+namespace {
+
+struct Call {
+  std::function<void()> body;
+  bool done = false;
+};
+
+struct Bridge {
+  std::mutex lock;
+  std::condition_variable changed;
+  std::deque<std::shared_ptr<Call>> toJs;
+  std::deque<std::shared_ptr<Call>> toUi;
+  std::atomic<uint64_t> uiWaits{0};
+};
+
+void serve(Bridge &bridge, std::deque<std::shared_ptr<Call>> &inbox, std::unique_lock<std::mutex> &guard) {
+  while (!inbox.empty()) {
+    auto next = inbox.front();
+    inbox.pop_front();
+    guard.unlock();
+    next->body();
+    guard.lock();
+    next->done = true;
+    bridge.changed.notify_all();
+  }
+}
+
+void serve(const std::shared_ptr<Bridge> &bridge, bool ui) {
+  std::unique_lock<std::mutex> guard(bridge->lock);
+  serve(*bridge, ui ? bridge->toUi : bridge->toJs, guard);
+}
+
+void rendezvous(const std::shared_ptr<Bridge> &bridge, bool toUi, std::function<void()> body, void (^signal)(void)) {
+  auto call = std::make_shared<Call>(Call{std::move(body)});
+  {
+    std::lock_guard<std::mutex> guard(bridge->lock);
+    (toUi ? bridge->toUi : bridge->toJs).push_back(call);
+    bridge->changed.notify_all();
+  }
+  signal();
+  std::unique_lock<std::mutex> guard(bridge->lock);
+  auto &inbox = toUi ? bridge->toJs : bridge->toUi;
+  while (!call->done) {
+    if (!inbox.empty()) {
+      serve(*bridge, inbox, guard);
+      continue;
+    }
+    bridge->changed.wait(guard);
+  }
+}
+
+void onUi(const std::shared_ptr<Bridge> &bridge, std::function<void()> body) {
+  if ([NSThread isMainThread]) {
+    body();
+    return;
+  }
+  std::shared_ptr<Bridge> shared = bridge;
+  rendezvous(bridge, true, std::move(body), ^{
+    dispatch_async(dispatch_get_main_queue(), ^{
+      serve(shared, true);
+    });
+  });
+}
+
+}
+
+@interface SNMainDelegate : NSProxy
+- (instancetype)initWithTarget:(id<SNEngineDelegate>)target bridge:(std::shared_ptr<Bridge>)bridge;
+@end
+
+@implementation SNMainDelegate {
+  __weak id<SNEngineDelegate> _target;
+  std::shared_ptr<Bridge> _bridge;
+}
+
+- (instancetype)initWithTarget:(id<SNEngineDelegate>)target bridge:(std::shared_ptr<Bridge>)bridge {
+  _target = target;
+  _bridge = std::move(bridge);
+  return self;
+}
+
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
+  struct objc_method_description method = protocol_getMethodDescription(@protocol(SNEngineDelegate), selector, YES, YES);
+  return method.types == nullptr ? nil : [NSMethodSignature signatureWithObjCTypes:method.types];
+}
+
+- (BOOL)respondsToSelector:(SEL)selector {
+  return protocol_getMethodDescription(@protocol(SNEngineDelegate), selector, YES, YES).name != nullptr;
+}
+
+- (void)forwardInvocation:(NSInvocation *)invocation {
+  id target = _target;
+  if (invocation.selector == @selector(engineRequestSync:url:headers:body:timeout:credentials:)) {
+    [invocation invokeWithTarget:target];
+    return;
+  }
+  bool isObject = invocation.methodSignature.methodReturnType[0] == '@';
+  id kept = nil;
+  onUi(_bridge, [&] {
+    [invocation invokeWithTarget:target];
+    if (!isObject) return;
+    __unsafe_unretained id result = nil;
+    [invocation getReturnValue:&result];
+    kept = result;
+  });
+  if (kept != nil) CFAutorelease(CFBridgingRetain(kept));
+}
+
+@end
+
 constexpr uint32_t TickEvents = 2;
 constexpr uint32_t TickChanged = 4;
 
@@ -310,13 +424,15 @@ constexpr uint32_t TickChanged = 4;
 - (void)drainPorts;
 - (void)drainUnits;
 - (void)resumeAfterDialog;
+- (void)post:(dispatch_block_t)block;
+- (void)post:(dispatch_block_t)block after:(double)milliseconds;
 @end
 
 static void wakePorts(void *context) {
   __weak SNEngine *engine = static_cast<PortsWake *>(context)->engine;
-  dispatch_async(dispatch_get_main_queue(), ^{
+  [engine post:^{
     [engine drainPorts];
-  });
+  }];
 }
 
 @implementation SNFrameTarget
@@ -328,7 +444,9 @@ static void wakePorts(void *context) {
 @implementation SNEngine {
  @public
   SnCore *_core;
-  __weak id<SNEngineDelegate> _delegate;
+  id<SNEngineDelegate> _delegate;
+  std::shared_ptr<Bridge> _bridge;
+  pthread_t _jsThread;
   nativium::UnitQueue *_units;
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
 #ifdef NATIVIUM_CDP
@@ -679,16 +797,18 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                     delegate:(id<SNEngineDelegate>)delegate {
   if ((self = [super init])) {
     _core = core;
-    _delegate = delegate;
+    _bridge = std::make_shared<Bridge>();
+    _jsThread = pthread_self();
+    _delegate = (id<SNEngineDelegate>)[[SNMainDelegate alloc] initWithTarget:delegate bridge:_bridge];
     SNInstallImageCodec();
     _portsWake = new PortsWake{self};
     _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
     _workers = std::make_unique<nativium::Workers>(SNMakeWorkerPlatform(baseURL, files, delegate), _ports);
     __weak SNEngine *weak = self;
     _units = new nativium::UnitQueue([weak] {
-      dispatch_async(dispatch_get_main_queue(), ^{
+      [weak post:^{
         [weak drainUnits];
-      });
+      }];
     });
     _runtime = nativium::makeRuntime();
 #ifdef NATIVIUM_CDP
@@ -728,9 +848,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     if (!more) return;
   }
   __weak SNEngine *weak = self;
-  dispatch_async(dispatch_get_main_queue(), ^{
+  [self post:^{
     [weak drainPorts];
-  });
+  }];
 }
 
 - (void)drainUnits {
@@ -839,6 +959,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     values[@"full"] = @(stats.full);
     values[@"accessible"] = @(stats.accessible);
     values[@"sent"] = @(stats.sent);
+    values[@"uiWaits"] = @(static_cast<double>(engine->_bridge->uiWaits.load()));
     return jsi::Value(object(rt, values));
   });
   method(host, "sweep", 4, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -855,7 +976,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                           if (strong->_link != nil) {
                             values[@"animationFrameRateMaximum"] = @(strong->_link.preferredFrameRateRange.maximum);
                           }
-                          enter(strong, [&](jsi::Runtime &rt) { done->call(rt, object(rt, values)); });
+                          [strong later:^{
+                            enter(strong, [&](jsi::Runtime &rt) { done->call(rt, object(rt, values)); });
+                          }];
                         }];
     return jsi::Value::undefined();
   });
@@ -1046,9 +1169,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                                                  title:string(rt, args[3])];
     engine->_dialogOpen = false;
     __weak SNEngine *weak = engine;
-    dispatch_async(dispatch_get_main_queue(), ^{
+    [engine post:^{
       [weak resumeAfterDialog];
-    });
+    }];
     return answer == nil ? jsi::Value::null() : jsi::Value(jsString(rt, answer));
   });
   method(host, "openURL", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1196,8 +1319,40 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 
 - (void)schedule:(uint32_t)id after:(double)milliseconds {
   __weak SNEngine *weak = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(milliseconds * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+  [self post:^{
     [weak fire:id];
+  } after:milliseconds];
+}
+
+- (BOOL)isJavaScriptThread {
+  return pthread_equal(pthread_self(), _jsThread) != 0;
+}
+
+- (void)post:(dispatch_block_t)block {
+  dispatch_async(dispatch_get_main_queue(), block);
+}
+
+- (void)post:(dispatch_block_t)block after:(double)milliseconds {
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(milliseconds * NSEC_PER_MSEC)), dispatch_get_main_queue(), block);
+}
+
+- (void)later:(dispatch_block_t)block {
+  if ([self isJavaScriptThread]) block();
+  else [self post:block];
+}
+
+- (void)now:(std::function<void()>)body {
+  if ([self isJavaScriptThread]) {
+    body();
+    return;
+  }
+  if ([NSThread isMainThread]) _bridge->uiWaits++;
+  std::shared_ptr<Bridge> bridge = _bridge;
+  __weak SNEngine *weak = self;
+  rendezvous(_bridge, false, std::move(body), ^{
+    [weak post:^{
+      serve(bridge, false);
+    }];
   });
 }
 
@@ -1298,10 +1453,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   uint64_t generation = ++_dueGeneration;
   double delay = std::max(0.0, due + 1 - CACurrentMediaTime() * 1000);
   __weak SNEngine *weak = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(delay * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+  [self post:^{
     SNEngine *strong = weak;
     if (strong != nil && strong->_dueGeneration == generation) [strong wake];
-  });
+  } after:delay];
 }
 
 - (void)advance:(double)now {
@@ -1318,9 +1473,15 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL {
-  return enter(self, [&](jsi::Runtime &rt) {
-    rt.evaluateJavaScript(std::make_shared<DataBuffer>(script), sourceURL.UTF8String);
-  });
+  BOOL out{};
+  [self now:[&] {
+    out = [&]() -> BOOL {
+      return enter(self, [&](jsi::Runtime &rt) {
+        rt.evaluateJavaScript(std::make_shared<DataBuffer>(script), sourceURL.UTF8String);
+      });
+    }();
+  }];
+  return out;
 }
 
 - (void)setNativeCall:(SNNativeCall)call
@@ -1332,6 +1493,22 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _nativeControl = control;
   _nativeContext = context;
 }
+
+struct OwnedValue {
+  SNValueTag tag;
+  double number;
+  std::string bytes;
+  std::string message;
+
+  explicit OwnedValue(const SNValue &value) : tag(value.tag), number(value.number) {
+    if (value.pointer != nullptr) bytes.assign(static_cast<const char *>(value.pointer), value.length);
+    if (value.message != nullptr) message.assign(static_cast<const char *>(value.message), value.messageLength);
+  }
+
+  SNValue view() const {
+    return SNValue{tag, number, bytes.data(), bytes.size(), message.data(), message.size()};
+  }
+};
 
 static jsi::Value deliveredValue(jsi::Runtime &rt, const SNValue &value) {
   return value.tag == SNValueBytes ? jsi::Value(rt, arrayBuffer(rt, value.pointer, value.length))
@@ -1347,122 +1524,188 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (void)settleNative:(double)call value:(SNValue)value {
-  enter(self, [&](jsi::Runtime &rt) {
-    if (value.tag == SNValueError)
-      callHost(rt, "nativeSettle", call, false, errorName(rt, value), errorMessage(rt, value));
-    else
-      callHost(rt, "nativeSettle", call, true, deliveredValue(rt, value));
-  });
+  auto owned = std::make_shared<OwnedValue>(value);
+  [self later:^{
+    SNValue value = owned->view();
+    enter(self, [&](jsi::Runtime &rt) {
+      if (value.tag == SNValueError)
+        callHost(rt, "nativeSettle", call, false, errorName(rt, value), errorMessage(rt, value));
+      else
+        callHost(rt, "nativeSettle", call, true, deliveredValue(rt, value));
+    });
+  }];
 }
 
 - (void)streamNative:(double)stream state:(int)state value:(SNValue)value {
-  enter(self, [&](jsi::Runtime &rt) {
-    if (value.tag == SNValueError)
-      callHost(rt, "nativeStream", stream, 2, errorName(rt, value), errorMessage(rt, value));
-    else
-      callHost(rt, "nativeStream", stream, state, deliveredValue(rt, value));
-  });
+  auto owned = std::make_shared<OwnedValue>(value);
+  [self later:^{
+    SNValue value = owned->view();
+    enter(self, [&](jsi::Runtime &rt) {
+      if (value.tag == SNValueError)
+        callHost(rt, "nativeStream", stream, 2, errorName(rt, value), errorMessage(rt, value));
+      else
+        callHost(rt, "nativeStream", stream, state, deliveredValue(rt, value));
+    });
+  }];
 }
 
 - (nullable NSData *)invokeNative:(double)callback bytes:(const void *)bytes length:(size_t)length {
-  NSData *out = nil;
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
-    jsi::Value result = callHost(rt, "nativeInvoke", callback, std::move(data));
-    if (result.isNumber() && _scratch != nullptr) {
-      auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
-      out = [NSData dataWithBytes:_scratch->data() length:size];
-    }
-  });
+  NSData * out{};
+  [self now:[&] {
+    out = [&]() -> NSData * {
+      NSData *out = nil;
+      enter(self, [&](jsi::Runtime &rt) {
+        jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
+        jsi::Value result = callHost(rt, "nativeInvoke", callback, std::move(data));
+        if (result.isNumber() && _scratch != nullptr) {
+          auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
+          out = [NSData dataWithBytes:_scratch->data() length:size];
+        }
+      });
+      return out;
+    }();
+  }];
   return out;
 }
 
 - (void)releaseNative:(double)callback {
-  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "nativeRelease", callback); });
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "nativeRelease", callback); });
+  }];
 }
 
 - (nullable NSData *)emitNative:(uint32_t)slot object:(double)object bytes:(const void *)bytes length:(size_t)length {
-  NSData *out = nil;
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
-    jsi::Value result = callHost(rt, "nativeEmit", static_cast<double>(slot), std::move(data), object);
-    if (result.isNumber() && _scratch != nullptr) {
-      auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
-      out = [NSData dataWithBytes:_scratch->data() length:size];
-    }
-  });
+  NSData * out{};
+  [self now:[&] {
+    out = [&]() -> NSData * {
+      NSData *out = nil;
+      enter(self, [&](jsi::Runtime &rt) {
+        jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
+        jsi::Value result = callHost(rt, "nativeEmit", static_cast<double>(slot), std::move(data), object);
+        if (result.isNumber() && _scratch != nullptr) {
+          auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
+          out = [NSData dataWithBytes:_scratch->data() length:size];
+        }
+      });
+      return out;
+    }();
+  }];
   return out;
 }
 
 - (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail {
-  NSString *out = @"";
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "nativeEvent", handle, jsString(rt, type), jsString(rt, detail));
-    if (result.isString()) out = string(rt, result);
-  });
+  NSString * out{};
+  [self now:[&] {
+    out = [&]() -> NSString * {
+      NSString *out = @"";
+      enter(self, [&](jsi::Runtime &rt) {
+        jsi::Value result = callHost(rt, "nativeEvent", handle, jsString(rt, type), jsString(rt, detail));
+        if (result.isString()) out = string(rt, result);
+      });
+      return out;
+    }();
+  }];
   return out;
 }
 
 - (BOOL)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y {
-  bool proceed = false;
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "dispatch", static_cast<double>(target), jsString(rt, type), x, y);
-    proceed = result.isBool() && result.getBool();
-  });
-  return proceed;
+  BOOL out{};
+  [self now:[&] {
+    out = [&]() -> BOOL {
+      bool proceed = false;
+      enter(self, [&](jsi::Runtime &rt) {
+        jsi::Value result = callHost(rt, "dispatch", static_cast<double>(target), jsString(rt, type), x, y);
+        proceed = result.isBool() && result.getBool();
+      });
+      return proceed;
+    }();
+  }];
+  return out;
 }
 
 - (NSString *)input:(uint32_t)target value:(NSString *)value marked:(NSRange)marked {
-  NSString *out = nil;
-  bool isMarked = marked.location != NSNotFound;
-  double start = isMarked ? static_cast<double>(marked.location) : -1;
-  double end = isMarked ? static_cast<double>(NSMaxRange(marked)) : -1;
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "input", static_cast<double>(target), jsString(rt, value), start, end);
-    if (result.isString()) out = string(rt, result);
-  });
+  NSString * out{};
+  [self now:[&] {
+    out = [&]() -> NSString * {
+      NSString *out = nil;
+      bool isMarked = marked.location != NSNotFound;
+      double start = isMarked ? static_cast<double>(marked.location) : -1;
+      double end = isMarked ? static_cast<double>(NSMaxRange(marked)) : -1;
+      enter(self, [&](jsi::Runtime &rt) {
+        jsi::Value result = callHost(rt, "input", static_cast<double>(target), jsString(rt, value), start, end);
+        if (result.isString()) out = string(rt, result);
+      });
+      return out;
+    }();
+  }];
   return out;
 }
 
 - (BOOL)key:(uint32_t)target key:(NSString *)key {
-  bool proceed = true;
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "key", static_cast<double>(target), jsString(rt, key));
-    if (result.isBool()) proceed = result.getBool();
-  });
-  return proceed;
+  BOOL out{};
+  [self now:[&] {
+    out = [&]() -> BOOL {
+      bool proceed = true;
+      enter(self, [&](jsi::Runtime &rt) {
+        jsi::Value result = callHost(rt, "key", static_cast<double>(target), jsString(rt, key));
+        if (result.isBool()) proceed = result.getBool();
+      });
+      return proceed;
+    }();
+  }];
+  return out;
 }
 
 - (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value {
-  bool done = false;
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "action", static_cast<double>(target), jsString(rt, name), jsString(rt, value));
-    done = result.isBool() && result.getBool();
-  });
-  return done;
+  BOOL out{};
+  [self now:[&] {
+    out = [&]() -> BOOL {
+      bool done = false;
+      enter(self, [&](jsi::Runtime &rt) {
+        jsi::Value result = callHost(rt, "action", static_cast<double>(target), jsString(rt, name), jsString(rt, value));
+        done = result.isBool() && result.getBool();
+      });
+      return done;
+    }();
+  }];
+  return out;
 }
 
 - (BOOL)hardwareKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat {
-  bool done = false;
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "hardwareKey", jsString(rt, code), jsString(rt, key), static_cast<bool>(down),
-                                 static_cast<double>(modifiers), static_cast<bool>(repeat));
-    done = result.isBool() && result.getBool();
-  });
-  return done;
+  BOOL out{};
+  [self now:[&] {
+    out = [&]() -> BOOL {
+      bool done = false;
+      enter(self, [&](jsi::Runtime &rt) {
+        jsi::Value result = callHost(rt, "hardwareKey", jsString(rt, code), jsString(rt, key), static_cast<bool>(down),
+                                     static_cast<double>(modifiers), static_cast<bool>(repeat));
+        done = result.isBool() && result.getBool();
+      });
+      return done;
+    }();
+  }];
+  return out;
 }
 
 - (void)focused:(int32_t)target {
-  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "focused", static_cast<double>(target)); });
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "focused", static_cast<double>(target)); });
+  }];
 }
 
 - (BOOL)back:(BOOL)animated {
-  bool handled = false;
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "back", static_cast<bool>(animated));
-    handled = result.isBool() && result.getBool();
-  });
-  return handled;
+  BOOL out{};
+  [self now:[&] {
+    out = [&]() -> BOOL {
+      bool handled = false;
+      enter(self, [&](jsi::Runtime &rt) {
+        jsi::Value result = callHost(rt, "back", static_cast<bool>(animated));
+        handled = result.isBool() && result.getBool();
+      });
+      return handled;
+    }();
+  }];
+  return out;
 }
 
 - (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url {
@@ -1478,30 +1721,38 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
                                 SnStr{reinterpret_cast<const uint8_t *>(href.data()), href.size()});
   if ((flags & 2) != 0) {
     __weak SNEngine *weak = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
+    [self post:^{
       SNEngine *engine = weak;
       if (engine == nil || engine->_runtime == nullptr) return;
       enter(engine, [&](jsi::Runtime &rt) { callHost(rt, "allowsLoad", jsString(rt, directive), jsString(rt, url)); });
-    });
+    }];
   }
   return (flags & 1) == 0;
 }
 
 - (void)keyboard:(double)inset {
-  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "keyboard", inset); });
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "keyboard", inset); });
+  }];
 }
 
 - (void)visibility:(BOOL)hidden {
-  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "visibility", static_cast<bool>(hidden)); });
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "visibility", static_cast<bool>(hidden)); });
+  }];
 }
 
 - (void)markPrerendering {
-  jsi::Runtime &rt = *_runtime;
-  rt.global().getPropertyAsObject(rt, "__nativium").setProperty(rt, "prerendering", true);
+  [self later:^{
+    jsi::Runtime &rt = *_runtime;
+    rt.global().getPropertyAsObject(rt, "__nativium").setProperty(rt, "prerendering", true);
+  }];
 }
 
 - (void)activate {
-  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "activate"); });
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "activate"); });
+  }];
 }
 
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y {
@@ -1510,32 +1761,42 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (void)takeScrolls {
-  takeScrolls(self);
+  [self now:[&] { takeScrolls(self); }];
 }
 
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y {
-  _pendingScroll[target] = {x, y};
-  [self wake];
+  [self later:^{
+    _pendingScroll[target] = {x, y};
+    [self wake];
+  }];
 }
 
 - (void)scrollEnded:(uint32_t)target {
-  _pendingScrollEnd.push_back(target);
-  [self wake];
+  [self later:^{
+    _pendingScrollEnd.push_back(target);
+    [self wake];
+  }];
 }
 
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y {
-  _pendingScroll.erase(target);
-  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "scrolled", static_cast<double>(target), x, y); });
+  [self later:^{
+    _pendingScroll.erase(target);
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "scrolled", static_cast<double>(target), x, y); });
+  }];
 }
 
 - (void)receive:(NSString *)text {
-  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "receive", jsString(rt, text)); });
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "receive", jsString(rt, text)); });
+  }];
 }
 
 - (void)purge {
-  enter(self, [&](jsi::Runtime &rt) { rt.instrumentation().collectGarbage("memory pressure"); });
-  _workers->purge();
-  malloc_zone_pressure_relief(nullptr, 0);
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) { rt.instrumentation().collectGarbage("memory pressure"); });
+    _workers->purge();
+    malloc_zone_pressure_relief(nullptr, 0);
+  }];
 }
 
 #ifndef NATIVIUM_CDP
@@ -1574,11 +1835,11 @@ static bool isAgentMethod(NSString *method, NSDictionary *params) {
       1,
       *_cdp,
       [weak](facebook::hermes::debugger::RuntimeTask task) {
-        dispatch_async(dispatch_get_main_queue(), ^{
+        [weak post:^{
           SNEngine *engine = weak;
           if (engine == nil || engine->_runtime == nullptr) return;
           enter(engine, [&](jsi::Runtime &) { task(*engine->_runtime); });
-        });
+        }];
       },
       [weak, session](const std::string &message) {
         std::string copy = message;
@@ -1625,33 +1886,41 @@ static bool isAgentMethod(NSString *method, NSDictionary *params) {
 #endif
 
 - (void)setViewportWidth:(double)width height:(double)height {
-  _viewport[0] = width;
-  _viewport[1] = height;
+  [self later:^{
+    _viewport[0] = width;
+    _viewport[1] = height;
+  }];
 }
 
 - (void)resized {
-  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "resized"); });
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "resized"); });
+  }];
 }
 
 - (void)fontsChanged {
-  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "fontsChanged"); });
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "fontsChanged"); });
+  }];
 }
 
 - (void)images:(NSArray<NSNumber *> *)results {
-  _batching = true;
-  enter(self, [&](jsi::Runtime &rt) {
-    for (NSUInteger i = 0; i + 6 < results.count; i += 7) {
-      double id = results[i].doubleValue;
-      double width = results[i + 1].doubleValue;
-      double height = results[i + 2].doubleValue;
-      if (width < 0) callHost(rt, "failed", id);
-      else
-        callHost(rt, "loaded", id, width, height, results[i + 3].doubleValue, results[i + 4].doubleValue,
-                 results[i + 5].doubleValue, results[i + 6].doubleValue);
-    }
-  });
-  _batching = false;
-  settle(self);
+  [self later:^{
+    _batching = true;
+    enter(self, [&](jsi::Runtime &rt) {
+      for (NSUInteger i = 0; i + 6 < results.count; i += 7) {
+        double id = results[i].doubleValue;
+        double width = results[i + 1].doubleValue;
+        double height = results[i + 2].doubleValue;
+        if (width < 0) callHost(rt, "failed", id);
+        else
+          callHost(rt, "loaded", id, width, height, results[i + 3].doubleValue, results[i + 4].doubleValue,
+                   results[i + 5].doubleValue, results[i + 6].doubleValue);
+      }
+    });
+    _batching = false;
+    settle(self);
+  }];
 }
 
 - (void)responded:(uint32_t)request
@@ -1659,23 +1928,29 @@ static bool isAgentMethod(NSString *method, NSDictionary *params) {
        statusText:(NSString *)statusText
               url:(NSString *)url
           headers:(NSArray<NSArray<NSString *> *> *)headers {
-  enter(self, [&](jsi::Runtime &rt) {
-    callHost(rt, "responded", static_cast<double>(request), static_cast<double>(status), jsString(rt, statusText),
-             jsString(rt, url), pairs(rt, headers));
-  });
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) {
+      callHost(rt, "responded", static_cast<double>(request), static_cast<double>(status), jsString(rt, statusText),
+               jsString(rt, url), pairs(rt, headers));
+    });
+  }];
 }
 
 - (void)received:(uint32_t)request data:(NSData *)data {
-  enter(self, [&](jsi::Runtime &rt) {
-    callHost(rt, "received", static_cast<double>(request), arrayBuffer(rt, data.bytes, data.length));
-  });
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) {
+      callHost(rt, "received", static_cast<double>(request), arrayBuffer(rt, data.bytes, data.length));
+    });
+  }];
 }
 
 - (void)completed:(uint32_t)request error:(NSString *)error {
-  enter(self, [&](jsi::Runtime &rt) {
-    callHost(rt, "completed", static_cast<double>(request),
-             error == nil ? jsi::Value::null() : jsi::Value(jsString(rt, error)));
-  });
+  [self later:^{
+    enter(self, [&](jsi::Runtime &rt) {
+      callHost(rt, "completed", static_cast<double>(request),
+               error == nil ? jsi::Value::null() : jsi::Value(jsString(rt, error)));
+    });
+  }];
 }
 
 @end

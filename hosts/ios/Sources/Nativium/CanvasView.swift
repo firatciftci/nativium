@@ -218,7 +218,7 @@ enum CanvasText {
 
   private static func line(_ text: String, _ style: TextStyle, rtl: Bool) -> (CTLine, CTFont) {
     let wrapped = rtl ? "\u{202B}\(text)\u{202C}" : text
-    if Thread.isMainThread, let engine {
+    if let engine, Thread.current === engine.thread {
       return (engine.line(wrapped, style: style), engine.font(for: style))
     }
     let font = fallback(style)

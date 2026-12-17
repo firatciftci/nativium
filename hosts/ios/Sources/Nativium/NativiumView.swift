@@ -48,6 +48,7 @@ private let measureView: SnMeasureView = {
   public private(set) var url: URL?
 
   private let textEngine = TextEngine()
+  private let drawText = TextEngine()
   private let fonts: FontLoader
   private var fontGeneration = UInt32(0)
   private let stores: [Storage]
@@ -117,6 +118,7 @@ private let measureView: SnMeasureView = {
     super.init(frame: .zero)
     sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     textEngine.want = { [weak self] face in self?.want(face) }
+    drawText.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
     transport.local = { [weak self] url, method in self?.route(url, method: method) }
@@ -124,7 +126,7 @@ private let measureView: SnMeasureView = {
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
     fonts.allows = { [weak self] directive, url in self?.allowsLoad(directive, url) ?? true }
-    renderer = Renderer(owner: self, root: root, text: textEngine)
+    renderer = Renderer(owner: self, root: root, text: drawText)
     modules.host = self
     renderer.images.deliver = { [weak self] results in self?.engine?.images(results) }
     backgroundColor = .white
@@ -286,6 +288,7 @@ private let measureView: SnMeasureView = {
     accessibility.reset()
     fontGeneration = 0
     textEngine.show([])
+    drawText.show([])
     reported = [:]
     env = nil
     pressed = nil
@@ -373,6 +376,7 @@ private let measureView: SnMeasureView = {
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
     textEngine.scale = max(traitCollection.displayScale, 1)
+    drawText.scale = textEngine.scale
     let previous = env?.scale
     env = next
     sn_core_set_env(core, next)
@@ -450,6 +454,7 @@ private let measureView: SnMeasureView = {
 
   private func fontsLoaded() {
     textEngine.reset()
+    drawText.reset()
     sn_core_invalidate_fonts(core)
     guard isEvaluated else { return }
     render()
@@ -468,6 +473,7 @@ private let measureView: SnMeasureView = {
     guard faces.generation != fontGeneration else { return }
     fontGeneration = faces.generation
     textEngine.show(UnsafeBufferPointer(start: faces.faces, count: faces.count).map(WebFace.init))
+    drawText.show(textEngine.all)
     sn_core_invalidate_fonts(core)
   }
 
@@ -1222,13 +1228,13 @@ private let measureView: SnMeasureView = {
     let placed = sn_core_page_margins(core)
     let margins = UnsafeBufferPointer(start: placed.ptr, count: placed.len).map { margin in
       (
-        page: Int(margin.page), line: textEngine.line(String(margin.text), style: TextStyle(margin.font)),
+        page: Int(margin.page), line: drawText.line(String(margin.text), style: TextStyle(margin.font)),
         origin: CGPoint(x: CGFloat(margin.x), y: CGFloat(margin.baseline)), color: margin.color.cgColor
       )
     }
     let sheet = Scroller(nodeID: 0)
     sheet.frame = CGRect(x: 0, y: 0, width: pages.map { $0[1] }.max() ?? first[1], height: last[0] + last[2])
-    let printer = Renderer(owner: self, root: sheet, text: textEngine)
+    let printer = Renderer(owner: self, root: sheet, text: drawText)
     if let commit = sn_core_print_commit(core) {
       _ = printer.apply(commit)
       sn_commit_free(commit)

@@ -77,6 +77,7 @@ private struct WebKey: Hashable {
 final class TextEngine {
   var want: (WebFace) -> Void = { _ in }
   var scale: CGFloat = 1
+  var thread = Thread.main
   private var fonts: Dictionary<TextStyle, CTFont> = [:]
   private var webFonts: Dictionary<WebKey, CTFont> = [:]
   private var faces: Dictionary<String, Array<WebFace>> = [:]

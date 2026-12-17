@@ -501,7 +501,15 @@ async function isWorking(
     /uncaught|exception|fatal|"error"|^error/i.test(line),
   );
   for (const line of errors.slice(0, 5)) say(`  ${line.trim()}`);
-  say(`${label} ${hasPassed ? "ok" : "FAILED"}`);
+  let waits = "";
+  try {
+    waits = await target.read(
+      "String(globalThis.__nativium?.stats?.().uiWaits ?? '')",
+    );
+  } catch {}
+  say(
+    `${label} ${hasPassed ? "ok" : "FAILED"}${/^\d+$/.test(waits) ? ` (uiWaits ${waits})` : ""}`,
+  );
   return hasPassed;
 }
 
