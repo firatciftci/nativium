@@ -62,7 +62,7 @@ it("presents a native sheet with detents and follows the one the user picks", as
   const natives = internals(app).natives;
   const top = natives.top();
   if (top == null) throw new Error("nothing is presented");
-  natives.send(top.handle, "detent", { index: 1 });
+  top.emit("detent", { index: 1 });
   app.settle();
   expect(sheetOf(app).snapPoint).toBe("355px");
   expect(log).toEqual(["snap:355px"]);

@@ -223,7 +223,6 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun surface(id: Int, width: Float, insets: FloatArray?) { if (handle != 0L) nativeSurface(handle, id, width, insets) }
 
-  fun event(id: Int, type: String, detail: String): String = if (handle == 0L) "" else nativeEvent(handle, id, type, detail)
 
   fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
 
@@ -450,9 +449,6 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   fun drag(x: Float, y: Float, toX: Float, toY: Float, duration: Double, surface: Int) =
     view.drag(x, y, toX, toY, duration, surface)
 
-  fun overlay(id: Int, name: String, method: String, props: String): String =
-    view.overlays.call(id, name, method, props)
-
   fun sweep(id: Int, dy: Float, duration: Double) =
     view.sweep(id, dy, duration) { result -> if (handle != 0L) nativeSwept(handle, result) }
 
@@ -678,7 +674,6 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeSnap(handle: Long, id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray?
   private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
-  private external fun nativeEvent(handle: Long, id: Int, type: String, detail: String): String
   private external fun nativeDeliverSpec(
     handle: Long,
     isStream: Boolean,

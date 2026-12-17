@@ -203,13 +203,6 @@ export type Host = Backend & {
     duration: number,
     surface?: number,
   ) => void;
-  native?: (
-    handle: number,
-    name: string,
-    method: string,
-    props: string,
-  ) => string;
-  nativeEvent?: (handle: number, type: string, detail: string) => string;
   nativeCall?: (id: number, ...args: Array<unknown>) => unknown;
   nativeCallDirect?: (id: number, ...args: Array<unknown>) => unknown;
   nativeModule?: (name: string, hash: string) => number;

@@ -38,6 +38,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `app.auth` stands in for the sign-in browser on the headless host and follows the provider's redirects over HTTP. `packages/core/test/auth-popup-chromium.test.ts` compares a postMessage callback, a blank popup whose opener reads the redirect, the cross-origin errors, a redirect sign-in, and oidc-client-ts against a local oauth2-mock-server with Chromium.
 - Can't work: providers whose own page posts the result to `window.opener` (Auth0's `web_message` popup, Google Identity Services' popup mode) and Firebase's `signInWithPopup()`, which relays through an iframe. Because the system's sign-in browser has no opener, these need their redirect modes.
 - Prior art checked: `ASWebAuthenticationSession` and its `Callback` (iOS 17.4), the AuthTabIntent reference in androidx.browser (an https redirect needs Digital Asset Links), AppAuth for iOS and Android, Expo's AuthSession (`ASWebAuthenticationSession` and Custom Tabs, with shared cookies by default), Capacitor's Browser plugin (no redirect catch), and the popup code in oidc-client-ts 3.5.0 (a blank popup, `location.replace()`, polling `closed`, and a BroadcastChannel fallback without an opener).
+
 ### 2026-12-17: Memory under pressure beside the native twins
 
 The counter and the feed ran against their SwiftUI and Compose twins on `sn-android-28` (API 28 with `ro.config.low_ram` set, 2 GB of RAM) and on `sn-ios-26`, one round each. The feed scenario scrolls to 400 posts over about 12 seconds, then opens a dialog with 48 checkboxes, which stays open for 3 seconds before it closes. Android numbers are total PSS from `dumpsys meminfo` and iOS numbers are `phys_footprint`, both at 45 seconds after launch.
@@ -231,6 +232,21 @@ A staging build installs beside the production one when its app ID differs. The 
 - `@nativium/ui/baseline.css` ships with the nine existing elements, whose web skeletons wrap `<dialog>` and popovers. The baseline sets their look in `:where()` selectors, so an app's own rules win without a specificity clash. That look covers a solid border, the `Canvas` background with `CanvasText` text, the padding, the sheet's corners, the menus' minimum width, and the pill drawn on the sheet's handle. The shadow roots keep what each primitive needs to lay out and behave (the UA's sizes for a dialog and a popover, `overflow`, and the handle's hit area). Without the baseline, the elements still open, close, size, and scroll. `baseline-chromium.test.ts` checks that the parts compute the same with and without it, in the engine and in Chromium.
 - The nine elements keep their state in the `open` attribute, as `<dialog>` and `<details>` do, so that they don't repeat it in `data-state`. Use `data-state` for skeletons whose state has no standard attribute, such as a segmented control's selection.
 - Prior art (checked from training knowledge, not re-fetched): Chromium's and WebKit's UA stylesheets reset `font` on form controls, SwiftUI's default tint follows the UIKit `tintColor` of its hosting view, and Compose's `isSystemInDarkTheme()` reads the night bits of `LocalConfiguration`.
+
+### 2026-12-17: The host hooks that presenting elements use
+
+- Dialogs, alerts, sheets, and popovers now run on the authoring API. `packages/ui/src/dialog.native.ts` declares `NvDialog` (for dialogs, alerts, and sheets), and `popover.native.ts` declares `NvPopover`. Their Swift and Kotlin code lives in `packages/ui/ios` and `packages/ui/android`. The hosts' `Overlays` registry is gone, along with the JSON `native` bridge call and its `nativeEvent` callback.
+- Menus stay in the hosts as a built-in `sn.menu` view. `<select>` opens its picker with the same menus, and Tier 1 can't depend on `@nativium/ui`. `nv-menu`, `nv-select`, and `nv-combobox` mount `sn.menu` too. Items reach native code as a flat list; each item names the index of the section or submenu that holds it.
+- Every hook below runs on the UI thread:
+  - `NativeFrameObserver.nativeFrame()` runs after the host applies a committed frame and after a native scroll (on Android, also after a relayout). A presenting view sizes its surface and follows its anchor there.
+  - `NativeSurface.layOut(width:insets:)` gives a surface a width outside the page, which `detach()` takes back. `contentSize` (`contentWidth` and `contentHeight` on Android) and `canvasColor` read the surface's last committed size and background.
+  - `NativeSurface.onEscape` gets the escape gesture and the accessibility dismiss action for its surface and returns whether it handled them.
+  - When the host resets its modules on a reload, it calls `NativeViewInstance.close()` on every view instance, so that a presented controller or dialog goes away with the page.
+  - On iOS, a long press yields to any `UIContextMenuInteraction` whose delegate returns a configuration at that point. `nativeHit(at:in:)` returns the node under a point and its ancestors. On Android, `nativeLongPress(node, handler)` claims long presses on a node and passes the handler the window point.
+  - Menu icons on iOS use `nativeImage(node, size:)`, which draws an SVG node into an image.
+- A presenting view's events reach JavaScript as ordinary spec events, so that they follow the rule the threads work sets for events.
+- The driver and the headless host find presented views through a registry in `@nativium/core/internal/native` (`trackView` and `presentedViews`). The elements and the `<select>` picker add their views to it.
+- Prior art checked: Chromium draws the `<select>` picker from the browser, not from page code, which is why `sn.menu` stays in the host. This comes from training knowledge and wasn't re-fetched.
 
 ### 2026-12-17: Presenting native components on the authoring API
 

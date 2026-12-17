@@ -66,8 +66,9 @@ public class NativiumView @JvmOverloads public constructor(
   private val baseURL: String = "file:///android_asset/",
   url: String = baseURL,
   private val files: String? = null,
-) : ViewGroup(context) {
-  internal val density = resources.displayMetrics.density
+) : ViewGroup(context), NativePage {
+  override val view: View get() = this
+  override val density: Float = resources.displayMetrics.density
   private val bundle = files?.let { BundleUpdates.launch(context, it) }
   internal val appFiles = AppFiles(bundle, baseURL)
   internal val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
@@ -85,7 +86,7 @@ public class NativiumView @JvmOverloads public constructor(
   private var pressX = 0f
   private var pressY = 0f
   private val longPress = Runnable {
-    val claimed = overlays.longPressed()
+    val claimed = longPresses.claim()
     val result = editorHost()?.emitPress(Press((pressX / density).toDouble(), (pressY / density).toDouble(), claimed))
     host.sync()
     if (result == true) performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
@@ -98,7 +99,7 @@ public class NativiumView @JvmOverloads public constructor(
     LivePages.opened()
   }
 
-  internal val overlays = Overlays(this)
+  internal val longPresses = LongPresses(this)
   internal val transitions = Transitions(context, this)
   internal val tracks = Tracks(this)
   internal val compositor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Compositor(this) else null
@@ -175,9 +176,9 @@ public class NativiumView @JvmOverloads public constructor(
   private var framePosted = false
   private var frameWanted = false
   private var keyboardInset = 0
-  internal var safeArea = FloatArray(4)
+  override var safeArea: FloatArray = FloatArray(4)
     private set
-  internal var reducedMotion = false
+  override var reducedMotion: Boolean = false
     private set
   private var viewportWidth = -1
   private var viewportHeight = -1
@@ -312,7 +313,7 @@ public class NativiumView @JvmOverloads public constructor(
     probe?.stop()
     network.cancelAll()
     images.cancelAll()
-    overlays.destroy()
+    longPresses.clear()
     nativeViews.clear()
     host.destroy()
     for (store in stores) store.flush()
@@ -627,23 +628,28 @@ public class NativiumView @JvmOverloads public constructor(
     embed(id)
   }
 
-  internal val isDark get() = views[0]?.isDark == true
-  internal val isCanvasDark get() = Color.luminance(canvasColor) <= 0.5f
+  override val isDark: Boolean get() = views[0]?.isDark == true
+  override val isCanvasDark: Boolean get() = Color.luminance(canvasColor) <= 0.5f
 
-  internal fun screenWidth(): Float = (if (viewportWidth > 0) viewportWidth else windowSize().first) / density
+  override fun screenWidth(): Float = (if (viewportWidth > 0) viewportWidth else windowSize().first) / density
 
-  internal fun screenHeight(): Int = if (viewportHeight > 0) viewportHeight else windowSize().second
+  override fun screenHeight(): Int = if (viewportHeight > 0) viewportHeight else windowSize().second
 
   internal fun setSurface(id: Int, width: Float, insets: FloatArray?) = host.surface(id, width, insets)
 
   private val embeddedSurfaces = HashMap<Int, java.lang.ref.WeakReference<NativeSurface>>()
 
-  internal fun surfaceContainer(id: Int): Pane? = overlays.pane(id) ?: embeddedSurfaces[id]?.get()?.pane
+  internal fun surfaceContainer(id: Int): Pane? = embeddedSurfaces[id]?.get()?.pane
+
+  internal fun surfaceView(id: Int): NativeSurface? = embeddedSurfaces[id]?.get()
+
+  private fun frameObservers() {
+    for (view in nativeViews.values.toList()) (view as? NativeFrameObserver)?.nativeFrame()
+  }
 
   internal fun surface(id: Int): NativeSurface =
     embeddedSurfaces[id]?.get() ?: NativeSurface(this, id).also { embeddedSurfaces[id] = java.lang.ref.WeakReference(it) }
 
-  internal fun nativeEvent(handle: Int, type: String, detail: String): String = host.event(handle, type, detail)
 
   internal fun storageLoad(scope: Int): String = stores[scope].load()
 
@@ -685,7 +691,7 @@ public class NativiumView @JvmOverloads public constructor(
     if (pendingFocus != NodeView.NONE) focus(pendingFocus)
     embeddedSurfaces.values.removeAll { it.get() == null }
     for (surface in embeddedSurfaces.values) surface.get()?.rendered()
-    if (!overlays.isEmpty) overlays.rendered()
+    frameObservers()
     if (!drawn && views.size > 3) {
       drawn = true
       Choreographer.getInstance().postFrameCallback {
@@ -965,7 +971,7 @@ public class NativiumView @JvmOverloads public constructor(
           host.dispatch(pressed, "pointerdown", x, y)
           host.sync()
         }
-        overlays.arm(view, hit, event)
+        longPresses.arm(view, hit, event)
         stranded = touchTarget(view, hit)?.takeUnless { reaches(view, it, event) }
       }
       MotionEvent.ACTION_MOVE -> {
@@ -976,10 +982,10 @@ public class NativiumView @JvmOverloads public constructor(
           host.dispatch(pressed, "pointermove", x, y)
           host.sync()
         }
-        if (!isTap) overlays.disarm()
+        if (!isTap) longPresses.disarm()
       }
       MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
-        overlays.disarm()
+        longPresses.disarm()
         if (pressed != NodeView.NONE) release()
       }
     }
@@ -990,7 +996,7 @@ public class NativiumView @JvmOverloads public constructor(
       touching = false
       stranded = null
     }
-    if (action == MotionEvent.ACTION_UP) overlays.disarm()
+    if (action == MotionEvent.ACTION_UP) longPresses.disarm()
     if (action == MotionEvent.ACTION_UP && pressed != NodeView.NONE) {
       val target = pressed
       lastX = x
@@ -1161,6 +1167,7 @@ public class NativiumView @JvmOverloads public constructor(
     for (view in proxied) (view.parent as? View)?.invalidate()
     host.scroll(box.nodeId, box.cssX(density), box.cssY(density))
     accessibility.scrolled(box.nodeId)
+    frameObservers()
     if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
     if (!programmatic) userScrolls.add(box)
@@ -1372,7 +1379,7 @@ public class NativiumView @JvmOverloads public constructor(
     val scale = resources.displayMetrics.density
     if (scale != lastScale) (host.nativeModuleOf("sn.system") as? SystemHost)?.emitScaled(scale.toDouble())
     lastScale = scale
-    if (!overlays.isEmpty) overlays.relayout()
+    frameObservers()
   }
 
   private fun windowSize(): Pair<Int, Int> {

@@ -974,13 +974,6 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     args[0].asObject(rt).setExternalMemoryPressure(rt, static_cast<size_t>(args[1].asNumber()));
     return jsi::Value::undefined();
   });
-  method(host, "native", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    NSString *result = [engine->_delegate engineNative:args[0].asNumber()
-                                                  name:string(rt, args[1])
-                                                method:string(rt, args[2])
-                                                 props:string(rt, args[3])];
-    return jsi::Value(jsString(rt, result));
-  });
   method(host, "setEnv", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     jsi::Object env = args[0].asObject(rt);
     NSMutableDictionary<NSString *, NSNumber *> *values = [NSMutableDictionary dictionary];
@@ -1375,15 +1368,6 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
       auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
       out = [NSData dataWithBytes:_scratch->data() length:size];
     }
-  });
-  return out;
-}
-
-- (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail {
-  NSString *out = @"";
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "nativeEvent", handle, jsString(rt, type), jsString(rt, detail));
-    if (result.isString()) out = string(rt, result);
   });
   return out;
 }

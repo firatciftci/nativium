@@ -94,7 +94,7 @@ export function defineView<Spec extends ViewSpec>(
       const after = next[name];
       if (before === after) continue;
       if (before instanceof Element) before.removeAttribute(SURFACE_ATTRIBUTE);
-      if (after instanceof Element)
+      if (after instanceof Element && !after.hasAttribute(SURFACE_ATTRIBUTE))
         after.setAttribute(SURFACE_ATTRIBUTE, "fill");
       isMarked = true;
     }

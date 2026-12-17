@@ -1049,14 +1049,14 @@ export type HeadlessMenuEntry =
       destructive?: boolean;
       checked?: boolean;
       shortcut?: string;
-      icon?: number;
+      icon?: Element;
     }
   | {
       kind: "submenu";
       id: string;
       title: string;
       disabled?: boolean;
-      icon?: number;
+      icon?: Element;
       children: Array<HeadlessMenuEntry>;
     };
 ```

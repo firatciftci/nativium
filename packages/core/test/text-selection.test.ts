@@ -2,8 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { nativeHost, document as root, wordBreaks } from "#renderer";
 import { launch } from "@nativium/core/headless";
-import { nodeIdOf } from "@nativium/core/internal/headless";
-import { NativeView } from "@nativium/core/internal/native";
+import { MenuView, mountView } from "@nativium/core/internal/native";
 import TextSelection from "./fixtures/TextSelection.ts";
 
 function asDocument(value: object): Document {
@@ -284,17 +283,18 @@ it("leaves a press that a native context menu claimed to the menu", () => {
     listen(type, () => {
       events.push(type);
     });
-  const menu = new NativeView(
-    "menu",
-    { anchor: nodeIdOf(view.byText("own menu")), mode: "context" },
-    (type) => {
-      requests.push(type);
+  const anchor = view.byText("own menu");
+  const menu = mountView(MenuView, anchor, {
+    anchor,
+    mode: "context",
+    onrequest: () => {
+      requests.push("request");
       return [];
     },
-  );
+  });
   expect(view.longPressAt(30, 43)).toBe(false);
-  menu.destroy();
-  expect(requests).toEqual(["menu-request"]);
+  menu?.close();
+  expect(requests).toEqual(["request"]);
   expect(events).toEqual([]);
   expect(document.getSelection()?.toString()).toBe("beta");
   expect(view.textSelection()?.menu).toBeNull();
