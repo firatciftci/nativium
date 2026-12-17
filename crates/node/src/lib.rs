@@ -231,6 +231,8 @@ pub struct Stats {
 pub struct Core {
     inner: nativium_core::Core,
     frames: nativium_core::ffi::Frames,
+    committed: nativium_core::ffi::Committed,
+    wanted: Vec<String>,
 }
 
 #[napi]
@@ -240,6 +242,8 @@ impl Core {
         Self {
             inner: nativium_core::Core::new(Box::new(Ahem)),
             frames: nativium_core::ffi::Frames::default(),
+            committed: nativium_core::ffi::Committed::default(),
+            wanted: Vec::new(),
         }
     }
 
@@ -419,11 +423,14 @@ impl Core {
 
     #[napi]
     pub fn wanted_images(&mut self) -> Vec<String> {
-        self.inner
-            .take_wanted_images()
-            .iter()
-            .map(|url| url.to_string())
-            .collect()
+        let mut wanted = std::mem::take(&mut self.wanted);
+        wanted.extend(
+            self.inner
+                .take_wanted_images()
+                .iter()
+                .map(|url| url.to_string()),
+        );
+        wanted
     }
 
     #[napi]
@@ -663,9 +670,18 @@ impl Core {
 
     #[napi]
     pub fn frame(&mut self) -> u32 {
-        self.frames.collect(&mut self.inner);
+        let commit = nativium_core::ffi::commit(
+            &mut self.inner,
+            &mut self.frames,
+            Some(&mut self.committed),
+            None,
+            true,
+            false,
+        );
+        self.wanted
+            .extend(commit.wanted_images().map(str::to_owned));
         self.inner.accessibility_changes();
-        (self.frames.nodes.len() + self.frames.removed.len()) as u32
+        commit.changed() as u32
     }
 
     #[napi]

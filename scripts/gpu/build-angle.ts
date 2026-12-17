@@ -12,8 +12,9 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { platform } from "#core/platform";
+import { gnNotices, writeNotices } from "#scripts/gn-licenses";
 
-const REVISION = "13067911ee6f424c65b31ee781791a28c3916569";
+export const ANGLE_REVISION = "13067911ee6f424c65b31ee781791a28c3916569";
 const CACHE = path.join(os.homedir(), ".cache", "nativium");
 const SOURCE = path.join(CACHE, "gpu-src");
 const ANGLE = path.join(SOURCE, "angle");
@@ -144,7 +145,7 @@ function fetch(names: Array<string>): void {
       SOURCE,
     );
   run("git", ["fetch", "origin"]);
-  run("git", ["checkout", "--detach", REVISION]);
+  run("git", ["checkout", "--detach", ANGLE_REVISION]);
   const gclient = path.join(ANGLE, ".gclient");
   if (!existsSync(gclient)) run("python3", ["scripts/bootstrap.py"]);
   const systems = [...new Set(names.map((name) => TARGETS[name]?.os ?? ""))];
@@ -179,6 +180,13 @@ function filterLikeChromium(file: string): void {
 function build(name: string, target: Target): void {
   const out = path.join("out", name);
   run("gn", ["gen", out, `--args=${[...COMMON, ...target.args].join(" ")}`]);
+  const notices = gnNotices({
+    src: ANGLE,
+    out,
+    targets: ["//:libEGL", "//:libGLESv2"],
+    env,
+    project: { name: "angle", version: ANGLE_REVISION, files: ["LICENSE"] },
+  });
   run("ninja", [
     "-j",
     String(Math.max(os.availableParallelism() - 2, 1)),
@@ -195,13 +203,16 @@ function build(name: string, target: Target): void {
       cpSync(path.join(ANGLE, out, entry), path.join(destination, entry), {
         recursive: true,
       });
-  writeFileSync(path.join(destination, "REVISION"), `${REVISION}\n`);
+  writeFileSync(path.join(destination, "REVISION"), `${ANGLE_REVISION}\n`);
+  writeNotices(destination, notices);
 }
 
-const requested = process.argv.slice(2);
-const names =
-  requested.length > 0 ? requested : (HOSTED[process.platform] ?? [platform]);
-for (const name of names)
-  if (TARGETS[name] == null) throw new Error(`no ANGLE target named ${name}`);
-fetch(names);
-for (const name of names) build(name, TARGETS[name]!);
+if (import.meta.main) {
+  const requested = process.argv.slice(2);
+  const names =
+    requested.length > 0 ? requested : (HOSTED[process.platform] ?? [platform]);
+  for (const name of names)
+    if (TARGETS[name] == null) throw new Error(`no ANGLE target named ${name}`);
+  fetch(names);
+  for (const name of names) build(name, TARGETS[name]!);
+}

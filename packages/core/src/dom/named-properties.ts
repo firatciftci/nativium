@@ -3,7 +3,6 @@ import {
   descendants,
   documentNodes,
   SNElement as Element,
-  onFlush,
   slots,
 } from "#renderer";
 import { unsupportedName } from "#web/idl";
@@ -17,11 +16,13 @@ type Scope = {
   version: number;
   names: Map<string, Named>;
   candidates: Set<string>;
-  suspects: Set<string>;
+  attached: Array<WeakRef<SNElement>>;
+  isStale: boolean;
 };
 
 const scopes = new WeakMap<SNDocument, Scope>();
-const live = new Set<WeakRef<SNDocument>>();
+const scoping = { isActive: false };
+const PENDING_LIMIT = 256;
 
 function namesOf(element: SNElement): Array<string> {
   const { attributes } = slots(element);
@@ -68,13 +69,30 @@ function scopeOf(owner: SNDocument): Scope {
     version: -1,
     names: new Map(),
     candidates: new Set(),
-    suspects: new Set(),
+    attached: [],
+    isStale: true,
   };
   scopes.set(owner, scope);
-  live.add(new WeakRef(owner));
-  for (const name of namedIndex(owner, scope).keys())
-    scope.candidates.add(name);
+  scoping.isActive = true;
   return scope;
+}
+
+function refresh(owner: SNDocument, scope: Scope): void {
+  if (scope.isStale) {
+    scope.isStale = false;
+    scope.attached = [];
+    scope.candidates = new Set(namedIndex(owner, scope).keys());
+    return;
+  }
+  if (scope.attached.length === 0) return;
+  const attached = scope.attached;
+  scope.attached = [];
+  for (const reference of attached) {
+    const node = reference.deref();
+    if (node == null) continue;
+    for (const element of subtree(node))
+      for (const name of namesOf(element)) scope.candidates.add(name);
+  }
 }
 
 function namedValue(owner: SNDocument, name: string): unknown {
@@ -95,12 +113,13 @@ function isVisible(
 ): key is string {
   if (typeof key !== "string") return false;
   const scope = scopeOf(owner);
+  refresh(owner, scope);
   if (!scope.candidates.has(key)) return false;
   const parent = Reflect.getPrototypeOf(target);
-  return (
-    (parent == null || !Reflect.has(parent, key)) &&
-    namedIndex(owner, scope).has(key)
-  );
+  if (parent != null && Reflect.has(parent, key)) return false;
+  if (namedIndex(owner, scope).has(key)) return true;
+  scope.candidates.delete(key);
+  return false;
 }
 
 export function windowProperties(
@@ -153,48 +172,22 @@ function scopeAt(node: SNNode): Scope | undefined {
 }
 
 function attached(node: SNNode): void {
-  if (!(node instanceof Element)) return;
+  if (!scoping.isActive || !(node instanceof Element)) return;
   const scope = scopeAt(node);
-  if (scope == null) return;
-  for (const element of subtree(node))
-    for (const name of namesOf(element)) scope.candidates.add(name);
-}
-
-function detaching(node: SNNode): void {
-  if (!(node instanceof Element)) return;
-  const scope = scopeAt(node);
-  if (scope == null || scope.candidates.size === 0) return;
-  for (const element of subtree(node))
-    for (const name of namesOf(element)) scope.suspects.add(name);
-}
-
-function prune(): void {
-  for (const reference of live) {
-    const owner = reference.deref();
-    const scope = owner == null ? undefined : scopes.get(owner);
-    if (owner == null || scope == null) {
-      live.delete(reference);
-      continue;
-    }
-    if (scope.suspects.size === 0) continue;
-    const names = namedIndex(owner, scope);
-    for (const name of scope.suspects)
-      if (!names.has(name)) scope.candidates.delete(name);
-    scope.suspects.clear();
-  }
+  if (scope == null || scope.isStale) return;
+  if (scope.attached.length < PENDING_LIMIT)
+    scope.attached.push(new WeakRef(node));
+  else scope.isStale = true;
 }
 
 export function installNamedProperties(): void {
   if (treeHooks.attribute != null) return;
   treeHooks.attached.push(attached);
-  treeHooks.detaching.push(detaching);
-  treeHooks.attribute = (owner, name, previous) => {
-    if (!(owner instanceof Element)) return;
+  treeHooks.attribute = (owner, name) => {
+    if (!scoping.isActive || !(owner instanceof Element)) return;
     const scope = scopeAt(owner);
     if (scope == null) return;
-    if (previous != null && previous !== "") scope.suspects.add(previous);
     if (name === "name" && !NAMED_TAGS.has(owner.localName)) return;
     for (const next of namesOf(owner)) scope.candidates.add(next);
   };
-  onFlush(prune);
 }

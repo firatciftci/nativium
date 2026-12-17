@@ -12,6 +12,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { gnNotices, writeNotices } from "#scripts/gn-licenses";
 
 export const WEBRTC_REVISION = "af168e84bf68c2224eb4646cb142d0552276cf8e";
 const BRANCH = "refs/branch-heads/8195";
@@ -211,6 +212,17 @@ function build(name: string, target: Target): void {
   addTarget(target.deps);
   const out = path.join("out", name);
   run("gn", ["gen", out, `--args=${[...COMMON, ...target.args].join(" ")}`]);
+  const notices = gnNotices({
+    src: SRC,
+    out,
+    targets: ["//:nativium"],
+    env,
+    project: {
+      name: "libwebrtc",
+      version: WEBRTC_REVISION,
+      files: ["LICENSE", "PATENTS"],
+    },
+  });
   run("ninja", [
     "-j",
     String(Math.max(os.availableParallelism() - 2, 1)),
@@ -232,6 +244,7 @@ function build(name: string, target: Target): void {
   headers(destination);
   cpSync(path.join(SRC, out, "args.gn"), path.join(destination, "args.gn"));
   writeFileSync(path.join(destination, "REVISION"), `${WEBRTC_REVISION}\n`);
+  writeNotices(destination, notices);
 }
 
 if (import.meta.main) {

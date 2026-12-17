@@ -976,7 +976,9 @@ final class NodeView: UIView {
     return bounds.insetBy(dx: -reach, dy: -reach)
   }
 
-  static var isTicking: Bool { clock != nil }
+  static var ticking: Array<NodeView> {
+    clock == nil ? [] : snapshotted.allObjects.filter(\.isAnimating)
+  }
 
   func clearPieces() {
     pieces = []
@@ -1856,6 +1858,31 @@ extension SnColor: @retroactive Equatable {
 struct Piece {
   let order: Float
   let path: CGPath?
+}
+
+extension Piece {
+  static func list(_ floats: SnFloats) -> (UInt32, Array<Piece>) {
+    guard floats.len > 0, let base = floats.ptr else { return (0, []) }
+    let values = UnsafeBufferPointer(start: base, count: floats.len)
+    var pieces: Array<Piece> = []
+    var at = 1
+    while at < values.count {
+      let count = Int(values[at + 1])
+      let start = at + 2
+      var path: CGPath?
+      if count > 0 {
+        let polygon = CGMutablePath()
+        polygon.addLines(between: (0..<count).map {
+          CGPoint(x: CGFloat(values[start + $0 * 2]), y: CGFloat(values[start + $0 * 2 + 1]))
+        })
+        polygon.closeSubpath()
+        path = polygon
+      }
+      pieces.append(Piece(order: values[at], path: path))
+      at = start + count * 2
+    }
+    return (values[0].bitPattern, pieces.sorted { $0.order < $1.order })
+  }
 }
 
 @MainActor

@@ -1,3 +1,6 @@
+use nativium_core::ffi::{
+    committed_data, sn_commit_changes, sn_commit_free, sn_core_commit, sn_node_data_paint,
+};
 use nativium_core::style::Env;
 use nativium_core::text::Ahem;
 use nativium_core::tree::BODY;
@@ -329,7 +332,7 @@ fn transforms_move_rects_and_hit_testing_follows_paint_order() {
 fn paint_reaches_the_host() {
     use nativium_core::ffi::{
         SN_EFFECT_BACKGROUND_IMAGES, SN_EFFECT_FILTERS, SN_EFFECT_SHADOWS, sn_core_apply,
-        sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
+        sn_core_free, sn_core_new,
     };
     let css = "body { margin: 0; }
                .card { width: 200px; height: 100px; padding: 10px; color: rgb(255, 0, 0);
@@ -365,7 +368,7 @@ fn paint_reaches_the_host() {
             strings.as_ptr(),
             strings.len()
         ));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let node = nodes
             .iter()
@@ -383,7 +386,7 @@ fn paint_reaches_the_host() {
             (2.0, 3, 3.0)
         );
         assert_eq!(node.overscroll, [1, 2]);
-        let paint = sn_core_paint(core, card);
+        let paint = sn_node_data_paint(committed_data(core, card));
         let shadows = std::slice::from_raw_parts(paint.shadows, paint.shadow_count);
         assert_eq!(shadows.len(), 2);
         assert_eq!(
@@ -419,9 +422,7 @@ fn paint_reaches_the_host() {
 
 #[test]
 fn every_size_dependent_paint_follows_a_resize() {
-    use nativium_core::ffi::{
-        SnNode, SnPaint, sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
-    };
+    use nativium_core::ffi::{SnNode, SnPaint, sn_core_apply, sn_core_free, sn_core_new};
     type Read = Option<fn(&SnNode) -> Vec<u64>>;
     let cases: [(&str, Read); 10] = [
         (
@@ -505,10 +506,10 @@ fn every_size_dependent_paint_follows_a_resize() {
                     strings.as_ptr(),
                     strings.len()
                 ));
-                let changes = sn_core_changes(core);
+                let changes = sn_commit_changes(sn_core_commit(core, true, false));
                 let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
                 let node = *nodes.iter().find(|node| node.id == 2).expect("box");
-                (node, geometry(&sn_core_paint(core, 2)))
+                (node, geometry(&sn_node_data_paint(committed_data(core, 2))))
             };
             let (tall, tall_paint) = sent(&create);
             let (short, short_paint) = sent(&resize);
@@ -528,9 +529,7 @@ fn every_size_dependent_paint_follows_a_resize() {
 }
 
 fn layer_stops(css: &str) -> Vec<(f32, [f32; 4])> {
-    use nativium_core::ffi::{
-        sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
-    };
+    use nativium_core::ffi::{sn_core_apply, sn_core_free, sn_core_new};
     let style = format!("width: 100px; height: 50px; background: {css}");
     let strings = [str_of(css), str_of("div"), str_of("style"), str_of(&style)];
     let words = [
@@ -555,8 +554,8 @@ fn layer_stops(css: &str) -> Vec<(f32, [f32; 4])> {
             strings.as_ptr(),
             strings.len()
         ));
-        sn_core_changes(core);
-        let paint = sn_core_paint(core, 2);
+        sn_commit_free(sn_core_commit(core, true, false));
+        let paint = sn_node_data_paint(committed_data(core, 2));
         let layer = *paint.layers;
         let stops = std::slice::from_raw_parts(layer.stops, layer.stop_count)
             .iter()
@@ -659,8 +658,7 @@ extern "C" fn generational(
 #[test]
 fn loaded_fonts_relayout_text() {
     use nativium_core::ffi::{
-        sn_core_apply, sn_core_changes, sn_core_decode_font, sn_core_free,
-        sn_core_invalidate_fonts, sn_core_new,
+        sn_core_apply, sn_core_decode_font, sn_core_free, sn_core_invalidate_fonts, sn_core_new,
     };
     let css = "@font-face { font-family: Web; src: url(web.woff2); } span { font: 10px Web; }";
     let strings = [str_of(css), str_of("span"), str_of("abc")];
@@ -693,7 +691,7 @@ fn loaded_fonts_relayout_text() {
             strings.len()
         ));
         let width = |core| {
-            let changes = sn_core_changes(core);
+            let changes = sn_commit_changes(sn_core_commit(core, true, false));
             std::slice::from_raw_parts(changes.nodes, changes.count)
                 .iter()
                 .find(|node| node.id == 2)
@@ -752,7 +750,7 @@ extern "C" fn reporting(
 
 #[test]
 fn a_font_status_reported_while_measuring_waits_for_the_next_update() {
-    use nativium_core::ffi::{sn_core_apply, sn_core_changes, sn_core_free, sn_core_new};
+    use nativium_core::ffi::{sn_core_apply, sn_core_free, sn_core_new};
     let css = "@font-face { font-family: Web; src: url(web.woff2); font-display: block; }
                span { font: 10px Web; } .a { font-size: 11px } .b { font-size: 13px; font-weight: 100 }";
     let strings = [
@@ -783,7 +781,7 @@ fn a_font_status_reported_while_measuring_waits_for_the_next_update() {
             strings.len()
         ));
         for _ in 0..3 {
-            let changes = sn_core_changes(core);
+            let changes = sn_commit_changes(sn_core_commit(core, true, false));
             assert!(changes.count < 100);
         }
         sn_core_free(core);
@@ -1609,9 +1607,7 @@ fn with_card(
         &nativium_core::ffi::SnPaint,
     ),
 ) {
-    use nativium_core::ffi::{
-        sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
-    };
+    use nativium_core::ffi::{sn_core_apply, sn_core_free, sn_core_new};
     let style = format!("body {{ margin: 0; }} .card {{ {css} }}");
     let strings = [
         str_of(&style),
@@ -1645,12 +1641,12 @@ fn with_card(
             strings.as_ptr(),
             strings.len()
         ));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let node = *std::slice::from_raw_parts(changes.nodes, changes.count)
             .iter()
             .find(|node| node.id == card)
             .expect("card node");
-        let paint = sn_core_paint(core, card);
+        let paint = sn_node_data_paint(committed_data(core, card));
         check(core, &node, &paint);
         sn_core_free(core);
     }
@@ -1821,9 +1817,7 @@ fn blend_modes_and_backdrop_filters_reach_the_host() {
 
 #[test]
 fn pressed_controls_reach_the_host() {
-    use nativium_core::ffi::{
-        sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_press,
-    };
+    use nativium_core::ffi::{sn_core_apply, sn_core_free, sn_core_new, sn_core_press};
     let strings = [
         str_of("input"),
         str_of("type"),
@@ -1869,7 +1863,7 @@ fn pressed_controls_reach_the_host() {
         op::NONE,
     ];
     let pressed = |core: *mut nativium_core::ffi::SnCore, id: u32| unsafe {
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         std::slice::from_raw_parts(changes.nodes, changes.count)
             .iter()
             .find(|node| node.id == id)
@@ -2479,10 +2473,7 @@ fn text_fit_scales_the_used_font_extents() {
 
 #[test]
 fn background_layers_fill_the_snapped_box_at_fractional_device_pixels() {
-    use nativium_core::ffi::{
-        SnEnv, sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
-        sn_core_set_env,
-    };
+    use nativium_core::ffi::{SnEnv, sn_core_apply, sn_core_free, sn_core_new, sn_core_set_env};
     let style =
         "margin-top: 10.1px; width: 30px; height: 20px; background: linear-gradient(red, blue)";
     let strings = [str_of("div"), str_of("style"), str_of(style)];
@@ -2524,8 +2515,8 @@ fn background_layers_fill_the_snapped_box_at_fractional_device_pixels() {
             strings.as_ptr(),
             strings.len()
         ));
-        sn_core_changes(core);
-        let layer = *sn_core_paint(core, 2).layers;
+        sn_commit_free(sn_core_commit(core, true, false));
+        let layer = *sn_node_data_paint(committed_data(core, 2)).layers;
         let [width, height] = [layer.tile[2] * 2.625, layer.tile[3] * 2.625];
         assert!(
             (width - width.round()).abs() < 1e-3 && (height - height.round()).abs() < 1e-3,
@@ -2660,9 +2651,7 @@ fn view_transition_rules_keep_valid_descriptors_as_chromium_does() {
 
 #[test]
 fn scrollbar_width_none_hides_scroll_indicators() {
-    use nativium_core::ffi::{
-        SN_SCROLL_NO_SCROLLBARS, sn_core_apply, sn_core_changes, sn_core_free, sn_core_new,
-    };
+    use nativium_core::ffi::{SN_SCROLL_NO_SCROLLBARS, sn_core_apply, sn_core_free, sn_core_new};
     let css = "body { margin: 0; }
                div { width: 100px; height: 50px; overflow: auto; }
                p { height: 200px; margin: 0; }
@@ -2721,7 +2710,7 @@ fn scrollbar_width_none_hides_scroll_indicators() {
             strings.as_ptr(),
             strings.len()
         ));
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let scroll = |id: u32| {
             nodes
@@ -2787,8 +2776,7 @@ fn border_image_edge_widths_snap_like_blink() {
 #[test]
 fn background_attachment_places_layers_against_the_viewport_and_the_scrolled_content() {
     use nativium_core::ffi::{
-        sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
-        sn_core_set_scroll, sn_core_tick_scrolled,
+        sn_core_apply, sn_core_free, sn_core_new, sn_core_set_scroll, sn_core_tick_scrolled,
     };
     let css = "body { margin: 0; }
                .fixed { margin: 50px 0 0 20px; width: 100px; height: 100px;
@@ -2832,22 +2820,22 @@ fn background_attachment_places_layers_against_the_viewport_and_the_scrolled_con
             strings.as_ptr(),
             strings.len()
         ));
-        sn_core_changes(core);
-        let paint = sn_core_paint(core, fixed);
+        sn_commit_free(sn_core_commit(core, true, false));
+        let paint = sn_node_data_paint(committed_data(core, fixed));
         let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
         assert_eq!(layer.origin[..2], [-20.0, -50.0]);
-        let paint = sn_core_paint(core, local);
+        let paint = sn_node_data_paint(committed_data(core, local));
         let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
         assert_eq!((layer.origin, layer.clip), ([15.0, 15.0, 100.0, 300.0], 2));
         assert!(sn_core_set_scroll(core, local, 0.0, 30.0));
         sn_core_tick_scrolled(core, 0.0);
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         assert!(nodes.iter().any(|node| node.id == local));
-        let paint = sn_core_paint(core, local);
+        let paint = sn_node_data_paint(committed_data(core, local));
         let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
         assert_eq!(layer.origin, [15.0, -15.0, 100.0, 300.0]);
-        let paint = sn_core_paint(core, fixed);
+        let paint = sn_node_data_paint(committed_data(core, fixed));
         let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
         assert_eq!(layer.origin[..2], [-20.0, -50.0]);
         assert!(sn_core_set_scroll(
@@ -2857,10 +2845,10 @@ fn background_attachment_places_layers_against_the_viewport_and_the_scrolled_con
             40.0
         ));
         sn_core_tick_scrolled(core, 0.0);
-        let changes = sn_core_changes(core);
+        let changes = sn_commit_changes(sn_core_commit(core, true, false));
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         assert!(nodes.iter().any(|node| node.id == fixed));
-        let paint = sn_core_paint(core, fixed);
+        let paint = sn_node_data_paint(committed_data(core, fixed));
         let layer = std::slice::from_raw_parts(paint.layers, paint.layer_count)[0];
         assert_eq!(layer.origin[..2], [-20.0, -10.0]);
         sn_core_free(core);

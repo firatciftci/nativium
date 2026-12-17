@@ -11,9 +11,12 @@ export const OPTIONS = {
   team: { type: "string" },
   lan: { type: "boolean", default: false },
   key: { type: "string" },
+  issuer: { type: "string" },
+  mode: { type: "string" },
   on: { type: "string", multiple: true },
   out: { type: "string" },
   port: { type: "string" },
+  json: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;
 
@@ -38,7 +41,17 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   key: {
     value: "<file>",
     summary:
-      "Signs the update with the ECDSA P-256 private key in this PEM file (its public key must match `updates.publicKey`).",
+      "`update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must match `updates.publicKey`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.",
+  },
+  issuer: {
+    value: "<id>",
+    summary:
+      "The issuer ID of your App Store Connect API keys (shown above the list of keys in App Store Connect).",
+  },
+  mode: {
+    value: "<mode>",
+    summary:
+      "Builds the app in this Vite mode instead of `production`, which picks the `.env.[mode]` file and what a config function sees as `mode` (with Nuxt, it sets the environment name).",
   },
   on: {
     value: "<device>",
@@ -55,6 +68,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
     summary:
       "Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.",
   },
+  json: { summary: "Prints the result as JSON, for scripts and agents." },
   help: { summary: "Prints this help." },
 };
 
@@ -73,6 +87,12 @@ export const COMMANDS: Record<
     flags: ["port"],
     summary: "Lists the devices connected to the running dev server.",
   },
+  doctor: {
+    args: "[ios] [android]",
+    flags: ["json"],
+    summary:
+      "Checks that this computer can build and run Nativium apps: Node.js, Xcode, the iOS simulator runtime, a JDK, the Android SDK and NDK, adb, and running devices. For each problem, it prints the fix and exits with an error if a check fails. Name `ios` or `android` to check one platform.",
+  },
   drive: {
     args: "<op> [args...]",
     flags: ["on", "out", "port"],
@@ -81,21 +101,33 @@ export const COMMANDS: Record<
   },
   build: {
     args: "<ios|android>",
-    flags: ["simulator", "team", "driver"],
+    flags: ["simulator", "team", "driver", "mode"],
     summary:
       "Builds a release app from the app in the current directory, with its code compiled to Hermes bytecode: an `.app` or `.ipa` in `dist/ios`, or an `.apk` and an `.aab` in `dist/android`.",
   },
   update: {
     args: "",
-    flags: ["key", "driver"],
+    flags: ["key", "driver", "mode"],
     summary:
       "Builds an over-the-air update from the app in the current directory, signed with the key you pass, and writes it to `dist/update`, which you upload to the URL in `updates.url`. If an app's native code differs, it refuses the update.",
+  },
+  submit: {
+    args: "<ios|android> [file]",
+    flags: ["key", "issuer"],
+    summary:
+      "Uploads a release build to the store: the signed `.ipa` in `dist/ios/device` to App Store Connect, where it shows in TestFlight once Apple processes it, or the `.aab` in `dist/android` to the internal testing track of Google Play. Name a file to upload another build.",
   },
   create: {
     args: "<directory>",
     flags: ["template", "tailwind", "ui"],
     summary:
       "Creates a new app in the directory, which must be empty or missing. `nativium create module <directory>` creates a package with a native module instead (a spec, Swift, Kotlin, and web versions of the module, a fake, and a test). `pnpm create nativium` runs the same command.",
+  },
+  symbolicate: {
+    args: "[file]",
+    flags: [],
+    summary:
+      "Maps a stack trace from a release app back to your source files and prints it. It reads the stack from the file or from standard input and maps it with the source maps that `nativium build` wrote to `dist/native`.",
   },
   verify: {
     args: "",

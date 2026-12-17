@@ -1,3 +1,4 @@
+import type { License } from "@nativium/core/internal/build";
 import type {
   IosExtension,
   IosProject,
@@ -16,6 +17,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -30,6 +32,7 @@ import {
   host,
   lockHost,
   run,
+  sourceLicense,
   stage,
   stageLicenses,
   write,
@@ -47,15 +50,21 @@ const OPTIONAL_UNITS = new Set([
   "NativiumWebRTC",
 ]);
 
+export const MINIMUM_IOS = "26.0";
+
+export function xcodeError(output: string): string | null {
+  const version = /Xcode (\d+)\.(\d+)/.exec(output);
+  const major = Number(version?.[1] ?? 0);
+  if (major > 27 || (major === 27 && Number(version?.[2] ?? 0) >= 2))
+    return null;
+  return `building for iOS needs Xcode 27.2 or later, which reads Xcode's JSON project format; this Mac has ${version?.[0] ?? "no Xcode"}`;
+}
+
 function checkXcode(): void {
-  const version = /Xcode (\d+)\.(\d+)/.exec(
+  const error = xcodeError(
     execFileSync("xcodebuild", ["-version"], { encoding: "utf8" }),
   );
-  const major = Number(version?.[1] ?? 0);
-  if (major > 27 || (major === 27 && Number(version?.[2] ?? 0) >= 2)) return;
-  throw new Error(
-    `building for iOS needs Xcode 27.2 or later, which reads Xcode's JSON project format; this Mac has ${version?.[0] ?? "no Xcode"}`,
-  );
+  if (error != null) throw new Error(error);
 }
 
 async function prepare(ios: Host, shell: Shell): Promise<void> {
@@ -378,7 +387,7 @@ const PROJECT_SETTINGS: XcodeSettings = {
   "ENABLE_TESTABILITY[config=Debug]": "YES",
   "GCC_OPTIMIZATION_LEVEL[config=Debug]": "0",
   "GCC_PREPROCESSOR_DEFINITIONS[config=Debug]": ["DEBUG=1", "$(inherited)"],
-  IPHONEOS_DEPLOYMENT_TARGET: "26.0",
+  IPHONEOS_DEPLOYMENT_TARGET: MINIMUM_IOS,
   LD_RUNPATH_SEARCH_PATHS: [
     "$(inherited)",
     "@executable_path/Frameworks",
@@ -867,6 +876,46 @@ function xcodebuild(
   );
 }
 
+function swiftPackageLicenses(app: App, project: string): Array<License> {
+  const packages = path.join(project, "build", "SourcePackages");
+  run(
+    "xcodebuild",
+    [
+      "-resolvePackageDependencies",
+      "-project",
+      path.join(project, `${app.product}.xcodeproj`),
+      "-scheme",
+      app.product,
+      "-derivedDataPath",
+      path.join(project, "build"),
+      "-quiet",
+    ],
+    project,
+  );
+  const state = JSON.parse(
+    readFileSync(path.join(packages, "workspace-state.json"), "utf8"),
+  ) as {
+    object: {
+      dependencies: Array<{
+        packageRef: { kind: string; name: string };
+        state: { checkoutState?: { version?: string; revision: string } };
+        subpath: string;
+      }>;
+    };
+  };
+  return state.object.dependencies
+    .filter((item) => item.packageRef.kind === "remoteSourceControl")
+    .map((item) =>
+      sourceLicense(
+        item.packageRef.name,
+        item.state.checkoutState?.version ??
+          item.state.checkoutState?.revision ??
+          "",
+        path.join(packages, "checkouts", item.subpath),
+      ),
+    );
+}
+
 function exportOptions(team: string): string {
   return plist({ method: "app-store-connect", teamID: team });
 }
@@ -891,12 +940,6 @@ async function buildIosApp(
   await prepare(ios, app);
   const project = path.join(app.root, ".nativium", "ios");
   stage(app.bundle, path.join(project, BUNDLE_FOLDER), "ios");
-  stageLicenses(
-    app.bundle,
-    path.join(project, BUNDLE_FOLDER),
-    "ios",
-    app.linked.units.ios,
-  );
   if (app.linked.families.includes("wasm")) {
     precompileWasm(app.bundle, path.join(project, BUNDLE_FOLDER));
     embedNativeWasm(
@@ -910,6 +953,13 @@ async function buildIosApp(
     "import Nativium\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(NativiumAppDelegate.self))\n",
   );
   generateIosProject(app, ios, project);
+  stageLicenses(
+    app.bundle,
+    path.join(project, BUNDLE_FOLDER),
+    "ios",
+    app.linked.units.ios,
+    swiftPackageLicenses(app, project),
+  );
   const out = path.join(app.root, "dist", "ios");
   const derived = path.join(project, "build");
   if (team != null && !simulator) {

@@ -13,6 +13,11 @@
   kind: skip
   reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
   track: hermes
+- file: packages/cli/test/symbolicate.test.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: devx
 - file: packages/cli/test/css-export.test.ts
   match: "(hasVm ? it : it.skip)"
   kind: skip
@@ -116,6 +121,11 @@
   reason: fragment_depth is the one extra WGSL feature that Chromium's --enable-unsafe-webgpu flag turns on.
   track: gpu
 
+- file: packages/cli/test/licenses.test.ts
+  match: it.runIf(existsSync(path.join(homedir(), ".cache", "nativium", "codecs")))
+  kind: environment guard
+  reason: Needs the codec builds (scripts/build-codecs.ts), which only the Macs that build the iOS and Android units have.
+  track: frameworks
 - file: packages/core/test/webrtc-chromium.test.ts
   match: describe.runIf(isAvailable)
   kind: environment guard
