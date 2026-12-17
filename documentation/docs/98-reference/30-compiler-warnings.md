@@ -52,7 +52,7 @@ These attributes warn:
 
 These attribute values warn:
 
-`<area shape="circle">`, `<area shape="default">`, `<area shape="poly">`, `<area shape="rect">`, `<iframe allow="web-share">`, `<img sizes="auto">`, `<link rel="expect">`, `<meta http-equiv="accept-ch">`, `<meta http-equiv="content-language">`, `<meta http-equiv="default-style">`, `<meta http-equiv="refresh">`, `<meta name="application-title">`, `<meta name="color-scheme">`, `<meta name="referrer">`, `<meta name="responsive-embedded-sizing">`, `<meta name="theme-color">`, `<table rules="all">`, `<table rules="groups">`, `<table rules="none">`, `<table rules="rows">`
+`<area shape="circle">`, `<area shape="default">`, `<area shape="poly">`, `<area shape="rect">`, `<iframe allow="web-share">`, `<img sizes="auto">`, `<link rel="expect">`, `<meta http-equiv="accept-ch">`, `<meta http-equiv="content-language">`, `<meta http-equiv="default-style">`, `<meta http-equiv="refresh">`, `<meta name="application-title">`, `<meta name="referrer">`, `<meta name="responsive-embedded-sizing">`, `<table rules="all">`, `<table rules="groups">`, `<table rules="none">`, `<table rules="rows">`
 
 <!-- end generated -->
 

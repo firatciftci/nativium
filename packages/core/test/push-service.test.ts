@@ -1,5 +1,11 @@
 import { Buffer } from "node:buffer";
 import { afterEach, expect, it } from "vitest";
+import type {
+  BackgroundFetchInfo,
+  ResponseWire,
+} from "#web/background-fetch-objects";
+import type { StoredFetch } from "#web/background-fetch-store";
+import type { BackgroundFetchState } from "#web/background-fetch.native";
 import type { NotificationRecord } from "#web/notification-objects";
 import type { StoredSubscription } from "#web/push-objects";
 import { encryptPush } from "#headless-push";
@@ -68,12 +74,26 @@ type Host = {
   }>;
   budget: string | null;
   sync: string | null;
+  fetches: string | null;
+  bodies: Map<string, ArrayBuffer>;
   finished: Promise<void>;
 };
 
 function install(): Host {
   const { promise, resolve } = Promise.withResolvers<void>();
-  const host: Host = { shown: [], budget: null, sync: null, finished: promise };
+  const host: Host = {
+    shown: [],
+    budget: null,
+    sync: null,
+    fetches: null,
+    bodies: new Map(),
+    finished: promise,
+  };
+  const fields = {
+    "nativium:push-budget": "budget",
+    "nativium:sync": "sync",
+    "nativium:background-fetch": "fetches",
+  } as const;
   Reflect.set(globalThis, "__nativium", {
     serviceHost: {
       show: (request: string, done: (error: string | null) => void) => {
@@ -91,12 +111,12 @@ function install(): Host {
         const closed = new Set(JSON.parse(keys) as Array<string>);
         host.shown = host.shown.filter((item) => !closed.has(item.key));
       },
-      load: (key: string) =>
-        key === "nativium:push-budget" ? host.budget : host.sync,
-      save: (key: string, value: string | null) => {
-        if (key === "nativium:push-budget") host.budget = value;
-        else host.sync = value;
+      load: (key: keyof typeof fields) => host[fields[key]],
+      save: (key: keyof typeof fields, value: string | null) => {
+        host[fields[key]] = value;
       },
+      body: (key: string, index: number) =>
+        host.bodies.get(`${key} ${index}`) ?? null,
       finish: () => {
         resolve();
       },
@@ -305,4 +325,169 @@ it("runs the due syncs of one scope on a wake and keeps Chromium's retry", async
   ]);
   expect(stored.oneShot[0]!.next - now).toBeGreaterThanOrEqual(5 * 60 * 1000);
   expect(stored.periodic[0]!.next - now).toBeGreaterThanOrEqual(12 * HOUR);
+});
+
+function storedFetch(key: string, id: string): StoredFetch {
+  return {
+    key,
+    scope: SCOPE,
+    id,
+    uploadTotal: 0,
+    uploaded: 0,
+    downloadTotal: 0,
+    downloaded: 0,
+    result: "",
+    failureReason: "",
+    recordsAvailable: true,
+    requests: [{ url: `${SCOPE}${id}.txt`, method: "GET", headers: [] }],
+    title: "Downloading",
+    icon: "",
+    state: null,
+    isDispatched: false,
+  };
+}
+
+it("dispatches a background fetch that finished while no page ran", async () => {
+  const host = install();
+  host.fetches = JSON.stringify([
+    storedFetch("one", "episode"),
+    storedFetch("two", "other"),
+  ]);
+  host.bodies.set("one 0", new TextEncoder().encode("hello").buffer);
+  const service = localService({
+    kind: "fetch",
+    origin: "https://example.com",
+    scope: SCOPE,
+    key: "one",
+    state: {
+      key: "one",
+      downloaded: 5,
+      uploaded: 0,
+      isFinished: true,
+      failure: "",
+      outcomes: [
+        {
+          status: 200,
+          url: `${SCOPE}episode.txt`,
+          headers: [["content-type", "text/plain"]],
+          error: "",
+        },
+      ],
+    },
+  });
+  const received: Array<Array<unknown>> = [];
+  service.attach(({ data }) => {
+    received.push(data as Array<unknown>);
+  });
+  service.send(["evaluated", true, false]);
+  await expect.poll(() => received.length).toBe(1);
+  const [op, id, type, init] = received[0]!;
+  expect([op, type]).toEqual(["event", "backgroundfetchsuccess"]);
+  expect((init as { registration: BackgroundFetchInfo }).registration).toEqual(
+    expect.objectContaining({
+      key: "one",
+      id: "episode",
+      result: "success",
+      failureReason: "",
+      downloaded: 5,
+      recordsAvailable: true,
+    }),
+  );
+  service.send(["call", 2, "backgroundFetchResponse", "one", 0]);
+  service.send(["call", 3, "backgroundFetchIds", SCOPE]);
+  service.send(["call", 4, "backgroundFetchGet", SCOPE, "episode"]);
+  service.send([
+    "call",
+    5,
+    "backgroundFetchUpdateUI",
+    "one",
+    { title: "Ready to watch", icons: [] },
+  ]);
+  await expect.poll(() => received.length).toBe(5);
+  const results = new Map(
+    received.slice(1).map(([, call, , value]) => [call, value]),
+  );
+  const response = results.get(2) as Extract<
+    ResponseWire,
+    { kind: "response" }
+  >;
+  expect([
+    response.status,
+    response.url,
+    response.headers,
+    new TextDecoder().decode(response.body),
+  ]).toEqual([
+    200,
+    `${SCOPE}episode.txt`,
+    [["content-type", "text/plain"]],
+    "hello",
+  ]);
+  expect(results.get(3)).toEqual(["other"]);
+  expect(results.get(4)).toBeNull();
+  service.send(["done", id, true]);
+  await host.finished;
+  const saved = JSON.parse(host.fetches) as Array<StoredFetch>;
+  expect(
+    saved.map(({ key, isDispatched, recordsAvailable, title, result }) => [
+      key,
+      isDispatched,
+      recordsAvailable,
+      title,
+      result,
+    ]),
+  ).toEqual([
+    ["one", true, false, "Ready to watch", "success"],
+    ["two", false, true, "Downloading", ""],
+  ]);
+});
+
+it("reports a failed background fetch and skips one already dispatched", async () => {
+  const host = install();
+  const dispatched = { ...storedFetch("done", "old"), isDispatched: true };
+  host.fetches = JSON.stringify([storedFetch("bad", "broken"), dispatched]);
+  const state = (key: string): BackgroundFetchState => ({
+    key,
+    downloaded: 0,
+    uploaded: 0,
+    isFinished: true,
+    failure: "",
+    outcomes: [{ status: 404, url: `${SCOPE}x`, headers: [], error: "" }],
+  });
+  const failing = localService({
+    kind: "fetch",
+    origin: "https://example.com",
+    scope: SCOPE,
+    key: "bad",
+    state: state("bad"),
+  });
+  const received: Array<Array<unknown>> = [];
+  failing.attach(({ data }) => {
+    received.push(data as Array<unknown>);
+  });
+  failing.send(["evaluated", true, false]);
+  await expect.poll(() => received.length).toBe(1);
+  expect(received[0]![2]).toBe("backgroundfetchfail");
+  expect(
+    (received[0]![3] as { registration: BackgroundFetchInfo }).registration
+      .failureReason,
+  ).toBe("bad-status");
+  failing.send(["done", received[0]![1], true]);
+  await host.finished;
+
+  const again = install();
+  again.fetches = JSON.stringify([dispatched]);
+  const skipped = localService({
+    kind: "fetch",
+    origin: "https://example.com",
+    scope: SCOPE,
+    key: "done",
+    state: state("done"),
+  });
+  const events: Array<unknown> = [];
+  skipped.attach(({ data }) => {
+    events.push(data);
+  });
+  skipped.send(["evaluated", true, false]);
+  await again.finished;
+  expect(events).toEqual([]);
 });

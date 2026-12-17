@@ -515,6 +515,152 @@ function files(name: string, options: Options): Record<string, File> {
   };
 }
 
+function pascal(name: string): string {
+  return name
+    .split(/[^a-z0-9]+/i)
+    .filter((part) => part !== "")
+    .map((part) => part[0]!.toUpperCase() + part.slice(1))
+    .join("");
+}
+
+function moduleFiles(name: string): Record<string, string> {
+  const type = pascal(name);
+  const file = name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
+  const kotlin = slug(name);
+  return {
+    ".gitignore": "node_modules/\n",
+    "package.json": `${JSON.stringify(
+      {
+        name,
+        type: "module",
+        version: "0.1.0",
+        exports: { ".": `./src/${file}.native.ts` },
+        files: ["src", "ios", "android"],
+        scripts: { test: "vitest run", check: "tsc" },
+        peerDependencies: dependencies(["@nativium/core"]),
+        devDependencies: dependencies([
+          "@nativium/core",
+          "@nativium/vite",
+          "@types/node",
+          "typescript",
+          "vite",
+          "vitest",
+        ]),
+        nativium: {},
+      },
+      null,
+      2,
+    )}\n`,
+    "tsconfig.json": json({
+      ...TSCONFIG,
+      include: ["src", "test", "vite.config.ts"],
+    }),
+    "vite.config.ts": `import { nativium } from "@nativium/vite";\nimport { defineConfig } from "vite";\n\nexport default defineConfig({ plugins: [nativium()] });\n`,
+    [`src/${file}.native.ts`]: `import { defineModule } from "@nativium/core/native";
+
+export interface ${type} {
+  /** Returns a greeting from the platform. */
+  hello(name: string): string;
+  /** The name and version of the operating system. */
+  system(): Promise<string>;
+}
+
+export default defineModule<${type}>("${type}", {
+  web: () => import("./${file}.web.ts"),
+});
+`,
+    [`src/${file}.web.ts`]: `import type { WebModule } from "@nativium/core/native";
+import type { ${type} } from "./${file}.native.ts";
+
+export default {
+  hello: (name) => \`Hello, \${name}, from the web\`,
+  system: async () => navigator.userAgent,
+} satisfies WebModule<${type}>;
+`,
+    [`ios/${type}Module.swift`]: String.raw`import Nativium
+import UIKit
+
+final class ${type}Module: ${type}Spec {
+  func hello(name: String) -> String {
+    "Hello, \(name), from iOS"
+  }
+
+  @MainActor func system() async -> String {
+    "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
+  }
+}
+`,
+    [`android/${kotlin}/${type}Module.kt`]: `package ${kotlin}
+
+import android.os.Build
+import dev.nativium.specs.${type}Spec
+
+class ${type}Module : ${type}Spec() {
+  override fun hello(name: String): String = "Hello, $name, from Android"
+
+  override suspend fun system(): String = "Android \${Build.VERSION.RELEASE}"
+}
+`,
+    [`test/${file}.fake.ts`]: `import type { WebModule } from "@nativium/core/native";
+import type { ${type} } from "../src/${file}.native.ts";
+
+export default {
+  hello: (name) => \`Hello, \${name}, from the fake\`,
+  system: async () => "Fake 1.0",
+} satisfies WebModule<${type}>;
+`,
+    [`test/${file}.test.ts`]: `import { launch } from "@nativium/core/headless";
+import { describe, expect, it } from "vitest";
+import ${type} from "../src/${file}.native.ts";
+import fake from "./${file}.fake.ts";
+
+const SIDES = { web: {}, fake: { modules: { ${type}: fake } } };
+
+for (const [side, options] of Object.entries(SIDES))
+  describe(side, () => {
+    it("greets by name at once", async () => {
+      const app = launch(() => {}, options);
+      expect(${type}.hello("Ada")).toMatch(/^Hello, Ada, from /);
+      await app.destroy();
+    });
+
+    it("names the system", async () => {
+      const app = launch(() => {}, options);
+      expect(await ${type}.system()).not.toBe("");
+      await app.destroy();
+    });
+  });
+`,
+  };
+}
+
+function write(directory: string, entries: Array<[string, File]>): string {
+  const target = path.resolve(directory);
+  if (existsSync(target) && readdirSync(target).length > 0)
+    throw new Error(`${target} is not empty`);
+  for (const [file, content] of entries) {
+    const destination = path.join(target, file);
+    mkdirSync(path.dirname(destination), { recursive: true });
+    if (typeof content === "string") writeFileSync(destination, content);
+    else cpSync(path.join(templates, content.from), destination);
+  }
+  return target;
+}
+
+function next(target: string, command: string): string {
+  const relative = path.relative(process.cwd(), target);
+  return `Created ${target}\n\n  cd ${relative === "" ? "." : relative}\n  pnpm install\n  ${command}\n`;
+}
+
+export function createModule(directory: string): string {
+  const name = path.basename(path.resolve(directory));
+  if (!/^[a-z][\w.-]*$/i.test(name))
+    throw new Error(
+      `${JSON.stringify(name)} can't name a module; start it with a letter and use letters, digits, dots, dashes, and underscores`,
+    );
+  return next(write(directory, Object.entries(moduleFiles(name))), "pnpm test");
+}
+
 export function create(
   directory: string,
   {
@@ -530,19 +676,20 @@ export function create(
     );
   if (ui && known !== "svelte" && known !== "sveltekit")
     throw new Error("--ui needs the svelte or sveltekit template");
-  const target = path.resolve(directory);
-  if (existsSync(target) && readdirSync(target).length > 0)
-    throw new Error(`${target} is not empty`);
-  const name = path.basename(target);
+  const name = path.basename(path.resolve(directory));
   const entries = Object.entries(
     files(name, { template: known, tailwind, ui }),
   );
-  for (const [file, content] of entries) {
-    const destination = path.join(target, file);
-    mkdirSync(path.dirname(destination), { recursive: true });
-    if (typeof content === "string") writeFileSync(destination, content);
-    else cpSync(path.join(templates, content.from), destination);
-  }
-  const relative = path.relative(process.cwd(), target);
-  return `Created ${target}\n\n  cd ${relative === "" ? "." : relative}\n  pnpm install\n  pnpm dev\n`;
+  return next(write(directory, entries), "pnpm dev");
+}
+
+export function scaffold(
+  [directory, name]: Array<string>,
+  options: { template: string; tailwind: boolean; ui: boolean },
+): string {
+  if (directory == null) throw new Error("usage: nativium create <directory>");
+  if (directory !== "module") return create(directory, options);
+  if (name == null)
+    throw new Error("usage: nativium create module <directory>");
+  return createModule(name);
 }

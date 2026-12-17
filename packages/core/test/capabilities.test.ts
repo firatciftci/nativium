@@ -54,6 +54,22 @@ it("finds WebGL through getContext and its globals", () => {
   );
 });
 
+it("finds biometrics through the secure storage option that asks for them", () => {
+  expect(
+    families(
+      'secureStorage.set("token", value, { requireAuthentication: true });',
+    ),
+  ).toEqual(["biometrics"]);
+  expect(families("if (secureStorage.authenticationSupported) f();")).toEqual([
+    "biometrics",
+  ]);
+  expect(
+    families(
+      'secureStorage.set("token", value); options?.requireAuthentication;',
+    ),
+  ).toEqual([]);
+});
+
 it("ignores names that aren't the APIs themselves", () => {
   expect(
     families(
