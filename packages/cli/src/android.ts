@@ -298,7 +298,7 @@ export function manifestOverlay(
   const activity =
     (manifest.intentFilters ?? []).length === 0
       ? ""
-      : `    <activity android:name="dev.nativium.NativiumActivity">\n${(manifest.intentFilters ?? []).map((filter) => intentFilter(filter, " ".repeat(6))).join("")}    </activity>\n`;
+      : `    <activity android:name="dev.nativium.NativiumActivity" android:exported="true">\n${(manifest.intentFilters ?? []).map((filter) => intentFilter(filter, " ".repeat(6))).join("")}    </activity>\n`;
   const components = [
     ...(manifest.services ?? []).map((item) => component("service", item)),
     ...(manifest.receivers ?? []).map((item) => component("receiver", item)),

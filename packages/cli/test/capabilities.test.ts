@@ -210,6 +210,9 @@ it("links Sign in with Apple with its entitlement on iOS and its callback scheme
   expect(manifest).toContain(
     `<data android:scheme="${app.id.toLowerCase()}.auth" />`,
   );
+  expect(manifest).toContain(
+    '<activity android:name="dev.nativium.NativiumActivity" android:exported="true">',
+  );
   const unused = await build("unused");
   expect(manifestOverlay(unused, androidProject(unused))).not.toContain(
     ".auth",
