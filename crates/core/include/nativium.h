@@ -19,6 +19,8 @@ typedef struct SnNodeData SnNodeData;
 
 typedef struct SnPathSink SnPathSink;
 
+typedef struct SnPin SnPin;
+
 typedef struct SnSnap SnSnap;
 
 typedef struct SnSvgImage SnSvgImage;
@@ -896,6 +898,16 @@ bool sn_snap_land(const SnSnap *snap,
                   float *out);
 
 void sn_core_snapped(SnCore *core, uint32_t id, const uint32_t *targets);
+
+size_t sn_commit_pin_count(const SnCommit *commit);
+
+const SnPin *sn_commit_pin(const SnCommit *commit, size_t index, uint32_t *id);
+
+void sn_pin_release(const SnPin *pin);
+
+SnIds sn_pin_scrollers(const SnPin *pin);
+
+void sn_pin_shift(const SnPin *pin, const float *offsets, float *out);
 
 SnSvgImage *sn_core_svg_image(SnCore *core, uint32_t id, float width, float height);
 
