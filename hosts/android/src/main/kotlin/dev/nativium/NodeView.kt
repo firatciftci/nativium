@@ -184,6 +184,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   val isDisabled get() = flags and DISABLED != 0
   val isToggle get() = control == CHECKBOX || control == RADIO
   val isDark get() = flags and DARK != 0
+  val nativeStyle get() = NativeStyle(accent.takeIf { it ushr 24 != 0 }, isDark, if (fontSize > 0) fontSize / 16f else 1f)
   val kind get() = kindOf(nodeId, control, scrollAxes, text, image, svgKey != 0L)
   val container: NodeGroup get() = scroll?.content ?: this
 
@@ -1239,14 +1240,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
         else -> picture
       }
     val matrix = undo(imageOrientation)
+    val drawn = if (image.config == Bitmap.Config.HARDWARE && !canvas.isHardwareAccelerated) image.copy(Bitmap.Config.ARGB_8888, false) else image
     if (matrix == null) {
-      canvas.drawBitmap(image, null, target, paint)
+      canvas.drawBitmap(drawn, null, target, paint)
     } else {
       val (halfWidth, halfHeight) =
         if (imageOrientation >= 5) target.height() / 2 to target.width() / 2 else target.width() / 2 to target.height() / 2
       canvas.translate(target.centerX(), target.centerY())
       canvas.concat(matrix)
-      canvas.drawBitmap(image, null, RectF(-halfWidth, -halfHeight, halfWidth, halfHeight), paint)
+      canvas.drawBitmap(drawn, null, RectF(-halfWidth, -halfHeight, halfWidth, halfHeight), paint)
     }
     canvas.restore()
   }

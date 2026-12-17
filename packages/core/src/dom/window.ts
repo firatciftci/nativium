@@ -3,6 +3,7 @@ import type { Profile } from "#profile";
 import type { SNElement } from "#renderer";
 import type { ScreenOrientation } from "#web/device";
 import type { BrowserIdentity, DeviceSystem } from "#web/user-agent";
+import { hasFamily } from "#native/linked";
 import { permissionsChanged, setPermissionControls } from "#native/permissions";
 import { installUpdates } from "#native/updates";
 import { profile } from "#profile";
@@ -768,7 +769,7 @@ function navigatorGPU(
   kind: Profile,
 ): Record<string, unknown> {
   const load = host?.webgpu;
-  if (load == null) return {};
+  if (load == null || !hasFamily("webgpu")) return {};
   const fields = {};
   Object.defineProperty(fields, "gpu", {
     get: () => {

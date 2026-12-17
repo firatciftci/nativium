@@ -172,6 +172,27 @@ Each event fires on the element as a DOM event, with the detail in `event.detail
 
 On iOS and Android, the element shows the native view. On the web, it calls `skeleton()` to build its content in its shadow root (`emit()` fires an event as the native side would). Give the element `appearance: base` in CSS to use the skeleton on iOS and Android too, so that the design looks the same everywhere. The element reads `appearance` when it enters the page and when its `class` or `style` attribute changes. `updated()` runs each time a prop changes. Because the element is `inline-block`, give it `display: block` to fill its row.
 
+## Style it
+
+Two CSS properties on the element reach the native view:
+
+- `accent-color` tints the control, but with `auto` the control keeps the platform's tint.
+- `color-scheme` picks the control's light or dark look. Because the view takes the element's used color scheme, the control stays light in dark mode on a page that doesn't set `color-scheme`, the way form controls do in a browser.
+
+On iOS, the view gets them as its `tintColor` and its `overrideUserInterfaceStyle`, which UIKit controls and SwiftUI views follow without any code of yours. On Android, Compose content gets them from the composition, with `isSystemInDarkTheme()` following the element and `LocalNativeStyle.current.accent` holding the accent color (or `null` for `auto`). Material 3 controls take their colors from `MaterialTheme`, so pass the accent to the theme:
+
+```kotlin
+val scheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
+val accent = LocalNativeStyle.current.accent
+MaterialTheme(colorScheme = if (accent == null) scheme else scheme.copy(primary = Color(accent))) {
+  Slider(/* ... */)
+}
+```
+
+An Android `View` that implements `NativeStyled` gets the same values in a `NativeStyle`.
+
+The skeleton names its pieces with the `part` attribute and keeps its state in `data-state` on the element, so that a page can style it with `::part()` selectors. Put the skeleton's look in a stylesheet of its own, written with those selectors, so that an app can leave it out and still get a working skeleton. The shadow root keeps only the styles that the skeleton needs to work.
+
 ## Size and methods
 
 Because the page measures the native view during layout, with the width that the element gets, a view whose height depends on its width comes out right. A `width` or a `height` in CSS wins over the measured size. If the size changes on its own, the native side calls `events.invalidateSize()`.

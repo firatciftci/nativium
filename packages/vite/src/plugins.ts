@@ -56,6 +56,7 @@ import { mirrorLoopback } from "./loopback.ts";
 import { optimizerPlugin } from "./optimizer.ts";
 import { lazyParts } from "./parts.ts";
 import { pinnedPackages } from "./pinned.ts";
+import { mapStack } from "./stack.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
   UNSUPPORTED_CSS,
@@ -845,6 +846,7 @@ function shareBuilds(option: unknown): void {
 }
 
 export const WEB_OUT_DIR = "dist/web";
+export const NATIVE_OUT_DIR = "dist/native";
 export const ENGINE_MODULES = [
   ...[
     GLOBALS,
@@ -865,6 +867,7 @@ function native(
   detected: () => ReadonlySet<string>,
 ): Plugin {
   let logger: Logger | null = null;
+  let devServer: ViteDevServer | null = null;
   const project = { root: "", cacheDir: "" };
   const hub = new Hub(
     () => ({
@@ -880,6 +883,10 @@ function native(
     },
     detected,
     () => project,
+    async (text) => {
+      const environment = devServer?.environments[NATIVE];
+      return environment == null ? { text } : mapStack(environment, text);
+    },
   );
   return {
     name: "nativium:native",
@@ -990,7 +997,7 @@ function native(
                 }),
             },
             build: {
-              outDir: "dist/native",
+              outDir: NATIVE_OUT_DIR,
               target: TARGET,
               cssTarget: CSS_TARGET,
               emptyOutDir: true,
@@ -1054,6 +1061,7 @@ function native(
     },
     configureServer(server) {
       logger = server.config.logger;
+      devServer = server;
       project.root = normalizePath(server.config.root);
       project.cacheDir = normalizePath(server.config.cacheDir);
       workers.serve = serveWorkers(

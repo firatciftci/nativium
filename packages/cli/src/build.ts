@@ -36,6 +36,7 @@ import { buildIos } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
 import { findManifest, webApp } from "./manifest.ts";
 import { prerender } from "./prerender.ts";
+import { writePrivacyDraft } from "./privacy.ts";
 import { devStamp } from "./stamp.ts";
 import {
   publishUpdate,
@@ -224,10 +225,11 @@ export async function devShell(
 async function buildVite(
   root: string,
   outDir: string | undefined,
+  mode = "production",
 ): Promise<Build> {
   const builder = await createBuilder({
     root,
-    mode: "production",
+    mode,
     ...(outDir != null && {
       plugins: [
         {
@@ -269,12 +271,14 @@ export async function bundleApp(
     outDir,
     origin: originOverride,
     platform,
+    mode,
   }: {
     hasDriver?: boolean;
     hasBytecode?: boolean;
     outDir?: string;
     origin?: string;
     platform?: NativePlatform;
+    mode?: string | undefined;
   } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
@@ -284,8 +288,8 @@ export async function bundleApp(
   const start = integrations.find((item) => item.prerender != null)?.prerender;
   const built =
     runner == null
-      ? await buildVite(root, outDir)
-      : await runner.build(root, { outDir });
+      ? await buildVite(root, outDir, mode)
+      : await runner.build(root, { outDir, mode });
   const bundle = built.outDir;
   const {
     app: options,
@@ -375,9 +379,10 @@ export async function bundleApp(
 export async function update(
   privateKey: string,
   hasDriver: boolean,
+  mode: string | undefined,
 ): Promise<string> {
   const root = process.cwd();
-  const app = await bundleApp(root, { hasDriver });
+  const app = await bundleApp(root, { hasDriver, mode });
   const out = path.join(root, "dist", "update");
   publishUpdate(app.bundle, app.updates, privateKey, out);
   return out;
@@ -385,13 +390,21 @@ export async function update(
 
 export async function build(
   platform: string | undefined,
-  options: { simulator: boolean; team: string | undefined; driver: boolean },
+  options: {
+    simulator: boolean;
+    team: string | undefined;
+    driver: boolean;
+    mode: string | undefined;
+  },
 ): Promise<Array<string>> {
   if (platform !== "ios" && platform !== "android")
     throw new Error("usage: nativium build <ios|android>");
   const app = await bundleApp(process.cwd(), {
     hasDriver: options.driver,
     platform,
+    mode: options.mode,
   });
-  return platform === "ios" ? buildIos(app, options) : buildAndroid(app);
+  const outputs =
+    platform === "ios" ? await buildIos(app, options) : buildAndroid(app);
+  return [...outputs, writePrivacyDraft(app, platform)];
 }

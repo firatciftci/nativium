@@ -9,6 +9,8 @@ export const PART_FAMILIES: Readonly<Partial<Record<keyof Parts, string>>> = {
   recorder: "media-recorder",
   wasm: "wasm",
   webaudio: "audio",
+  webgl: "gl",
+  webgpu: "webgpu",
   webrtc: "webrtc",
 };
 

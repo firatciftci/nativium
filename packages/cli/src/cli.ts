@@ -49,6 +49,7 @@ import {
 } from "./phones.ts";
 import { findServer, recordServer } from "./servers.ts";
 import { rebuildCommand } from "./stamp.ts";
+import { artifact, submitAndroid, submitIos } from "./submit.ts";
 import { screenshot, verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
 
@@ -463,6 +464,24 @@ async function drive(
   }
 }
 
+async function submit(
+  [platform, file]: Array<string>,
+  key: string | undefined,
+  issuer: string | undefined,
+): Promise<void> {
+  if (key == null || (platform !== "ios" && platform !== "android"))
+    throw new Error(
+      "usage: nativium submit <ios|android> [file] --key <file> [--issuer <id>]",
+    );
+  const upload = file ?? artifact(process.cwd(), platform);
+  if (platform === "android") return submitAndroid(upload, { key }, print);
+  if (issuer == null)
+    throw new Error(
+      "nativium submit ios needs --issuer, the issuer ID shown above the keys in App Store Connect",
+    );
+  return submitIos(upload, { key, issuer }, print);
+}
+
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -499,6 +518,7 @@ async function main(): Promise<number> {
         simulator: values.simulator,
         team: values.team,
         driver: values.driver,
+        mode: values.mode,
       });
       for (const output of outputs) print(output);
       return exit();
@@ -506,8 +526,18 @@ async function main(): Promise<number> {
     case "update": {
       if (values.key == null)
         throw new Error("usage: nativium update --key <file>");
-      print(await update(readFileSync(values.key, "utf8"), values.driver));
+      print(
+        await update(
+          readFileSync(values.key, "utf8"),
+          values.driver,
+          values.mode,
+        ),
+      );
       return exit();
+    }
+    case "submit": {
+      await submit(rest, values.key, values.issuer);
+      return 0;
     }
     case "create": {
       process.stdout.write(

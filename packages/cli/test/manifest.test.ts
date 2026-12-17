@@ -86,6 +86,21 @@ it("lets an iPhone app animate at a ProMotion display's full rate", () => {
   expect(target?.info.CADisableMinimumFrameDurationOnPhone).toBe(true);
 });
 
+it("declares no non-exempt encryption unless the app says otherwise", () => {
+  const plists = (ios: typeof app.linked.ios) =>
+    iosProject({ ...app, linked: { ...app.linked, ios } }, HOST, "/project", {
+      modules: "/project/Modules.swift",
+      specs: null,
+    }).plists[app.product]?.info;
+  expect(plists(app.linked.ios)?.ITSAppUsesNonExemptEncryption).toBe(false);
+  expect(
+    plists({
+      ...app.linked.ios,
+      info: { ...app.linked.ios.info, ITSAppUsesNonExemptEncryption: true },
+    })?.ITSAppUsesNonExemptEncryption,
+  ).toBe(true);
+});
+
 it("writes the manifest's settings into the Android project", () => {
   const overlay = manifestOverlay(app, androidProject(app));
   expect(overlay).toContain('android:autoVerify="true"');

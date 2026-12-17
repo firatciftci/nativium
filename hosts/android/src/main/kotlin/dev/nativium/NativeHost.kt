@@ -404,8 +404,9 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     knownHeight: Float,
     availableWidth: Float,
     availableHeight: Float,
+    fontSize: Float,
     out: FloatArray,
-  ): Boolean = view.measureEmbedded(node, knownWidth, knownHeight, availableWidth, availableHeight, out)
+  ): Boolean = view.measureEmbedded(node, knownWidth, knownHeight, availableWidth, availableHeight, fontSize, out)
 
   fun snapshot(request: String) = view.snapshot(request)
 

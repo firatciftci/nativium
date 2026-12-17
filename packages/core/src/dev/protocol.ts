@@ -161,7 +161,23 @@ export type Device = {
 export const ENGINE_URL = "nativium-dev:engine";
 export const ENGINE_GLOBAL = "__nativiumEngine";
 
-export type Log = { level: string; text: string; time: number };
+export type Log = {
+  level: string;
+  text: string;
+  time: number;
+  isUncaught?: boolean;
+};
+
+export const MODULE_CONTEXT = [
+  "__vite_ssr_exports__",
+  "__vite_ssr_import_meta__",
+  "__vite_ssr_import__",
+  "__vite_ssr_dynamic_import__",
+  "__vite_ssr_exportAll__",
+  "__vite_ssr_exportName__",
+  "__rolldown_runtime__",
+];
+export const MODULE_PREFIX = `(async function (${MODULE_CONTEXT.join(", ")}) {"use strict";`;
 
 export type Message =
   | {
@@ -193,6 +209,7 @@ export type Message =
   | { channel: "family"; name: string }
   | { channel: "auth"; callback: string }
   | { channel: "inspect"; session: number; message?: string }
+  | { channel: "overlay"; text: string; frame?: string | undefined }
   | { channel: "activated" };
 
 export function isOp(name: string): name is Op {

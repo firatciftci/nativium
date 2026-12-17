@@ -111,18 +111,34 @@ final class Transitions {
   }
 
   func refresh(renderer: Renderer, stale: Set<UInt32>) {
-    let isTicking = NodeView.isTicking
+    let ticking = live.isEmpty ? [] : NodeView.ticking
     for shot in live where isChanged || stale.contains(shot.id) {
-      let dirty = isChanged || isTicking ? CGRect.infinite : damage[shot.image] ?? .infinite
+      var dirty = isChanged ? CGRect.infinite : damage[shot.image] ?? .infinite
+      if dirty != .infinite, !ticking.isEmpty {
+        dirty = dirty.union(tickingExtent(ticking, shot, renderer))
+      }
       capture(shot, renderer: renderer, damage: dirty.isNull ? .infinite : dirty)
     }
     damage = [:]
     isChanged = false
   }
 
-  private func area(_ shot: Shot, _ renderer: Renderer) -> (source: CALayer, rect: CGRect)? {
+  private func tickingExtent(_ ticking: Array<NodeView>, _ shot: Shot, _ renderer: Renderer) -> CGRect {
+    guard let source = area(shot, renderer)?.source else { return .infinite }
+    var rect = CGRect.null
+    for view in ticking {
+      let drawn = outermostSnapshot(above: view) ?? view
+      for layer in [drawn.layer, drawn.shownLayer] where Self.isWithin(layer, source) {
+        rect = rect.union(Effecter.extent(of: layer, in: source))
+      }
+    }
+    return rect
+  }
+
+  private func area(_ shot: Shot, _ renderer: Renderer) -> (source: CALayer, rect: CGRect, view: UIView?)? {
     guard let view = renderer.entries[shot.id]?.view else { return nil }
-    return shot.viewport ? (renderer.root.layer, renderer.root.bounds) : (view.shownLayer, view.bounds)
+    if shot.viewport { return (renderer.root.layer, renderer.root.bounds, renderer.root) }
+    return (view.shownLayer, view.bounds, view.shownLayer === view.layer ? view : nil)
   }
 
   private func drawn(_ id: UInt32, _ renderer: Renderer) -> NodeView? {
@@ -179,6 +195,8 @@ final class Transitions {
     var image: CGImage?
     if let dirty {
       image = draw(shot.image, area.source, rect: area.rect, scale: scale, damage: dirty)
+    } else if let source = area.view, source.window != nil, shot.exclude.isEmpty, shot.opacity == 1 {
+      image = Effecter.hierarchy(source, rect: area.rect, scale: scale)
     } else {
       image = Effecter.snapshot(area.source, rect: area.rect, scale: scale)
     }
@@ -197,6 +215,7 @@ final class Transitions {
     let touched = kept == nil ? CGRect.infinite : dirty.union(lagging[key] ?? .null)
     let behind = backdrops(touching: touched, in: source)
     lagging[key] = behind.isNull ? nil : behind
+    var culled: Array<CALayer> = []
     if kept != nil {
       let visible = touched.union(behind).insetBy(dx: -1, dy: -1).intersection(rect)
       guard !visible.isNull, !visible.isEmpty else { return images[key] }
@@ -206,6 +225,7 @@ final class Transitions {
       let bottom = min(height, Int(((visible.maxY - rect.minY) * scale).rounded(.up)))
       guard right > left, bottom > top else { return images[key] }
       pixels = CGRect(x: left, y: height - bottom, width: right - left, height: bottom - top)
+      Self.cull(source, outside: visible, in: source, into: &culled)
     }
     guard
       let context = kept?.context
@@ -224,6 +244,20 @@ final class Transitions {
     source.render(in: context)
     UIGraphicsPopContext()
     context.restoreGState()
+    for layer in culled { layer.isHidden = false }
     return context.makeImage()
+  }
+
+  private static func cull(
+    _ layer: CALayer, outside visible: CGRect, in source: CALayer, into culled: inout Array<CALayer>
+  ) {
+    for sublayer in layer.sublayers ?? [] where !sublayer.isHidden {
+      if Effecter.extent(of: sublayer, in: source).intersects(visible) {
+        cull(sublayer, outside: visible, in: source, into: &culled)
+      } else {
+        sublayer.isHidden = true
+        culled.append(sublayer)
+      }
+    }
   }
 }

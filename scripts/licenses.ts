@@ -1,8 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import type { License } from "#core/native/output";
+import { licenseIdentifier } from "#cli/hosts";
+import { CODECS, codecsDir } from "./build-codecs.ts";
+import { ANGLE_REVISION } from "./gpu/build-angle.ts";
+import { DAWN_REVISION } from "./gpu/dawn.ts";
+import { WEBRTC_REVISION } from "./webrtc/build.ts";
 
 type Platform = "ios" | "android";
 type Package = {
@@ -49,6 +55,7 @@ const UNITS: Record<Platform, Record<string, Array<string>>> = {
     wasm: ["nativium-wasm"],
   },
 };
+const CACHE = path.join(homedir(), ".cache", "nativium");
 const LICENSE_FILE = /^(?:licen[cs]e|copying|notice|copyright)/i;
 const NAMED = /mit|apache|mpl|bsd|zlib|isc|unicode|unlicense|cc0/i;
 
@@ -140,6 +147,104 @@ function crates(
   return out;
 }
 
+function library(
+  name: string,
+  version: string,
+  files: Array<string>,
+): Array<License> {
+  if (files.some((file) => !existsSync(file))) return [];
+  const text = files
+    .map((file) => readFileSync(file, "utf8").trim())
+    .join("\n\n");
+  return [
+    {
+      name,
+      version,
+      identifier: licenseIdentifier(text) ?? "NOASSERTION",
+      text,
+    },
+  ];
+}
+
+function codecs(slice: string): Array<License> {
+  const versions = /^vpx(.+)-opus(.+)-aom(.+)$/.exec(path.basename(CODECS));
+  const directory = codecsDir(slice);
+  return [
+    ...library("libvpx", versions?.[1] ?? "", [
+      path.join(directory, "LICENSE-libvpx"),
+      path.join(directory, "PATENTS-libvpx"),
+    ]),
+    ...library("opus", versions?.[2] ?? "", [
+      path.join(directory, "COPYING-opus"),
+    ]),
+    ...library("libaom", versions?.[3] ?? "", [
+      path.join(directory, "LICENSE-libaom"),
+      path.join(directory, "PATENTS-libaom"),
+    ]),
+  ];
+}
+
+function decoders(): Array<License> {
+  const sources = path.join(CACHE, "decoders", "src");
+  const found = existsSync(sources) ? readdirSync(sources) : [];
+  const newest = (name: string): string =>
+    found
+      .filter((entry) => entry.startsWith(`${name}-`))
+      .map((entry) => entry.slice(name.length + 1))
+      .toSorted((a, b) => a.localeCompare(b, "en", { numeric: true }))
+      .at(-1) ?? "";
+  const files = (name: string, ...names: Array<string>): Array<string> =>
+    names.map((file) => path.join(sources, `${name}-${newest(name)}`, file));
+  return [
+    ...library(
+      "libvpx",
+      newest("libvpx"),
+      files("libvpx", "LICENSE", "PATENTS"),
+    ),
+    ...library("dav1d", newest("dav1d"), files("dav1d", "COPYING")),
+    ...library(
+      "cpu_features",
+      newest("cpu_features"),
+      files("cpu_features", "LICENSE"),
+    ),
+    ...library(
+      "androidx.media3:decoder-vp9 and decoder-av1",
+      newest("media3"),
+      files("media3", "LICENSE"),
+    ),
+  ];
+}
+
+function built(
+  name: string,
+  version: string,
+  directory: string,
+): Array<License> {
+  const notices = path.join(CACHE, directory, "licenses.json");
+  if (existsSync(notices))
+    return JSON.parse(readFileSync(notices, "utf8")) as Array<License>;
+  return [
+    { name, version, identifier: "BSD-3-Clause", text: text(name).trim() },
+  ];
+}
+
+const LIBRARIES: Record<Platform, Record<string, () => Array<License>>> = {
+  ios: {
+    NativiumGL: () => built("angle", ANGLE_REVISION, "gpu/ios-arm64"),
+    NativiumGPU: () => built("dawn", DAWN_REVISION, "gpu-dawn/ios-arm64"),
+    NativiumRecorder: () => codecs("ios-arm64"),
+    NativiumWebRTC: () =>
+      built("libwebrtc", WEBRTC_REVISION, "webrtc/ios-arm64"),
+  },
+  android: {
+    gl: () => built("angle", ANGLE_REVISION, "gpu/android-arm64"),
+    gpu: () => built("dawn", DAWN_REVISION, "gpu-dawn/android-arm64-v8a"),
+    recorder: () => codecs("android-arm64-v8a"),
+    decoders,
+    webrtc: () => built("libwebrtc", WEBRTC_REVISION, "webrtc/android-arm64"),
+  },
+};
+
 function hostLicenses(platform: Platform): Record<string, Array<License>> {
   const metadata = JSON.parse(
     execFileSync(
@@ -160,6 +265,9 @@ function hostLicenses(platform: Platform): Record<string, Array<License>> {
   const units = Object.entries(UNITS[platform]);
   for (const [unit, roots] of units)
     out[unit] = crates(metadata, roots, shipped);
+  const libraries = Object.entries(LIBRARIES[platform]);
+  for (const [unit, linked] of libraries)
+    out[unit] = [...linked(), ...(out[unit] ?? [])];
   const hermes = /^hermesVersion=(.+)$/m.exec(
     readFileSync(
       path.join(root, "hosts", "android", "gradle.properties"),

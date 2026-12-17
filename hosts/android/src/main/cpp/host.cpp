@@ -213,8 +213,13 @@ struct Area {
   }
 };
 
+struct ReleaseData {
+  void operator()(const SnNodeData* data) const { sn_node_data_release(data); }
+};
+
 struct Node {
   SnNode data{};
+  std::unique_ptr<const SnNodeData, ReleaseData> committed;
   std::string text;
   std::string family;
   std::string features;
@@ -1196,8 +1201,8 @@ struct Host {
     env()->CallVoidMethod(owner, wakeAt, static_cast<jlong>(std::ceil(std::max(0.0, due + 1 - now()))));
   }
 
-  void sendTracks() {
-    SnTracks list = sn_core_tracks(core);
+  void sendTracks(const SnCommit* commit) {
+    SnTracks list = sn_commit_tracks(commit);
     if (list.count == 0) return;
     std::vector<double> data;
     double base = std::chrono::duration<double, std::milli>(origin().time_since_epoch()).count();
@@ -1268,9 +1273,15 @@ struct Host {
     model.erase(id);
   }
 
-  void take(const SnNode& source, std::vector<uint32_t>& images) {
+  const SnNodeData* dataOf(uint32_t id) {
+    Node* node = find(id);
+    return node == nullptr ? nullptr : node->committed.get();
+  }
+
+  void take(const SnNode& source, const SnNodeData* data, std::vector<uint32_t>& images) {
     auto [entry, created] = model.try_emplace(source.id);
     Node& node = entry->second;
+    node.committed.reset(data);
     uint32_t oldParent = node.data.parent;
     uint32_t oldIndex = node.data.index;
     int32_t oldOrder = node.data.paint_order;
@@ -1308,7 +1319,7 @@ struct Host {
     node.reach = std::fmax(0.0f, source.outline_style == 0 ? 0.0f : source.outline_width + source.outline_offset);
     if (source.outline_style == 1) node.reach = std::fmax(node.reach, source.outline_offset + 3);
     if (source.effects & 5) {
-      SnPaint paint = sn_core_paint(core, source.id);
+      SnPaint paint = sn_node_data_paint(data);
       for (size_t i = 0; i < paint.shadow_count; ++i) {
         const SnShadow& shadow = paint.shadows[i];
         if (shadow.inset) continue;
@@ -1350,14 +1361,13 @@ struct Host {
     sn_core_invalidate_fonts(core);
   }
 
-  void pull() {
-    syncFonts();
-    SnChanges changes = sn_core_changes(core);
+  void pull(const SnCommit* commit) {
+    SnChanges changes = sn_commit_changes(commit);
     std::unordered_set<uint32_t> gone(changes.removed, changes.removed + changes.removed_count);
     for (uint32_t id : gone) forget(id, gone);
     std::vector<uint32_t> images;
-    for (size_t i = 0; i < changes.count; ++i) take(changes.nodes[i], images);
-    SnIds captures = sn_core_stale_captures(core);
+    for (size_t i = 0; i < changes.count; ++i) take(changes.nodes[i], sn_commit_node_data(commit, i), images);
+    SnIds captures = sn_commit_stale_captures(commit);
     stale.insert(captures.ptr, captures.ptr + captures.len);
     for (uint32_t parent : reorder) {
       auto* children = childrenOf(parent);
@@ -1373,13 +1383,13 @@ struct Host {
     reorder.clear();
     static const std::string loading = "loading";
     for (uint32_t id : images) {
-      SnStr value = sn_core_attribute(core, id, {reinterpret_cast<const uint8_t*>(loading.data()), loading.size()});
       Node& node = model[id];
+      SnStr value = sn_node_data_attribute(node.committed.get(), {reinterpret_cast<const uint8_t*>(loading.data()), loading.size()});
       node.lazy = value.len == 4 && std::equal(value.ptr, value.ptr + 4, "lazy",
                                                [](uint8_t a, char b) { return std::tolower(a) == b; });
       if (!node.lazy) ask(node);
     }
-    SnStr wanted = sn_core_wanted_images(core);
+    SnStr wanted = sn_commit_wanted_images(commit);
     if (wanted.len > 0) {
       JNIEnv* e = env();
       jstring text = javaString(e, wanted.ptr, wanted.len);
@@ -1545,13 +1555,16 @@ struct Host {
     syncing = true;
     do {
       again = false;
+      if (pending) syncFonts();
+      SnCommit* commit = pending || playsTracks ? sn_core_commit(core, pending, playsTracks) : nullptr;
       if (pending) {
         pending = false;
-        pull();
+        pull(commit);
       }
       cull();
       deliver();
-      if (playsTracks) sendTracks();
+      if (playsTracks) sendTracks(commit);
+      sn_commit_free(commit);
     } while (again || pending);
     syncing = false;
     wake();
@@ -2900,11 +2913,11 @@ SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
 }
 
 bool measureNativeView(void* context, uint32_t node, float knownWidth, float knownHeight, float availableWidth,
-                       float availableHeight, float* out) {
+                       float availableHeight, float fontSize, float* out) {
   auto* host = static_cast<Host*>(context);
   JNIEnv* e = host->env();
   bool found = e->CallBooleanMethod(host->owner, host->measureView, static_cast<jint>(node), knownWidth, knownHeight,
-                                    availableWidth, availableHeight, host->viewSize);
+                                    availableWidth, availableHeight, fontSize, host->viewSize);
   if (!found) return false;
   e->GetFloatArrayRegion(host->viewSize, 0, 2, out);
   return true;
@@ -3072,7 +3085,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
                                    "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
   host->printPaper = env->GetMethodID(type, "printPaper", "()[F");
-  host->measureView = env->GetMethodID(type, "measureView", "(IFFFF[F)Z");
+  host->measureView = env->GetMethodID(type, "measureView", "(IFFFFF[F)Z");
   host->snapshot = env->GetMethodID(type, "snapshot", "(Ljava/lang/String;)V");
   host->printPages = env->GetMethodID(type, "printPages", "([F[I[FLjava/lang/String;[F[Ljava/lang/String;)V");
   host->dateFormats = env->GetMethodID(type, "dateFormats", "()Ljava/lang/String;");
@@ -3185,8 +3198,8 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReceive(JNIEnv* env, j
 JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeAttribute(JNIEnv* env, jobject, jlong handle, jint id,
                                                                            jstring name) {
   const char* chars = env->GetStringUTFChars(name, nullptr);
-  SnStr value = sn_core_attribute(from(handle)->core, static_cast<uint32_t>(id),
-                                  {reinterpret_cast<const uint8_t*>(chars), std::strlen(chars)});
+  SnStr value = sn_node_data_attribute(from(handle)->dataOf(static_cast<uint32_t>(id)),
+                                       {reinterpret_cast<const uint8_t*>(chars), std::strlen(chars)});
   env->ReleaseStringUTFChars(name, chars);
   if (value.ptr == nullptr) return nullptr;
   return javaString(env, value.ptr, value.len);
@@ -3371,7 +3384,7 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeCompleted(JNIEnv* env,
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSvg(JNIEnv* env, jobject, jlong handle, jint id) {
-  std::vector<float> values = encodeSvg(sn_core_svg(from(handle)->core, static_cast<uint32_t>(id)));
+  std::vector<float> values = encodeSvg(sn_node_data_svg(from(handle)->dataOf(static_cast<uint32_t>(id))));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;
@@ -3379,7 +3392,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSvg(JNIEnv* env
 
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeSvgPixels(JNIEnv* env, jobject, jlong handle,
                                                                               jint id) {
-  SnSvg svg = sn_core_svg(from(handle)->core, static_cast<uint32_t>(id));
+  SnSvg svg = sn_node_data_svg(from(handle)->dataOf(static_cast<uint32_t>(id)));
   std::vector<std::pair<const uint8_t*, size_t>> parts;
   for (size_t i = 0; i < svg.count; ++i) {
     const SnSvgCommand& command = svg.commands[i];
@@ -3410,7 +3423,7 @@ JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeBackgroundColor(JNIEnv
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePieces(JNIEnv* env, jobject, jlong handle, jint id) {
-  SnFloats pieces = sn_core_pieces(from(handle)->core, static_cast<uint32_t>(id));
+  SnFloats pieces = sn_node_data_pieces(from(handle)->dataOf(static_cast<uint32_t>(id)));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(pieces.len));
   if (pieces.len > 0) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(pieces.len), pieces.ptr);
   return out;
@@ -3430,7 +3443,7 @@ JNIEXPORT jintArray JNICALL Java_dev_nativium_NativeHost_nativeStaleCaptures(JNI
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeClip(JNIEnv* env, jobject, jlong handle, jint id) {
-  SnClip clip = sn_core_clip(from(handle)->core, static_cast<uint32_t>(id));
+  SnClip clip = sn_node_data_clip(from(handle)->dataOf(static_cast<uint32_t>(id)));
   std::vector<float> values{static_cast<float>(clip.level_count)};
   size_t at = 0;
   for (size_t level = 0; level < clip.level_count; ++level) {
@@ -3443,7 +3456,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeClip(JNIEnv* en
 }
 
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeMask(JNIEnv* env, jobject, jlong handle, jint id) {
-  SnMask mask = sn_core_mask(from(handle)->core, static_cast<uint32_t>(id));
+  SnMask mask = sn_node_data_mask(from(handle)->dataOf(static_cast<uint32_t>(id)));
   size_t pixels = static_cast<size_t>(mask.width) * mask.height;
   float header[6] = {static_cast<float>(mask.width), static_cast<float>(mask.height), mask.rect[0], mask.rect[1], mask.rect[2], mask.rect[3]};
   jbyteArray out = env->NewByteArray(static_cast<jsize>(sizeof(header) + pixels));
@@ -3476,7 +3489,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSvgImage(JNIEnv
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePaint(JNIEnv* env, jobject, jlong handle, jint id) {
-  std::vector<float> values = encodePaint(sn_core_paint(from(handle)->core, static_cast<uint32_t>(id)));
+  std::vector<float> values = encodePaint(sn_node_data_paint(from(handle)->dataOf(static_cast<uint32_t>(id))));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;
@@ -3484,7 +3497,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePaint(JNIEnv* e
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeTextPaint(JNIEnv* env, jobject, jlong handle,
                                                                                 jint id) {
-  std::vector<float> values = encodeTextPaint(sn_core_text_paint(from(handle)->core, static_cast<uint32_t>(id)));
+  std::vector<float> values = encodeTextPaint(sn_node_data_text_paint(from(handle)->dataOf(static_cast<uint32_t>(id))));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;
