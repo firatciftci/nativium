@@ -126,6 +126,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
     val autofill = Autofill.of(options.autocomplete, options.type)
     if (!(autofillHints ?: emptyArray()).contentEquals(autofill.hints)) setAutofillHints(*autofill.hints)
     if (importantForAutofill != autofill.importance) importantForAutofill = autofill.importance
+    PasskeyFields.mark(this, Autofill.isPasskey(options.autocomplete))
     if (isEnabled != !options.disabled) isEnabled = !options.disabled
     isFocusable = !options.disabled
     isFocusableInTouchMode = !options.disabled

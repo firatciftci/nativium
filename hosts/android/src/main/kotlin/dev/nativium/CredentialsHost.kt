@@ -1,11 +1,14 @@
 package dev.nativium
 
 import android.app.Activity
+import android.view.View
 import dev.nativium.specs.OtpReceipt
 import dev.nativium.specs.OtpStatus
 import dev.nativium.specs.SnCredentialsSpec
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Job
+import java.util.Collections
+import java.util.WeakHashMap
 import org.json.JSONObject
 
 public interface CredentialsProvider {
@@ -16,6 +19,36 @@ public interface CredentialsProvider {
   public suspend fun get(activity: Activity, request: String, isConditional: Boolean): String
 
   public suspend fun receiveSms(activity: Activity): SmsOutcome
+}
+
+public class PasskeyOffer(public val attach: (View) -> Unit, public val detach: (View) -> Unit)
+
+public object PasskeyFields {
+  private val fields: MutableSet<View> = Collections.newSetFromMap(WeakHashMap())
+  private var offer: PasskeyOffer? = null
+
+  internal fun mark(view: View, isPasskey: Boolean) {
+    if (isPasskey == view in fields) return
+    if (isPasskey) {
+      fields.add(view)
+      offer?.attach?.invoke(view)
+    } else {
+      fields.remove(view)
+      offer?.detach?.invoke(view)
+    }
+  }
+
+  public fun offer(next: PasskeyOffer) {
+    offer?.let { previous -> fields.forEach(previous.detach) }
+    offer = next
+    fields.forEach(next.attach)
+  }
+
+  public fun withdraw(previous: PasskeyOffer) {
+    if (offer !== previous) return
+    fields.forEach(previous.detach)
+    offer = null
+  }
 }
 
 public class SmsOutcome(public val status: String, public val message: String)
