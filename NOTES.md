@@ -4,6 +4,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Presenting native components on the authoring API
+
+- The nine existing elements move onto the authoring API. Their Swift and Kotlin code leaves the hosts (`Overlays.swift`, `Overlays.kt`, and the menu code) and goes into `packages/ui/ios` and `packages/ui/android`, next to one `.native.ts` spec per element, so that an app links only the elements it imports. Each element extends `NativeElement`. Its skeleton, which the web and `appearance: base` use, is built on `<dialog>`, a popover, or the customizable select, as the web side already is.
+- Presenting HTML inside native chrome needs three host functions that apps' own views can call too, so that the API gets nothing that apps can't use:
+  - A spec prop typed `HTMLElement | null` reaches native code as a surface: a view (`NativeSurface` on iOS, a `View` on Android) that draws that element's subtree from the page and passes touches, accessibility, and the escape gesture on to it. Today the hosts' private `SurfaceView` does that, and that behavior becomes public. In headless tests, the stub gets the element itself.
+  - `nativePresenter()` returns the view controller on iOS, or the activity on Android, from which a view presents its controller, dialog, or popup window. A presenting element is `display: contents`, as `<nv-dialog>` is today, so its view never takes a box in the page. Its native instance lives as long as the element is connected.
+  - `nativeAnchor(node)` returns an element's box in window coordinates and the view it is drawn in, so that a popover or a menu can point at its anchor and a context menu interaction can attach to the view under it.
+- Menus keep reading their items from the DOM when they open, which keeps a menu in step with the current state of its checkboxes and radios. Context menus keep one interaction per surface, installed by the menu element's native code through `nativeAnchor`, not by the host.
+- The hosts keep what isn't specific to an element: the surface rendering, hit testing, the accessibility tree, and the back gesture. The `Overlays` registry and its `has` and `create` calls go away.
+- Prior art checked: Expo UI's `RNHostView` hosts React Native views inside SwiftUI and Compose, while SwiftUI controls the frame of the hosted view (https://docs.expo.dev/versions/latest/sdk/ui/). From training knowledge, not re-fetched: react-native-screens, which presents React Native content in a `UIViewController` with sheet detents, and Calf's adaptive bottom sheet, which presents Compose content in a `UISheetPresentationController`.
+
 ### 2026-12-17: The authoring API for native components
 
 - A native component is a custom element class that extends `NativeElement` from `@nativium/ui/element`, with the author defining its tag through `customElements.define`. Its `static view` is a view from `defineView` in a `.native.ts` spec, with the same SwiftUI or UIKit and Compose or Views implementers as any other native view. Its `static props` gives each prop's default. Our own elements are built the same way, so the API gets no feature that apps can't use.
