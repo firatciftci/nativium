@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Crash reports
+
+- Nativium sends Reporting API `crash` reports as the crash-reporting spec describes: to the `crash-reporting` endpoint of `Reporting-Endpoints`, or to `default`, as a `POST` of `application/reports+json` with the fields that Chrome sends. The report's URL drops its fragment and credentials. The Vite plugin reads the header from the document headers, as it does for Content Security Policy. The endpoint has to be potentially trustworthy.
+- The page writes its URL and its `window.crashReport` data to the host on every change so that the host can keep them when the process dies. On the next launch, the page sends the reports after startup; it only takes the crashes from the host when it has an endpoint for them.
+- Android reads `ApplicationExitInfo` for the previous process on Android 11 and later. A crash or a native crash becomes a report (with `oom` when the description names `OutOfMemoryError`), an ANR becomes `unresponsive`, and a low-memory kill becomes `oom` when the app was visible. A low-memory kill in the background is a discard, not a crash, the way Chrome treats it. On Android 9 and 10, an uncaught exception handler marks the session before the previous handler runs.
+- iOS has no exit reasons. A signal handler for `SIGABRT`, `SIGBUS`, `SIGFPE`, `SIGILL`, `SIGSEGV`, and `SIGTRAP` writes one byte to a marker file that it opened at launch, then restores the previous handler and raises the signal again. When a session that was in front ends without a marker, on the same build, the same iOS version, and the same boot, Nativium reports a crash without a reason, since jetsam and the watchdog end an app that way. Because stopping the app from Xcode or with `simctl terminate` while it's in front looks the same, a development session can send one of these.
+- Prior art checked: Chrome on Android sends these reports for renderer crashes. Sentry's iOS SDK uses the same in-front heuristic for its watchdog terminations. Firebase Crashlytics reads `ApplicationExitInfo` on Android.
+
 ### 2026-12-16: In-app review
 
 - `appReview` from `@nativium/core/native` has `supported` and `request()`. Because neither store tells the app whether its prompt appeared, `request()` resolves either way, and so do failures from Google Play. Because the web has nothing like it, `supported` is `false` there.

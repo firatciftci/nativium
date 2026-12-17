@@ -30,6 +30,24 @@ When the app moves to the background, `visibilitychange` fires, and `document.vi
 
 If the system ends the app's process while it's in the background, the app comes back where the user left it, the way a discarded tab does in Chrome: the URL, the scroll position, the form fields, and `sessionStorage` stay as they were. On that launch, `document.wasDiscarded` is `true`.
 
+## Crash reports
+
+When the app crashes, Nativium sends a crash report to your server the next time the app starts, the same way Chrome does. Declare the endpoint with the `Reporting-Endpoints` header in your Vite config. Reports go to the endpoint named `crash-reporting` (or to `default` if there's none) and carry the data that the app set with `window.crashReport`.
+
+```ts
+/// file: vite.config.ts
+export default defineConfig({
+  server: {
+    headers: {
+      "Reporting-Endpoints": 'crash-reporting="https://example.com/reports"',
+    },
+  },
+  plugins: [nativium()],
+});
+```
+
+Each report is a `POST` of `application/reports+json`, with the body that Chrome sends. On Android, `reason` is `oom` when the phone ran out of memory while the app was in front, and `unresponsive` when the app stopped responding. Because iOS doesn't tell the app why it ended, Nativium sends a report without a reason when the system ends the app while it's in front.
+
 ## Links and windows
 
 If a link points to a page of your app, it navigates the app. A link to another origin opens in the app that handles that address, or in the browser. `window.open()` does the same.

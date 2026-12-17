@@ -11,6 +11,7 @@ import { HeadlessAppReview } from "./headless-app-review.ts";
 import { HeadlessAudioSession } from "./headless-audio-session.ts";
 import { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import { HeadlessContacts } from "./headless-contacts.ts";
+import { HeadlessCrashReports } from "./headless-crash-reports.ts";
 import { HeadlessCredentials } from "./headless-credentials.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
@@ -160,6 +161,7 @@ export class HeadlessWeb {
   readonly secureStorage = new HeadlessSecureStorage();
   readonly haptics = new HeadlessHaptics();
   readonly appReview = new HeadlessAppReview();
+  readonly crashReports = new HeadlessCrashReports();
 
   readonly push = new HeadlessPush((event, detail) => {
     this.emit("sn.push", event, detail);
@@ -500,6 +502,7 @@ export class HeadlessWeb {
       "sn.secureStorage": this.secureStorage.stubs(),
       "sn.haptics": this.haptics.stubs(),
       "sn.appReview": this.appReview.stubs(),
+      "sn.crashReports": this.crashReports.stubs(),
       "sn.contacts": this.contacts.stubs(),
       "sn.speech": this.speech.speechStubs(),
       "sn.recognition": this.speech.recognitionStubs(),

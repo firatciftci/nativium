@@ -8,6 +8,7 @@ import type { HeadlessAppReview } from "./headless-app-review.ts";
 import type { HeadlessAudioSession } from "./headless-audio-session.ts";
 import type { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
+import type { HeadlessCrashReports } from "./headless-crash-reports.ts";
 import type { HeadlessCredentials } from "./headless-credentials.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
@@ -113,6 +114,7 @@ import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
+import { setReportingEndpoints } from "./web/crash-reporting.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
 import {
   ConstructedDOMException,
@@ -329,6 +331,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  reportingEndpoints?: string;
   prerendering?: boolean;
 };
 
@@ -462,6 +465,7 @@ class Headless {
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
   readonly appReview: HeadlessAppReview;
+  readonly crashReports: HeadlessCrashReports;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
@@ -482,6 +486,7 @@ class Headless {
       crossOriginIsolated,
       contentSecurityPolicy,
       contentSecurityPolicyReportOnly,
+      reportingEndpoints = "",
       prerendering,
     }: HeadlessOptions = {},
   ) {
@@ -635,6 +640,7 @@ class Headless {
     this.secureStorage = web.secureStorage;
     this.haptics = web.haptics;
     this.appReview = web.appReview;
+    this.crashReports = web.crashReports;
     this.contacts = web.contacts;
     this.speech = web.speech;
     this.credentials = web.credentials;
@@ -725,6 +731,7 @@ class Headless {
             },
           ]),
     ]);
+    setReportingEndpoints(reportingEndpoints);
     if (crossOriginIsolated != null)
       setCrossOriginIsolated(crossOriginIsolated);
     forbidMainThreadWait();
@@ -1379,6 +1386,10 @@ export type {
   HeadlessBackgroundFetchJob,
 } from "./headless-background-fetch.ts";
 export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
+export type {
+  HeadlessCrash,
+  HeadlessCrashReports,
+} from "./headless-crash-reports.ts";
 export type { HeadlessCredentials } from "./headless-credentials.ts";
 export { HeadlessData } from "./headless-data.ts";
 export type {

@@ -78,6 +78,7 @@ export interface Headless {
   readonly secureStorage: HeadlessSecureStorage;
   readonly haptics: HeadlessHaptics;
   readonly appReview: HeadlessAppReview;
+  readonly crashReports: HeadlessCrashReports;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
@@ -411,6 +412,45 @@ export interface HeadlessContacts {
   choose(contacts: Array<HeadlessContact>): void;
   cancel(): void;
   fail(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessCrash
+
+A crash in `app.crashReports.crashes` has the `reason`. Its other details are whether the app was `visible`, the page's `url`, the crash report `data`, and the `time` of the crash (in milliseconds since the epoch).
+
+<!-- generated: headless-HeadlessCrash -->
+
+```ts
+export type HeadlessCrash = {
+  reason: "" | "oom" | "unresponsive";
+  visible: boolean;
+  url: string;
+  data: string;
+  time: number;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessCrashReports
+
+`app.crashReports` stands in for the crash records that the host keeps between launches. `url` and `data` hold what the page last wrote for a crash report. `crash()` records a crash of the current session (with an optional `reason` and `visible`). After its next startup, the page sends it to the endpoint in the `reportingEndpoints` launch option. `crashes` lists the crashes that the page hasn't taken yet.
+
+<!-- generated: headless-HeadlessCrashReports -->
+
+```ts
+export interface HeadlessCrashReports {
+  url;
+  data;
+  readonly crashes: Array<HeadlessCrash>;
+  crash(options?: {
+    reason?: HeadlessCrash["reason"];
+    visible?: boolean;
+  }): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
@@ -882,6 +922,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  reportingEndpoints?: string;
   prerendering?: boolean;
 };
 ```

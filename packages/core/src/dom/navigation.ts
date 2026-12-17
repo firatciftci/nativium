@@ -17,6 +17,7 @@ import {
 } from "#renderer";
 import { runClassicScript } from "#web/classic-script";
 import { deserialize, serialize, serializeMessage } from "#web/clone";
+import { deliverCrashReports, rememberCrashURL } from "#web/crash-reporting";
 import { isAllowedInline } from "#web/csp";
 import { whileUnloading } from "#web/dialogs";
 import { domStringList } from "#web/dom-string-list";
@@ -420,6 +421,7 @@ class SessionHistory {
 
   save(): void {
     if (!this.isTop || this.isPrivate || this.hasLeft) return;
+    rememberCrashURL(this.current.url.href);
     const saved: Saved = {
       entries: this.entries.map((entry) => savedEntry(entry)),
       index: this.index,
@@ -2575,6 +2577,9 @@ export function persistPageState(): void {
 
 export function installNavigation(): void {
   wasDiscarded();
+  setTimeout(() => {
+    void deliverCrashReports();
+  }, 0);
   startSession(isPrerendering());
   beforeActivation(() => {
     startSession(false);
