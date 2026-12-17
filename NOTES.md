@@ -4,6 +4,21 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: In-app review
+
+- `appReview` from `@nativium/core/native` has `supported` and `request()`. Because neither store tells the app whether its prompt appeared, `request()` resolves either way, and so do failures from Google Play. Because the web has nothing like it, `supported` is `false` there.
+- iOS calls `AppStore.requestReview(in:)` with the root view's window scene, and on sn-ios a development build shows the prompt every time.
+- Android asks the Play In-App Review library (`com.google.android.play:review` 2.0.2) for a review flow and launches it. The library sits in its own `review` unit, which the `review` family links when the app's bundle calls the module's `requestReview`, so an app that never asks for a review leaves it out. If the unit isn't linked or the Play Store isn't installed, `supported` is `false`.
+- Prior art checked: expo-store-review has `requestReview()` and `isAvailableAsync()` on the same StoreKit call and the same Play library.
+
+### 2026-12-16: Semantic haptics
+
+- `haptics` from `@nativium/core/native` has `impact(style)`, `notification(type)`, and `selection()`, with the five impact styles and three notification types that UIKit has. No web standard plays semantic haptics, and the only web option is `navigator.vibrate()`, which Safari doesn't support.
+- On iOS, each call creates a `UIImpactFeedbackGenerator`, `UINotificationFeedbackGenerator`, or `UISelectionFeedbackGenerator` for the root view and plays it at the view's center, which is why the feedback follows the system setting for haptics.
+- Android calls `performHapticFeedback` on the root view, which needs no permission and follows the system setting for touch feedback. The impacts map to `KEYBOARD_TAP` (light and soft), `VIRTUAL_KEY` (medium), `LONG_PRESS` (heavy), and `CONTEXT_CLICK` (rigid). Success maps to `CONFIRM`, and warning and error map to `REJECT` on Android 11 and later (on older versions they fall back to `VIRTUAL_KEY` and `LONG_PRESS`). Selection maps to `CLOCK_TICK`.
+- On the web, `haptics` calls `navigator.vibrate()` with a short pattern for each kind and reports `supported` from it.
+- Prior art checked: Expo Haptics has the same three calls with the same UIKit styles. On Android it plays them with the `Vibrator`, which ignores the touch feedback setting, and it offers `performHapticFeedback` only through a separate Android-only call. React Native's own Vibration API only takes patterns.
+
 ### 2026-12-16: Secure storage
 
 - `secureStorage` from `@nativium/core/native` has `get`, `set`, and `delete` with string keys and values, plus `supported` and `authenticationSupported`. Because no web standard covers it, it follows the design's shape for first-party modules (promises, `DOMException`, and a `supported` flag).
@@ -22,6 +37,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `<meta name="theme-color">` tints the Android status bar, as Chrome does. The core picks the first one whose `media` matches and whose content parses as a color. The host paints that color behind the status bar and picks light or dark icons for it. A translucent color leaves the bar alone, as in Chrome. In dark mode, Chrome keeps its own toolbar dark and ignores the page's theme color. An app has no browser toolbar, so it uses the variant whose `media` matches dark mode. The navigation bar keeps following the page, as it does in Chrome, which draws the page under it.
 - iOS ignores `theme-color`, as Safari 26 does. Because the iOS status bar text now contrasts with the page's canvas, as it already did on Android, a page that turns dark through `color-scheme` gets light status bar text.
 - Prior art checked: Chromium's `FormData.fillViewStructure` (raw `autocomplete` tokens as autofill hints), WebKit's `contentTypeFromFieldName`, the `androidx.autofill` `HintConstants`, Chrome 147 on the sn-android emulator for `theme-color` (light and dark mode, `media` variants, and live changes), and WebKit bug 301756 and developers' measurements of Safari 26 deriving its bar tint from the page instead of `theme-color`.
+
 ### 2026-12-16: Window, Screen, Navigator, and legacy members
 
 - `Screen` has `availWidth`, `availHeight`, `availLeft`, `availTop`, `colorDepth`, `pixelDepth`, `isExtended`, and `onchange`, with Chromium's values for a phone: the available size equals the screen size, both depths are 24, and `isExtended` is false. A trusted `change` event fires on `screen` when the screen size changes, before `orientationchange` and `resize`.

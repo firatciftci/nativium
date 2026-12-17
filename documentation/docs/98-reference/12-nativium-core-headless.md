@@ -76,6 +76,8 @@ export interface Headless {
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
   readonly secureStorage: HeadlessSecureStorage;
+  readonly haptics: HeadlessHaptics;
+  readonly appReview: HeadlessAppReview;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
@@ -543,6 +545,21 @@ export type HeadlessFrame = {
 
 <!-- end generated -->
 
+### HeadlessHaptics
+
+`app.haptics` records the haptic feedback the app plays in a headless test. `played` lists each one in order (for example, `"impact medium"`, `"notification error"`, or `"selection"`).
+
+<!-- generated: headless-HeadlessHaptics -->
+
+```ts
+export interface HeadlessHaptics {
+  readonly played: Array<string>;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessGeolocation
 
 `app.geolocation` stands in for the device's location in a headless test. Once the app starts watching, it reports `position` to the app, and `move(position)` changes the position and reports it again. `fail(message)` sends a `POSITION_UNAVAILABLE` error. `isRunning` and `isHighAccuracy` tell whether the app is watching and whether it asked for high accuracy. The app gets a position only after the `geolocation` permission is granted through `app.permissions`.
@@ -556,6 +573,22 @@ export interface HeadlessGeolocation {
   isHighAccuracy;
   move(position: HeadlessPosition): void;
   fail(message: string, isDenied?: boolean): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessAppReview
+
+`app.appReview` stands in for the store's review prompt in a headless test. `requests` counts the times the app asked for a review. To test a device where the store can't show the prompt, set `available` to `false`.
+
+<!-- generated: headless-HeadlessAppReview -->
+
+```ts
+export interface HeadlessAppReview {
+  available;
+  requests;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```

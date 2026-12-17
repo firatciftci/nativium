@@ -4,6 +4,7 @@ import { types } from "node:util";
 import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessAppReview } from "./headless-app-review.ts";
 import type { HeadlessAudioSession } from "./headless-audio-session.ts";
 import type { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
@@ -11,6 +12,7 @@ import type { HeadlessCredentials } from "./headless-credentials.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
+import type { HeadlessHaptics } from "./headless-haptics.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
 import type { HeadlessMediaSession } from "./headless-media-session.ts";
 import type {
@@ -458,6 +460,8 @@ class Headless {
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
   readonly secureStorage: HeadlessSecureStorage;
+  readonly haptics: HeadlessHaptics;
+  readonly appReview: HeadlessAppReview;
   readonly contacts: HeadlessContacts;
   readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
@@ -629,6 +633,8 @@ class Headless {
     this.mediaSession = web.mediaSession;
     this.audioSession = web.audioSession;
     this.secureStorage = web.secureStorage;
+    this.haptics = web.haptics;
+    this.appReview = web.appReview;
     this.contacts = web.contacts;
     this.speech = web.speech;
     this.credentials = web.credentials;
@@ -1363,6 +1369,7 @@ export type { Headless };
 export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
+export type { HeadlessAppReview } from "./headless-app-review.ts";
 export type {
   HeadlessAudioSession,
   HeadlessAudioSessionState,
@@ -1385,6 +1392,7 @@ export type {
   HeadlessGeolocation,
   HeadlessPosition,
 } from "./headless-geolocation.ts";
+export type { HeadlessHaptics } from "./headless-haptics.ts";
 export type {
   HeadlessMediaSession,
   HeadlessMediaSessionCommand,

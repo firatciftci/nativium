@@ -70,6 +70,11 @@ it("finds biometrics through the secure storage option that asks for them", () =
   ).toEqual([]);
 });
 
+it("finds in-app review through the native call that the module makes", () => {
+  expect(families("await Native.requestReview();")).toEqual(["review"]);
+  expect(families("appReview.supported;")).toEqual([]);
+});
+
 it("ignores names that aren't the APIs themselves", () => {
   expect(
     families(

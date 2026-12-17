@@ -190,6 +190,15 @@ export const FAMILIES: Array<Family> = [
     units: { android: "credentials" },
   },
   {
+    name: "review",
+    globals: [],
+    members: ["requestReview"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { android: "review" },
+  },
+  {
     name: "biometrics",
     globals: [],
     members: ["authenticationSupported"],
