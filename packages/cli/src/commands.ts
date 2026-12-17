@@ -15,6 +15,7 @@ export const OPTIONS = {
   on: { type: "string", multiple: true },
   out: { type: "string" },
   port: { type: "string" },
+  json: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;
 
@@ -61,6 +62,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
     summary:
       "Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.",
   },
+  json: { summary: "Prints the result as JSON, for scripts and agents." },
   help: { summary: "Prints this help." },
 };
 
@@ -78,6 +80,12 @@ export const COMMANDS: Record<
     args: "",
     flags: ["port"],
     summary: "Lists the devices connected to the running dev server.",
+  },
+  doctor: {
+    args: "[ios] [android]",
+    flags: ["json"],
+    summary:
+      "Checks that this computer can build and run Nativium apps: Node.js, Xcode, the iOS simulator runtime, a JDK, the Android SDK and NDK, adb, and running devices. For each problem, it prints the fix and exits with an error if a check fails. Name `ios` or `android` to check one platform.",
   },
   drive: {
     args: "<op> [args...]",

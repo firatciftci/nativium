@@ -32,6 +32,7 @@ import {
   PLATFORMS,
   targets,
 } from "./devices.ts";
+import { doctor, report, system } from "./doctor.ts";
 import { DEV_APP, host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
@@ -483,6 +484,29 @@ async function submit(
   return submitIos(upload, { key, issuer }, print);
 }
 
+async function checkSetup(
+  rest: Array<string>,
+  isJson: boolean,
+): Promise<number> {
+  const platforms = rest.filter(
+    (platform): platform is NativePlatform =>
+      platform === "ios" || platform === "android",
+  );
+  if (platforms.length !== rest.length)
+    throw new Error("usage: nativium doctor [ios] [android]");
+  const checks = await doctor(
+    system(),
+    platforms.length === 0 ? undefined : platforms,
+  );
+  const isOk = checks.every((check) => check.status !== "error");
+  process.stdout.write(
+    isJson
+      ? `${JSON.stringify({ ok: isOk, checks }, null, 2)}\n`
+      : report(checks),
+  );
+  return isOk ? 0 : 1;
+}
+
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -508,6 +532,9 @@ async function main(): Promise<number> {
         print(`${device.name} (${device.platform})`);
       controller.close();
       return 0;
+    }
+    case "doctor": {
+      return checkSetup(rest, values.json);
     }
     case "drive": {
       const [op = "", ...args] = rest;

@@ -37,6 +37,18 @@ Options:
 
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
 
+## nativium doctor
+
+Checks that this computer can build and run Nativium apps: Node.js, Xcode, the iOS simulator runtime, a JDK, the Android SDK and NDK, adb, and running devices. For each problem, it prints the fix and exits with an error if a check fails. Name `ios` or `android` to check one platform.
+
+```sh
+nativium doctor [ios] [android]
+```
+
+Options:
+
+- `--json`: Prints the result as JSON, for scripts and agents.
+
 ## nativium drive
 
 Runs one driver operation on a connected device and prints the result.
