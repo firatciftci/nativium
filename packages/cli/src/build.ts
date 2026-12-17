@@ -6,10 +6,15 @@ import type {
 } from "@nativium/vite/integration";
 import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
-import { ROUTES } from "@nativium/core/internal/build";
+import {
+  PART_FAMILIES,
+  PARTS_PATH,
+  ROUTES,
+} from "@nativium/core/internal/build";
 import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
 import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
 import { findIntegrations } from "@nativium/vite/internal/integrations";
+import { WEB_OUT_DIR } from "@nativium/vite/internal/plugins";
 import {
   appendFileSync,
   existsSync,
@@ -259,15 +264,18 @@ async function buildVite(
         {
           name: "nativium:out-dir",
           enforce: "post",
-          config: (config) => ({
-            environments: {
-              ...(config.build?.outDir == null &&
-                config.environments?.client?.build?.outDir == null && {
-                  client: { build: { outDir: path.join(outDir, "web") } },
-                }),
-              native: { build: { outDir: path.join(outDir, "native") } },
-            },
-          }),
+          config: (config) => {
+            const web = config.environments?.client?.build?.outDir;
+            return {
+              environments: {
+                ...(config.build?.outDir == null &&
+                  (web == null || web === WEB_OUT_DIR) && {
+                    client: { build: { outDir: path.join(outDir, "web") } },
+                  }),
+                native: { build: { outDir: path.join(outDir, "native") } },
+              },
+            };
+          },
         },
       ],
     }),
@@ -341,6 +349,9 @@ export async function bundleApp(
     path.join(bundle, "main.js"),
     '\n;globalThis[Symbol.for("nativium.started")]?.();\n',
   );
+  for (const [name, family] of Object.entries(PART_FAMILIES))
+    if (!linked.families.includes(family))
+      rmSync(path.join(bundle, PARTS_PATH, `${name}.js`), { force: true });
   if (hasBytecode) compile(bundle);
   writeBundleManifest(bundle, runtimeVersion(linked));
   const manifest = JSON.parse(

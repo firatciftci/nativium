@@ -37,12 +37,10 @@ export type AudioHost = {
 };
 
 export const ENDED = 1;
-export const STATE = 2;
 export const DONE = 3;
 export const COMPLETE = 4;
 export const DECODED = 5;
 export const FAILED = 6;
-export const PROCESS = 7;
 export const AUDIOPROCESS = 8;
 export const PROCESSORERROR = 9;
 

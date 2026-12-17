@@ -1,5 +1,6 @@
 import type { Host } from "#host";
 import type { LinkNavigation, SNDocument, SNElement } from "#renderer";
+import type { DOMStringList } from "#web/dom-string-list";
 import type { FormData } from "#web/form-data";
 import { afterEntry } from "#dev/state";
 import {
@@ -18,9 +19,11 @@ import { runClassicScript } from "#web/classic-script";
 import { deserialize, serialize, serializeMessage } from "#web/clone";
 import { isAllowedInline } from "#web/csp";
 import { whileUnloading } from "#web/dialogs";
+import { domStringList } from "#web/dom-string-list";
 import {
   AbortController,
   AbortSignal,
+  beforeUnloadEvent,
   dispatch,
   DOMException,
   ErrorEvent,
@@ -1825,7 +1828,7 @@ function commitTraverse(
 }
 
 function beforeUnload(owner: SessionHistory): void {
-  owner.host.fire(new Event("beforeunload", { cancelable: true }));
+  owner.host.fire(beforeUnloadEvent());
 }
 
 function startDocument(
@@ -2362,10 +2365,18 @@ function locationOf(target: unknown): View {
   return views.slot(target as Location);
 }
 
+const ancestorLists = new WeakMap<object, DOMStringList>();
+
 class LocationMembers {
-  get ancestorOrigins(): Array<string> {
+  get ancestorOrigins(): DOMStringList {
+    const known = ancestorLists.get(this);
+    if (known != null) return known;
     const { owner } = locationOf(this);
-    return owner.isTop ? [] : [topSession().current.url.origin];
+    const list = domStringList(
+      owner.isTop ? [] : [topSession().current.url.origin],
+    );
+    ancestorLists.set(this, list);
+    return list;
   }
 
   get href(): string {

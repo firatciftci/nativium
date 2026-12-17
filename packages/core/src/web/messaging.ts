@@ -18,6 +18,7 @@ import {
   EventTarget,
   getHandler,
   MessageEvent,
+  registerMessagePort,
   setHandler,
   trust,
   withEventHandlers,
@@ -253,6 +254,7 @@ export class MessagePort extends EventTarget {
         "Failed to construct 'MessagePort': Illegal constructor",
       );
     portIds.set(this, id);
+    registerMessagePort(this);
     const port = new WeakRef(this);
     receivers.set(id, (kind, data, ports) => {
       const target = started.get(id) ?? port.deref();

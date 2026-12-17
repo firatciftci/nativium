@@ -82,6 +82,8 @@ publishing {
 
 dependencies {
   implementation("androidx.media3:media3-exoplayer:1.11.1")
+  implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
+  implementation("androidx.media3:media3-ui:1.11.1")
   compileOnly("androidx.annotation:annotation:1.11.0")
 }
 

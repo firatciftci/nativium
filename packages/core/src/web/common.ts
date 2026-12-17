@@ -1,6 +1,7 @@
+import type { Host } from "#host";
 import "./early-globals.ts";
 import "core-js/modules/es.array.from-async.js";
-import type { Host } from "#host";
+import { hasFamily } from "#native/linked";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
 import { structuredClone } from "./clone.ts";
@@ -191,10 +192,14 @@ if (native?.tracks != null) {
   ]);
 }
 
-if (native?.tracks != null && native.recorder != null)
+if (
+  native?.tracks != null &&
+  native.recorder != null &&
+  hasFamily("media-recorder")
+)
   defineFrom("recorder", ["BlobEvent", "MediaRecorder"]);
 
-if (native?.audio != null)
+if (native?.audio != null && hasFamily("audio"))
   defineFrom("webaudio", [
     "AnalyserNode",
     "AudioBuffer",
@@ -235,7 +240,7 @@ if (native?.audio != null)
     "Worklet",
   ]);
 
-if (native?.webrtc != null)
+if (native?.webrtc != null && hasFamily("webrtc"))
   defineFrom("webrtc", [
     "RTCCertificate",
     "RTCDTMFSender",

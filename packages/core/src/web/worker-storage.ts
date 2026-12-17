@@ -8,6 +8,7 @@ import type {
 } from "./indexeddb.ts";
 import type { Worker } from "./messaging.ts";
 import { fromWire, toWire } from "./caches.ts";
+import { DOMStringList, domStringList } from "./dom-string-list.ts";
 import {
   dispatch,
   DOMException,
@@ -118,15 +119,12 @@ function didThrow(target: EventTarget, event: Event): boolean {
   return listenerFailures.count !== before;
 }
 
-function stringList(names: Iterable<string>): Array<string> {
-  const list = [...names].toSorted((first, second) =>
-    first < second ? -1 : Number(first > second),
+function stringList(names: Iterable<string>): DOMStringList {
+  return domStringList(
+    [...names].toSorted((first, second) =>
+      first < second ? -1 : Number(first > second),
+    ),
   );
-  Object.defineProperties(list, {
-    contains: { value: (name: string) => list.includes(name) },
-    item: { value: (index: number) => list[index] ?? null },
-  });
-  return list;
 }
 
 function toKey(value: unknown, context: string): unknown {
@@ -553,7 +551,7 @@ class IDBDatabase extends EventTarget {
     return coreOf(databases, this).version;
   }
 
-  get objectStoreNames(): Array<string> {
+  get objectStoreNames(): DOMStringList {
     return stringList(coreOf(databases, this).schema.keys());
   }
 
@@ -696,7 +694,7 @@ class IDBTransaction extends EventTarget {
     return coreOf(transactions, this).error;
   }
 
-  get objectStoreNames(): Array<string> {
+  get objectStoreNames(): DOMStringList {
     const core = coreOf(transactions, this);
     return stringList(
       core.mode === "versionchange" ? core.database.schema.keys() : core.scope,
@@ -914,7 +912,7 @@ class IDBObjectStore {
     return coreOf(stores, this).schema.autoIncrement;
   }
 
-  get indexNames(): Array<string> {
+  get indexNames(): DOMStringList {
     return stringList(
       coreOf(stores, this).schema.indexes.map((index) => index.name),
     );
@@ -1783,6 +1781,7 @@ export async function storageEstimate(): Promise<Estimate> {
 }
 
 export const storageGlobals = {
+  DOMStringList,
   indexedDB: new IDBFactory(TOKEN),
   IDBFactory,
   IDBDatabase,

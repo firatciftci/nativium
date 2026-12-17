@@ -1,4 +1,5 @@
 import { nativeHost } from "#connection";
+import { hasFamily } from "#native/linked";
 import { registerLazyHostType } from "./host-types.ts";
 import { part } from "./parts.ts";
 
@@ -17,7 +18,7 @@ const TRAPS = [
 ] as const;
 
 export function installWebAssembly(): void {
-  if (nativeHost()?.wasm == null) return;
+  if (nativeHost()?.wasm == null || !hasFamily("wasm")) return;
   const original: unknown = Reflect.get(globalThis, "WebAssembly");
   const target = {};
   let isLoaded = false;

@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
+import { LINKED_FAMILIES } from "#native/linked";
 import { grantActivation } from "#web/events";
 import { launch } from "@nativium/core/headless";
 import Media from "./fixtures/Media.ts";
@@ -126,6 +127,29 @@ describe("hTMLMediaElement", () => {
     await document.exitFullscreen();
     await left;
     expect(document.fullscreenElement).toBeNull();
+  });
+
+  it("reports a release build that didn't link media once and leaves the element empty", async () => {
+    const errors: Array<unknown> = [];
+    const listener = (event: ErrorEvent): void => {
+      errors.push(event.error);
+      event.preventDefault();
+    };
+    addEventListener("error", listener);
+    Reflect.set(globalThis, LINKED_FAMILIES, []);
+    try {
+      const clip = video();
+      clip.currentTime = 1;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(clip.videoWidth).toBe(0);
+      expect(errors).toHaveLength(1);
+      expect(String(errors[0])).toMatch(
+        /NotSupportedError.*add "media" to capabilities\.include/,
+      );
+    } finally {
+      Reflect.deleteProperty(globalThis, LINKED_FAMILIES);
+      removeEventListener("error", listener);
+    }
   });
 
   it("draws nothing from a video without a decoded frame", () => {
