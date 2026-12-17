@@ -149,7 +149,7 @@ function captured(value: Captured | null): Captured {
 
 async function dev(
   root: string,
-  { port = 4321 }: { port: number | undefined },
+  { port = 4321, host }: { port: number | undefined; host?: string },
 ): Promise<DevServer> {
   const astro = await loadAstro(root);
   const state: { value: Captured | null } = { value: null };
@@ -157,7 +157,7 @@ async function dev(
     root,
     logLevel: "warn",
     devToolbar: { enabled: false },
-    server: { port },
+    server: { port, ...(host != null && { host }) },
     vite: { plugins: [capture(state)] },
   });
   const { api } = captured(state.value);

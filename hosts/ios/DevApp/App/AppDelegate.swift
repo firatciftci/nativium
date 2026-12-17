@@ -22,14 +22,46 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 }
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+  private static let serverKey = "nativiumServer"
+
   var window: UIWindow?
   private var session: HubSessions?
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let scene = scene as? UIWindowScene else { return }
+    let window = UIWindow(windowScene: scene)
+    self.window = window
+    let launchLink = UserDefaults.standard.string(forKey: "nativiumLink").flatMap(URL.init(string:))
     let server =
-      UserDefaults.standard.string(forKey: "nativiumServer").flatMap(URL.init(string:))
+      Self.server(in: options.urlContexts)
+      ?? launchLink.flatMap(Self.server(from:))
+      ?? UserDefaults.standard.string(forKey: Self.serverKey).flatMap(URL.init(string:))
       ?? URL(string: "http://localhost:5173")!
+    open(server, in: window)
+    window.makeKeyAndVisible()
+  }
+
+  func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+    guard let window, let server = Self.server(in: contexts) else { return }
+    open(server, in: window)
+  }
+
+  private static func server(in contexts: Set<UIOpenURLContext>) -> URL? {
+    contexts.lazy.compactMap { server(from: $0.url) }.first
+  }
+
+  private static func server(from link: URL) -> URL? {
+    let components = URLComponents(url: link, resolvingAgainstBaseURL: false)
+    guard components?.host == "connect",
+      let value = components?.queryItems?.first(where: { $0.name == "url" })?.value,
+      let server = URL(string: value), server.scheme == "http" || server.scheme == "https"
+    else { return nil }
+    return server
+  }
+
+  private func open(_ server: URL, in window: UIWindow) {
+    UserDefaults.standard.set(server.absoluteString, forKey: Self.serverKey)
+    session?.stop()
     var origin = URLComponents()
     origin.scheme = server.scheme
     origin.host = server.host
@@ -46,11 +78,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
       return (client, "nativium-client.js")
     }
-    let window = UIWindow(windowScene: scene)
     window.rootViewController = controller
-    window.makeKeyAndVisible()
-    self.window = window
-    self.session = dev
+    session = dev
     dev.start(view)
   }
 }
