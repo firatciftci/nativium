@@ -50,6 +50,26 @@ internal class FetchRecord(
   fun state() =
     BackgroundFetchState(job.key, downloaded.toDouble(), uploaded.toDouble(), isFinished, failure, outcomes.toList())
 
+  fun stateJson(): JSONObject =
+    JSONObject()
+      .put("key", job.key)
+      .put("downloaded", downloaded)
+      .put("uploaded", uploaded)
+      .put("isFinished", isFinished)
+      .put("failure", failure)
+      .put("outcomes", outcomesJson())
+
+  private fun outcomesJson() =
+    JSONArray(
+      outcomes.map { outcome ->
+        JSONObject()
+          .put("status", outcome.status)
+          .put("url", outcome.url)
+          .put("headers", JSONArray(outcome.headers.map { JSONArray(it) }))
+          .put("error", outcome.error)
+      },
+    )
+
   fun toJson(): JSONObject =
     JSONObject()
       .put("key", job.key)
@@ -71,18 +91,7 @@ internal class FetchRecord(
       .put("uploaded", uploaded)
       .put("isFinished", isFinished)
       .put("failure", failure)
-      .put(
-        "outcomes",
-        JSONArray(
-          outcomes.map { outcome ->
-            JSONObject()
-              .put("status", outcome.status)
-              .put("url", outcome.url)
-              .put("headers", JSONArray(outcome.headers.map { JSONArray(it) }))
-              .put("error", outcome.error)
-          },
-        ),
-      )
+      .put("outcomes", outcomesJson())
 
   companion object {
     private fun pairs(array: JSONArray): List<List<String>> =
@@ -306,6 +315,10 @@ internal object BackgroundFetches {
       scope.launch {
         try {
           download(context, record)
+          if (record.isFinished && !LivePages.isAny) {
+            val state = synchronized(this@BackgroundFetches) { record.stateJson() }
+            ServiceWorkers.backgroundFetch(context, key, state)
+          }
         } finally {
           synchronized(this@BackgroundFetches) { running.remove(key) }
           done()

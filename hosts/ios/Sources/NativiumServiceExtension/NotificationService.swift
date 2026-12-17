@@ -9,6 +9,7 @@ private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 private let pushKey = "nativium:push"
 private let workersKey = "nativium:service-workers"
+private let fetchesKey = "nativium:background-fetch"
 private let footprintKey = "nativium:extension-peak-footprint"
 private let runtimePath = "/__nativium/worker-runtime.js"
 
@@ -16,7 +17,10 @@ struct SharedCache {
   let path: String
 
   static func all() -> [SharedCache] {
-    guard let folder = AppGroup.container?.appending(path: "Nativium/Storage") else { return [] }
+    let base =
+      AppGroup.container
+      ?? (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false))
+    guard let folder = base?.appending(path: "Nativium/Storage") else { return [] }
     let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
     return names.filter { $0.hasSuffix("%20cache.sqlite") }.map { SharedCache(path: folder.appending(path: $0).path) }
   }
@@ -122,14 +126,19 @@ final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
   private let origin: URL?
   private let files: URL
   private let isPush: Bool
+  private let body: (@Sendable (String, Int) -> Data?)?
   private var first: UNNotificationContent?
   private var finished: ((UNNotificationContent?) -> Void)?
 
-  init(cache: SharedCache, baseURL: String, files: String, isPush: Bool, finished: @escaping (UNNotificationContent?) -> Void) {
+  init(
+    cache: SharedCache, baseURL: String, files: String, isPush: Bool, body: (@Sendable (String, Int) -> Data?)? = nil,
+    finished: @escaping (UNNotificationContent?) -> Void
+  ) {
     self.cache = cache
     origin = URL(string: baseURL)
     self.files = URL(filePath: files)
     self.isPush = isPush
+    self.body = body
     self.finished = finished
   }
 
@@ -198,6 +207,10 @@ final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
     finish()
   }
 
+  func serviceBody(_ key: String, index: Int) -> Data? {
+    body?(key, index)
+  }
+
   func finish() {
     lock.lock()
     let done = finished
@@ -260,6 +273,7 @@ public final class SyncWakes: @unchecked Sendable {
   private var worker: SNServiceWorker?
   private var bridge: ServiceBridge?
   private var isStopped = false
+  private var body: (@Sendable (String, Int) -> Data?)?
 
   public init() {}
 
@@ -289,6 +303,35 @@ public final class SyncWakes: @unchecked Sendable {
     next(jobs[...], completion: completion)
   }
 
+  public static func isHandled(_ keys: Set<String>) -> Bool {
+    let stored = SharedCache.all().flatMap { ServiceOptions.registrations($0.value(fetchesKey)) }
+    return !stored.contains { entry in
+      keys.contains(entry["key"] as? String ?? "") && entry["recordsAvailable"] as? Bool != false
+    }
+  }
+
+  public func runFetches(
+    _ states: [String: Data], body: @escaping @Sendable (String, Int) -> Data?,
+    completion: @escaping @Sendable () -> Void
+  ) {
+    self.body = body
+    var jobs: [(cache: SharedCache, options: String)] = []
+    for cache in SharedCache.all() {
+      let stored = ServiceOptions.registrations(cache.value(fetchesKey))
+      let registrations = ServiceOptions.registrations(cache.value(workersKey))
+      for entry in stored where entry["isDispatched"] as? Bool != true {
+        guard let key = entry["key"] as? String, let data = states[key],
+          let state = try? JSONSerialization.jsonObject(with: data), let scope = entry["scope"] as? String,
+          let registration = registrations.first(where: { $0["scope"] as? String == scope }),
+          let options = ServiceOptions.make(
+            registration, local: ["kind": "fetch", "scope": scope, "key": key, "state": state])
+        else { continue }
+        jobs.append((cache, options))
+      }
+    }
+    next(jobs[...], completion: completion)
+  }
+
   public func stop() {
     lock.lock()
     isStopped = true
@@ -300,7 +343,7 @@ public final class SyncWakes: @unchecked Sendable {
   private func next(_ jobs: ArraySlice<(cache: SharedCache, options: String)>, completion: @escaping @Sendable () -> Void) {
     guard let job = jobs.first, !lock.withLock({ isStopped }) else { return completion() }
     let (baseURL, files) = ServiceOptions.app
-    let bridge = ServiceBridge(cache: job.cache, baseURL: baseURL, files: files, isPush: false) { [weak self] _ in
+    let bridge = ServiceBridge(cache: job.cache, baseURL: baseURL, files: files, isPush: false, body: body) { [weak self] _ in
       DispatchQueue.main.async {
         guard let self else { return completion() }
         self.lock.lock()
