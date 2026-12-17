@@ -508,6 +508,7 @@ internal class NativeModules(
         "sn.secureStorage" to ::SecureStorageHost,
         "sn.haptics" to ::HapticsHost,
         "sn.appReview" to ::AppReviewHost,
+        "sn.extensionStorage" to ::ExtensionStorageHost,
         "sn.crashReports" to ::CrashReportsHost,
         "sn.forms" to ::FormsHost,
         "sn.editor" to ::EditorHost,
