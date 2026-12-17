@@ -32,5 +32,9 @@
   "value:appearance base": {
     "class": "BEYOND",
     "reason": "Chromium has it only behind its experimental web platform features flag. Nativium uses it to draw its native components from their HTML parts on every platform (see NOTES.md)."
+  },
+  "media-feature:inverted-colors": {
+    "class": "BEYOND",
+    "reason": "Chromium has it only behind its experimental InvertedColors flag. On the iOS profile it follows Smart Invert, as in Safari on iOS (see NOTES.md); on Android it stays unknown, as in Chrome."
   }
 }

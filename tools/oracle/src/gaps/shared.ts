@@ -165,6 +165,7 @@ const SILENT = new Set<Status>([
   "unshipped",
   "disagree",
   "unprobed",
+  "BEYOND",
 ]);
 
 function byName(a: string, b: string): number {
