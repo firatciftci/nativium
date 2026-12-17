@@ -148,6 +148,7 @@ pub struct SnNode {
     pub border_color: [SnColor; 4],
     pub border_inner_color: [SnColor; 4],
     pub border_radius: [f32; 8],
+    pub corner_shape: [f32; 4],
     pub border_style: [u8; 4],
     pub padding: [f32; 4],
     pub text: SnStr,
@@ -501,6 +502,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         floats(&mut hasher, &values);
     }
     floats(&mut hasher, &node.border_radius);
+    floats(&mut hasher, &node.corner_shape);
     floats(&mut hasher, &node.transform);
     floats(&mut hasher, &node.perspective);
     floats(&mut hasher, &[node.outline_width, node.outline_offset]);
@@ -1093,6 +1095,11 @@ fn node_of(
                 crate::layout::corner_cut(cut, corner)
             })
         },
+        corner_shape: if is_text || theme.is_some() {
+            [1.0; 4]
+        } else {
+            style.paint.corner_shape
+        },
         padding: if is_text {
             [0.0; 4]
         } else {
@@ -1224,6 +1231,7 @@ fn bare_print_host(out: &mut SnNode) {
     out.border_color = [transparent; 4];
     out.border_inner_color = [transparent; 4];
     out.border_radius = [0.0; 8];
+    out.corner_shape = [1.0; 4];
     out.border_style = [0; 4];
     out.outline_width = 0.0;
     out.clips = false;
@@ -1271,6 +1279,7 @@ fn svg_member(out: &mut SnNode, member: &crate::Member, hidden: bool, visible: b
     out.border_color = [transparent; 4];
     out.border_inner_color = [transparent; 4];
     out.border_radius = [0.0; 8];
+    out.corner_shape = [1.0; 4];
     out.border_style = [0; 4];
     out.padding = [0.0; 4];
     out.control = 0;
@@ -1324,7 +1333,7 @@ pub(crate) fn corner_radii(
             *radius *= scale;
         }
     }
-    radii
+    crate::contour::constrain([0.0, 0.0, width, height], radii, style.paint.corner_shape)
 }
 
 fn text_effects(core: &Core, position: usize, style: &ComputedStyle) -> (u8, u64) {
@@ -3294,6 +3303,65 @@ pub unsafe extern "C" fn sn_rounded_dashes(
             kind: if dashes.round { 2 } else { 1 },
             data: data.as_ptr(),
             len: data.len(),
+        }
+    })
+}
+
+#[repr(C)]
+pub struct SnContour {
+    pub verbs: *const u8,
+    pub verb_count: usize,
+    pub points: *const f32,
+    pub point_count: usize,
+}
+
+thread_local! {
+    static CONTOUR: std::cell::RefCell<(Vec<u8>, Vec<f32>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// # Safety
+/// `rect` must point to four floats (x, y, width, height of the border box), `radii` to eight
+/// (its corner radii, x then y, from the top left clockwise), `shapes` to four (the
+/// superellipse parameters of `corner-shape`, from the top left clockwise), and `insets` to
+/// four (top, right, bottom, left; negative values outset). The path stays valid until the
+/// next call on the same thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_contour(
+    rect: *const f32,
+    radii: *const f32,
+    shapes: *const f32,
+    insets: *const f32,
+) -> SnContour {
+    let four = |pointer: *const f32| unsafe { std::ptr::read(pointer.cast::<[f32; 4]>()) };
+    let radii = unsafe { std::ptr::read(radii.cast::<[f32; 8]>()) };
+    let path = crate::contour::path(four(rect), radii, four(shapes), four(insets));
+    CONTOUR.with_borrow_mut(|(verbs, points)| {
+        verbs.clear();
+        points.clear();
+        for segment in path {
+            match segment {
+                crate::contour::Segment::Move(point) => {
+                    verbs.push(crate::vector::MOVE);
+                    points.extend(point);
+                }
+                crate::contour::Segment::Line(point) => {
+                    verbs.push(crate::vector::LINE);
+                    points.extend(point);
+                }
+                crate::contour::Segment::Cubic(first, second, end) => {
+                    verbs.push(crate::vector::CUBIC);
+                    points.extend(first);
+                    points.extend(second);
+                    points.extend(end);
+                }
+                crate::contour::Segment::Close => verbs.push(crate::vector::CLOSE),
+            }
+        }
+        SnContour {
+            verbs: verbs.as_ptr(),
+            verb_count: verbs.len(),
+            points: points.as_ptr(),
+            point_count: points.len() / 2,
         }
     })
 }

@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: corner-shape
+
+- `corner-shape`, its two-corner shorthands, and the four physical and four logical longhands parse, cascade, and serialize the way Chromium 159 does. Each value is stored as the superellipse parameter: `round` is 1, `squircle` is 2, `bevel` is 0, `scoop` is -1, `notch` is negative infinity, and `square` is positive infinity.
+- `crates/core/src/contour.rs` ports Blink's `ContouredRect` geometry: `AddCurvedCorner` and its superellipse half-corner curves, `Corner::AlignedToOrigin` for inner contours, and the hull test in `RadiiConstraintFactorForOppositeCorners`, which scales radii when a corner is concave. `AddContouredRect` draws an inset contour as the rect minus each corner's clip-out polygon. The hosts read the path from `sn_contour` and use it for backgrounds, borders, box shadows, overflow clips, and image clips. Boxes whose corners are all round keep the existing rounded-rect path.
+- Hit testing follows Blink's `ContouredRect::IntersectsQuad`: a probe hits a shaped box when some of the probe's area lies inside the contour. For example, a `notch` box at 50% radius isn't hit, because it has no area left.
+- The reference painter paints a ring with shaped corners once for each side, as Blink's border painter does, so antialiased edges get the same coverage as in Chromium.
+- Dashed and dotted borders are not shape-aware yet: around shaped corners, they follow the round path. A `scoop` ring at 50% radius differs at the tips, because the reference painter doesn't copy Blink's side clip for inner corners that overlap.
+- `tools/oracle/fixtures/CornerShape.html` and `CornerShapePaint.html` (pixels at 1x, 2.625x, and 3x) compare with Chromium, as does `CornerShapeHits.html`. Device paint probe 45 checks iOS and Android.
+
 ### 2026-12-17: FedCM
 
 - `navigator.credentials.get({ identity })`, `IdentityCredential` (with `disconnect()`), `IdentityCredentialError`, `IdentityProvider`, and `navigator.login` follow Chromium. The engine makes the provider's requests itself, as Chromium's browser process does: the well-known file (skipped when the provider and the app are same-site), the config file, the accounts with cookies, the client metadata only when some account isn't returning, and the assertion as a CORS POST with the app's origin. These requests skip the service worker and send `Sec-Fetch-Dest: webidentity` without a referrer. The body of the assertion keeps Chromium's field order and escaping. The login status, the accounts that shared their details with each app, and the time of the last automatic sign-in live in the app's own data store, so they survive a relaunch.

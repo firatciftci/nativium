@@ -10,6 +10,7 @@ pub mod codec;
 pub mod compositor;
 pub mod computed;
 pub mod container;
+pub mod contour;
 pub mod csp;
 pub mod css;
 pub mod cssom;
@@ -7050,15 +7051,23 @@ impl Core {
         };
         let inside = Self::overlaps(probe, bounds)
             && style.is_none_or(|style| {
-                node.id != node.style_of && cut == 0
-                    || Self::within_rounded(
-                        probe,
-                        [width, height],
-                        [0.0; 4],
-                        ffi::corner_radii(style, width, height, |corner| {
-                            layout::corner_cut(cut, corner)
-                        }),
-                    )
+                node.id != node.style_of && cut == 0 || {
+                    let radii = ffi::corner_radii(style, width, height, |corner| {
+                        layout::corner_cut(cut, corner)
+                    });
+                    if contour::is_round(style.paint.corner_shape) {
+                        Self::within_rounded(probe, [width, height], [0.0; 4], radii)
+                    } else {
+                        Self::overlaps(probe, [0.0, 0.0, width, height])
+                            && contour::intersects(
+                                [0.0, 0.0, width, height],
+                                radii,
+                                style.paint.corner_shape,
+                                [0.0; 4],
+                                probe,
+                            )
+                    }
+                }
             });
         let member = self.members.get(&node.id);
         let clipped = node.id == node.style_of
@@ -7443,7 +7452,19 @@ impl Core {
             || self
                 .overflow_clip(node, style)
                 .is_some_and(|(inset, radii)| {
-                    !Self::within_rounded(probe, [width, height], inset, radii)
+                    if contour::is_round(style.paint.corner_shape)
+                        || radii.iter().all(|&radius| radius <= 0.0)
+                    {
+                        !Self::within_rounded(probe, [width, height], inset, radii)
+                    } else {
+                        !contour::intersects(
+                            [0.0, 0.0, width, height],
+                            ffi::corner_radii(style, width, height, |_| false),
+                            style.paint.corner_shape,
+                            inset,
+                            probe,
+                        )
+                    }
                 })
     }
 

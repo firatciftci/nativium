@@ -1686,6 +1686,8 @@ fn is_flow_relative(name: &str) -> bool {
         || name.contains("block")
         || name.starts_with("border-start-")
         || name.starts_with("border-end-")
+        || name.starts_with("corner-start-")
+        || name.starts_with("corner-end-")
 }
 
 pub(crate) fn orient(name: &str, mode: crate::layout::writing::Mode, rtl: bool) -> String {
@@ -1718,7 +1720,12 @@ pub(crate) fn orient(name: &str, mode: crate::layout::writing::Mode, rtl: bool) 
         Some(["top", "right", "bottom", "left"][mode.side(logical)])
     };
     let parts: Vec<&str> = name.split('-').collect();
-    if let ["border", first, second, "radius"] = parts.as_slice()
+    if let [
+        kind @ ("border" | "corner"),
+        first,
+        second,
+        last @ ("radius" | "shape"),
+    ] = parts.as_slice()
         && let (Some(first), Some(second)) = (side(first), side(second))
     {
         let (vertical, horizontal) = if matches!(first, "top" | "bottom") {
@@ -1726,7 +1733,7 @@ pub(crate) fn orient(name: &str, mode: crate::layout::writing::Mode, rtl: bool) 
         } else {
             (second, first)
         };
-        return format!("border-{vertical}-{horizontal}-radius");
+        return format!("{kind}-{vertical}-{horizontal}-{last}");
     }
     parts
         .iter()
@@ -1816,6 +1823,10 @@ pub(crate) fn logical(name: &str) -> Option<String> {
     }
     Some(
         match name {
+            "corner-start-start-shape" => "corner-top-left-shape",
+            "corner-start-end-shape" => "corner-top-right-shape",
+            "corner-end-start-shape" => "corner-bottom-left-shape",
+            "corner-end-end-shape" => "corner-bottom-right-shape",
             "border-start-start-radius" => "border-top-left-radius",
             "border-start-end-radius" => "border-top-right-radius",
             "border-end-start-radius" => "border-bottom-left-radius",
@@ -2396,6 +2407,33 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 (format!("align-{suffix}"), first),
                 (format!("justify-{suffix}"), second),
             ]
+        }
+        "corner-shape" => {
+            let quad = if keyword {
+                Some([value; 4])
+            } else {
+                four(&parts)
+            };
+            quad.map(|quad| {
+                crate::paint::CORNER_SHAPES
+                    .iter()
+                    .zip(quad)
+                    .map(|(corner, v)| ((*corner).to_owned(), v.to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default()
+        }
+        "corner-top-shape" | "corner-block-start-shape" => {
+            pair("corner-top-left-shape", "corner-top-right-shape")
+        }
+        "corner-right-shape" | "corner-inline-end-shape" => {
+            pair("corner-top-right-shape", "corner-bottom-right-shape")
+        }
+        "corner-bottom-shape" | "corner-block-end-shape" => {
+            pair("corner-bottom-left-shape", "corner-bottom-right-shape")
+        }
+        "corner-left-shape" | "corner-inline-start-shape" => {
+            pair("corner-top-left-shape", "corner-bottom-left-shape")
         }
         "border-radius" => {
             let corners = [

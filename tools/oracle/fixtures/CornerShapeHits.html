@@ -1,0 +1,51 @@
+<div class="box bevel"></div> <div class="box scoop"></div> <div class="box notch"></div> <div class="box squircle"><div class="child"></div></div> <div class="box mixed"><div class="child"></div></div>
+
+<style>
+  body {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px;
+    background: white;
+  }
+
+  .box {
+    width: 160px;
+    height: 120px;
+    border-radius: 50px;
+    background: tan;
+  }
+
+  .bevel {
+    corner-shape: bevel;
+  }
+
+  .scoop {
+    corner-shape: scoop;
+    border-radius: 40px 60px;
+  }
+
+  .notch {
+    corner-shape: notch;
+  }
+
+  .squircle {
+    corner-shape: superellipse(-1.5) squircle;
+    border: 12px solid sienna;
+    overflow: hidden;
+  }
+
+  .mixed {
+    corner-shape: scoop bevel;
+    padding: 6px;
+    overflow: clip;
+  }
+
+  .child {
+    width: 200px;
+    height: 160px;
+    margin: -20px;
+    background: steelblue;
+  }
+</style>

@@ -1470,6 +1470,46 @@ static SHORTHANDS: &[Shorthand] = &[
         [0, 1, 2, 3]
     ),
     sh!(
+        "corner-shape",
+        Box,
+        [
+            "corner-top-left-shape",
+            "corner-top-right-shape",
+            "corner-bottom-right-shape",
+            "corner-bottom-left-shape"
+        ],
+        [],
+        [0, 1, 2, 3]
+    ),
+    sh!(
+        "corner-top-shape",
+        Pair,
+        ["corner-top-left-shape", "corner-top-right-shape"],
+        [],
+        [0, 1]
+    ),
+    sh!(
+        "corner-right-shape",
+        Pair,
+        ["corner-top-right-shape", "corner-bottom-right-shape"],
+        [],
+        [0, 1]
+    ),
+    sh!(
+        "corner-bottom-shape",
+        Pair,
+        ["corner-bottom-left-shape", "corner-bottom-right-shape"],
+        [],
+        [0, 1]
+    ),
+    sh!(
+        "corner-left-shape",
+        Pair,
+        ["corner-top-left-shape", "corner-bottom-left-shape"],
+        [],
+        [0, 1]
+    ),
+    sh!(
         "margin",
         Box,
         ["margin-top", "margin-right", "margin-bottom", "margin-left"],

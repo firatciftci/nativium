@@ -24,6 +24,7 @@ const HTML_PIXELS = new Set([
   "CollapsedBorderPaint",
   "ClipPathHtml",
   "ClipRect",
+  "CornerShapePaint",
   "FilterHtml",
   "FirstLinePaint",
   "FontSynthesis",
