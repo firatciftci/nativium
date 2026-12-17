@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -84,7 +85,18 @@ if (isPhone && (device == null || (serial == null && udid == null)))
 const on = device ?? platform;
 const OFFSET = { ios: 0, android: 1000, headless: 2000, web: 3000 }[platform];
 const logs = path.join(tmpdir(), "nativium-apps-device", on);
-const PACKED_APP = path.join(tmpdir(), "nativium-packed-app", on, "app");
+const PACKED_SIDE = {
+  ios: "iOS",
+  android: "Android",
+  headless: "the web",
+  web: "the web",
+}[platform];
+const PACKED_APP = path.join(
+  realpathSync(tmpdir()),
+  "nativium-packed-app",
+  on,
+  "app",
+);
 mkdirSync(logs, { recursive: true });
 
 function run(command: string, args: Array<string>, cwd = root): string {
@@ -334,8 +346,11 @@ const APPS: Record<string, App> = {
     port: 5374,
     release: "hub",
     isPacked: true,
+    hasNativeCode: true,
     steps: [
       shows(text("h1"), "Welcome to Nativium"),
+      shows(text("#greeting"), `Hello, Ada, from ${PACKED_SIDE}`),
+      shows(text("#inline"), `Hello, Bo, from ${PACKED_SIDE}`),
       acts(["tap", "button"], text("button"), "Count: 1"),
     ],
   },
