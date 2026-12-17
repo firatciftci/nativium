@@ -1,0 +1,110 @@
+<div class="box hover"></div>
+<div class="box scheme"></div>
+<div class="box double"></div>
+<div class="box grouped"></div>
+<div class="box either"></div>
+<div class="box unknown"></div>
+<div class="box unknown-or"></div>
+<div class="box typed"></div>
+<div class="box pointer"></div>
+<div class="box range"></div>
+<div class="box mixed"></div>
+<div class="box listed"></div>
+<div class="box trailing"></div>
+<div class="sized"><div class="box contained"></div></div>
+
+<style>
+  .box {
+    width: 10px;
+    height: 10px;
+  }
+
+  @media (not (hover)) {
+    .hover {
+      width: 20px;
+    }
+  }
+
+  @media (not (prefers-color-scheme: dark)) and (width >= 0) {
+    .scheme {
+      width: 20px;
+    }
+  }
+
+  @media (not (not (hover: none))) {
+    .double {
+      width: 20px;
+    }
+  }
+
+  @media (not ((hover) and (width < 0))) {
+    .grouped {
+      width: 20px;
+    }
+  }
+
+  @media (width < 0) or (not (orientation: landscape)) {
+    .either {
+      width: 20px;
+    }
+  }
+
+  @media (not (sn-unknown-feature)) {
+    .unknown {
+      width: 20px;
+    }
+  }
+
+  @media (not (sn-unknown-feature)) or (width >= 0) {
+    .unknown-or {
+      width: 20px;
+    }
+  }
+
+  @media screen and (not (hover)) {
+    .typed {
+      width: 20px;
+    }
+  }
+
+  @media ((pointer: coarse) and (not (any-pointer: fine))) {
+    .pointer {
+      width: 20px;
+    }
+  }
+
+  @media (not (100px <= width <= 200px)) {
+    .range {
+      width: 20px;
+    }
+  }
+
+  @media (width >= 0) and (width >= 0) or (width >= 0) {
+    .mixed {
+      width: 20px;
+    }
+  }
+
+  @media not (hover: none) and (width >= 0), (width >= 0) {
+    .listed {
+      width: 20px;
+    }
+  }
+
+  @media not (hover: none) and (width >= 0) {
+    .trailing {
+      width: 20px;
+    }
+  }
+
+  .sized {
+    width: 50px;
+    container-type: inline-size;
+  }
+
+  @container (not (not (width > 40px))) and (not (sn-unknown-feature)) {
+    .contained {
+      width: 20px;
+    }
+  }
+</style>
