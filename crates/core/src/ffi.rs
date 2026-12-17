@@ -1702,6 +1702,7 @@ struct Sent {
     index: u32,
     place: u64,
     size: [f32; 2],
+    generation: u32,
 }
 
 fn place_of(placed: &Placement, ordinal: u32) -> u64 {
@@ -1838,6 +1839,7 @@ pub struct Frames {
     pub sent: u32,
     owners: Vec<crate::tree::NodeId>,
     seen: HashMap<u32, Sent>,
+    generation: u32,
     three_d: bool,
 }
 
@@ -1888,6 +1890,7 @@ impl Frames {
                 index: converted.index,
                 place,
                 size: [converted.width, converted.height],
+                generation: self.generation,
             },
         );
     }
@@ -1895,8 +1898,8 @@ impl Frames {
     fn collect_all(&mut self, core: &Core, tree: &PaintTree, forced: &HashSet<u32>) {
         let rendered = core.rendered();
         let ordinals = tree.ordinals();
-        let previous = std::mem::take(&mut self.seen);
-        self.seen.reserve(previous.len());
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
         self.subpixels.clear();
         let placements = placements(core, tree);
         for (position, node) in rendered.iter().enumerate() {
@@ -1919,24 +1922,29 @@ impl Frames {
                 self.pieces.insert(node.id, pieces.to_vec());
             }
             let print = fingerprint(&converted);
-            if previous.get(&converted.id).map(|sent| sent.print) != Some(print)
+            let sent = Sent {
+                print,
+                index: converted.index,
+                place: place_of(&placed, converted.index),
+                size: [converted.width, converted.height],
+                generation,
+            };
+            let before = self.seen.insert(converted.id, sent);
+            if before.is_none_or(|before| before.print != print || before.generation == generation)
                 || forced.contains(&converted.id)
             {
                 self.nodes.push(converted);
                 self.owners.push(node.node);
             }
-            self.seen.insert(
-                converted.id,
-                Sent {
-                    print,
-                    index: converted.index,
-                    place: place_of(&placed, converted.index),
-                    size: [converted.width, converted.height],
-                },
-            );
         }
-        self.removed
-            .extend(previous.keys().filter(|id| !self.seen.contains_key(id)));
+        let removed = &mut self.removed;
+        self.seen.retain(|&id, sent| {
+            let kept = sent.generation == generation;
+            if !kept {
+                removed.push(id);
+            }
+            kept
+        });
     }
 
     fn collect_changes(
