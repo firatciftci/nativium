@@ -386,10 +386,16 @@ function buildDev(folder: string): void {
   );
 }
 
-async function waitForDrive(at: number, folder: string): Promise<void> {
+async function waitForDrive(
+  at: number,
+  folder: string,
+  server: ChildProcess,
+): Promise<void> {
   const deadline = Date.now() + 600_000;
   for (;;) {
     await delay(3000);
+    if (server.exitCode != null || server.signalCode != null)
+      throw new Error(`the dev server for ${folder} exited`);
     try {
       drive("1", at, folder);
       return;
@@ -433,7 +439,7 @@ async function capture(name: string, previous: string): Promise<Array<string>> {
   return actual;
 }
 try {
-  if (isLabUsed) await waitForDrive(port, app);
+  if (dev != null) await waitForDrive(port, app, dev);
   let previous = "";
   for (const name of names) {
     drive(
@@ -519,7 +525,7 @@ try {
           "--on",
           device,
         ]);
-        await waitForDrive(running.port, folder);
+        await waitForDrive(running.port, folder, running.server);
         await delay(3000);
       }
       const { hash } = new URL(flow.path ?? "/", "http://localhost");

@@ -1,12 +1,18 @@
 import Contacts
 import ContactsUI
+import Nativium
 import UIKit
+
+@MainActor
+public func registerNativiumContacts() {
+  registerNativeModules(ContactsHost.self)
+}
 
 final class ContactsHost: SnContactsSpec {
   private var active: (controller: CNContactPickerViewController, delegate: ContactsPickerDelegate, finish: ([ContactRecord]?) -> Void)?
 
   @MainActor func select(request: ContactsRequest) async throws -> [ContactRecord]? {
-    guard let presenter = nativeView?.presenter() else { return nil }
+    guard let presenter = nativePresenter else { return nil }
     let controller = CNContactPickerViewController()
     controller.displayedPropertyKeys = [
       request.hasEmails ? CNContactEmailAddressesKey : nil,
