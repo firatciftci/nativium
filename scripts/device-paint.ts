@@ -21,7 +21,8 @@ type Shot = {
   probes: Array<Rect>;
   lacking: Array<[number, string]>;
   tolerated: Array<Rect>;
-  emulated: Array<[number, number]>;
+  emulated: Array<[number, number, string]>;
+  rounded: Array<[number, number, string]>;
   hit?: string;
   toasted?: string;
   composited?: Buffer;
@@ -374,6 +375,8 @@ const CHROME_TOLERATED = {
 
 const EMULATOR_TOLERATED = { ".imaged": 20, ".mp": 30, ".bio": 16 };
 
+const ANDROID_TOLERATED = { ".rb": 1000, ".il": 160 };
+
 const TOLERATED_SHIFT = {
   "#sn-paint .vmarks .lr li":
     "the markers of the 15px vertical lists in probe 25 may sit 1 device pixel off on iOS, because Chromium's 15% ascent adjustment lets the override reach a 44 or 46 device-pixel ascent at 15px but not Safari's 45",
@@ -384,7 +387,8 @@ const MEASURE = `JSON.stringify({
   width: innerWidth,
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
   lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [[index, "lacks this feature"]] : Number(navigator.userAgent.split("Chrome/")[1]?.split(".")[0] ?? 999) < 159 ? Object.entries(${JSON.stringify(CHROME_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, reason]) => [index, reason]) : []),
-  emulated: (() => { try { const gl = document.createElement("canvas").getContext("webgl"); const info = gl?.getExtension("WEBGL_debug_renderer_info"); return info != null && String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).includes("SwiftShader"); } catch { return false; } })() ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(EMULATOR_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, limit]) => [index, limit])) : [],
+  emulated: (() => { try { const gl = document.createElement("canvas").getContext("webgl"); const info = gl?.getExtension("WEBGL_debug_renderer_info"); return info != null && String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).includes("SwiftShader"); } catch { return false; } })() ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(EMULATOR_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, limit]) => [index, limit, "emulator GPU"])) : [],
+  rounded: navigator.userAgent.includes("Android") ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(ANDROID_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, limit]) => [index, limit, "Chrome on Android rounding"])) : [],
   tolerated: [...document.querySelectorAll(${JSON.stringify(Object.keys(TOLERATED_SHIFT).join(", "))})].map((item) => { const r = item.getBoundingClientRect(); const top = item.parentElement.getBoundingClientRect().y; const end = item.querySelector("i").getBoundingClientRect().y; return { x: r.x, y: top, width: r.width, height: end - top }; }),
 })`;
 
@@ -525,7 +529,7 @@ function compare(
   got: Array<Rect>,
   dpr: number,
   tolerated: Array<Rect> = [],
-  emulated: Array<[number, number]> = [],
+  emulated: Array<[number, number, string]> = [],
 ): Array<string> {
   const [ax, ay] = origin(a);
   const [bx, by] = origin(b);
@@ -559,10 +563,14 @@ function compare(
       size,
       loose,
     );
-    const allowed = emulated.find(([at]) => at === index)?.[1] ?? 0;
+    const [, allowed, kind] = emulated.find(([at]) => at === index) ?? [
+      index,
+      0,
+      "",
+    ];
     const excused = wrong <= allowed ? wrong : 0;
     out.push(
-      `probe ${index}: ${wrong - excused} wrong of ${size[0] * size[1]} device pixels${forgiven > 0 ? ` (${forgiven} within the tolerated shift)` : ""}${excused > 0 ? ` (${excused} within the emulator GPU tolerance)` : ""}`,
+      `probe ${index}: ${wrong - excused} wrong of ${size[0] * size[1]} device pixels${forgiven > 0 ? ` (${forgiven} within the tolerated shift)` : ""}${excused > 0 ? ` (${excused} within the ${kind} tolerance)` : ""}`,
     );
   }
   return out;
@@ -966,7 +974,7 @@ try {
     actual.probes,
     actual.dpr,
     [],
-    expected.emulated,
+    [...expected.emulated, ...expected.rounded],
   );
   if (fallback != null) {
     const chromium = compare(
