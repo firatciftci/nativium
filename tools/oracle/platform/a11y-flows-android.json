@@ -306,10 +306,19 @@
       "  > TextView \"Closed dialog\"",
       "  > View \"Monday\" role=\"graphics symbol\"",
       "  > EditText \"Search countries\"",
+      "  > EditText \"New note Write a note\"",
+      "  > EditText \"Search notes Search\" role=\"search text field\"",
+      "  > View \"•\"",
+      "  > TextView \"Water is H\"",
+      "  > View \"2\"",
+      "  > TextView \"O\"",
+      "  > View \"•\"",
+      "  > TextView \"Apples\"",
       "  > TextView \"End\"",
       "roles:",
       "  > TextView \"Parts\" role=\"heading 1\"",
-      "  > View \"Monday\" role=\"graphics symbol\""
+      "  > View \"Monday\" role=\"graphics symbol\"",
+      "  > EditText \"\" role=\"search text field\""
     ],
     "announce": [
       "click on \"Add one\": ok focus=Button \"Add one\" input=Button \"Add one\"",

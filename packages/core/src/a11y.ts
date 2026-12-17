@@ -635,8 +635,9 @@ function textUnder(node: AXNode, parts: Array<string>): void {
   for (const child of children) {
     if (child.role === "ListMarker" || child.focusable === true) continue;
     const name = child.name ?? "";
-    if (child.kind === "text" || (name !== "" && child.nameFrom !== "contents"))
-      parts.push(name);
+    if (child.kind === "text") parts.push(name);
+    else if (name !== "" && child.nameFrom !== "contents")
+      parts.push(` ${name} `);
     else textUnder(child, parts);
   }
 }
@@ -646,7 +647,7 @@ function listItemText(node: AXNode): string | undefined {
   if (text != null || !isListItem(node)) return text;
   const parts: Array<string> = [];
   textUnder(node, parts);
-  const joined = parts.join(" ").split(/\s+/).filter(Boolean).join(" ");
+  const joined = parts.join("").split(/\s+/).filter(Boolean).join(" ");
   return joined === "" ? undefined : joined;
 }
 

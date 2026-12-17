@@ -277,6 +277,10 @@ lines</textarea></label>
 <div aria-labelledby="sheet-title"><div style="position: fixed; width: 0; height: 0"></div><dialog><h2 id="sheet-title">Closed sheet</h2></dialog></div>
 <svg width="120" height="48"><title>Visits</title><rect x="8" y="16" width="24" height="32"><title>Monday</title></rect></svg>
 <input role="combobox" aria-expanded="false" placeholder="Search countries">
+<textarea aria-label="New note" placeholder="Write a note"></textarea>
+<input type="search" aria-label="Search notes" placeholder="Search">
+<ul><li>Water is H<sub>2</sub>O</li></ul>
+<div style="display: contents"><ul><li>Apples</li></ul></div>
 <p>End</p>`,
   },
   live: {

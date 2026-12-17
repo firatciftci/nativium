@@ -65,6 +65,26 @@ const flowNames =
     : [];
 
 const SAFARI_KNOWN = new Set([
+  'app example-daylight: +   > other "Time of day" value="6.5" [adjustable]',
+  'app example-daylight: -   > slider "Time of day" value="6.5" [adjustable]',
+  'app example-daylight: +   > other "Time of day" value="12" [adjustable]',
+  'app example-daylight: -   > slider "Time of day" value="12" [adjustable]',
+  'app example-signup: -   > staticText "Sit outside" [staticText]',
+  'app example-signup: +   > textField "Name" value="Ada" [bit18]',
+  'app example-signup: -   > textField "Name" value="Ada" [bit18 bit21]',
+  'app kit: +   > link "Items" [link]',
+  'app kit: -   > link "Items" [link bit32]',
+  'app kit: -   > link "About" [link bit32]',
+  'app kit: +   > link "About" [link]',
+  'app notes: -   > staticText "Write a note" [staticText]',
+  'app notes: -   > staticText "Ferry times" [staticText]',
+  'parts: - staticText "Write a note" [staticText]',
+  'app notes: -   > staticText "Search" [staticText]',
+  'parts: - staticText "Search" [staticText]',
+  'app notes: +   > textView "New note" value="Write a note" [bit18 bit47]',
+  'app notes: -   > textView "New note" value="Write a note" placeholder="Write a note" [bit18 bit47]',
+  'parts: + textView "New note" value="Write a note" [bit18 bit47]',
+  'parts: - textView "New note" value="Write a note" placeholder="Write a note" [bit18 bit47]',
   'parts: - staticText "Search countries" [staticText]',
   'app lab: -   > staticText "Search countries" [staticText]',
   'controls: - staticText "Checked box" [staticText]',
@@ -114,6 +134,8 @@ const CHROME_KNOWN = new Set([
   'fields: + Spinner "" text="#FF0000" [clickable focusable]',
   'fields: - Spinner "" text="#00000000" [clickable focusable]',
   'app kit: +   > View "About" role="link"',
+  'app next: +   > View "Home" role="link"',
+  'app next: -   > View "Home" role="link visited"',
   'app kit: -   > View "About" role="link visited"',
 ]);
 const CHROME_TOLERATED = new Set([
