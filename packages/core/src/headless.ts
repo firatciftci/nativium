@@ -1112,6 +1112,32 @@ class Headless {
     throw new Error("no context menu is attached");
   }
 
+  tapHighlightAt(
+    x: number,
+    y: number,
+  ): {
+    color: [number, number, number, number];
+    stroke: number;
+    radii: Array<number>;
+    rects: Array<{ x: number; y: number; width: number; height: number }>;
+  } | null {
+    this.settle();
+    const id = this.core.hitTest(x, y);
+    if (id == null) return null;
+    const values = this.core.tapHighlight(id);
+    if (values.length === 0) return null;
+    const [r = 0, g = 0, b = 0, a = 0, stroke = 0] = values;
+    const rects = [];
+    for (let index = 13; index + 3 < values.length; index += 4) {
+      const [x = 0, y = 0, width = 0, height = 0] = values.slice(
+        index,
+        index + 4,
+      );
+      rects.push({ x, y, width, height });
+    }
+    return { color: [r, g, b, a], stroke, radii: values.slice(5, 13), rects };
+  }
+
   tapAt(x: number, y: number, surface?: Element): HTMLElement | null {
     this.settle();
     const id =

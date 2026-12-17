@@ -3934,6 +3934,21 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeEmitSpec(JNIEnv*
   return javaBytes(env, from(handle)->emitNative(id, byteVector(env, data), object));
 }
 
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeTapHighlight(JNIEnv* env, jobject, jlong handle,
+                                                                                jint id) {
+  SnTapHighlight highlight = sn_core_tap_highlight(from(handle)->core, static_cast<uint32_t>(id));
+  std::vector<float> values;
+  if (highlight.rect_count > 0) {
+    values.insert(values.end(), highlight.color, highlight.color + 4);
+    values.push_back(highlight.stroke);
+    values.insert(values.end(), highlight.radii, highlight.radii + 8);
+    values.insert(values.end(), highlight.rects, highlight.rects + highlight.rect_count * 4);
+  }
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
+}
+
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePress(JNIEnv*, jobject, jlong handle, jint id) {
   sn_core_press(from(handle)->core, static_cast<uint32_t>(id));
 }

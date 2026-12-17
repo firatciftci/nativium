@@ -56,6 +56,7 @@ mod svg_geometry;
 pub mod svg_image;
 mod svg_path;
 pub mod svg_text;
+pub mod tap;
 pub mod text;
 pub mod theme;
 pub mod timeline;

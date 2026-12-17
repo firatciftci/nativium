@@ -103,6 +103,14 @@ typedef struct {
 } SnStats;
 
 typedef struct {
+  float color[4];
+  float radii[8];
+  float stroke;
+  const float *rects;
+  size_t rect_count;
+} SnTapHighlight;
+
+typedef struct {
   const float *ptr;
   size_t len;
 } SnFloats;
@@ -652,6 +660,8 @@ uint32_t sn_core_hit_test_surface(SnCore *core, uint32_t surface, float x, float
 void sn_core_set_surface(SnCore *core, uint32_t id, float width, const float *insets);
 
 void sn_core_press(SnCore *core, uint32_t id);
+
+SnTapHighlight sn_core_tap_highlight(SnCore *core, uint32_t id);
 
 SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);
 
