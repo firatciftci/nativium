@@ -937,6 +937,7 @@ try {
       `dev-app:${platform}`,
       "--device",
       platform === "ios" ? (udid ?? "") : (process.env.SN_DEVICE ?? ""),
+      lab,
     ],
     { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
   );
