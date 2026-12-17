@@ -199,8 +199,17 @@ struct HtmlClip {
     key: u64,
 }
 
+#[derive(Debug, PartialEq)]
+struct MaskSignature {
+    mask: Rc<mask::Mask>,
+    areas: [([f32; 4], [[f32; 2]; 4]); 3],
+    bounds: [f32; 4],
+    scale: f32,
+    sources: String,
+}
+
 struct HtmlMask {
-    signature: String,
+    signature: MaskSignature,
     image: vector::MaskImage,
     key: u64,
 }
@@ -4109,7 +4118,7 @@ impl Core {
             let ([dx, dy], snapped) = frames.get(&id).copied().unwrap_or(([0.0; 2], size));
             let bounds = [-dx, -dy, snapped[0], snapped[1]];
             let unoriented = style.svg.image_orientation == 1;
-            let mut signature = format!("{mask:?}{areas:?}{bounds:?}{}", self.env.scale);
+            let mut sources = String::new();
             let mut decoded = Vec::new();
             for image in &mask.images {
                 decoded.push(match image {
@@ -4124,13 +4133,13 @@ impl Core {
                                 size,
                             )
                         });
-                        signature.push_str(markup.as_deref().unwrap_or_default());
+                        sources.push_str(markup.as_deref().unwrap_or_default());
                         Err(markup)
                     }
                     paint::Image::Url(url) => {
                         let image = self.image(url);
                         let turned = unoriented && self.is_readable(url);
-                        signature.push(match (image.is_some(), turned) {
+                        sources.push(match (image.is_some(), turned) {
                             (false, _) => '0',
                             (true, false) => '1',
                             (true, true) => '2',
@@ -4141,6 +4150,13 @@ impl Core {
                 });
             }
             seen.insert(id);
+            let signature = MaskSignature {
+                mask: mask.clone(),
+                areas,
+                bounds,
+                scale: self.env.scale,
+                sources,
+            };
             if self
                 .html_masks
                 .get(&id)
@@ -4164,7 +4180,7 @@ impl Core {
                 Some(mut image) => {
                     image.rect = [0.0, 0.0, bounds[2], bounds[3]];
                     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                    std::hash::Hash::hash(&signature, &mut hasher);
+                    std::hash::Hash::hash(&format!("{signature:?}"), &mut hasher);
                     let key = std::hash::Hasher::finish(&hasher).max(1);
                     self.html_masks.insert(
                         id,

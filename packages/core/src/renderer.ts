@@ -4624,8 +4624,9 @@ function offsetOf(
 
 export function textQuery<Result>(
   request: Record<string, unknown>,
+  isSettled = true,
 ): Result | null {
-  bridge.flush();
+  bridge.flush(false, !isSettled);
   const result = nativeHost()?.text?.(JSON.stringify(request));
   return result == null ? null : (JSON.parse(result) as Result | null);
 }
@@ -4686,7 +4687,7 @@ export function paintSelection(
   active: Record<"light" | "dark", [string | null, string]>,
   inactive: Record<"light" | "dark", [string, string]>,
 ): void {
-  textQuery({ op: "selection", parts, active, inactive });
+  textQuery({ op: "selection", parts, active, inactive }, false);
 }
 
 export const textHooks: {
@@ -5674,12 +5675,12 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
 }
 
 function copyChildren(from: SNNode, to: SNElement | SNFragment): void {
-  for (const child of nodesOf(from))
-    insertNode(
-      to,
-      cloneOf(child, true, creating.owner ?? ownerOf(child)),
-      null,
-    );
+  for (const child of nodesOf(from)) {
+    const copy = cloneNow(child, true) as SNChild;
+    attach(to, copy, null);
+    optionsInserted(copy);
+    bridge.emit(OP.insert, slots(to).nodeId, slots(copy).nodeId, NONE);
+  }
 }
 
 Object.setPrototypeOf(SNDocument.prototype, SNNode.prototype);
