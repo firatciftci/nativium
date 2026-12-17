@@ -65,10 +65,6 @@ NS_SWIFT_UI_ACTOR
 - (void)enginePress:(NSString *)keys held:(BOOL)held NS_SWIFT_NAME(enginePress(_:held:));
 - (void)engineDragFromX:(double)x y:(double)y toX:(double)toX y:(double)toY duration:(double)duration
                 surface:(uint32_t)surface NS_SWIFT_NAME(engineDrag(x:y:toX:toY:duration:surface:));
-- (NSString *)engineNative:(double)handle
-                      name:(NSString *)name
-                    method:(NSString *)method
-                     props:(NSString *)props NS_SWIFT_NAME(engineNative(_:name:method:props:));
 - (double)engineNativeModule:(NSString *)name hash:(NSString *)hash NS_SWIFT_NAME(engineNativeModule(_:hash:));
 - (void)engineSetEnv:(NSDictionary<NSString *, NSNumber *> *)env;
 - (void)engineSend:(NSString *)text;
@@ -142,8 +138,6 @@ NS_SWIFT_UI_ACTOR
                          object:(double)object
                           bytes:(const void *_Nullable)bytes
                          length:(size_t)length NS_SWIFT_NAME(emitNative(_:object:bytes:length:));
-- (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail
-    NS_SWIFT_NAME(nativeEvent(_:type:detail:));
 - (nullable NSString *)input:(uint32_t)target value:(NSString *)value marked:(NSRange)marked
     NS_SWIFT_NAME(input(_:value:marked:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));

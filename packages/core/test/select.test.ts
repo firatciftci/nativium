@@ -30,21 +30,13 @@ it("opens a native picker on tap and fires input then change for a pick", async 
   const [menu] = app.surfaces();
   expect(menu?.props.mode).toBe("picker");
   expect(menu?.items).toEqual([
-    { kind: "radio", id: "0", title: "Apple", checked: false, disabled: false },
-    { kind: "radio", id: "1", title: "Pear", checked: true, disabled: false },
+    { kind: "radio", id: "0", title: "Apple", checked: false },
+    { kind: "radio", id: "1", title: "Pear", checked: true },
     { kind: "radio", id: "2", title: "Fig", checked: false, disabled: true },
     {
       kind: "section",
       title: "Citrus",
-      children: [
-        {
-          kind: "radio",
-          id: "3",
-          title: "Lime",
-          checked: false,
-          disabled: false,
-        },
-      ],
+      children: [{ kind: "radio", id: "3", title: "Lime", checked: false }],
     },
     {
       kind: "section",

@@ -65,7 +65,6 @@ private let measureView: SnMeasureView = {
   private lazy var swipe = BackSwipe(owner: self) { [unowned self] animated in engine?.back(animated) ?? false }
   let transport = Transport()
   private var renderer: Renderer!
-  private lazy var overlays = Overlays(owner: self)
   private let modules = NativeModules()
   private(set) lazy var accessibility = Accessibility(
     core: { [unowned self] in core }, commit: { [unowned self] in if isEvaluated { render() } },
@@ -148,7 +147,7 @@ private let measureView: SnMeasureView = {
     addSubview(selectionOverlay)
     selectionOverlay.module = { [unowned self] in modules.instance(EditorHost.self) }
     contentEditor.module = selectionOverlay.module
-    selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
+    selectionOverlay.presenter = { [unowned self] in presenter() }
     touches.ignores = { [unowned self] touch in selectionOverlay.handle(at: touch.location(in: selectionOverlay)) != nil }
     longPress.cancelsTouchesInView = false
     longPress.delegate = self
@@ -275,7 +274,6 @@ private let measureView: SnMeasureView = {
     transport.cancelAll()
     sweep?.stop()
     sweep = nil
-    overlays.reset()
     modules.reset()
     engine = nil
     sn_core_free(core)
@@ -533,7 +531,8 @@ private let measureView: SnMeasureView = {
       focusKeepingSelection(control)
     }
     for surface in embeddedSurfaces.objectEnumerator()?.allObjects ?? [] { (surface as? NativeSurface)?.rendered() }
-    if overlays.didRender() || loadWanted() { render() }
+    modules.frame()
+    if loadWanted() { render() }
     accessibility.refresh()
     if sn_core_animating(core) { engine?.wake() }
   }
@@ -560,7 +559,7 @@ private let measureView: SnMeasureView = {
   }
 
   func surfaceContainer(_ id: UInt32) -> UIView? {
-    overlays.container(id) ?? embeddedSurfaces.object(forKey: NSNumber(value: id))
+    embeddedSurfaces.object(forKey: NSNumber(value: id))
   }
 
   func surface(for id: UInt32) -> NativeSurface {
@@ -608,10 +607,6 @@ private let measureView: SnMeasureView = {
     if button.superview !== self { addSubview(button) }
     button.frame = view.convert(view.bounds, to: self)
     return true
-  }
-
-  func nativeEvent(_ handle: Double, type: String, detail: String) -> String {
-    engine?.nativeEvent(handle, type: type, detail: detail) ?? ""
   }
 
   func hit(at point: CGPoint, surface: UInt32) -> UInt32 {
@@ -854,7 +849,7 @@ private let measureView: SnMeasureView = {
     let offset = scroller.position
     setScroll(scroller.nodeID, x: offset.x, y: offset.y)
     renderer.scrolled(scroller)
-    overlays.follow()
+    modules.frame()
     let position = reportable(scroller)
     guard reported[scroller.nodeID] != position else { return }
     reported[scroller.nodeID] = position
@@ -963,7 +958,9 @@ private let measureView: SnMeasureView = {
   }
 
   func presenter() -> UIViewController? {
-    overlays.presenter()
+    var top = window?.rootViewController
+    while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+    return top
   }
 
   func textControl(_ node: UInt32) -> (any TextControl)? {
@@ -981,7 +978,7 @@ private let measureView: SnMeasureView = {
   @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
     guard gesture.state == .began else { return }
     let point = gesture.location(in: self)
-    modules.instance(EditorHost.self)?.emitPress(Press(x: point.x, y: point.y, claimed: overlays.claims(point)))
+    modules.instance(EditorHost.self)?.emitPress(Press(x: point.x, y: point.y, claimed: claimsContextMenu(at: point)))
   }
 
   public func gestureRecognizer(
@@ -1024,8 +1021,21 @@ private let measureView: SnMeasureView = {
     }
   }
 
-  func escape(_ surface: UInt32) -> Bool {
-    overlays.escape(surface)
+  private func claimsContextMenu(at point: CGPoint) -> Bool {
+    var view = hitTest(point, with: nil)
+    while let current = view {
+      if !(current is UIControl) {
+        for case let interaction as UIContextMenuInteraction in current.interactions {
+          let location = convert(point, to: current)
+          if interaction.delegate?.contextMenuInteraction(interaction, configurationForMenuAtLocation: location) != nil {
+            return true
+          }
+        }
+      }
+      if current === self { break }
+      view = current.superview
+    }
+    return false
   }
 
   public func engineReader() -> String {
@@ -1256,7 +1266,7 @@ private let measureView: SnMeasureView = {
     let format = UIGraphicsImageRendererFormat(for: traitCollection)
     format.preferredRange = .standard
     let png = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { context in
-      if let window, overlays.isPresenting {
+      if let window, window.rootViewController?.presentedViewController != nil {
         let origin = convert(CGPoint.zero, to: window)
         let frame = CGRect(origin: CGPoint(x: -origin.x, y: -origin.y), size: window.bounds.size)
         let windows = (window.windowScene?.windows ?? [window]).filter { !$0.isHidden }
@@ -1272,10 +1282,6 @@ private let measureView: SnMeasureView = {
 
   public func engineNativeModule(_ name: String, hash: String) -> Double {
     modules.bind(name, hash: hash)
-  }
-
-  public func engineNative(_ handle: Double, name: String, method: String, props: String) -> String {
-    overlays.call(handle, name: name, method: method, props: props)
   }
 
   func embed(_ node: UInt32) {

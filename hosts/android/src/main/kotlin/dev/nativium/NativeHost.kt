@@ -19,6 +19,9 @@ import android.widget.EditText
 import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
 import java.io.File
+import java.lang.ref.PhantomReference
+import java.lang.ref.Reference
+import java.lang.ref.ReferenceQueue
 import java.nio.ByteBuffer
 import org.json.JSONObject
 
@@ -44,11 +47,14 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private val pressure = object : ComponentCallbacks2 {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
-      if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) purge()
+      when {
+        level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> purge(true)
+        level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> purge(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+      }
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onLowMemory() = purge()
+    override fun onLowMemory() = purge(true)
 
     override fun onConfigurationChanged(newConfig: Configuration) = Unit
   }
@@ -57,7 +63,19 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     view.context.applicationContext.registerComponentCallbacks(pressure)
   }
 
-  private fun purge() { if (handle != 0L) nativePurge(handle) }
+  private fun purge(isCritical: Boolean) {
+    if (handle == 0L) return
+    Clients.relieve(isCritical)
+    nativePurge(handle)
+    Thread({
+      val queue = ReferenceQueue<Any>()
+      val sentinel = PhantomReference(Any(), queue)
+      Runtime.getRuntime().gc()
+      queue.remove(COLLECTED_WAIT_MS)
+      Reference.reachabilityFence(sentinel)
+      nativeReturnFreed()
+    }, "nativium-purge").start()
+  }
   private val modules = NativeModules(view, this)
 
   fun nativeBind(name: String, hash: String): Int = modules.bind(name, hash)
@@ -223,7 +241,6 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun surface(id: Int, width: Float, insets: FloatArray?) { if (handle != 0L) nativeSurface(handle, id, width, insets) }
 
-  fun event(id: Int, type: String, detail: String): String = if (handle == 0L) "" else nativeEvent(handle, id, type, detail)
 
   fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
 
@@ -450,9 +467,6 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   fun drag(x: Float, y: Float, toX: Float, toY: Float, duration: Double, surface: Int) =
     view.drag(x, y, toX, toY, duration, surface)
 
-  fun overlay(id: Int, name: String, method: String, props: String): String =
-    view.overlays.call(id, name, method, props)
-
   fun sweep(id: Int, dy: Float, duration: Double) =
     view.sweep(id, dy, duration) { result -> if (handle != 0L) nativeSwept(handle, result) }
 
@@ -622,6 +636,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
   private external fun nativePurge(handle: Long)
+  private external fun nativeReturnFreed()
   private external fun nativeSetImage(handle: Long, url: String, width: Int, height: Int, pixels: ByteArray?)
   private external fun nativeBackground(handle: Long, id: Int, url: String, width: Float, height: Float)
 
@@ -678,7 +693,6 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeSnap(handle: Long, id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray?
   private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
-  private external fun nativeEvent(handle: Long, id: Int, type: String, detail: String): String
   private external fun nativeDeliverSpec(
     handle: Long,
     isStream: Boolean,
@@ -762,6 +776,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     private val AGENT_DOMAINS = listOf("Debugger.", "Profiler.", "HeapProfiler.")
     private const val BLOCKED = 1
     private const val VIOLATED = 2
+    private const val COLLECTED_WAIT_MS = 1000L
 
     init {
       if (!NativeLoader.isInitialized()) NativeLoader.init(SystemDelegate())

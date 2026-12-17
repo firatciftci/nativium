@@ -4,10 +4,12 @@ import UIKit
 public final class NativeSurface: UIView {
   let surface: UInt32
   private unowned let owner: NativiumView
-  private let isEmbedded: Bool
+  private var isEmbedded: Bool
+  private var isLaidOut = false
   private var laidWidth: CGFloat = -1
   private var contentHeight: CGFloat = 0
   public var onResize: (() -> Void)?
+  public var onEscape: (() -> Bool)?
   private let touches = TouchRecognizer()
   private var pressed: UInt32?
 
@@ -39,6 +41,29 @@ public final class NativeSurface: UIView {
     fatalError("init(coder:) is not supported")
   }
 
+  public var contentSize: CGSize {
+    owner.size(surface) ?? .zero
+  }
+
+  public var canvasColor: UIColor? {
+    owner.background(surface)
+  }
+
+  public func layOut(width: CGFloat, insets: UIEdgeInsets = .zero) {
+    isEmbedded = false
+    isLaidOut = true
+    owner.setSurface(
+      surface, width: width, insets: [Float(insets.top), Float(insets.right), Float(insets.bottom), Float(insets.left)])
+    owner.attachSurface(surface)
+    owner.scheduleRender()
+  }
+
+  public func detach() {
+    isLaidOut = false
+    owner.detachSurface(surface)
+    owner.setSurface(surface, width: -1, insets: nil)
+  }
+
   override public var intrinsicContentSize: CGSize {
     isEmbedded ? CGSize(width: UIView.noIntrinsicMetric, height: contentHeight) : super.intrinsicContentSize
   }
@@ -67,6 +92,7 @@ public final class NativeSurface: UIView {
   }
 
   func rendered() {
+    if isLaidOut { owner.attachSurface(surface) }
     guard isEmbedded, let height = owner.size(surface)?.height, abs(height - contentHeight) > 0.5 else { return }
     contentHeight = height
     invalidateIntrinsicContentSize()
@@ -90,6 +116,6 @@ public final class NativeSurface: UIView {
   }
 
   override public func accessibilityPerformEscape() -> Bool {
-    owner.escape(surface)
+    onEscape?() ?? false
   }
 }

@@ -296,7 +296,7 @@ final class GaugeViewModule: GaugeSpec {
   init() {}
 }
 
-final class GaugeInstance: NativeObject, GaugeInstanceSpec {
+final class GaugeInstance: NativeObject, GaugeInstanceSpec, NativeViewInstance {
   private let node: Int
   @MainActor private static var pool: Array<(GaugeObservableProps, HostingView<GaugeContent>)> = []
   private var model: GaugeObservableProps?

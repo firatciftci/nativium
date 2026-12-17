@@ -13,6 +13,7 @@ import dev.nativium.NativeReader
 import dev.nativium.NativeRecord
 import dev.nativium.NativeResult
 import dev.nativium.NativeSurface
+import dev.nativium.NativeViewInstance
 import dev.nativium.NativeWriter
 import dev.nativium.nativeEnum
 import kotlinx.coroutines.flow.Flow
@@ -221,7 +222,7 @@ interface GaugeViewSpec {
 
 class GaugeViewModule : GaugeSpec()
 
-class GaugeInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: GaugeProps) : GaugeInstanceSpec() {
+class GaugeInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: GaugeProps) : GaugeInstanceSpec(), NativeViewInstance {
   private val events = GaugeEvents(this)
   private var view: GaugeView? = null
 

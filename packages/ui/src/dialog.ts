@@ -1,5 +1,5 @@
 import { present } from "#present";
-import type { Overlay, Presented } from "./present/overlay.ts";
+import type { Overlay, OverlayProps, Presented } from "./present/overlay.ts";
 import { adopt, Base, BOX, define, forward, upgrade } from "./element.ts";
 
 const STYLE = `
@@ -98,6 +98,7 @@ export class NvDialog extends Base {
   #overlay(): Overlay {
     return {
       name: this.kind,
+      host: this,
       surface: this.dialog,
       props: () => this.props(),
       request: (reason) => this.request(reason),
@@ -105,7 +106,9 @@ export class NvDialog extends Base {
         this.#presented = null;
         if (this.dialog.open) this.dialog.close();
       },
-      event: (type, detail) => this.nativeEvent(type, detail),
+      detent: (index) => {
+        this.snapped(index);
+      },
     };
   }
 
@@ -285,16 +288,11 @@ export class NvDialog extends Base {
     return true;
   }
 
-  protected props(): Record<string, unknown> {
+  protected props(): OverlayProps {
     return {};
   }
 
-  protected nativeEvent(
-    _type: string,
-    _detail: Record<string, unknown>,
-  ): unknown {
-    return null;
-  }
+  protected snapped(_index: number): void {}
 
   protected updated(): void {
     this.#presented?.update();

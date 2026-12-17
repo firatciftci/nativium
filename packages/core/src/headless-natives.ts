@@ -1,11 +1,11 @@
 import type { HeadlessFrame } from "./headless-frames.ts";
 import type { HeadlessStub } from "./headless-web-natives.ts";
-import type { Host } from "./host.ts";
 import type { MenuEntry } from "./native-types.ts";
 import type {
   Descriptor,
   HeadlessNatives as SpecNatives,
 } from "./native/types.ts";
+import type { MenuItem, MenuReply } from "./web/menu.native.ts";
 import { FrameStub } from "./headless-frames.ts";
 import { HeadlessMedia } from "./headless-media.ts";
 import { webStub } from "./headless-web-natives.ts";
@@ -24,9 +24,59 @@ export type HeadlessSurface = {
   readonly items: Array<MenuEntry> | null;
 };
 
+type Emit = (type: string, detail: unknown) => unknown;
+
 type Surface = {
   -readonly [Key in keyof HeadlessSurface]: HeadlessSurface[Key];
-} & { readonly handle: number };
+} & { readonly handle: number; readonly emit: Emit };
+
+const PRESENTERS = new Set(["NvDialog", "NvPopover", "sn.menu"]);
+
+function container(item: MenuItem, children: Array<MenuEntry>): MenuEntry {
+  return item.kind === "section"
+    ? {
+        kind: "section",
+        ...(item.title !== "" && { title: item.title }),
+        children,
+      }
+    : {
+        kind: "submenu",
+        id: item.id,
+        title: item.title,
+        ...(item.disabled && { disabled: true }),
+        ...(item.icon != null && { icon: item.icon }),
+        children,
+      };
+}
+
+function leaf(item: MenuItem): MenuEntry {
+  return {
+    kind:
+      item.kind === "checkbox" || item.kind === "radio" ? item.kind : "item",
+    id: item.id,
+    title: item.title,
+    ...(item.disabled && { disabled: true }),
+    ...(item.destructive && { destructive: true }),
+    ...(item.kind !== "item" && { checked: item.checked }),
+    ...(item.shortcut !== "" && { shortcut: item.shortcut }),
+    ...(item.icon != null && { icon: item.icon }),
+  };
+}
+
+function nest(items: Array<MenuItem>): Array<MenuEntry> {
+  const lists = new Map<number, Array<MenuEntry>>([[-1, []]]);
+  for (const [index, item] of items.entries()) {
+    const list = lists.get(item.parent) ?? [];
+    if (item.kind !== "section" && item.kind !== "submenu") {
+      list.push(leaf(item));
+      continue;
+    }
+    const children: Array<MenuEntry> = [];
+    lists.set(index, children);
+    list.push(container(item, children));
+  }
+  return lists.get(-1) ?? [];
+}
 
 export type HeadlessView = {
   readonly name: string;
@@ -123,7 +173,7 @@ type HeadlessElements = {
 export class HeadlessNatives implements HeadlessNativeTools {
   private readonly core: SurfaceCore;
   private readonly screen: () => Screen;
-  private host: Host | null = null;
+  private handles = 0;
   private readonly elements: HeadlessElements | undefined;
   private readonly stubs = new Map<string, HeadlessStub>();
   private readonly viewStubs = new Map<string, HeadlessStub>();
@@ -287,6 +337,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
       return frame;
     }
     if (name === "sn.media") return new HeadlessMedia(node, props, emit);
+    if (PRESENTERS.has(name)) return this.presenter(name, props, emit);
     const view = this.descriptors.get(name)?.view;
     return this.specView(name, view?.methods ?? [], args);
   }
@@ -339,75 +390,75 @@ export class HeadlessNatives implements HeadlessNativeTools {
     return created;
   }
 
-  private create(handle: number, name: string, props: Props): void {
-    const created: Surface = {
-      handle,
-      name,
-      props,
-      phase: name === "menu" ? "idle" : "presenting",
-      items: null,
+  private nodeOf(value: unknown): number | null {
+    if (!(value instanceof Object)) return null;
+    return this.elements?.idOf(value as Element) ?? null;
+  }
+
+  private shown(name: string, props: Props): { name: string; props: Props } {
+    return {
+      name:
+        name === "sn.menu"
+          ? "menu"
+          : name === "NvPopover"
+            ? "popover"
+            : String(props.kind),
+      props: {
+        ...props,
+        surface: this.nodeOf(props.content),
+        anchor: this.nodeOf(props.anchor),
+      },
     };
-    this.views.set(handle, created);
-    this.place(created);
+  }
+
+  private presenter(name: string, props: Props, emit: Emit): object {
+    this.handles += 1;
+    const view: Surface = {
+      handle: this.handles,
+      ...this.shown(name, props),
+      phase: name === "sn.menu" ? "idle" : "presenting",
+      items: null,
+      emit,
+    };
+    this.views.set(view.handle, view);
+    return {
+      update: (_: number, next: Props) => {
+        Object.assign(view, this.shown(name, next));
+        this.place(view);
+        return { width: 0, height: 0 };
+      },
+      close: () => {
+        this.close(view);
+      },
+      dismiss: () => {
+        if (view.phase !== "idle") view.phase = "dismissing";
+      },
+      userDismiss: (reason: string) => this.dismiss(view.handle, reason),
+      show: (items: Array<MenuItem>) => {
+        view.items = nest(items);
+        if (view.phase !== "idle") return;
+        view.phase = "presented";
+        this.raise(view);
+      },
+      userOpen: () => {
+        this.open(view.handle);
+      },
+      userSelect: (id: string, title: string) => {
+        if (id === "") this.selectTitle(view.handle, title);
+        else this.select(view.handle, id);
+      },
+    };
+  }
+
+  private close(view: Surface): void {
+    this.views.delete(view.handle);
+    const surface = this.surfaceOf(view);
+    if (surface != null) this.core.setSurface(surface, null, null);
   }
 
   private raise(view: Surface): void {
     this.views.delete(view.handle);
     this.views.set(view.handle, view);
-  }
-
-  private change(view: Surface, method: string, props: Props): void {
-    switch (method) {
-      case "update": {
-        view.props = { ...view.props, ...props };
-        this.place(view);
-        break;
-      }
-      case "present": {
-        view.items =
-          (props.items as Array<MenuEntry> | undefined) ?? view.items;
-        if (view.phase === "idle") {
-          view.phase = "presented";
-          this.raise(view);
-        }
-        break;
-      }
-      case "dismiss": {
-        if (view.phase !== "idle") view.phase = "dismissing";
-        break;
-      }
-      case "destroy": {
-        this.views.delete(view.handle);
-        const surface = this.surfaceOf(view);
-        if (surface != null) this.core.setSurface(surface, null, null);
-        break;
-      }
-      default: {
-        break;
-      }
-    }
-  }
-
-  private user(view: Surface, method: string, props: Props): string {
-    switch (method) {
-      case "user-dismiss": {
-        return String(
-          this.dismiss(view.handle, String(props.reason ?? "outside")),
-        );
-      }
-      case "user-select": {
-        if (typeof props.id === "string") this.select(view.handle, props.id);
-        else this.selectTitle(view.handle, String(props.title ?? ""));
-        return "";
-      }
-      case "user-open": {
-        this.open(view.handle);
-        return "";
-      }
-      default: {
-        return "";
-      }
-    }
   }
 
   private surfaceOf(view: Surface): number | null {
@@ -435,8 +486,8 @@ export class HeadlessNatives implements HeadlessNativeTools {
     }
   }
 
-  send(handle: number, type: string, detail: Props = {}): string {
-    return this.host?.nativeEvent?.(handle, type, JSON.stringify(detail)) ?? "";
+  closeAll(): void {
+    for (const view of this.views.values()) this.close(view);
   }
 
   isBound(name: string): boolean {
@@ -492,24 +543,6 @@ export class HeadlessNatives implements HeadlessNativeTools {
     throw new Error("the element has no loaded frame");
   }
 
-  call(handle: number, name: string, method: string, json: string): string {
-    if (method === "has") return "true";
-    const props = (json === "" ? {} : JSON.parse(json)) as Props;
-    if (method === "create") {
-      this.create(handle, name, props);
-      return "";
-    }
-    const view = this.views.get(handle);
-    if (view == null) return "";
-    if (method.startsWith("user-")) return this.user(view, method, props);
-    this.change(view, method, props);
-    return "";
-  }
-
-  connect(host: Host): void {
-    this.host = host;
-  }
-
   step(): boolean {
     let isChanged = false;
     for (const view of this.views.values()) {
@@ -519,7 +552,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
       } else if (view.phase === "dismissing") {
         view.phase = "idle";
         isChanged = true;
-        this.send(view.handle, "dismissed");
+        view.emit("dismissed", undefined);
       }
     }
     return isChanged;
@@ -539,7 +572,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
     const view = this.views.get(handle);
     if (view == null || view.phase === "idle") return false;
     const isAllowed =
-      this.send(handle, "dismiss-request", { reason }) !== "false";
+      view.name === "menu" || view.emit("dismissRequest", { reason }) !== false;
     if (isAllowed) view.phase = "dismissing";
     return isAllowed;
   }
@@ -553,20 +586,18 @@ export class HeadlessNatives implements HeadlessNativeTools {
   select(handle: number, id: string): void {
     const view = this.views.get(handle);
     if (view == null) return;
-    const reply = this.send(handle, "select", { id });
-    const selected =
-      reply === ""
-        ? null
-        : (JSON.parse(reply) as { keep?: boolean; items?: Array<MenuEntry> });
-    if (selected?.keep === true) view.items = selected.items ?? view.items;
+    const reply = view.emit("select", { id }) as MenuReply | undefined;
+    if (reply?.keep === true) view.items = nest(reply.items);
     else view.phase = "dismissing";
   }
 
   open(handle: number): void {
     const view = this.views.get(handle);
     if (view == null) return;
-    const items = this.send(handle, "menu-request");
-    view.items = items === "" ? null : (JSON.parse(items) as Array<MenuEntry>);
+    const items = view.emit("request", undefined) as
+      | Array<MenuItem>
+      | undefined;
+    view.items = items == null ? null : nest(items);
     view.phase = "presented";
     this.raise(view);
   }

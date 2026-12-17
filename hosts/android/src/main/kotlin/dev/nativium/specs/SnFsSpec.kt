@@ -13,6 +13,7 @@ import dev.nativium.NativeReader
 import dev.nativium.NativeRecord
 import dev.nativium.NativeResult
 import dev.nativium.NativeSurface
+import dev.nativium.NativeViewInstance
 import dev.nativium.NativeWriter
 import dev.nativium.nativeEnum
 import kotlinx.coroutines.flow.Flow
