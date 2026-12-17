@@ -667,7 +667,7 @@ struct BoxNode {
     part: Part,
     element: Option<NodeId>,
     style_of: NodeId,
-    style: Style,
+    style: Rc<Style>,
     children: Vec<usize>,
     content: Content,
     inline: Option<Box<Inline>>,
@@ -712,12 +712,12 @@ impl BoxNode {
         }
     }
 
-    fn new(element: Option<NodeId>, style_of: NodeId) -> Self {
+    fn new(element: Option<NodeId>, style_of: NodeId, style: Rc<Style>) -> Self {
         Self {
             part: Part::Other,
             element,
             style_of,
-            style: Style::default(),
+            style,
             children: Vec::new(),
             content: Content::Flow,
             inline: None,
@@ -756,6 +756,7 @@ impl BoxNode {
     }
 }
 
+const RECENT_STYLES: usize = 16;
 const DIRTY: u8 = 1;
 const DIRTY_DESCENDANTS: u8 = 2;
 const VACANT: u32 = u32::MAX;
@@ -872,6 +873,8 @@ type ShapePicture = (Option<Rc<crate::mask::Picture>>, Vec<NodeId>);
 pub struct LayoutState {
     pub stats: Stats,
     boxes: Vec<BoxNode>,
+    default_style: Rc<Style>,
+    recent_styles: Vec<Rc<Style>>,
     vacant: Vec<usize>,
     of: NodeVec<u32>,
     root: Option<usize>,
@@ -1265,7 +1268,7 @@ impl LayoutState {
     }
 
     fn alloc(&mut self, element: Option<NodeId>, style_of: NodeId) -> usize {
-        let node = BoxNode::new(element, style_of);
+        let node = BoxNode::new(element, style_of, Rc::clone(&self.default_style));
         match self.vacant.pop() {
             Some(index) => {
                 self.boxes[index] = node;
@@ -1293,7 +1296,8 @@ impl LayoutState {
     }
 
     fn vacate(&mut self, index: usize) {
-        let node = std::mem::replace(&mut self.boxes[index], BoxNode::new(None, HTML));
+        let blank = BoxNode::new(None, HTML, Rc::clone(&self.default_style));
+        let node = std::mem::replace(&mut self.boxes[index], blank);
         if node.emitted > 0 && node.epoch == self.epoch {
             self.dead.extend(node.element);
             self.dead.extend(node.inline_nodes);
@@ -1794,10 +1798,10 @@ impl<'a> Layout<'a> {
             {
                 let viewport = self.state.alloc(None, id);
                 let node = &mut self.state.boxes[viewport];
-                node.style = Style {
+                node.style = Rc::new(Style {
                     display: TaffyDisplay::Block,
                     ..Style::default()
-                };
+                });
                 node.children = vec![inner];
                 children.push(viewport);
             }
@@ -1851,7 +1855,22 @@ impl<'a> Layout<'a> {
         node.part = part;
         node.element = Some(id);
         node.style_of = id;
-        node.style = node_style;
+        node.style = match self
+            .state
+            .recent_styles
+            .iter()
+            .find(|shared| ***shared == node_style)
+        {
+            Some(shared) => Rc::clone(shared),
+            None => {
+                let shared = Rc::new(node_style);
+                if self.state.recent_styles.len() == RECENT_STYLES {
+                    self.state.recent_styles.remove(0);
+                }
+                self.state.recent_styles.push(Rc::clone(&shared));
+                shared
+            }
+        };
         node.holds = holds_fixed(style);
         node.children = children;
         node.content = content;
@@ -1914,7 +1933,7 @@ impl<'a> Layout<'a> {
             height: (size.height - top - style.border(2) - style.padding[2].resolve(size.width))
                 .max(0.0),
         };
-        self.state.boxes[viewport].style.size = Size {
+        Rc::make_mut(&mut self.state.boxes[viewport].style).size = Size {
             width: length(known.width),
             height: length(known.height),
         };
@@ -1973,7 +1992,7 @@ impl<'a> Layout<'a> {
             } else {
                 lpa(style.margin[2])
             };
-            let margin = &mut self.state.boxes[b].style.margin;
+            let margin = &mut Rc::make_mut(&mut self.state.boxes[b].style).margin;
             if margin.top != top || margin.bottom != bottom {
                 margin.top = top;
                 margin.bottom = bottom;
@@ -2017,7 +2036,7 @@ impl<'a> Layout<'a> {
             };
             let height = Dimension::length(snap(len.px + len.pct / 100.0 * basis));
             if self.state.boxes[b].style.size.height != height {
-                self.state.boxes[b].style.size.height = height;
+                Rc::make_mut(&mut self.state.boxes[b].style).size.height = height;
                 changed.push(b);
             }
         }
@@ -2134,7 +2153,7 @@ impl<'a> Layout<'a> {
             },
         ));
         if self.state.boxes[b].style.min_size.height != min {
-            self.state.boxes[b].style.min_size.height = min;
+            Rc::make_mut(&mut self.state.boxes[b].style).min_size.height = min;
             changed.push(b);
         }
         Some(content)
@@ -2330,14 +2349,14 @@ impl<'a> Layout<'a> {
         let node = &mut self.state.boxes[b];
         node.element = Some(marker);
         node.style_of = marker;
-        node.style = Style {
+        node.style = Rc::new(Style {
             display: TaffyDisplay::Block,
             size: Size {
                 width: width.map_or(Dimension::auto(), length),
                 height: Dimension::auto(),
             },
             ..Style::default()
-        };
+        });
         node.children = owned;
         node.content = Content::Inline;
         node.inline = Some(inline);
@@ -2650,7 +2669,7 @@ impl<'a> Layout<'a> {
         let b = self.state.alloc(None, style_of);
         let rtl = self.style(style_of).is_some_and(|style| style.rtl);
         let node = &mut self.state.boxes[b];
-        node.style = Style {
+        node.style = Rc::new(Style {
             display: TaffyDisplay::Block,
             direction: if rtl {
                 taffy::Direction::Rtl
@@ -2658,7 +2677,7 @@ impl<'a> Layout<'a> {
                 taffy::Direction::Ltr
             },
             ..Style::default()
-        };
+        });
         node.children = owned;
         node.content = Content::Inline;
         node.floats = !inline.floats.is_empty();
@@ -2695,7 +2714,7 @@ impl<'a> Layout<'a> {
             for &child in &children[start..] {
                 let node = &mut self.state.boxes[child];
                 if node.element.is_none() {
-                    legacy_item(0.0, &mut node.style);
+                    legacy_item(0.0, Rc::make_mut(&mut node.style));
                 }
             }
             children[start..].sort_by_key(|&child| {
@@ -2786,7 +2805,7 @@ impl<'a> Layout<'a> {
         let b = self.state.alloc(None, owner);
         let rtl = self.style(owner).is_some_and(|style| style.rtl);
         let node = &mut self.state.boxes[b];
-        node.style = Style {
+        node.style = Rc::new(Style {
             display: if matches!(part, Part::Table | Part::Cell) {
                 TaffyDisplay::FlowRoot
             } else {
@@ -2799,7 +2818,7 @@ impl<'a> Layout<'a> {
                 taffy::Direction::Ltr
             },
             ..Style::default()
-        };
+        });
         node.part = part;
         node.children = children;
         node.content = if part == Part::Table {
@@ -2977,7 +2996,7 @@ impl<'a> Layout<'a> {
     }
 
     fn compute_replaced(&mut self, b: usize, inputs: LayoutInput) -> LayoutOutput {
-        let style = std::mem::take(&mut self.state.boxes[b].style);
+        let style = Rc::clone(&self.state.boxes[b].style);
         let content = self.state.boxes[b].content;
         let natural = self.state.boxes[b].natural.unwrap_or((0.0, 0.0));
         let element_style = self.state.boxes[b]
@@ -3046,7 +3065,7 @@ impl<'a> Layout<'a> {
             }
         }
         let mut output =
-            taffy::compute_leaf_layout(inputs, &style, resolve_calc, |known, available| {
+            taffy::compute_leaf_layout(inputs, &*style, resolve_calc, |known, available| {
                 match (content, element_style) {
                     (Content::Control(sizing), Some(element_style)) => {
                         let size = self.intrinsic_control(sizing, element_style, known.width);
@@ -3598,7 +3617,7 @@ impl<'a> Layout<'a> {
                 run_mode: RunMode::ComputeSize,
                 ..inputs
             },
-            &node.style,
+            &*node.style,
             resolve_calc,
             |_, _| Size {
                 width,
@@ -3673,7 +3692,7 @@ impl<'a> Layout<'a> {
                     .map_or(16.0, |style| style.font_size);
                 taffy::compute_leaf_layout(
                     inputs,
-                    &self.state.boxes[b].style,
+                    &*self.state.boxes[b].style,
                     resolve_calc,
                     |known, available| {
                         let measured = view.and_then(|(measure, id)| {
@@ -4163,14 +4182,14 @@ impl<'a> Layout<'a> {
                 }
             };
             let node = &mut self.state.boxes[root];
-            node.style = Style {
+            node.style = Rc::new(Style {
                 display: TaffyDisplay::Block,
                 size: Size {
                     width: length(width),
                     height: length(height),
                 },
                 ..Style::default()
-            };
+            });
             node.children = vec![html];
             node.cache.clear();
             taffy::compute_root_layout(
@@ -4218,7 +4237,7 @@ impl<'a> Layout<'a> {
                 continue;
             }
             let node = &mut self.state.boxes[viewport];
-            node.style = Style {
+            node.style = Rc::new(Style {
                 display: TaffyDisplay::Flex,
                 flex_direction: taffy::FlexDirection::Column,
                 align_items: if spec.fit {
@@ -4231,7 +4250,7 @@ impl<'a> Layout<'a> {
                     height: Dimension::auto(),
                 },
                 ..Style::default()
-            };
+            });
             node.children = vec![b];
             node.cache.clear();
             taffy::compute_root_layout(

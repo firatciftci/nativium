@@ -1706,7 +1706,7 @@ impl<'a> Layout<'a> {
             left: taffy::LengthPercentage::length(widths[3]),
         };
         if node.style.border != border {
-            node.style.border = border;
+            std::rc::Rc::make_mut(&mut node.style).border = border;
             node.cache.clear();
         }
         if let Some(element) = node.element {
@@ -1724,7 +1724,7 @@ impl<'a> Layout<'a> {
             {
                 let style = super::box_style(style);
                 let node = &mut self.state.boxes[cell.b];
-                node.style.border = style.border;
+                std::rc::Rc::make_mut(&mut node.style).border = style.border;
                 node.cache.clear();
             }
         }
@@ -1902,7 +1902,7 @@ impl<'a> Layout<'a> {
     ) {
         let node = taffy::NodeId::from(b);
         self.clear_hoisted_children(node);
-        let claims = taffy::CoreStyle::is_containing_block(&self.state.boxes[b].style);
+        let claims = taffy::CoreStyle::is_containing_block(&*self.state.boxes[b].style);
         if candidates.is_empty() || !claims.absolute && !claims.fixed {
             return;
         }

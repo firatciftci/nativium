@@ -38,10 +38,10 @@ impl Layout<'_> {
         inline.keep_spaces();
         let base_box = self.state.alloc(None, ruby);
         let node = &mut self.state.boxes[base_box];
-        node.style = Style {
+        node.style = std::rc::Rc::new(Style {
             display: TaffyDisplay::Block,
             ..Style::default()
-        };
+        });
         node.children = owned;
         node.content = Content::Inline;
         node.floats = !inline.floats.is_empty();
@@ -55,10 +55,10 @@ impl Layout<'_> {
         }
         let column = self.state.alloc(None, ruby);
         let node = &mut self.state.boxes[column];
-        node.style = Style {
+        node.style = std::rc::Rc::new(Style {
             display: TaffyDisplay::Block,
             ..Style::default()
-        };
+        });
         node.part = Part::Ruby;
         node.children = children;
         column
