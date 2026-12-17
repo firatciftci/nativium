@@ -1095,73 +1095,73 @@
 - file: scripts/device-a11y.ts
   match: 'app kit: +   > staticText "• Apples" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app kit: +   > staticText "• Bread" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app kit: +   > staticText "• Coffee" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app kit: -   > other "•"'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app kit: +   > staticText "1. enter /" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app kit: -   > other "1"'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app kit: +   > staticText "2. navigating /about" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app kit: -   > other "2"'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app kit: +   > staticText "3. link /about" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app kit: -   > other "3"'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app react: +   > staticText "• Item 1" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app react: -   > other "•"'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
@@ -1251,55 +1251,55 @@
 - file: scripts/device-a11y.ts
   match: 'app solid: +   > staticText "• Item 1" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app solid: +   > staticText "• Item 2" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app solid: -   > other "•"'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app svelte: +   > staticText "• Item 1" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app svelte: +   > staticText "• Item 2" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app svelte: -   > other "•"'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app sveltekit: +   > staticText "• Item 1" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app sveltekit: +   > staticText "• Item 2" [staticText]'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
   match: 'app sveltekit: -   > other "•"'
   kind: known difference
-  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which doesn''t depend on when the tree was built (coordinator decision pending, 2026-12-16).'
+  reason: 'Safari 27.3 stitches a list item''s marker with its text ("• Apples") when it builds the accessibility tree after the list exists, which every Safari page capture shows, including lists built by script before the first capture (markers page). When the list item''s content changes after WebKit built the tree (a framework hydrating or adding items), Safari drops the item''s static text and lists the marker as its own element after the item. Nativium keeps the stitched form, which Safari gives the same markup when it''s parsed and which doesn''t depend on build timing (Known differences: list markers; coordinator decision, 2026-12-16).'
   track: a11y
 
 - file: scripts/device-a11y.ts
