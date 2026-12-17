@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Plural rules from the CLDR that browsers ship
+
+- FormatJS 7.2.1's plural data is CLDR 49, which no browser ships yet. Chromium 159 (ICU 78) and current Chrome on Android use CLDR 48, so the plural table is now compiled from `cldr-core` 48.2.0 with `make-plural-compiler`, at build time in the Vite plugin. Compact exponents and plural ranges still come from FormatJS's data, since the 48-to-49 changes don't touch them. Compiled this way, the table gives the same categories as Chromium 159 in all 444 probes of every locale it supports, and `packages/core/test/intl-pairs.test.ts` compares every CLDR plural locale against Node's ICU 78.
+- CLDR 48 has `cv`, `ie`, `kok`, `kok-Latn`, and `sgs`, so the runtime no longer leaves them out. Only `und` stays out, since Chrome resolves it to the default locale.
+- Chrome 145 on the `sn-android` image still has ICU 77 (CLDR 47), which lacks those five locales and has the old Sicilian ordinals. The table follows current Chrome rather than that image.
+- Safari 27.3 on iOS uses CLDR 48 cardinals but CLDR 49 ordinals (Afrikaans "few" and Spanish "one"), and its Bulgarian ordinals have six categories that neither CLDR version has. Those three ordinals are the only plural differences left on iOS. Apple's newest open-source ICU (ICU-76142.5.1.200) still has the CLDR 46 ordinals, so iOS 27's data comes from an ICU that Apple hasn't published.
+- Prior art checked: make-plural-compiler (ISC), which turns CLDR rules into JavaScript and the cldr-core JSON; Chromium's `third_party/icu` revisions for Chrome 145 and 159; Apple's ICU open source.
+
 ### 2026-12-17: Non-Gregorian calendars per browser
 
 - On iOS a calendar's dates follow Safari, which formats with Apple's ICU data on the device. Chromium's ICU data differs, for example `R6/1/15` against Safari's `R6/01/15` for `ja-JP-u-ca-japanese` with `dateStyle: "short"`, so iOS keeps Safari's output and the headless host and Android keep Chromium's.
@@ -14,6 +22,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `iso8601` is a calendar of its own rather than an alias of `gregory`. iOS reads its patterns from Apple's ICU. Android's ICU formats `iso8601` with Gregorian patterns, so the headless host and Android take the locale's Gregorian names, glue, and zone names, and use the root ISO 8601 patterns that Chromium uses. Those patterns are a table in `intl-data.ts`, read from Chromium 159 for every skeleton the runtime asks for, and they match Chrome 145 on Android. When the time styles use a different hour cycle from the locale's, the runtime ranks every time format, so the hour cycle can be swapped as in Chromium.
 - What remains on iOS: Safari keeps `-u-ca-islamic-rgsa` in `resolvedOptions().locale` while it formats with the Gregorian calendar, and the app drops the extension as ECMA-402 asks. On Android the remaining differences are the ones that Known differences already lists (Chrome's trimmed ICU data for non-Gregorian calendars) and four strings where Android's ICU is newer than Chrome's (the Arabic date-time glue and Thai short weekdays), which Chromium 159 shares with Android.
 - Prior art checked: V8 formats through ICU; Chrome 145 on Android bundles ICU 77-1 (Chromium's `third_party/icu` at the revision in DEPS) with trimmed calendar data, and Chromium 159 ships ICU 78. JavaScriptCore formats through the system libicucore, Apple's ICU 76 line on iOS 26. Hermes's own Intl calls `NSDateFormatter` on iOS and `android.icu` on Android. ICU's root locale defines the ISO 8601 patterns that Chrome uses.
+
 ### 2026-12-17: Native components
 
 - Tier 2 elements render each platform's stock controls (SwiftUI or UIKit on iOS, Compose or Views on Android). Each idea gets one element, with platform attributes where a platform needs them. An element that exists on only one platform says so in its name.

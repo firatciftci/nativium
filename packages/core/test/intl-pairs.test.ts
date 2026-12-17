@@ -1,5 +1,6 @@
 import { INTL_MODULE, intlPolyfills } from "@nativium/vite/internal/intl";
-import { createContext, runInContext, Script } from "node:vm";
+import { createRequire } from "node:module";
+import { createContext, runInContext, runInNewContext, Script } from "node:vm";
 import { build } from "vite";
 import { expect, it } from "vitest";
 import { workerRuntime } from "#script-build";
@@ -276,11 +277,11 @@ it.each(["ios", "android"])(
 it.each([
   [
     "ios",
-    "ba:other:other:ba de-DE:other:one: cv:other:other:cv pt-PT:other:one:pt-PT de:other:one:de-XX zh-CN:other:other:zh-CN de-DE:other:one: de-DE:other:one: ak:one:one:ak ak:one:one:ak",
+    "ba:other:other:ba de-DE:other:one: cv:zero:one:cv pt-PT:other:one:pt-PT de:other:one:de-XX zh-CN:other:other:zh-CN de-DE:other:one: de-DE:other:one: ak:one:one:ak ak:one:one:ak",
   ],
   [
     "android",
-    "de-DE:other:one: ssy:other:one:ssy de-DE:other:one: pt-PT:other:one:pt-PT de:other:one:de-XX zh:other:other:zh-CN de-DE:other:one: de-DE:other:one: de-DE:other:one: ak:one:one:ak",
+    "de-DE:other:one: ssy:other:one:ssy cv:zero:one:cv pt-PT:other:one:pt-PT de:other:one:de-XX zh:other:other:zh-CN de-DE:other:one: de-DE:other:one: de-DE:other:one: ak:one:one:ak",
   ],
 ])(
   "supports PluralRules on %s for the locales its browser does",
@@ -306,3 +307,19 @@ it.each([
   },
   120_000,
 );
+
+it("selects plural categories as Chromium does for every CLDR plural locale", async () => {
+  const load = createRequire(
+    createRequire(import.meta.url).resolve("@nativium/vite/package.json"),
+  );
+  const { supplemental } = load("cldr-core/supplemental/plurals.json") as {
+    supplemental: { "plurals-type-cardinal": Record<string, unknown> };
+  };
+  const locales = Intl.PluralRules.supportedLocalesOf(
+    Object.keys(supplemental["plurals-type-cardinal"]),
+  );
+  const numbers = [0, 1, 2, 3, 5, 7, 11, 21, 101, 1e6, 0.5, 1.5, 2.1];
+  const probe = `${JSON.stringify(locales)}.map((tag) => ["cardinal", "ordinal"].map((type) => { const rules = new Intl.PluralRules(tag, { type }); return [rules.resolvedOptions().pluralCategories.toSorted(), ${JSON.stringify(numbers)}.map((n) => rules.select(n))].join(); }).join(" ")).join("|")`;
+  const window = runtime(await bundle, "android");
+  expect(window(probe)).toBe(runInNewContext(probe, { Intl, JSON }));
+}, 120_000);
