@@ -1,5 +1,5 @@
 diff --git a/polyfill-force.js b/polyfill-force.js
-index cc071ee0963beda9bc97c9c4741c65f89bb7e91a..4ab34c5eb1440c18dc69912818b8214bb1ed84a0 100755
+index cc071ee0963beda9bc97c9c4741c65f89bb7e91a..eb441bd7d2f4b9a311e2f2a0d267ab7877bdec04 100755
 --- a/polyfill-force.js
 +++ b/polyfill-force.js
 @@ -985,13 +985,14 @@ function CanonicalizeTimeZoneName(tz, { zoneNames, uppercaseLinks }) {
@@ -66,3 +66,21 @@ index cc071ee0963beda9bc97c9c4741c65f89bb7e91a..4ab34c5eb1440c18dc69912818b8214b
  	if (!rangePattern) {
  		const parsed = PartitionPattern(dataLocaleData.intervalFormatFallback);
  		const patternParts = [];
+@@ -2562,7 +2568,7 @@ function BestFitFormatMatcher(options, formats, supplementalFormat) {
+ 		if (!requestedValue) continue;
+ 		if (prop === "month" && isNumericType(skeletonValue) && isNumericType(requestedValue) && !isNumericType(patternValue)) continue;
+ 		if (isNumericType(patternValue) && !isNumericType(requestedValue)) continue;
+-		if (skeletonValue === requestedValue) continue;
++		if (skeletonValue === requestedValue && (prop !== "era" || patternValue === requestedValue)) continue;
+ 		patternFormat[prop] = requestedValue;
+ 	}
+ 	patternFormat.pattern = skeletonFormat.pattern;
+@@ -2855,7 +2861,7 @@ function InitializeDateTimeFormat(dtf, locales, opts, { getInternalSlots, availa
+ 	internalSlots.dataLocale = dataLocale;
+ 	const rootLocaleData = r.localeData;
+ 	invariant(!!rootLocaleData, `Missing locale data for ${dataLocale}`);
+-	const resolvedHourCycle = resolveHourCycle(r.hc, rootLocaleData, hour12);
++	const resolvedHourCycle = resolveHourCycle(r.hc, calendarLocaleData$1(rootLocaleData, calendar), hour12);
+ 	const uses12HourCycle = resolvedHourCycle === "h11" || resolvedHourCycle === "h12";
+ 	let { timeZone } = options;
+ 	if (timeZone !== void 0) {

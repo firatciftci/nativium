@@ -23,6 +23,7 @@ import {
   formatsOf,
   HOSTED,
   isCyclic,
+  isoFacts,
   pluralEntry,
   ranksFor,
   requestOf,
@@ -322,11 +323,20 @@ function listZones(zones: Array<string>): void {
   });
 }
 
-function canonicalZones(installed: object, ids: Record<string, string>): void {
+const SAFARI_CALENDARS: Record<string, string> = { islamic: "islamic-tbla" };
+
+function calendarFor(key: string): string {
+  return (isSafari() ? SAFARI_CALENDARS[key] : undefined) ?? key;
+}
+
+function canonicalOptions(
+  installed: object,
+  ids: Record<string, string>,
+): void {
   const prototype = Reflect.get(installed, "prototype") as object;
   const resolve = Reflect.get(prototype, "resolvedOptions") as (
     this: object,
-  ) => { timeZone?: string };
+  ) => { timeZone?: string; calendar?: string };
   Object.defineProperty(prototype, "resolvedOptions", {
     configurable: true,
     writable: true,
@@ -336,6 +346,8 @@ function canonicalZones(installed: object, ids: Record<string, string>): void {
       const zone = options.timeZone ?? "";
       const id = Object.hasOwn(ids, zone) ? ids[zone] : undefined;
       if (id != null) options.timeZone = id;
+      if (options.calendar != null)
+        options.calendar = calendarFor(options.calendar);
       return options;
     },
   });
@@ -459,12 +471,16 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
 
   const calendars = new Set<string>();
 
-  const addCalendar = (call: Call, type: string): void => {
-    if (calendars.has(type)) return;
-    calendars.add(type);
+  const addCalendar = (
+    call: Call,
+    type: string,
+    key = calendarKey(type),
+  ): void => {
+    if (calendars.has(key)) return;
+    calendars.add(key);
     const days = new Map<number, CalendarDay>();
     constructorOf("DateTimeFormat").__addCalendarData?.({
-      calendar: calendarKey(type),
+      calendar: key,
       dateFromTime: (time: number): CalendarDay => {
         const day = Math.floor(time / 86_400_000);
         let date = days.get(day);
@@ -553,6 +569,7 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
         return hostFacts(call, name, tag, type);
       },
       days: registerDays,
+      isSafari: isSafari(),
     });
   };
 
@@ -722,8 +739,7 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
     }
     const key = typeof option === "string" ? option.toLowerCase() : fromTag;
     const call = host()?.intlData;
-    if (key == null || key === "gregory" || key === "iso8601" || call == null)
-      return;
+    if (key == null || key === "gregory" || call == null) return;
     const tag = dateTag(locales);
     const entry = dates.get(tag);
     if (
@@ -733,14 +749,22 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
     )
       return;
     requested.add(`${tag} ${key}`);
-    const type = calendarType(key);
-    const facts = hostFacts(call, "DateTimeFormat", tag, type);
+    const type = calendarType(calendarFor(key));
+    const isIso = key === "iso8601" && !isSafari();
+    const facts = hostFacts(
+      call,
+      "DateTimeFormat",
+      tag,
+      isIso ? undefined : type,
+    );
     if (facts == null) return;
-    addCalendar(call, type);
+    addCalendar(call, type, key);
     const patch = calendarPatch(
-      facts,
+      isIso ? isoFacts(facts) : facts,
       registerDays,
-      type === "japanese" && tag.split("-", 1)[0] === "ja",
+      type,
+      tag,
+      isSafari(),
     );
     entry.sources.set(key, patch.formats);
     entry.patches.set(key, patch.data);
@@ -865,7 +889,7 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
         ]);
     }
     Reflect.set(installed, "tzData", zones);
-    canonicalZones(installed, loaded().tables.zoneIds);
+    canonicalOptions(installed, loaded().tables.zoneIds);
   };
 
   const adjust = (
