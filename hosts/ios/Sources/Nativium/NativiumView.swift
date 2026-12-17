@@ -68,7 +68,8 @@ private let measureView: SnMeasureView = {
   private lazy var overlays = Overlays(owner: self)
   private let modules = NativeModules()
   private(set) lazy var accessibility = Accessibility(
-    core: { [unowned self] in core }, engine: { [unowned self] in engine },
+    core: { [unowned self] in core }, commit: { [unowned self] in if isEvaluated { render() } },
+    engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
     keep: { [unowned self] in renderer.keep($0) },
     embedded: { [unowned self] in embedded($0) },
@@ -382,18 +383,9 @@ private let measureView: SnMeasureView = {
   }
 
   func svgImage(_ id: UInt32, size: CGSize) -> UIImage? {
-    SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
-  }
-
-  func paint(_ id: UInt32, _ raw: SnPaint, key: UInt64) -> Effects {
-    Effects(raw, key: key) { [weak self] index, rect, pixels in
-      guard let self, !rect.isNull else { return }
-      pixels.withBytes { bytes, width, height in
-        _ = sn_core_svg_filter(
-          self.core, id, UInt32(index), Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height),
-          width, height, bytes)
-      }
-    }
+    guard let image = sn_core_svg_image(core, id, Float(size.width), Float(size.height)) else { return nil }
+    defer { sn_svg_image_free(image) }
+    return SvgDrawing(sn_svg_image_svg(image)).image(size: size)
   }
 
   func setImage(_ source: String, _ image: CGImage) {
@@ -508,6 +500,7 @@ private let measureView: SnMeasureView = {
         window?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
       }
     }
+    accessibility.take(commit)
     if let id = pendingFocus, let control = renderer.view(id)?.control {
       pendingFocus = nil
       focusKeepingSelection(control)
@@ -550,10 +543,8 @@ private let measureView: SnMeasureView = {
     }
   }
 
-  func rect(_ id: UInt32) -> CGRect? {
-    var values: Array<Float> = [0, 0, 0, 0]
-    guard sn_core_rect(core, id, &values) else { return nil }
-    return CGRect(x: CGFloat(values[0]), y: CGFloat(values[1]), width: CGFloat(values[2]), height: CGFloat(values[3]))
+  func size(_ id: UInt32) -> CGSize? {
+    renderer.node(id)?.frame.size
   }
 
   func attachSurface(_ id: UInt32) {
@@ -567,11 +558,6 @@ private let measureView: SnMeasureView = {
   func background(_ id: UInt32) -> UIColor? {
     guard let color = renderer.node(id)?.background, color.a > 0 else { return nil }
     return UIColor(snColor: color)
-  }
-
-  func computedBackground(_ id: UInt32) -> UIColor? {
-    let color = sn_core_background_color(core, id)
-    return color.a > 0 ? UIColor(snColor: color) : nil
   }
 
   func nodeView(_ id: UInt32) -> NodeView? {
@@ -831,7 +817,6 @@ private let measureView: SnMeasureView = {
     let offset = scroller.position
     engine?.setScroll(scroller.nodeID, x: offset.x, y: offset.y)
     renderer.scrolled(scroller)
-    accessibility.scrolled()
     overlays.follow()
     let position = reportable(scroller)
     guard reported[scroller.nodeID] != position else { return }
