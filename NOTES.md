@@ -136,6 +136,14 @@ Startup doesn't depend on how the Java code is compiled. On `sn-android-2`, with
 
 We didn't take the per-app startup profile (`src/main/baselineProfiles/startup-prof.txt`). With it, R8 lays out the dex for startup and splits it in two, which makes the counter's dex 2.11 MB to 2.28 MB. Startup didn't change on `sn-android` (three rounds of five launches each for the counter and the feed).
 
+### 2026-12-17: Long tasks on Android, per thread
+
+We profiled a release build of `tools/long-tasks` on `sn-android` with simpleperf (`-e cpu-clock -g`, 4,000 samples a second, three rounds of each action). Symbols come from the unstripped `libhermesvm.so` and `libnativium.so`, with the same build IDs as the ones in the APK. The earlier comparison with Chrome used the process's CPU time from `/proc`, which includes the RenderThread. On this emulator the RenderThread does most of the work: about 1.9 seconds of CPU per route change and about 435 ms per dialog open. Chrome's numbers count only its main thread, so the earlier ratios (2.6 times on the route, 4.4 times on the list, and 1.8 times on the dialog) overstated our side.
+
+Counted the same way as Chrome, our UI thread spends about 5 ms on a list insert (Chrome 8 ms) and about 3 ms on a dialog open (Chrome 28 ms), with no long task in either. A route change takes about 135 ms of UI-thread time (Chrome 108 ms, 1.25 times), with one long task of 93 to 111 ms. Of that time, the core takes 59 percent (`Core::run_update` 22 ms a route in its own code, `paint_tree` 9 ms, `Frames::collect` 8 ms, `frame_timed` 8 ms, `commit` 6 ms, and `device_frames` 5 ms), Hermes takes 18 percent (mostly the interpreter loop), and the host takes 17 percent (`Host::visit` and the view updates).
+
+The next cuts on the route are in the core. Because `run_update` inlines most of the update, finding its parts needs a profile that resolves inlined frames. The paint tree is rebuilt and then dropped on the route (7 ms in `drop_glue` for `PaintTree` over three routes).
+
 ### 2026-12-17: App size beside a native twin, React Native, and Flutter
 
 `pnpm size` now lists the share of each part of the iOS app and of the arm64-v8a APK, after the totals. A part is a framework, a native library, the dex files, the resources, or a single file of the app's assets (parts under 0.1 percent of the total are counted together in one line). It's a report, not a budget.
