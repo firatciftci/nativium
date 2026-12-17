@@ -110,7 +110,7 @@ pub mod op {
 pub const SURFACE: &str = "data-nativium-surface";
 pub const NATIVE_VIEW: &str = "data-nativium-view";
 
-pub type ViewMeasure = Box<dyn Fn(NodeId, [Option<f32>; 2], [f32; 2]) -> Option<[f32; 2]>>;
+pub type ViewMeasure = Box<dyn Fn(NodeId, [Option<f32>; 2], [f32; 2], f32) -> Option<[f32; 2]>>;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Surface {

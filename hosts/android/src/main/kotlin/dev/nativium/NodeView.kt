@@ -184,6 +184,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   val isDisabled get() = flags and DISABLED != 0
   val isToggle get() = control == CHECKBOX || control == RADIO
   val isDark get() = flags and DARK != 0
+  val nativeStyle get() = NativeStyle(accent.takeIf { it ushr 24 != 0 }, isDark, if (fontSize > 0) fontSize / 16f else 1f)
   val kind get() = kindOf(nodeId, control, scrollAxes, text, image, svgKey != 0L)
   val container: NodeGroup get() = scroll?.content ?: this
 

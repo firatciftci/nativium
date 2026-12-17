@@ -91,7 +91,7 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
     install(this.#type);
     adopt(
       this.attachShadow({ mode: "open" }),
-      ":host { display: inline-block; }",
+      ":host { display: inline-block; font-size: medium; }",
     );
   }
 

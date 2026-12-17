@@ -9,7 +9,9 @@ const HERE = import.meta.dirname;
 const CLI = path.join(HERE, "../../packages/cli/src/cli.ts");
 const ID = "dev.nativium.check";
 const TEAM = "55PN4MC8Q6";
-const KEYSTORE = path.join(homedir(), ".nativium", "play", "upload.jks");
+const PLAY = path.join(homedir(), ".nativium", "play");
+const ASC = path.join(homedir(), ".nativium", "asc");
+const KEYSTORE = path.join(PLAY, "upload.jks");
 
 function run(
   command: string,
@@ -108,7 +110,7 @@ function ios(): void {
   );
 }
 
-function android(): void {
+function buildAndroid(): void {
   const password = run("security", [
     "find-generic-password",
     "-s",
@@ -121,6 +123,40 @@ function android(): void {
     ORG_GRADLE_PROJECT_nativiumKeyAlias: "upload",
     ORG_GRADLE_PROJECT_nativiumKeyPassword: password,
   });
+}
+
+function submit(platform: "ios" | "android"): void {
+  if (platform === "android") {
+    buildAndroid();
+    process.stdout.write(
+      run("node", [
+        CLI,
+        "submit",
+        "android",
+        "--key",
+        path.join(PLAY, "service-account.json"),
+      ]),
+    );
+    return;
+  }
+  const key = readdirSync(ASC).find((file) => /^AuthKey_\w+\.p8$/.test(file));
+  if (key == null) throw new Error(`no AuthKey_<key ID>.p8 in ${ASC}`);
+  run("node", [CLI, "build", "ios", "--team", TEAM]);
+  process.stdout.write(
+    run("node", [
+      CLI,
+      "submit",
+      "ios",
+      "--key",
+      path.join(ASC, key),
+      "--issuer",
+      readFileSync(path.join(ASC, "issuer"), "utf8").trim(),
+    ]),
+  );
+}
+
+function android(): void {
+  buildAndroid();
   const dist = path.join(HERE, "dist/android");
   const files = readdirSync(dist);
   const bundle = files.find((file) => file.endsWith(".aab"));
@@ -155,6 +191,8 @@ function android(): void {
 }
 
 const platform = process.argv[2];
-if (platform === "ios") ios();
-else if (platform === "android") android();
-else throw new Error("usage: pnpm store:check ios|android [--bundle]");
+if (platform !== "ios" && platform !== "android")
+  throw new Error("usage: pnpm store:check ios|android [--bundle|--submit]");
+if (process.argv.includes("--submit")) submit(platform);
+else if (platform === "ios") ios();
+else android();
