@@ -1,5 +1,6 @@
 import type { Canvas } from "#web/canvas.native";
 import type { Surface } from "#web/parts/canvas/canvas";
+import { reportFamily } from "#native/linked";
 import { mountView } from "#native/view";
 import {
   afterFrame,
@@ -58,6 +59,7 @@ class CanvasElement {
 
   constructor(element: SNElement) {
     this.element = element;
+    reportFamily("canvas");
     this.surface = new (part("canvas").Surface)(
       dimension(element, "width"),
       dimension(element, "height"),

@@ -12,15 +12,19 @@ export function hasFamily(name: string): boolean {
   return linked()?.has(name) ?? true;
 }
 
+export function reportFamily(name: string): void {
+  if (linked() != null || reported.has(name)) return;
+  reported.add(name);
+  const report = Reflect.get(globalThis, FAMILY_REPORTER) as
+    | ((family: string) => void)
+    | undefined;
+  report?.(name);
+}
+
 export function useFamily(name: string): void {
   const families = linked();
   if (families == null) {
-    if (reported.has(name)) return;
-    reported.add(name);
-    const report = Reflect.get(globalThis, FAMILY_REPORTER) as
-      | ((family: string) => void)
-      | undefined;
-    report?.(name);
+    reportFamily(name);
     return;
   }
   if (!families.has(name))
