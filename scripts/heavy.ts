@@ -676,6 +676,7 @@ async function run(): Promise<void> {
         SN_DEVICE: udid == null ? deviceName : `sn-run-${process.pid}`,
       }),
       SN_HEAVY_LOCK: "held",
+      SN_HEAVY_REMOTE: undefined,
       ...(holder != null && { SN_HEAVY_HOLDER: holder }),
       NODE_OPTIONS:
         `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
