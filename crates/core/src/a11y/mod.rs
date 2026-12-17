@@ -944,6 +944,69 @@ pub(crate) fn generated(core: &Core, tree: &Tree, id: NodeId) -> Generated {
     }
 }
 
+fn editable_text(core: &Core, root: NodeId) -> String {
+    let mut parts = Vec::new();
+    inner_text(core, root, &mut parts);
+    let mut out = String::new();
+    let mut pending = 0;
+    let mut marker = String::new();
+    for (text, breaks) in parts {
+        if text.is_empty() {
+            pending = pending.max(breaks);
+        } else if breaks == MARKER {
+            marker.push_str(&text);
+        } else {
+            if !out.is_empty() {
+                out.push_str(&"\n".repeat(pending));
+            }
+            pending = 0;
+            out.push_str(&std::mem::take(&mut marker));
+            out.push_str(&text);
+        }
+    }
+    out
+}
+
+const MARKER: usize = usize::MAX;
+
+fn inner_text(core: &Core, id: NodeId, out: &mut Vec<(String, usize)>) {
+    let tree = core.tree();
+    for child in tree.children(id) {
+        match &tree.node(child).kind {
+            Kind::Text(_) => out.push((rendered_text(core, child), 0)),
+            Kind::Element(element) => {
+                let Some(display) = core.style(child).map(|style| style.display) else {
+                    continue;
+                };
+                if display == Display::None {
+                    continue;
+                }
+                if element.tag == "br" {
+                    out.push(("\n".to_owned(), 0));
+                    continue;
+                }
+                if element.tag == "::marker" {
+                    let mut marker = Vec::new();
+                    inner_text(core, child, &mut marker);
+                    let text: String = marker.into_iter().map(|(text, _)| text).collect();
+                    out.push((text, MARKER));
+                    continue;
+                }
+                let breaks = match display {
+                    _ if element.tag == "p" => 2,
+                    Display::Contents => 0,
+                    _ if display.is_inline_level() => 0,
+                    _ => 1,
+                };
+                out.push((String::new(), breaks));
+                inner_text(core, child, out);
+                out.push((String::new(), breaks));
+            }
+            _ => {}
+        }
+    }
+}
+
 pub fn rendered_text(core: &Core, id: NodeId) -> String {
     if space::is_blank_text(core, id) {
         if !space::blank_is_relevant(core, id) {
@@ -2285,7 +2348,9 @@ impl Accessibility {
             node.set_role_description(text);
         }
         let input = (tag == "input").then(|| role::input_type(element));
-        if role::is_text_field(role) {
+        if is_editable_root(tree, id) {
+            node.set_value(editable_text(names.core, id));
+        } else if role::is_text_field(role) {
             node.set_value(name::text_value(tree, id, element));
         } else if role == Role::ComboBox && tag == "select" {
             let selected = tree.selected_options(id);
@@ -2314,8 +2379,6 @@ impl Accessibility {
             Some("date" | "datetime-local" | "month" | "week" | "time")
         ) {
             node.set_value(element.attr("value").unwrap_or_default());
-        } else if is_editable_root(tree, id) {
-            node.set_value(name::normalize(&name::text_content(tree, id)));
         }
         if let Some(text) = element
             .aria("aria-valuetext")

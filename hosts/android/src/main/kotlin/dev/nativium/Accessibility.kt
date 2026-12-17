@@ -716,6 +716,15 @@ internal class Accessibility(
         }
         return
       }
+      if (id != start && item.flags and EDITABLE != 0) {
+        val inner = ArrayList<Int>()
+        for (child in item.children) walk(child, inner, id, owner, true, linked)
+        into.add(id)
+        out.parents[id] = parent
+        if (inner.isNotEmpty()) out.children[id] = inner.toIntArray()
+        if (quiet) out.quiet.add(id) else out.stops.add(id)
+        return
+      }
       if (id != start && isGroup(item)) {
         val inner = ArrayList<Int>()
         for (child in item.children) walk(child, inner, id, owner, hushed, linked)

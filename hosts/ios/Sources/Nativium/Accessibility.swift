@@ -833,6 +833,7 @@ final class Accessibility {
   ) {
     guard let item = items[id] else { return }
     if item.flags & flagSurface != 0, id != start { return }
+    if roleName(item.role) == "LineBreak", isEdited(id) { return }
     let owner = item.actions & actionShowContextMenu != 0 || !item.customActions.isEmpty ? id : owner
     actionOwners[id] = owner == 0 ? nil : owner
     if item.kind == Kind.embedded.rawValue {
