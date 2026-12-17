@@ -86,6 +86,10 @@ for (const [index, abi] of built) {
       env: {
         ...process.env,
         [`CARGO_TARGET_${variable}_LINKER`]: clang,
+        ...(!UNWINDING.has(crate) && {
+          [`CARGO_TARGET_${variable}_RUSTFLAGS`]:
+            "-C force-unwind-tables=no -C force-frame-pointers=yes",
+        }),
         [`CC_${triple.replaceAll("-", "_")}`]: clang,
         [`AR_${triple.replaceAll("-", "_")}`]: path.join(
           bin,

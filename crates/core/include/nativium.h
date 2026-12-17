@@ -633,6 +633,10 @@ bool sn_core_apply(SnCore *core,
 
 void sn_core_set_env(SnCore *core, SnEnv env);
 
+void sn_core_set_apple_color(SnCore *core, SnStr name, const uint32_t *values);
+
+void sn_core_set_system_sheet(SnCore *core, SnStr css);
+
 SnStats sn_core_stats(SnCore *core);
 
 bool sn_core_rect(SnCore *core, uint32_t id, float *rect);

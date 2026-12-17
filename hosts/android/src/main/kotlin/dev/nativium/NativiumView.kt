@@ -36,6 +36,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
+import android.widget.FrameLayout
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcher
@@ -78,6 +79,11 @@ public class NativiumView @JvmOverloads public constructor(
   private val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
   internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
+  private val parking =
+    FrameLayout(context).apply {
+      visibility = INVISIBLE
+      importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
   private var lastScale = density
   private var isHandleDrag = false
   private var resizing = NodeView.NONE
@@ -181,6 +187,7 @@ public class NativiumView @JvmOverloads public constructor(
   override var reducedMotion: Boolean = false
     private set
   private var viewportWidth = -1
+  private var systemSheet: String? = null
   private var viewportHeight = -1
   private var canvasColor = Color.WHITE
   private var themeColor = 0
@@ -273,6 +280,7 @@ public class NativiumView @JvmOverloads public constructor(
     }
     addView(editor)
     addView(selection)
+    addView(parking)
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
       applyInsets(insets)
       insets
@@ -608,7 +616,7 @@ public class NativiumView @JvmOverloads public constructor(
     fontSize: Float,
     out: FloatArray,
   ): Boolean {
-    val view = nativeViews[id]?.takeIf { it.isAttachedToWindow } ?: return false
+    val view = nativeViews[id]?.also(::park)?.takeIf { it.isAttachedToWindow } ?: return false
     styleNative(id, (nativeStyles[id] ?: NativeStyle()).copy(fontScale = fontSize / 16f))
     fun spec(known: Float, available: Float): Int =
       when {
@@ -625,8 +633,14 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun embedNative(id: Int, view: View?) {
     nativeStyles.remove(id)
+    nativeViews[id]?.takeIf { it !== view && it.parent === parking }?.let(parking::removeView)
     if (view == null) nativeViews.remove(id) else nativeViews[id] = view
     embed(id)
+    view?.let(::park)
+  }
+
+  private fun park(view: View) {
+    if (view.parent == null) parking.addView(view)
   }
 
   override val isDark: Boolean get() = views[0]?.isDark == true
@@ -1333,6 +1347,7 @@ public class NativiumView @JvmOverloads public constructor(
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     (host.nativeModuleOf("sn.system") as? SystemHost)?.languagesChanged()
+    systemSheet = null
     if (viewportWidth < 0) return
     updateEnv(viewportWidth, viewportHeight)
   }
@@ -1359,6 +1374,11 @@ public class NativiumView @JvmOverloads public constructor(
   private fun updateEnv(width: Int, height: Int) {
     viewportWidth = width
     viewportHeight = height
+    if (systemSheet == null) {
+      val sheet = MaterialTokens.sheet(context)
+      systemSheet = sheet
+      host.setSystemSheet(sheet)
+    }
     val configuration = resources.configuration
     val dark =
       preferredDark ?: (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)

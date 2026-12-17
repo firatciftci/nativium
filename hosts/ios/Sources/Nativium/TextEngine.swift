@@ -78,6 +78,14 @@ final class TextEngine {
   var want: (WebFace) -> Void = { _ in }
   var scale: CGFloat = 1
   var thread = Thread.main
+  var contentSize = UIContentSizeCategory.large {
+    didSet {
+      guard contentSize != oldValue else { return }
+      fonts.removeAll()
+      bolds.removeAll()
+      fallbacks.removeAll()
+    }
+  }
   private var fonts: Dictionary<TextStyle, CTFont> = [:]
   private var webFonts: Dictionary<WebKey, CTFont> = [:]
   private var faces: Dictionary<String, Array<WebFace>> = [:]
@@ -648,6 +656,12 @@ final class TextEngine {
     }
   }
 
+  private static let textStyles = Dictionary(
+    uniqueKeysWithValues: [
+      "Headline", "Body", "Subhead", "Footnote", "Caption1", "Caption2", "ShortHeadline", "ShortBody", "ShortSubhead",
+      "ShortFootnote", "ShortCaption1", "TallBody", "Title0", "Title1", "Title2", "Title3", "Title4",
+    ].map { ("uictfonttextstyle\($0.lowercased())", "UICTFontTextStyle\($0)") })
+
   private static func named(_ family: String, _ weight: UIFont.Weight) -> UIFontDescriptor {
     UIFontDescriptor(fontAttributes: [
       .family: family,
@@ -680,6 +694,12 @@ final class TextEngine {
       return UIFont.monospacedSystemFont(ofSize: style.size, weight: weight).fontDescriptor
     case "ui-rounded":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.rounded)
+    case _ where Self.textStyles[family] != nil:
+      let traits = UITraitCollection(preferredContentSizeCategory: contentSize)
+      let descriptor = UIFontDescriptor.preferredFontDescriptor(
+        withTextStyle: UIFont.TextStyle(rawValue: Self.textStyles[family] ?? ""), compatibleWith: traits)
+      guard style.weight >= 550 else { return descriptor }
+      return descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitBold)) ?? descriptor
     default:
       guard let installed = Self.installedFamilies[family] else { return nil }
       return UIFontDescriptor(fontAttributes: [

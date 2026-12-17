@@ -159,6 +159,7 @@ final class Answer<Value>: @unchecked Sendable {
     core = sn_core_new(Unmanaged.passUnretained(coreSide.text).toOpaque(), measure, carets)
     super.init(frame: .zero)
     sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
+    AppleColors.apply(to: core)
     coreSide.text.want = { [weak self] face in DispatchQueue.main.async { self?.want(face) } }
     drawText.want = { [weak self] face in self?.want(face) }
     CanvasText.install(coreSide.text)
@@ -328,6 +329,7 @@ final class Answer<Value>: @unchecked Sendable {
     CanvasText.install(coreSide.text)
     core = sn_core_new(Unmanaged.passUnretained(coreSide.text).toOpaque(), measure, carets)
     sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
+    AppleColors.apply(to: core)
     engine = makeEngine()
     renderer.reset()
     accessibility.reset()
@@ -419,11 +421,14 @@ final class Answer<Value>: @unchecked Sendable {
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
     let scale = max(traitCollection.displayScale, 1)
+    let contentSize = Self.category(for: next.font_scale)
     drawText.scale = scale
+    drawText.contentSize = contentSize
     let previous = env?.scale
     env = next
     later { [coreSide] core in
       coreSide.text.scale = scale
+      coreSide.text.contentSize = contentSize
       sn_core_set_env(core, next)
     }
     if let previous, previous != next.scale { modules.instance(SystemHost.self)?.emitScaled(Double(next.scale)) }

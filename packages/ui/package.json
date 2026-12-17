@@ -52,6 +52,7 @@
   },
   "files": [
     "android",
+    "android-res",
     "ios",
     "src"
   ],
@@ -59,6 +60,9 @@
     "android": {
       "dependencies": [
         "com.google.android.material:material:1.14.0"
+      ],
+      "resources": [
+        "android-res"
       ]
     }
   },
