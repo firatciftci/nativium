@@ -590,8 +590,6 @@ class Headless {
       scrollTo: (id, x, y) => {
         this.scrollTo(id, x, y);
       },
-      native: (handle, name, method, props) =>
-        natives.call(handle, name, method, props),
       natives: natives.specs,
       permissions: this.permissions,
       request: (id, method, url, headers, body, hasCredentials) => {
@@ -714,7 +712,6 @@ class Headless {
     connection.settle = () => {
       this.settle();
     };
-    natives.connect(host);
     web.connect(host, (name, event, detail) =>
       natives.isBound(name) ? natives.emit(name, event, detail) : null,
     );
@@ -1388,8 +1385,7 @@ class Headless {
     this.internal.workers.close();
     if (typeof this.stop === "function") await (this.stop as () => unknown)();
     this.settle();
-    for (const handle of this.internal.natives.views.keys())
-      this.internal.natives.call(handle, "", "destroy", "");
+    this.internal.natives.closeAll();
     this.internal.web.close();
   }
 }

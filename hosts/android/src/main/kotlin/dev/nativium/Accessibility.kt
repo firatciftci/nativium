@@ -1295,7 +1295,7 @@ internal class Accessibility(
         return when (action) {
           AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> perform(start, "scrollDown", SCROLL_SHARE)
           AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> perform(start, "scrollUp", SCROLL_SHARE)
-          AccessibilityNodeInfo.ACTION_DISMISS -> root.overlays.dismiss(surface)
+          AccessibilityNodeInfo.ACTION_DISMISS -> root.surfaceView(surface)?.onEscape?.invoke() ?: false
           AccessibilityNodeInfo.ACTION_NEXT_HTML_ELEMENT -> jump(start, arguments, true)
           AccessibilityNodeInfo.ACTION_PREVIOUS_HTML_ELEMENT -> jump(start, arguments, false)
           else -> view.performAccessibilityAction(action, arguments)

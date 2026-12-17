@@ -271,6 +271,21 @@ A staging build installs beside the production one when its app ID differs. The 
 - The nine elements keep their state in the `open` attribute, as `<dialog>` and `<details>` do, so that they don't repeat it in `data-state`. Use `data-state` for skeletons whose state has no standard attribute, such as a segmented control's selection.
 - Prior art (checked from training knowledge, not re-fetched): Chromium's and WebKit's UA stylesheets reset `font` on form controls, SwiftUI's default tint follows the UIKit `tintColor` of its hosting view, and Compose's `isSystemInDarkTheme()` reads the night bits of `LocalConfiguration`.
 
+### 2026-12-17: The host hooks that presenting elements use
+
+- Dialogs, alerts, sheets, and popovers now run on the authoring API. `packages/ui/src/dialog.native.ts` declares `NvDialog` (for dialogs, alerts, and sheets), and `popover.native.ts` declares `NvPopover`. Their Swift and Kotlin code lives in `packages/ui/ios` and `packages/ui/android`. The hosts' `Overlays` registry is gone, along with the JSON `native` bridge call and its `nativeEvent` callback.
+- Menus stay in the hosts as a built-in `sn.menu` view. `<select>` opens its picker with the same menus, and Tier 1 can't depend on `@nativium/ui`. `nv-menu`, `nv-select`, and `nv-combobox` mount `sn.menu` too. Items reach native code as a flat list; each item names the index of the section or submenu that holds it.
+- Every hook below runs on the UI thread:
+  - `NativeFrameObserver.nativeFrame()` runs after the host applies a committed frame and after a native scroll (on Android, also after a relayout). A presenting view sizes its surface and follows its anchor there.
+  - `NativeSurface.layOut(width:insets:)` gives a surface a width outside the page, which `detach()` takes back. `contentSize` (`contentWidth` and `contentHeight` on Android) and `canvasColor` read the surface's last committed size and background.
+  - `NativeSurface.onEscape` gets the escape gesture and the accessibility dismiss action for its surface and returns whether it handled them.
+  - When the host resets its modules on a reload, it calls `NativeViewInstance.close()` on every view instance, so that a presented controller or dialog goes away with the page.
+  - On iOS, a long press yields to any `UIContextMenuInteraction` whose delegate returns a configuration at that point. `nativeHit(at:in:)` returns the node under a point and its ancestors. On Android, `nativeLongPress(node, handler)` claims long presses on a node and passes the handler the window point.
+  - Menu icons on iOS use `nativeImage(node, size:)`, which draws an SVG node into an image.
+- A presenting view's events reach JavaScript as ordinary spec events, so that they follow the rule the threads work sets for events.
+- The driver and the headless host find presented views through a registry in `@nativium/core/internal/native` (`trackView` and `presentedViews`). The elements and the `<select>` picker add their views to it.
+- Prior art checked: Chromium draws the `<select>` picker from the browser, not from page code, which is why `sn.menu` stays in the host. This comes from training knowledge and wasn't re-fetched.
+
 ### 2026-12-17: Presenting native components on the authoring API
 
 - The nine existing elements move onto the authoring API. Their Swift and Kotlin code leaves the hosts (`Overlays.swift`, `Overlays.kt`, and the menu code) and goes into `packages/ui/ios` and `packages/ui/android`, next to one `.native.ts` spec per element, so that an app links only the elements it imports. Each element extends `NativeElement`. Its skeleton, which the web and `appearance: base` use, is built on `<dialog>`, a popover, or the customizable select, as the web side already is.

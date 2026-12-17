@@ -1,4 +1,5 @@
 import type { Rect } from "#a11y";
+import type { PresentedView } from "#native-bridge";
 import type { Flushed, SNParent } from "#renderer";
 import { tree as axTree, decode } from "#a11y";
 import { setTimelineClock, stepAnimations } from "#dom/animation";
@@ -7,7 +8,7 @@ import { loadedFrame } from "#dom/frame";
 import { hasHistoryEntry } from "#dom/navigation";
 import { flushFrameworks } from "#hooks";
 import { host } from "#host";
-import { nativeViews } from "#native-bridge";
+import { nodeIdOf, presentedViews } from "#native-bridge";
 import {
   activeElement,
   body,
@@ -275,33 +276,27 @@ function surfaces(): unknown {
       .filter((part) => part !== "")
       .join(" "),
   }));
-  const views = nativeViews().map((view) => {
-    const surface =
-      typeof view.props.surface === "number"
-        ? elementById(view.props.surface)
-        : undefined;
+  const views = presentedViews().map((view, index) => {
+    const surface = view.surface instanceof SNElement ? view.surface : null;
+    const anchor = nodeIdOf(view.anchor);
     return {
-      handle: view.handle,
+      handle: index + 1,
       name: view.name,
+      open: view.isOpen(),
       ...(surface != null && {
         surface: slots(surface).nodeId,
         text: textOf(surface).slice(0, 120),
       }),
-      ...(typeof view.props.anchor === "number" && {
-        anchor: view.props.anchor,
-      }),
+      ...(anchor != null && { anchor }),
     };
   });
   return [...views, ...shares];
 }
 
-function topView(name?: string): { handle: number; name: string } {
-  const views = nativeViews().filter(
-    (view) =>
-      (name == null || view.name === name) &&
-      (view.name !== "menu" || view.props.open === true),
+function topView(name?: string): PresentedView {
+  const top = presentedViews().findLast(
+    (view) => (name == null || view.name === name) && view.isOpen(),
   );
-  const top = views.at(-1);
   if (top == null) throw new Error("nothing is presented");
   return top;
 }
@@ -313,19 +308,9 @@ function dismiss(args: Array<string>): unknown {
     settle();
     return { dismissed: "share" };
   }
-  return { dismissed: userAction(topView(), "user-dismiss", { reason }) };
-}
-
-function userAction(
-  view: { handle: number; name: string },
-  method: string,
-  props: Record<string, unknown>,
-): string {
-  const call = host().native;
-  if (call == null) throw new Error("this host has no native views");
-  const result = call(view.handle, view.name, method, JSON.stringify(props));
+  const isDismissed = topView().userDismiss(reason);
   settle();
-  return result;
+  return { dismissed: isDismissed };
 }
 
 async function drag(args: Array<string>): Promise<unknown> {
@@ -340,13 +325,14 @@ async function drag(args: Array<string>): Promise<unknown> {
 
 async function longpress(args: Array<string>): Promise<unknown> {
   const element = find(args.join(" "));
-  const menu = nativeViews().find(
+  const menu = presentedViews().find(
     (view) =>
-      view.name === "menu" && view.props.anchor === slots(element).nodeId,
+      view.name === "menu" && nodeIdOf(view.anchor) === slots(element).nodeId,
   );
-  if (menu != null) {
-    userAction(menu, "user-open", {});
-    return { menu: menu.handle };
+  if (menu?.userOpen != null) {
+    menu.userOpen();
+    settle();
+    return { menu: slots(element).nodeId };
   }
   const native = host();
   native.dispatch?.(slots(element).nodeId, "pointerdown");
@@ -846,7 +832,8 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       return dismiss(args);
     }
     case "select": {
-      userAction(topView("menu"), "user-select", { title: args.join(" ") });
+      topView("menu").userSelect?.("", args.join(" "));
+      settle();
       return { selected: args.join(" ") };
     }
     case "longpress": {
