@@ -73,10 +73,12 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
   private var wanted: Array<WebFace> = []
+  let storageOrigin: String
 
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
+    storageOrigin = origin
     stores = [Storage.of(origin: origin), Storage.of(origin: "\(origin) cache", isShared: true)]
     data = DataStore.of(origin: "\(origin) data")
     BackgroundSync.pages += 1
@@ -511,7 +513,15 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
       let body = renderer.node(1)
       let fill = [html.background, body?.background].compactMap { $0 }.first { $0.a > 0 }
       let dark = SnColor(r: 18 / 255, g: 18 / 255, b: 18 / 255, a: 1)
-      backgroundColor = UIColor(snColor: fill ?? (html.isDark ? dark : SnColor(r: 1, g: 1, b: 1, a: 1)))
+      let base = html.isDark ? dark : SnColor(r: 1, g: 1, b: 1, a: 1)
+      let canvas = fill ?? base
+      backgroundColor = UIColor(snColor: canvas)
+      let blend = { (top: Float, bottom: Float) in top * canvas.a + bottom * (1 - canvas.a) }
+      let isDark = SnColor(r: blend(canvas.r, base.r), g: blend(canvas.g, base.g), b: blend(canvas.b, base.b), a: 1).luminance <= 0.5
+      if CanvasTone.isDark != isDark {
+        CanvasTone.isDark = isDark
+        window?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+      }
     }
     if let id = pendingFocus, let control = renderer.view(id)?.control {
       pendingFocus = nil

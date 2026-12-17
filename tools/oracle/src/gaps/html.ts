@@ -852,7 +852,7 @@ const UNOBSERVABLE: Record<string, boolean> = {
   "attribute-value:meta name=referrer": false,
   "attribute-value:meta name=responsive-embedded-sizing": false,
   "attribute-value:meta name=text-scale": true,
-  "attribute-value:meta name=theme-color": false,
+  "attribute-value:meta name=theme-color": true,
   "attribute:object classid": false,
 };
 const UNANIMATED = new Set(["element:svg animateMotion", "element:svg mpath"]);

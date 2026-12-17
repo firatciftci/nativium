@@ -1477,6 +1477,9 @@ final class Accessibility {
           frame = view.convert(view.bounds, to: screen.coordinateSpace)
         }
         out["frame"] = [frame.minX, frame.minY, frame.width, frame.height]
+        if let type = (object as? UITextField)?.textContentType ?? (object as? UITextView)?.textContentType {
+          out["contentType"] = type.rawValue
+        }
         if let value = object.accessibilityValue, !value.isEmpty { out["value"] = value }
         if traits.contains(.toggleButton) {
           out["checked"] = ["0": "false", "1": "true", "2": "mixed"][object.accessibilityValue ?? "0"] ?? "false"

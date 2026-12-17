@@ -55,9 +55,12 @@ const WORKER_FAMILIES = new Map<string, Record<string, Array<Location>>>();
 const ELEMENTS = new Map<string, string>();
 const CONTEXTS = new Map<string, string>();
 const MEMBERS = new Map<string, string>();
+const KEYS = new Map<string, string>();
 for (const family of FAMILIES) {
   const members = family.members ?? [];
   for (const name of members) MEMBERS.set(name, family.name);
+  const keys = family.keys ?? [];
+  for (const name of keys) KEYS.set(name, family.name);
   for (const name of family.globals) GLOBALS.set(name, family.name);
   for (const name of family.elements) ELEMENTS.set(name, family.name);
   const contexts = family.contexts ?? [];
@@ -134,6 +137,17 @@ function memberUse(node: Node): string | null {
   return MEMBERS.get(String(node.property.name)) ?? null;
 }
 
+function keyUse(node: Node): string | null {
+  if (
+    node.type !== "Property" ||
+    node.computed === true ||
+    !isNode(node.key) ||
+    node.key.type !== "Identifier"
+  )
+    return null;
+  return KEYS.get(String(node.key.name)) ?? null;
+}
+
 function globalUse(node: Node, parent: Node | null): string | null {
   if (!isOutermost(node, parent)) return null;
   for (let current = pathOf(node); current != null;) {
@@ -154,7 +168,10 @@ export function scanCapabilities(code: string, file: string): Array<Use> {
     }
     if (!isNode(value)) return;
     const family =
-      globalUse(value, parent) ?? contextUse(value) ?? memberUse(value);
+      globalUse(value, parent) ??
+      contextUse(value) ??
+      memberUse(value) ??
+      keyUse(value);
     if (family != null) uses.push({ family, offset: value.start });
     for (const element of elementUses(value, parent))
       uses.push({ family: element, offset: value.start });

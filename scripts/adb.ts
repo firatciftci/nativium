@@ -1,6 +1,6 @@
 import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -73,15 +73,33 @@ export function devices(): Array<string> {
 }
 
 export function avdSerial(name: string): string | null {
-  for (const serial of devices()) {
-    if (!serial.startsWith("emulator-")) continue;
-    const [avd = ""] = run(["-s", serial, "emu", "avd", "name"]).split(
-      /\r?\n/,
-      1,
+  const matching = devices().filter(
+    (serial) =>
+      serial.startsWith("emulator-") &&
+      run(["-s", serial, "emu", "avd", "name"]).split(/\r?\n/, 1)[0]?.trim() ===
+        name,
+  );
+  if (matching.length > 1)
+    throw new Error(
+      `${matching.length} emulators run the AVD ${name} (${matching.join(", ")}); name one by its serial`,
     );
-    if (avd.trim() === name) return serial;
+  return matching[0] ?? null;
+}
+
+export function leasedSerials(): Map<string, string> | null {
+  try {
+    const { ports } = JSON.parse(
+      readFileSync(
+        path.join(homedir(), ".config", "nativium", "emulators.json"),
+        "utf8",
+      ),
+    ) as { ports: Record<string, number> };
+    return new Map(
+      Object.entries(ports).map(([name, port]) => [name, `emulator-${port}`]),
+    );
+  } catch {
+    return null;
   }
-  return null;
 }
 
 const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";

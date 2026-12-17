@@ -6161,6 +6161,7 @@ pub struct Styler {
     palettes: crate::palette::Rules,
     position_tries: PositionTries,
     scope_envs: HashMap<NodeId, Env>,
+    page_scheme: u8,
 }
 
 type PositionTries = HashMap<(Option<NodeId>, String), Rc<Vec<(String, String)>>>;
@@ -6951,6 +6952,7 @@ impl Styler {
             columns: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
+            page_scheme: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent, None);
         styler
@@ -7810,6 +7812,14 @@ impl Styler {
             self.remember_sibling(lookup, id, sibling_parent, env, result.clone());
         }
         Some(Rc::unwrap_or_clone(result))
+    }
+
+    pub fn set_page_scheme<'a>(&mut self, contents: impl IntoIterator<Item = &'a str>) -> bool {
+        let scheme = contents
+            .into_iter()
+            .find_map(color_scheme)
+            .map_or(0, |(scheme, _)| scheme);
+        std::mem::replace(&mut self.page_scheme, scheme) != scheme
     }
 
     pub fn begin_restyle(&self) {
@@ -8695,9 +8705,17 @@ impl Styler {
             units.rem *= style.effective_zoom / root_zoom;
             units.rlh *= style.effective_zoom / root_zoom;
         }
-        if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color-scheme") {
+        let declares_scheme = declared.iter().find(|(k, _)| k == "color-scheme");
+        if let Some((_, value)) = declares_scheme {
             apply(&mut style, "color-scheme", value, &units);
-            style.dark = style.color_scheme & 2 != 0 && (env.dark || style.color_scheme & 1 == 0);
+        }
+        if declares_scheme.is_some() || is_root {
+            let scheme = if style.color_scheme == 0 {
+                self.page_scheme
+            } else {
+                style.color_scheme
+            };
+            style.dark = scheme & 2 != 0 && (env.dark || scheme & 1 == 0);
         }
         if is_root && style.dark {
             style.color = values::system_color("canvastext", true).unwrap_or(style.color);

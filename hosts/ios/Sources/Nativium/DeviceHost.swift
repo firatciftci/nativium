@@ -11,6 +11,10 @@ import UserNotifications
   static var isActive = false
 }
 
+@MainActor enum CanvasTone {
+  static var isDark = false
+}
+
 open class NativiumHostController: UIViewController {
   @_spi(Dev) public var prerenders: Prerenders?
 
@@ -25,6 +29,10 @@ open class NativiumHostController: UIViewController {
 
   override open var prefersStatusBarHidden: Bool {
     Immersive.isActive || super.prefersStatusBarHidden
+  }
+
+  override open var preferredStatusBarStyle: UIStatusBarStyle {
+    CanvasTone.isDark ? .lightContent : .darkContent
   }
 
   override open var prefersHomeIndicatorAutoHidden: Bool {

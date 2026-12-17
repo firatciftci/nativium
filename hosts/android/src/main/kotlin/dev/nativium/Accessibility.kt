@@ -1352,6 +1352,10 @@ internal class Accessibility(
           }
         out.put("label", label ?: "")
         if (!fieldInfo.isEnabled) out.put("disabled", true)
+        if (field is TextField) {
+          field.autofillHints?.takeIf { it.isNotEmpty() }?.let { out.put("autofillHints", JSONArray(it.toList())) }
+          if (field.importantForAutofill != View.IMPORTANT_FOR_AUTOFILL_AUTO) out.put("importantForAutofill", field.importantForAutofill)
+        }
       } else {
         val info = createAccessibilityNodeInfo(id) ?: return out.put("label", "").put("frame", JSONArray())
         info.getBoundsInScreen(frame)

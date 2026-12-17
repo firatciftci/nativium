@@ -1819,6 +1819,13 @@ extension SnColor: @retroactive Equatable {
 
   var rgba: Array<Float> { [r, g, b, a] }
 
+  var luminance: Float {
+    let linear = { (channel: Float) -> Float in
+      channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+  }
+
   var isNarrow: Bool { [r, g, b].allSatisfy { (0...1).contains($0) } }
 
   var cgColor: CGColor? {

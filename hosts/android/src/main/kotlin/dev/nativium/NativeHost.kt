@@ -28,7 +28,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     nativeSetCacheDirectory(UnitCache.directory(view.context).path)
   }
 
-  private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
+  private var handle = nativeCreate(measured, DeviceName.value, baseURL, url, LocaleList.getDefault().toLanguageTags())
 
   init {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) nativePlayTracks(handle)
@@ -128,6 +128,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   fun svgPixels(id: Int): ByteArray = if (handle == 0L) ByteArray(0) else nativeSvgPixels(handle, id)
 
   fun backgroundColor(id: Int): Int = if (handle == 0L) 0 else nativeBackgroundColor(handle, id)
+
+  fun themeColor(): Int = if (handle == 0L) 0 else nativeThemeColor(handle)
 
   fun pieces(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativePieces(handle, id)
 
@@ -537,6 +539,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray
   private external fun nativeBackgroundColor(handle: Long, id: Int): Int
+
+  private external fun nativeThemeColor(handle: Long): Int
   private external fun nativePieces(handle: Long, id: Int): FloatArray
   private external fun nativeStaleCaptures(handle: Long): IntArray
   private external fun nativePlayTracks(handle: Long)
@@ -664,16 +668,6 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     }
 
     fun load() = Unit
-
-    private val deviceName: String by lazy {
-      val avd =
-        listOf("ro.boot.qemu.avd_name", "ro.kernel.qemu.avd_name").firstNotNullOfOrNull { property ->
-          runCatching {
-            ProcessBuilder("getprop", property).start().inputStream.bufferedReader().use { it.readText().trim() }
-          }.getOrNull()?.ifEmpty { null }
-        }
-      avd ?: Build.MODEL
-    }
   }
 }
 

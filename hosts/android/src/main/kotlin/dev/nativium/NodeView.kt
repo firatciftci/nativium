@@ -826,6 +826,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
         autocapitalize = attribute("autocapitalize"),
         autocorrect = attribute("autocorrect"),
         spellcheck = attribute("spellcheck"),
+        autocomplete = attribute("autocomplete"),
         maxLength = attribute("maxlength")?.trim()?.toIntOrNull()?.takeIf { it >= 0 } ?: -1,
         readOnly = flags and READONLY != 0,
         disabled = isDisabled,
