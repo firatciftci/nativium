@@ -3434,7 +3434,7 @@ impl ComputedStyle {
             "contain-intrinsic-width" => self.contain_intrinsic[0] = from.contain_intrinsic[0],
             "contain-intrinsic-height" => self.contain_intrinsic[1] = from.contain_intrinsic[1],
             "content-visibility" => self.content_visibility = from.content_visibility,
-            _ if NO_EFFECT.contains(&name) => {
+            _ if is_stored_as_text(name) => {
                 let value = from.inert_value(inert_key(name)).map(str::to_owned);
                 self.store_inert(inert_key(name), value);
             }
@@ -3483,7 +3483,7 @@ impl ComputedStyle {
         if grid::is_longhand(name) {
             return grid::set(Rc::make_mut(&mut self.grid), name, value, units);
         }
-        if NO_EFFECT.contains(&name) {
+        if is_stored_as_text(name) {
             return self.set_inert(name, value);
         }
         if snap::is_longhand(name) {
@@ -4994,7 +4994,7 @@ impl ComputedStyle {
                 },
             ),
             "shape-image-threshold" => trim_float(self.shape_image_threshold),
-            _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
+            _ if is_stored_as_text(name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
             _ if anchored::is_longhand(name) => anchored::css_value(&self.anchoring, name)?,
@@ -5043,7 +5043,11 @@ impl ComputedStyle {
     }
 
     pub(crate) fn store_inert(&mut self, name: &str, value: Option<String>) {
-        let Some(key) = NO_EFFECT.iter().find(|known| **known == name) else {
+        let Some(key) = NO_EFFECT
+            .iter()
+            .chain(HOST_DRAWN)
+            .find(|known| **known == name)
+        else {
             return;
         };
         let inert = Rc::make_mut(&mut self.inert);
@@ -5090,13 +5094,16 @@ impl ComputedStyle {
         true
     }
 
-    fn inert_css(&self, name: &str) -> Option<String> {
+    pub(crate) fn inert_css(&self, name: &str) -> Option<String> {
         let name = inert_key(name);
         if name == "-moz-osx-font-smoothing" {
             return None;
         }
         Some(self.inert_value(name).map_or_else(
             || match name {
+                "-webkit-tap-highlight-color" if crate::apple::is_ios() => {
+                    "rgba(0, 0, 0, 0.4)".to_owned()
+                }
                 "-webkit-tap-highlight-color" => "rgba(51, 181, 229, 0.4)".to_owned(),
                 _ => "auto".to_owned(),
             },
@@ -5325,9 +5332,14 @@ const FIRST_LINE: &[&str] = &[
     "-webkit-font-smoothing",
 ];
 
+const HOST_DRAWN: &[&str] = &["-webkit-tap-highlight-color"];
+
+fn is_stored_as_text(name: &str) -> bool {
+    NO_EFFECT.contains(&name) || HOST_DRAWN.contains(&name)
+}
+
 const NO_EFFECT: &[&str] = &[
     "cursor",
-    "-webkit-tap-highlight-color",
     "-webkit-font-smoothing",
     "-moz-osx-font-smoothing",
     "text-rendering",
