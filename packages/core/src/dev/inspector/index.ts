@@ -2,6 +2,7 @@ import type { Message } from "#dev/protocol";
 import { host } from "#host";
 import { cssCommand, Styles } from "./css.ts";
 import { domCommand, Nodes } from "./dom.ts";
+import { Emulation } from "./emulation.ts";
 import { Network } from "./network.ts";
 import { Objects } from "./objects.ts";
 import { Overlay, overlayCommand } from "./overlay.ts";
@@ -30,7 +31,6 @@ const QUIET = new Set([
   "Target.setAutoAttach",
   "Target.setDiscoverTargets",
   "Target.setRemoteLocations",
-  "Emulation.setEmulatedMedia",
   "Emulation.setEmulatedVisionDeficiency",
   "Emulation.setFocusEmulationEnabled",
   "Emulation.setTouchEmulationEnabled",
@@ -151,6 +151,7 @@ class Session {
   private readonly runtime: Runtime;
   private readonly network: Network;
   private readonly screencast: Screencast;
+  private readonly emulation: Emulation;
   private readonly id: number;
 
   constructor(id: number) {
@@ -164,6 +165,7 @@ class Session {
     this.runtime = new Runtime(this.objects, emit);
     this.network = new Network(emit);
     this.screencast = new Screencast(emit);
+    this.emulation = new Emulation();
   }
 
   private async dispatch(
@@ -201,6 +203,9 @@ class Session {
       }
       case "DOMSnapshot": {
         return snapshotCommand(name, params);
+      }
+      case "Emulation": {
+        return this.emulation.command(name, params);
       }
       default: {
         return undefined;

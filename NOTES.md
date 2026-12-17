@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-17: Emulated media from the Rendering panel
+
+- The Rendering panel's "Emulate CSS media feature prefers-color-scheme" and "prefers-reduced-motion" menus now change the app on the device. DevTools sends `Emulation.setEmulatedMedia` with every feature at once. The inspector turns `dark`/`light` and `reduce`/`no-preference` into the host's `setEnv` (the same call the driver's `prefer` operation makes), so media queries and `matchMedia` listeners update as they do in Chrome.
+- When DevTools sends an empty value to stop emulating a feature, the inspector restores the value the device had before the first override, which it reads with `matchMedia` at that first override, rather than keeping a copy of the host's settings. Other features, the `media` type (such as `print`), and vision deficiencies still get an empty answer.
+- `packages/core/test/inspector.test.ts` sends the same three requests (dark with reduced motion, light without, then reset) to the headless device and to Chromium through Playwright's CDP session, and compares the `matchMedia` results.
+- Prior art checked: Chrome DevTools' Rendering panel and Playwright's `emulateMedia` both use `Emulation.setEmulatedMedia` with a `features` list, and an empty value resets a feature. React Native DevTools has no Rendering panel. Expo's dev menu, by contrast, toggles the color scheme on the device.
+
 ### 2026-12-17: `nativium ps` and `nativium events`
 
 - Agents and scripts need to know what is running and what just happened without scraping the dev server's terminal. `nativium ps` lists the dev servers recorded in `.nativium/dev.json` for the nearest project that has one running, newest first, with each server's URL, process ID, start time, and connected devices. `--json` prints `{ root, servers }`. The command exits with 0 when nothing runs, which lets a script tell "not running" from a failure.

@@ -590,3 +590,62 @@ it("answers unknown methods with an error, as Chrome does", async () => {
     "'Nope.nothing' wasn't found",
   );
 });
+
+async function emulated(send: Sent): Promise<Array<unknown>> {
+  const query = async (): Promise<unknown> => {
+    const { result } = await send("Runtime.evaluate", {
+      expression:
+        "[matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches]",
+      returnByValue: true,
+    });
+    return (result as { value?: unknown } | undefined)?.value;
+  };
+  const before = await query();
+  const results: Array<unknown> = [];
+  for (const [scheme, motion] of [
+    ["dark", "reduce"],
+    ["light", "no-preference"],
+    ["", ""],
+  ]) {
+    await send("Emulation.setEmulatedMedia", {
+      media: "",
+      features: [
+        { name: "prefers-color-scheme", value: scheme },
+        { name: "prefers-reduced-motion", value: motion },
+      ],
+    });
+    results.push(await query());
+  }
+  const reset = results.pop();
+  expect(reset).toEqual(before);
+  return results;
+}
+
+it("emulates the color scheme and reduced motion from the Rendering panel as Chrome does", async () => {
+  const headless = await emulated(async (method, params) =>
+    client.send(method, params),
+  );
+  const browser = await sharedChromium({ channel: "chromium" });
+  try {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      colorScheme: null,
+      reducedMotion: null,
+    });
+    const page = await context.newPage();
+    await page.setContent("<!doctype html><html><body></body></html>");
+    const session = await context.newCDPSession(page);
+    const chrome = await emulated(async (method, params) =>
+      session.send(method as "DOM.enable", params),
+    );
+    expect(headless).toEqual(chrome);
+    expect(headless).toEqual([
+      [true, true],
+      [false, false],
+    ]);
+  } finally {
+    await browser.close();
+  }
+}, 60_000);
