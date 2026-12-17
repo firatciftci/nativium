@@ -93,7 +93,7 @@ protocol GaugeSpec: NativeModule {
 extension GaugeSpec {
   static var nativeName: String { "Gauge" }
 
-  static var nativeHash: String { "dafb5219e2678fc4" }
+  static var nativeHash: String { "10e588fbddcabdf0" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -109,10 +109,8 @@ extension GaugeSpec {
       var r = a.reader
       let p0 = try a.int(1)
       let p1 = try GaugeProps(reading: &r)
-      let value = try o.update(changed: p0, props: p1)
-      var w = self.nativeWriter()
-      try value.write(to: &w)
-      return .bytes(w.bytes)
+      try o.update(changed: p0, props: p1)
+      return .void
     },
     .sync { a in
       let o: any GaugeInstanceSpec = try a.object(0, GaugeInstance.self)
@@ -149,7 +147,7 @@ enum GaugeInstanceObservable: Sendable {
 @MainActor
 protocol GaugeInstanceSpec: NativeObject, NativeClass {
   init(node: Int, props: GaugeProps) throws
-  func update(changed: Int, props: GaugeProps) throws -> GaugeSize
+  func update(changed: Int, props: GaugeProps) throws
   func close() throws
   /// Moves the needle.
   func nudge(by: Int) throws
@@ -307,7 +305,7 @@ final class GaugeInstance: NativeObject, GaugeInstanceSpec, NativeViewInstance {
     self.node = node
   }
 
-  func update(changed: Int, props: GaugeProps) throws -> GaugeSize {
+  func update(changed: Int, props: GaugeProps) throws {
     if let model {
       model.update(props, changed: GaugeProps.Changed(rawValue: changed))
     } else if let (model, created) = Self.pool.popLast() {
@@ -323,7 +321,6 @@ final class GaugeInstance: NativeObject, GaugeInstanceSpec, NativeViewInstance {
       view = created
       nativeEmbed(created, node: node)
     }
-    return measured()
   }
 
   func close() throws {

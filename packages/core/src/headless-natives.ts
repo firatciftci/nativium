@@ -89,10 +89,7 @@ export type HeadlessViewContext = {
   emit: (type: string, detail?: unknown) => unknown;
 };
 
-type SpecView = HeadlessView & {
-  props: Record<string, unknown>;
-  size: { width: number; height: number };
-};
+type SpecView = HeadlessView & { props: Record<string, unknown> };
 
 export type HeadlessCall = {
   name: string;
@@ -358,13 +355,11 @@ export class HeadlessNatives implements HeadlessNativeTools {
         return element;
       },
       props: { ...(props as Props) },
-      size: { width: 0, height: 0 },
     };
     const members: Record<string, (...args: Array<unknown>) => unknown> = {
       update: (changed, next) => {
         log.push({ name, method: "update", args: [changed, next] });
         created.props = { ...(next as Props) };
-        return created.size;
       },
       close: () => {
         log.push({ name, method: "close", args: [] });
@@ -425,7 +420,6 @@ export class HeadlessNatives implements HeadlessNativeTools {
       update: (_: number, next: Props) => {
         Object.assign(view, this.shown(name, next));
         this.place(view);
-        return { width: 0, height: 0 };
       },
       close: () => {
         this.close(view);
@@ -506,7 +500,6 @@ export class HeadlessNatives implements HeadlessNativeTools {
   resize(view: HeadlessView, width: number, height: number): void {
     const object = nativeObjectOf(view);
     if (object == null) throw new TypeError("expected a native view");
-    (view as SpecView).size = { width, height };
     emitToObject(object, "resize", { width, height });
   }
 
