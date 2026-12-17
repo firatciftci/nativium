@@ -1223,9 +1223,12 @@ struct Host {
     for (size_t i = 0; i < list.count; ++i) {
       const SnTrack& track = list.tracks[i];
       size_t stride = track.property == 0 ? 9 : 1;
+      bool scrolled = track.scroller != NONE;
+      auto [scrollX, scrollY] = scrollOf(track.scroller);
       data.insert(data.end(), {static_cast<double>(track.node), static_cast<double>(track.property),
-                               static_cast<double>(track.count), track.begin + base, track.period, track.repeat,
-                               track.has_after ? 1.0 : 0.0});
+                               static_cast<double>(track.count), scrolled ? track.begin : track.begin + base, track.period,
+                               track.repeat, track.has_after ? 1.0 : 0.0, scrolled ? static_cast<double>(track.scroller) : -1.0,
+                               track.vertical ? 1.0 : 0.0, std::fabs(track.vertical ? scrollY : scrollX)});
       if (track.count == 0) continue;
       data.insert(data.end(), track.before, track.before + stride);
       if (track.has_after) data.insert(data.end(), track.after, track.after + stride);

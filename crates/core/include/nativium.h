@@ -363,6 +363,8 @@ typedef struct {
 typedef struct {
   uint32_t node;
   uint8_t property;
+  uint32_t scroller;
+  bool vertical;
   uint32_t count;
   const float *times;
   const float *values;

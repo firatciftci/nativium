@@ -2068,6 +2068,8 @@ pub unsafe extern "C" fn sn_core_tick_scrolled(core: *mut SnCore, now: f64) -> u
 pub struct SnTrack {
     pub node: u32,
     pub property: u8,
+    pub scroller: u32,
+    pub vertical: bool,
     pub count: u32,
     pub times: *const f32,
     pub values: *const f32,

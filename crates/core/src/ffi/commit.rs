@@ -484,6 +484,8 @@ pub fn commit(
             .map(|track| SnTrack {
                 node: track.node,
                 property: track.property,
+                scroller: track.scroller,
+                vertical: track.vertical,
                 count: track.times.len() as u32,
                 times: track.times.as_ptr(),
                 values: track.values.as_ptr(),
