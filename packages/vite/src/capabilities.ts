@@ -180,18 +180,39 @@ const TARGETED = /<(?:a|area|form|base)\s[^>]*?\b(?:target|formtarget)\s*=/i;
 const TARGET_TAGS = new Set(["a", "area", "form", "base"]);
 const TARGETS = new Set(["target", "formTarget", "formtarget"]);
 
-function isOpenCall(node: Node): boolean {
-  if (node.type !== "CallExpression" || !isNode(node.callee)) return false;
-  const { callee } = node;
-  if (callee.type === "Identifier") return callee.name === "open";
+function isOpenUse(node: Node): boolean {
+  if (node.type === "CallExpression")
+    return (
+      isNode(node.callee) &&
+      node.callee.type === "Identifier" &&
+      node.callee.name === "open"
+    );
+  if (node.type === "VariableDeclarator")
+    return (
+      isNode(node.init) &&
+      node.init.type === "Identifier" &&
+      ROOTS.has(String(node.init.name)) &&
+      isNode(node.id) &&
+      node.id.type === "ObjectPattern" &&
+      Array.isArray(node.id.properties) &&
+      node.id.properties.some(
+        (property) =>
+          isNode(property) &&
+          isNode(property.key) &&
+          (property.key.name ?? property.key.value) === "open",
+      )
+    );
+  if (
+    node.type !== "MemberExpression" ||
+    !isNode(node.object) ||
+    node.object.type !== "Identifier" ||
+    !ROOTS.has(String(node.object.name)) ||
+    !isNode(node.property)
+  )
+    return false;
   return (
-    callee.type === "MemberExpression" &&
-    callee.computed !== true &&
-    isNode(callee.object) &&
-    callee.object.type === "Identifier" &&
-    ROOTS.has(String(callee.object.name)) &&
-    isNode(callee.property) &&
-    callee.property.name === "open"
+    (node.computed === true ? textOf(node.property) : node.property.name) ===
+    "open"
   );
 }
 
@@ -240,7 +261,7 @@ function isTargetUse(node: Node): boolean {
 }
 
 function frameUse(node: Node): string | null {
-  return isOpenCall(node) || isTargetUse(node) ? "frames" : null;
+  return isOpenUse(node) || isTargetUse(node) ? "frames" : null;
 }
 
 function familyUse(node: Node, parent: Node | null): string | null {

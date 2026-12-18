@@ -88,6 +88,12 @@ it("finds frames through frame elements, window.open, and link targets", () => {
     "element.contentWindow.postMessage(1);",
     'window.open("/popup");',
     'open("/popup");',
+    'window["open"]("/popup");',
+    "globalThis['open']('/popup');",
+    'self["open"]("/popup");',
+    'const o = window.open; o("/popup");',
+    "callbacks.push(self.open);",
+    "const { open: show } = window; show(url);",
     'var root = $.from_html(`<a href="/x" target="_blank">x</a>`);',
     "button.formTarget = name;",
     '$.set_attribute(a, "target", target);',
@@ -100,6 +106,8 @@ it("finds frames through frame elements, window.open, and link targets", () => {
     "state.target = null;",
     "let open = false; dialog.open = true;",
     'indexedDB.open("db");',
+    "const { open } = dialog; window.opener;",
+    'details["open"] = true;',
   ])
     expect(found(code), code).not.toContain("frames");
 });
