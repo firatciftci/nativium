@@ -1009,7 +1009,7 @@ pub fn canvas_run(commands: Float64Array, strings: Vec<String>, data: Option<Buf
 pub mod crypto {
     use napi::bindgen_prelude::Buffer;
     use napi_derive::napi;
-    use nativium_core::crypto;
+    use nativium_crypto as crypto;
     use zeroize::Zeroizing;
 
     fn handle(value: f64) -> u64 {

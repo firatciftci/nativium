@@ -39,20 +39,22 @@ const TARGETS: Record<Platform, string> = {
 };
 const UNITS: Record<Platform, Record<string, Array<string>>> = {
   ios: {
-    "": ["nativium-core", "nativium-crypto"],
+    "": ["nativium-core"],
     NativiumAudio: ["nativium-audio"],
     NativiumGL: ["nativium-gl"],
     NativiumGPU: ["nativium-gpu"],
     NativiumRecorder: ["nativium-recorder"],
+    NativiumSubtle: ["nativium-crypto"],
     NativiumWasm: ["nativium-wasm"],
     NativiumWebP: ["nativium-webp"],
   },
   android: {
-    "": ["nativium-core", "nativium-crypto"],
+    "": ["nativium-core"],
     audio: ["nativium-audio"],
     gl: ["nativium-gl"],
     gpu: ["nativium-gpu"],
     recorder: ["nativium-recorder"],
+    subtle: ["nativium-crypto"],
     wasm: ["nativium-wasm"],
   },
 };

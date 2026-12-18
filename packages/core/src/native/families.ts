@@ -11,7 +11,7 @@ export type Family = {
   native: NativeConfig;
   units?: {
     ios?: string | Array<string>;
-    android?: string;
+    android?: string | Array<string>;
     hasModules?: boolean;
   };
 };
@@ -160,7 +160,7 @@ export const FAMILIES: Array<Family> = [
         manifest: { permissions: ["android.permission.POST_NOTIFICATIONS"] },
       },
     },
-    units: { android: "push" },
+    units: { ios: "NativiumSubtle", android: ["push", "subtle"] },
   },
   {
     name: "background-fetch",
@@ -339,6 +339,7 @@ export const FAMILIES: Array<Family> = [
     elements: [],
     purposes: [],
     native: {},
+    units: { ios: "NativiumSubtle", android: "subtle" },
   },
   {
     name: "frames",
@@ -418,7 +419,10 @@ export const FAMILIES: Array<Family> = [
         },
       },
     },
-    units: { ios: "NativiumWebRTC", android: "webrtc" },
+    units: {
+      ios: ["NativiumWebRTC", "NativiumSubtle"],
+      android: ["webrtc", "subtle"],
+    },
   },
   {
     name: "audio",

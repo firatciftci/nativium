@@ -47,6 +47,7 @@ const OPTIONAL_UNITS = new Set([
   "NativiumAudio",
   "NativiumGPU",
   "NativiumRecorder",
+  "NativiumSubtle",
   "NativiumWasm",
   "NativiumWebP",
   "NativiumWebRTC",

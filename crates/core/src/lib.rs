@@ -1,4 +1,3 @@
-pub use nativium_crypto as crypto;
 pub mod a11y;
 mod anchor;
 pub mod anchored;

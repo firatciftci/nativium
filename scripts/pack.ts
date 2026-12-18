@@ -85,6 +85,7 @@ if (!isForWindows) {
     "NativiumAudio",
     "NativiumGPU",
     "NativiumRecorder",
+    "NativiumSubtle",
     "NativiumWasm",
     "NativiumWebP",
   ]);

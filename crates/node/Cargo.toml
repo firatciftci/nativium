@@ -14,6 +14,7 @@ napi-derive = "3"
 nativium-audio = { path = "../audio" }
 nativium-recorder = { path = "../recorder" }
 nativium-core = { path = "../core", features = ["codecs"] }
+nativium-crypto = { path = "../crypto" }
 zeroize = "1.9.1"
 nativium-wasm = { path = "../wasm", optional = true, features = ["all-arch"] }
 

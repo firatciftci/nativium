@@ -4,6 +4,9 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[lib]
+crate-type = ["rlib", "staticlib"]
+
 [dependencies]
 aes = { version = "0.9.4", features = ["zeroize"] }
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = [
