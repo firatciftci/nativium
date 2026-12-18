@@ -788,6 +788,14 @@ impl Layout<'_> {
             inset: 0.0,
         };
         self.segment(&mut inline, base);
+        inline.text.shrink_to_fit();
+        inline.source.shrink_to_fit();
+        inline.items.shrink_to_fit();
+        inline.boxes.shrink_to_fit();
+        inline.pieces.shrink_to_fit();
+        inline.leads.shrink_to_fit();
+        inline.ends.shrink_to_fit();
+        inline.atomics.shrink_to_fit();
         Box::new(inline)
     }
 

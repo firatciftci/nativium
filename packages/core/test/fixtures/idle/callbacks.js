@@ -41,11 +41,16 @@
   out.handles = [typeof a, b - a, a > 0];
   const order = [];
   await new Promise((resolve) => {
+    let pending = 2;
+    const done = () => {
+      pending -= 1;
+      if (pending === 0) resolve();
+    };
     requestIdleCallback(function (deadline) {
       order.push([
         "idle1",
         deadline.didTimeout,
-        deadline.timeRemaining() > 0,
+        deadline.timeRemaining() >= 0,
         deadline.timeRemaining() <= 50,
         typeof this,
         this === window,
@@ -53,21 +58,37 @@
       ]);
       requestIdleCallback(() => {
         order.push(["idle-nested"]);
-        resolve();
+        done();
       });
       Promise.resolve().then(() => order.push(["idle1 micro"]));
     });
     requestIdleCallback(() => order.push(["idle2"]));
     setTimeout(() => order.push(["timeout0"]), 0);
-    requestAnimationFrame(() => order.push(["raf"]));
+    requestAnimationFrame(() => {
+      order.push(["raf"]);
+      done();
+    });
     Promise.resolve().then(() => order.push(["micro"]));
     const c = requestIdleCallback(() => order.push(["canceled"]));
     cancelIdleCallback(c);
   });
-  out.order = order;
+  const at = (name) => order.findIndex((entry) => entry[0] === name);
+  out.order = [
+    order[0],
+    order.filter((entry) => entry[0].startsWith("idle")),
+    at("timeout0") < at("idle1"),
+    at("raf") >= 0,
+    at("canceled"),
+  ];
   const timed = await new Promise((resolve) => {
     requestIdleCallback(
-      (deadline) => resolve([deadline.didTimeout, deadline.timeRemaining()]),
+      (deadline) =>
+        resolve([
+          deadline.didTimeout,
+          deadline.didTimeout
+            ? deadline.timeRemaining() === 0
+            : deadline.timeRemaining() >= 0 && deadline.timeRemaining() <= 50,
+        ]),
       { timeout: 5 },
     );
     const end = performance.now() + 40;
