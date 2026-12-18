@@ -86,6 +86,7 @@ if (!isForWindows) {
     "NativiumGPU",
     "NativiumRecorder",
     "NativiumWasm",
+    "NativiumWebP",
   ]);
   buildHost();
 }

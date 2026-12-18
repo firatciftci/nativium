@@ -113,11 +113,11 @@ it("links nothing for an app that uses no family", async () => {
   expect(manifest).not.toContain("uses-permission");
 }, 60_000);
 
-it("links the GL unit only for an app that asks for a WebGL context", async () => {
+it("links the GL and WebP units only for an app that asks for a WebGL context", async () => {
   const app = await build("webgl");
   expect(app.linked.families).toEqual(["canvas", "gl"]);
   expect(app.linked.units).toEqual({
-    ios: ["NativiumGL"],
+    ios: ["NativiumWebP", "NativiumGL"],
     android: ["gl"],
     modules: [],
   });
@@ -136,7 +136,7 @@ it("links the GPU unit only for an app that uses navigator.gpu", async () => {
   const app = await build("webgpu");
   expect(app.linked.families).toEqual(["webgpu"]);
   expect(app.linked.units).toEqual({
-    ios: ["NativiumGPU"],
+    ios: ["NativiumGPU", "NativiumWebP"],
     android: ["gpu"],
     modules: [],
   });
@@ -145,7 +145,7 @@ it("links the GPU unit only for an app that uses navigator.gpu", async () => {
 it("links the GPU unit for an app that uses navigator.gpu only in a worker", async () => {
   const app = await build("webgpu-worker");
   expect(app.linked.families).toEqual(["webgpu"]);
-  expect(app.linked.units.ios).toEqual(["NativiumGPU"]);
+  expect(app.linked.units.ios).toEqual(["NativiumGPU", "NativiumWebP"]);
 }, 60_000);
 
 it("links push and its Android unit for an app that reads registration.pushManager", async () => {

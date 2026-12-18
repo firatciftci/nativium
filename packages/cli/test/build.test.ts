@@ -281,6 +281,7 @@ it("leaves out the parts of API families that a release bundle never reaches", a
       "eventsource",
       "geolocation",
       "indexeddb",
+      "realm-runtime",
       "speech",
       "subtle",
       "xpath",
@@ -307,6 +308,13 @@ it("leaves out the parts of API families that a release bundle never reaches", a
       ),
     ).toBe(
       'NotSupportedError: this build doesn\'t link canvas, because the build found no use of it; add "canvas" to capabilities.include in nativium()',
+    );
+    expect(
+      host.evaluate(
+        'try { document.body.append(document.createElement("ifr" + "ame")); "appended"; } catch (error) { [error.name, error.message].join(": "); }',
+      ),
+    ).toBe(
+      'NotSupportedError: this build doesn\'t link frames, because the build found no use of it; add "frames" to capabilities.include in nativium()',
     );
   } finally {
     host.close();

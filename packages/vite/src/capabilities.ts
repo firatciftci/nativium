@@ -89,9 +89,27 @@ function contextUse(node: Node): string | null {
 }
 const MARKUP = /<([a-z][\w-]*)[\s/>]/g;
 
+function calleeName(node: Node): string | null {
+  const { callee } = node;
+  if (!isNode(callee)) return null;
+  if (callee.type === "Identifier") return String(callee.name);
+  if (
+    callee.type !== "MemberExpression" ||
+    callee.computed === true ||
+    !isNode(callee.property)
+  )
+    return null;
+  return String(callee.property.name);
+}
+
 function isTagPosition(node: Node, parent: Node | null): boolean {
   if (parent?.type === "CallExpression")
-    return Array.isArray(parent.arguments) && parent.arguments[0] === node;
+    return (
+      Array.isArray(parent.arguments) &&
+      (parent.arguments[0] === node ||
+        (calleeName(parent) === "createElementNS" &&
+          parent.arguments[1] === node))
+    );
   return (
     parent?.type === "ArrayExpression" &&
     Array.isArray(parent.elements) &&
@@ -157,6 +175,84 @@ function globalUse(node: Node, parent: Node | null): string | null {
   return null;
 }
 
+const POLYFILLS = /[/\\]node_modules[/\\]core-js[/\\]/;
+const TARGETED = /<(?:a|area|form|base)\s[^>]*?\b(?:target|formtarget)\s*=/i;
+const TARGET_TAGS = new Set(["a", "area", "form", "base"]);
+const TARGETS = new Set(["target", "formTarget", "formtarget"]);
+
+function isOpenCall(node: Node): boolean {
+  if (node.type !== "CallExpression" || !isNode(node.callee)) return false;
+  const { callee } = node;
+  if (callee.type === "Identifier") return callee.name === "open";
+  return (
+    callee.type === "MemberExpression" &&
+    callee.computed !== true &&
+    isNode(callee.object) &&
+    callee.object.type === "Identifier" &&
+    ROOTS.has(String(callee.object.name)) &&
+    isNode(callee.property) &&
+    callee.property.name === "open"
+  );
+}
+
+function hasTargetProp([first, second]: Array<unknown>): boolean {
+  const tag = isNode(first) ? textOf(first) : null;
+  return (
+    tag != null &&
+    TARGET_TAGS.has(tag) &&
+    isNode(second) &&
+    second.type === "ObjectExpression" &&
+    Array.isArray(second.properties) &&
+    second.properties.some(
+      (property) =>
+        isNode(property) &&
+        isNode(property.key) &&
+        TARGETS.has(String(property.key.name ?? property.key.value)),
+    )
+  );
+}
+
+function isTargetSet(node: Node, args: Array<unknown>): boolean {
+  return (
+    /attribute/i.test(calleeName(node) ?? "") &&
+    args.some((argument) => {
+      const name = isNode(argument) ? textOf(argument) : null;
+      return name != null && TARGETS.has(name);
+    })
+  );
+}
+
+function isTargetUse(node: Node): boolean {
+  const text = textOf(node);
+  if (text != null) return TARGETED.test(text);
+  if (node.type === "AssignmentExpression")
+    return (
+      isNode(node.left) &&
+      node.left.type === "MemberExpression" &&
+      node.left.computed !== true &&
+      isNode(node.left.property) &&
+      node.left.property.name === "formTarget"
+    );
+  if (node.type !== "CallExpression" || !Array.isArray(node.arguments))
+    return false;
+  const args = node.arguments as Array<unknown>;
+  return hasTargetProp(args) || isTargetSet(node, args);
+}
+
+function frameUse(node: Node): string | null {
+  return isOpenCall(node) || isTargetUse(node) ? "frames" : null;
+}
+
+function familyUse(node: Node, parent: Node | null): string | null {
+  return (
+    globalUse(node, parent) ??
+    contextUse(node) ??
+    memberUse(node) ??
+    keyUse(node) ??
+    frameUse(node)
+  );
+}
+
 export function scanCapabilities(code: string, file: string): Array<Use> {
   const uses: Array<Use> = [];
   const visit = (value: unknown, parent: Node | null): void => {
@@ -165,11 +261,7 @@ export function scanCapabilities(code: string, file: string): Array<Use> {
       return;
     }
     if (!isNode(value)) return;
-    const family =
-      globalUse(value, parent) ??
-      contextUse(value) ??
-      memberUse(value) ??
-      keyUse(value);
+    const family = familyUse(value, parent);
     if (family != null) uses.push({ family, offset: value.start });
     for (const element of elementUses(value, parent))
       uses.push({ family: element, offset: value.start });
@@ -271,7 +363,7 @@ export function capabilitiesPlugin({ app, config }: NativeApi): {
     transform(code, id) {
       const file = id.split("?", 1)[0] ?? id;
       found.delete(id);
-      if (file.startsWith(SOURCE_ROOT)) return;
+      if (file.startsWith(SOURCE_ROOT) || POLYFILLS.test(file)) return;
       const uses = renderedUses(code, file);
       if (uses.length === 0) return;
       const traced = new TraceMap(

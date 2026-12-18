@@ -512,6 +512,14 @@ const UNITS: Array<Unit> = [
     ],
     exports: ["sn_unit_install", "sn_unit_set_post", "sn_unit_set_tracks"],
   },
+  {
+    name: "NativiumWebP",
+    crate: "nativium-webp",
+    directory: "webp",
+    features: [],
+    frameworks: [],
+    exports: ["sn_webp_encode", "sn_webp_free"],
+  },
 ];
 
 async function buildUnits(units: ReadonlyArray<string>): Promise<void> {
@@ -543,6 +551,11 @@ async function buildUnits(units: ReadonlyArray<string>): Promise<void> {
         { encoding: "utf8" },
       ).trim();
       const crate = path.join(root, "crates", unit.directory);
+      const source = path.join(
+        crate,
+        "cpp",
+        `nativium_${unit.directory}_unit.cpp`,
+      );
       run("xcrun", [
         "--sdk",
         slice.sdk,
@@ -555,18 +568,22 @@ async function buildUnits(units: ReadonlyArray<string>): Promise<void> {
         "-std=c++20",
         "-O2",
         "-fvisibility=hidden",
-        "-I",
-        path.join(crate, "include"),
-        "-I",
-        path.join(root, "crates", "core", "include"),
-        "-I",
-        path.join(hermes, "include"),
-        "-F",
-        path.join(frameworks, "hermesvm.xcframework", slice.hermes),
-        "-framework",
-        "hermesvm",
+        ...(existsSync(source)
+          ? [
+              "-I",
+              path.join(crate, "include"),
+              "-I",
+              path.join(root, "crates", "core", "include"),
+              "-I",
+              path.join(hermes, "include"),
+              "-F",
+              path.join(frameworks, "hermesvm.xcframework", slice.hermes),
+              "-framework",
+              "hermesvm",
+              source,
+            ]
+          : []),
         ...unit.frameworks.flatMap((name) => ["-framework", name]),
-        path.join(crate, "cpp", `nativium_${unit.directory}_unit.cpp`),
         path.join(root, "target", slice.rust, "release", library),
         "-Wl,-dead_strip",
         ...unit.exports.map((name) => `-Wl,-exported_symbol,_${name}`),

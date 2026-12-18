@@ -1,4 +1,5 @@
 import type { SNDocument, SNElement } from "#renderer";
+import { useFamily } from "#native/linked";
 import {
   attachFrame,
   document,
@@ -484,6 +485,7 @@ export class FrameContext {
     open: (url: string) => void,
     auxiliary: Auxiliary | null = null,
   ) {
+    useFamily("frames");
     this.element = element;
     this.auxiliary = auxiliary;
     this.document = newDocument("text/html", "about:blank");

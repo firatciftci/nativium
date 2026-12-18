@@ -11,6 +11,7 @@ members = [
   "crates/node",
   "crates/recorder",
   "crates/wasm",
+  "crates/webp",
 ]
 exclude = ["vendor/resvg", "vendor/taffy", "vendor/wasmtime"]
 

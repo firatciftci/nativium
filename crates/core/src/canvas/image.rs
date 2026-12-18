@@ -213,54 +213,21 @@ fn decode_raster(data: &[u8]) -> Option<Pixmap> {
 }
 
 pub fn encode(pixmap: &Pixmap, kind: u8, quality: f32) -> Option<Vec<u8>> {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if kind == 2 {
         return encode_webp(pixmap, quality);
     }
     encode_raster(pixmap, kind, quality)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn encode_webp(pixmap: &Pixmap, quality: f32) -> Option<Vec<u8>> {
     let mut rgba = Vec::with_capacity(pixmap.data().len());
     for pixel in pixmap.pixels() {
         let color = pixel.demultiply();
         rgba.extend_from_slice(&[color.red(), color.green(), color.blue(), color.alpha()]);
     }
-    let width = i32::try_from(pixmap.width()).ok()?;
-    let height = i32::try_from(pixmap.height()).ok()?;
-    let mut output: *mut u8 = std::ptr::null_mut();
-    let size = unsafe {
-        if quality == 1.0 {
-            libwebp_sys::WebPEncodeLosslessRGBA(
-                rgba.as_ptr(),
-                width,
-                height,
-                width * 4,
-                &mut output,
-            )
-        } else {
-            let factor = if (0.0..=1.0).contains(&quality) {
-                quality * 100.0
-            } else {
-                80.0
-            };
-            libwebp_sys::WebPEncodeRGBA(
-                rgba.as_ptr(),
-                width,
-                height,
-                width * 4,
-                factor,
-                &mut output,
-            )
-        }
-    };
-    if output.is_null() {
-        return None;
-    }
-    let bytes = (size > 0).then(|| unsafe { std::slice::from_raw_parts(output, size) }.to_vec());
-    unsafe { libwebp_sys::WebPFree(output.cast()) };
-    bytes
+    nativium_webp::encode(&rgba, pixmap.width(), pixmap.height(), quality)
 }
 
 #[cfg(feature = "codecs")]

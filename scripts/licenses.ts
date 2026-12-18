@@ -45,6 +45,7 @@ const UNITS: Record<Platform, Record<string, Array<string>>> = {
     NativiumGPU: ["nativium-gpu"],
     NativiumRecorder: ["nativium-recorder"],
     NativiumWasm: ["nativium-wasm"],
+    NativiumWebP: ["nativium-webp"],
   },
   android: {
     "": ["nativium-core", "nativium-crypto"],

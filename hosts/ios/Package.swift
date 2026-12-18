@@ -9,7 +9,7 @@ func exists(_ path: String) -> Bool {
 
 let angle = exists("Frameworks/libGLESv2.xcframework") ? ["libEGL", "libGLESv2"] : []
 
-let optional = ["NativiumAudio", "NativiumGPU", "NativiumRecorder", "NativiumWasm", "NativiumWebRTC"].filter {
+let optional = ["NativiumAudio", "NativiumGPU", "NativiumRecorder", "NativiumWasm", "NativiumWebP", "NativiumWebRTC"].filter {
   exists("Frameworks/\($0).xcframework")
 }
 

@@ -7,6 +7,7 @@ import {
   BUILD_MANIFEST,
   PART_FAMILIES,
   PARTS_PATH,
+  REALM_PATH,
   ROUTES,
 } from "@nativium/core/internal/build";
 import { RELEASE_DRIVER, RELEASE_PLATFORM } from "@nativium/core/internal/dev";
@@ -147,6 +148,7 @@ export function compile(bundle: string): void {
   rmSync(manifest, { force: true });
   for (const worker of workers) {
     const source = path.join(bundle, worker);
+    if (!existsSync(source)) continue;
     compileFile(source, ["-emit-async-break-check"]);
     rmSync(source);
   }
@@ -263,6 +265,15 @@ async function buildVite(
   };
 }
 
+function removeUnlinked(bundle: string, linked: Array<string>): void {
+  for (const [name, families] of Object.entries(PART_FAMILIES))
+    if (families.every((family) => !linked.includes(family)))
+      rmSync(path.join(bundle, PARTS_PATH, `${name}.js`), { force: true });
+  if (!linked.includes("frames"))
+    for (const file of [REALM_PATH, `${REALM_PATH}.map`])
+      rmSync(path.join(bundle, file), { force: true });
+}
+
 export async function bundleApp(
   root: string,
   {
@@ -332,9 +343,7 @@ export async function bundleApp(
     path.join(bundle, "main.js"),
     '\n;globalThis[Symbol.for("nativium.started")]?.();\n',
   );
-  for (const [name, families] of Object.entries(PART_FAMILIES))
-    if (families.every((family) => !linked.families.includes(family)))
-      rmSync(path.join(bundle, PARTS_PATH, `${name}.js`), { force: true });
+  removeUnlinked(bundle, linked.families);
   if (hasBytecode) compile(bundle);
   writeBundleManifest(bundle, runtimeVersion(linked));
   const manifest = JSON.parse(

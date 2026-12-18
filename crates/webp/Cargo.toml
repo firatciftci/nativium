@@ -1,0 +1,13 @@
+[package]
+name = "nativium-webp"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+libwebp-sys = { version = "0.14.5", default-features = false, features = [
+  "std",
+] }

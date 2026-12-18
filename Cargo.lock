@@ -1675,8 +1675,8 @@ dependencies = [
  "image-webp",
  "jpeg-encoder",
  "kurbo",
- "libwebp-sys",
  "nativium-crypto",
+ "nativium-webp",
  "precomputed-hash",
  "resvg",
  "rustc-hash",
@@ -1777,6 +1777,13 @@ dependencies = [
  "wasm-encoder",
  "wasmparser",
  "wasmtime",
+]
+
+[[package]]
+name = "nativium-webp"
+version = "0.0.0"
+dependencies = [
+ "libwebp-sys",
 ]
 
 [[package]]

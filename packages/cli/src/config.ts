@@ -227,7 +227,7 @@ export function mergeConfig(
     android: { ...android, sources: [] },
     localized,
     units: {
-      ios: families.flatMap((family) => family.units?.ios ?? []),
+      ios: [...new Set(families.flatMap((family) => family.units?.ios ?? []))],
       android: families.flatMap((family) => family.units?.android ?? []),
       modules: families.flatMap((family) =>
         family.units?.hasModules === true ? (family.units.ios ?? []) : [],

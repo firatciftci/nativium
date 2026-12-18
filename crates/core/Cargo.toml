@@ -57,7 +57,5 @@ wuff = { version = "0.2.10", default-features = false, features = [
 zune-core = { version = "0.5.4", optional = true }
 zune-jpeg = { version = "0.5.15", optional = true }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
-libwebp-sys = { version = "0.14.5", default-features = false, features = [
-  "std",
-] }
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+nativium-webp = { path = "../webp" }

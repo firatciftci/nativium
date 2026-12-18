@@ -2,6 +2,7 @@
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
+#import <dlfcn.h>
 #import <NativiumCore/nativium.h>
 
 static CGImageRef orientedImage(CGImageSourceRef source) {
@@ -47,8 +48,31 @@ static bool decodeImage(void *context, const uint8_t *data, size_t length, SnIma
   }
 }
 
+typedef uint8_t *(*SNWebPEncode)(const uint8_t *, uint32_t, uint32_t, float, size_t *);
+typedef void (*SNWebPFree)(uint8_t *, size_t);
+
+static bool encodeWebP(const uint8_t *rgba, uint32_t width, uint32_t height, float quality, SnImageSink *sink) {
+  static SNWebPEncode encode;
+  static SNWebPFree release;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    void *unit = dlopen("@rpath/NativiumWebP.framework/NativiumWebP", RTLD_NOW | RTLD_LOCAL);
+    if (unit == NULL) return;
+    encode = (SNWebPEncode)dlsym(unit, "sn_webp_encode");
+    release = (SNWebPFree)dlsym(unit, "sn_webp_free");
+  });
+  if (encode == NULL || release == NULL) return false;
+  size_t length = 0;
+  uint8_t *bytes = encode(rgba, width, height, quality, &length);
+  if (bytes == NULL) return false;
+  sn_image_sink_fill(sink, width, height, bytes, length);
+  release(bytes, length);
+  return true;
+}
+
 static bool encodeImage(void *context, const uint8_t *rgba, uint32_t width, uint32_t height, uint8_t kind,
                         float quality, SnImageSink *sink) {
+  if (kind == 2 && encodeWebP(rgba, width, height, quality, sink)) return true;
   @autoreleasepool {
     BOOL isJPEG = kind == 1;
     NSData *pixels = [NSData dataWithBytes:rgba length:(size_t)width * height * 4];

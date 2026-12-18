@@ -9,7 +9,11 @@ export type Family = {
   keys?: Array<string>;
   purposes: Array<{ permission: string; key: string }>;
   native: NativeConfig;
-  units?: { ios?: string; android?: string; hasModules?: boolean };
+  units?: {
+    ios?: string | Array<string>;
+    android?: string;
+    hasModules?: boolean;
+  };
 };
 
 export const FAMILIES: Array<Family> = [
@@ -304,6 +308,7 @@ export const FAMILIES: Array<Family> = [
     contexts: ["2d", "bitmaprenderer"],
     purposes: [],
     native: {},
+    units: { ios: "NativiumWebP" },
   },
   {
     name: "indexeddb",
@@ -336,6 +341,19 @@ export const FAMILIES: Array<Family> = [
     native: {},
   },
   {
+    name: "frames",
+    globals: [
+      "HTMLIFrameElement",
+      "HTMLFrameElement",
+      "HTMLObjectElement",
+      "HTMLEmbedElement",
+    ],
+    members: ["contentWindow", "contentDocument"],
+    elements: ["iframe", "frame", "object", "embed"],
+    purposes: [],
+    native: {},
+  },
+  {
     name: "eventsource",
     globals: ["EventSource"],
     elements: [],
@@ -357,7 +375,7 @@ export const FAMILIES: Array<Family> = [
     contexts: ["webgl", "experimental-webgl", "webgl2"],
     purposes: [],
     native: {},
-    units: { ios: "NativiumGL", android: "gl" },
+    units: { ios: ["NativiumGL", "NativiumWebP"], android: "gl" },
   },
   {
     name: "webgpu",
@@ -373,7 +391,7 @@ export const FAMILIES: Array<Family> = [
     contexts: ["webgpu"],
     purposes: [],
     native: {},
-    units: { ios: "NativiumGPU", android: "gpu" },
+    units: { ios: ["NativiumGPU", "NativiumWebP"], android: "gpu" },
   },
   {
     name: "webrtc",

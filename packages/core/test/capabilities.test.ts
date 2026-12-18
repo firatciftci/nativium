@@ -79,6 +79,31 @@ it("finds canvas, IndexedDB, Web Crypto, XPath, and EventSource through their gl
   );
 });
 
+it("finds frames through frame elements, window.open, and link targets", () => {
+  for (const code of [
+    'document.createElement("iframe");',
+    'document.createElementNS("http://www.w3.org/1999/xhtml", "embed");',
+    'var root = $.from_html(`<object data="a.svg"></object>`);',
+    "frame instanceof HTMLIFrameElement;",
+    "element.contentWindow.postMessage(1);",
+    'window.open("/popup");',
+    'open("/popup");',
+    'var root = $.from_html(`<a href="/x" target="_blank">x</a>`);',
+    "button.formTarget = name;",
+    '$.set_attribute(a, "target", target);',
+    'jsx("a", { href, target: "_blank" });',
+  ])
+    expect(found(code), code).toEqual(["frames"]);
+  for (const code of [
+    "button.addEventListener('click', (event) => event.target);",
+    "mount(App, { target: document.body });",
+    "state.target = null;",
+    "let open = false; dialog.open = true;",
+    'indexedDB.open("db");',
+  ])
+    expect(found(code), code).not.toContain("frames");
+});
+
 it("finds biometrics through the secure storage option that asks for them", () => {
   expect(
     families(
