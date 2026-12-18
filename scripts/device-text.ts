@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -12,6 +12,7 @@ import {
   prepareChrome,
   releaseChrome,
 } from "./adb.ts";
+import { isEventually, LAB_READY, startDev } from "./device.ts";
 import { compareStructure, measureStructure } from "./text-structure.ts";
 
 type Result = {
@@ -434,7 +435,7 @@ function chromiumVersion(): string {
   const apk = process.env.SN_CHROMIUM_APK;
   if (apk == null)
     throw new Error(
-      `${CHROMIUM} isn't installed: set SN_CHROMIUM_APK to a ChromePublic.apk from the Android_Arm64 Chromium snapshots to install it`,
+      `${CHROMIUM} isn't installed: set SN_CHROMIUM_APK to a ChromePublic.apk built for this emulator's ABI (${shell("getprop", "ro.product.cpu.abi").trim()}); the Android_Arm64 Chromium snapshots fit arm64-v8a only`,
     );
   output(adb, ["-s", serial ?? "", "install", "-r", apk]);
   const version = installedChromium();
@@ -461,70 +462,29 @@ async function oracle(dpr: number): Promise<Result> {
   }
 }
 
-function drive(port: number, script: string): string {
-  return output("pnpm", [
-    "--dir",
-    lab,
-    "nativium",
-    "drive",
-    "eval",
-    "--on",
-    platform,
-    "--port",
-    String(port),
-    "--",
-    script,
-  ]);
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const bound = probe.address();
-  probe.close();
-  return typeof bound === "object" && bound != null ? bound.port : 0;
-}
-
 async function native(): Promise<Result> {
-  const devPort = await freePort();
-  const dev = spawn(
-    process.execPath,
-    [
-      path.join(root, "packages/cli/src/cli.ts"),
-      "dev",
-      platform,
-      "--on",
-      serial ?? udid ?? "",
-      "--port",
-      String(devPort),
-    ],
-    { cwd: lab, stdio: ["ignore", "ignore", "inherit"], detached: true },
-  );
+  const dev = await startDev(lab, {
+    launch: [platform],
+    on: serial ?? udid ?? "",
+    ready: LAB_READY,
+  });
   try {
-    const deadline = Date.now() + 300_000;
-    for (;;) {
-      await delay(3000);
-      if (dev.exitCode != null || dev.signalCode != null)
-        throw new Error("nativium dev exited before serving");
-      try {
-        drive(devPort, `${SETUP}(${JSON.stringify(base)})`);
-        break;
-      } catch (error) {
-        if (Date.now() > deadline) throw error;
-      }
-    }
-    const loaded = Date.now() + 60_000;
-    while (
-      Date.now() < loaded &&
-      !drive(devPort, "document.fonts.status").includes("loaded")
+    if (
+      !(await isEventually(async () => {
+        await dev.drive("eval", [`${SETUP}(${JSON.stringify(base)})`]);
+        return true;
+      }, 300_000))
     )
-      await delay(1000);
+      throw new Error("the lab never ran the text setup");
+    await isEventually(
+      async () =>
+        (await dev.drive("eval", ["document.fonts.status"])) === "loaded",
+      60_000,
+    );
     await delay(3000);
-    return JSON.parse(JSON.parse(drive(devPort, MEASURE)) as string) as Result;
+    return JSON.parse((await dev.drive("eval", [MEASURE])) as string) as Result;
   } finally {
-    try {
-      if (dev.pid != null) process.kill(-dev.pid);
-    } catch {}
+    await dev.close();
   }
 }
 

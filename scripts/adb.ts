@@ -62,12 +62,23 @@ export function emulator(
   return serial;
 }
 
+const DISCONNECTED =
+  /device offline|device '[^']*' not found|no devices\/emulators found|error: closed|protocol fault/;
+
 export function adb(
   serial: string | undefined,
   args: Array<string>,
   options: Options = {},
 ): string {
-  return run(["-s", emulator(serial), ...args], options);
+  const target = emulator(serial);
+  try {
+    return run(["-s", target, ...args], options);
+  } catch (error) {
+    const { stderr } = error as { stderr?: unknown };
+    if (!DISCONNECTED.test(String(stderr ?? error))) throw error;
+    run(["-s", target, "wait-for-device"], { timeout: 120_000 });
+    return run(["-s", target, ...args], options);
+  }
 }
 
 export function phone(serial: string): string {

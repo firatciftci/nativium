@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 
+const QUIET = new Set(["bootstatus", "shutdown", "delete", "erase"]);
+
 export function simctl(args: Array<string>, seconds = 300): string {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -20,11 +22,20 @@ export function simctl(args: Array<string>, seconds = 300): string {
         throw new Error(
           `xcrun simctl ${args.join(" ")} ran over ${seconds} s and was stopped`,
         );
-      if (attempt === 3 || !String(stderr).includes("Connection interrupted"))
-        throw error;
+      if (attempt === 3 || !isRecoverable(String(stderr))) throw error;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+      const clone = process.env.SN_SIMULATOR_UDID;
+      if (clone != null && args.includes(clone) && !QUIET.has(args[0] ?? ""))
+        simctl(["bootstatus", clone, "-b"], 300);
     }
   }
+}
+
+function isRecoverable(stderr: string): boolean {
+  return (
+    stderr.includes("Connection interrupted") ||
+    stderr.includes("current state: Shutdown")
+  );
 }
 
 const CLONE = /^sn-run-(\d+)$/;

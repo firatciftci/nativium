@@ -1,15 +1,25 @@
 import type { Page } from "playwright-core";
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import type { Op } from "#core/dev/protocol";
 import { ahem } from "#oracle/ahem";
+import type { Dev } from "./device.ts";
 import { adbPath, emulator, prepareChrome, releaseChrome } from "./adb.ts";
+import {
+  isEventually,
+  LAB_READY,
+  screenshot,
+  startDev,
+  target,
+} from "./device.ts";
+import { simctl } from "./simctl.ts";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Bitmap = { data: Buffer; width: number; height: number };
@@ -444,8 +454,8 @@ const WITH_SAFARI_METRICS = String.raw`(() => {
   return document.fonts.ready.then(() => 0);
 })()`;
 
-function output(command: string, args: Array<string>): string {
-  return execFileSync(command, args, {
+function output(args: Array<string>): string {
+  return execFileSync(adb, args, {
     encoding: "utf8",
     maxBuffer: 1 << 28,
   }).trim();
@@ -453,7 +463,7 @@ function output(command: string, args: Array<string>): string {
 
 function quietly(args: Array<string>): void {
   try {
-    execFileSync("xcrun", args, { stdio: "ignore" });
+    simctl(args);
   } catch {}
 }
 
@@ -571,7 +581,7 @@ const port = typeof address === "object" && address != null ? address.port : 0;
 const base = `http://127.0.0.1:${port}`;
 
 function shell(...args: Array<string>): string {
-  return output(adb, ["-s", serial ?? "", "shell", ...args]);
+  return output(["-s", serial ?? "", "shell", ...args]);
 }
 
 async function capture(page: Page, width: number): Promise<Buffer> {
@@ -606,7 +616,7 @@ function overlay(
 
 async function chrome(): Promise<Shot> {
   prepareChrome(serial, CHROME);
-  const forward = output(adb, [
+  const forward = output([
     "-s",
     serial ?? "",
     "forward",
@@ -652,7 +662,7 @@ async function chrome(): Promise<Shot> {
   } finally {
     shell("am", "force-stop", CHROME);
     releaseChrome(serial);
-    output(adb, ["-s", serial ?? "", "forward", "--remove", `tcp:${forward}`]);
+    output(["-s", serial ?? "", "forward", "--remove", `tcp:${forward}`]);
   }
 }
 
@@ -690,114 +700,62 @@ async function oracle(
   }
 }
 
-function drive(
-  devPort: number,
+async function drive(
+  dev: Dev,
   script: string | Array<string>,
-  op = "eval",
-): string {
-  return output("pnpm", [
-    "--dir",
-    lab,
-    "nativium",
-    "drive",
-    op,
-    "--on",
-    platform,
-    "--port",
-    String(devPort),
-    "--",
-    ...(typeof script === "string" ? [script] : script),
-  ]);
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const bound = probe.address();
-  probe.close();
-  return typeof bound === "object" && bound != null ? bound.port : 0;
+  op: Op = "eval",
+): Promise<string> {
+  return dev.driveText(op, typeof script === "string" ? [script] : script);
 }
 
 function screen(): Buffer {
-  if (platform === "android")
-    return execFileSync(
-      adb,
-      ["-s", serial ?? "", "exec-out", "screencap", "-p"],
-      { maxBuffer: 1 << 28 },
-    );
-  const file = path.join(tmpdir(), `sn-paint-${process.pid}.png`);
-  output("xcrun", [
-    "simctl",
-    "io",
-    udid ?? "",
-    "screenshot",
-    "--type=png",
-    file,
-  ]);
-  return readFileSync(file);
+  return screenshot(target());
 }
 
 async function native(): Promise<Shot> {
-  const devPort = await freePort();
-  const dev = spawn(
-    process.execPath,
-    [
-      path.join(root, "packages/cli/src/cli.ts"),
-      "dev",
-      platform,
-      "--on",
-      serial ?? udid ?? "",
-      "--port",
-      String(devPort),
-    ],
-    { cwd: lab, stdio: ["ignore", "ignore", "inherit"], detached: true },
-  );
-  const ended: { code: number | null } = { code: null };
-  dev.on("exit", (code) => {
-    ended.code = code ?? 1;
+  const dev = await startDev(lab, {
+    launch: [platform],
+    on: serial ?? udid ?? "",
+    ready: LAB_READY,
   });
   try {
-    const deadline = Date.now() + 300_000;
-    for (;;) {
-      await delay(3000);
-      if (ended.code != null)
-        throw new Error(
-          `nativium dev exited with code ${ended.code} before serving`,
-        );
-      try {
-        drive(devPort, SETUP);
-        break;
-      } catch (error) {
-        if (Date.now() > deadline) throw error;
-      }
-    }
+    if (
+      !(await isEventually(async () => {
+        await drive(dev, SETUP);
+        return true;
+      }, 300_000))
+    )
+      throw new Error("the lab never ran the paint setup");
     await delay(3000);
     const measured = JSON.parse(
-      JSON.parse(drive(devPort, MEASURE)) as string,
+      JSON.parse(await drive(dev, MEASURE)) as string,
     ) as Omit<Shot, "png">;
     const png = screen();
-    drive(
-      devPort,
+    await drive(
+      dev,
       "(() => { for (const animation of document.getAnimations()) if (animation.effect?.pseudoElement?.startsWith('::view-transition')) animation.finish(); })()",
     );
     await delay(1000);
-    drive(devPort, "#sn-hidden", "tap");
+    await drive(dev, "#sn-hidden", "tap");
     const hit = JSON.parse(
-      drive(devPort, 'String(globalThis.snHit ?? "nothing")'),
+      await drive(dev, 'String(globalThis.snHit ?? "nothing")'),
     ) as string;
 
     const [x, y] = JSON.parse(
       JSON.parse(
-        drive(
-          devPort,
+        await drive(
+          dev,
           'JSON.stringify((({ left, top, width }) => [Math.round(left + width / 2), Math.round(top)])(document.getElementById("sn-pan").getBoundingClientRect()))',
         ),
       ) as string,
     ) as [number, number];
-    const scrolled = (): number =>
+    const scrolled = async (): Promise<number> =>
       Number(
         JSON.parse(
-          drive(devPort, 'String(document.getElementById("sn-pan").scrollTop)'),
+          await drive(
+            dev,
+            'String(document.getElementById("sn-pan").scrollTop)',
+          ),
         ),
       );
     const panned: [number, number] = [0, 0];
@@ -806,33 +764,33 @@ async function native(): Promise<Shot> {
       [20, 100],
     ];
     for (const [index, [from, to]] of drags.entries()) {
-      drive(devPort, [x, y + from, x, y + to, 300].map(String), "drag");
+      await drive(dev, [x, y + from, x, y + to, 300].map(String), "drag");
       await delay(1500);
-      panned[index] = scrolled();
+      panned[index] = await scrolled();
     }
-    const width = (id: string): number =>
+    const width = async (id: string): Promise<number> =>
       Number(
         JSON.parse(
-          drive(
-            devPort,
+          await drive(
+            dev,
             `String(document.getElementById("${id}").getBoundingClientRect().width)`,
           ),
         ),
       );
-    const empty = width("sn-field");
-    drive(devPort, ["#sn-field", "hello"], "type");
+    const empty = await width("sn-field");
+    await drive(dev, ["#sn-field", "hello"], "type");
     await delay(500);
     const typed: [number, number, number] = [
       empty,
-      width("sn-field"),
-      width("sn-field-text"),
+      await width("sn-field"),
+      await width("sn-field-text"),
     ];
-    drive(devPort, CUE);
+    await drive(dev, CUE);
     for (let attempt = 0; attempt < 20; attempt += 1) {
       await delay(500);
       const shown = JSON.parse(
-        drive(
-          devPort,
+        await drive(
+          dev,
           'String(document.getElementById("sn-cue").textTracks[0].activeCues.length)',
         ),
       ) as string;
@@ -847,28 +805,26 @@ async function native(): Promise<Shot> {
       panned,
       typed,
       cue,
-      ...(await composite(devPort)),
+      ...(await composite(dev)),
     };
   } finally {
-    try {
-      if (dev.pid != null) process.kill(-dev.pid);
-    } catch {}
+    await dev.close();
   }
 }
 
 async function composite(
-  devPort: number,
+  dev: Dev,
 ): Promise<
   Pick<
     Shot,
     "toasted" | "composited" | "covered" | "promoted" | "returned" | "scene"
   >
 > {
-  if (serial != null) output(adb, ["-s", serial, "logcat", "-c"]);
-  drive(devPort, SCENE);
+  if (serial != null) output(["-s", serial, "logcat", "-c"]);
+  await drive(dev, SCENE);
   await delay(3000);
-  drive(
-    devPort,
+  await drive(
+    dev,
     'String(document.querySelector("#sn-toast b").style.background = "rgb(20 160 60)")',
   );
   await delay(3000);
@@ -876,28 +832,29 @@ async function composite(
   const logged =
     serial == null
       ? []
-      : output(adb, ["-s", serial, "logcat", "-d", "-s", "Nativium:I"]).split(
-          "\n",
-        );
+      : output(["-s", serial, "logcat", "-d", "-s", "Nativium:I"]).split("\n");
   const promoted = logged.filter((line) =>
     line.includes("on its own surface"),
   ).length;
   const returned = logged.filter((line) =>
     line.includes("back on the window"),
   ).length;
-  drive(devPort, "#sn-toast", "tap");
+  await drive(dev, "#sn-toast", "tap");
   const toasted = JSON.parse(
-    drive(devPort, 'String(globalThis.snToast ?? "nothing")'),
+    await drive(dev, 'String(globalThis.snToast ?? "nothing")'),
   ) as string;
   const scene = JSON.parse(
     JSON.parse(
-      drive(
-        devPort,
+      await drive(
+        dev,
         'JSON.stringify(document.getElementById("sn-scene").getBoundingClientRect())',
       ),
     ) as string,
   ) as Rect;
-  drive(devPort, 'String(document.getElementById("sn-cover").hidden = false)');
+  await drive(
+    dev,
+    'String(document.getElementById("sn-cover").hidden = false)',
+  );
   await delay(2000);
   const covered = screen();
   return { toasted, composited, covered, promoted, returned, scene };
@@ -925,7 +882,7 @@ try {
     { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
   );
   if (platform === "android")
-    output(adb, ["-s", serial ?? "", "reverse", `tcp:${port}`, `tcp:${port}`]);
+    output(["-s", serial ?? "", "reverse", `tcp:${port}`, `tcp:${port}`]);
   actual = await native();
   expected =
     platform === "android"
@@ -941,7 +898,7 @@ try {
     try {
       shell("cmd", "uimode", "night", night);
     } catch {}
-  if (platform === "ios") quietly(["simctl", "shutdown", udid ?? ""]);
+  if (platform === "ios") quietly(["shutdown", udid ?? ""]);
 }
 
 const browser = await chromium.launch();

@@ -35,6 +35,8 @@ beforeEach(() => {
       '  case "$2" in emulator-*) echo 1 ;; *) echo ;; esac',
       "  exit 0",
       "fi",
+      'if [ "$3" = "wait-for-device" ]; then touch "$0.back"; exit 0; fi',
+      'if [ "$4" = "flaky" ] && [ ! -f "$0.back" ]; then echo "error: device offline" >&2; exit 1; fi',
       'echo "ran $*"',
     ].join("\n"),
   );
@@ -55,6 +57,12 @@ describe.skipIf(process.platform === "win32")("adb", () => {
   it("runs adb against an emulator", () => {
     expect(adb("emulator-5584", ["shell", "true"]).trim()).toBe(
       "ran -s emulator-5584 shell true",
+    );
+  });
+
+  it("waits for a dropped emulator to come back and retries once", () => {
+    expect(adb("emulator-5584", ["shell", "flaky"]).trim()).toBe(
+      "ran -s emulator-5584 shell flaky",
     );
   });
 
