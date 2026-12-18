@@ -2999,6 +2999,33 @@ fn apple_system_colors_resolve_on_ios_as_in_safari() {
 }
 
 #[test]
+fn system_font_keywords_resolve_as_in_chromium() {
+    let mut b = Builder::new();
+    b.sheet(
+        "div { font: italic small-caps bold 20px/30px serif; }
+         .c { font: caption; }
+         .w { font: -WEBKIT-control; }
+         .x { font: caption serif; }",
+    );
+    let caption = b.element(BODY, "div", &[("class", "c")]);
+    let control = b.element(BODY, "div", &[("class", "w")]);
+    let invalid = b.element(BODY, "div", &[("class", "x")]);
+    let mut core = b.core();
+    for (property, expected) in [
+        ("font-family", "Arial"),
+        ("font-size", "16px"),
+        ("font-weight", "400"),
+        ("font-style", "normal"),
+        ("font-variant-caps", "normal"),
+        ("line-height", "normal"),
+    ] {
+        assert_eq!(value(&mut core, caption, property), expected);
+    }
+    assert_eq!(value(&mut core, control, "font-size"), "13.3333px");
+    assert_eq!(value(&mut core, invalid, "font-size"), "20px");
+}
+
+#[test]
 fn apple_text_styles_follow_dynamic_type_on_ios() {
     use nativium_core::style::Profile;
     let mut b = Builder::new();

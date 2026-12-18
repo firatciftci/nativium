@@ -176,6 +176,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun themeColor(): Int = if (handle == 0L) 0 else nativeThemeColor(handle)
 
+  fun viewportMode(): Int = if (handle == 0L) 0 else nativeViewportMode(handle)
+
   fun pieces(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativePieces(handle, id)
 
   fun staleCaptures(): IntArray = if (handle == 0L) IntArray(0) else nativeStaleCaptures(handle)
@@ -624,6 +626,12 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String, url: String, languages: String): Long
   private external fun nativeSetSystemSheet(handle: Long, css: String)
 
+  fun setScreen(width: Float, height: Float) {
+    if (handle != 0L) nativeSetScreen(handle, width, height)
+  }
+
+  private external fun nativeSetScreen(handle: Long, width: Float, height: Float)
+
   private external fun nativeSetEnv(
     handle: Long,
     width: Float,
@@ -654,6 +662,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray
 
   private external fun nativeThemeColor(handle: Long): Int
+
+  private external fun nativeViewportMode(handle: Long): Int
   private external fun nativePieces(handle: Long, id: Int): FloatArray
   private external fun nativeStaleCaptures(handle: Long): IntArray
   private external fun nativePlayTracks(handle: Long)

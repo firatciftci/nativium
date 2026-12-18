@@ -34,13 +34,19 @@
 </main>
 
 <style>
+  :global(:root) {
+    font-family: system-ui;
+  }
+
   main {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 16px;
-    padding: calc(env(safe-area-inset-top) + 48px) 24px 24px;
-    font-family: system-ui;
+    padding: calc(env(safe-area-inset-top) + 48px)
+      calc(env(safe-area-inset-right) + 24px)
+      calc(env(safe-area-inset-bottom) + 24px)
+      calc(env(safe-area-inset-left) + 24px);
     text-align: center;
   }
 
@@ -68,8 +74,6 @@
     max-width: 320px;
     padding: 24px;
     border-radius: 16px;
-    background: white;
-    font-family: system-ui;
   }
 
   form {

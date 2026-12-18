@@ -36,6 +36,7 @@ import {
   SNShadowRoot,
   SNText,
   SVGAnimatedString,
+  viewportState,
 } from "#renderer";
 import {
   audioSessionInterfaces,
@@ -209,13 +210,13 @@ import {
   persistPageState,
 } from "./navigation.ts";
 import {
-  isKeyboardOverlaid,
   keyboardGeometry,
   MimeType,
   MimeTypeArray,
   navigatorMembers,
   Plugin,
   PluginArray,
+  resetVirtualKeyboard,
   VirtualKeyboard,
 } from "./navigator-members.ts";
 import { openWindow } from "./popup.ts";
@@ -673,14 +674,25 @@ idl(VisualViewport);
 
 const visualViewport = new VisualViewport(INTERNAL);
 
+export function resetKeyboard(): void {
+  keyboard.inset = 0;
+  keyboard.reported = 0;
+  resetVirtualKeyboard();
+}
+
 export function keyboardChanged(inset: number): void {
   if (inset === keyboard.reported) return;
   keyboard.reported = inset;
   const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
-  keyboardMoved(inset);
-  if (isKeyboardOverlaid()) {
+  const mode = viewportState()?.keyboard;
+  keyboardMoved(mode === "resizes-content" ? 0 : inset);
+  if (mode === "overlays-content") {
     keyboard.inset = 0;
     keyboardGeometry(width, height, inset);
+    return;
+  }
+  if (mode === "resizes-content") {
+    keyboard.inset = 0;
     return;
   }
   keyboard.inset = inset;
@@ -814,7 +826,8 @@ class Navigator {
 idl(Navigator);
 
 function screenSize(): [number, number] {
-  const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
+  const host = nativeHost();
+  const [width = 0, height = 0] = host?.screen?.() ?? host?.viewport?.() ?? [];
   return [width, height];
 }
 

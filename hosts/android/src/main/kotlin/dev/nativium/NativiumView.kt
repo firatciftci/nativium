@@ -44,6 +44,7 @@ import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.graphics.Insets
 import androidx.core.view.WindowInsetsCompat
 import dev.nativium.specs.Press
 import java.io.ByteArrayOutputStream
@@ -186,6 +187,11 @@ public class NativiumView @JvmOverloads public constructor(
   private var framePosted = false
   private var frameWanted = false
   private var keyboardInset = 0
+  private var keyboardOverlap = 0
+  private var keyboardMode = 0
+  private var resizedByKeyboard = 0
+  private var isCovered = true
+  private var bars = Insets.NONE
   override var safeArea: FloatArray = FloatArray(4)
     private set
   override var reducedMotion: Boolean = false
@@ -892,6 +898,16 @@ public class NativiumView @JvmOverloads public constructor(
     if (canvasColor != canvas) {
       canvasColor = canvas
       setBackgroundColor(canvas)
+      if (!isCovered) (parent as? View)?.setBackgroundColor(canvas)
+    }
+    val mode = host.viewportMode()
+    if (((mode and 0xf) == 2) != isCovered) {
+      isCovered = !isCovered
+      applyStage()
+    }
+    if (keyboardOverlap > 0 && (mode shr 4) != keyboardMode) {
+      keyboardMode = mode shr 4
+      post(::applyKeyboard)
     }
     val theme = host.themeColor()
     if (themeColor != theme) {
@@ -1267,6 +1283,10 @@ public class NativiumView @JvmOverloads public constructor(
   private fun applyInsets(insets: WindowInsetsCompat) {
     val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
     val next = floatArrayOf(bars.top / density, bars.right / density, bars.bottom / density, bars.left / density)
+    if (bars != this.bars) {
+      this.bars = bars
+      if (!isCovered) applyStage()
+    }
     if (!next.contentEquals(safeArea)) {
       safeArea = next
       if (viewportWidth >= 0) updateEnv(viewportWidth, viewportHeight)
@@ -1276,12 +1296,40 @@ public class NativiumView @JvmOverloads public constructor(
       statusBarHeight = status
       invalidate()
     }
-    val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-    if (ime == keyboardInset) return
-    keyboardInset = ime
-    host.keyboard(ime / density)
-    viewport.setPadding(0, 0, 0, ime)
-    if (ime > 0) post(::revealFocused)
+    val ime = max(0, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom - if (isCovered) 0 else bars.bottom)
+    if (ime == keyboardOverlap) return
+    keyboardOverlap = ime
+    applyKeyboard()
+  }
+
+  private fun applyKeyboard() {
+    val mode = host.viewportMode() shr 4
+    keyboardMode = mode
+    val resized = if (mode == 1) keyboardOverlap else 0
+    if (resized != resizedByKeyboard && width > 0) {
+      resizedByKeyboard = resized
+      updateEnv(width, height - resized)
+    }
+    host.keyboard(keyboardOverlap / density)
+    val inset = if (mode == 0) keyboardOverlap else 0
+    if (inset != keyboardInset) {
+      keyboardInset = inset
+      viewport.setPadding(0, 0, 0, inset)
+    }
+    if (keyboardOverlap > 0 && mode != 2) post(::revealFocused)
+  }
+
+  private fun applyStage() {
+    val params = layoutParams as? ViewGroup.MarginLayoutParams ?: return
+    val margins = if (isCovered) Insets.NONE else bars
+    if (params.leftMargin != margins.left || params.topMargin != margins.top || params.rightMargin != margins.right ||
+      params.bottomMargin != margins.bottom
+    ) {
+      params.setMargins(margins.left, margins.top, margins.right, margins.bottom)
+      layoutParams = params
+    }
+    (parent as? View)?.setBackgroundColor(canvasColor)
+    ViewCompat.requestApplyInsets(this)
   }
 
   private fun revealFocused() {
@@ -1367,8 +1415,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
-    if (w == viewportWidth && h == viewportHeight) return
-    updateEnv(w, h)
+    if (w == viewportWidth && h - resizedByKeyboard == viewportHeight) return
+    updateEnv(w, h - resizedByKeyboard)
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
@@ -1418,6 +1466,11 @@ public class NativiumView @JvmOverloads public constructor(
       Settings.Secure.getInt(context.contentResolver, HIGH_TEXT_CONTRAST, 0) == 1 ||
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
         context.getSystemService(UiModeManager::class.java)?.contrast == 1f
+    val params = layoutParams as? ViewGroup.MarginLayoutParams
+    host.setScreen(
+      (this.width + (params?.leftMargin ?: 0) + (params?.rightMargin ?: 0)) / density,
+      (this.height + (params?.topMargin ?: 0) + (params?.bottomMargin ?: 0)) / density,
+    )
     host.setEnv(
       width / density,
       height / density,

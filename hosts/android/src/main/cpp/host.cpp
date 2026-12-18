@@ -1152,6 +1152,8 @@ struct Host {
   std::string printTitle;
   float viewportWidth = 0;
   float viewportHeight = 0;
+  float screenWidth = 0;
+  float screenHeight = 0;
   bool hasEnv = false;
   std::unordered_map<uint32_t, Node> model;
   std::vector<uint32_t> roots;
@@ -2103,6 +2105,12 @@ struct Host {
       jsi::Array out(rt, 2);
       out.setValueAtIndex(rt, 0, static_cast<double>(viewportWidth));
       out.setValueAtIndex(rt, 1, static_cast<double>(viewportHeight));
+      return jsi::Value(rt, out);
+    }));
+    bridge.setProperty(rt, "screen", hostFunction("screen", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      jsi::Array out(rt, 2);
+      out.setValueAtIndex(rt, 0, static_cast<double>(screenWidth > 0 ? screenWidth : viewportWidth));
+      out.setValueAtIndex(rt, 1, static_cast<double>(screenHeight > 0 ? screenHeight : viewportHeight));
       return jsi::Value(rt, out);
     }));
     bridge.setProperty(rt, "baseURL", jsi::String::createFromUtf8(rt, baseURL));
@@ -3229,6 +3237,12 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetEnv(JNIEnv*, jobjec
                              {top, right, bottom, left}, scale});
 }
 
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetScreen(JNIEnv*, jobject, jlong handle, jfloat width,
+                                                                         jfloat height) {
+  from(handle)->screenWidth = width;
+  from(handle)->screenHeight = height;
+}
+
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetSystemSheet(JNIEnv* env, jobject, jlong handle, jstring css) {
   const char* chars = env->GetStringUTFChars(css, nullptr);
   from(handle)->setSystemSheet(chars);
@@ -3554,6 +3568,11 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeSvgPixels(JNIEnv
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeThemeColor(JNIEnv*, jobject, jlong handle) {
   return argb(sn_core_theme_color(from(handle)->core));
+}
+
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeViewportMode(JNIEnv*, jobject, jlong handle) {
+  SnCore* core = from(handle)->core;
+  return static_cast<jint>(sn_core_viewport_fit(core)) | static_cast<jint>(sn_core_keyboard_mode(core)) << 4;
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePieces(JNIEnv* env, jobject, jlong handle, jint id) {

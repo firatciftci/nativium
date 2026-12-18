@@ -703,6 +703,10 @@ int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector, uint32_t scop
 
 SnColor sn_core_theme_color(SnCore *core);
 
+uint8_t sn_core_viewport_fit(SnCore *core);
+
+uint8_t sn_core_keyboard_mode(SnCore *core);
+
 uint32_t sn_core_resizer_at(SnCore *core, uint32_t surface, float x, float y);
 
 uint32_t sn_core_resize_begin(SnCore *core, uint32_t surface, float x, float y);

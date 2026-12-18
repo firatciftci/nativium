@@ -69,6 +69,7 @@ pub mod variant;
 pub mod vars;
 pub mod vector;
 mod view_transition;
+pub mod viewport;
 mod web_fonts;
 
 use std::rc::Rc;
@@ -536,6 +537,8 @@ pub struct Core {
     ids_changed: bool,
     metas_changed: bool,
     theme_color: Option<values::Rgba>,
+    viewport_meta: viewport::Meta,
+    overlays_content: bool,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
     screen: Option<Env>,
@@ -661,6 +664,8 @@ impl Core {
             ids_changed: false,
             metas_changed: false,
             theme_color: None,
+            viewport_meta: viewport::Meta::default(),
+            overlays_content: false,
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
             screen: None,
@@ -805,6 +810,27 @@ impl Core {
                 .filter(|name| name.starts_with("transition"))
             {
                 results.push(self.transition_request(name, op));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("viewport") {
+                if let Some(overlays) = op.get("overlays").and_then(serde_json::Value::as_bool) {
+                    let rect = op
+                        .get("keyboard")
+                        .and_then(serde_json::Value::as_array)
+                        .map_or([0.0; 4], |rect| {
+                            std::array::from_fn(|i| {
+                                rect.get(i)
+                                    .and_then(serde_json::Value::as_f64)
+                                    .unwrap_or(0.0) as f32
+                            })
+                        });
+                    self.set_keyboard(overlays, rect);
+                }
+                results.push(serde_json::json!({
+                    "fit": self.viewport_meta.fit.name(),
+                    "widget": self.viewport_meta.widget.name(),
+                    "keyboard": self.keyboard_mode().name(),
+                }));
                 continue;
             }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("supports") {
@@ -1086,6 +1112,7 @@ impl Core {
     fn scan_metas(&mut self) -> bool {
         let mut schemes = Vec::new();
         let mut theme = None;
+        let mut meta = viewport::Meta::default();
         let mut stack = vec![HTML];
         while let Some(id) = stack.pop() {
             let Some(element) = self.tree.element(id) else {
@@ -1097,6 +1124,8 @@ impl Core {
             {
                 if name.eq_ignore_ascii_case("color-scheme") {
                     schemes.push(content);
+                } else if name.eq_ignore_ascii_case("viewport") {
+                    meta = viewport::parse(content);
                 } else if name.eq_ignore_ascii_case("theme-color")
                     && theme.is_none()
                     && element
@@ -1113,7 +1142,33 @@ impl Core {
             stack.extend(children.into_iter().rev());
         }
         self.theme_color = theme;
-        self.styler.set_page_scheme(schemes)
+        self.viewport_meta = meta;
+        let fit_changed = self.env.fit != meta.fit;
+        self.env.fit = meta.fit;
+        self.styler.set_page_scheme(schemes) || fit_changed
+    }
+
+    pub fn viewport_meta(&self) -> viewport::Meta {
+        self.viewport_meta
+    }
+
+    pub fn keyboard_mode(&self) -> viewport::Widget {
+        if self.overlays_content {
+            viewport::Widget::OverlaysContent
+        } else {
+            self.viewport_meta.widget
+        }
+    }
+
+    pub fn set_keyboard(&mut self, overlays_content: bool, rect: [f32; 4]) {
+        self.overlays_content = overlays_content;
+        if self.env.keyboard == rect {
+            return;
+        }
+        self.env.keyboard = rect;
+        self.full_restyle = true;
+        self.layout.invalidate(&self.tree, HTML);
+        self.dirty = true;
     }
 
     pub fn theme_color(&self) -> Option<values::Rgba> {
@@ -1397,6 +1452,7 @@ impl Core {
                 .surfaces
                 .get(&surface)
                 .map_or([0.0; 4], |surface| surface.insets),
+            fit: viewport::Fit::Cover,
             ..self.env
         }
     }

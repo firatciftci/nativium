@@ -491,6 +491,7 @@ static void wakePorts(void *context) {
   bool _dialogUnits;
   std::vector<uint32_t> _dialogTimers;
   double _viewport[2];
+  double _screen[2];
   PortsWake *_portsWake;
   uint32_t _ports;
   std::unique_ptr<nativium::Workers> _workers;
@@ -944,6 +945,12 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     jsi::Array out(rt, 2);
     out.setValueAtIndex(rt, 0, engine->_viewport[0]);
     out.setValueAtIndex(rt, 1, engine->_viewport[1]);
+    return out;
+  });
+  method(host, "screen", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    jsi::Array out(rt, 2);
+    out.setValueAtIndex(rt, 0, engine->_screen[0] > 0 ? engine->_screen[0] : engine->_viewport[0]);
+    out.setValueAtIndex(rt, 1, engine->_screen[1] > 0 ? engine->_screen[1] : engine->_viewport[1]);
     return out;
   });
   method(host, "request", 6, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
@@ -1903,6 +1910,11 @@ static bool isAgentMethod(NSString *method, NSDictionary *params) {
     _viewport[0] = width;
     _viewport[1] = height;
   }];
+}
+
+- (void)setScreenWidth:(double)width height:(double)height {
+  _screen[0] = width;
+  _screen[1] = height;
 }
 
 - (void)resized {

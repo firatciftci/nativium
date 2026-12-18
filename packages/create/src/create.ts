@@ -23,6 +23,7 @@ export const TEMPLATES = [
 export const OPTIONS = {
   template: { type: "string", default: "svelte" },
   tailwind: { type: "boolean", default: false },
+  preflight: { type: "boolean", default: false },
   ui: { type: "boolean", default: false },
 } as const;
 
@@ -35,6 +36,10 @@ export const FLAGS: Record<
     summary: "Picks the framework of the app (default: `svelte`).",
   },
   tailwind: { summary: "Adds Tailwind CSS." },
+  preflight: {
+    summary:
+      "Adds only Preflight (the CSS reset of Tailwind CSS) without its utility classes. `--tailwind` already includes it.",
+  },
   ui: {
     summary:
       "Adds `@nativium/ui`, whose custom elements (dialogs, sheets, menus, and more) use native controls on iOS and Android.",
@@ -42,7 +47,12 @@ export const FLAGS: Record<
 };
 
 type Template = (typeof TEMPLATES)[number];
-type Options = { template: Template; tailwind: boolean; ui: boolean };
+type Options = {
+  template: Template;
+  tailwind: boolean;
+  preflight: boolean;
+  ui: boolean;
+};
 type File = string | { from: string };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -298,6 +308,17 @@ function nuxtConfig(name: string, { tailwind }: Options): string {
     ...(tailwind
       ? ['  css: ["~/app.css"],\n', "  vite: { plugins: [tailwindcss()] },\n"]
       : []),
+    "  app: {\n",
+    "    head: {\n",
+    '      htmlAttrs: { lang: "en" },\n',
+    '      viewport:\n        "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content",\n',
+    "      meta: [\n",
+    '        { name: "color-scheme", content: "light dark" },\n',
+    '        { name: "text-scale", content: "scale" },\n',
+    '        { name: "format-detection", content: "telephone=no" },\n',
+    "      ],\n",
+    "    },\n",
+    "  },\n",
     "  nativium: {\n",
     "    app: {\n",
     `      ${title},\n`,
@@ -391,9 +412,15 @@ function sharedFiles(name: string, options: Options): Record<string, File> {
         ? { "astro.config.mjs": astroConfig(name, options) }
         : { "vite.config.ts": viteConfig(name, options) }),
     ...(tailwind && {
-      [hasAppFolder ? "app/app.css" : "src/app.css"]: { from: "app.css" },
+      [hasAppFolder ? "app/app.css" : "src/app.css"]: {
+        from: stylesheet(options),
+      },
     }),
   };
+}
+
+function stylesheet({ preflight }: Options): string {
+  return preflight ? "preflight.css" : "app.css";
 }
 
 function files(name: string, options: Options): Record<string, File> {
@@ -509,7 +536,7 @@ function files(name: string, options: Options): Record<string, File> {
       "index.html": indexHtml(name, "/src/main.tsx"),
       "src/main.tsx": `import { render } from "preact";\nimport { App } from "./App.tsx";\nimport "./app.css";\n\nrender(<App />, document.body);\n`,
       "src/App.tsx": { from: "preact/App.tsx" },
-      "src/app.css": `${tailwind ? `${read("app.css")}\n` : ""}${read("preact/app.css")}`,
+      "src/app.css": `${tailwind ? `${read(stylesheet(options))}\n` : ""}${read("preact/app.css")}`,
     };
   const css = tailwind ? 'import "./app.css";\n' : "";
   return {
@@ -672,8 +699,9 @@ export function create(
   {
     template,
     tailwind,
+    preflight,
     ui,
-  }: { template: string; tailwind: boolean; ui: boolean },
+  }: { template: string; tailwind: boolean; preflight: boolean; ui: boolean },
 ): string {
   const known = TEMPLATES.find((name) => name === template);
   if (known == null)
@@ -684,14 +712,24 @@ export function create(
     throw new Error("--ui needs the svelte or sveltekit template");
   const name = path.basename(path.resolve(directory));
   const entries = Object.entries(
-    files(name, { template: known, tailwind, ui }),
+    files(name, {
+      template: known,
+      tailwind: tailwind || preflight,
+      preflight: preflight && !tailwind,
+      ui,
+    }),
   );
   return next(write(directory, entries), "pnpm dev");
 }
 
 export function scaffold(
   [directory, name]: Array<string>,
-  options: { template: string; tailwind: boolean; ui: boolean },
+  options: {
+    template: string;
+    tailwind: boolean;
+    preflight: boolean;
+    ui: boolean;
+  },
 ): string {
   if (directory == null) throw new Error("usage: nativium create <directory>");
   if (directory !== "module") return create(directory, options);

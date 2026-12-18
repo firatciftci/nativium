@@ -141,6 +141,7 @@ export type Host = Backend & {
   failed?: (id: number) => void;
   baseURL?: string;
   viewport?: () => Array<number>;
+  screen?: () => Array<number>;
   resized?: () => void;
   rect?: (id: number) => Array<number> | null;
   scrollSize?: (id: number) => Array<number> | null;

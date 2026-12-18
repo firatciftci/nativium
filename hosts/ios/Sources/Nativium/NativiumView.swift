@@ -144,6 +144,11 @@ final class Answer<Value>: @unchecked Sendable {
   private var pendingFocus: UInt32?
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
+  private var keyboardOverlap: CGFloat = 0
+  private var keyboardAnimation: (duration: Double, curve: UInt) = (0, 7)
+  private var keyboardMode: UInt8 = 0
+  private var resizedByKeyboard: CGFloat = 0
+  private var isCovered = true
   private var wanted: Array<WebFace> = []
   let storageOrigin: String
 
@@ -382,11 +387,14 @@ final class Answer<Value>: @unchecked Sendable {
   override public func layoutSubviews() {
     super.layoutSubviews()
     if swipe.layout() { return }
-    if root.frame != bounds { root.frame = bounds }
-    if renderer.transitions.layer.frame != bounds { renderer.transitions.layer.frame = bounds }
-    if selectionOverlay.frame != bounds { selectionOverlay.frame = bounds }
-    if tapHighlightView.frame != bounds { tapHighlightView.frame = bounds }
-    if contentEditor.frame != bounds { contentEditor.frame = bounds }
+    let stage = self.stage
+    let origin = CGPoint(x: -stage.minX, y: -stage.minY)
+    if bounds.origin != origin { bounds.origin = origin }
+    let frame = CGRect(origin: .zero, size: stage.size)
+    for view in [root, renderer.transitions.layer, selectionOverlay, tapHighlightView, contentEditor] as Array<UIView>
+    where view.frame != frame {
+      view.frame = frame
+    }
     syncEnv()
     evaluateIfReady()
   }
@@ -394,7 +402,12 @@ final class Answer<Value>: @unchecked Sendable {
   override public func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
     updateInsets()
-    syncEnv()
+    if isCovered { syncEnv() } else { setNeedsLayout() }
+  }
+
+  private var stage: CGRect {
+    let full = CGRect(origin: .zero, size: bounds.size)
+    return isCovered ? full : full.inset(by: safeAreaInsets)
   }
 
   private var scriptSpan = (-1, -1)
@@ -411,11 +424,12 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   private func syncEnv() {
-    guard bounds.width > 0, bounds.height > 0 else { return }
+    let size = stage.size
+    guard size.width > 0, size.height > 0 else { return }
     let safe = safeAreaInsets
     let next = SnEnv(
-      width: Float(bounds.width),
-      height: Float(bounds.height),
+      width: Float(size.width),
+      height: Float(size.height - resizedByKeyboard),
       font_scale: fontScale ?? Self.scale(of: traitCollection.preferredContentSizeCategory),
       dark: traitCollection.userInterfaceStyle == .dark,
       hover: false,
@@ -441,6 +455,7 @@ final class Answer<Value>: @unchecked Sendable {
       sn_core_set_env(core, next)
     }
     if let previous, previous != next.scale { modules.instance(SystemHost.self)?.emitScaled(Double(next.scale)) }
+    engine?.setScreen(width: Double(bounds.width), height: Double(bounds.height))
     engine?.setViewport(width: Double(next.width), height: Double(next.height))
     guard isEvaluated else { return }
     render()
@@ -606,6 +621,7 @@ final class Answer<Value>: @unchecked Sendable {
       }
     }
     accessibility.take(commit)
+    syncViewportMeta()
     for index in 0..<sn_commit_scroll_count(commit) {
       var id: UInt32 = 0
       var offset: Array<Float> = [0, 0]
@@ -845,7 +861,7 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   private func updateInsets() {
-    let safe = safeAreaInsets
+    let safe = isCovered ? safeAreaInsets : .zero
     root.contentInset.bottom = keyboardInset
     root.verticalScrollIndicatorInsets = UIEdgeInsets(
       top: safe.top, left: 0, bottom: max(safe.bottom, keyboardInset), right: 0)
@@ -857,8 +873,9 @@ final class Answer<Value>: @unchecked Sendable {
     guard let control = focusedControl, keyboardInset > 0, control.isDescendant(of: root) else { return }
     let rect = control.convert(control.bounds, to: root)
     let margin: CGFloat = 8
-    let top = safeAreaInsets.top
-    let bottom = root.bounds.height - max(keyboardInset, safeAreaInsets.bottom)
+    let safe = isCovered ? safeAreaInsets : .zero
+    let top = safe.top
+    let bottom = root.bounds.height - max(keyboardInset, safe.bottom)
     var y = root.contentOffset.y
     if rect.maxY + margin > y + bottom { y = rect.maxY + margin - bottom }
     if rect.minY - margin < y + top { y = rect.minY - margin - top }
@@ -873,16 +890,48 @@ final class Answer<Value>: @unchecked Sendable {
       let end = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
     {
       let frame = convert(end, from: nil)
-      if frame.intersects(bounds) { overlap = max(0, bounds.maxY - frame.minY) }
+      let visible = CGRect(origin: .zero, size: stage.size)
+      if frame.intersects(visible) { overlap = max(0, visible.maxY - frame.minY) }
     }
-    guard overlap != keyboardInset else { return }
-    engine?.keyboard(Double(overlap))
-    let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-    let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7
+    guard overlap != keyboardOverlap else { return }
+    keyboardOverlap = overlap
+    keyboardAnimation = (
+      info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25,
+      info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7
+    )
+    applyKeyboard()
+  }
+
+  private func applyKeyboard() {
+    let mode = sn_core_keyboard_mode(core)
+    keyboardMode = mode
+    let resized = mode == 1 ? keyboardOverlap : 0
+    if resized != resizedByKeyboard {
+      resizedByKeyboard = resized
+      syncEnv()
+    }
+    engine?.keyboard(Double(keyboardOverlap))
+    let inset = mode == 2 ? 0 : keyboardOverlap
+    let (duration, curve) = keyboardAnimation
     UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: curve << 16)) {
-      self.keyboardInset = overlap
+      self.keyboardInset = inset
       self.updateInsets()
-      self.revealFocused()
+      if inset > 0 { self.revealFocused() }
+    }
+  }
+
+  private func syncViewportMeta() {
+    let covered = sn_core_viewport_fit(core) == 2
+    if covered != isCovered {
+      isCovered = covered
+      updateInsets()
+      setNeedsLayout()
+    }
+    let mode = sn_core_keyboard_mode(core)
+    if keyboardOverlap > 0, mode != keyboardMode {
+      keyboardMode = mode
+      keyboardAnimation = (0, 7)
+      DispatchQueue.main.async { self.applyKeyboard() }
     }
   }
 
@@ -1071,8 +1120,9 @@ final class Answer<Value>: @unchecked Sendable {
     renderer.view(node)?.control
   }
 
-  var bottomInset: CGFloat {
-    max(keyboardInset, safeAreaInsets.bottom)
+  var visibleSize: CGSize {
+    let size = stage.size
+    return CGSize(width: size.width, height: size.height - max(keyboardInset, isCovered ? safeAreaInsets.bottom : 0))
   }
 
   var displayScale: Double {

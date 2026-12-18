@@ -46,6 +46,7 @@ import { flushTextSelection, paintedParts } from "./dom/text-selection.ts";
 import {
   installWindow,
   keyboardChanged,
+  resetKeyboard,
   viewportResized,
 } from "./dom/window.ts";
 import { headlessAudio } from "./headless-audio.ts";
@@ -460,6 +461,7 @@ class Headless {
   private readonly replaced = new Map<number, string>();
   private readonly requests = new Map<number, AbortController>();
   private viewport: HeadlessViewport;
+  private resizedByKeyboard = 0;
   private time: number;
   private readonly core = shared;
   private readonly internal: HeadlessInternals;
@@ -592,7 +594,11 @@ class Headless {
       loadFont: (index) => {
         void this.loadFont(index);
       },
-      viewport: () => [this.viewport.width, this.viewport.height],
+      viewport: () => [
+        this.viewport.width,
+        this.viewport.height - this.resizedByKeyboard,
+      ],
+      screen: () => [this.viewport.width, this.viewport.height],
       focusOrder: () => this.core.a11yFocusOrder(),
       scrollTo: (id, x, y) => {
         this.scrollTo(id, x, y);
@@ -763,9 +769,18 @@ class Headless {
       setCrossOriginIsolated(crossOriginIsolated);
     forbidMainThreadWait();
     clear();
+    resetKeyboard();
     this.scrollTo(slots(html).nodeId, 0, 0);
     this.stop = start(dom(body));
     this.settle();
+  }
+
+  private applyViewport(): void {
+    this.core.setViewport({
+      ...this.viewport,
+      height: this.viewport.height - this.resizedByKeyboard,
+      profile: this.profile,
+    });
   }
 
   private async loadFont(index: number): Promise<void> {
@@ -1044,6 +1059,16 @@ class Headless {
   }
 
   keyboard(inset: number): void {
+    const { keyboard } = JSON.parse(
+      this.core.animations(JSON.stringify({ op: "viewport" })),
+    ) as { keyboard: string };
+    const resized = keyboard === "resizes-content" ? inset : 0;
+    if (resized !== this.resizedByKeyboard) {
+      this.resizedByKeyboard = resized;
+      this.applyViewport();
+      this.settle();
+      viewportResized();
+    }
     keyboardChanged(inset);
     this.settle();
   }
@@ -1407,7 +1432,7 @@ class Headless {
   prefer(changes: Partial<HeadlessViewport>): void {
     const { width, height, scale } = this.viewport;
     this.viewport = { ...this.viewport, ...changes };
-    this.core.setViewport({ ...this.viewport, profile: this.profile });
+    this.applyViewport();
     if (this.viewport.scale !== scale)
       this.internal.web.setScale(this.viewport.scale ?? 3);
     this.settle();

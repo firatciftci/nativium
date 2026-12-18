@@ -168,6 +168,7 @@ NS_SWIFT_UI_ACTOR
 - (BOOL)inspect:(NSString *)text;
 - (void)wake;
 - (void)setViewportWidth:(double)width height:(double)height NS_SWIFT_NAME(setViewport(width:height:));
+- (void)setScreenWidth:(double)width height:(double)height NS_SWIFT_NAME(setScreen(width:height:));
 - (void)resized;
 - (void)fontsChanged;
 - (void)images:(NSArray<NSNumber *> *)results;

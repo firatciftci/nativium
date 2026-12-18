@@ -87,9 +87,9 @@ final class FormsHost: SnFormsSpec {
       CGSize(width: width, height: 0), withHorizontalFittingPriority: .fittingSizeLevel,
       verticalFittingPriority: .fittingSizeLevel)
     let fitted = min(size.width, width)
-    let x = min(max(16, anchor.minX), host.bounds.width - 16 - fitted)
+    let x = min(max(16, anchor.minX), host.visibleSize.width - 16 - fitted)
     let below = anchor.maxY + 6
-    let floor = min(host.bounds.height - host.bottomInset, CGFloat(limit))
+    let floor = min(host.visibleSize.height, CGFloat(limit))
     let y = below + size.height > floor ? anchor.minY - 6 - size.height : below
     view.frame = CGRect(x: x, y: y, width: fitted, height: size.height)
     host.addSubview(view)

@@ -6219,6 +6219,17 @@ export function isContentSkipped(element: SNElement): boolean {
   return askCore({ op: "skipped", id: slots(element).nodeId }) === true;
 }
 
+export function viewportState(update?: {
+  overlays: boolean;
+  keyboard: Array<number>;
+}): { fit: string; widget: string; keyboard: string } | null {
+  return askCore({ op: "viewport", ...update }) as {
+    fit: string;
+    widget: string;
+    keyboard: string;
+  } | null;
+}
+
 function askCore(request: Record<string, unknown>): unknown {
   const host = nativeHost();
   if (host?.animations == null) return null;

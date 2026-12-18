@@ -138,8 +138,20 @@ it("keeps todos across launches", async () => {
   await second.destroy();
 });
 
+function covered(body: HTMLElement): () => void {
+  const meta = body.ownerDocument.createElement("meta");
+  meta.name = "viewport";
+  meta.content = "width=device-width, initial-scale=1, viewport-fit=cover";
+  body.ownerDocument.head.append(meta);
+  const stop = start(body);
+  return () => {
+    stop();
+    meta.remove();
+  };
+}
+
 it("pads the content past the safe areas and scrolls a long list", async () => {
-  const app = launch(start, {
+  const app = launch(covered, {
     viewport: { width: 390, height: 844, safeArea: [59, 0, 34, 0] },
   });
   const main = app.byTag("main");

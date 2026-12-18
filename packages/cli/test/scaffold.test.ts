@@ -63,7 +63,12 @@ it("passes its own test on the web version and the fake", () => {
 
 it("links into a new app that depends on it", () => {
   const app = path.join(root, "app");
-  create(app, { template: "svelte", tailwind: false, ui: false });
+  create(app, {
+    template: "svelte",
+    tailwind: false,
+    preflight: false,
+    ui: false,
+  });
   const manifest = JSON.parse(
     readFileSync(path.join(app, "package.json"), "utf8"),
   ) as { dependencies: Record<string, string> };

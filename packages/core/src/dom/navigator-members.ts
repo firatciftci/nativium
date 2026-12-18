@@ -1,3 +1,4 @@
+import { nativeHost } from "#connection";
 import { dispatch, EventTarget, trust, withEventHandlers } from "#web/events";
 import { beaconBody } from "#web/fetch";
 import { DOMRect } from "#web/geometry";
@@ -165,7 +166,9 @@ export class VirtualKeyboard extends EventTarget {
   }
 
   set overlaysContent(value: unknown) {
-    keyboards.slot(this).overlaysContent = Boolean(value);
+    const slot = keyboards.slot(this);
+    slot.overlaysContent = Boolean(value);
+    syncKeyboard(slot);
   }
 
   show(): void {
@@ -182,8 +185,22 @@ idl(VirtualKeyboard);
 
 const virtualKeyboard = new VirtualKeyboard(INTERNAL);
 
-export function isKeyboardOverlaid(): boolean {
-  return keyboards.slot(virtualKeyboard).overlaysContent;
+function syncKeyboard(slot: { overlaysContent: boolean; rect: DOMRect }): void {
+  const { x, y, width, height } = slot.rect;
+  nativeHost()?.animations?.(
+    JSON.stringify({
+      op: "viewport",
+      overlays: slot.overlaysContent,
+      keyboard: [x, y, width, height],
+    }),
+  );
+}
+
+export function resetVirtualKeyboard(): void {
+  const slot = keyboards.slot(virtualKeyboard);
+  slot.overlaysContent = false;
+  slot.rect = new DOMRect(0, 0, 0, 0);
+  syncKeyboard(slot);
 }
 
 export function keyboardGeometry(
@@ -192,11 +209,11 @@ export function keyboardGeometry(
   inset: number,
 ): void {
   const slot = keyboards.slot(virtualKeyboard);
-  if (!slot.overlaysContent) return;
   slot.rect =
     inset > 0
       ? new DOMRect(0, height - inset, width, inset)
       : new DOMRect(0, 0, 0, 0);
+  syncKeyboard(slot);
   const event = new Event("geometrychange");
   trust(event);
   dispatch(virtualKeyboard, event);

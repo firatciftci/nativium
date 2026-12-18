@@ -2362,6 +2362,22 @@ pub unsafe extern "C" fn sn_core_theme_color(core: *mut SnCore) -> SnColor {
 /// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_viewport_fit(core: *mut SnCore) -> u8 {
+    let core = unsafe { &*core };
+    core.core.viewport_meta().fit as u8
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_keyboard_mode(core: *mut SnCore) -> u8 {
+    let core = unsafe { &*core };
+    core.core.keyboard_mode() as u8
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_resizer_at(
     core: *mut SnCore,
     surface: u32,

@@ -51,7 +51,7 @@ pnpm create nativium my-app --template preact
 - `sveltekit` for a [SvelteKit](sveltekit-on-native) app
 - `preact` for a [Preact](other-frameworks) app
 
-Add `--tailwind` for Tailwind CSS. In a Svelte or SvelteKit app, `--ui` adds [native dialogs, sheets, and menus](native-components).
+Add `--tailwind` for Tailwind CSS, or `--preflight` for only its CSS reset (Preflight), which evens out the browser's default styles. If your app uses Svelte or SvelteKit, `--ui` adds [native dialogs, sheets, and menus](native-components).
 
 To start without a framework, see [other frameworks](other-frameworks#without-a-framework). If you already have a web app, see [adding to an existing app](adding-to-an-existing-app).
 

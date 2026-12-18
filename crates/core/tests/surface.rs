@@ -244,6 +244,11 @@ fn safe_area_insets_come_from_the_surface() {
     let mut core = core();
     let mut ops = Ops::new();
     ops.sheet(".pad { padding-bottom: env(safe-area-inset-bottom) } body { margin: 0 }");
+    ops.element(
+        BODY,
+        "meta",
+        &[("name", "viewport"), ("content", "viewport-fit=cover")],
+    );
     let main = ops.element(BODY, "div", &[("class", "pad")]);
     let sheet = ops.element(
         BODY,

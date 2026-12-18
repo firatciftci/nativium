@@ -643,6 +643,7 @@ async function main(): Promise<number> {
         scaffold(rest, {
           template: values.template,
           tailwind: values.tailwind,
+          preflight: values.preflight,
           ui: values.ui,
         }),
       );

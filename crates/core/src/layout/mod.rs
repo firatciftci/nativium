@@ -3269,15 +3269,16 @@ impl<'a> Layout<'a> {
             }
             let font = self.state.fonts.id(option, self.measurer);
             let line = option.used_line_height(self.state.fonts.metrics(font).line_height);
-            let floor = option.min_height.map_or(0.0, |min| min.px);
-            let content = line.max(floor);
-            item = item.max(
-                content
-                    + option.padding[0].px
-                    + option.padding[2].px
-                    + option.border(0)
-                    + option.border(2),
-            );
+            let floor = option
+                .min_height
+                .map_or(0.0, |min| crate::device::layout_unit(min.px));
+            let around =
+                option.padding[0].px + option.padding[2].px + option.border(0) + option.border(2);
+            item = item.max(if option.box_sizing == taffy::BoxSizing::BorderBox {
+                (line + around).max(floor)
+            } else {
+                line.max(floor) + around
+            });
         }
         if item == 0.0 {
             let font = self.state.fonts.id(style, self.measurer);

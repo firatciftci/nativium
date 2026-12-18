@@ -142,6 +142,7 @@ Options:
 
 - `--template <svelte|sveltekit|preact|react-router|tanstack-start|next|nuxt|astro>`: Picks the framework of the app (default: `svelte`).
 - `--tailwind`: Adds Tailwind CSS.
+- `--preflight`: Adds only Preflight (the CSS reset of Tailwind CSS) without its utility classes. `--tailwind` already includes it.
 - `--ui`: Adds `@nativium/ui`, whose custom elements (dialogs, sheets, menus, and more) use native controls on iOS and Android.
 
 ## nativium symbolicate

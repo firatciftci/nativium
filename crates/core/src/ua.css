@@ -913,6 +913,11 @@ select:-sn-list-box optgroup option {
   padding-inline-start: 20px;
 }
 
+select:-sn-list-box option,
+select:-sn-list-box optgroup {
+  line-height: initial !important;
+}
+
 select:-sn-list-box option:checked {
   background-color: light-dark(rgb(206, 206, 206), rgb(84, 84, 84));
   color: light-dark(rgb(16, 16, 16), rgb(255, 255, 255));

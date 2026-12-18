@@ -88,17 +88,6 @@ it("scrolls an overflow container and clamps to its range", async () => {
   await app.destroy();
 });
 
-it("resolves env(safe-area-inset-*) from the viewport", async () => {
-  const plain = launch(Form);
-  expect(plain.style(byClass(plain, "safe"), "padding-top")).toBe("0px");
-  await plain.destroy();
-  const notched = launch(Form, {
-    viewport: { width: 390, height: 844, safeArea: [47, 0, 34, 0] },
-  });
-  expect(notched.style(byClass(notched, "safe"), "padding-top")).toBe("47px");
-  await notched.destroy();
-});
-
 it("resolves system colors and form controls from the used color-scheme", async () => {
   const light = launch(Form, {
     viewport: { width: 390, height: 844, dark: true },

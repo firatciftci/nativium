@@ -47,6 +47,8 @@ pub struct Env {
     pub safe_area: [f32; 4],
     pub scale: f32,
     pub profile: Profile,
+    pub fit: crate::viewport::Fit,
+    pub keyboard: [f32; 4],
     pub mode: Mode,
     pub print: bool,
 }
@@ -90,6 +92,8 @@ impl Default for Env {
             high_dynamic_range: false,
             safe_area: [0.0; 4],
             scale: 1.0,
+            fit: crate::viewport::Fit::Auto,
+            keyboard: [0.0; 4],
             mode: Mode::NoQuirks,
             print: false,
             profile: if cfg!(target_os = "ios") {
@@ -2691,6 +2695,15 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 out.push(("font-family".to_owned(), family.to_owned()));
                 return out;
             }
+            let system = match parts[..] {
+                [single] => system_font_size(single),
+                _ => None,
+            };
+            if let Some(size) = system {
+                out.push(("font-size".to_owned(), size.to_owned()));
+                out.push(("font-family".to_owned(), "Arial".to_owned()));
+                return out;
+            }
             let caps = out.len() - 1;
             let mut tokens: Vec<String> = Vec::with_capacity(parts.len());
             for part in &parts {
@@ -2788,6 +2801,16 @@ pub(crate) const NO_UNITS: Units = Units {
     lh: 16.0,
     rlh: 16.0,
 };
+
+fn system_font_size(keyword: &str) -> Option<&'static str> {
+    match keyword.to_ascii_lowercase().as_str() {
+        "caption" | "icon" | "menu" | "message-box" | "small-caption" | "status-bar" => {
+            Some("medium")
+        }
+        "-webkit-control" | "-webkit-small-control" | "-webkit-mini-control" => Some("13.333333px"),
+        _ => None,
+    }
+}
 
 pub(crate) fn border_style(value: &str) -> Option<BorderStyle> {
     Some(match value {
@@ -5500,17 +5523,25 @@ fn substitute_env(value: &str, env: &Env) -> String {
             None => (inner.trim(), None),
         };
         let px = |value: f32| format!("{}px", values::serialize_number(value));
+        let safe = |side: usize| {
+            px(if env.fit == crate::viewport::Fit::Cover {
+                env.safe_area[side]
+            } else {
+                0.0
+            })
+        };
+        let [x, y, width, height] = env.keyboard;
         let value = match name {
-            "safe-area-inset-top" | "safe-area-max-inset-top" => Some(px(env.safe_area[0])),
-            "safe-area-inset-right" | "safe-area-max-inset-right" => Some(px(env.safe_area[1])),
-            "safe-area-inset-bottom" | "safe-area-max-inset-bottom" => Some(px(env.safe_area[2])),
-            "safe-area-inset-left" | "safe-area-max-inset-left" => Some(px(env.safe_area[3])),
-            "keyboard-inset-top"
-            | "keyboard-inset-right"
-            | "keyboard-inset-bottom"
-            | "keyboard-inset-left"
-            | "keyboard-inset-width"
-            | "keyboard-inset-height" => Some(px(0.0)),
+            "safe-area-inset-top" | "safe-area-max-inset-top" => Some(safe(0)),
+            "safe-area-inset-right" | "safe-area-max-inset-right" => Some(safe(1)),
+            "safe-area-inset-bottom" | "safe-area-max-inset-bottom" => Some(safe(2)),
+            "safe-area-inset-left" | "safe-area-max-inset-left" => Some(safe(3)),
+            "keyboard-inset-top" => Some(px(y)),
+            "keyboard-inset-right" => Some(px(x + width)),
+            "keyboard-inset-bottom" => Some(px(y + height)),
+            "keyboard-inset-left" => Some(px(x)),
+            "keyboard-inset-width" => Some(px(width)),
+            "keyboard-inset-height" => Some(px(height)),
             "preferred-text-scale" => Some(values::serialize_number(env.font_scale)),
             _ => None,
         };

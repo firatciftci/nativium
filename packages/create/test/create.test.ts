@@ -12,10 +12,15 @@ afterAll(() => {
 
 function scaffold(
   name: string,
-  options: { template: string; tailwind: boolean; ui: boolean },
+  options: {
+    template: string;
+    tailwind: boolean;
+    preflight?: boolean;
+    ui: boolean;
+  },
 ): string {
   const directory = path.join(root, name);
-  create(directory, options);
+  create(directory, { preflight: false, ...options });
   return directory;
 }
 
@@ -87,6 +92,27 @@ export default defineConfig({
   ],
 });
 `,
+  );
+});
+
+it("adds only Preflight through the Tailwind Vite plugin", () => {
+  const app = scaffold("reset", {
+    template: "sveltekit",
+    tailwind: false,
+    preflight: true,
+    ui: false,
+  });
+  expect(readFileSync(path.join(app, "src/app.css"), "utf8")).toBe(
+    '@import "tailwindcss/preflight.css" layer(base);\n',
+  );
+  expect(readFileSync(path.join(app, "vite.config.ts"), "utf8")).toContain(
+    "tailwindcss(),",
+  );
+  const manifest = JSON.parse(
+    readFileSync(path.join(app, "package.json"), "utf8"),
+  ) as { devDependencies: Record<string, string> };
+  expect(Object.keys(manifest.devDependencies)).toEqual(
+    expect.arrayContaining(["tailwindcss", "@tailwindcss/vite"]),
   );
 });
 
@@ -201,6 +227,18 @@ export default defineNuxtConfig({
   modules: ["@nativium/nuxt"],
   css: ["~/app.css"],
   vite: { plugins: [tailwindcss()] },
+  app: {
+    head: {
+      htmlAttrs: { lang: "en" },
+      viewport:
+        "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content",
+      meta: [
+        { name: "color-scheme", content: "light dark" },
+        { name: "text-scale", content: "scale" },
+        { name: "format-detection", content: "telephone=no" },
+      ],
+    },
+  },
   nativium: {
     app: {
       name: "nuxt-app",
