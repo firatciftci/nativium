@@ -607,6 +607,7 @@ async function runOn(simulatorHost: {
           ([name]) =>
             /^(?:SN|NATIVIUM)_/.test(name) &&
             !name.startsWith("SN_HEAVY_") &&
+            !name.startsWith("NATIVIUM_TEST_") &&
             name !== "NATIVIUM_IOS_HERE",
         )
         .map(([name, value]) => `${name}=${value}`),
