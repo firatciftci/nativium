@@ -203,7 +203,7 @@ describe("phones", () => {
 
   it("launches the dev app on an iPhone with the server and the device's name", async () => {
     const { run, calls } = recorder({
-      "xcrun devicectl device process launch --device P-1 --terminate-existing dev.app -nativiumServer http://192.168.1.20:5173/ -nativiumDevice Ada's iPhone":
+      "xcrun devicectl device process launch --device P-1 --terminate-existing dev.app -- -nativiumServer http://192.168.1.20:5173/ -nativiumDevice Ada's iPhone":
         "",
     });
     await launchOnIphone(

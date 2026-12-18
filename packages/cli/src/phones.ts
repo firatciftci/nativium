@@ -189,6 +189,7 @@ export async function launchOnIphone(
     udid,
     "--terminate-existing",
     id,
+    "--",
     "-nativiumServer",
     server,
     "-nativiumDevice",

@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { runXcode, xcodeCache } from "#cli/hosts";
@@ -65,6 +65,18 @@ function xctestrun({ udid, team }: Target): string {
   );
   if (file == null) throw new Error("the system taps runner didn't build");
   const found = path.join(products, file);
+  const plan = JSON.parse(
+    execFileSync("plutil", ["-convert", "json", "-o", "-", found], {
+      encoding: "utf8",
+    }),
+  ) as unknown;
+  writeFileSync(
+    found,
+    JSON.stringify(plan, (key, value: unknown) =>
+      key === "DSTROOTPath" ? undefined : value,
+    ),
+  );
+  execFileSync("plutil", ["-convert", "xml1", found]);
   built.set(kind, found);
   return found;
 }

@@ -699,15 +699,15 @@ final class Accessibility {
       changed.structure = changed.structure || next.structure
       changed.announcements += next.announcements
     }
-    if isFull {
-      keepControls()
-      return
-    }
-    guard changed.structure || focus != previousFocus else { return }
+    guard isFull || changed.structure || focus != previousFocus else { return }
     keepControls()
     lists = [:]
     linkedImages = []
     editedLinks = []
+    if isFull {
+      UIAccessibility.post(notification: .layoutChanged, argument: nil)
+      return
+    }
     let opened = surfaces.subtracting(previousSurfaces)
     if let surface = opened.first, let first = list(surface).first {
       UIAccessibility.post(notification: .screenChanged, argument: first)

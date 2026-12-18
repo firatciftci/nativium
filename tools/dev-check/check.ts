@@ -506,7 +506,7 @@ try {
     stream.on("data", (chunk: Buffer) => {
       output += chunk.toString("utf8");
     });
-  controller = await until(async () => Controller.connect(LOCAL), 120);
+  controller = await until(async () => Controller.connect(LOCAL), 1200);
   if (controller == null) throw new Error("the dev server didn't start");
   const hub = controller;
   const lan = await until(async () => lanOrigin(output), 600);

@@ -50,8 +50,9 @@ import XCTest
   case "tap":
     guard let bundle = step["app"] as? String, let label = step["label"] as? String else { return "tap needs app and label" }
     let app = XCUIApplication(bundleIdentifier: bundle)
+    app.activate()
     let element = labeled(app, label)
-    guard element.waitForExistence(timeout: wait) else { return "\(bundle) shows nothing labeled \(label)" }
+    guard element.waitForExistence(timeout: wait) else { return "\(bundle) shows nothing labeled \(label) (state \(app.state.rawValue)): \(app.debugDescription.split(separator: "\n").joined(separator: " / "))" }
     element.tap()
   case "alert":
     let label = step["button"] as? String ?? "Allow"
