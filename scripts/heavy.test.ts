@@ -472,7 +472,7 @@ it("sizes pnpm fast to its workers and caps them at half the heavy capacity", ()
 });
 
 it.skipIf(process.platform === "win32")(
-  "runs a run on a simulator host's device there and copies its temporary files back",
+  "runs a run on a simulator host's device there with the caller's SN_ and NATIVIUM_ variables and copies its temporary files back",
   async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
     const bin = path.join(home, "bin");
@@ -503,7 +503,11 @@ it.skipIf(process.platform === "win32")(
       }),
     );
     const env = {
-      ...process.env,
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => !/^(?:SN|NATIVIUM)_/.test(name),
+        ),
+      ),
       HOME: home,
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       SN_HEAVY_LOCK: "held",
@@ -521,14 +525,14 @@ it.skipIf(process.platform === "win32")(
         return error as { code: number; stderr: string };
       }
     };
-    const far = await heavy({});
+    const far = await heavy({ SN_WPT_ONLY: "datachannel" });
     const results = path.join(home, ".cache", "nativium", "remote");
     const [runner = "", rsync = "", ssh = ""] = readFileSync(log, "utf8")
       .trim()
       .split("\n", 3);
     expect(runner).toMatch(
       new RegExp(
-        String.raw`^runner env TMPDIR=${results}/\S+-\d+ SN_HEAVY_REMOTE=1 node scripts/heavy.ts --device=sn-far echo hi$`,
+        String.raw`^runner env SN_WPT_ONLY=datachannel TMPDIR=${results}/\S+-\d+ SN_HEAVY_REMOTE=1 node scripts/heavy.ts --device=sn-far echo hi$`,
       ),
     );
     const folder = /TMPDIR=(\S+)/.exec(runner)?.[1] ?? "";
