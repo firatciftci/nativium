@@ -4,6 +4,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-18: Taffy's measure cache grows on demand
+
+In the vendored Taffy, each node's `Cache` stored its nine measure entries inline, which made it 408 bytes, half of a `BoxNode`'s 832. The measure entries now live in a `Vec`, which grows one entry at a time up to the same nine and keeps its capacity when the cache is cleared. `Cache` is now 144 bytes and `BoxNode` 568, with the lookup, the eviction order, and the cache keys unchanged. On the Pixel 6a, heapprofd 45 seconds into the feed scenario (400 posts and a dialog) shows the core's live allocations at 41.4 MB, down from 43.1 MB. The total PSS barely moves (median 238.7 to 237.0 MB over three rounds each), because the change is smaller than the run-to-run spread.
+
 ### 2026-12-18: Decoded images cached by screen area
 
 Both hosts already decode a photo at the size it's drawn. Android asks Coil for the box's size in device pixels with inexact precision and decodes again when the box grows. iOS asks Nuke for a thumbnail no larger than the drawn size. Neither scales a photo up, so the feed's 640-pixel photos decode at their natural size on both phones. The memory went into the caches instead. On Android, Coil's memory cache was 15 percent of the memory class, which is 38 MB on the Pixel 6a (its class is 256 MB). On iOS, Nuke's default cache is 15 percent of physical memory, capped at 768 MB, which kept decoded photos until a memory warning or until the app went to the background. The Compose twin has no cache and keeps only the photos it shows.
