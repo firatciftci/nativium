@@ -1,7 +1,7 @@
 import "./setup.ts";
 import type { Headless } from "@nativium/core/headless";
 import { launch, walk } from "@nativium/core/headless";
-import { nodeIdOf } from "@nativium/core/internal/headless";
+import { internals, nodeIdOf } from "@nativium/core/internal/headless";
 import { afterEach, expect, it } from "vitest";
 import "@nativium/ui/dialog";
 
@@ -75,6 +75,27 @@ it("presents from a command as a native surface, with the events of a modal dial
   expect(
     nodes.some((node) => node.name === "Edit" && node.role === "button"),
   ).toBe(false);
+});
+
+it("mounts no native view until it first opens, and keeps it after it closes", async () => {
+  const app = open();
+  await frame(app);
+  const views = (): Array<string> =>
+    [...internals(app).natives.views.values()].map((view) => view.name);
+  expect(views()).toEqual([]);
+  app.tap(byClass(app, "trigger"));
+  await frame(app);
+  expect(views()).toEqual(["dialog"]);
+  dialogOf(app).close();
+  await frame(app);
+  expect(app.surfaces()).toEqual([]);
+  expect(views()).toEqual(["dialog"]);
+  const dialog = dialogOf(app);
+  dialog.remove();
+  app.settle();
+  document.body.append(dialog);
+  await frame(app);
+  expect(views()).toEqual([]);
 });
 
 it("draws its skeleton with appearance: base", async () => {

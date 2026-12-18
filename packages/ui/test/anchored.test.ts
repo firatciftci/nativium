@@ -1,7 +1,7 @@
 import "./setup.ts";
 import type { Headless } from "@nativium/core/headless";
 import { launch } from "@nativium/core/headless";
-import { nodeIdOf, pointer } from "@nativium/core/internal/headless";
+import { internals, nodeIdOf, pointer } from "@nativium/core/internal/headless";
 import { afterEach, expect, it } from "vitest";
 import "@nativium/ui/link-preview";
 import "@nativium/ui/popover";
@@ -57,6 +57,17 @@ it("opens a native popover from its anchor and closes on a tap outside", async (
       .hasAttribute("open"),
   ).toBe(false);
   expect(byId(app, "share").getAttribute("aria-expanded")).toBe("false");
+});
+
+it("mounts a native view only for the popover that opens", async () => {
+  const app = open();
+  await frame(app);
+  const views = (): Array<string> =>
+    [...internals(app).natives.views.values()].map((view) => view.name);
+  expect(views()).toEqual([]);
+  app.tap(byId(app, "share"));
+  await frame(app);
+  expect(views()).toEqual(["popover"]);
 });
 
 it("toggles closed from a second tap on its anchor", async () => {
