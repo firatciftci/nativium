@@ -658,7 +658,7 @@ extern "C" fn generational(
 #[test]
 fn loaded_fonts_relayout_text() {
     use nativium_core::ffi::{
-        sn_core_apply, sn_core_decode_font, sn_core_free, sn_core_invalidate_fonts, sn_core_new,
+        sn_core_apply, sn_core_free, sn_core_invalidate_fonts, sn_core_new, sn_decode_font,
     };
     let css = "@font-face { font-family: Web; src: url(web.woff2); } span { font: 10px Web; }";
     let strings = [str_of(css), str_of("span"), str_of("abc")];
@@ -703,13 +703,10 @@ fn loaded_fonts_relayout_text() {
         sn_core_invalidate_fonts(core);
         assert_eq!(width(core), Some(60.0));
         let plain = b"\0\x01\0\0rest";
-        let decoded = sn_core_decode_font(core, plain.as_ptr(), plain.len());
+        let decoded = sn_decode_font(plain.as_ptr(), plain.len());
         assert_eq!(std::slice::from_raw_parts(decoded.ptr, decoded.len), plain);
         let broken = b"wOF2broken";
-        assert_eq!(
-            sn_core_decode_font(core, broken.as_ptr(), broken.len()).len,
-            0
-        );
+        assert_eq!(sn_decode_font(broken.as_ptr(), broken.len()).len, 0);
         sn_core_free(core);
     }
 }

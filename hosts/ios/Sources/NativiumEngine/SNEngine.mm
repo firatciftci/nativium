@@ -32,6 +32,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -316,8 +317,72 @@ struct Bridge {
   std::deque<std::shared_ptr<Call>> toJs;
   std::deque<std::shared_ptr<Call>> toUi;
   int parked = 0;
+  int blocked = 0;
   std::atomic<uint64_t> uiWaits{0};
 };
+
+Bridge &bridge() {
+  static Bridge *shared = new Bridge();
+  return *shared;
+}
+
+pthread_t javaScriptThread;
+NSThread *javaScriptThreadObject;
+
+CFRunLoopRef javaScriptLoop() {
+  static CFRunLoopRef loop;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    NSThread *thread = [[NSThread alloc] initWithBlock:^{
+      javaScriptThread = pthread_self();
+      loop = (CFRunLoopRef)CFRetain(CFRunLoopGetCurrent());
+      CFRunLoopSourceContext context = {};
+      context.perform = [](void *) {};
+      CFRunLoopSourceRef source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context);
+      CFRunLoopAddSource(loop, source, kCFRunLoopCommonModes);
+      dispatch_semaphore_signal(ready);
+      for (;;) {
+        @autoreleasepool {
+          CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1e10, false);
+        }
+      }
+    }];
+    thread.name = @"nativium.js";
+    thread.stackSize = 8 << 20;
+    thread.qualityOfService = NSQualityOfServiceUserInteractive;
+    javaScriptThreadObject = thread;
+    [thread start];
+    dispatch_semaphore_wait(ready, DISPATCH_TIME_FOREVER);
+  });
+  return loop;
+}
+
+bool onJavaScriptThread() {
+  javaScriptLoop();
+  return pthread_equal(pthread_self(), javaScriptThread) != 0;
+}
+
+void postJs(dispatch_block_t block) {
+  CFRunLoopRef loop = javaScriptLoop();
+  CFRunLoopPerformBlock(loop, kCFRunLoopCommonModes, ^{
+    @autoreleasepool {
+      block();
+    }
+  });
+  CFRunLoopWakeUp(loop);
+}
+
+void postJs(dispatch_block_t block, double milliseconds) {
+  CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(
+      kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + milliseconds / 1000, 0, 0, 0, ^(CFRunLoopTimerRef) {
+        @autoreleasepool {
+          block();
+        }
+      });
+  CFRunLoopAddTimer(javaScriptLoop(), timer, kCFRunLoopCommonModes);
+  CFRelease(timer);
+}
 
 void serve(Bridge &bridge, std::deque<std::shared_ptr<Call>> &inbox, std::unique_lock<std::mutex> &guard, bool isJs) {
   while (!inbox.empty()) {
@@ -334,65 +399,105 @@ void serve(Bridge &bridge, std::deque<std::shared_ptr<Call>> &inbox, std::unique
   }
 }
 
-void serve(const std::shared_ptr<Bridge> &bridge, bool ui) {
-  std::unique_lock<std::mutex> guard(bridge->lock);
-  serve(*bridge, ui ? bridge->toUi : bridge->toJs, guard, !ui);
+void serve(bool ui) {
+  Bridge &shared = bridge();
+  std::unique_lock<std::mutex> guard(shared.lock);
+  serve(shared, ui ? shared.toUi : shared.toJs, guard, !ui);
 }
 
-bool isParked(const std::shared_ptr<Bridge> &bridge) {
-  std::lock_guard<std::mutex> guard(bridge->lock);
-  return bridge->parked > 0;
+bool isParked() {
+  Bridge &shared = bridge();
+  std::lock_guard<std::mutex> guard(shared.lock);
+  return shared.parked > 0;
 }
 
-void rendezvous(const std::shared_ptr<Bridge> &bridge, bool toUi, bool serves, std::function<void()> body,
-                void (^signal)(void)) {
+bool isBlocked() {
+  Bridge &shared = bridge();
+  std::lock_guard<std::mutex> guard(shared.lock);
+  return shared.blocked > 0;
+}
+
+void signalUi() {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    serve(true);
+  });
+}
+
+void signalJs() {
+  postJs(^{
+    serve(false);
+  });
+}
+
+void enqueue(bool toUi, std::function<void()> body) {
+  Bridge &shared = bridge();
+  {
+    std::lock_guard<std::mutex> guard(shared.lock);
+    (toUi ? shared.toUi : shared.toJs).push_back(std::make_shared<Call>(Call{std::move(body)}));
+    shared.changed.notify_all();
+  }
+  if (toUi) signalUi();
+  else signalJs();
+}
+
+void rendezvous(bool toUi, bool serves, std::function<void()> body) {
+  Bridge &shared = bridge();
   auto call = std::make_shared<Call>(Call{std::move(body)});
   {
-    std::lock_guard<std::mutex> guard(bridge->lock);
-    (toUi ? bridge->toUi : bridge->toJs).push_back(call);
-    if (toUi && serves) bridge->parked++;
-    bridge->changed.notify_all();
+    std::lock_guard<std::mutex> guard(shared.lock);
+    (toUi ? shared.toUi : shared.toJs).push_back(call);
+    if (toUi) (serves ? shared.parked : shared.blocked)++;
+    shared.changed.notify_all();
   }
-  signal();
-  std::unique_lock<std::mutex> guard(bridge->lock);
-  auto &inbox = toUi ? bridge->toJs : bridge->toUi;
+  if (toUi) signalUi();
+  else signalJs();
+  std::unique_lock<std::mutex> guard(shared.lock);
+  auto &inbox = toUi ? shared.toJs : shared.toUi;
   while (!call->done) {
     if (serves && !inbox.empty()) {
-      serve(*bridge, inbox, guard, toUi);
+      serve(shared, inbox, guard, toUi);
       continue;
     }
-    bridge->changed.wait(guard);
+    shared.changed.wait(guard);
   }
-  if (toUi && serves) bridge->parked--;
+  if (toUi) (serves ? shared.parked : shared.blocked)--;
 }
 
-void onUi(const std::shared_ptr<Bridge> &bridge, bool serves, std::function<void()> body) {
+void onUi(bool serves, std::function<void()> body) {
   if ([NSThread isMainThread]) {
     body();
     return;
   }
-  std::shared_ptr<Bridge> shared = bridge;
-  rendezvous(bridge, true, serves, std::move(body), ^{
-    dispatch_async(dispatch_get_main_queue(), ^{
-      serve(shared, true);
-    });
-  });
+  rendezvous(true, serves, std::move(body));
+}
+
+bool withJs(std::function<void()> body) {
+  if (onJavaScriptThread()) {
+    body();
+    return true;
+  }
+  bool isMain = [NSThread isMainThread];
+  if (isMain && isBlocked()) {
+    report(OS_LOG_TYPE_ERROR, "the UI thread called into JavaScript while JavaScript waited for a native measurement");
+    return false;
+  }
+  if (isMain && !isParked()) bridge().uiWaits++;
+  rendezvous(false, isMain, std::move(body));
+  return true;
 }
 
 }
 
 @interface SNMainDelegate : NSProxy
-- (instancetype)initWithTarget:(id<SNEngineDelegate>)target bridge:(std::shared_ptr<Bridge>)bridge;
+- (instancetype)initWithTarget:(id<SNEngineDelegate>)target;
 @end
 
 @implementation SNMainDelegate {
   __weak id<SNEngineDelegate> _target;
-  std::shared_ptr<Bridge> _bridge;
 }
 
-- (instancetype)initWithTarget:(id<SNEngineDelegate>)target bridge:(std::shared_ptr<Bridge>)bridge {
+- (instancetype)initWithTarget:(id<SNEngineDelegate>)target {
   _target = target;
-  _bridge = std::move(bridge);
   return self;
 }
 
@@ -406,15 +511,19 @@ void onUi(const std::shared_ptr<Bridge> &bridge, bool serves, std::function<void
 }
 
 - (void)forwardInvocation:(NSInvocation *)invocation {
-  id target = _target;
   if (invocation.selector == @selector(engineRequestSync:url:headers:body:timeout:credentials:)) {
-    [invocation invokeWithTarget:target];
+    [invocation invokeWithTarget:_target];
+    return;
+  }
+  if (invocation.selector == @selector(engineApply:) && ![NSThread isMainThread]) {
+    __weak id<SNEngineDelegate> target = _target;
+    enqueue(true, [invocation, target] { [invocation invokeWithTarget:target]; });
     return;
   }
   bool isObject = invocation.methodSignature.methodReturnType[0] == '@';
   id kept = nil;
-  onUi(_bridge, true, [&] {
-    [invocation invokeWithTarget:target];
+  onUi(true, [&] {
+    [invocation invokeWithTarget:_target];
     if (!isObject) return;
     __unsafe_unretained id result = nil;
     [invocation getReturnValue:&result];
@@ -458,8 +567,7 @@ static void wakePorts(void *context) {
  @public
   SnCore *_core;
   id<SNEngineDelegate> _delegate;
-  std::shared_ptr<Bridge> _bridge;
-  pthread_t _jsThread;
+  __weak id<SNEngineDelegate> _owner;
   SNProduce _produce;
   nativium::UnitQueue *_units;
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
@@ -477,9 +585,15 @@ static void wakePorts(void *context) {
   std::map<uint32_t, std::pair<double, double>> _pendingScroll;
   std::vector<uint32_t> _pendingScrollEnd;
   std::map<uint32_t, std::pair<float, float>> _scrolls;
+  std::mutex _scrollsLock;
   CADisplayLink *_link;
   uint64_t _dueGeneration;
-  double _frameLag;
+  std::atomic<double> _frameLag;
+  std::atomic<double> _vsync;
+  std::atomic<bool> _framePending;
+  std::atomic<bool> _woken;
+  bool _ticking;
+  bool _isClosed;
   int _depth;
   int _taskDepth;
   bool _batching;
@@ -505,6 +619,25 @@ static void wakePorts(void *context) {
 }
 
 @synthesize produce = _produce;
+
+static bool measureView(void *context, uint32_t node, float knownWidth, float knownHeight, float availableWidth,
+                        float availableHeight, float fontSize, float *out) {
+  SNEngine *engine = (__bridge SNEngine *)context;
+  CGSize size = CGSizeMake(-1, -1);
+  onUi(false, [&] {
+    id<SNEngineDelegate> owner = engine->_owner;
+    if (owner != nil)
+      size = [owner engineMeasure:node
+                          width:knownWidth >= 0 ? knownWidth : availableWidth
+                         height:knownHeight >= 0 ? knownHeight : availableHeight
+                          known:knownWidth >= 0
+                       fontSize:fontSize];
+  });
+  if (size.width < 0) return false;
+  out[0] = static_cast<float>(size.width);
+  out[1] = static_cast<float>(size.height);
+  return true;
+}
 
 static void uncaught(jsi::Runtime &rt, const jsi::JSError &error) {
   try {
@@ -550,9 +683,14 @@ static void settle(SNEngine *engine) {
 static void applied(SNEngine *engine);
 
 static void takeScrolls(SNEngine *engine) {
-  if (engine->_scrolls.empty() || engine->_core == nullptr) return;
-  auto scrolls = std::move(engine->_scrolls);
-  engine->_scrolls.clear();
+  if (engine->_core == nullptr) return;
+  std::map<uint32_t, std::pair<float, float>> scrolls;
+  {
+    std::lock_guard<std::mutex> guard(engine->_scrollsLock);
+    scrolls = std::move(engine->_scrolls);
+    engine->_scrolls.clear();
+  }
+  if (scrolls.empty()) return;
   bool moved = false;
   for (const auto &[id, offset] : scrolls) moved |= sn_core_set_scroll(engine->_core, id, offset.first, offset.second);
   if (moved) applied(engine);
@@ -560,11 +698,12 @@ static void takeScrolls(SNEngine *engine) {
 
 template <typename Body>
 static bool enter(SNEngine *engine, Body &&body) {
+  if (engine->_runtime == nullptr) return false;
   jsi::Runtime &rt = *engine->_runtime;
   bool ok = true;
   bool isTask = engine->_depth == 0 && engine->_taskDepth == 0;
   double start = isTask ? CACurrentMediaTime() * 1000 : 0;
-  if (isTask && engine->_core != nullptr && (engine->_link == nil || engine->_link.paused)) sn_core_observe(engine->_core, start);
+  if (isTask && engine->_core != nullptr && !engine->_ticking) sn_core_observe(engine->_core, start);
   engine->_depth++;
   if (isTask) takeScrolls(engine);
   attempt(rt, [&] { body(rt); }, ok);
@@ -585,6 +724,7 @@ static bool enter(SNEngine *engine, Body &&body) {
 }
 
 static void applied(SNEngine *engine) {
+  if (engine->_core == nullptr) return;
   engine->_applyPending = true;
   if (engine->_depth == 0 && engine->_taskDepth == 0 && !engine->_batching) settle(engine);
   if (sn_core_animating(engine->_core)) [engine wake];
@@ -709,8 +849,24 @@ static jsi::Value nativeResult(jsi::Runtime &rt, const SNValue &value, uint8_t *
   }
 }
 
+struct OwnedValue {
+  SNValueTag tag;
+  double number;
+  std::string bytes;
+  std::string message;
+
+  explicit OwnedValue(const SNValue &value) : tag(value.tag), number(value.number) {
+    if (value.pointer != nullptr) bytes.assign(static_cast<const char *>(value.pointer), value.length);
+    if (value.message != nullptr) message.assign(static_cast<const char *>(value.message), value.messageLength);
+  }
+
+  SNValue view() const {
+    return SNValue{tag, number, bytes.data(), bytes.size(), message.data(), message.size()};
+  }
+};
+
 static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context, uint8_t *scratch, size_t scratchSize,
-                              const jsi::Value *args, size_t count) {
+                              const jsi::Value *args, size_t count, bool hops = false) {
   constexpr size_t limit = 16;
   if (count == 0 || count > limit + 1) throw jsi::JSError(rt, "nativeCall takes a slot and at most 16 arguments");
   SNValue values[limit];
@@ -751,15 +907,18 @@ static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context
       }
     }
   }
-  SNValue result = call(context, static_cast<uint32_t>(args[0].asNumber()), values, size, scratch, scratchSize);
-  return nativeResult(rt, result, scratch, scratchSize);
+  auto slot = static_cast<uint32_t>(args[0].asNumber());
+  if (!hops) return nativeResult(rt, call(context, slot, values, size, scratch, scratchSize), scratch, scratchSize);
+  std::optional<OwnedValue> owned;
+  onUi(true, [&] { owned.emplace(call(context, slot, values, size, scratch, scratchSize)); });
+  return nativeResult(rt, owned->view(), scratch, scratchSize);
 }
 
 static jsi::Value nativeCall(SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
   if (engine->_nativeCall == nullptr) throw jsi::JSError(rt, "this app links no native modules");
   Scratch *scratch = engine->_scratch.get();
   return callThrough(rt, engine->_nativeCall, engine->_nativeContext, scratch == nullptr ? nullptr : scratch->data(),
-                     scratch == nullptr ? 0 : scratch->size(), args, count);
+                     scratch == nullptr ? 0 : scratch->size(), args, count, true);
 }
 
 static jsi::Value computed(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id, const jsi::Value &property) {
@@ -817,9 +976,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                     delegate:(id<SNEngineDelegate>)delegate {
   if ((self = [super init])) {
     _core = core;
-    _bridge = std::make_shared<Bridge>();
-    _jsThread = pthread_self();
-    _delegate = (id<SNEngineDelegate>)[[SNMainDelegate alloc] initWithTarget:delegate bridge:_bridge];
+    _owner = delegate;
+    _delegate = (id<SNEngineDelegate>)[[SNMainDelegate alloc] initWithTarget:delegate];
+    sn_core_set_view_measure(core, (__bridge void *)self, measureView);
     SNInstallImageCodec();
     _portsWake = new PortsWake{self};
     _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
@@ -830,31 +989,53 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
         [weak drainUnits];
       }];
     });
-    _runtime = nativium::makeRuntime();
-    _runtime->registerForProfiling();
+    postJs(^{
+      _runtime = nativium::makeRuntime();
+      _runtime->registerForProfiling();
 #ifdef NATIVIUM_CDP
-    _cdp = facebook::hermes::cdp::CDPDebugAPI::create(*_runtime);
+      {
+        std::lock_guard<std::mutex> guard(_agentsLock);
+        _cdp = facebook::hermes::cdp::CDPDebugAPI::create(*_runtime);
+      }
 #endif
-    [self installGlobals:name baseURL:baseURL url:url];
+      [self installGlobals:name baseURL:baseURL url:url];
+    });
   }
   return self;
 }
 
-- (void)dealloc {
++ (NSThread *)javaScriptThread {
+  javaScriptLoop();
+  return javaScriptThreadObject;
+}
+
+- (void)close {
+  _isClosed = true;
   [_link invalidate];
-  _workers->terminateAll();
-  sn_ports_detach(_ports);
-  delete _portsWake;
-  _units->close();
-  _frames.clear();
-  _timers.clear();
+  _link = nil;
+  postJs(^{
+    _workers->terminateAll();
+    sn_ports_detach(_ports);
+    _units->close();
+    _frames.clear();
+    _timers.clear();
 #ifdef NATIVIUM_CDP
-  _agents.clear();
-  _cdp.reset();
+    {
+      std::lock_guard<std::mutex> guard(_agentsLock);
+      _agents.clear();
+      _cdp.reset();
+    }
 #endif
-  if (_runtime != nullptr) _runtime->unregisterForProfiling();
-  _runtime.reset();
-  _workers.reset();
+    if (_runtime != nullptr) _runtime->unregisterForProfiling();
+    _runtime.reset();
+    _workers.reset();
+    if (_core != nullptr) sn_core_free(_core);
+    _core = nullptr;
+  });
+}
+
+- (void)dealloc {
+  delete _portsWake;
 }
 
 - (void)drainPorts {
@@ -985,7 +1166,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     values[@"full"] = @(stats.full);
     values[@"accessible"] = @(stats.accessible);
     values[@"sent"] = @(stats.sent);
-    values[@"uiWaits"] = @(static_cast<double>(engine->_bridge->uiWaits.load()));
+    values[@"uiWaits"] = @(static_cast<double>(bridge().uiWaits.load()));
     return jsi::Value(object(rt, values));
   });
   method(host, "sweep", 4, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1121,14 +1302,20 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   for (const char *name : {"nativeObserve", "nativeObserveDirect"})
     method(host, name, 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-      if (engine->_nativeObserve != nullptr)
-        engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool(),
-                               args[2].asNumber());
+      if (engine->_nativeObserve == nullptr) return jsi::Value::undefined();
+      auto slot = static_cast<uint32_t>(args[0].asNumber());
+      bool active = args[1].getBool();
+      double object = args[2].asNumber();
+      onUi(true, [&] { engine->_nativeObserve(engine->_nativeContext, slot, active, object); });
       return jsi::Value::undefined();
     });
   method(host, "nativeControl", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     if (engine->_nativeControl == nullptr) return jsi::Value(0);
-    return jsi::Value(engine->_nativeControl(engine->_nativeContext, args[0].asNumber(), static_cast<int>(args[1].asNumber())));
+    double target = args[0].asNumber();
+    int op = static_cast<int>(args[1].asNumber());
+    double out = 0;
+    onUi(true, [&] { out = engine->_nativeControl(engine->_nativeContext, target, op); });
+    return jsi::Value(out);
   });
   method(host, "nativeMemory", 2, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     args[0].asObject(rt).setExternalMemoryPressure(rt, static_cast<size_t>(args[1].asNumber()));
@@ -1215,7 +1402,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   method(host, "scrollTo", 3, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     uint32_t id = target(rt, args[0]);
-    engine->_scrolls.erase(id);
+    {
+      std::lock_guard<std::mutex> guard(engine->_scrollsLock);
+      engine->_scrolls.erase(id);
+    }
     sn_core_request_scroll(engine->_core, id, static_cast<float>(args[1].asNumber()), static_cast<float>(args[2].asNumber()));
     applied(engine);
     return jsi::Value::undefined();
@@ -1237,6 +1427,25 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "randomBytes", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return randomBytes(rt, args[0]);
   });
+#ifdef NATIVIUM_CDP
+  method(host, "bounce", 2, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    double depth = args[0].asNumber();
+    jsi::Function next = args[1].asObject(rt).asFunction(rt);
+    jsi::Value out;
+    std::exception_ptr failure;
+    onUi(true, [&] {
+      withJs([&] {
+        try {
+          out = next.call(rt, depth);
+        } catch (...) {
+          failure = std::current_exception();
+        }
+      });
+    });
+    if (failure) std::rethrow_exception(failure);
+    return out;
+  });
+#endif
 
   const char *stores[] = {"storage", "cache"};
   for (NSInteger scope = 0; scope < 2; scope++) {
@@ -1343,36 +1552,21 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   } after:milliseconds];
 }
 
-- (BOOL)isJavaScriptThread {
-  return pthread_equal(pthread_self(), _jsThread) != 0;
-}
-
 - (void)post:(dispatch_block_t)block {
-  dispatch_async(dispatch_get_main_queue(), block);
+  postJs(block);
 }
 
 - (void)post:(dispatch_block_t)block after:(double)milliseconds {
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(milliseconds * NSEC_PER_MSEC)), dispatch_get_main_queue(), block);
+  postJs(block, milliseconds);
 }
 
 - (void)toJs:(dispatch_block_t)block {
-  if ([self isJavaScriptThread]) block();
-  else [self post:block];
+  if (onJavaScriptThread()) block();
+  else postJs(block);
 }
 
 - (void)withJs:(std::function<void()>)body {
-  if ([self isJavaScriptThread]) {
-    body();
-    return;
-  }
-  if ([NSThread isMainThread] && !isParked(_bridge)) _bridge->uiWaits++;
-  std::shared_ptr<Bridge> bridge = _bridge;
-  __weak SNEngine *weak = self;
-  rendezvous(_bridge, false, true, std::move(body), ^{
-    [weak post:^{
-      serve(bridge, false);
-    }];
-  });
+  withJs(std::move(body));
 }
 
 - (void)fire:(uint32_t)id {
@@ -1408,6 +1602,15 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)wake {
+  if (![NSThread isMainThread]) {
+    if (_ticking) return;
+    _ticking = true;
+    __weak SNEngine *weak = self;
+    enqueue(true, [weak] { [weak wake]; });
+    return;
+  }
+  _woken = true;
+  if (_isClosed) return;
   if (_link == nil) {
     SNFrameTarget *target = [SNFrameTarget new];
     target.engine = self;
@@ -1418,23 +1621,42 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _link.paused = NO;
 }
 
+- (void)pause {
+  _ticking = false;
+  __weak SNEngine *weak = self;
+  enqueue(true, [weak] {
+    SNEngine *engine = weak;
+    if (engine != nil && !engine->_woken) engine->_link.paused = YES;
+  });
+}
+
 - (void)tick:(CADisplayLink *)link {
-  [CATransaction begin];
+  _vsync = link.timestamp * 1000;
+  _frameLag = link.targetTimestamp - link.timestamp;
+  _woken = false;
+  if (_framePending.exchange(true)) return;
+  [self post:^{
+    _framePending = false;
+    [self beginFrame];
+  }];
+}
+
+- (void)beginFrame {
+  if (_core == nullptr) return;
   double started = CACurrentMediaTime() * 1000;
   _taskDepth++;
-  [self frame:link];
+  [self frame:_vsync];
   _taskDepth--;
   if (sn_core_frame(_core, started, CACurrentMediaTime() * 1000) & TickEvents) {
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
   }
-  if (sn_core_animating(_core)) _link.paused = NO;
+  if (sn_core_animating(_core)) [self wake];
   settle(self);
-  [CATransaction commit];
 }
 
-- (void)frame:(CADisplayLink *)link {
+- (void)frame:(double)now {
   if (_dialogPaused) {
-    [self advance:link.timestamp * 1000];
+    [self advance:now];
     return;
   }
   auto scrolls = std::move(_pendingScroll);
@@ -1444,8 +1666,6 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   auto frames = std::move(_frames);
   _frames.clear();
   _cancelledFrames.clear();
-  double now = link.timestamp * 1000;
-  _frameLag = link.targetTimestamp - link.timestamp;
   [self advance:now];
   for (const auto &[id, offset] : scrolls) {
     enter(self, [&](jsi::Runtime &rt) {
@@ -1461,7 +1681,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   }
   if (!frames.empty()) enter(self, [&](jsi::Runtime &rt) { callHost(rt, "frameEnd"); });
   if (_frames.empty() && _pendingScroll.empty() && _pendingScrollEnd.empty() && !sn_core_animating(_core)) {
-    link.paused = YES;
+    [self pause];
     [self wakeWhenDue];
   }
 }
@@ -1491,16 +1711,13 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   return _frameLag;
 }
 
-- (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL {
-  BOOL out{};
-  [self withJs:[&] {
-    out = [&]() -> BOOL {
-      return enter(self, [&](jsi::Runtime &rt) {
-        rt.evaluateJavaScript(std::make_shared<DataBuffer>(script), sourceURL.UTF8String);
-      });
-    }();
+- (void)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL completion:(void (^)(BOOL))completion {
+  [self post:^{
+    bool ok = enter(self, [&](jsi::Runtime &rt) {
+      rt.evaluateJavaScript(std::make_shared<DataBuffer>(script), sourceURL.UTF8String);
+    });
+    enqueue(true, [completion, ok] { completion(ok); });
   }];
-  return out;
 }
 
 - (void)setNativeCall:(SNNativeCall)call
@@ -1512,22 +1729,6 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _nativeControl = control;
   _nativeContext = context;
 }
-
-struct OwnedValue {
-  SNValueTag tag;
-  double number;
-  std::string bytes;
-  std::string message;
-
-  explicit OwnedValue(const SNValue &value) : tag(value.tag), number(value.number) {
-    if (value.pointer != nullptr) bytes.assign(static_cast<const char *>(value.pointer), value.length);
-    if (value.message != nullptr) message.assign(static_cast<const char *>(value.message), value.messageLength);
-  }
-
-  SNValue view() const {
-    return SNValue{tag, number, bytes.data(), bytes.size(), message.data(), message.size()};
-  }
-};
 
 static jsi::Value deliveredValue(jsi::Runtime &rt, const SNValue &value) {
   return value.tag == SNValueBytes ? jsi::Value(rt, arrayBuffer(rt, value.pointer, value.length))
@@ -1753,35 +1954,45 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y {
-  _scrolls[target] = {static_cast<float>(x), static_cast<float>(y)};
+  {
+    std::lock_guard<std::mutex> guard(_scrollsLock);
+    _scrolls[target] = {static_cast<float>(x), static_cast<float>(y)};
+  }
   [self wake];
 }
 
+static bool isInline() {
+  return [NSThread isMainThread] && isParked();
+}
+
 - (void)render {
-  [self toJs:^{
+  void (^body)(void) = ^{
+    if (_core == nullptr) return;
     _applyPending = true;
     settle(self);
-  }];
+  };
+  if (isInline()) body();
+  else [self toJs:body];
 }
 
 - (void)later:(void (^)(struct SnCore *))block {
-  [self toJs:^{
+  void (^body)(void) = ^{
     if (_core == nullptr) return;
     block(_core);
     if (sn_core_animating(_core)) [self wake];
-  }];
+  };
+  if (isInline()) body();
+  else [self toJs:body];
 }
 
 - (void)now:(void (^)(struct SnCore *))block {
-  if ([NSThread isMainThread] && ![self isJavaScriptThread] && isParked(_bridge)) {
+  auto body = [&] {
+    if (_core == nullptr) return;
     takeScrolls(self);
     block(_core);
-    return;
-  }
-  [self withJs:[&] {
-    takeScrolls(self);
-    block(_core);
-  }];
+  };
+  if (isInline()) body();
+  else withJs(body);
 }
 
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y {
@@ -1850,6 +2061,7 @@ static bool isAgentMethod(NSString *method, NSDictionary *params) {
   std::lock_guard<std::mutex> guard(_agentsLock);
   auto found = _agents.find(session);
   if (found != _agents.end()) return found->second.get();
+  if (_cdp == nullptr) return nullptr;
   __weak SNEngine *weak = self;
   auto agent = facebook::hermes::cdp::CDPAgent::create(
       1,
@@ -1891,17 +2103,14 @@ static bool isAgentMethod(NSString *method, NSDictionary *params) {
   NSString *method = command[@"method"];
   NSDictionary *params = [command[@"params"] isKindOfClass:[NSDictionary class]] ? command[@"params"] : @{};
   if (![method isKindOfClass:[NSString class]]) return NO;
-  if ([method isEqualToString:@"Runtime.enable"]) {
-    {
-      std::lock_guard<std::mutex> guard(_agentsLock);
-      _droppedReplies[session].insert([command[@"id"] intValue]);
-    }
-    [self agent:session]->handleCommand(message.UTF8String);
-    return NO;
+  bool isEnable = [method isEqualToString:@"Runtime.enable"];
+  if (!isEnable && !isAgentMethod(method, params)) return NO;
+  if (isEnable) {
+    std::lock_guard<std::mutex> guard(_agentsLock);
+    _droppedReplies[session].insert([command[@"id"] intValue]);
   }
-  if (!isAgentMethod(method, params)) return NO;
-  [self agent:session]->handleCommand(message.UTF8String);
-  return YES;
+  if (auto *agent = [self agent:session]) agent->handleCommand(message.UTF8String);
+  return !isEnable;
 }
 #endif
 
@@ -1987,7 +2196,7 @@ extern "C" void SNSetWorkerNatives(SNWorkerNatives natives) { workerNatives = na
 extern "C" void SNSetCanvasWindow(uint32_t canvas, void *window) { nativium::setUnitWindow(canvas, window); }
 
 static void pingJavaScriptThread() {
-  dispatch_async_f(dispatch_get_main_queue(), nullptr, [](void *) { nativium::HealthWatch::answer(); });
+  enqueue(false, [] { nativium::HealthWatch::answer(); });
 }
 
 extern "C" void SNWatchHealth(NSString *directory) {

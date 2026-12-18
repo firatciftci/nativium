@@ -107,7 +107,7 @@ If the native code throws an error, your code receives a `DOMException`.
 
 ## Threads
 
-Synchronous methods and events run on the main thread, where your JavaScript runs, so keep them quick. Asynchronous methods run on other threads. If one needs UIKit or a View, mark it `@MainActor` in Swift, or wrap it in `withContext(Dispatchers.Main)` in Kotlin.
+Synchronous methods and events run on the main thread, so keep them quick. On iOS, your JavaScript waits on its own thread while a synchronous method runs, unlike on Android, where it runs on the main thread. Asynchronous methods run on other threads. If one needs UIKit or a View, mark it `@MainActor` in Swift, or wrap it in `withContext(Dispatchers.Main)` in Kotlin.
 
 ## On the web
 

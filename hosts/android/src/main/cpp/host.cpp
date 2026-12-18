@@ -3738,7 +3738,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeDecodeFont(JNIEn
   jsize length = env->GetArrayLength(data);
   std::vector<uint8_t> bytes(static_cast<size_t>(length));
   env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte*>(bytes.data()));
-  SnStr decoded = sn_core_decode_font(from(handle)->core, bytes.data(), bytes.size());
+  SnStr decoded = sn_decode_font(bytes.data(), bytes.size());
   jbyteArray out = env->NewByteArray(static_cast<jsize>(decoded.len));
   if (decoded.len > 0) {
     env->SetByteArrayRegion(out, 0, static_cast<jsize>(decoded.len), reinterpret_cast<const jbyte*>(decoded.ptr));

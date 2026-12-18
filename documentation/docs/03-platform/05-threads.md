@@ -2,21 +2,23 @@
 title: Threads
 ---
 
-Your JavaScript runs on the main thread of the app, the same thread that handles touches and draws, which is how a browser works too.
+Your JavaScript runs on a thread of its own, the JavaScript thread. As in a browser, a page's scripts run on the main thread while another thread scrolls and draws. In the app, the UI thread keeps scrolling and drawing while your code runs.
 
-![A tap, your handler, the layout, and the drawing happen one after another within a single frame.](./one-frame.svg)
+![A tap reaches your handler on the JavaScript thread, which lays out the page and commits the frame. The UI thread then draws the committed frame.](./one-frame.svg)
 
-When a finger lands on a button, the app calls your handler and waits for it. Your changes go to the core, which lays out the page, and the platform draws it, all before the next frame. No message crosses a bridge, so:
+When a finger lands on a button, the app calls your handler on the JavaScript thread. Your changes go to the core, which lays out the page and hands the finished frame to the UI thread. In practice:
 
-- the screen changes in the same frame as the touch
+- the screen changes in the next frame, as in a browser
 - `preventDefault()` takes effect
 - `getBoundingClientRect()` returns the current size, right away
 
 ## The cost
 
-While your code runs, nothing else on that thread does. A handler that takes 200 ms freezes the app for 200 ms, scrolling included. Because each frame lasts 16 ms at 60 frames a second, keep your work well below that.
+While your code runs, nothing else on the JavaScript thread does. A handler that takes 200 ms delays your other handlers, timers, animations, and updates by 200 ms. Scrolling keeps going on the UI thread. Because each frame lasts 16 ms at 60 frames a second, keep your work well below that.
 
 [`nativium drive frames`](driver#frames) scrolls a list for you and reports the frames that came late.
+
+On Android, JavaScript still runs on the UI thread for now, so a long handler there stops scrolling too.
 
 ## Long work
 

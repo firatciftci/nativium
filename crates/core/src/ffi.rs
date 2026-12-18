@@ -757,7 +757,6 @@ pub struct SnCore {
     faces: Vec<SnFontFace>,
     font_sources: Vec<SnFontSource>,
     font_ranges: Vec<u32>,
-    font_data: Vec<u8>,
     bytes: Vec<u8>,
     committed: Committed,
 }
@@ -1527,7 +1526,6 @@ pub unsafe extern "C" fn sn_core_new(
         faces: Vec::new(),
         font_sources: Vec::new(),
         font_ranges: Vec::new(),
-        font_data: Vec::new(),
         bytes: Vec::new(),
         committed: Committed::default(),
     }))
@@ -2561,31 +2559,34 @@ pub unsafe extern "C" fn sn_core_invalidate_fonts(core: *mut SnCore) {
     core.core.invalidate_fonts();
 }
 
+thread_local! {
+    static DECODED_FONT: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// # Safety
-/// `core` must be live and `data` must point to `len` readable bytes. The result stays valid
-/// until the next call on `core`. WOFF and WOFF2 data come back as an OpenType font; other data
-/// comes back unchanged; data that fails to decode comes back empty.
+/// `data` must point to `len` readable bytes. The result stays valid until the next call on the
+/// same thread. WOFF and WOFF2 data come back as an OpenType font; other data comes back
+/// unchanged; data that fails to decode comes back empty.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_decode_font(
-    core: *mut SnCore,
-    data: *const u8,
-    len: usize,
-) -> SnStr {
-    let core = unsafe { &mut *core };
+pub unsafe extern "C" fn sn_decode_font(data: *const u8, len: usize) -> SnStr {
     let bytes = if data.is_null() || len == 0 {
         &[][..]
     } else {
         unsafe { std::slice::from_raw_parts(data, len) }
     };
-    core.font_data = match bytes.get(..4) {
+    let decoded = match bytes.get(..4) {
         Some(b"wOFF") => wuff::decompress_woff1(bytes).unwrap_or_default(),
         Some(b"wOF2") => wuff::decompress_woff2(bytes).unwrap_or_default(),
         _ => bytes.to_vec(),
     };
-    SnStr {
-        ptr: core.font_data.as_ptr(),
-        len: core.font_data.len(),
-    }
+    DECODED_FONT.with(|cell| {
+        let mut kept = cell.borrow_mut();
+        *kept = decoded;
+        SnStr {
+            ptr: kept.as_ptr(),
+            len: kept.len(),
+        }
+    })
 }
 
 /// # Safety

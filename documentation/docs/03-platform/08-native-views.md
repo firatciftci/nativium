@@ -198,7 +198,7 @@ The skeleton names its pieces with the `part` attribute and keeps its state in `
 
 Because the page measures the native view during layout, with the width that the element gets, a view whose height depends on its width comes out right. A `width` or a `height` in CSS wins over the measured size. If the size changes on its own, the native side calls `events.invalidateSize()`.
 
-Everything in a view runs on the main thread, its asynchronous methods included.
+Everything in a view runs on the main thread, its asynchronous methods included. On iOS, the main thread measures the view while the page waits for its size on the JavaScript thread.
 
 ## HTML inside a native view
 

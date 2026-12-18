@@ -1,3 +1,4 @@
+#import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -57,6 +58,11 @@ NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
 
 - (void)engineApply:(struct SnCommit *)commit NS_SWIFT_NAME(engineApply(_:));
+- (CGSize)engineMeasure:(uint32_t)node
+                  width:(float)width
+                 height:(float)height
+                  known:(BOOL)known
+               fontSize:(float)fontSize NS_SWIFT_NAME(engineMeasure(_:width:height:known:fontSize:));
 - (NSData *)engineLayout;
 - (NSString *)engineScreenshot;
 - (void)engineSnapshot:(NSString *)request NS_SWIFT_NAME(engineSnapshot(_:));
@@ -126,7 +132,10 @@ NS_SWIFT_UI_ACTOR
                     delegate:(id<SNEngineDelegate>)delegate NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
-- (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL;
+@property(class, nonatomic, readonly) NSThread *javaScriptThread;
+
+- (void)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL completion:(void (^)(BOOL))completion;
+- (void)close;
 - (void)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y NS_SWIFT_NAME(dispatch(_:type:x:y:));
 @property(nonatomic, copy, nullable) SNProduce produce;
 - (void)render;

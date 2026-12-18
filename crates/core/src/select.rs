@@ -346,28 +346,29 @@ impl Part {
 
 pub const ANY_TRANSITION: u32 = u32::MAX;
 
-type TransitionArg = (Option<std::rc::Rc<str>>, Vec<std::rc::Rc<str>>);
+type TransitionArg = (Option<std::sync::Arc<str>>, Vec<std::sync::Arc<str>>);
 
-thread_local! {
-    static TRANSITION_ARGS: std::cell::RefCell<Vec<TransitionArg>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
+static TRANSITION_ARGS: std::sync::Mutex<Vec<TransitionArg>> = std::sync::Mutex::new(Vec::new());
 
 pub fn transition_arg(index: u32) -> TransitionArg {
-    TRANSITION_ARGS.with_borrow(|args| args.get(index as usize).cloned().unwrap_or_default())
+    let args = TRANSITION_ARGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    args.get(index as usize).cloned().unwrap_or_default()
 }
 
 fn intern_transition_arg(arg: TransitionArg) -> u32 {
-    TRANSITION_ARGS.with_borrow_mut(|args| {
-        let index = args
-            .iter()
-            .position(|known| *known == arg)
-            .unwrap_or_else(|| {
-                args.push(arg);
-                args.len() - 1
-            });
-        u32::try_from(index).unwrap_or(u32::MAX)
-    })
+    let mut args = TRANSITION_ARGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let index = args
+        .iter()
+        .position(|known| *known == arg)
+        .unwrap_or_else(|| {
+            args.push(arg);
+            args.len() - 1
+        });
+    u32::try_from(index).unwrap_or(u32::MAX)
 }
 
 pub fn transition_matches(arg: u32, name: &str, classes: &[String]) -> bool {
@@ -442,10 +443,8 @@ pub struct Virtual {
     pub state: State,
 }
 
-thread_local! {
-    static HIGHLIGHT_NAMES: std::cell::RefCell<Vec<std::rc::Rc<str>>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
+static HIGHLIGHT_NAMES: std::sync::Mutex<Vec<std::sync::Arc<str>>> =
+    std::sync::Mutex::new(Vec::new());
 
 pub const CUE_NODE: u32 = u32::MAX;
 
@@ -457,54 +456,53 @@ pub struct CueNode {
     pub lang: String,
 }
 
-#[derive(Default)]
-struct Cues {
-    lists: Vec<SelectorList<Impl>>,
-    node: Option<CueNode>,
-}
+static CUE_LISTS: std::sync::Mutex<Vec<SelectorList<Impl>>> = std::sync::Mutex::new(Vec::new());
 
 thread_local! {
-    static CUES: std::cell::RefCell<Cues> = std::cell::RefCell::new(Cues::default());
+    static CUE_NODE_NOW: std::cell::RefCell<Option<CueNode>> = const { std::cell::RefCell::new(None) };
+}
+
+fn cue_list(arg: u32) -> Option<SelectorList<Impl>> {
+    let lists = CUE_LISTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    lists.get(arg.checked_sub(1)? as usize).cloned()
 }
 
 fn intern_cue(list: SelectorList<Impl>) -> u32 {
     let text = list.to_css_string();
-    CUES.with_borrow_mut(|cues| {
-        let index = match cues
-            .lists
-            .iter()
-            .position(|known| known.to_css_string() == text)
-        {
-            Some(index) => index,
-            None => {
-                cues.lists.push(list);
-                cues.lists.len() - 1
-            }
-        };
-        u32::try_from(index + 1).unwrap_or(u32::MAX - 1)
-    })
+    let mut lists = CUE_LISTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let index = match lists.iter().position(|known| known.to_css_string() == text) {
+        Some(index) => index,
+        None => {
+            lists.push(list);
+            lists.len() - 1
+        }
+    };
+    u32::try_from(index + 1).unwrap_or(u32::MAX - 1)
 }
 
 pub fn with_cue_node<T>(node: &CueNode, run: impl FnOnce() -> T) -> T {
-    CUES.with_borrow_mut(|cues| cues.node = Some(node.clone()));
+    CUE_NODE_NOW.with_borrow_mut(|now| *now = Some(node.clone()));
     let result = run();
-    CUES.with_borrow_mut(|cues| cues.node = None);
+    CUE_NODE_NOW.with_borrow_mut(|now| *now = None);
     result
 }
 
 pub fn wants(wanted: Option<PseudoElement>, candidate: Option<PseudoElement>) -> bool {
     match (wanted, candidate) {
-        (Some(PseudoElement::Cue(CUE_NODE)), Some(PseudoElement::Cue(arg))) => {
-            arg != 0
-                && CUES.with_borrow(|cues| {
-                    cues.node.as_ref().is_some_and(|node| {
-                        cues.lists[arg as usize - 1]
-                            .slice()
+        (Some(PseudoElement::Cue(CUE_NODE)), Some(PseudoElement::Cue(arg))) => cue_list(arg)
+            .is_some_and(|list| {
+                CUE_NODE_NOW.with_borrow(|now| {
+                    now.as_ref().is_some_and(|node| {
+                        list.slice()
                             .iter()
                             .any(|selector| cue_selector(selector, node))
                     })
                 })
-        }
+            }),
         _ => candidate == wanted,
     }
 }
@@ -558,21 +556,25 @@ fn cue_selector(selector: &selectors::parser::Selector<Impl>, node: &CueNode) ->
         })
 }
 
-pub fn highlight_name(index: u32) -> std::rc::Rc<str> {
-    HIGHLIGHT_NAMES.with_borrow(|names| names.get(index as usize).cloned().unwrap_or_default())
+pub fn highlight_name(index: u32) -> std::sync::Arc<str> {
+    let names = HIGHLIGHT_NAMES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    names.get(index as usize).cloned().unwrap_or_default()
 }
 
 pub fn intern_highlight(name: &str) -> u32 {
-    HIGHLIGHT_NAMES.with_borrow_mut(|names| {
-        let index = names
-            .iter()
-            .position(|known| &**known == name)
-            .unwrap_or_else(|| {
-                names.push(name.into());
-                names.len() - 1
-            });
-        u32::try_from(index).unwrap_or(u32::MAX)
-    })
+    let mut names = HIGHLIGHT_NAMES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let index = names
+        .iter()
+        .position(|known| &**known == name)
+        .unwrap_or_else(|| {
+            names.push(name.into());
+            names.len() - 1
+        });
+    u32::try_from(index).unwrap_or(u32::MAX)
 }
 
 impl ToCss for PseudoElement {
@@ -620,7 +622,9 @@ impl ToCss for PseudoElement {
             Self::Cue(0) => "::cue",
             Self::Cue(arg) => {
                 dest.write_str("::cue(")?;
-                CUES.with_borrow(|cues| cues.lists[*arg as usize - 1].to_css(dest))?;
+                if let Some(list) = cue_list(*arg) {
+                    list.to_css(dest)?;
+                }
                 return dest.write_str(")");
             }
             Self::Unrendered(name) => return write!(dest, "::{name}"),
@@ -934,12 +938,12 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
                 arguments
                     .try_parse(|input| input.expect_ident_cloned())
                     .ok()
-                    .map(|ident| std::rc::Rc::<str>::from(&*ident))
+                    .map(|ident| std::sync::Arc::<str>::from(&*ident))
             };
             let mut classes = Vec::new();
             while arguments.try_parse(|input| input.expect_delim('.')).is_ok() {
                 let class = arguments.expect_ident()?;
-                classes.push(std::rc::Rc::<str>::from(&**class));
+                classes.push(std::sync::Arc::<str>::from(&**class));
             }
             if !star && name.is_none() && classes.is_empty() {
                 return Err(ParseError::custom(

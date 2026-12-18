@@ -750,6 +750,7 @@ async function isWorking(
     /uncaught|exception|fatal|"error"|^error/i.test(line),
   );
   for (const line of errors.slice(0, 5)) say(`  ${line.trim()}`);
+  if (hasPassed && !(await canBounce(target))) hasPassed = false;
   let waits = "";
   try {
     waits = await target.read(
@@ -760,6 +761,35 @@ async function isWorking(
     `${label} ${hasPassed ? "ok" : "FAILED"}${/^\d+$/.test(waits) ? ` (uiWaits ${waits})` : ""}`,
   );
   return hasPassed;
+}
+
+const BOUNCE = `(() => {
+  const bounce = globalThis.__nativium?.bounce;
+  if (typeof bounce !== "function") return "";
+  const waits = globalThis.__nativium.stats().uiWaits;
+  const box = document.createElement("div");
+  document.body.append(box);
+  globalThis.__bounced = 0;
+  const next = (depth) => {
+    box.append(document.createElement("i"));
+    box.getBoundingClientRect();
+    setTimeout(() => { globalThis.__bounced += 1; });
+    return depth > 0 ? bounce(depth - 1, next) + 1 : 0;
+  };
+  const reached = bounce(6, next);
+  const children = box.childElementCount;
+  box.remove();
+  return [reached, children, globalThis.__nativium.stats().uiWaits - waits].join(" ");
+})()`;
+
+async function canBounce(target: Target): Promise<boolean> {
+  const chained = await target.read(BOUNCE);
+  if (chained === "") return true;
+  await delay(500);
+  const posted = await target.read("String(globalThis.__bounced)");
+  if (chained === "6 7 0" && posted === "7") return true;
+  say(`  nested sync chain: ${chained}, ${posted} timers (expected 6 7 0, 7)`);
+  return false;
 }
 
 function driverLogs(port: number): () => Promise<Array<string>> {

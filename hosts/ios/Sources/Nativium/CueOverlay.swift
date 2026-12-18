@@ -192,7 +192,7 @@ private final class CueText: UIView {
   }
 
   private static func font(_ run: MediaCueRun, size: CGFloat) -> UIFont {
-    if let engine = CanvasText.engine {
+    if let engine = CanvasText.drawing {
       return engine.font(for: TextStyle(family: run.family, size: size, weight: run.bold ? 700 : 400, italic: run.italic)) as UIFont
     }
     var traits: UIFontDescriptor.SymbolicTraits = []

@@ -191,10 +191,12 @@ final class SnCanvasView: UIView, SnCanvasViewSpec {
 
 enum CanvasText {
   nonisolated(unsafe) static weak var engine: TextEngine?
+  nonisolated(unsafe) static weak var drawing: TextEngine?
   nonisolated(unsafe) private static var isInstalled = false
 
-  @MainActor static func install(_ next: TextEngine) {
+  @MainActor static func install(_ next: TextEngine, drawing: TextEngine) {
     engine = next
+    self.drawing = drawing
     guard !isInstalled else { return }
     isInstalled = true
     sn_canvas_set_text(callback, nil)

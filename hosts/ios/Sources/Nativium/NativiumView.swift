@@ -19,23 +19,6 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     .carets(text, font.pointee, rtl, UnsafeMutableBufferPointer(start: out, count: count))
 }
 
-private let measureView: SnMeasureView = {
-  context, node, knownWidth, knownHeight, availableWidth, availableHeight, fontSize, out in
-  guard let context, let out else { return false }
-  let owner = Unmanaged<NativiumView>.fromOpaque(context).takeUnretainedValue()
-  let size = MainActor.assumeIsolated {
-    owner.measureEmbedded(
-      node,
-      width: knownWidth >= 0 ? knownWidth : availableWidth,
-      height: knownHeight >= 0 ? knownHeight : availableHeight,
-      isWidthKnown: knownWidth >= 0, fontSize: fontSize)
-  }
-  guard let size else { return false }
-  out[0] = Float(size.width)
-  out[1] = Float(size.height)
-  return true
-}
-
 final class CoreSide: @unchecked Sendable {
   let text = TextEngine()
   private var fontGeneration = UInt32(0)
@@ -170,11 +153,11 @@ final class Answer<Value>: @unchecked Sendable {
     fonts = FontLoader(base: baseURL)
     core = sn_core_new(Unmanaged.passUnretained(coreSide.text).toOpaque(), measure, carets)
     super.init(frame: .zero)
-    sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     AppleColors.apply(to: core)
+    coreSide.text.thread = SNEngine.javaScriptThread
     coreSide.text.want = { [weak self] face in DispatchQueue.main.async { self?.want(face) } }
     drawText.want = { [weak self] face in self?.want(face) }
-    CanvasText.install(coreSide.text)
+    CanvasText.install(coreSide.text, drawing: drawText)
     fonts.local = { [weak self] url in self?.bundled(url) }
     transport.local = { [weak self] url, method in self?.route(url, method: method) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
@@ -288,8 +271,8 @@ final class Answer<Value>: @unchecked Sendable {
     BackgroundSync.pages -= 1
     modules.reset()
     transport.invalidate()
+    engine?.close()
     engine = nil
-    sn_core_free(core)
   }
 
   private func makeEngine() -> SNEngine {
@@ -346,13 +329,13 @@ final class Answer<Value>: @unchecked Sendable {
     sweep?.stop()
     sweep = nil
     modules.reset()
+    engine?.close()
     engine = nil
-    sn_core_free(core)
     coreSide = CoreSide()
+    coreSide.text.thread = SNEngine.javaScriptThread
     coreSide.text.want = { [weak self] face in DispatchQueue.main.async { self?.want(face) } }
-    CanvasText.install(coreSide.text)
+    CanvasText.install(coreSide.text, drawing: drawText)
     core = sn_core_new(Unmanaged.passUnretained(coreSide.text).toOpaque(), measure, carets)
-    sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     AppleColors.apply(to: core)
     engine = makeEngine()
     renderer.reset()
@@ -430,10 +413,11 @@ final class Answer<Value>: @unchecked Sendable {
     isEvaluated = true
     syncEnv()
     let started = Self.sinceLaunch()
-    if engine?.evaluate(script.data, sourceURL: script.sourceURL) != true {
-      log.error("evaluating \(script.sourceURL, privacy: .public) failed")
+    let sourceURL = script.sourceURL
+    engine?.evaluate(script.data, sourceURL: sourceURL) { [weak self] ok in
+      if !ok { log.error("evaluating \(sourceURL, privacy: .public) failed") }
+      self?.scriptSpan = (started, Self.sinceLaunch())
     }
-    scriptSpan = (started, Self.sinceLaunch())
   }
 
   private func syncEnv() {
@@ -545,14 +529,11 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   private func decodeFont(_ data: Data) -> Data {
-    run { core in
-      data.withUnsafeBytes { bytes in
-        let decoded = sn_core_decode_font(
-          core, bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
-        guard let pointer = decoded.ptr, decoded.len > 0 else { return Data() }
-        return Data(bytes: pointer, count: decoded.len)
-      }
-    } ?? Data()
+    data.withUnsafeBytes { bytes in
+      let decoded = sn_decode_font(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
+      guard let pointer = decoded.ptr, decoded.len > 0 else { return Data() }
+      return Data(bytes: pointer, count: decoded.len)
+    }
   }
 
   private func fontsLoaded() {
@@ -593,12 +574,11 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   private func later(_ block: @escaping @Sendable (OpaquePointer) -> Void) {
-    guard let engine else { return block(core) }
-    engine.later(block)
+    engine?.later(block)
   }
 
   private func run<Value>(_ body: @escaping @Sendable (OpaquePointer) -> Value) -> Value? {
-    guard let engine else { return body(core) }
+    guard let engine else { return nil }
     let answer = Answer<Value>()
     engine.now { core in answer.value = body(core) }
     return answer.value
@@ -1461,6 +1441,11 @@ final class Answer<Value>: @unchecked Sendable {
 
   func embedded(_ node: UInt32) -> UIView? {
     modules.view(for: node)
+  }
+
+  public func engineMeasure(_ node: UInt32, width: Float, height: Float, known: Bool, fontSize: Float) -> CGSize {
+    measureEmbedded(node, width: width, height: height, isWidthKnown: known, fontSize: fontSize)
+      ?? CGSize(width: -1, height: -1)
   }
 
   func measureEmbedded(_ node: UInt32, width: Float, height: Float, isWidthKnown: Bool, fontSize: Float) -> CGSize? {

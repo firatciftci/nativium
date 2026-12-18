@@ -1653,3 +1653,16 @@ fn a_commit_settles_a_font_swap_before_it_collects_frames() {
         sn_core_free(core);
     }
 }
+
+#[test]
+fn a_core_made_on_one_thread_updates_on_another() {
+    let mut calls = 0u32;
+    let core = unsafe { sn_core_new((&raw mut calls).cast(), measure, None) } as usize;
+    std::thread::spawn(move || unsafe {
+        let core = core as *mut SnCore;
+        sn_commit_free(sn_core_commit(core, true, false));
+        sn_core_free(core);
+    })
+    .join()
+    .expect("the other thread updates the core");
+}
