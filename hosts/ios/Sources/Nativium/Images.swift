@@ -150,6 +150,13 @@ final class Images {
     "\(url.absoluteString)#\(size.width)x\(size.height)@\(Vector.pixels(pixels.width))x\(Vector.pixels(pixels.height))"
   }
 
+  static func budget(for screen: UIScreen) {
+    guard let cache = ImagePipeline.shared.configuration.imageCache as? ImageCache else { return }
+    let bounds = screen.nativeBounds
+    cache.costLimit = 2 * Int(bounds.width * bounds.height) * 4
+    cache.entryCostLimit = 0.5
+  }
+
   var cacheBytes: Int { (pipeline.configuration.imageCache as? ImageCache)?.totalCost ?? 0 }
 
   var cacheLimit: Int { (pipeline.configuration.imageCache as? ImageCache)?.costLimit ?? 0 }

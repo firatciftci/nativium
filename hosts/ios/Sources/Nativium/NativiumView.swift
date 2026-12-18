@@ -1173,6 +1173,7 @@ final class Answer<Value>: @unchecked Sendable {
 
   override public func didMoveToWindow() {
     super.didMoveToWindow()
+    if let screen = window?.windowScene?.screen { Images.budget(for: screen) }
     if window != nil, focusedControl == nil, !contentEditor.isEditing { _ = becomeFirstResponder() }
   }
 

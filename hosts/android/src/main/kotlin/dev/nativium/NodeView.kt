@@ -164,6 +164,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private var imageKey: String? = null
   private var imageJob: Loading? = null
   private var bitmap: Bitmap? = null
+  private var live: ((Canvas, RectF) -> Unit)? = null
   private var svgKey = 0L
   private var svg: SvgDrawing? = null
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -942,7 +943,14 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   }
 
   fun showSnapshot(snapshot: Bitmap?) {
+    live = null
     bitmap = snapshot
+    invalidate()
+  }
+
+  fun showLive(draw: (Canvas, RectF) -> Unit) {
+    bitmap = null
+    live = draw
     invalidate()
   }
 
@@ -966,6 +974,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       }
       return
     }
+    live = null
     if (source == null) {
       imageJob?.dispose()
       imageJob = null
@@ -1034,6 +1043,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     if (native && (control == MENU_LIST || control == MENU_LIST_BUTTON)) drawMenuArrow(canvas, w, h)
     canvas.drawTableEdges(effects.edges, effects.holes, density, fill)
     bitmap?.let { drawImage(canvas, it, w, h) }
+    live?.let { it(canvas, imageTarget()) }
     svg?.let { drawSvg(canvas, it, w, h) }
     text?.let {
       val shift = clip?.takeIf { flags and CLIPS != 0 && scroll == null }
@@ -1233,18 +1243,21 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     canvas.clipPath(box(inset, w, h))
   }
 
+  private fun imageTarget(): RectF {
+    val x = px(absoluteX)
+    val y = px(absoluteY)
+    return RectF(
+      (px(absoluteX + imageRect[0]) - x).toFloat(),
+      (px(absoluteY + imageRect[1]) - y).toFloat(),
+      (px(absoluteX + imageRect[0] + imageRect[2]) - x).toFloat(),
+      (px(absoluteY + imageRect[1] + imageRect[3]) - y).toFloat(),
+    )
+  }
+
   private fun drawImage(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
     canvas.save()
     if (imageKey?.startsWith(SNAPSHOT_SCHEME) != true) clipContent(canvas, w, h)
-    val x = px(absoluteX)
-    val y = px(absoluteY)
-    val target =
-      RectF(
-        (px(absoluteX + imageRect[0]) - x).toFloat(),
-        (px(absoluteY + imageRect[1]) - y).toFloat(),
-        (px(absoluteX + imageRect[0] + imageRect[2]) - x).toFloat(),
-        (px(absoluteY + imageRect[1] + imageRect[3]) - y).toFloat(),
-      )
+    val target = imageTarget()
     val paint =
       when {
         imageKey?.startsWith(SNAPSHOT_SCHEME) == true -> snapshotPaint

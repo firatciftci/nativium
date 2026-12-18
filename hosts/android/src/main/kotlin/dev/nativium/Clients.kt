@@ -49,7 +49,7 @@ public object Clients {
           }
           .memoryCache {
             MemoryCache.Builder()
-              .apply { if (isLowEnd(application)) maxSizeBytes(LOW_END_CACHE_BYTES) else maxSizePercent(application, MEMORY_CACHE_PERCENT) }
+              .maxSizeBytes(if (isLowEnd(application)) LOW_END_CACHE_BYTES else screens(application))
               .build()
           }
           .diskCache {
@@ -65,6 +65,11 @@ public object Clients {
     if (isCritical) cache.clear() else cache.trimToSize(cache.maxSize / 4)
   }
 
+  private fun screens(context: Context): Long {
+    val metrics = context.resources.displayMetrics
+    return SCREENS * metrics.widthPixels * metrics.heightPixels * BYTES_PER_PIXEL
+  }
+
   private fun isLowEnd(context: Context): Boolean {
     val memory = ActivityManager.MemoryInfo()
     context.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
@@ -73,7 +78,8 @@ public object Clients {
 
   private const val HTTP_CACHE_BYTES = 50L * 1024 * 1024
   private const val IMAGE_CACHE_BYTES = 250L * 1024 * 1024
-  private const val MEMORY_CACHE_PERCENT = 0.15
+  private const val SCREENS = 2L
+  private const val BYTES_PER_PIXEL = 4L
   private const val LOW_END_BYTES = 1024L * 1024 * 1024
   private const val LOW_END_CACHE_BYTES = 1024L * 1024
 }

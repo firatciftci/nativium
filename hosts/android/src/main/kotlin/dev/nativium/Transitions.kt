@@ -7,7 +7,10 @@ import android.graphics.Picture
 import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderNode
+import android.os.Build
 import android.view.View
+import androidx.annotation.RequiresApi
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import kotlin.math.ceil
@@ -17,7 +20,9 @@ import kotlin.math.roundToInt
 internal const val TRANSITION_ROOT = "::view-transition"
 
 internal class Transitions(context: Context, private val root: NativiumView) {
-  private class Shot(val id: Int, val image: String, val exclude: List<Int>, val viewport: Boolean, val opacity: Float)
+  private class Shot(val id: Int, val image: String, val exclude: List<Int>, val viewport: Boolean, val opacity: Float) {
+    var node: RenderNode? = null
+  }
 
   inner class Layer(context: Context) : NodeGroup(context) {
     init {
@@ -47,7 +52,8 @@ internal class Transitions(context: Context, private val root: NativiumView) {
 
   fun show(url: String, view: NodeView) {
     viewers[url] = WeakReference(view)
-    view.showSnapshot(images[url])
+    val shot = live.find { it.image == url && it.node != null }
+    if (shot == null) view.showSnapshot(images[url]) else view.showLive(drawer(shot))
   }
 
   fun request(text: String) {
@@ -76,7 +82,9 @@ internal class Transitions(context: Context, private val root: NativiumView) {
         viewers.keys.removeAll { it.startsWith(prefix) }
         damage.keys.removeAll { it.startsWith(prefix) }
         lagging.keys.removeAll { it.startsWith(prefix) }
-        live.removeAll { it.image.startsWith(prefix) }
+        live.removeAll { shot ->
+          shot.image.startsWith(prefix).also { if (it && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) shot.node?.discardDisplayList() }
+        }
       }
     }
   }
@@ -115,6 +123,10 @@ internal class Transitions(context: Context, private val root: NativiumView) {
     val stale = root.staleCaptures()
     for (shot in live) {
       if (!isChanged && shot.id !in stale) continue
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && shot.exclude.isEmpty()) {
+        record(shot)
+        continue
+      }
       val dirty = damage[shot.image]
       capture(shot, if (isChanged || dirty == null || dirty.isEmpty) FULL else dirty)
     }
@@ -179,6 +191,36 @@ internal class Transitions(context: Context, private val root: NativiumView) {
       if (touching == null || RectF.intersects(area, touching)) rect.union(sampled)
     }
     return rect
+  }
+
+  @RequiresApi(Build.VERSION_CODES.Q)
+  private fun record(shot: Shot) {
+    val source = source(shot) ?: return
+    if (source.width <= 0 || source.height <= 0) return
+    val isNew = shot.node == null
+    val node = shot.node ?: RenderNode(shot.image).also { shot.node = it }
+    node.setPosition(0, 0, source.width, source.height)
+    node.setAlpha(shot.opacity)
+    val canvas = node.beginRecording(source.width, source.height)
+    try {
+      source.draw(canvas)
+    } finally {
+      node.endRecording()
+    }
+    if (isNew) viewers[shot.image]?.get()?.showLive(drawer(shot))
+  }
+
+  private fun drawer(shot: Shot): (Canvas, RectF) -> Unit = { canvas, target ->
+    val node = shot.node
+    val source = source(shot)
+    if (node != null && source != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && node.width > 0 && node.height > 0) {
+      val count = canvas.save()
+      canvas.clipRect(target)
+      canvas.translate(target.left, target.top)
+      canvas.scale(target.width() / node.width, target.height() / node.height)
+      if (canvas.isHardwareAccelerated) canvas.drawRenderNode(node) else draw(shot, source, canvas)
+      canvas.restoreToCount(count)
+    }
   }
 
   private fun capture(shot: Shot, dirty: RectF?) {
