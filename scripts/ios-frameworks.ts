@@ -122,7 +122,7 @@ function buildCore(): void {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-function frameworkInfo(name: string, platform: string): string {
+export function frameworkInfo(name: string, platform: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>

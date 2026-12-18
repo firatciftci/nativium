@@ -5,6 +5,7 @@ import { forgetMovedBuild } from "#cli/android";
 import { run } from "#cli/hosts";
 import { writeHostSpecs } from "#cli/specs";
 import { prepareFrameworks } from "./ios-frameworks.ts";
+import { buildHost } from "./ios-host.ts";
 import { writeHostLicenses } from "./licenses.ts";
 import {
   BINDINGS,
@@ -68,6 +69,7 @@ function pack(directory: string): void {
   }
 }
 
+writeHostSpecs(root);
 if (!isForWindows) {
   run(
     "node",
@@ -85,13 +87,13 @@ if (!isForWindows) {
     "NativiumRecorder",
     "NativiumWasm",
   ]);
+  buildHost();
 }
 for (const compiler of COMPILERS)
   if (!existsSync(path.join(root, "packages", "cli", "hermesc", compiler)))
     throw new Error(
       `packages/cli/hermesc/${compiler} is missing; run pnpm hermes on a Mac`,
     );
-writeHostSpecs(root);
 const android = path.join(root, "hosts", "android");
 rmSync(path.join(android, "maven"), { recursive: true, force: true });
 forgetMovedBuild(android);

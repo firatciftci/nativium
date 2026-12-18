@@ -53,12 +53,35 @@ const OPTIONAL_UNITS = new Set([
 
 export const MINIMUM_IOS = "26.0";
 
-export function xcodeError(output: string): string | null {
-  const version = /Xcode (\d+)\.(\d+)/.exec(output);
-  const major = Number(version?.[1] ?? 0);
-  if (major > 27 || (major === 27 && Number(version?.[2] ?? 0) >= 2))
-    return null;
-  return `building for iOS needs Xcode 27.2 or later, which reads Xcode's JSON project format; this Mac has ${version?.[0] ?? "no Xcode"}`;
+const MINIMUM_XCODE = "27.2";
+
+export function isPrebuilt(directory: string): boolean {
+  return !existsSync(path.join(directory, "Sources"));
+}
+
+export function minimumXcode(directory = host("ios").directory): string {
+  const stamp = path.join(directory, "Frameworks", "Host", "xcode");
+  return isPrebuilt(directory) && existsSync(stamp)
+    ? readFileSync(stamp, "utf8").trim()
+    : MINIMUM_XCODE;
+}
+
+export function xcodeError(
+  output: string,
+  minimum = minimumXcode(),
+): string | null {
+  const version = /Xcode (\d+(?:\.\d+)*)/.exec(output);
+  const have = (version?.[1] ?? "0").split(".").map(Number);
+  const need = minimum.split(".").map(Number);
+  const order = need
+    .map((part, index) => (have[index] ?? 0) - part)
+    .find((difference) => difference !== 0);
+  if (order == null || order > 0) return null;
+  const reason =
+    minimum === MINIMUM_XCODE
+      ? "which reads Xcode's JSON project format"
+      : "which built Nativium's iOS frameworks";
+  return `building for iOS needs Xcode ${minimum} or later, ${reason}; this Mac has ${version?.[0] ?? "no Xcode"}`;
 }
 
 function checkXcode(): void {
@@ -82,7 +105,9 @@ async function prepare(ios: Host, shell: Shell): Promise<void> {
   if (
     !existsSync(
       path.join(ios.directory, "Frameworks", "NativiumCore.xcframework"),
-    )
+    ) ||
+    (isPrebuilt(ios.directory) &&
+      !existsSync(path.join(ios.directory, "Frameworks", "Host")))
   )
     throw new Error(`${ios.directory} is missing its frameworks; reinstall it`);
 }
@@ -985,6 +1010,17 @@ function swiftPackageLicenses(app: App, project: string): Array<License> {
     );
 }
 
+function hostPackageLicenses(ios: Host): Array<License> {
+  return isPrebuilt(ios.directory)
+    ? (JSON.parse(
+        readFileSync(
+          path.join(ios.directory, "Frameworks", "Host", "licenses.json"),
+          "utf8",
+        ),
+      ) as Array<License>)
+    : [];
+}
+
 function exportOptions(team: string): string {
   return plist({ method: "app-store-connect", teamID: team });
 }
@@ -1027,7 +1063,7 @@ async function buildIosApp(
     path.join(project, BUNDLE_FOLDER),
     "ios",
     app.linked.units.ios,
-    swiftPackageLicenses(app, project),
+    [...swiftPackageLicenses(app, project), ...hostPackageLicenses(ios)],
   );
   const out = path.join(app.root, "dist", "ios");
   const derived = path.join(project, "build");

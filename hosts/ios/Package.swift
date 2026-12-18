@@ -3,115 +3,93 @@
 import Foundation
 import PackageDescription
 
-let angle = FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/libGLESv2.xcframework")
-  ? ["libEGL", "libGLESv2"]
-  : []
-
-let optional = ["NativiumAudio", "NativiumGPU", "NativiumRecorder", "NativiumWasm", "NativiumWebRTC"].filter {
-  FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/\($0).xcframework")
+func exists(_ path: String) -> Bool {
+  FileManager.default.fileExists(atPath: Context.packageDirectory + "/" + path)
 }
 
-let cdp = FileManager.default.fileExists(atPath: Context.packageDirectory + "/CDP")
+let angle = exists("Frameworks/libGLESv2.xcframework") ? ["libEGL", "libGLESv2"] : []
+
+let optional = ["NativiumAudio", "NativiumGPU", "NativiumRecorder", "NativiumWasm", "NativiumWebRTC"].filter {
+  exists("Frameworks/\($0).xcframework")
+}
+
+let cdp = exists("CDP")
+
+let isPrebuilt = !exists("Sources")
+
+let units: [(name: String, frameworks: [String])] = [
+  ("NativiumGeolocation", ["CoreLocation"]),
+  ("NativiumSpeech", ["Speech"]),
+  ("NativiumCapture", ["AVFoundation", "CoreMedia", "CoreVideo"]),
+  ("NativiumContacts", ["Contacts", "ContactsUI"]),
+  ("NativiumCredentials", ["AuthenticationServices"]),
+  ("NativiumReview", ["StoreKit"]),
+  ("NativiumAppleSignIn", ["AuthenticationServices"]),
+  ("NativiumPurchases", ["StoreKit"]),
+]
+
+let shared: [Target] = [
+  .binaryTarget(name: "NativiumCore", path: "Frameworks/NativiumCore.xcframework"),
+  .binaryTarget(
+    name: "hermesvm",
+    path: cdp ? "Frameworks/hermes-cdp/hermesvm.xcframework" : "Frameworks/hermesvm.xcframework"
+  ),
+  .binaryTarget(name: "NativiumGL", path: "Frameworks/NativiumGL.xcframework"),
+] + (angle + optional).map { .binaryTarget(name: $0, path: "Frameworks/\($0).xcframework") }
+
+let sources: [Target] = [
+  .target(name: "NativiumCrypto"),
+  .target(
+    name: "NativiumEngine",
+    dependencies: ["NativiumCore", "NativiumCrypto", "hermesvm"],
+    cSettings: [.define("SN_TOUCHES", .when(configuration: .debug))],
+    cxxSettings: [.headerSearchPath("../../Frameworks/hermes/include")] + (cdp ? [.define("NATIVIUM_CDP")] : []),
+    linkerSettings: [.linkedFramework("Security"), .linkedLibrary("compression"), .linkedLibrary("icucore")]
+  ),
+  .target(
+    name: "NativiumServiceExtension",
+    dependencies: ["NativiumEngine"],
+    swiftSettings: [.treatAllWarnings(as: .error)],
+    linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("UserNotifications")]
+  ),
+  .target(name: "NativiumShareExtension", swiftSettings: [.treatAllWarnings(as: .error)]),
+  .target(
+    name: "Nativium",
+    dependencies: ["NativiumEngine", "NativiumCore", "NativiumServiceExtension", .product(name: "Nuke", package: "Nuke")],
+    swiftSettings: [.treatAllWarnings(as: .error)],
+    linkerSettings: [.linkedLibrary("sqlite3")]
+  ),
+] + units.map { unit in
+  .target(
+    name: unit.name,
+    dependencies: unit.name == "NativiumCapture" ? ["Nativium", "NativiumCore"] : ["Nativium"],
+    swiftSettings: [.treatAllWarnings(as: .error)],
+    linkerSettings: unit.frameworks.map { .linkedFramework($0) }
+  )
+}
+
+let host = ["NativiumEngine", "NativiumCrypto", "NativiumServiceExtension", "NativiumShareExtension", "Nativium", "Nuke"]
+  + units.map(\.name)
+let engine = ["NativiumEngine", "NativiumCrypto", "NativiumCore", "hermesvm"]
+
+let prebuilt: [Target] = host.map {
+  .binaryTarget(name: $0, path: "Frameworks/Host/\(cdp ? "Debug" : "Release")/\($0).xcframework")
+}
+
+func product(_ name: String, _ closure: [String]) -> Product {
+  .library(name: name, targets: isPrebuilt ? closure : [name])
+}
 
 let package = Package(
   name: "Nativium",
   platforms: [.iOS(.v26)],
   products: [
-    .library(name: "Nativium", targets: ["Nativium"]),
-    .library(name: "NativiumGeolocation", targets: ["NativiumGeolocation"]),
-    .library(name: "NativiumSpeech", targets: ["NativiumSpeech"]),
-    .library(name: "NativiumCapture", targets: ["NativiumCapture"]),
-    .library(name: "NativiumContacts", targets: ["NativiumContacts"]),
-    .library(name: "NativiumCredentials", targets: ["NativiumCredentials"]),
-    .library(name: "NativiumReview", targets: ["NativiumReview"]),
-    .library(name: "NativiumAppleSignIn", targets: ["NativiumAppleSignIn"]),
-    .library(name: "NativiumPurchases", targets: ["NativiumPurchases"]),
-    .library(name: "NativiumServiceExtension", targets: ["NativiumServiceExtension"]),
-    .library(name: "NativiumShareExtension", targets: ["NativiumShareExtension"]),
+    product("Nativium", ["Nativium", "NativiumServiceExtension", "Nuke"] + engine),
+    product("NativiumServiceExtension", ["NativiumServiceExtension"] + engine),
+    product("NativiumShareExtension", ["NativiumShareExtension"]),
     .library(name: "NativiumGL", targets: ["NativiumGL"] + angle),
-  ] + optional.map { .library(name: $0, targets: [$0]) },
-  dependencies: [
-    .package(url: "https://github.com/kean/Nuke", exact: "14.0.0")
-  ],
-  targets: [
-    .binaryTarget(name: "NativiumCore", path: "Frameworks/NativiumCore.xcframework"),
-    .binaryTarget(
-      name: "hermesvm",
-      path: cdp ? "Frameworks/hermes-cdp/hermesvm.xcframework" : "Frameworks/hermesvm.xcframework"
-    ),
-    .binaryTarget(name: "NativiumGL", path: "Frameworks/NativiumGL.xcframework"),
-    .target(name: "NativiumCrypto"),
-    .target(
-      name: "NativiumEngine",
-      dependencies: ["NativiumCore", "NativiumCrypto", "hermesvm"],
-      cSettings: [.define("SN_TOUCHES", .when(configuration: .debug))],
-      cxxSettings: [.headerSearchPath("../../Frameworks/hermes/include")] + (cdp ? [.define("NATIVIUM_CDP")] : []),
-      linkerSettings: [.linkedFramework("Security"), .linkedLibrary("compression"), .linkedLibrary("icucore")]
-    ),
-    .target(
-      name: "NativiumServiceExtension",
-      dependencies: ["NativiumEngine"],
-      swiftSettings: [.treatAllWarnings(as: .error)],
-      linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("UserNotifications")]
-    ),
-    .target(
-      name: "NativiumShareExtension",
-      swiftSettings: [.treatAllWarnings(as: .error)]
-    ),
-    .target(
-      name: "Nativium",
-      dependencies: ["NativiumEngine", "NativiumCore", "NativiumServiceExtension", .product(name: "Nuke", package: "Nuke")],
-      swiftSettings: [.treatAllWarnings(as: .error)],
-      linkerSettings: [.linkedLibrary("sqlite3")]
-    ),
-    .target(
-      name: "NativiumGeolocation",
-      dependencies: ["Nativium"],
-      swiftSettings: [.treatAllWarnings(as: .error)],
-      linkerSettings: [.linkedFramework("CoreLocation")]
-    ),
-    .target(
-      name: "NativiumSpeech",
-      dependencies: ["Nativium"],
-      swiftSettings: [.treatAllWarnings(as: .error)],
-      linkerSettings: [.linkedFramework("Speech")]
-    ),
-    .target(
-      name: "NativiumCapture",
-      dependencies: ["Nativium", "NativiumCore"],
-      swiftSettings: [.treatAllWarnings(as: .error)],
-      linkerSettings: [.linkedFramework("AVFoundation"), .linkedFramework("CoreMedia"), .linkedFramework("CoreVideo")]
-    ),
-    .target(
-      name: "NativiumContacts",
-      dependencies: ["Nativium"],
-      swiftSettings: [.treatAllWarnings(as: .error)],
-      linkerSettings: [.linkedFramework("Contacts"), .linkedFramework("ContactsUI")]
-    ),
-    .target(
-      name: "NativiumCredentials",
-      dependencies: ["Nativium"],
-      swiftSettings: [.treatAllWarnings(as: .error)],
-      linkerSettings: [.linkedFramework("AuthenticationServices")]
-    ),
-    .target(
-      name: "NativiumAppleSignIn",
-      dependencies: ["Nativium"],
-      swiftSettings: [.treatAllWarnings(as: .error)],
-      linkerSettings: [.linkedFramework("AuthenticationServices")]
-    ),
-    .target(
-      name: "NativiumReview",
-      dependencies: ["Nativium"],
-      swiftSettings: [.treatAllWarnings(as: .error)],
-      linkerSettings: [.linkedFramework("StoreKit")]
-    ),
-    .target(
-      name: "NativiumPurchases",
-      dependencies: ["Nativium"],
-      swiftSettings: [.treatAllWarnings(as: .error)],
-      linkerSettings: [.linkedFramework("StoreKit")]
-    ),
-  ] + (angle + optional).map { .binaryTarget(name: $0, path: "Frameworks/\($0).xcframework") },
+  ] + units.map { product($0.name, [$0.name]) } + optional.map { .library(name: $0, targets: [$0]) },
+  dependencies: isPrebuilt ? [] : [.package(url: "https://github.com/kean/Nuke", exact: "14.0.0")],
+  targets: shared + (isPrebuilt ? prebuilt : sources),
   cxxLanguageStandard: .cxx20
 )

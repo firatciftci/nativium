@@ -27,7 +27,7 @@
     "size": "node scripts/heavy.ts node scripts/size.ts",
     "wasm:size": "node scripts/heavy.ts node scripts/wasm-size.ts",
     "checkpoint": "node scripts/checkpoint.ts",
-    "prep": "pnpm run build:node && pnpm --filter kit --filter framework-sveltekit exec svelte-kit sync",
+    "prep": "pnpm run build:node && pnpm --filter kit --filter framework-sveltekit --filter long-tasks exec svelte-kit sync",
     "test": "pnpm run prep && node scripts/heavy.ts --mem=14000 vitest run",
     "lint": "pnpm run prep && eslint .",
     "lint:fix": "pnpm run prep && eslint --fix .",
@@ -97,7 +97,7 @@
     "svelte-eslint-parser": "^1.13.0",
     "ts-json-schema-generator": "2.10.0",
     "typescript": "6.0.3",
-    "vite": "^8.4.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2",
     "yaml": "2.9.1"
   },

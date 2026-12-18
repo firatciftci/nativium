@@ -9,7 +9,7 @@ import type { NativePlatform } from "./hosts.ts";
 import { COMPILE_SDK, NDK_VERSION } from "./android.ts";
 import { nativeDevices } from "./devices.ts";
 import { host } from "./hosts.ts";
-import { MINIMUM_IOS, xcodeError } from "./ios.ts";
+import { MINIMUM_IOS, minimumXcode, xcodeError } from "./ios.ts";
 
 export type Check = {
   id: string;
@@ -97,7 +97,7 @@ async function iosChecks(system: System): Promise<Array<Check>> {
         status: "error",
         detail:
           "Xcode isn't installed, or the command line tools are selected in its place",
-        fix: "Install Xcode 27.2 or later from the App Store, then run `sudo xcode-select -s /Applications/Xcode.app`.",
+        fix: `Install Xcode ${minimumXcode()} or later from the App Store, then run \`sudo xcode-select -s /Applications/Xcode.app\`.`,
       },
     ];
   const text = version.split("\n", 1)[0]?.trim() ?? "";
@@ -110,7 +110,7 @@ async function iosChecks(system: System): Promise<Array<Check>> {
         platform: "ios",
         status: "error",
         detail: tooOld,
-        fix: "Update Xcode to 27.2 or later from the App Store.",
+        fix: `Update Xcode to ${minimumXcode()} or later from the App Store.`,
       },
     ];
   const checks: Array<Check> = [];

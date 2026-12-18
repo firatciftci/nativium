@@ -6,7 +6,6 @@
     "DevApp/App",
     "Frameworks",
     "Package.swift",
-    "Sources",
     "licenses.json"
   ],
   "repository": {

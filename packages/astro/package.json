@@ -19,7 +19,7 @@
   },
   "peerDependencies": {
     "astro": "^7.5.1",
-    "vite": "^8.4.2"
+    "vite": "^8.4.4"
   },
   "dependencies": {
     "@nativium/core": "workspace:*",
@@ -35,6 +35,6 @@
   },
   "devDependencies": {
     "astro": "7.5.1",
-    "vite": "^8.4.2"
+    "vite": "^8.4.4"
   }
 }

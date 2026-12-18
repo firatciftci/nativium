@@ -15,7 +15,7 @@ This is a Vite project, so the address it prints shows an ordinary web app. Next
 
 ## Run it on iOS
 
-On a Mac with Xcode 27.2 or later, boot a simulator with iOS 26 or later, then run:
+On a Mac with Xcode 27.3 or later, boot a simulator with iOS 26 or later, then run:
 
 ```sh
 pnpm dev:ios
@@ -58,9 +58,10 @@ To start without a framework, see [other frameworks](other-frameworks#without-a-
 ## Requirements
 
 - Node.js 26 or later
-- for iOS, a Mac with Xcode 27.2 or later
+- Vite 8, from 8.4.4 on
+- for iOS, a Mac with Xcode 27.3 or later
 - for Android, the Android SDK and JDK 21
 
-You don't need Rust or the Android NDK, because the native parts of Nativium come prebuilt.
+You don't need Rust or the Android NDK, since the native parts of Nativium come prebuilt.
 
 To check them, run `pnpm nativium doctor` in your app, which lists what's missing and the command that fixes each problem.

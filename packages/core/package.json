@@ -41,7 +41,7 @@
     "magic-string": "^0.30.21",
     "observable-polyfill": "0.0.29",
     "parse5": "8.1.1",
-    "rolldown": "~1.4.0",
+    "rolldown": "~1.5.1",
     "tldts": "7.6.6",
     "tough-cookie": "6.1.0",
     "web-streams-polyfill": "4.5.1",
@@ -70,7 +70,7 @@
     "oidc-client-ts": "3.5.0",
     "shiki": "4.6.1",
     "sql.js": "1.17.0",
-    "vite": "^8.4.2",
+    "vite": "^8.4.4",
     "wabt": "1.0.39",
     "workbox-strategies": "7.4.1",
     "ws": "^8.23.1"

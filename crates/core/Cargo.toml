@@ -30,15 +30,22 @@ image-webp = { version = "0.2.5", optional = true }
 jpeg-encoder = { version = "0.7.1", optional = true }
 kurbo = "0.13.1"
 precomputed-hash = "0.1"
-resvg = { version = "0.51.0", default-features = false, features = ["raster-images"] }
+resvg = { version = "0.51.0", default-features = false, features = [
+  "raster-images",
+] }
 rustc-hash = "2.1.4"
 selectors = "0.43"
 serde_json = "1.0.140"
 svgtypes = "0.16.2"
 nativium-crypto = { path = "../crypto" }
 taffy = "0.16"
-tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
-ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
+tiny-skia = { version = "0.12.0", default-features = false, features = [
+  "std",
+  "simd",
+] }
+ttf-parser = { version = "0.25.1", default-features = false, features = [
+  "std",
+] }
 unicode-bidi = "0.3.18"
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.13"
@@ -53,4 +60,6 @@ zune-core = { version = "0.5.4", optional = true }
 zune-jpeg = { version = "0.5.15", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-libwebp-sys = { version = "0.14.5", default-features = false, features = ["std"] }
+libwebp-sys = { version = "0.14.5", default-features = false, features = [
+  "std",
+] }

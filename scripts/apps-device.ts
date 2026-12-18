@@ -490,7 +490,7 @@ const APPS: Record<string, App> = {
         'document.querySelector("#edit-profile").open === true',
         "true",
       ),
-      reads(/Change your name/),
+      ...(isPhone ? [reads(/Change your name/)] : []),
       acts(
         ["eval", 'document.querySelector("#edit-profile").close()'],
         'document.querySelector("#edit-profile").open',
@@ -504,7 +504,7 @@ const APPS: Record<string, App> = {
               'document.querySelector("nv-menu[for=options]").open',
               "true",
             ),
-            ...(platform === "android" ? [reads(/Sign out/)] : []),
+            ...(platform === "android" ? [reads(/Profile/)] : []),
             picks("Profile", text(".status"), "Last action: Opened profile"),
             shows(
               'document.querySelector("nv-menu[for=options]").open',

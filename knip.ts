@@ -59,7 +59,7 @@ export default {
     "tools/push-check": { entry: ["public/sw.js"] },
     "packages/cli": {
       entry: ["test/fixtures/**/*.{js,ts}"],
-      ignoreDependencies: ["computed-lib", "styled-export"],
+      ignoreDependencies: ["computed-lib", "styled-export", "tailwindcss"],
     },
     "packages/core": {
       entry: [
@@ -92,7 +92,9 @@ export default {
       entry: ["src/start.ts"],
       ignoreDependencies: ["@react-router/dev"],
     },
-    "packages/vite": { ignoreDependencies: [/^@formatjs\//] },
+    "packages/vite": {
+      ignoreDependencies: [/^@formatjs\//, "cldr-core", "make-plural-compiler"],
+    },
     "tools/oracle": {
       ignoreDependencies: [/^@webref\//, "@mdn/browser-compat-data", "svelte"],
     },
@@ -121,7 +123,6 @@ export default {
         "svelte-check",
         "tailwindcss",
         "vinext",
-        "vite",
         "vue",
         "vue-tsc",
       ],
@@ -134,6 +135,7 @@ export default {
     "cbindgen",
     "clang",
     "cmake",
+    "gn",
     "make",
     "ninja",
     "nm",
