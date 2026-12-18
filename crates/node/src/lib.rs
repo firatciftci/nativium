@@ -263,6 +263,7 @@ impl Core {
             >,
         >,
     ) -> napi::Result<()> {
+        self.inner.enter();
         let measure = measure.map(|measure| measure.create_ref()).transpose()?;
         let raw = env.raw() as usize;
         self.inner
@@ -294,6 +295,7 @@ impl Core {
 
     #[napi]
     pub fn apply(&mut self, words: Uint32Array, strings: Vec<String>) -> napi::Result<()> {
+        self.inner.enter();
         self.inner
             .apply(&words, &strings)
             .map_err(|error| napi::Error::from_reason(format!("{error:?}")))
@@ -301,6 +303,7 @@ impl Core {
 
     #[napi]
     pub fn set_viewport(&mut self, viewport: Viewport) {
+        self.inner.enter();
         self.inner.set_env(Env {
             width: viewport.width as f32,
             height: viewport.height as f32,
@@ -328,6 +331,7 @@ impl Core {
 
     #[napi]
     pub fn begin_print(&mut self, width: f64, height: f64, margins: Vec<f64>, scope: Option<u32>) {
+        self.inner.enter();
         self.inner.begin_print(
             nativium_core::page::Paper {
                 size: [width as f32, height as f32],
@@ -339,6 +343,7 @@ impl Core {
 
     #[napi]
     pub fn print_root(&self) -> Option<Vec<f64>> {
+        self.inner.enter();
         self.inner
             .print_root()
             .map(|(id, [x, y])| vec![f64::from(id), f64::from(x), f64::from(y)])
@@ -346,6 +351,7 @@ impl Core {
 
     #[napi]
     pub fn page_geometry(&self) -> Vec<f64> {
+        self.inner.enter();
         self.inner
             .page_geometry()
             .iter()
@@ -356,6 +362,7 @@ impl Core {
 
     #[napi]
     pub fn page_margins(&self) -> Vec<PageMargin> {
+        self.inner.enter();
         self.inner
             .page_margins()
             .into_iter()
@@ -374,16 +381,19 @@ impl Core {
 
     #[napi]
     pub fn page_repeats(&self) -> Vec<u32> {
+        self.inner.enter();
         self.inner.page_repeats()
     }
 
     #[napi]
     pub fn end_print(&mut self) {
+        self.inner.enter();
         self.inner.end_print();
     }
 
     #[napi]
     pub fn render(&mut self) -> Vec<RenderNode> {
+        self.inner.enter();
         self.inner
             .render_nodes()
             .iter()
@@ -401,36 +411,43 @@ impl Core {
 
     #[napi]
     pub fn tick(&mut self, now: f64) -> u32 {
+        self.inner.enter();
         self.inner.tick(now)
     }
 
     #[napi]
     pub fn animating(&self) -> bool {
+        self.inner.enter();
         self.inner.animating()
     }
 
     #[napi]
     pub fn animations(&mut self, request: String) -> String {
+        self.inner.enter();
         self.inner.animation_request(&request)
     }
 
     #[napi]
     pub fn text(&mut self, request: String) -> String {
+        self.inner.enter();
         self.inner.text_request(&request)
     }
 
     #[napi]
     pub fn computed(&mut self, id: u32, property: String) -> Option<String> {
+        self.inner.enter();
         self.inner.css_value(id, &property)
     }
 
     #[napi]
     pub fn wanted_fonts(&mut self) -> Vec<u32> {
+        self.inner.enter();
         self.inner.take_wanted_fonts()
     }
 
     #[napi]
     pub fn wanted_images(&mut self) -> Vec<String> {
+        self.inner.enter();
         let mut wanted = std::mem::take(&mut self.wanted);
         wanted.extend(
             self.inner
@@ -443,6 +460,7 @@ impl Core {
 
     #[napi]
     pub fn replaced_images(&self) -> Vec<ReplacedImage> {
+        self.inner.enter();
         self.inner
             .replaced_images()
             .into_iter()
@@ -455,22 +473,26 @@ impl Core {
 
     #[napi]
     pub fn set_image_data(&mut self, url: String, data: Option<Buffer>) {
+        self.inner.enter();
         let picture = data.and_then(|data| nativium_core::mask::Picture::decode(&data));
         self.inner.set_picture(&url, picture);
     }
 
     #[napi]
     pub fn fonts(&self) -> String {
+        self.inner.enter();
         self.inner.fonts_report()
     }
 
     #[napi]
     pub fn set_font_status(&mut self, index: u32, status: u8) {
+        self.inner.enter();
         self.inner.set_font_status(index as usize, status);
     }
 
     #[napi]
     pub fn font_faces(&self) -> Vec<FontFace> {
+        self.inner.enter();
         let pair = |values: [f32; 2]| values.map(f64::from).to_vec();
         self.inner
             .font_faces()
@@ -499,16 +521,19 @@ impl Core {
 
     #[napi]
     pub fn query(&self, scope: u32, selector: String) -> Option<Vec<u32>> {
+        self.inner.enter();
         self.inner.query(scope, &selector)
     }
 
     #[napi]
     pub fn matches(&self, id: u32, selector: String, scope: u32) -> Option<bool> {
+        self.inner.enter();
         self.inner.matches(id, &selector, scope)
     }
 
     #[napi]
     pub fn theme_color(&self) -> Option<String> {
+        self.inner.enter();
         self.inner.theme_color().map(|color| {
             let channel = |value: f32| (value * 255.0).round().clamp(0.0, 255.0);
             format!(
@@ -522,11 +547,13 @@ impl Core {
 
     #[napi]
     pub fn media_matches(&self, query: String, scope: u32) -> bool {
+        self.inner.enter();
         self.inner.media_matches(&query, scope)
     }
 
     #[napi]
     pub fn attribute(&self, id: u32, name: String) -> Option<String> {
+        self.inner.enter();
         self.inner
             .attribute(id, &name)
             .map(std::borrow::Cow::into_owned)
@@ -534,6 +561,7 @@ impl Core {
 
     #[napi]
     pub fn layout(&mut self) -> Vec<f64> {
+        self.inner.enter();
         let ids: Vec<u32> = self
             .inner
             .render_nodes()
@@ -552,11 +580,13 @@ impl Core {
 
     #[napi]
     pub fn set_scroll(&mut self, id: u32, x: f64, y: f64) {
+        self.inner.enter();
         self.inner.set_scroll(id, x as f32, y as f32);
     }
 
     #[napi]
     pub fn snap(&mut self, id: u32, x: f64, y: f64, dx: f64, dy: f64) -> Option<Vec<f64>> {
+        self.inner.enter();
         self.inner
             .snap_release(id, [x as f32, y as f32], [dx as f32, dy as f32])
             .map(|position| position.map(f64::from).to_vec())
@@ -564,6 +594,7 @@ impl Core {
 
     #[napi]
     pub fn scroll(&mut self, id: u32) -> Option<Vec<f64>> {
+        self.inner.enter();
         self.inner.update();
         let node = self
             .inner
@@ -593,21 +624,25 @@ impl Core {
 
     #[napi]
     pub fn hit_test(&mut self, x: f64, y: f64) -> Option<u32> {
+        self.inner.enter();
         self.inner.hit_test(x as f32, y as f32)
     }
 
     #[napi]
     pub fn hit_test_surface(&mut self, surface: u32, x: f64, y: f64) -> Option<u32> {
+        self.inner.enter();
         self.inner.hit_test_surface(surface, x as f32, y as f32)
     }
 
     #[napi]
     pub fn resize_begin(&mut self, x: f64, y: f64, surface: Option<u32>) -> Option<u32> {
+        self.inner.enter();
         self.inner.resize_begin(surface, x as f32, y as f32)
     }
 
     #[napi]
     pub fn resize_move(&mut self, x: f64, y: f64) -> Vec<f64> {
+        self.inner.enter();
         self.inner
             .resize_move(x as f32, y as f32)
             .map(|size| size.map_or(f64::NAN, f64::from))
@@ -616,6 +651,7 @@ impl Core {
 
     #[napi]
     pub fn set_surface(&mut self, id: u32, width: Option<f64>, insets: Option<Vec<f64>>) {
+        self.inner.enter();
         let insets = insets.map_or([0.0; 4], |sides| {
             std::array::from_fn(|i| sides.get(i).copied().unwrap_or(0.0) as f32)
         });
@@ -630,16 +666,19 @@ impl Core {
 
     #[napi]
     pub fn surfaces(&self) -> Vec<u32> {
+        self.inner.enter();
         self.inner.surface_roots()
     }
 
     #[napi]
     pub fn press(&mut self, id: Option<u32>) {
+        self.inner.enter();
         self.inner.press(id);
     }
 
     #[napi]
     pub fn tap_highlight(&mut self, id: u32) -> Vec<f64> {
+        self.inner.enter();
         self.inner
             .tap_highlight(id)
             .map_or_else(Vec::new, |highlight| {
@@ -660,6 +699,7 @@ impl Core {
 
     #[napi]
     pub fn fragments(&mut self, id: u32) -> Vec<f64> {
+        self.inner.enter();
         self.inner
             .absolute_fragments(id)
             .iter()
@@ -669,6 +709,7 @@ impl Core {
 
     #[napi]
     pub fn svg(&mut self, id: u32) -> Option<Svg> {
+        self.inner.enter();
         let list = self.inner.svg_geometry(id)?.clone();
         Some(Svg {
             key: self.inner.drawing_key(id).to_string(),
@@ -688,6 +729,7 @@ impl Core {
 
     #[napi]
     pub fn paint(&mut self, id: u32, rect: Vec<f64>, scale: f64) -> Option<Painted> {
+        self.inner.enter();
         let rect = std::array::from_fn(|i| rect.get(i).copied().unwrap_or(0.0) as f32);
         let painted = nativium_core::reference::paint(&mut self.inner, id, rect, scale as f32)?;
         Some(Painted {
@@ -698,6 +740,7 @@ impl Core {
 
     #[napi]
     pub fn frame(&mut self) -> u32 {
+        self.inner.enter();
         let commit = nativium_core::ffi::commit(
             &mut self.inner,
             &mut self.frames,
@@ -713,6 +756,7 @@ impl Core {
 
     #[napi]
     pub fn stats(&mut self) -> Stats {
+        self.inner.enter();
         let stats = self.inner.take_stats();
         Stats {
             restyled: stats.restyled,
@@ -729,6 +773,7 @@ impl Core {
 
     #[napi(js_name = "a11yTree")]
     pub fn a11y_tree(&mut self) -> Buffer {
+        self.inner.enter();
         let mut out = Vec::new();
         nativium_core::a11y::wire::tree(self.inner.accessibility(), &mut out);
         out.into()
@@ -736,6 +781,7 @@ impl Core {
 
     #[napi(js_name = "a11yChanges")]
     pub fn a11y_changes(&mut self) -> Buffer {
+        self.inner.enter();
         let diff = self.inner.accessibility_changes();
         let mut out = Vec::new();
         nativium_core::a11y::wire::diff(self.inner.accessibility(), &diff, &mut out);
@@ -744,21 +790,25 @@ impl Core {
 
     #[napi(js_name = "a11yFocusOrder")]
     pub fn a11y_focus_order(&mut self) -> Vec<u32> {
+        self.inner.enter();
         self.inner.focus_order()
     }
 
     #[napi]
     pub fn pseudo(&mut self, id: u32, tag: String) -> Option<u32> {
+        self.inner.enter();
         self.inner.pseudo_node(id, &tag)
     }
 
     #[napi]
     pub fn scroll_size(&mut self, id: u32) -> Option<Vec<f64>> {
+        self.inner.enter();
         Some(self.inner.scroll_size(id)?.map(f64::from).to_vec())
     }
 
     #[napi(js_name = "paintLayers")]
     pub fn paint_layers(&mut self) -> Vec<u32> {
+        self.inner.enter();
         self.inner
             .paint_layers()
             .into_iter()
@@ -774,6 +824,7 @@ impl Core {
         text: Option<String>,
         args: Vec<f64>,
     ) -> Option<Vec<f64>> {
+        self.inner.enter();
         let args: Vec<f32> = args.iter().map(|&value| value as f32).collect();
         let values = self
             .inner
@@ -783,6 +834,7 @@ impl Core {
 
     #[napi]
     pub fn rect(&mut self, id: u32) -> Option<Vec<f64>> {
+        self.inner.enter();
         let frame = self.inner.absolute_frame(id)?;
         Some(
             [frame.x, frame.y, frame.width, frame.height]

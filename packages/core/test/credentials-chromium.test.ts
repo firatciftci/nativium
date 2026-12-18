@@ -274,7 +274,11 @@ async function probe(): Promise<unknown> {
     await settle(async () => {
       const controller = new AbortController();
       const pending = create.call(container, {
-        publicKey: options(),
+        publicKey: changed((value) => {
+          value.authenticatorSelection = {
+            authenticatorAttachment: "cross-platform",
+          };
+        }),
         signal: controller.signal,
       });
       controller.abort(new DOMException("stop", "AbortError"));

@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-18: State that belongs to a window
+
+- A window (a `UIWindowScene` on iOS, a task on Android) runs one engine at a time, but it outlives its engines, because a navigation or a prerender activation swaps the engine inside the same window. The state that HTML keys to the top-level traversable now lives in a `WindowState` that every engine of the window shares: `sessionStorage`, the restoration file, and `document.wasDiscarded`. The window id is the scene session's `persistentIdentifier` on iOS and the task id on Android; an embedder that makes its own `NativiumView` gets the id `main`. Each window saves its own restoration file, which is deleted when the system discards the scene or the task finishes.
+- The launch queue, focused launches, the orientation lock, immersive mode, and the status bar's canvas tone are per window too. On Android, conditional passkey offers belong to their activity and a pending sign-in to its task. The folder that holds launched files is cleared once per process.
+- `sessionStorage` changes fire `storage` only in their own window, where they used to reach every engine in the process, other windows included. `localStorage` changes still reach every window of the origin, as in Chromium.
+- Notification responses, pushes, background fetch progress and clicks, and gamepad changes each kept one listener for the whole process, so the teardown of an old engine or a canceled prerender cleared the active page's listener. Each engine now registers its own listener: responses and pushes go to the newest engine, and background fetch progress and gamepad changes go to every engine.
+- Because the core loads its device scale, line snapping, and layout units on every call, updates or not, a read on one core can't pick up another core's scale.
+- Canvas text used the fonts of the newest engine, which made a canvas in another window miss its own web fonts. After a canceled prerender, every canvas fell back to the system fonts. Now `sn_canvas_run` takes the engine's core, every core call sets that core's text context, and the host shapes the text with that engine's fonts. Workers pass no core and get the system fonts. The process-wide run cache includes the context in its key, and cue overlays look up the fonts of the view they belong to.
+- `HeadlessHost.openWindow()` starts a second window in the same process with its own core, document, and `sessionStorage`, sharing the first one's storage. The dev apps take `nativiumWindows` (a launch argument on iOS, an intent extra on Android) to run that many windows side by side, and `scripts/windows-device.ts` drives two of them on a device.
+
 ### 2026-12-18: Taffy's measure cache grows on demand
 
 In the vendored Taffy, each node's `Cache` stored its nine measure entries inline, which made it 408 bytes, half of a `BoxNode`'s 832. The measure entries now live in a `Vec`, which grows one entry at a time up to the same nine and keeps its capacity when the cache is cleared. `Cache` is now 144 bytes and `BoxNode` 568, with the lookup, the eviction order, and the cache keys unchanged. On the Pixel 6a, heapprofd 45 seconds into the feed scenario (400 posts and a dialog) shows the core's live allocations at 41.4 MB, down from 43.1 MB. The total PSS barely moves (median 238.7 to 237.0 MB over three rounds each), because the change is smaller than the run-to-run spread.
@@ -4068,6 +4078,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- While a page prerenders, it and the active page each keep their own live IndexedDB and Cache Storage state for the origin, so writes from both can race until activation. The fix is to have one owner per origin in the process, which needs the multiple-windows work (windows track, item 5).
 - After `pnpm install` changes the lockfile, the first SvelteKit dev load on the web can fail with "Cannot read properties of undefined (reading 'Symbol(filename)')" while Vite re-optimizes dependencies. The next run passes.
 - When the Android tablet AVD's adbd works again, checkpoint should run the tablet steps on it rather than on an `sn-android-2` clone resized with `wm size 2560x1600` and `wm density 320`.
 - In `RTCRtpScriptTransform-late-transform.https.html`, after the file's earlier tests have run, the video encoder sometimes stops after its first frame while a transform drops every frame. Because the encoder stops, clearing the transform doesn't bring video back (about one run in three headless). The same steps pass when run alone. When the transform is the first test, it gets about 20 frames a second.

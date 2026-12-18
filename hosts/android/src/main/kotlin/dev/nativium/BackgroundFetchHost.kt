@@ -156,8 +156,8 @@ internal object BackgroundFetches {
   private val shown = mutableMapOf<String, Long>()
   private val due = mutableSetOf<String>()
   private var isLoaded = false
-  private var progressed: ((BackgroundFetchState) -> Unit)? = null
-  private var clicked: ((String) -> Unit)? = null
+  private val progressed = Listeners<BackgroundFetchState>()
+  private val clicked = Listeners<String>()
 
   private fun root(context: Context) = File(context.filesDir, "nativium-background-fetch")
 
@@ -192,7 +192,7 @@ internal object BackgroundFetches {
 
   private fun emit(record: FetchRecord) {
     val state = synchronized(this) { record.state() }
-    main.post { progressed?.invoke(state) }
+    main.post { for (listener in progressed.all) listener(state) }
   }
 
   fun start(context: Context, job: BackgroundFetchJob) {
@@ -245,12 +245,12 @@ internal object BackgroundFetches {
     folder(context, key).deleteRecursively()
   }
 
-  fun listen(progress: ((BackgroundFetchState) -> Unit)?) {
-    progressed = progress
+  fun listen(owner: Any, progress: ((BackgroundFetchState) -> Unit)?) {
+    progressed.listen(owner, progress)
   }
 
-  fun listenToClicks(next: ((String) -> Unit)?) {
-    clicked = next
+  fun listenToClicks(owner: Any, next: ((String) -> Unit)?) {
+    clicked.listen(owner, next)
     if (next == null || clicks.isEmpty()) return
     val pending = clicks.toList()
     clicks.clear()
@@ -260,7 +260,7 @@ internal object BackgroundFetches {
   fun take(intent: Intent?) {
     val key = intent?.getStringExtra(KEY) ?: return
     intent.removeExtra(KEY)
-    val current = clicked
+    val current = clicked.current
     if (current != null) main.post { current(key) } else clicks.add(key)
   }
 
@@ -478,8 +478,13 @@ internal class BackgroundFetchHost : SnBackgroundFetchSpec() {
 
   override fun observe(member: SnBackgroundFetchObservable, active: Boolean) {
     when (member) {
-      SnBackgroundFetchObservable.Progressed -> BackgroundFetches.listen(if (active) ::emitProgressed else null)
-      SnBackgroundFetchObservable.Clicked -> BackgroundFetches.listenToClicks(if (active) ::emitClicked else null)
+      SnBackgroundFetchObservable.Progressed -> BackgroundFetches.listen(this, if (active) ::emitProgressed else null)
+      SnBackgroundFetchObservable.Clicked -> BackgroundFetches.listenToClicks(this, if (active) ::emitClicked else null)
     }
+  }
+
+  override fun detach() {
+    BackgroundFetches.listen(this, null)
+    BackgroundFetches.listenToClicks(this, null)
   }
 }

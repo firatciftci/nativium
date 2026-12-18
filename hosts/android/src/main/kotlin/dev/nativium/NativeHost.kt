@@ -30,6 +30,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(16)
   private val cookies = Clients.cookies(view.context)
+  val typesetter: Typesetter get() = view.typesetter
 
   init {
     nativeSetCacheDirectory(UnitCache.directory(view.context).path)
@@ -37,7 +38,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   private val inspector = Any()
   private val droppedReplies = HashMap<Int, MutableSet<Int>>()
-  private var handle = nativeCreate(measured, DeviceName.value, baseURL, url, LocaleList.getDefault().toLanguageTags())
+  private var handle = nativeCreate(measured, DeviceName.of(view.windowId), baseURL, url, LocaleList.getDefault().toLanguageTags())
   private val isInspectable = nativeIsInspectable()
 
   init {

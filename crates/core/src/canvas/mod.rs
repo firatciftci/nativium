@@ -767,7 +767,8 @@ impl Registry {
 
     fn run(&mut self, state: &State, text: &str) -> Arc<GlyphRun> {
         let key = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            text::context(),
             state.font.family,
             state.font.size,
             state.font.weight,

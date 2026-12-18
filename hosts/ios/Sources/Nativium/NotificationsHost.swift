@@ -5,32 +5,10 @@ import UIKit
 final class NotificationResponses: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
   static let shared = NotificationResponses()
 
-  private let lock = NSLock()
-  private var queue: [NotificationResponse] = []
-  private var listener: (@Sendable (NotificationResponse) -> Void)?
+  let listeners = Listeners<NotificationResponse>(isQueued: true)
 
   func install() {
     UNUserNotificationCenter.current().delegate = self
-  }
-
-  func listen(_ next: (@Sendable (NotificationResponse) -> Void)?) {
-    lock.lock()
-    listener = next
-    let pending = next == nil ? [] : queue
-    if next != nil { queue = [] }
-    lock.unlock()
-    guard let next, !pending.isEmpty else { return }
-    DispatchQueue.main.async {
-      for response in pending { next(response) }
-    }
-  }
-
-  private func deliver(_ response: NotificationResponse) {
-    lock.lock()
-    let current = listener
-    if current == nil { queue.append(response) }
-    lock.unlock()
-    current?(response)
   }
 
   func userNotificationCenter(
@@ -56,7 +34,7 @@ final class NotificationResponses: NSObject, UNUserNotificationCenterDelegate, @
     let action = response.actionIdentifier
     let isClosed = action == UNNotificationDismissActionIdentifier
     let isDefault = isClosed || action == UNNotificationDefaultActionIdentifier
-    deliver(
+    listeners.deliver(
       NotificationResponse(
         id: id, action: isDefault ? "" : action, isClosed: isClosed, record: info[NotificationContents.recordKey] as? String ?? ""))
   }
@@ -68,7 +46,7 @@ final class NotificationsHost: SnNotificationsSpec {
   }
 
   deinit {
-    NotificationResponses.shared.listen(nil)
+    NotificationResponses.shared.listeners.listen(self, nil)
   }
 
   private func currentStatus() -> UNAuthorizationStatus {
@@ -150,11 +128,11 @@ final class NotificationsHost: SnNotificationsSpec {
   func observe(_ member: SnNotificationsObservable, active: Bool) {
     switch member {
     case .responded:
-      guard active else { return NotificationResponses.shared.listen(nil) }
+      guard active else { return NotificationResponses.shared.listeners.listen(self, nil) }
       let emit: @Sendable (NotificationResponse) -> Void = { [weak self] response in
         Task { @MainActor in self?.emitResponded(response) }
       }
-      NotificationResponses.shared.listen(emit)
+      NotificationResponses.shared.listeners.listen(self, emit)
     }
   }
 }

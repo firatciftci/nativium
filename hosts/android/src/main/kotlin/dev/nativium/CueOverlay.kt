@@ -112,6 +112,7 @@ private class CueText(context: Context, private val cue: MediaCue) : View(contex
 
   private fun build(size: Float) {
     val base = cue.runs.firstOrNull()?.size ?: 0.0
+    val typesetter = generateSequence(parent) { it.parent }.filterIsInstance<NativiumView>().firstOrNull()?.typesetter
     for (run in cue.runs) {
       val start = text.length
       text.append(run.text)
@@ -123,7 +124,7 @@ private class CueText(context: Context, private val cue: MediaCue) : View(contex
         text.setSpan(RelativeSizeSpan((run.size / base).toFloat()), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
       }
       if (run.through) text.setSpan(StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-      val face = CanvasBridge.typesetter?.paint(run.family, size, if (run.bold) 700 else 400, run.italic, 0f)?.typeface
+      val face = typesetter?.paint(run.family, size, if (run.bold) 700 else 400, run.italic, 0f)?.typeface
       if (face != null) {
         text.setSpan(TypefaceSpan(face), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
       } else {

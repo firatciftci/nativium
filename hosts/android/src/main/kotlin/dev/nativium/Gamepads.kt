@@ -145,9 +145,10 @@ internal object Gamepads {
   private val devices = arrayOfNulls<GamepadDevice>(SLOTS)
   private val main = Handler(Looper.getMainLooper())
   private var manager: InputManager? = null
+  private val owners = HashMap<Any, Boolean>()
+  private val changed = Listeners<Unit>()
   private var isActive = false
   private var isPending = false
-  var changed: (() -> Unit)? = null
 
   private val listener =
     object : InputManager.InputDeviceListener {
@@ -170,7 +171,8 @@ internal object Gamepads {
       }
     }
 
-  fun attach(context: Context) {
+  fun attach(owner: Any, context: Context) {
+    owners.putIfAbsent(owner, false)
     if (manager != null) return
     val found = context.applicationContext.getSystemService(InputManager::class.java) ?: return
     manager = found
@@ -178,17 +180,25 @@ internal object Gamepads {
     found.registerInputDeviceListener(listener, main)
   }
 
-  fun detach() {
+  fun listen(owner: Any, next: (() -> Unit)?) {
+    changed.listen(owner, next?.let { { _: Unit -> it() } })
+  }
+
+  fun detach(owner: Any) {
+    owners.remove(owner)
+    changed.listen(owner, null)
+    isActive = owners.containsValue(true)
+    if (owners.isNotEmpty()) return
     manager?.unregisterInputDeviceListener(listener)
     manager = null
     devices.fill(null)
-    isActive = false
-    changed = null
   }
 
-  fun activate(active: Boolean) {
-    isActive = active
-    if (active) for (device in devices) device?.clear()
+  fun activate(owner: Any, active: Boolean) {
+    owners[owner] = active
+    val wasActive = isActive
+    isActive = owners.containsValue(true)
+    if (isActive && !wasActive) for (device in devices) device?.clear()
   }
 
   fun sample(): List<GamepadDevice> {
@@ -219,11 +229,10 @@ internal object Gamepads {
   }
 
   private fun notifyChanged() {
-    val callback = changed ?: return
-    if (isPending) return
+    if (changed.isEmpty || isPending) return
     isPending = true
     main.post {
-      if (isPending) callback()
+      if (isPending) for (callback in changed.all) callback(Unit)
     }
   }
 

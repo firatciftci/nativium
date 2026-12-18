@@ -15,8 +15,10 @@ public object DeviceName {
     } ?: Build.MODEL
   }
 
-  internal val value: String
-    get() = launched ?: emulator
+  internal fun of(window: String): String {
+    val device = launched ?: emulator
+    return if (window == "main") device else "$device $window"
+  }
 
   public fun take(intent: Intent) {
     intent.getStringExtra("nativiumDevice")?.ifEmpty { null }?.let { launched = it }

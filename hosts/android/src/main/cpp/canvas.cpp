@@ -6,6 +6,8 @@
 #include <unordered_map>
 #include <vector>
 
+jobject snHostOwner(void* context);
+
 namespace {
 
 JavaVM* vm = nullptr;
@@ -27,7 +29,7 @@ jbyteArray bytes(JNIEnv* env, SnStr text) {
   return array;
 }
 
-SnMeasured textPath(void*, SnStr text, const SnFont* font, bool, SnPathSink* sink) {
+SnMeasured textPath(void* context, SnStr text, const SnFont* font, bool, SnPathSink* sink) {
   JNIEnv* env = currentEnv();
   if (env == nullptr || font == nullptr) return {};
   jbyteArray content = bytes(env, text);
@@ -35,7 +37,7 @@ SnMeasured textPath(void*, SnStr text, const SnFont* font, bool, SnPathSink* sin
   jbyteArray features = bytes(env, font->features);
   jfloatArray metrics = env->NewFloatArray(5);
   auto commands = static_cast<jfloatArray>(env->CallStaticObjectMethod(
-      bridge, pathMethod, content, family, font->size, static_cast<jint>(font->weight),
+      bridge, pathMethod, snHostOwner(context), content, family, font->size, static_cast<jint>(font->weight),
       static_cast<jboolean>(font->italic), font->letter_spacing, features, metrics));
   float out[5] = {0, 0, 0, 0, 0};
   if (env->ExceptionCheck()) {
@@ -142,10 +144,10 @@ JNIEXPORT void JNICALL Java_dev_nativium_CanvasBridge_install(JNIEnv* env, jclas
   if (bridge != nullptr) return;
   env->GetJavaVM(&vm);
   bridge = static_cast<jclass>(env->NewGlobalRef(type));
-  pathMethod = env->GetStaticMethodID(bridge, "path", "([B[BFIZF[B[F)[F");
+  pathMethod = env->GetStaticMethodID(bridge, "path", "(Ljava/lang/Object;[B[BFIZF[B[F)[F");
   decodeMethod = env->GetStaticMethodID(bridge, "decode", "([B[I)Ljava/nio/ByteBuffer;");
   encodeMethod = env->GetStaticMethodID(bridge, "encode", "([BIIIF)[B");
-  sn_canvas_set_text(textPath, nullptr);
+  sn_canvas_set_text(textPath);
   sn_canvas_set_codec({nullptr, decodeImage, encodeImage});
 }
 

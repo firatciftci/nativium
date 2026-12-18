@@ -58,7 +58,7 @@ public open class NativiumActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    if (AuthSessions.take(intent)) return
+    if (AuthSessions.take(this, intent)) return
     NotificationResponses.take(this, intent)
     BackgroundFetches.take(intent)
     val launch = launchOf(intent) ?: return
@@ -75,12 +75,12 @@ public open class NativiumActivity : ComponentActivity() {
 
   override fun onPause() {
     super.onPause()
-    AuthSessions.paused()
+    AuthSessions.paused(this)
   }
 
   override fun onResume() {
     super.onResume()
-    AuthSessions.resumed()
+    AuthSessions.resumed(this)
   }
 
   internal fun hideSystemBars() {

@@ -832,7 +832,7 @@ void sn_blobs_revoke(SnStr url);
 
 bool sn_blobs_read(SnStr url, SnBlob *out);
 
-void sn_canvas_set_text(SnTextPath callback, void *context);
+void sn_canvas_set_text(SnTextPath callback);
 
 void sn_canvas_set_codec(SnImageCodec codec);
 
@@ -842,7 +842,8 @@ void sn_image_sink_fill(SnImageSink *sink,
                         const uint8_t *data,
                         size_t len);
 
-SnBytes sn_canvas_run(const double *commands,
+SnBytes sn_canvas_run(SnCore *core,
+                      const double *commands,
                       size_t count,
                       const SnStr *strings,
                       size_t string_count,

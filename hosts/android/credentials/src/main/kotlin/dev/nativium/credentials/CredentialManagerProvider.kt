@@ -84,7 +84,7 @@ public class CredentialManagerProvider : CredentialsProvider {
   }
 
   override suspend fun get(activity: Activity, request: String, isConditional: Boolean): String {
-    if (isConditional) return conditional(request)
+    if (isConditional) return conditional(activity, request)
     try {
       val response =
         CredentialManager.create(activity)
@@ -98,7 +98,7 @@ public class CredentialManagerProvider : CredentialsProvider {
     }
   }
 
-  private suspend fun conditional(request: String): String =
+  private suspend fun conditional(activity: Activity, request: String): String =
     withContext(Dispatchers.Main) {
       var offer: PasskeyOffer? = null
       try {
@@ -110,11 +110,11 @@ public class CredentialManagerProvider : CredentialsProvider {
             }
           offer =
             PasskeyOffer({ it.pendingGetCredentialRequest = pending }, { it.pendingGetCredentialRequest = null }).also {
-              PasskeyFields.offer(it)
+              PasskeyFields.offer(activity, it)
             }
         }
       } finally {
-        offer?.let { PasskeyFields.withdraw(it) }
+        offer?.let { PasskeyFields.withdraw(activity, it) }
       }
     }
 

@@ -6,9 +6,8 @@ final class PushRegistration: @unchecked Sendable {
 
   private let lock = NSLock()
   private var waiting: [CheckedContinuation<String, Error>] = []
-  private var queue: [PushDelivery] = []
   private var finishers: [String: (UIBackgroundFetchResult) -> Void] = [:]
-  private var listener: (@Sendable (PushDelivery) -> Void)?
+  let listeners = Listeners<PushDelivery>(isQueued: true)
 
   func register() async throws -> String {
     try await withCheckedThrowingContinuation { continuation in
@@ -59,10 +58,8 @@ final class PushRegistration: @unchecked Sendable {
     )
     lock.lock()
     finishers[delivery.id] = completion
-    let current = listener
-    if current == nil { queue.append(delivery) }
     lock.unlock()
-    current?(delivery)
+    listeners.deliver(delivery)
   }
 
   func finish(_ id: String) {
@@ -72,17 +69,6 @@ final class PushRegistration: @unchecked Sendable {
     completion?(.newData)
   }
 
-  func listen(_ next: (@Sendable (PushDelivery) -> Void)?) {
-    lock.lock()
-    listener = next
-    let pending = next == nil ? [] : queue
-    if next != nil { queue = [] }
-    lock.unlock()
-    guard let next, !pending.isEmpty else { return }
-    DispatchQueue.main.async {
-      for delivery in pending { next(delivery) }
-    }
-  }
 }
 
 final class PushHost: SnPushSpec {
@@ -103,7 +89,7 @@ final class PushHost: SnPushSpec {
 
   isolated deinit {
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
-    PushRegistration.shared.listen(nil)
+    PushRegistration.shared.listeners.listen(self, nil)
   }
 
   func register() async throws -> String {
@@ -121,11 +107,11 @@ final class PushHost: SnPushSpec {
   func observe(_ member: SnPushObservable, active: Bool) {
     switch member {
     case .received:
-      guard active else { return PushRegistration.shared.listen(nil) }
+      guard active else { return PushRegistration.shared.listeners.listen(self, nil) }
       let emit: @Sendable (PushDelivery) -> Void = { [weak self] delivery in
         Task { @MainActor in self?.emitReceived(delivery) }
       }
-      PushRegistration.shared.listen(emit)
+      PushRegistration.shared.listeners.listen(self, emit)
     }
   }
 }

@@ -3,14 +3,11 @@ import Network
 import UIKit
 import UserNotifications
 
-@MainActor enum CanvasTone {
-  static var isDark = false
-}
-
 open class NativiumHostController: UIViewController {
   @_spi(Dev) public var prerenders: Prerenders?
   var orientationLock: UIInterfaceOrientationMask?
   var isImmersive = false
+  var isCanvasDark = false
 
   func lockOrientation(_ mask: UIInterfaceOrientationMask?) {
     orientationLock = mask
@@ -34,7 +31,7 @@ open class NativiumHostController: UIViewController {
   }
 
   override open var preferredStatusBarStyle: UIStatusBarStyle {
-    CanvasTone.isDark ? .lightContent : .darkContent
+    isCanvasDark ? .lightContent : .darkContent
   }
 
   override open var prefersHomeIndicatorAutoHidden: Bool {

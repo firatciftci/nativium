@@ -17,19 +17,19 @@ public interface PushProvider {
 public object PushDeliveries {
   private val main = Handler(Looper.getMainLooper())
   private val queue = mutableListOf<PushDelivery>()
-  @Volatile private var listener: ((PushDelivery) -> Unit)? = null
+  private val listeners = Listeners<PushDelivery>()
 
   public fun deliver(context: Context, subscription: String, payload: String) {
-    if (listener == null && ServiceWorkers.push(context.applicationContext, subscription, payload)) return
+    if (listeners.isEmpty && ServiceWorkers.push(context.applicationContext, subscription, payload)) return
     val delivery = PushDelivery(id = UUID.randomUUID().toString(), subscription = subscription, payload = payload)
     main.post {
-      val current = listener
+      val current = listeners.current
       if (current != null) current(delivery) else queue.add(delivery)
     }
   }
 
-  internal fun listen(next: ((PushDelivery) -> Unit)?) {
-    listener = next
+  internal fun listen(owner: Any, next: ((PushDelivery) -> Unit)?) {
+    listeners.listen(owner, next)
     if (next == null || queue.isEmpty()) return
     val pending = queue.toList()
     queue.clear()
@@ -56,11 +56,11 @@ internal class PushHost : SnPushSpec() {
 
   override fun observe(member: SnPushObservable, active: Boolean) {
     when (member) {
-      SnPushObservable.Received -> PushDeliveries.listen(if (active) ::emitReceived else null)
+      SnPushObservable.Received -> PushDeliveries.listen(this, if (active) ::emitReceived else null)
     }
   }
 
   override fun detach() {
-    PushDeliveries.listen(null)
+    PushDeliveries.listen(this, null)
   }
 }

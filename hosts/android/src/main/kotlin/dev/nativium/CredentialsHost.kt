@@ -1,6 +1,8 @@
 package dev.nativium
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.view.View
 import dev.nativium.specs.OtpReceipt
 import dev.nativium.specs.OtpStatus
@@ -33,10 +35,22 @@ public class PasskeyOffer(public val attach: (View) -> Unit, public val detach: 
 
 public object PasskeyFields {
   private val fields: MutableSet<View> = Collections.newSetFromMap(WeakHashMap())
-  private var offer: PasskeyOffer? = null
+  private val offers = WeakHashMap<Activity, PasskeyOffer>()
+
+  private fun windowOf(view: View): Activity? {
+    var current: Context? = view.context
+    while (current is ContextWrapper) {
+      if (current is Activity) return current
+      current = current.baseContext
+    }
+    return null
+  }
+
+  private fun fieldsIn(activity: Activity): List<View> = fields.filter { windowOf(it) === activity }
 
   internal fun mark(view: View, isPasskey: Boolean) {
     if (isPasskey == view in fields) return
+    val offer = windowOf(view)?.let { offers[it] }
     if (isPasskey) {
       fields.add(view)
       offer?.attach?.invoke(view)
@@ -46,16 +60,16 @@ public object PasskeyFields {
     }
   }
 
-  public fun offer(next: PasskeyOffer) {
-    offer?.let { previous -> fields.forEach(previous.detach) }
-    offer = next
-    fields.forEach(next.attach)
+  public fun offer(activity: Activity, next: PasskeyOffer) {
+    offers[activity]?.let { previous -> fieldsIn(activity).forEach(previous.detach) }
+    offers[activity] = next
+    fieldsIn(activity).forEach(next.attach)
   }
 
-  public fun withdraw(previous: PasskeyOffer) {
-    if (offer !== previous) return
-    fields.forEach(previous.detach)
-    offer = null
+  public fun withdraw(activity: Activity, previous: PasskeyOffer) {
+    if (offers[activity] !== previous) return
+    fieldsIn(activity).forEach(previous.detach)
+    offers.remove(activity)
   }
 }
 

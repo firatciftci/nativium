@@ -305,6 +305,18 @@ fn embolden(size: f32) -> f32 {
 }
 
 static SOURCE: RwLock<Option<Arc<dyn GlyphSource>>> = RwLock::new(None);
+
+thread_local! {
+    static CONTEXT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub fn set_context(context: usize) {
+    CONTEXT.with(|slot| slot.set(context));
+}
+
+pub fn context() -> usize {
+    CONTEXT.with(std::cell::Cell::get)
+}
 static FONTS: AtomicU64 = AtomicU64::new(0);
 
 pub fn fonts_changed() {

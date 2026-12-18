@@ -10,12 +10,12 @@ internal class GamepadHost : SnGamepadSpec() {
   private val pressedThreshold = 30f / 255f
 
   override fun activate(isActive: Boolean) {
-    Gamepads.attach(context)
-    Gamepads.activate(isActive)
+    Gamepads.attach(this, context)
+    Gamepads.activate(this, isActive)
   }
 
   override fun sample(): List<GamepadState> {
-    Gamepads.attach(context)
+    Gamepads.attach(this, context)
     return Gamepads.sample().map { device ->
       val length = minOf(device.mappings.buttonsLength, device.buttons.size)
       GamepadState(
@@ -34,10 +34,10 @@ internal class GamepadHost : SnGamepadSpec() {
   }
 
   override fun observe(member: SnGamepadObservable, active: Boolean) {
-    Gamepads.changed = if (active) ({ emitChanged(0.0) }) else null
+    Gamepads.listen(this, if (active) ({ emitChanged(0.0) }) else null)
   }
 
   override fun detach() {
-    Gamepads.detach()
+    Gamepads.detach(this)
   }
 }

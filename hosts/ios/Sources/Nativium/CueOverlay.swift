@@ -72,10 +72,11 @@ private final class CueText: UIView {
     paragraph.alignment = Self.alignment(cue.textAlign)
     let built = NSMutableAttributedString()
     shadows = []
+    let engine = textEngine
     for run in cue.runs {
       let size = run.size > 0 ? CGFloat(run.size) : fallback
       var attributes: [NSAttributedString.Key: Any] = [
-        .font: Self.font(run, size: size),
+        .font: Self.font(run, size: size, engine: engine),
         .foregroundColor: Self.color(run.color),
         .backgroundColor: Self.color(run.background),
         .paragraphStyle: paragraph,
@@ -191,8 +192,17 @@ private final class CueText: UIView {
     context.restoreGState()
   }
 
-  private static func font(_ run: MediaCueRun, size: CGFloat) -> UIFont {
-    if let engine = CanvasText.drawing {
+  private var textEngine: TextEngine? {
+    var view = superview
+    while let next = view {
+      if let root = next as? NativiumView { return root.drawText }
+      view = next.superview
+    }
+    return nil
+  }
+
+  private static func font(_ run: MediaCueRun, size: CGFloat, engine: TextEngine?) -> UIFont {
+    if let engine {
       return engine.font(for: TextStyle(family: run.family, size: size, weight: run.bold ? 700 : 400, italic: run.italic)) as UIFont
     }
     var traits: UIFontDescriptor.SymbolicTraits = []

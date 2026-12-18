@@ -470,8 +470,8 @@ class Worker;
 
 class Workers {
  public:
-  Workers(std::shared_ptr<const WorkerPlatform> platform, uint32_t runtime)
-      : platform_(std::move(platform)), runtime_(runtime) {}
+  Workers(std::shared_ptr<const WorkerPlatform> platform, uint32_t runtime, SnCore *core = nullptr)
+      : platform_(std::move(platform)), runtime_(runtime), core_(core) {}
   Workers(const Workers &) = delete;
   Workers &operator=(const Workers &) = delete;
   ~Workers() { terminateAll(); }
@@ -486,6 +486,7 @@ class Workers {
  private:
   std::shared_ptr<const WorkerPlatform> platform_;
   uint32_t runtime_;
+  SnCore *core_;
   std::unordered_map<uint32_t, std::shared_ptr<Worker>> workers_;
   uint32_t next_ = 0;
 };
@@ -1095,7 +1096,7 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
       return jsi::Value(rt, memory->createSharedArrayBuffer(block));
     }));
   }
-  host.setProperty(rt, "canvas", detail::hostFunction(rt, "canvas", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+  host.setProperty(rt, "canvas", detail::hostFunction(rt, "canvas", 3, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 3 || !args[0].isObject() || !args[2].isObject()) return jsi::Value::null();
     jsi::ArrayBuffer commands = args[0].getObject(rt).getArrayBuffer(rt);
     size_t length = std::min(static_cast<size_t>(args[1].asNumber()), commands.size(rt) / sizeof(double));
@@ -1115,7 +1116,7 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
         data = {buffer.data(rt), buffer.size(rt)};
       }
     }
-    SnBytes result = sn_canvas_run(reinterpret_cast<const double *>(commands.data(rt)), length, views.data(), views.size(), data);
+    SnBytes result = sn_canvas_run(core_, reinterpret_cast<const double *>(commands.data(rt)), length, views.data(), views.size(), data);
     if (result.len == 0) return jsi::Value::null();
     return detail::arrayBuffer(rt, result.ptr, result.len);
   }));

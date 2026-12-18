@@ -107,7 +107,6 @@ public class NativiumView @JvmOverloads public constructor(
 
   init {
     CrashMonitor.begin(context)
-    CanvasBridge.typesetter = typesetter
     CanvasBridge.install()
     LivePages.opened()
   }

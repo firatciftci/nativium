@@ -55,7 +55,7 @@ internal object NotificationResponses {
   private const val STORE = "nativium.notifications"
   private const val QUEUE = "queue"
   private val main = Handler(Looper.getMainLooper())
-  private var listener: ((NotificationResponse) -> Unit)? = null
+  private val listeners = Listeners<NotificationResponse>()
 
   fun take(context: Context, intent: Intent?) {
     val id = intent?.getStringExtra(ID) ?: return
@@ -71,7 +71,7 @@ internal object NotificationResponses {
   }
 
   private fun deliver(context: Context, response: NotificationResponse) {
-    val current = listener
+    val current = listeners.current
     if (current != null) return current(response)
     val queue = load(context)
     queue.put(JSONObject().put("id", response.id).put("action", response.action).put("isClosed", response.isClosed))
@@ -81,8 +81,8 @@ internal object NotificationResponses {
   private fun load(context: Context): JSONArray =
     runCatching { JSONArray(context.getSharedPreferences(STORE, 0).getString(QUEUE, "[]")) }.getOrDefault(JSONArray())
 
-  fun listen(context: Context, next: ((NotificationResponse) -> Unit)?) {
-    listener = next
+  fun listen(owner: Any, context: Context, next: ((NotificationResponse) -> Unit)?) {
+    listeners.listen(owner, next)
     if (next == null) return
     val queue = load(context)
     context.getSharedPreferences(STORE, 0).edit().remove(QUEUE).apply()
@@ -460,13 +460,13 @@ internal class NotificationsHost : SnNotificationsSpec() {
     when (member) {
       SnNotificationsObservable.Responded -> {
         if (active) NotificationTriggers.rescheduleAll(context.applicationContext)
-        NotificationResponses.listen(context.applicationContext, if (active) ::emitResponded else null)
+        NotificationResponses.listen(this, context.applicationContext, if (active) ::emitResponded else null)
       }
     }
   }
 
   override fun detach() {
-    NotificationResponses.listen(context.applicationContext, null)
+    NotificationResponses.listen(this, context.applicationContext, null)
   }
 
   private companion object {

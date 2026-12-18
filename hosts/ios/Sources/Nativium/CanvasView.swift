@@ -190,22 +190,19 @@ final class SnCanvasView: UIView, SnCanvasViewSpec {
 }
 
 enum CanvasText {
-  nonisolated(unsafe) static weak var engine: TextEngine?
-  nonisolated(unsafe) static weak var drawing: TextEngine?
   nonisolated(unsafe) private static var isInstalled = false
 
-  @MainActor static func install(_ next: TextEngine, drawing: TextEngine) {
-    engine = next
-    self.drawing = drawing
+  @MainActor static func install() {
     guard !isInstalled else { return }
     isInstalled = true
-    sn_canvas_set_text(callback, nil)
+    sn_canvas_set_text(callback)
     sn_set_local_fonts(LocalFonts.lookup)
   }
 
-  private static let callback: SnTextPath = { _, text, font, rtl, sink in
+  private static let callback: SnTextPath = { context, text, font, rtl, sink in
     guard let font else { return SnMeasured() }
-    return CanvasText.run(String(text), font.pointee, rtl: rtl, sink: sink)
+    let engine = context.map { Unmanaged<TextEngine>.fromOpaque($0).takeUnretainedValue() }
+    return CanvasText.run(String(text), font.pointee, rtl: rtl, engine: engine, sink: sink)
   }
 
   private static func fallback(_ style: TextStyle) -> CTFont {
@@ -218,7 +215,7 @@ enum CanvasText {
     return CTFontCreateWithName(installed as CFString, style.size, nil)
   }
 
-  private static func line(_ text: String, _ style: TextStyle, rtl: Bool) -> (CTLine, CTFont) {
+  private static func line(_ text: String, _ style: TextStyle, rtl: Bool, engine: TextEngine?) -> (CTLine, CTFont) {
     let wrapped = rtl ? "\u{202B}\(text)\u{202C}" : text
     if let engine, Thread.current === engine.thread {
       return (engine.line(wrapped, style: style), engine.font(for: style))
@@ -230,9 +227,9 @@ enum CanvasText {
     return (CTLineCreateWithAttributedString(string), font)
   }
 
-  static func run(_ text: String, _ font: SnFont, rtl: Bool, sink: OpaquePointer?) -> SnMeasured {
+  static func run(_ text: String, _ font: SnFont, rtl: Bool, engine: TextEngine?, sink: OpaquePointer?) -> SnMeasured {
     let style = TextStyle(font)
-    let (line, primary) = line(text, style, rtl: rtl)
+    let (line, primary) = line(text, style, rtl: rtl, engine: engine)
     let width = text.isEmpty ? 0 : CTLineGetTypographicBounds(line, nil, nil, nil)
     if let sink, !text.isEmpty {
       for run in CTLineGetGlyphRuns(line) as? Array<CTRun> ?? [] {

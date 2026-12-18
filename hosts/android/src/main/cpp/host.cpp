@@ -3062,6 +3062,8 @@ int drainPorts(int fd, int, void* data) {
 
 }  // namespace
 
+jobject snHostOwner(void* context) { return context == nullptr ? nullptr : static_cast<Host*>(context)->owner; }
+
 #ifdef NATIVIUM_CDP
 void runInspectorTask(void* runtime, void* data) {
   std::unique_ptr<facebook::hermes::debugger::RuntimeTask> task(static_cast<facebook::hermes::debugger::RuntimeTask*>(data));
@@ -3214,7 +3216,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   ALooper_addFd(host->looper, host->unitsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainUnits, host);
   host->units = new nativium::UnitQueue([fd = host->unitsFd] { eventfd_write(fd, 1); });
   host->fetches = std::make_shared<BlockingFetch>(env, owner);
-  host->workers = std::make_unique<nativium::Workers>(workerPlatform(host->fetches), host->ports);
+  host->workers = std::make_unique<nativium::Workers>(workerPlatform(host->fetches), host->ports, host->core);
   host->runtime = nativium::makeRuntime();
   host->runtime->registerForProfiling();
 #ifdef NATIVIUM_CDP

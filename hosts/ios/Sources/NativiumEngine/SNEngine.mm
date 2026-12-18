@@ -982,7 +982,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     SNInstallImageCodec();
     _portsWake = new PortsWake{self};
     _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
-    _workers = std::make_unique<nativium::Workers>(SNMakeWorkerPlatform(baseURL, files, delegate), _ports);
+    _workers = std::make_unique<nativium::Workers>(SNMakeWorkerPlatform(baseURL, files, delegate), _ports, core);
     __weak SNEngine *weak = self;
     _units = new nativium::UnitQueue([weak] {
       [weak post:^{

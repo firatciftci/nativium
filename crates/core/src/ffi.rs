@@ -745,8 +745,16 @@ pub struct SnSvg {
     pub key: u64,
 }
 
+unsafe fn enter<'a>(core: *mut SnCore) -> &'a mut SnCore {
+    let core = unsafe { &mut *core };
+    core.core.enter();
+    crate::canvas::text::set_context(core.text);
+    core
+}
+
 pub struct SnCore {
     core: Core,
+    text: usize,
     frames: Frames,
     screen_frames: Option<Frames>,
     value: String,
@@ -1482,7 +1490,7 @@ pub unsafe extern "C" fn sn_core_set_view_measure(
     context: *mut c_void,
     measure: SnMeasureView,
 ) {
-    let core = unsafe { &mut (*core).core };
+    let core = &mut unsafe { enter(core) }.core;
     let context = context as usize;
     core.set_view_measure(measure.map(|measure| -> crate::ViewMeasure {
         Box::new(move |node, known, available, font_size| {
@@ -1516,6 +1524,7 @@ pub unsafe extern "C" fn sn_core_new(
             measure,
             carets,
         })),
+        text: context as usize,
         frames: Frames::default(),
         screen_frames: None,
         value: String::new(),
@@ -1550,7 +1559,7 @@ pub unsafe extern "C" fn sn_core_apply(
     strings: *const SnStr,
     string_count: usize,
 ) -> bool {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let words = if words.is_null() {
         &[]
     } else {
@@ -1571,7 +1580,7 @@ pub unsafe extern "C" fn sn_core_apply(
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_set_env(core: *mut SnCore, env: SnEnv) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.set_env(Env {
         width: env.width,
         height: env.height,
@@ -1601,7 +1610,7 @@ pub unsafe extern "C" fn sn_core_set_apple_color(
     name: SnStr,
     values: *const u32,
 ) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let name = unsafe { name.to_string() };
     let values = unsafe { std::ptr::read_unaligned(values.cast::<[u32; 4]>()) };
     core.core.set_apple_color(&name, values);
@@ -1611,7 +1620,7 @@ pub unsafe extern "C" fn sn_core_set_apple_color(
 /// `core` must be live and `css` valid UTF-8.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_set_system_sheet(core: *mut SnCore, css: SnStr) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let css = unsafe { css.to_string() };
     core.core.set_system_sheet(&css);
 }
@@ -2001,7 +2010,7 @@ pub struct SnStats {
 /// `core` must be live. Returns the work counted since the previous call, then resets it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_stats(core: *mut SnCore) -> SnStats {
-    let SnCore { core, frames, .. } = unsafe { &mut *core };
+    let SnCore { core, frames, .. } = unsafe { enter(core) };
     let stats = core.take_stats();
     SnStats {
         restyled: stats.restyled,
@@ -2020,7 +2029,7 @@ pub unsafe extern "C" fn sn_core_stats(core: *mut SnCore) -> SnStats {
 /// `core` must be live and `rect` must point to four writable floats.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_rect(core: *mut SnCore, id: u32, rect: *mut f32) -> bool {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let Some(frame) = core.core.absolute_frame(id) else {
         return false;
     };
@@ -2033,7 +2042,7 @@ pub unsafe extern "C" fn sn_core_rect(core: *mut SnCore, id: u32, rect: *mut f32
 /// `core` must be live and `size` must point to four writable floats.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_scroll_size(core: *mut SnCore, id: u32, size: *mut f32) -> bool {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let Some(content) = core.core.scroll_size(id) else {
         return false;
     };
@@ -2046,7 +2055,7 @@ pub unsafe extern "C" fn sn_core_scroll_size(core: *mut SnCore, id: u32, size: *
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_hit_test(core: *mut SnCore, x: f32, y: f32) -> u32 {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.hit_test(x, y).unwrap_or(u32::MAX)
 }
 
@@ -2054,7 +2063,7 @@ pub unsafe extern "C" fn sn_core_hit_test(core: *mut SnCore, x: f32, y: f32) -> 
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_touch_action(core: *mut SnCore, id: u32) -> u8 {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.touch_action(id)
 }
 
@@ -2067,7 +2076,7 @@ pub unsafe extern "C" fn sn_core_hit_test_surface(
     x: f32,
     y: f32,
 ) -> u32 {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core
         .hit_test_surface(surface, x, y)
         .unwrap_or(u32::MAX)
@@ -2083,7 +2092,7 @@ pub unsafe extern "C" fn sn_core_set_surface(
     width: f32,
     insets: *const f32,
 ) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let insets = if insets.is_null() {
         [0.0; 4]
     } else {
@@ -2100,7 +2109,7 @@ pub unsafe extern "C" fn sn_core_set_surface(
 /// `core` must be live. Pass `u32::MAX` to release.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_press(core: *mut SnCore, id: u32) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.press((id != u32::MAX).then_some(id));
 }
 
@@ -2121,7 +2130,7 @@ thread_local! {
 /// `core` must be live. `rects` stays valid until the next call on this thread; `rect_count` is 0 when nothing highlights.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_tap_highlight(core: *mut SnCore, id: u32) -> SnTapHighlight {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let highlight = core.core.tap_highlight(id);
     TAP_RECTS.with_borrow_mut(|rects| {
         rects.clear();
@@ -2152,7 +2161,7 @@ pub unsafe extern "C" fn sn_core_tap_highlight(core: *mut SnCore, id: u32) -> Sn
 /// `core` must be live and `property` valid. The result stays valid until the next call on `core`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_computed(core: *mut SnCore, id: u32, property: SnStr) -> SnStr {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let property = unsafe { property.to_string() };
     core.value = core.core.css_value(id, &property).unwrap_or_default();
     SnStr::of(&core.value)
@@ -2162,7 +2171,7 @@ pub unsafe extern "C" fn sn_core_computed(core: *mut SnCore, id: u32, property: 
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_tick(core: *mut SnCore, now: f64) -> u32 {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.tick(now)
 }
 
@@ -2202,7 +2211,7 @@ fn padded(values: &[f32]) -> [f32; 9] {
 /// `core` must be live. Times are in the host's clock, in milliseconds.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_task(core: *mut SnCore, start: f64, end: f64, rendering: bool) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.task_timed(start, end, rendering);
 }
 
@@ -2217,7 +2226,7 @@ pub unsafe extern "C" fn sn_core_background(
     height: f32,
     time: f64,
 ) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let url = unsafe { url.to_string() };
     core.core.background_painted(id, url, [width, height], time);
 }
@@ -2226,7 +2235,7 @@ pub unsafe extern "C" fn sn_core_background(
 /// `core` must be live. Times are in the host's clock, in milliseconds.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_frame(core: *mut SnCore, start: f64, end: f64) -> u32 {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     if core.core.frame_timed(start, end) {
         SN_TICK_EVENTS
     } else {
@@ -2239,7 +2248,7 @@ pub unsafe extern "C" fn sn_core_frame(core: *mut SnCore, start: f64, end: f64) 
 /// plays reaches its next event, or infinity when none will.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_next_due(core: *mut SnCore) -> f64 {
-    let core = unsafe { &*core };
+    let core = &*unsafe { enter(core) };
     core.core.next_due().unwrap_or(f64::INFINITY)
 }
 
@@ -2248,7 +2257,7 @@ pub unsafe extern "C" fn sn_core_next_due(core: *mut SnCore) -> f64 {
 /// without ticking, so reads see the animations the host plays where they are.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_observe(core: *mut SnCore, now: f64) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.observe(now);
 }
 
@@ -2256,7 +2265,7 @@ pub unsafe extern "C" fn sn_core_observe(core: *mut SnCore, now: f64) {
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_animating(core: *mut SnCore) -> bool {
-    let core = unsafe { &*core };
+    let core = &*unsafe { enter(core) };
     core.core.animating()
 }
 
@@ -2265,7 +2274,7 @@ pub unsafe extern "C" fn sn_core_animating(core: *mut SnCore) -> bool {
 /// `core`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_animations(core: *mut SnCore, request: SnStr) -> SnStr {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let request = unsafe { request.to_string() };
     core.value = core.core.animation_request(&request);
     SnStr::of(&core.value)
@@ -2276,7 +2285,7 @@ pub unsafe extern "C" fn sn_core_animations(core: *mut SnCore, request: SnStr) -
 /// `core`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_text(core: *mut SnCore, request: SnStr) -> SnStr {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let request = unsafe { request.to_string() };
     core.value = core.core.text_request(&request);
     SnStr::of(&core.value)
@@ -2294,7 +2303,7 @@ pub unsafe extern "C" fn sn_core_svg_query(
     args: *const f32,
     arg_count: usize,
 ) -> SnFloats {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let text = unsafe { text.to_string() };
     let args = if args.is_null() {
         &[][..]
@@ -2321,7 +2330,7 @@ pub unsafe extern "C" fn sn_core_svg_query(
 /// `core`; `valid` is false when the selector does not parse.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_query(core: *mut SnCore, scope: u32, selector: SnStr) -> SnIds {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let selector = unsafe { selector.to_string() };
     let found = core.core.query(scope, &selector);
     let valid = found.is_some();
@@ -2344,7 +2353,7 @@ pub unsafe extern "C" fn sn_core_matches(
     selector: SnStr,
     scope: u32,
 ) -> i32 {
-    let core = unsafe { &*core };
+    let core = &*unsafe { enter(core) };
     let selector = unsafe { selector.to_string() };
     match core.core.matches(id, &selector, scope) {
         Some(true) => 1,
@@ -2357,7 +2366,7 @@ pub unsafe extern "C" fn sn_core_matches(
 /// `core` must be live. The color is transparent when the document has no opaque theme color.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_theme_color(core: *mut SnCore) -> SnColor {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.theme_color().unwrap_or(Rgba::TRANSPARENT).into()
 }
 
@@ -2365,7 +2374,7 @@ pub unsafe extern "C" fn sn_core_theme_color(core: *mut SnCore) -> SnColor {
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_viewport_fit(core: *mut SnCore) -> u8 {
-    let core = unsafe { &*core };
+    let core = &*unsafe { enter(core) };
     core.core.viewport_meta().fit as u8
 }
 
@@ -2373,7 +2382,7 @@ pub unsafe extern "C" fn sn_core_viewport_fit(core: *mut SnCore) -> u8 {
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_keyboard_mode(core: *mut SnCore) -> u8 {
-    let core = unsafe { &*core };
+    let core = &*unsafe { enter(core) };
     core.core.keyboard_mode() as u8
 }
 
@@ -2386,7 +2395,7 @@ pub unsafe extern "C" fn sn_core_resizer_at(
     x: f32,
     y: f32,
 ) -> u32 {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core
         .resizer_at((surface != u32::MAX).then_some(surface), x, y)
         .unwrap_or(u32::MAX)
@@ -2401,7 +2410,7 @@ pub unsafe extern "C" fn sn_core_resize_begin(
     x: f32,
     y: f32,
 ) -> u32 {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core
         .resize_begin((surface != u32::MAX).then_some(surface), x, y)
         .unwrap_or(u32::MAX)
@@ -2416,7 +2425,7 @@ pub unsafe extern "C" fn sn_core_resize_move(
     y: f32,
     out: *mut f32,
 ) -> bool {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let sizes = core.core.resize_move(x, y);
     let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
     out.copy_from_slice(&sizes.map(|size| size.unwrap_or(f32::NAN)));
@@ -2428,7 +2437,7 @@ pub unsafe extern "C" fn sn_core_resize_move(
 /// core needs a frame to follow it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_set_scroll(core: *mut SnCore, id: u32, x: f32, y: f32) -> bool {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.set_scroll(id, x, y)
 }
 
@@ -2440,7 +2449,7 @@ pub unsafe extern "C" fn sn_core_media_matches(
     query: SnStr,
     scope: u32,
 ) -> bool {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let query = unsafe { query.to_string() };
     core.core.media_matches(&query, scope)
 }
@@ -2456,7 +2465,7 @@ pub unsafe extern "C" fn sn_core_font_faces(core: *mut SnCore) -> SnFontFaces {
         font_sources,
         font_ranges,
         ..
-    } = unsafe { &mut *core };
+    } = unsafe { enter(core) };
     faces.clear();
     font_sources.clear();
     font_ranges.clear();
@@ -2496,7 +2505,7 @@ pub unsafe extern "C" fn sn_core_font_faces(core: *mut SnCore) -> SnFontFaces {
 /// `core` must be live. The result is JSON and stays valid until the next call on `core`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_fonts(core: *mut SnCore) -> SnStr {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.value = core.core.fonts_report();
     SnStr::of(&core.value)
 }
@@ -2506,7 +2515,7 @@ pub unsafe extern "C" fn sn_core_fonts(core: *mut SnCore) -> SnStr {
 /// face at `index` in `sn_core_font_faces` order.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_set_font_status(core: *mut SnCore, index: u32, status: u8) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.set_font_status(index as usize, status);
 }
 
@@ -2521,7 +2530,7 @@ pub unsafe extern "C" fn sn_core_set_image(
     height: u32,
     pixels: *const u8,
 ) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let url = unsafe { url.to_string() };
     let image = (!pixels.is_null())
         .then(|| {
@@ -2543,7 +2552,7 @@ pub unsafe extern "C" fn sn_core_set_image_data(
     data: *const u8,
     len: usize,
 ) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let url = unsafe { url.to_string() };
     let picture = (!data.is_null())
         .then(|| crate::mask::Picture::decode(unsafe { std::slice::from_raw_parts(data, len) }))
@@ -2555,7 +2564,7 @@ pub unsafe extern "C" fn sn_core_set_image_data(
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_invalidate_fonts(core: *mut SnCore) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.invalidate_fonts();
 }
 
@@ -2650,7 +2659,7 @@ pub unsafe extern "C" fn sn_core_font_coverage(
     data: *const u8,
     len: usize,
 ) -> SnIds {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let bytes = if data.is_null() || len == 0 {
         &[][..]
     } else {
@@ -3801,7 +3810,7 @@ pub(crate) fn export_svg(
 /// `core` must be live. The result stays valid until the next call on `core`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_a11y_tree(core: *mut SnCore) -> SnBytes {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let accessibility = core.core.accessibility();
     crate::a11y::wire::tree(accessibility, &mut core.bytes);
     SnBytes {
@@ -3814,7 +3823,7 @@ pub unsafe extern "C" fn sn_core_a11y_tree(core: *mut SnCore) -> SnBytes {
 /// `core` must be live. The result stays valid until the next call on `core`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_a11y_focus_order(core: *mut SnCore) -> SnIds {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.ids = core.core.focus_order();
     SnIds {
         ptr: core.ids.as_ptr(),
@@ -3834,7 +3843,7 @@ pub unsafe extern "C" fn sn_core_a11y_find(
     key: SnStr,
     forwards: bool,
 ) -> u32 {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let key = unsafe { key.to_string() };
     core.core
         .accessibility()
@@ -4074,7 +4083,6 @@ pub type SnTextPath = extern "C" fn(
 ) -> SnMeasured;
 
 struct HostGlyphs {
-    context: usize,
     callback: SnTextPath,
 }
 
@@ -4109,7 +4117,7 @@ impl crate::canvas::text::GlyphSource for HostGlyphs {
             builder: tiny_skia::PathBuilder::new(),
         };
         let measured = (self.callback)(
-            self.context as *mut c_void,
+            crate::canvas::text::context() as *mut c_void,
             SnStr::of(request.text),
             &font,
             request.rtl,
@@ -4136,11 +4144,8 @@ thread_local! {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn sn_canvas_set_text(callback: SnTextPath, context: *mut c_void) {
-    crate::canvas::text::set_source(std::sync::Arc::new(HostGlyphs {
-        context: context as usize,
-        callback,
-    }));
+pub extern "C" fn sn_canvas_set_text(callback: SnTextPath) {
+    crate::canvas::text::set_source(std::sync::Arc::new(HostGlyphs { callback }));
 }
 
 /// # Safety
@@ -4169,9 +4174,12 @@ pub unsafe extern "C" fn sn_image_sink_fill(
 }
 
 /// # Safety
-/// `commands` must point to `count` numbers, `strings` to `string_count` strings, and `data` must be valid.
+/// `core` must be null or live, `commands` must point to `count` numbers, `strings` to
+/// `string_count` strings, and `data` must be valid. Text is shaped with `core`'s fonts, or the
+/// system fonts when `core` is null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_canvas_run(
+    core: *mut SnCore,
     commands: *const f64,
     count: usize,
     strings: *const SnStr,
@@ -4192,6 +4200,11 @@ pub unsafe extern "C" fn sn_canvas_run(
             .collect()
     };
     let borrowed: Vec<&str> = owned.iter().map(String::as_str).collect();
+    if core.is_null() {
+        crate::canvas::text::set_context(0);
+    } else {
+        unsafe { enter(core) };
+    }
     let data = if data.ptr.is_null() {
         &[][..]
     } else {
@@ -4450,7 +4463,7 @@ pub unsafe extern "C" fn sn_core_begin_print(
     margins: *const f32,
     scope: u32,
 ) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     let margins = unsafe { std::slice::from_raw_parts(margins, 4) };
     core.core.begin_print(
         crate::page::Paper {
@@ -4474,7 +4487,7 @@ pub struct SnPrintRoot {
 /// layout. Otherwise `node` is `u32::MAX` and the host draws the whole tree.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_print_root(core: *mut SnCore) -> SnPrintRoot {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.core.update();
     match core.core.print_root() {
         Some((node, [x, y])) => SnPrintRoot { node, x, y },
@@ -4491,7 +4504,7 @@ pub unsafe extern "C" fn sn_core_print_root(core: *mut SnCore) -> SnPrintRoot {
 /// and height, and its top, right, bottom, and left margins. Valid until the next call on `core`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_page_geometry(core: *mut SnCore) -> SnFloats {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.floats = core.core.page_geometry().into_iter().flatten().collect();
     SnFloats {
         ptr: core.floats.as_ptr(),
@@ -4503,7 +4516,7 @@ pub unsafe extern "C" fn sn_core_page_geometry(core: *mut SnCore) -> SnFloats {
 /// `core` must be live. The nodes that repeat on every page. Valid until the next call on `core`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_page_repeats(core: *mut SnCore) -> SnIds {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.ids = core.core.page_repeats();
     SnIds {
         ptr: core.ids.as_ptr(),
@@ -4517,7 +4530,7 @@ pub unsafe extern "C" fn sn_core_page_repeats(core: *mut SnCore) -> SnIds {
 /// until the next call on `core`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_page_margins(core: *mut SnCore) -> SnPageMargins {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     core.margins = core.core.page_margins();
     core.sn_margins = core
         .margins
@@ -4552,7 +4565,7 @@ pub unsafe extern "C" fn sn_core_page_margins(core: *mut SnCore) -> SnPageMargin
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_end_print(core: *mut SnCore) {
-    let core = unsafe { &mut *core };
+    let core = unsafe { enter(core) };
     if let Some(frames) = core.screen_frames.take() {
         core.frames = frames;
     }

@@ -268,7 +268,6 @@ internal object CanvasBridge {
   private const val CUBIC = 3f
   private const val CLOSE = 4f
 
-  @Volatile var typesetter: Typesetter? = null
   private val bounds = Rect()
 
   @JvmStatic external fun info(id: Int, out: LongArray): Boolean
@@ -326,6 +325,7 @@ internal object CanvasBridge {
 
   @JvmStatic
   fun path(
+    owner: Any?,
     text: ByteArray,
     family: ByteArray,
     size: Float,
@@ -338,7 +338,8 @@ internal object CanvasBridge {
     val content = String(text, Charsets.UTF_8)
     val name = String(family, Charsets.UTF_8)
     val settings = String(features, Charsets.UTF_8)
-    val paint = paint(name, size, weight, italic, letterSpacing, settings)
+    val shared = (owner as? NativeHost)?.typesetter?.takeIf { Looper.myLooper() == Looper.getMainLooper() }
+    val paint = paint(shared, name, size, weight, italic, letterSpacing, settings)
     val font = paint.fontMetrics
     paint.getTextBounds("x", 0, 1, bounds)
     metrics[0] = if (content.isEmpty()) 0f else paint.measureText(content)
@@ -348,14 +349,20 @@ internal object CanvasBridge {
     metrics[4] = -bounds.top.toFloat()
     if (content.isEmpty()) return FloatArray(0)
     val path = Path()
-    val shared = typesetter?.takeIf { Looper.myLooper() == Looper.getMainLooper() }
     if (shared == null) paint.getTextPath(content, 0, content.length, 0f, 0f, path)
     else metrics[0] = shared.outline(content, name, size, weight, italic, letterSpacing, settings, path)
     return if (Build.VERSION.SDK_INT >= 34) iterate(path) else approximate(path)
   }
 
-  private fun paint(family: String, size: Float, weight: Int, italic: Boolean, letterSpacing: Float, features: String): TextPaint {
-    val shared = typesetter?.takeIf { Looper.myLooper() == Looper.getMainLooper() }
+  private fun paint(
+    shared: Typesetter?,
+    family: String,
+    size: Float,
+    weight: Int,
+    italic: Boolean,
+    letterSpacing: Float,
+    features: String,
+  ): TextPaint {
     val base = shared?.paint(family, size, weight, italic, letterSpacing, 0, features)
     return TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
       if (base != null) set(base)

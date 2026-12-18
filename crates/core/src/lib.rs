@@ -1737,6 +1737,10 @@ impl Core {
         self.env
     }
 
+    pub fn enter(&self) {
+        device::set_env(&self.env);
+    }
+
     pub fn apply(&mut self, words: &[u32], strings: &[String]) -> Result<(), OpError> {
         let text = |index: u32| {
             strings

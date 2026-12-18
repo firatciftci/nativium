@@ -70,13 +70,16 @@ final class Answer<Value>: @unchecked Sendable {
   public private(set) var url: URL?
 
   private var coreSide = CoreSide()
-  private let drawText = TextEngine()
+  let drawText = TextEngine()
   private let fonts: FontLoader
   private let stores: [Storage]
   let data: DataStore
-  private let name =
-    UserDefaults.standard.string(forKey: "nativiumDevice") ?? ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]
-    ?? UIDevice.current.name
+  private var name: String {
+    let device =
+      UserDefaults.standard.string(forKey: "nativiumDevice") ?? ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]
+      ?? UIDevice.current.name
+    return windowId == "main" ? device : "\(device) \(windowId)"
+  }
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
   private let grip = ResizeGrip()
@@ -157,7 +160,7 @@ final class Answer<Value>: @unchecked Sendable {
     coreSide.text.thread = SNEngine.javaScriptThread
     coreSide.text.want = { [weak self] face in DispatchQueue.main.async { self?.want(face) } }
     drawText.want = { [weak self] face in self?.want(face) }
-    CanvasText.install(coreSide.text, drawing: drawText)
+    CanvasText.install()
     fonts.local = { [weak self] url in self?.bundled(url) }
     transport.local = { [weak self] url, method in self?.route(url, method: method) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
@@ -334,7 +337,6 @@ final class Answer<Value>: @unchecked Sendable {
     coreSide = CoreSide()
     coreSide.text.thread = SNEngine.javaScriptThread
     coreSide.text.want = { [weak self] face in DispatchQueue.main.async { self?.want(face) } }
-    CanvasText.install(coreSide.text, drawing: drawText)
     core = sn_core_new(Unmanaged.passUnretained(coreSide.text).toOpaque(), measure, carets)
     AppleColors.apply(to: core)
     engine = makeEngine()
@@ -610,8 +612,8 @@ final class Answer<Value>: @unchecked Sendable {
       backgroundColor = UIColor(snColor: canvas)
       let blend = { (top: Float, bottom: Float) in top * canvas.a + bottom * (1 - canvas.a) }
       let isDark = SnColor(r: blend(canvas.r, base.r), g: blend(canvas.g, base.g), b: blend(canvas.b, base.b), a: 1).luminance <= 0.5
-      if CanvasTone.isDark != isDark {
-        CanvasTone.isDark = isDark
+      if let controller = window?.rootViewController as? NativiumHostController, controller.isCanvasDark != isDark {
+        controller.isCanvasDark = isDark
         window?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
       }
     }

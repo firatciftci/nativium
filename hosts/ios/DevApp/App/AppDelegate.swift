@@ -25,7 +25,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   private static let serverKey = "nativiumServer"
 
   var window: UIWindow?
-  private var session: HubSessions?
+  private var sessions: Array<HubSessions> = []
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let scene = scene as? UIWindowScene else { return }
@@ -61,7 +61,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
   private func open(_ server: URL, in window: UIWindow) {
     UserDefaults.standard.set(server.absoluteString, forKey: Self.serverKey)
-    session?.stop()
+    for session in sessions { session.stop() }
     var origin = URLComponents()
     origin.scheme = server.scheme
     origin.host = server.host
@@ -69,17 +69,53 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let name = origin.string ?? server.absoluteString
     origin.path = "/"
     let base = origin.url
-    let make = { (url: URL) in NativiumView(origin: name, baseURL: base, url: url) }
-    let view = make(server)
-    let controller = NativiumHostController()
-    controller.view = view
-    let dev = HubSessions(server: server, controller: controller, make: make) { session in
-      let (client, response) = try await session.data(from: server.appending(path: "__nativium/client.js"))
-      guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-      return (client, "nativium-client.js")
+    let count = UserDefaults.standard.integer(forKey: "nativiumWindows")
+    let ids = count > 1 ? (1...count).map(String.init) : ["main"]
+    let panes = ids.map { id in
+      let make = { (url: URL) in NativiumView(origin: name, baseURL: base, url: url, window: id) }
+      let view = make(server)
+      let controller = NativiumHostController()
+      controller.view = view
+      let dev = HubSessions(server: server, controller: controller, make: make) { session in
+        let (client, response) = try await session.data(from: server.appending(path: "__nativium/client.js"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return (client, "nativium-client.js")
+      }
+      return (controller: controller, view: view, dev: dev)
     }
-    window.rootViewController = controller
-    session = dev
-    dev.start(view)
+    window.rootViewController = panes.count == 1 ? panes[0].controller : SplitController(panes: panes.map(\.controller))
+    sessions = panes.map(\.dev)
+    for pane in panes { pane.dev.start(pane.view) }
+  }
+}
+
+final class SplitController: UIViewController {
+  private let panes: Array<UIViewController>
+
+  init(panes: Array<UIViewController>) {
+    self.panes = panes
+    super.init(nibName: nil, bundle: nil)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    for pane in panes {
+      addChild(pane)
+      pane.didMove(toParent: self)
+    }
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    let width = view.bounds.width / CGFloat(panes.count)
+    for (index, pane) in panes.enumerated() {
+      if pane.view.superview !== view { view.addSubview(pane.view) }
+      pane.view.frame = CGRect(x: width * CGFloat(index), y: 0, width: width, height: view.bounds.height)
+    }
   }
 }

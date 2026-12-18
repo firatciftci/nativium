@@ -5,6 +5,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.ViewGroup
+import android.widget.LinearLayout
 import androidx.activity.ComponentActivity
 import dev.nativium.AuthSessions
 import dev.nativium.Clients
@@ -31,18 +33,21 @@ class DevActivity : ComponentActivity() {
   private val prerenders = Prerenders(this, ::create, ::boot, ::discard, ::load)
   private var generation = 0
   private var failures = 0
+  private var windows = 1
+  private val panes = ArrayList<NativiumView>()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     server = serverOf(intent) ?: remembered() ?: "http://localhost:5173".toHttpUrl()
     remember(server)
     DeviceName.take(intent)
+    windows = intent.getIntExtra(WINDOWS_KEY, 1)
     load(null)
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    if (AuthSessions.take(intent)) return
+    if (AuthSessions.take(this, intent)) return
     val next = serverOf(intent) ?: return
     DeviceName.take(intent)
     server = next
@@ -67,12 +72,12 @@ class DevActivity : ComponentActivity() {
 
   override fun onPause() {
     super.onPause()
-    AuthSessions.paused()
+    AuthSessions.paused(this)
   }
 
   override fun onResume() {
     super.onResume()
-    AuthSessions.resumed()
+    AuthSessions.resumed(this)
   }
 
   override fun onDestroy() {
@@ -80,6 +85,7 @@ class DevActivity : ComponentActivity() {
     main.removeCallbacksAndMessages(null)
     prerenders.cancelAll()
     prerenders.active?.let(::discard)
+    panes.forEach(::discard)
     super.onDestroy()
   }
 
@@ -108,15 +114,21 @@ class DevActivity : ComponentActivity() {
     prerenders.cancelAll()
     val target = url ?: prerenders.active?.url ?: server.toString()
     fetch { source, reason ->
-      onMain(current) { if (source == null) retry(reason) else start(target, source) }
+      onMain(current) {
+        when {
+          source == null -> retry(reason)
+          windows > 1 -> split(target, source)
+          else -> start(target, source)
+        }
+      }
     }
   }
 
-  private fun create(url: String): NativiumView {
+  private fun create(url: String, window: String = "main"): NativiumView {
     val current = generation
     val previous = prerenders.active
     val origin = "${server.scheme}://${server.host}:${server.port}"
-    val next = NativiumView(this, origin, "$origin/", url)
+    val next = NativiumView(this, origin, "$origin/", url, null, window)
     next.preferredDark = previous?.preferredDark
     next.preferredFontScale = previous?.preferredFontScale
     val connection =
@@ -124,7 +136,7 @@ class DevActivity : ComponentActivity() {
         http,
         server,
         onMessage = next::receive,
-        onDrop = { reason -> onMain(current) { if (next === prerenders.active) retry(reason) } },
+        onDrop = { reason -> onMain(current) { if (next === prerenders.active || next in panes) retry(reason) } },
         onOpen = { failures = 0 },
         onInspect = next::inspect,
       )
@@ -155,6 +167,19 @@ class DevActivity : ComponentActivity() {
     next.evaluate(source, server.resolve(CLIENT_PATH).toString())
   }
 
+  private fun split(url: String, source: String) {
+    panes.forEach(::discard)
+    panes.clear()
+    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    for (index in 1..windows) {
+      val pane = create(url, index.toString())
+      panes.add(pane)
+      row.addView(pane, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+    }
+    setContentView(row)
+    for (pane in panes) pane.evaluate(source, server.resolve(CLIENT_PATH).toString())
+  }
+
   private fun retry(reason: String) {
     val delay = (BACKOFF shl failures.coerceAtMost(4)).coerceAtMost(MAX_BACKOFF)
     failures++
@@ -173,5 +198,6 @@ class DevActivity : ComponentActivity() {
     const val BACKOFF = 250L
     const val MAX_BACKOFF = 4000L
     const val SERVER_KEY = "nativiumServer"
+    const val WINDOWS_KEY = "nativiumWindows"
   }
 }

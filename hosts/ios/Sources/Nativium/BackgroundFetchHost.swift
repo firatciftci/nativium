@@ -61,7 +61,7 @@ final class BackgroundFetches: NSObject, URLSessionDownloadDelegate, URLSessionD
   private var records: [String: FetchRecord] = [:]
   private var inFlight: [String: [Int: Double]] = [:]
   private var lastEmit: [String: Date] = [:]
-  private var listener: (@Sendable (BackgroundFetchState) -> Void)?
+  private let listeners = Listeners<BackgroundFetchState>(isQueued: false)
   private var finishers: [() -> Void] = []
   private var wakes: SyncWakes?
   private var isLoaded = false
@@ -109,10 +109,7 @@ final class BackgroundFetches: NSObject, URLSessionDownloadDelegate, URLSessionD
   }
 
   private func emit(_ state: BackgroundFetchState) {
-    lock.lock()
-    let current = listener
-    lock.unlock()
-    current?(state)
+    listeners.broadcast(state)
   }
 
   private func mutate(_ key: String, _ change: (inout FetchRecord) -> Void) -> FetchRecord? {
@@ -136,11 +133,9 @@ final class BackgroundFetches: NSObject, URLSessionDownloadDelegate, URLSessionD
     _ = session
   }
 
-  func listen(_ next: (@Sendable (BackgroundFetchState) -> Void)?) {
+  func listen(_ owner: AnyObject, _ next: (@Sendable (BackgroundFetchState) -> Void)?) {
     loadIfNeeded()
-    lock.lock()
-    listener = next
-    lock.unlock()
+    listeners.listen(owner, next)
     _ = session
   }
 
@@ -378,7 +373,7 @@ final class BackgroundFetches: NSObject, URLSessionDownloadDelegate, URLSessionD
 
 final class BackgroundFetchHost: SnBackgroundFetchSpec {
   isolated deinit {
-    BackgroundFetches.shared.listen(nil)
+    BackgroundFetches.shared.listen(self, nil)
   }
 
   @concurrent func start(job: BackgroundFetchJob) async throws {
@@ -408,8 +403,8 @@ final class BackgroundFetchHost: SnBackgroundFetchSpec {
   func observe(_ member: SnBackgroundFetchObservable, active: Bool) {
     switch member {
     case .progressed:
-      guard active else { return BackgroundFetches.shared.listen(nil) }
-      BackgroundFetches.shared.listen { [weak self] state in
+      guard active else { return BackgroundFetches.shared.listen(self, nil) }
+      BackgroundFetches.shared.listen(self) { [weak self] state in
         Task { @MainActor in self?.emitProgressed(state) }
       }
     case .clicked:

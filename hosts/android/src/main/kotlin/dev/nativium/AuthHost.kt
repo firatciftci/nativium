@@ -1,5 +1,6 @@
 package dev.nativium
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -21,38 +22,37 @@ public object AuthSessions {
     var wasPaused = false
   }
 
-  private var pending: Pending? = null
+  private val pending = HashMap<Int, Pending>()
 
-  internal fun begin(callback: String, isTab: Boolean): CompletableDeferred<String> {
-    finish("")
-    return Pending(callback, isTab).also { pending = it }.result
+  internal fun begin(activity: Activity, callback: String, isTab: Boolean): CompletableDeferred<String> {
+    finish(activity, "")
+    return Pending(callback, isTab).also { pending[activity.taskId] = it }.result
   }
 
-  internal fun finish(value: String, result: CompletableDeferred<String>? = null) {
-    val current = pending ?: return
+  internal fun finish(activity: Activity, value: String, result: CompletableDeferred<String>? = null) {
+    val current = pending[activity.taskId] ?: return
     if (result != null && result !== current.result) return
-    pending = null
+    pending.remove(activity.taskId)
     current.result.complete(value)
   }
 
-  public fun take(intent: Intent?): Boolean {
-    val current = pending ?: return false
+  public fun take(activity: Activity, intent: Intent?): Boolean {
+    val current = pending[activity.taskId] ?: return false
     val uri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return false
     if (!matches(uri, current.callback)) return false
-    finish(uri.toString())
+    finish(activity, uri.toString())
     return true
   }
 
-  internal val isPending: Boolean
-    get() = pending != null
+  internal fun isPending(activity: Activity): Boolean = activity.taskId in pending
 
-  public fun paused() {
-    pending?.wasPaused = true
+  public fun paused(activity: Activity) {
+    pending[activity.taskId]?.wasPaused = true
   }
 
-  public fun resumed() {
-    val current = pending ?: return
-    if (!current.isTab && current.wasPaused) finish("")
+  public fun resumed(activity: Activity) {
+    val current = pending[activity.taskId] ?: return
+    if (!current.isTab && current.wasPaused) finish(activity, "")
   }
 
   private fun matches(uri: Uri, callback: String): Boolean {
@@ -76,16 +76,16 @@ internal class AuthHost : SnAuthSpec() {
         val target = Uri.parse(url)
         val provider = CustomTabsClient.getPackageName(host, null)
         val isTab = provider != null && CustomTabsClient.isAuthTabSupported(host, provider)
-        val result = AuthSessions.begin(callback, isTab)
+        val result = AuthSessions.begin(host, callback, isTab)
         if (!isTab) {
-          runCatching { CustomTabsIntent.Builder().build().launchUrl(host, target) }.onFailure { AuthSessions.finish("", result) }
+          runCatching { CustomTabsIntent.Builder().build().launchUrl(host, target) }.onFailure { AuthSessions.finish(host, "", result) }
           return@withContext result
         }
         lateinit var launcher: ActivityResultLauncher<Intent>
         launcher =
           host.activityResultRegistry.register("nativium.auth.${UUID.randomUUID()}", AuthTabResult) { uri ->
             launcher.unregister()
-            AuthSessions.finish(uri?.toString() ?: "", result)
+            AuthSessions.finish(host, uri?.toString() ?: "", result)
           }
         val intent = AuthTabIntent.Builder().build()
         if (callback.endsWith(":")) {
@@ -102,9 +102,9 @@ internal class AuthHost : SnAuthSpec() {
   override fun scheme(): String = "${context.packageName.lowercase()}.auth"
 
   override fun cancel() {
-    if (!AuthSessions.isPending) return
-    AuthSessions.finish("")
     val host = activity ?: return
+    if (!AuthSessions.isPending(host)) return
+    AuthSessions.finish(host, "")
     host.runOnUiThread {
       host.startActivity(Intent(host, host.javaClass).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
     }

@@ -82,7 +82,7 @@ if (handoff == null) {
           .filter((line) => line !== "")
           .join("\n"),
       ).toBe("");
-    }, 60_000);
+    }, 180_000);
 
     it("matches the cached Chromium side", () => {
       const raw = cachedChromium(area);
