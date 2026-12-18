@@ -305,6 +305,7 @@ export default antfu(
   {
     files: [
       "packages/create/template/**",
+      "packages/cli/test/build-cases.ts",
       "packages/cli/test/frameworks/*.ts",
       "packages/core/test/fixtures/workers/spec.ts",
       "packages/core/test/fixtures/workers/storage.ts",

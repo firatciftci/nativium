@@ -105,160 +105,169 @@ const generatedCrypto = path.join(scratch, "nativium_crypto.h");
 const schema = path.join(scratch, "schema.json");
 const started = performance.now();
 const isMacPart = process.env.NATIVIUM_FAST_PART === "mac";
-const results = await Promise.all([
-  (async () => {
-    if (isMacPart) return true;
-    const steps = await Promise.all([
-      didPassInOrder([
-        {
-          name: "header",
-          command: "cbindgen",
-          args: [
-            "--config",
-            "crates/core/cbindgen.toml",
-            "--crate",
-            "nativium-core",
-            "--output",
-            generated,
-            "crates/core",
-          ],
-        },
-        {
-          name: "header matches",
-          command: "git",
-          args: [
-            "diff",
-            "--no-index",
-            "--exit-code",
-            "crates/core/include/nativium.h",
-            generated,
-          ],
-        },
-        {
-          name: "crypto header",
-          command: "cbindgen",
-          args: [
-            "--config",
-            "crates/crypto/cbindgen.toml",
-            "--crate",
-            "nativium-crypto",
-            "--output",
-            generatedCrypto,
-            "crates/crypto",
-          ],
-        },
-        {
-          name: "crypto header matches",
-          command: "git",
-          args: [
-            "diff",
-            "--no-index",
-            "--exit-code",
-            "crates/core/include/nativium_crypto.h",
-            generatedCrypto,
-          ],
-        },
-      ]),
-      didPassInOrder([
-        {
-          name: "schema",
-          command: "node",
-          args: ["scripts/schema.ts", schema],
-        },
-        {
-          name: "schema matches",
-          command: "git",
-          args: [
-            "diff",
-            "--no-index",
-            "--exit-code",
-            "packages/vite/schema.json",
-            schema,
-          ],
-        },
-      ]),
-      didPass({
-        name: "exclusions",
-        command: "node",
-        args: ["scripts/exclusions.ts"],
-        summary: (output) => output.trim(),
-      }),
-      didPass({
-        name: "gl glue",
-        command: "node",
-        args: ["scripts/gpu/generate-gl.ts", "--check"],
-        limit: 300,
-      }),
-    ]);
-    return steps.every(Boolean);
-  })(),
-  (async () => {
-    const isReady = await didPassInOrder([
-      {
-        name: "build:node",
-        command: "node",
-        args: ["scripts/build-node.ts"],
-        limit: 900,
-      },
-      {
-        name: "kit sync",
-        command: "pnpm",
-        args: ["--filter", "kit", "exec", "svelte-kit", "sync"],
-      },
-      {
-        name: "wpt checkouts",
-        command: "node",
-        args: ["scripts/wpt.ts"],
-        limit: 600,
-      },
-    ]);
-    const done = await Promise.all([
-      isReady &&
-        (isMacPart ||
+const hasToolchain = await didPass({
+  name: "toolchain",
+  command: "rustc",
+  args: ["-V"],
+  limit: 900,
+  summary: (output) => output.trim(),
+});
+const results = hasToolchain
+  ? await Promise.all([
+      (async () => {
+        if (isMacPart) return true;
+        const steps = await Promise.all([
+          didPassInOrder([
+            {
+              name: "header",
+              command: "cbindgen",
+              args: [
+                "--config",
+                "crates/core/cbindgen.toml",
+                "--crate",
+                "nativium-core",
+                "--output",
+                generated,
+                "crates/core",
+              ],
+            },
+            {
+              name: "header matches",
+              command: "git",
+              args: [
+                "diff",
+                "--no-index",
+                "--exit-code",
+                "crates/core/include/nativium.h",
+                generated,
+              ],
+            },
+            {
+              name: "crypto header",
+              command: "cbindgen",
+              args: [
+                "--config",
+                "crates/crypto/cbindgen.toml",
+                "--crate",
+                "nativium-crypto",
+                "--output",
+                generatedCrypto,
+                "crates/crypto",
+              ],
+            },
+            {
+              name: "crypto header matches",
+              command: "git",
+              args: [
+                "diff",
+                "--no-index",
+                "--exit-code",
+                "crates/core/include/nativium_crypto.h",
+                generatedCrypto,
+              ],
+            },
+          ]),
+          didPassInOrder([
+            {
+              name: "schema",
+              command: "node",
+              args: ["scripts/schema.ts", schema],
+            },
+            {
+              name: "schema matches",
+              command: "git",
+              args: [
+                "diff",
+                "--no-index",
+                "--exit-code",
+                "packages/vite/schema.json",
+                schema,
+              ],
+            },
+          ]),
           didPass({
-            name: "check",
+            name: "exclusions",
+            command: "node",
+            args: ["scripts/exclusions.ts"],
+            summary: (output) => output.trim(),
+          }),
+          didPass({
+            name: "gl glue",
+            command: "node",
+            args: ["scripts/gpu/generate-gl.ts", "--check"],
+            limit: 300,
+          }),
+        ]);
+        return steps.every(Boolean);
+      })(),
+      (async () => {
+        const isReady = await didPassInOrder([
+          {
+            name: "build:node",
+            command: "node",
+            args: ["scripts/build-node.ts"],
+            limit: 900,
+          },
+          {
+            name: "kit sync",
             command: "pnpm",
-            args: ["run", "check"],
+            args: ["--filter", "kit", "exec", "svelte-kit", "sync"],
+          },
+          {
+            name: "wpt checkouts",
+            command: "node",
+            args: ["scripts/wpt.ts"],
             limit: 600,
-          })),
-      isReady &&
-        didPass({
-          name: "vitest",
-          command: "node",
-          args: ["scripts/test-cache.ts"],
-          limit: 900,
-          summary: vitestSummary,
-        }),
-      isMacPart ||
-        didPassInOrder([
-          {
-            name: "clippy",
-            command: "cargo",
-            args: [
-              "clippy",
-              "--workspace",
-              "--all-targets",
-              "--",
-              "-D",
-              "warnings",
-            ],
-            limit: 900,
           },
-          {
-            name: "cargo test",
-            command: "cargo",
-            args: ["test", "--workspace", "--all-targets"],
-            limit: 900,
-            summary: cargoSummary,
-          },
-        ]),
-    ]);
-    return done.every(Boolean);
-  })(),
-]);
+        ]);
+        const done = await Promise.all([
+          isReady &&
+            (isMacPart ||
+              didPass({
+                name: "check",
+                command: "pnpm",
+                args: ["run", "check"],
+                limit: 600,
+              })),
+          isReady &&
+            didPass({
+              name: "vitest",
+              command: "node",
+              args: ["scripts/test-cache.ts"],
+              limit: 900,
+              summary: vitestSummary,
+            }),
+          isMacPart ||
+            didPassInOrder([
+              {
+                name: "clippy",
+                command: "cargo",
+                args: [
+                  "clippy",
+                  "--workspace",
+                  "--all-targets",
+                  "--",
+                  "-D",
+                  "warnings",
+                ],
+                limit: 900,
+              },
+              {
+                name: "cargo test",
+                command: "cargo",
+                args: ["test", "--workspace", "--all-targets"],
+                limit: 900,
+                summary: cargoSummary,
+              },
+            ]),
+        ]);
+        return done.every(Boolean);
+      })(),
+    ])
+  : [];
 rmSync(scratch, { recursive: true, force: true });
 for (const failure of failures) process.stderr.write(`${failure}\n`);
 process.stdout.write(
   `fast ${((performance.now() - started) / 1000).toFixed(1)} s\n`,
 );
-process.exitCode = results.every(Boolean) ? 0 : 1;
+process.exitCode = hasToolchain && results.every(Boolean) ? 0 : 1;

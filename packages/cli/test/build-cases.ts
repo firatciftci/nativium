@@ -13,16 +13,20 @@ import {
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { expect, it, vi } from "vitest";
+import { expect, vi } from "vitest";
 import {
   bundleApp,
   compile,
   hermesc,
   idSegment,
 } from "nativium/internal/build";
+import { shardedIt } from "../../core/test/shard.ts";
 import { releaseBuild, releaseCopy } from "./frameworks/release.ts";
 import { updateKey } from "./update-key.ts";
+
+const it = shardedIt(3);
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
 const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));

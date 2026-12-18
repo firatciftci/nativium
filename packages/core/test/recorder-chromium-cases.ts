@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { afterAll, describe, expect, inject, it } from "vitest";
+import { afterAll, describe, expect, inject } from "vitest";
 import { installWindow } from "#dom/window";
 import { headlessRecorder } from "#headless-recorder";
 import { headlessTracks, trackBinding } from "#headless-tracks";
@@ -19,6 +19,9 @@ import {
   TYPES,
   wait,
 } from "./fixtures/recorder/probes.ts";
+import { shardedIt } from "./shard.ts";
+
+const it = shardedIt(3);
 
 installWindow();
 Reflect.set(globalThis, "__nativium", {
@@ -99,7 +102,7 @@ describe("mediaRecorder against Chromium", { timeout: 60_000 }, () => {
     expect(await slices()).toEqual(await page.evaluate(slices));
   });
 
-  it.each([
+  const recordings: Array<[string, number | null]> = [
     ["video/webm", null],
     ["video/webm", 200],
     ["video/webm;codecs=vp9,opus", null],
@@ -109,9 +112,9 @@ describe("mediaRecorder against Chromium", { timeout: 60_000 }, () => {
     ["video/mp4", 200],
     ["video/mp4;codecs=avc1,mp4a.40.2", null],
     ["video/mp4;codecs=av01,opus", 200],
-  ])(
-    "records %s (slice %s) that Chromium plays",
-    async (mimeType, timeslice) => {
+  ];
+  for (const [mimeType, timeslice] of recordings)
+    it(`records ${mimeType} (slice ${String(timeslice)}) that Chromium plays`, async () => {
       const ours = await recordBytes([mimeType, timeslice]);
       const theirs = await page.evaluate(recordBytes, [
         mimeType,
@@ -120,6 +123,5 @@ describe("mediaRecorder against Chromium", { timeout: 60_000 }, () => {
       expect(await page.evaluate(playBytes, [ours, mimeType] as const)).toEqual(
         await page.evaluate(playBytes, [theirs, mimeType] as const),
       );
-    },
-  );
+    });
 });

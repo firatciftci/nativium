@@ -3,8 +3,8 @@ import os from "node:os";
 import process from "node:process";
 
 const PARTS = {
-  mac: { beside: 1000, worker: 600 },
-  linux: { beside: 3000, worker: 1200 },
+  mac: { beside: 1000, worker: 1150 },
+  linux: { beside: 5800, worker: 700 },
 };
 
 export function heavyCapacity(): number {
@@ -17,9 +17,11 @@ export function fastBudget(
   capacity: number,
   requested: number,
   part: keyof typeof PARTS,
+  isGate: boolean,
 ): { workers: number; budget: number } {
   const { beside, worker } = PARTS[part];
-  const fitting = Math.floor((capacity / 2 - beside) / worker);
+  const share = isGate ? capacity : capacity / 2;
+  const fitting = Math.floor((share - beside) / worker);
   const workers = Math.max(1, Math.min(requested, fitting));
   return { workers, budget: beside + workers * worker };
 }
@@ -29,6 +31,7 @@ if (import.meta.main) {
     heavyCapacity(),
     Number(process.env.NATIVIUM_TEST_WORKERS ?? os.availableParallelism() - 1),
     process.env.NATIVIUM_FAST_PART === "mac" ? "mac" : "linux",
+    process.env.NATIVIUM_FAST_GATE === "1",
   );
   const child = spawn(
     process.execPath,

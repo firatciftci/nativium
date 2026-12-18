@@ -24,7 +24,7 @@ export type Stored = {
 };
 
 export const VOLATILE =
-  /^(?:VITEST|NATIVIUM_TEST_|NATIVIUM_FAST_PART$|SSH_|SN_HEAVY_HOLDER$|TERM_SESSION_ID$|SHLVL$|_$|OLDPWD$)/;
+  /^(?:VITEST|NATIVIUM_TEST_|NATIVIUM_FAST_|SSH_|SN_HEAVY_HOLDER$|TERM_SESSION_ID$|SHLVL$|_$|OLDPWD$)/;
 const VERSION = 3;
 const KEPT = 16;
 const REQUIRED = ["env:platform", "read:pnpm-lock.yaml"];

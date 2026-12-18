@@ -106,6 +106,7 @@ const hermes = path.join(home, ".cache/nativium/hermes");
 const openFile = fs.openSync;
 const writeFile = fs.writeSync;
 const realpath = fs.realpathSync;
+const canonical = fs.realpathSync.native;
 const hasFile = fs.existsSync;
 const seen = new Set<string>();
 const state = { file: process.env.NATIVIUM_TEST_TRACE_FILE ?? "", fd: -1 };
@@ -188,6 +189,11 @@ function outside(target: unknown): string | undefined {
   const file = path.resolve(
     given.startsWith("file:") ? fileURLToPath(given) : given,
   );
+  let real = file;
+  try {
+    real = canonical(file);
+  } catch {}
+  if (real !== file) return inside(real) ?? outside(real);
   if (hasNodeModules(file)) return undefined;
   return UNTRACKED.some(
     (prefix) => file === prefix || file.startsWith(`${prefix}${path.sep}`),

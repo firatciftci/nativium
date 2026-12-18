@@ -70,10 +70,18 @@ it.skipIf(!isReady).for(cases)(
   async (name) => {
     const bundle = webrtcBundle(name);
     const page = await webrtcPage(browser, context);
-    const expected = await page.evaluate<WptResult>(bundle);
-    await page.close();
+    const inChromium = page.evaluate<WptResult>(bundle);
     grantActivation();
-    const actual = (await vm.runInThisContext(bundle)) as WptResult;
+    let results: [WptResult, WptResult];
+    try {
+      results = await Promise.all([
+        inChromium,
+        vm.runInThisContext(bundle) as Promise<WptResult>,
+      ]);
+    } finally {
+      await page.close();
+    }
+    const [expected, actual] = results;
     const differences = wptDifferences(actual, expected).filter(
       (line) => !isKnownDifference(line),
     );

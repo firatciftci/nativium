@@ -43,10 +43,11 @@ const GLOBAL = [
 const MAC = [
   "tools/oracle/**",
   "**/*-chromium.test.ts",
+  "**/*-chromium.*.test.ts",
   "packages/core/test/editing.test.ts",
   "packages/core/test/editor.test.ts",
   "packages/core/test/dom.test.ts",
-  "packages/cli/test/build.test.ts",
+  "packages/cli/test/build.*.test.ts",
   "packages/cli/test/head.test.ts",
   "packages/cli/test/computed-worker.test.ts",
   "packages/cli/test/discard.test.ts",

@@ -49,8 +49,7 @@ it.skipIf(!isReady).for(cases)(
   async (name) => {
     const bundle = webrtcBundle(name);
     const page = await webrtcPage(browser, context);
-    const expected = await page.evaluate<WptResult>(bundle);
-    await page.close();
+    const inChromium = page.evaluate<WptResult>(bundle);
     const app = launch(Counter, { url: "https://localhost/" });
     Reflect.set(globalThis, "__nativium", {
       webrtc: headlessWebRTC,
@@ -68,7 +67,16 @@ it.skipIf(!isReady).for(cases)(
       if (/^[A-Z]/.test(key) && !WORKER_ONLY.has(key))
         Reflect.set(globalThis, key, value);
     try {
-      const actual = (await evaluate(bundle)) as WptResult;
+      let results: [WptResult, WptResult];
+      try {
+        results = await Promise.all([
+          inChromium,
+          evaluate(bundle) as Promise<WptResult>,
+        ]);
+      } finally {
+        await page.close();
+      }
+      const [expected, actual] = results;
       const differences = wptDifferences(actual, expected).filter(
         (line) => !isKnownDifference(line),
       );

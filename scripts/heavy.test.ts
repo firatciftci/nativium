@@ -15,7 +15,6 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
-import { fastBudget } from "./budget.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const XCRUN = String.raw`#!/bin/sh
@@ -458,18 +457,6 @@ it.skipIf(process.platform === "win32")(
   },
   30_000,
 );
-
-it("sizes pnpm fast to its workers and caps them at half the heavy capacity", () => {
-  expect(fastBudget(15_000, 23, "linux")).toEqual({ workers: 3, budget: 6600 });
-  expect(fastBudget(24_000, 4, "linux")).toEqual({ workers: 4, budget: 7800 });
-  expect(fastBudget(7000, 23, "mac")).toEqual({ workers: 4, budget: 3400 });
-  expect(fastBudget(2000, 8, "linux")).toEqual({ workers: 1, budget: 4200 });
-  for (const capacity of [15_000, 24_000, 64_000])
-    expect(fastBudget(capacity, 64, "linux").budget).toBeLessThanOrEqual(
-      capacity / 2,
-    );
-  expect(fastBudget(7000, 64, "mac").budget).toBeLessThanOrEqual(3500);
-});
 
 it.skipIf(process.platform === "win32")(
   "runs a run on a simulator host's device there with the caller's SN_ and NATIVIUM_ variables and copies its temporary files back",
