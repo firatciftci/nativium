@@ -77,6 +77,7 @@ private struct WebKey: Hashable {
 final class TextEngine {
   var want: (WebFace) -> Void = { _ in }
   var scale: CGFloat = 1
+  var thread = Thread.main
   var contentSize = UIContentSizeCategory.large {
     didSet {
       guard contentSize != oldValue else { return }

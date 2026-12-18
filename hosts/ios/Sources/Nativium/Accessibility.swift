@@ -559,9 +559,10 @@ struct AXTableGrid {
 
 @MainActor
 final class Accessibility {
-  private let core: () -> OpaquePointer
   private let commit: () -> Void
   private let engine: () -> SNEngine?
+  private let later: (@escaping @Sendable (OpaquePointer) -> Void) -> Void
+  private let find: (UInt32, String, Bool) -> UInt32
   private let control: (UInt32) -> (any TextControl)?
   private let keep: (Set<UInt32>) -> Void
   private let embedded: (UInt32) -> UIView?
@@ -592,13 +593,16 @@ final class Accessibility {
   var isForced = false
 
   init(
-    core: @escaping () -> OpaquePointer, commit: @escaping () -> Void, engine: @escaping () -> SNEngine?,
+    commit: @escaping () -> Void, engine: @escaping () -> SNEngine?,
+    later: @escaping (@escaping @Sendable (OpaquePointer) -> Void) -> Void,
+    find: @escaping (UInt32, String, Bool) -> UInt32,
     control: @escaping (UInt32) -> (any TextControl)?, keep: @escaping (Set<UInt32>) -> Void,
     embedded: @escaping (UInt32) -> UIView?, container: @escaping (UInt32) -> UIView?
   ) {
-    self.core = core
     self.commit = commit
     self.engine = engine
+    self.later = later
+    self.find = find
     self.control = control
     self.keep = keep
     self.embedded = embedded
@@ -622,7 +626,7 @@ final class Accessibility {
     linkedImages = []
     editedLinks = []
     pending = []
-    sn_core_set_reader(core(), true)
+    later { core in sn_core_set_reader(core, true) }
     commit()
   }
 
@@ -633,7 +637,7 @@ final class Accessibility {
 
   func deactivate() {
     isActive = false
-    sn_core_set_reader(core(), false)
+    later { core in sn_core_set_reader(core, false) }
     pending = []
     keep([])
     items = [:]
@@ -841,11 +845,8 @@ final class Accessibility {
   private func search(from start: UInt32, key: String, forward: Bool) -> NSObjectProtocol? {
     let origin = (target(start) as? NSObject).map(nodeID) ?? start
     var from = start
-    var key = key
     while true {
-      let found = key.withUTF8 { bytes in
-        sn_core_a11y_find(core(), from, SnStr(ptr: bytes.baseAddress, len: bytes.count), forward)
-      }
+      let found = find(from, key, forward)
       guard found != 0 else { return nil }
       if let element = target(found) as? NSObject, nodeID(element) != origin { return element }
       from = found

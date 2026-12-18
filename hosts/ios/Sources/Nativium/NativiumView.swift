@@ -35,6 +35,43 @@ private let measureView: SnMeasureView = {
   return true
 }
 
+final class CoreSide: @unchecked Sendable {
+  let text = TextEngine()
+  private var fontGeneration = UInt32(0)
+  private let lock = NSLock()
+  private var shown: Array<WebFace>?
+  private var produced = 0.0
+
+  func produce(_ core: OpaquePointer) -> OpaquePointer? {
+    let start = CACurrentMediaTime()
+    syncFonts(core)
+    let commit = sn_core_commit(core, true, true)
+    lock.withLock { produced = CACurrentMediaTime() - start }
+    return commit
+  }
+
+  func syncFonts(_ core: OpaquePointer) {
+    let faces = sn_core_font_faces(core)
+    guard faces.generation != fontGeneration else { return }
+    fontGeneration = faces.generation
+    text.show(UnsafeBufferPointer(start: faces.faces, count: faces.count).map(WebFace.init))
+    sn_core_invalidate_fonts(core)
+    let all = text.all
+    lock.withLock { shown = all }
+  }
+
+  func taken() -> (faces: Array<WebFace>?, seconds: Double) {
+    lock.withLock {
+      defer { shown = nil }
+      return (shown, produced)
+    }
+  }
+}
+
+final class Answer<Value>: @unchecked Sendable {
+  var value: Value?
+}
+
 @MainActor
 @_spi(Dev) public final class NativiumView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate,
   UIGestureRecognizerDelegate
@@ -48,9 +85,9 @@ private let measureView: SnMeasureView = {
   let files: URL?
   public private(set) var url: URL?
 
-  private let textEngine = TextEngine()
+  private var coreSide = CoreSide()
+  private let drawText = TextEngine()
   private let fonts: FontLoader
-  private var fontGeneration = UInt32(0)
   private let stores: [Storage]
   let data: DataStore
   private let name =
@@ -70,8 +107,15 @@ private let measureView: SnMeasureView = {
   private var renderer: Renderer!
   private let modules = NativeModules()
   private(set) lazy var accessibility = Accessibility(
-    core: { [unowned self] in core }, commit: { [unowned self] in if isEvaluated { render() } },
+    commit: { [unowned self] in if isEvaluated { render() } },
     engine: { [unowned self] in engine },
+    later: { [unowned self] in later($0) },
+    find: { [unowned self] from, key, forward in
+      run { core in
+        var name = key
+        return name.withUTF8 { sn_core_a11y_find(core, from, SnStr(ptr: $0.baseAddress, len: $0.count), forward) }
+      } ?? 0
+    },
     control: { [unowned self] in renderer.view($0)?.control },
     keep: { [unowned self] in renderer.keep($0) },
     embedded: { [unowned self] in embedded($0) },
@@ -115,19 +159,20 @@ private let measureView: SnMeasureView = {
     self.url = url ?? baseURL
     self.files = files
     fonts = FontLoader(base: baseURL)
-    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
+    core = sn_core_new(Unmanaged.passUnretained(coreSide.text).toOpaque(), measure, carets)
     super.init(frame: .zero)
     sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     AppleColors.apply(to: core)
-    textEngine.want = { [weak self] face in self?.want(face) }
-    CanvasText.install(textEngine)
+    coreSide.text.want = { [weak self] face in DispatchQueue.main.async { self?.want(face) } }
+    drawText.want = { [weak self] face in self?.want(face) }
+    CanvasText.install(coreSide.text)
     fonts.local = { [weak self] url in self?.bundled(url) }
     transport.local = { [weak self] url, method in self?.route(url, method: method) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
     fonts.allows = { [weak self] directive, url in self?.allowsLoad(directive, url) ?? true }
-    renderer = Renderer(owner: self, root: root, text: textEngine)
+    renderer = Renderer(owner: self, root: root, text: drawText)
     modules.host = self
     renderer.images.deliver = { [weak self] results in self?.engine?.images(results) }
     backgroundColor = .white
@@ -234,6 +279,7 @@ private let measureView: SnMeasureView = {
     let engine = SNEngine(
       core: core, name: name, baseURL: baseURL?.absoluteString ?? "", url: url?.absoluteString ?? "",
       files: files?.path ?? "", delegate: self)
+    engine.produce = { [coreSide] core in coreSide.produce(core) }
     transport.engine = engine
     modules.attach(engine)
     if isPrerendering { engine.markPrerendering() }
@@ -284,14 +330,16 @@ private let measureView: SnMeasureView = {
     modules.reset()
     engine = nil
     sn_core_free(core)
-    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
+    coreSide = CoreSide()
+    coreSide.text.want = { [weak self] face in DispatchQueue.main.async { self?.want(face) } }
+    CanvasText.install(coreSide.text)
+    core = sn_core_new(Unmanaged.passUnretained(coreSide.text).toOpaque(), measure, carets)
     sn_core_set_view_measure(core, Unmanaged.passUnretained(self).toOpaque(), measureView)
     AppleColors.apply(to: core)
     engine = makeEngine()
     renderer.reset()
     accessibility.reset()
-    fontGeneration = 0
-    textEngine.show([])
+    drawText.show([])
     reported = [:]
     env = nil
     pressed = nil
@@ -381,11 +429,17 @@ private let measureView: SnMeasureView = {
       scale: Float(traitCollection.displayScale))
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
-    textEngine.scale = max(traitCollection.displayScale, 1)
-    textEngine.contentSize = Self.category(for: next.font_scale)
+    let scale = max(traitCollection.displayScale, 1)
+    let contentSize = Self.category(for: next.font_scale)
+    drawText.scale = scale
+    drawText.contentSize = contentSize
     let previous = env?.scale
     env = next
-    sn_core_set_env(core, next)
+    later { [coreSide] core in
+      coreSide.text.scale = scale
+      coreSide.text.contentSize = contentSize
+      sn_core_set_env(core, next)
+    }
     if let previous, previous != next.scale { modules.instance(SystemHost.self)?.emitScaled(Double(next.scale)) }
     engine?.setViewport(width: Double(next.width), height: Double(next.height))
     guard isEvaluated else { return }
@@ -409,9 +463,15 @@ private let measureView: SnMeasureView = {
   }
 
   func svgImage(_ id: UInt32, size: CGSize) -> UIImage? {
-    guard let image = sn_core_svg_image(core, id, Float(size.width), Float(size.height)) else { return nil }
-    defer { sn_svg_image_free(image) }
-    return SvgDrawing(sn_svg_image_svg(image)).image(size: size)
+    let (width, height) = (Float(size.width), Float(size.height))
+    guard
+      let drawing = run({ core -> SvgDrawing? in
+        guard let image = sn_core_svg_image(core, id, width, height) else { return nil }
+        defer { sn_svg_image_free(image) }
+        return SvgDrawing(sn_svg_image_svg(image))
+      }) ?? nil
+    else { return nil }
+    return drawing.image(size: size)
   }
 
   func setImage(_ source: String, _ image: CGImage) {
@@ -426,41 +486,51 @@ private let measureView: SnMeasureView = {
       context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
       return true
     }
-    var source = source
-    source.withUTF8 { url in
-      pixels.withUnsafeBufferPointer { data in
-        sn_core_set_image(
-          core, SnStr(ptr: url.baseAddress, len: url.count), UInt32(width), UInt32(height),
-          drawn ? data.baseAddress : nil)
+    let drawnPixels = pixels
+    later { core in
+      var source = source
+      source.withUTF8 { url in
+        drawnPixels.withUnsafeBufferPointer { data in
+          sn_core_set_image(
+            core, SnStr(ptr: url.baseAddress, len: url.count), UInt32(width), UInt32(height),
+            drawn ? data.baseAddress : nil)
+        }
       }
     }
     scheduleRender()
   }
 
   func setImageData(_ source: String, _ data: Data) {
-    var source = source
-    source.withUTF8 { url in
-      data.withUnsafeBytes { bytes in
-        sn_core_set_image_data(
-          core, SnStr(ptr: url.baseAddress, len: url.count), bytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
-          bytes.count)
+    later { core in
+      var source = source
+      source.withUTF8 { url in
+        data.withUnsafeBytes { bytes in
+          sn_core_set_image_data(
+            core, SnStr(ptr: url.baseAddress, len: url.count), bytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
+            bytes.count)
+        }
       }
     }
     scheduleRender()
   }
 
   private func decodeFont(_ data: Data) -> Data {
-    data.withUnsafeBytes { bytes in
-      let decoded = sn_core_decode_font(
-        core, bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
-      guard let pointer = decoded.ptr, decoded.len > 0 else { return Data() }
-      return Data(bytes: pointer, count: decoded.len)
-    }
+    run { core in
+      data.withUnsafeBytes { bytes in
+        let decoded = sn_core_decode_font(
+          core, bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
+        guard let pointer = decoded.ptr, decoded.len > 0 else { return Data() }
+        return Data(bytes: pointer, count: decoded.len)
+      }
+    } ?? Data()
   }
 
   private func fontsLoaded() {
-    textEngine.reset()
-    sn_core_invalidate_fonts(core)
+    drawText.reset()
+    later { [coreSide] core in
+      coreSide.text.reset()
+      sn_core_invalidate_fonts(core)
+    }
     guard isEvaluated else { return }
     render()
     renderer.refreshControls()
@@ -468,18 +538,12 @@ private let measureView: SnMeasureView = {
   }
 
   private func fontStatus(_ face: WebFace) {
-    sn_core_set_font_status(core, UInt32(face.index), face.status)
+    let (index, status) = (UInt32(face.index), face.status)
+    later { core in sn_core_set_font_status(core, index, status) }
     guard face.status == 1 else { return }
     DispatchQueue.main.async { [weak self] in self?.engine?.fontsChanged() }
   }
 
-  private func syncFonts() {
-    let faces = sn_core_font_faces(core)
-    guard faces.generation != fontGeneration else { return }
-    fontGeneration = faces.generation
-    textEngine.show(UnsafeBufferPointer(start: faces.faces, count: faces.count).map(WebFace.init))
-    sn_core_invalidate_fonts(core)
-  }
 
   private func want(_ face: WebFace) {
     if wanted.isEmpty { scheduleRender() }
@@ -495,10 +559,25 @@ private let measureView: SnMeasureView = {
   }
 
   private func render() {
-    syncFonts()
-    let start = CACurrentMediaTime()
-    guard let commit = sn_core_commit(core, true, true) else { return }
+    engine?.render()
+  }
+
+  private func later(_ block: @escaping @Sendable (OpaquePointer) -> Void) {
+    guard let engine else { return block(core) }
+    engine.later(block)
+  }
+
+  private func run<Value>(_ body: @escaping @Sendable (OpaquePointer) -> Value) -> Value? {
+    guard let engine else { return body(core) }
+    let answer = Answer<Value>()
+    engine.now { core in answer.value = body(core) }
+    return answer.value
+  }
+
+  private func apply(_ commit: OpaquePointer) {
     defer { sn_commit_free(commit) }
+    let (faces, produced) = coreSide.taken()
+    if let faces { drawText.show(faces) }
     let changes = sn_commit_changes(commit)
     let stale = sn_commit_stale_captures(commit)
     if let base = stale.ptr { staleCaptures.formUnion(UnsafeBufferPointer(start: base, count: stale.len)) }
@@ -511,7 +590,7 @@ private let measureView: SnMeasureView = {
     if !maskImages.isEmpty { renderer.want(maskImages) }
     renderer.compositor.sync(sn_commit_tracks(commit), lag: engine?.frameLag ?? 0, renderer: renderer)
     CATransaction.commit()
-    renderer.timing = (applied - start, CACurrentMediaTime() - applied)
+    renderer.timing = (produced, CACurrentMediaTime() - applied)
     if canvas, let html = renderer.node(0) {
       let body = renderer.node(1)
       let fill = [html.background, body?.background].compactMap { $0 }.first { $0.a > 0 }
@@ -546,7 +625,16 @@ private let measureView: SnMeasureView = {
     modules.frame()
     if loadWanted() { render() }
     accessibility.refresh()
-    if sn_core_animating(core) { engine?.wake() }
+    renderer.transitions.refresh(renderer: renderer, stale: staleCaptures)
+    staleCaptures.removeAll()
+    swipe.didApply()
+    if !isDrawn, renderer.entries.count > 3 {
+      isDrawn = true
+      DispatchQueue.main.async { [self] in
+        let (started, ended) = scriptSpan
+        log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms, script \(started, privacy: .public) to \(ended, privacy: .public) ms")
+      }
+    }
   }
 
   func allowsLoad(_ directive: String, _ url: String) -> Bool {
@@ -554,13 +642,13 @@ private let measureView: SnMeasureView = {
   }
 
   func backgroundPainted(_ id: UInt32, _ source: String, _ natural: CGSize) {
-    var source = source
-    source.withUTF8 { url in
-      sn_core_background(
-        core, id, SnStr(ptr: url.baseAddress, len: url.count), Float(natural.width), Float(natural.height),
-        CACurrentMediaTime() * 1000)
+    let (width, height, now) = (Float(natural.width), Float(natural.height), CACurrentMediaTime() * 1000)
+    later { core in
+      var source = source
+      source.withUTF8 { url in
+        sn_core_background(core, id, SnStr(ptr: url.baseAddress, len: url.count), width, height, now)
+      }
     }
-    if sn_core_animating(core) { engine?.wake() }
   }
 
   func scheduleRender() {
@@ -582,10 +670,13 @@ private let measureView: SnMeasureView = {
   }
 
   func setSurface(_ id: UInt32, width: CGFloat, insets: Array<Float>?) {
-    if let insets {
-      insets.withUnsafeBufferPointer { sn_core_set_surface(core, id, Float(width), $0.baseAddress) }
-    } else {
-      sn_core_set_surface(core, id, Float(width), nil)
+    let laid = Float(width)
+    later { core in
+      if let insets {
+        insets.withUnsafeBufferPointer { sn_core_set_surface(core, id, laid, $0.baseAddress) }
+      } else {
+        sn_core_set_surface(core, id, laid, nil)
+      }
     }
   }
 
@@ -622,10 +713,10 @@ private let measureView: SnMeasureView = {
   }
 
   func hit(at point: CGPoint, surface: UInt32) -> UInt32 {
-    engine?.takeScrolls()
-    return surface == noNode
-      ? sn_core_hit_test(core, Float(point.x), Float(point.y))
-      : sn_core_hit_test_surface(core, surface, Float(point.x), Float(point.y))
+    let (x, y) = (Float(point.x), Float(point.y))
+    return run { core in
+      surface == noNode ? sn_core_hit_test(core, x, y) : sn_core_hit_test_surface(core, surface, x, y)
+    } ?? noNode
   }
 
   func allowsPan(at point: CGPoint, along delta: CGPoint) -> Bool {
@@ -639,7 +730,7 @@ private let measureView: SnMeasureView = {
       case (false, _, true): 4
       case (false, _, false): 8
       }
-    return sn_core_touch_action(core, id) & needed != 0
+    return (run { core in sn_core_touch_action(core, id) } ?? 15) & needed != 0
   }
 
   func hitView(at point: CGPoint, surface: UInt32) -> UIView? {
@@ -673,11 +764,11 @@ private let measureView: SnMeasureView = {
 
   func press(at point: CGPoint, surface: UInt32 = noNode) -> UInt32 {
     let target = hit(at: point, surface: surface)
-    pendingTap = target == noNode ? nil : TapHighlight(sn_core_tap_highlight(core, target))
-    sn_core_press(core, target)
+    pendingTap = target == noNode ? nil : run { core in TapHighlight(sn_core_tap_highlight(core, target)) } ?? nil
+    later { core in sn_core_press(core, target) }
     lastTouch = point
     touchStart = point
-    if target != noNode { _ = engine?.dispatch(target, type: "pointerdown", x: point.x, y: point.y) }
+    if target != noNode { engine?.dispatch(target, type: "pointerdown", x: point.x, y: point.y) }
     render()
     return target
   }
@@ -685,15 +776,15 @@ private let measureView: SnMeasureView = {
   func move(_ target: UInt32, to point: CGPoint) {
     guard target != noNode, point != lastTouch else { return }
     lastTouch = point
-    _ = engine?.dispatch(target, type: "pointermove", x: point.x, y: point.y)
+    engine?.dispatch(target, type: "pointermove", x: point.x, y: point.y)
     render()
   }
 
   func release(_ target: UInt32, at point: CGPoint?, surface: UInt32 = noNode) {
-    sn_core_press(core, noNode)
+    later { core in sn_core_press(core, noNode) }
     let at = point ?? lastTouch
     if target != noNode {
-      _ = engine?.dispatch(target, type: point == nil ? "pointercancel" : "pointerup", x: at.x, y: at.y)
+      engine?.dispatch(target, type: point == nil ? "pointercancel" : "pointerup", x: at.x, y: at.y)
     }
     render()
     let highlight = pendingTap
@@ -702,21 +793,27 @@ private let measureView: SnMeasureView = {
       hit(at: point, surface: surface) == target
     else { return }
     if let highlight { tapHighlightView.flash(highlight) }
-    _ = engine?.dispatch(target, type: "click", x: point.x, y: point.y)
+    engine?.dispatch(target, type: "click", x: point.x, y: point.y)
   }
 
   func isResizer(at point: CGPoint, surface: UInt32) -> Bool {
-    engine?.takeScrolls()
-    return sn_core_resizer_at(core, surface, Float(point.x), Float(point.y)) != noNode
+    let (x, y) = (Float(point.x), Float(point.y))
+    return run { core in sn_core_resizer_at(core, surface, x, y) != noNode } ?? false
   }
 
   func beginResize(at point: CGPoint, surface: UInt32) -> UInt32 {
-    sn_core_resize_begin(core, surface, Float(point.x), Float(point.y))
+    let (x, y) = (Float(point.x), Float(point.y))
+    return run { core in sn_core_resize_begin(core, surface, x, y) } ?? noNode
   }
 
   func resize(_ target: UInt32, to point: CGPoint) {
-    var size: Array<Float> = [0, 0]
-    guard sn_core_resize_move(core, Float(point.x), Float(point.y), &size) else { return }
+    let (x, y) = (Float(point.x), Float(point.y))
+    guard
+      let size = run({ core -> Array<Float>? in
+        var size: Array<Float> = [0, 0]
+        return sn_core_resize_move(core, x, y, &size) ? size : nil
+      }) ?? nil
+    else { return }
     let value = size.map { $0.isNaN ? "" : String(Int($0)) }.joined(separator: " ")
     _ = engine?.action(target, name: "resize", value: value)
     render()
@@ -725,7 +822,7 @@ private let measureView: SnMeasureView = {
   func tapResizer(at point: CGPoint, surface: UInt32) {
     let target = hit(at: point, surface: surface)
     guard target != noNode else { return }
-    _ = engine?.dispatch(target, type: "click", x: point.x, y: point.y)
+    engine?.dispatch(target, type: "click", x: point.x, y: point.y)
     render()
     if let control = renderer.view(target)?.control, control.isUsable, !control.isFirstResponder {
       _ = control.becomeFirstResponder()
@@ -881,7 +978,8 @@ private let measureView: SnMeasureView = {
       x: targetContentOffset.pointee.x - scroller.contentOffset.x,
       y: targetContentOffset.pointee.y - scroller.contentOffset.y)
     guard let landing = snaps[scroller.nodeID]?.land(at: position, fling: fling) else { return }
-    sn_core_snapped(core, scroller.nodeID, landing.areas)
+    let (id, areas) = (scroller.nodeID, landing.areas)
+    later { core in sn_core_snapped(core, id, areas) }
     let target = scroller.offset(for: landing.target)
     guard velocity == .zero else {
       targetContentOffset.pointee = target
@@ -922,18 +1020,8 @@ private let measureView: SnMeasureView = {
       x: min(max(0, offset.x), limit.x) - scroller.origin.x, y: min(max(0, offset.y), limit.y) - scroller.origin.y)
   }
 
-  public func engineDidApply() {
-    render()
-    renderer.transitions.refresh(renderer: renderer, stale: staleCaptures)
-    staleCaptures.removeAll()
-    swipe.didApply()
-    if !isDrawn, renderer.entries.count > 3 {
-      isDrawn = true
-      DispatchQueue.main.async { [self] in
-        let (started, ended) = scriptSpan
-        log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms, script \(started, privacy: .public) to \(ended, privacy: .public) ms")
-      }
-    }
+  public func engineApply(_ commit: OpaquePointer) {
+    apply(commit)
   }
 
   private static func sinceLaunch() -> Int {
@@ -1013,9 +1101,10 @@ private let measureView: SnMeasureView = {
   }
 
   public func engineLoadFont(_ index: UInt32) {
-    syncFonts()
-    guard Int(index) < textEngine.all.count else { return }
-    fonts.load(textEngine.all[Int(index)])
+    coreSide.syncFonts(core)
+    let all = coreSide.text.all
+    guard Int(index) < all.count else { return }
+    fonts.load(all[Int(index)])
   }
 
   public func engineStats() -> Dictionary<String, NSNumber> {
@@ -1248,13 +1337,13 @@ private let measureView: SnMeasureView = {
     let placed = sn_core_page_margins(core)
     let margins = UnsafeBufferPointer(start: placed.ptr, count: placed.len).map { margin in
       (
-        page: Int(margin.page), line: textEngine.line(String(margin.text), style: TextStyle(margin.font)),
+        page: Int(margin.page), line: drawText.line(String(margin.text), style: TextStyle(margin.font)),
         origin: CGPoint(x: CGFloat(margin.x), y: CGFloat(margin.baseline)), color: margin.color.cgColor
       )
     }
     let sheet = Scroller(nodeID: 0)
     sheet.frame = CGRect(x: 0, y: 0, width: pages.map { $0[1] }.max() ?? first[1], height: last[0] + last[2])
-    let printer = Renderer(owner: self, root: sheet, text: textEngine)
+    let printer = Renderer(owner: self, root: sheet, text: drawText)
     if let commit = sn_core_print_commit(core) {
       _ = printer.apply(commit)
       sn_commit_free(commit)

@@ -58,10 +58,26 @@ final class WebFace: @unchecked Sendable {
   let stretch: ClosedRange<CGFloat>
   let style: UInt8
   let ranges: Array<ClosedRange<UInt32>>
-  var index = 0
-  var state = State.idle
-  var data: Data?
+  private let lock = NSLock()
+  private var loadedIndex = 0
+  private var loadedState = State.idle
+  private var loadedData: Data?
   private var palettes: Dictionary<String, CTFontDescriptor> = [:]
+
+  var index: Int {
+    get { lock.withLock { loadedIndex } }
+    set { lock.withLock { loadedIndex = newValue } }
+  }
+
+  var state: State {
+    get { lock.withLock { loadedState } }
+    set { lock.withLock { loadedState = newValue } }
+  }
+
+  var data: Data? {
+    get { lock.withLock { loadedData } }
+    set { lock.withLock { loadedData = newValue } }
+  }
 
   init(_ face: SnFontFace) {
     family = String(face.family).lowercased()
@@ -87,9 +103,9 @@ final class WebFace: @unchecked Sendable {
   func descriptor(palette program: String) -> CTFontDescriptor? {
     guard let base = descriptor else { return nil }
     guard !program.isEmpty, let data else { return base }
-    if let known = palettes[program] { return known }
+    if let known = lock.withLock({ palettes[program] }) { return known }
     let made = Self.paletted(data, program).flatMap { CTFontManagerCreateFontDescriptorFromData($0 as CFData) } ?? base
-    palettes[program] = made
+    lock.withLock { palettes[program] = made }
     return made
   }
 
