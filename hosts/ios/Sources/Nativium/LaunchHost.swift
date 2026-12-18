@@ -121,11 +121,32 @@ struct LaunchConfig {
   }
 }
 
+extension WindowState {
+  func queue(_ launch: PendingLaunch) {
+    launches.append(launch)
+  }
+
+  func focus(_ launch: PendingLaunch) {
+    if let onFocus { onFocus(launch) } else { focused.append(launch) }
+  }
+
+  func takeLaunches() -> Array<PendingLaunch> {
+    defer { launches.removeAll() }
+    return launches
+  }
+
+  func listen(_ next: ((PendingLaunch) -> Void)?) {
+    onFocus = next
+    guard let next else { return }
+    let waiting = focused
+    focused.removeAll()
+    for launch in waiting { next(launch) }
+  }
+}
+
 @MainActor
 enum Launches {
-  private static var pending: [PendingLaunch] = []
-  private static var focused: [PendingLaunch] = []
-  private static var listener: ((PendingLaunch) -> Void)?
+  private static var isStarted = false
 
   nonisolated static var root: URL {
     let base =
@@ -135,29 +156,9 @@ enum Launches {
     return base.appending(path: "Nativium/FileSystem/\(origin)/r", directoryHint: .isDirectory)
   }
 
-  static func reset() {
-    try? FileManager.default.removeItem(at: root)
-  }
-
-  static func queue(_ launch: PendingLaunch) {
-    pending.append(launch)
-  }
-
-  static func focus(_ launch: PendingLaunch) {
-    if let listener { listener(launch) } else { focused.append(launch) }
-  }
-
-  static func take() -> [PendingLaunch] {
-    defer { pending.removeAll() }
-    return pending
-  }
-
-  static func listen(_ next: ((PendingLaunch) -> Void)?) {
-    listener = next
-    guard let next else { return }
-    let waiting = focused
-    focused.removeAll()
-    for launch in waiting { next(launch) }
+  static func begin(isRestoring: Bool) {
+    defer { isStarted = true }
+    if !isStarted, !isRestoring { try? FileManager.default.removeItem(at: root) }
   }
 
   nonisolated static func record(_ launch: PendingLaunch) -> LaunchRecord {
@@ -185,15 +186,19 @@ enum Launches {
 
 final class LaunchHost: SnLaunchSpec {
   @concurrent func take() async throws -> [LaunchRecord] {
-    let launches = await Launches.take()
+    let launches = await window().takeLaunches()
     return launches.map(Launches.record)
+  }
+
+  private func window() -> WindowState {
+    Restoration.of(nativeView)
   }
 
   func observe(_ member: SnLaunchObservable, active: Bool) {
     switch member {
     case .focused:
-      guard active else { return Launches.listen(nil) }
-      Launches.listen { [weak self] launch in
+      guard active else { return window().listen(nil) }
+      window().listen { [weak self] launch in
         Task { @MainActor in
           let record = await Task.detached { Launches.record(launch) }.value
           self?.emitFocused(record)

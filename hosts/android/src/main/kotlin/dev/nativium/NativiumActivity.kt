@@ -37,27 +37,23 @@ public open class NativiumActivity : ComponentActivity() {
   }
   internal val isFullscreenApp by lazy { metaData?.getString(DISPLAY) == "fullscreen" }
   private val launchConfig by lazy { LaunchConfig(metaData) }
+  private lateinit var windowState: WindowState
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     NotificationResponses.take(this, intent)
     BackgroundFetches.take(intent)
     if (isFullscreenApp) hideSystemBars()
-    Restoration.begin(this, savedInstanceState)
+    windowState = Restoration.begin(this, savedInstanceState != null)
+    Launches.begin(this, savedInstanceState != null)
     if (metaData?.getBoolean(DRIVER) == true) DeviceName.take(intent)
     if (savedInstanceState != null) {
       load(target(intent))
       return
     }
-    Launches.reset(this)
     val launch = launchOf(intent) ?: PendingLaunch(start ?: "$origin/")
-    Launches.queue(launch)
+    windowState.queue(launch)
     load(launch.url)
-  }
-
-  override fun onSaveInstanceState(outState: Bundle) {
-    super.onSaveInstanceState(outState)
-    Restoration.mark(outState)
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -67,10 +63,10 @@ public open class NativiumActivity : ComponentActivity() {
     BackgroundFetches.take(intent)
     val launch = launchOf(intent) ?: return
     if (launchConfig.isFocusExisting && prerenders.active != null) {
-      Launches.focus(launch)
+      windowState.focus(launch)
       return
     }
-    Launches.queue(launch)
+    windowState.queue(launch)
     load(launch.url)
   }
 
@@ -110,6 +106,7 @@ public open class NativiumActivity : ComponentActivity() {
     prerenders.cancelAll()
     prerenders.active?.let(::discard)
     prerenders.active = null
+    if (isFinishing) Restoration.discard(this, windowState)
     super.onDestroy()
   }
 
@@ -120,7 +117,7 @@ public open class NativiumActivity : ComponentActivity() {
 
   private fun create(url: String): NativiumView {
     val previous = prerenders.active
-    val next = NativiumView(this, origin, "$origin/", url, FILES)
+    val next = NativiumView(this, origin, "$origin/", url, FILES, windowState.id)
     next.preferredDark = previous?.preferredDark
     next.preferredFontScale = previous?.preferredFontScale
     server?.let { hub ->

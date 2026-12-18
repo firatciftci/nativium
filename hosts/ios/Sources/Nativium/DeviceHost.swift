@@ -3,20 +3,22 @@ import Network
 import UIKit
 import UserNotifications
 
-@MainActor enum OrientationLock {
-  static var mask: UIInterfaceOrientationMask?
-}
-
-@MainActor enum Immersive {
-  static var isActive = false
-}
-
 @MainActor enum CanvasTone {
   static var isDark = false
 }
 
 open class NativiumHostController: UIViewController {
   @_spi(Dev) public var prerenders: Prerenders?
+  var orientationLock: UIInterfaceOrientationMask?
+  var isImmersive = false
+
+  func lockOrientation(_ mask: UIInterfaceOrientationMask?) {
+    orientationLock = mask
+    setNeedsUpdateOfSupportedInterfaceOrientations()
+    guard let window = viewIfLoaded?.window, let scene = window.windowScene else { return }
+    let wanted = mask ?? UIApplication.shared.supportedInterfaceOrientations(for: window)
+    scene.requestGeometryUpdate(.iOS(interfaceOrientations: wanted)) { _ in }
+  }
 
   override open func didReceiveMemoryWarning() {
     super.didReceiveMemoryWarning()
@@ -24,11 +26,11 @@ open class NativiumHostController: UIViewController {
   }
 
   override open var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-    OrientationLock.mask ?? super.supportedInterfaceOrientations
+    orientationLock ?? super.supportedInterfaceOrientations
   }
 
   override open var prefersStatusBarHidden: Bool {
-    Immersive.isActive || super.prefersStatusBarHidden
+    isImmersive || super.prefersStatusBarHidden
   }
 
   override open var preferredStatusBarStyle: UIStatusBarStyle {
@@ -36,7 +38,7 @@ open class NativiumHostController: UIViewController {
   }
 
   override open var prefersHomeIndicatorAutoHidden: Bool {
-    Immersive.isActive || super.prefersHomeIndicatorAutoHidden
+    isImmersive || super.prefersHomeIndicatorAutoHidden
   }
 }
 
@@ -47,15 +49,17 @@ final class DeviceHost: SnDeviceSpec {
   private var paths: NWPathMonitor?
   private var path: NWPath?
   private var lastNetwork: NetworkReading?
+  private weak var locked: NativiumHostController?
+
+  private var controller: NativiumHostController? {
+    nativeView?.window?.rootViewController as? NativiumHostController
+  }
 
   isolated deinit {
     paths?.cancel()
     for observer in batteryObservers { NotificationCenter.default.removeObserver(observer) }
     try? player?.stop(atTime: CHHapticTimeImmediate)
-    if OrientationLock.mask != nil {
-      OrientationLock.mask = nil
-      applyOrientation(nil)
-    }
+    locked?.lockOrientation(nil)
   }
 
   func pictureInPicture() throws -> Bool {
@@ -103,10 +107,10 @@ final class DeviceHost: SnDeviceSpec {
   }
 
   func fullscreen(isActive: Bool, hasNavigation: Bool) throws {
-    Immersive.isActive = isActive
-    let controller = nativeView?.window?.rootViewController
-    controller?.setNeedsStatusBarAppearanceUpdate()
-    controller?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+    guard let controller else { return }
+    controller.isImmersive = isActive
+    controller.setNeedsStatusBarAppearanceUpdate()
+    controller.setNeedsUpdateOfHomeIndicatorAutoHidden()
   }
 
   func orientation() throws -> OrientationReading {
@@ -129,17 +133,16 @@ final class DeviceHost: SnDeviceSpec {
       case "landscape": .landscape
       default: .portrait
       }
-    guard let window = nativeView?.window,
+    guard let window = nativeView?.window, let controller,
       !UIApplication.shared.supportedInterfaceOrientations(for: window).intersection(mask).isEmpty
     else { throw DOMError.notSupported("screen.orientation.lock() is not available on this device.") }
-    OrientationLock.mask = mask
-    applyOrientation(mask)
+    locked = controller
+    controller.lockOrientation(mask)
   }
 
   func unlockOrientation() throws {
-    guard OrientationLock.mask != nil else { return }
-    OrientationLock.mask = nil
-    applyOrientation(nil)
+    locked?.lockOrientation(nil)
+    locked = nil
   }
 
   func battery() throws -> BatteryReading {
@@ -178,13 +181,6 @@ final class DeviceHost: SnDeviceSpec {
       guard active else { return }
       lastNetwork = reading(monitor().currentPath)
     }
-  }
-
-  private func applyOrientation(_ mask: UIInterfaceOrientationMask?) {
-    guard let window = nativeView?.window, let scene = window.windowScene else { return }
-    window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-    let wanted = mask ?? UIApplication.shared.supportedInterfaceOrientations(for: window)
-    scene.requestGeometryUpdate(.iOS(interfaceOrientations: wanted)) { _ in }
   }
 
   private func monitor() -> NWPathMonitor {

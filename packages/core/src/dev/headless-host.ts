@@ -119,6 +119,14 @@ function newRun(page: string | null, isPrerender = false): Run {
   };
 }
 
+type Stores = {
+  storage: ReturnType<typeof sqliteStorage>;
+  cache: ReturnType<typeof sqliteStorage>;
+  data: HeadlessData;
+  modules: Map<string, string>;
+  windows: Set<HeadlessHost>;
+};
+
 export class HeadlessHost {
   private readonly url: string;
   private readonly script: string | null;
@@ -127,12 +135,9 @@ export class HeadlessHost {
   private readonly prerenders = new Map<string, Run>();
   private readonly name: string;
   private env: HostEnv & { width: number; height: number };
-  private readonly storage: ReturnType<typeof sqliteStorage>;
-  private readonly cache: ReturnType<typeof sqliteStorage>;
-  private readonly data: HeadlessData;
+  private readonly stores: Stores;
   private readonly session = new Map<string, Map<string, string>>();
   private readonly realms = new WeakSet<object>();
-  private readonly modules = new Map<string, string>();
   private isDiscarded = false;
 
   latency = 0;
@@ -146,6 +151,7 @@ export class HeadlessHost {
       data = ":memory:",
       script = null,
       engine = null,
+      stores = null,
       ...env
     }: HostEnv & {
       name?: string;
@@ -154,6 +160,7 @@ export class HeadlessHost {
       data?: string;
       script?: string | null;
       engine?: string | null;
+      stores?: Stores | null;
     } = {},
   ) {
     this.url = url;
@@ -161,9 +168,14 @@ export class HeadlessHost {
     this.engine = engine;
     this.name = name;
     this.env = { width: 390, height: 844, ...env };
-    this.storage = sqliteStorage(storage);
-    this.cache = sqliteStorage(cache);
-    this.data = new HeadlessData(data);
+    this.stores = stores ?? {
+      storage: sqliteStorage(storage),
+      cache: sqliteStorage(cache),
+      data: new HeadlessData(data),
+      modules: new Map(),
+      windows: new Set(),
+    };
+    this.stores.windows.add(this);
   }
 
   private loadFont(
@@ -333,7 +345,7 @@ export class HeadlessHost {
         })();
       }
     };
-    const web = new HeadlessWeb(this.session, this.data);
+    const web = new HeadlessWeb(this.session, this.stores.data);
     const natives = new HeadlessNatives(core, () => this.env, {
       modules: web.stubs(),
     });
@@ -352,10 +364,10 @@ export class HeadlessHost {
     };
     const host: Host = {
       platform: "headless",
-      heldModules: () => [...this.modules.keys()],
-      moduleCode: (key) => this.modules.get(key) ?? null,
+      heldModules: () => [...this.stores.modules.keys()],
+      moduleCode: (key) => this.stores.modules.get(key) ?? null,
       keepModule: (key, code) => {
-        this.modules.set(key, code);
+        this.stores.modules.set(key, code);
       },
       canvas: canvasRun,
       gl: headlessGL,
@@ -491,8 +503,8 @@ export class HeadlessHost {
         host.dispatch?.(id, "pointerup", x, y);
         host.dispatch?.(id, "click", x, y);
       },
-      storage: this.storage,
-      cache: this.cache,
+      storage: this.stores.storage,
+      cache: this.stores.cache,
       randomBytes: randomBuffer,
       subtle,
       codec,
@@ -600,6 +612,18 @@ export class HeadlessHost {
     await this.launch(this.run);
   }
 
+  async openWindow(url = this.url): Promise<HeadlessHost> {
+    const window = new HeadlessHost(url, {
+      ...this.env,
+      name: this.name,
+      script: this.script,
+      engine: this.engine,
+      stores: this.stores,
+    });
+    await window.start();
+    return window;
+  }
+
   async discard(): Promise<void> {
     this.isDiscarded = true;
     await this.restart(this.run.page);
@@ -615,8 +639,10 @@ export class HeadlessHost {
     this.stop(this.run);
     for (const run of this.prerenders.values()) this.stop(run);
     this.prerenders.clear();
-    this.storage.close();
-    this.cache.close();
-    this.data.close();
+    this.stores.windows.delete(this);
+    if (this.stores.windows.size > 0) return;
+    this.stores.storage.close();
+    this.stores.cache.close();
+    this.stores.data.close();
   }
 }

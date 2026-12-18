@@ -69,6 +69,7 @@ public class NativiumView @JvmOverloads public constructor(
   private val baseURL: String = "file:///android_asset/",
   url: String = baseURL,
   private val files: String? = null,
+  internal val windowId: String = "main",
 ) : ViewGroup(context), NativePage {
   override val view: View get() = this
   override val density: Float = resources.displayMetrics.density

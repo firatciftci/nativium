@@ -20,7 +20,9 @@ final class SystemHost: SnSystemSpec {
   }
 
   func wasDiscarded() -> Bool {
-    Restoration.takeDiscarded()
+    let window = Restoration.of(nativeView)
+    defer { window.isDiscarded = false }
+    return window.isDiscarded
   }
 
   func scale() -> Double {

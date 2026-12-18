@@ -152,12 +152,15 @@ final class Answer<Value>: @unchecked Sendable {
   private var isCovered = true
   private var wanted: Array<WebFace> = []
   let storageOrigin: String
+  let windowId: String
 
   public init(
-    origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
+    origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil,
+    window: String = "main"
   ) {
     CrashMonitor.begin()
     storageOrigin = origin
+    windowId = window
     stores = [Storage.of(origin: origin), Storage.of(origin: "\(origin) cache", isShared: true)]
     data = DataStore.of(origin: "\(origin) data")
     BackgroundSync.pages += 1

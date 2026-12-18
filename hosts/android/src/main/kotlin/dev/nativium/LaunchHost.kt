@@ -116,34 +116,15 @@ internal fun displayName(context: Context, uri: Uri): String {
 }
 
 internal object Launches {
-  private val main = Handler(Looper.getMainLooper())
-  private val pending = ArrayList<PendingLaunch>()
-  private val focused = ArrayList<PendingLaunch>()
-  private var listener: ((PendingLaunch) -> Unit)? = null
+  val main = Handler(Looper.getMainLooper())
+  private var isStarted = false
 
   fun root(context: Context): File =
     File(context.filesDir, "Nativium/FileSystem/${URLEncoder.encode("nativium-launch", "UTF-8")}/r")
 
-  fun reset(context: Context) {
-    root(context).deleteRecursively()
-  }
-
-  fun queue(launch: PendingLaunch) {
-    synchronized(this) { pending.add(launch) }
-  }
-
-  fun focus(launch: PendingLaunch) {
-    val current = listener
-    if (current == null) synchronized(this) { focused.add(launch) } else main.post { current(launch) }
-  }
-
-  fun take(): List<PendingLaunch> = synchronized(this) { pending.toList().also { pending.clear() } }
-
-  fun listen(next: ((PendingLaunch) -> Unit)?) {
-    listener = next
-    if (next == null) return
-    val waiting = synchronized(this) { focused.toList().also { focused.clear() } }
-    main.post { for (launch in waiting) next(launch) }
+  fun begin(context: Context, isRestoring: Boolean) {
+    if (!isStarted && !isRestoring) root(context).deleteRecursively()
+    isStarted = true
   }
 
   fun record(context: Context, launch: PendingLaunch): LaunchRecord {
@@ -167,12 +148,12 @@ internal class LaunchHost : SnLaunchSpec() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   override suspend fun take(): List<LaunchRecord> {
-    val launches = Launches.take()
+    val launches = Restoration.of(nativeView).takeLaunches()
     return withContext(Dispatchers.IO) { launches.map { Launches.record(context, it) } }
   }
 
   override fun observe(member: SnLaunchObservable, active: Boolean) {
-    Launches.listen(
+    Restoration.of(nativeView).listen(
       if (active) {
         { launch ->
           scope.launch {
@@ -187,6 +168,6 @@ internal class LaunchHost : SnLaunchSpec() {
   }
 
   override fun detach() {
-    Launches.listen(null)
+    Restoration.of(nativeView).listen(null)
   }
 }

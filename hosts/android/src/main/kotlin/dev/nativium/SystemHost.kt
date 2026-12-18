@@ -44,7 +44,7 @@ internal class SystemHost : SnSystemSpec() {
     return online
   }
 
-  override fun wasDiscarded(): Boolean = Restoration.takeDiscarded()
+  override fun wasDiscarded(): Boolean = Restoration.of(nativeView).let { window -> window.isDiscarded.also { window.isDiscarded = false } }
 
   override fun scale(): Double = (nativeView?.resources?.displayMetrics?.density ?: 1f).toDouble()
 

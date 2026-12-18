@@ -47,6 +47,10 @@ open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
     configuration.delegateClass = NativiumSceneDelegate.self
     return configuration
   }
+
+  open func application(_ application: UIApplication, didDiscardSceneSessions sessions: Set<UISceneSession>) {
+    for session in sessions { Restoration.discard(session.persistentIdentifier) }
+  }
 }
 
 public final class NativiumSceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -61,8 +65,8 @@ public final class NativiumSceneDelegate: UIResponder, UIWindowSceneDelegate {
       options.urlContexts.first?.url ?? options.userActivities.lazy.compactMap(\.webpageURL).first
       ?? options.shortcutItem.flatMap { URL(string: $0.type) }
     let isRestoring = launch == nil && session.stateRestorationActivity?.activityType == Restoration.activityType
-    Restoration.begin(isRestoring: isRestoring)
-    window.rootViewController = NativiumViewController(launch: launch, isRestoring: isRestoring)
+    window.rootViewController = NativiumViewController(
+      launch: launch, isRestoring: isRestoring, window: session.persistentIdentifier)
     window.makeKeyAndVisible()
     self.window = window
   }
@@ -135,8 +139,11 @@ public final class NativiumViewController: NativiumHostController {
   private let web: WebAppLaunch
   private let launches: LaunchConfig
   private let launch: URL?
+  private let windowId: String
 
-  public init(bundle: Bundle = .main, launch: URL? = nil, isRestoring: Bool = false) {
+  public init(bundle: Bundle = .main, launch: URL? = nil, isRestoring: Bool = false, window: String = "main") {
+    windowId = window
+    Restoration.begin(window, isRestoring: isRestoring)
     files = BundleUpdates.launch(embedded: bundle.bundleURL.appending(path: "app"))
     origin =
       (bundle.object(forInfoDictionaryKey: "nativiumOrigin") as? String).flatMap(URL.init(string:))
@@ -149,10 +156,8 @@ public final class NativiumViewController: NativiumHostController {
     let pending = launch.flatMap(launches.launch(for:))
     self.launch = pending?.url
     super.init(nibName: nil, bundle: nil)
-    if !isRestoring {
-      Launches.reset()
-      Launches.queue(pending ?? PendingLaunch(url: web.start))
-    }
+    Launches.begin(isRestoring: isRestoring)
+    if !isRestoring { Restoration.state(window).queue(pending ?? PendingLaunch(url: web.start)) }
   }
 
   override public var prefersStatusBarHidden: Bool {
@@ -166,10 +171,10 @@ public final class NativiumViewController: NativiumHostController {
   func open(_ url: URL) {
     guard let pending = launches.launch(for: url) else { return }
     if launches.isFocusExisting, isViewLoaded {
-      Launches.focus(pending)
+      Restoration.state(windowId).focus(pending)
       return
     }
-    Launches.queue(pending)
+    Restoration.state(windowId).queue(pending)
     (view as? NativiumView)?.navigate(to: pending.url)
   }
 
@@ -181,7 +186,7 @@ public final class NativiumViewController: NativiumHostController {
   private func makeView(_ url: URL?) -> NativiumView {
     NativiumView(
       origin: origin.absoluteString, baseURL: URL(string: "/", relativeTo: origin)!.absoluteURL, url: url,
-      files: files)
+      files: files, window: windowId)
   }
 
   override public func loadView() {

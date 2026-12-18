@@ -85,6 +85,6 @@ export function installStorageEvents(): void {
     setTimeout(() => {
       fire(change, writer);
     }, 0);
-    send?.(change);
+    if (change.area === "localStorage") send?.(change);
   };
 }
