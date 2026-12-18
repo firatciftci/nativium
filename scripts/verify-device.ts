@@ -263,13 +263,14 @@ function hostAddress(): string {
 async function build(root: string): Promise<string> {
   process.chdir(root);
   try {
-    const app = await catchingRejections(async () =>
+    const bundled = await catchingRejections(async () =>
       bundleApp(root, {
         hasDriver: true,
         platform: platform === "android" ? "android" : "ios",
         ...(options.origin != null && { origin: options.origin }),
       }),
     );
+    const app = isPhone ? { ...bundled, id: "dev.nativium.verify" } : bundled;
     if (platform === "android") return buildAndroid(app)[0] ?? "";
     const [built = ""] = await buildIos(app, {
       simulator: simulator != null,
