@@ -1,0 +1,166 @@
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { digest, fingerprints, openStore, pickAudits } from "./test-store.ts";
+
+const FILE = "test/a.test.ts";
+const GLOBAL = ["env:platform", "read:pnpm-lock.yaml"];
+
+function checkout(files: Record<string, string>): string {
+  const root = mkdtempSync(path.join(os.tmpdir(), "nativium-store-"));
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    writeFileSync(path.join(root, name), text);
+  }
+  execFileSync("git", ["add", "-A"], { cwd: root });
+  return root;
+}
+
+const BASE = {
+  "pnpm-lock.yaml": "lock",
+  [FILE]: "test",
+  "src/module.ts": "export const a = 1;",
+  "fixtures/one.txt": "one",
+};
+const KEYS = [
+  ...GLOBAL,
+  `read:${FILE}`,
+  "read:src/module.ts",
+  "tree:fixtures",
+  "read:fixtures",
+];
+
+function storeFor(root: string, store: string, provided = {}) {
+  return openStore(store, fingerprints(root, provided));
+}
+
+describe("the shared test result store", () => {
+  it("reuses a result recorded in another checkout with the same inputs", () => {
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+    expect(storeFor(checkout(BASE), store).record(FILE, KEYS, 1200)).toBe(true);
+    expect(storeFor(checkout(BASE), store).find(FILE)).toMatchObject({
+      hit: {
+        file: FILE,
+        keys: KEYS.toSorted((left, right) => left.localeCompare(right)),
+        ms: 1200,
+      },
+      ms: 1200,
+    });
+  });
+
+  it.each([
+    [
+      "a module's source",
+      { "src/module.ts": "export const a = 2;" },
+      "read:src/module.ts",
+    ],
+    ["a file the test read", { "fixtures/one.txt": "uno" }, "tree:fixtures"],
+    [
+      "a file added to a folder the test listed",
+      { "fixtures/two.txt": "two" },
+      "read:fixtures",
+    ],
+    ["the lockfile", { "pnpm-lock.yaml": "lock 2" }, "read:pnpm-lock.yaml"],
+  ])("reruns a test when %s changes, and names the key", (_, change, why) => {
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+    storeFor(checkout(BASE), store).record(FILE, KEYS, 1);
+    const found = storeFor(checkout({ ...BASE, ...change }), store).find(FILE);
+    expect(found.hit).toBeUndefined();
+    expect(found.why).toBe(why);
+  });
+
+  it("reruns a test when a file it read stops existing", () => {
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+    storeFor(checkout(BASE), store).record(FILE, KEYS, 1);
+    const root = checkout(BASE);
+    rmSync(path.join(root, "src/module.ts"));
+    expect(storeFor(root, store).find(FILE).hit).toBeUndefined();
+  });
+
+  it("reruns a test when a value it injected changes, and when nothing provides it", () => {
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+    const keys = [...KEYS, "provide:tooling"];
+    storeFor(checkout(BASE), store, { tooling: () => "1" }).record(
+      FILE,
+      keys,
+      1,
+    );
+    expect(
+      storeFor(checkout(BASE), store, { tooling: () => "1" }).find(FILE).hit,
+    ).toBeDefined();
+    expect(
+      storeFor(checkout(BASE), store, { tooling: () => "2" }).find(FILE).hit,
+    ).toBeUndefined();
+    expect(storeFor(checkout(BASE), store).find(FILE).hit).toBeUndefined();
+  });
+
+  it("fingerprints an environment variable by its own value, never an inherited property", () => {
+    const fingerprint = fingerprints(checkout(BASE), {});
+    expect(fingerprint("var:constructor")).toBe(
+      fingerprint("var:NATIVIUM_UNSET_VARIABLE"),
+    );
+    expect(fingerprint("var:PATH")).not.toBe(
+      fingerprint("var:NATIVIUM_UNSET_VARIABLE"),
+    );
+  });
+
+  it("refuses an entry that lacks the test file or the global keys", () => {
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+    const root = checkout(BASE);
+    const opened = storeFor(root, store);
+    expect(opened.record(FILE, ["read:src/module.ts"], 1)).toBe(false);
+    const folder = path.join(store, "v3", digest(FILE));
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      path.join(folder, `${digest(`3\n${FILE}`)}.json`),
+      JSON.stringify({ file: FILE, keys: [], ms: 1 }),
+    );
+    writeFileSync(path.join(folder, "broken.json"), "{");
+    expect(opened.find(FILE).hit).toBeUndefined();
+  });
+
+  it("keeps the 16 newest results of a file", () => {
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+    for (let index = 0; index < 20; index++)
+      storeFor(
+        checkout({ ...BASE, "src/module.ts": String(index) }),
+        store,
+      ).record(FILE, KEYS, 1);
+    expect(
+      readdirSync(path.join(store, "v3", digest(FILE))).filter((name) =>
+        name.endsWith(".json"),
+      ),
+    ).toHaveLength(16);
+  });
+});
+
+describe("the audit", () => {
+  const hits = [
+    { file: "a", ms: 2000, auditedAt: 30 },
+    { file: "b", ms: 4000, auditedAt: 10 },
+    { file: "c", ms: 50_000, auditedAt: 0 },
+    { file: "d", ms: 9000, auditedAt: 20 },
+  ];
+
+  it("fills idle workers with the least recently audited results that fit", () => {
+    expect([...pickAudits(hits, [], 2)]).toEqual(["b", "d", "a"]);
+    expect([...pickAudits(hits, [], 1)]).toEqual(["b", "a"]);
+  });
+
+  it("audits slow results only beside a run that already takes that long", () => {
+    expect([...pickAudits(hits, [60_000], 2)]).toEqual(["c", "b", "a"]);
+  });
+
+  it("audits nothing when the run fills every worker", () => {
+    expect(pickAudits(hits, [20_000, 20_000, 20_000], 3).size).toBe(0);
+  });
+});

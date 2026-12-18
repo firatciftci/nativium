@@ -21,9 +21,7 @@ export type WptResult = {
 };
 
 export function hasWpt(): boolean {
-  return (
-    process.env.SN_WPT != null && existsSync(path.join(WPT_ROOT, "wasm/jsapi"))
-  );
+  return existsSync(path.join(WPT_ROOT, "wasm/jsapi"));
 }
 
 export function wptDifferences(

@@ -81,8 +81,10 @@ async function didPassInOrder(steps: Array<Step>): Promise<boolean> {
 
 function vitestSummary(output: string): string {
   return Array.from(
-    output.matchAll(/^ *(Test Files|Tests|test cache:) +(\S.*)$/gm),
-    ([, label, counts]) => `${label} ${counts}`,
+    output.matchAll(
+      /^ *(?:(Test Files|Tests) +(\d.*)|(test cache:|slowest:|rerun because:|skipped file:) (\S.*))$/gm,
+    ),
+    ([, label, counts, other, rest]) => `${label ?? other} ${counts ?? rest}`,
   ).join(", ");
 }
 
@@ -202,6 +204,12 @@ const results = await Promise.all([
         name: "kit sync",
         command: "pnpm",
         args: ["--filter", "kit", "exec", "svelte-kit", "sync"],
+      },
+      {
+        name: "wpt checkouts",
+        command: "node",
+        args: ["scripts/wpt.ts"],
+        limit: 600,
       },
     ]);
     const done = await Promise.all([

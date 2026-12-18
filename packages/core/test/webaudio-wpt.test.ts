@@ -72,7 +72,7 @@ afterAll(async () => {
 
 it.skipIf(!isReady).for(cases)(
   "wPT %s matches Chromium",
-  { timeout: 90_000 },
+  { timeout: 150_000 },
   async (name) => {
     const bundle = webrtcBundle(name, WEBAUDIO_WPT_ROOT);
     const url = `${origin}/${name}`;

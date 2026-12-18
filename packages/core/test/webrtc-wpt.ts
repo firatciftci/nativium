@@ -25,6 +25,7 @@ const isEncoded = (name: string): boolean =>
 export const WEBRTC_SUBSET = SUBSET.filter((name) => !isEncoded(name));
 export const WEBRTC_ENCODED = SUBSET.filter((name) => isEncoded(name));
 const TIMEOUT = 20_000;
+const LONG_TIMEOUT = 60_000;
 const DIFFERENT = new Set([
   "video passes through untransformed once the sender transform is cleared",
   "RTCEncodedVideoFrame clone works with buffer from a different window",
@@ -58,13 +59,20 @@ function resolve(root: string, from: string, target: string): string {
     : path.resolve(path.dirname(from), target);
 }
 
+function timeoutOf(html: string): number {
+  return /<meta\s+name=["']?timeout["']?\s+content=["']?long/i.test(html)
+    ? LONG_TIMEOUT
+    : TIMEOUT;
+}
+
 export function webrtcBundle(
   name: string,
   root = WEBRTC_WPT_ROOT,
-  timeout = TIMEOUT,
+  limit?: number,
 ): string {
   const file = path.join(root, name);
   const html = readFileSync(file, "utf8");
+  const timeout = limit ?? timeoutOf(html);
   const scripts: Array<string> = [];
   const sources: Array<string> = [];
   const tags = html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi);

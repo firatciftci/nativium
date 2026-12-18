@@ -2,15 +2,19 @@ import { Buffer } from "node:buffer";
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import module from "node:module";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import workerThreads from "node:worker_threads";
+import { VOLATILE } from "./test-store.ts";
 
 export type Entry =
   | { kind: "read" | "tree" | "write"; path: string }
   | { kind: "opaque"; reason: string; at?: string }
+  | { kind: "var"; name: string }
+  | { kind: "begin" }
   | { kind: "provide"; key: string; value: string };
 
 export type Tracer = {
@@ -88,7 +92,8 @@ const WRITES = [
 const SPAWNS = ["spawn", "spawnSync", "execFile", "execFileSync"];
 
 const directory = process.env.NATIVIUM_TEST_TRACE;
-const root = path.resolve(import.meta.dirname, "..");
+const root =
+  process.env.NATIVIUM_TEST_ROOT ?? path.resolve(import.meta.dirname, "..");
 const home = process.env.HOME ?? "";
 const browsers =
   process.env.PLAYWRIGHT_BROWSERS_PATH ??
@@ -162,8 +167,37 @@ function inside(target: unknown): string | undefined {
   return relative === "" ? "." : relative;
 }
 
+const UNTRACKED = [
+  os.tmpdir(),
+  realpath(os.tmpdir()),
+  "/tmp",
+  "/private/tmp",
+  "/var/folders",
+  "/private/var/folders",
+  "/dev",
+  "/proc",
+  "/sys",
+  path.join(home, ".cache/nativium/test-results"),
+];
+
+function outside(target: unknown): string | undefined {
+  const given = pathOf(target);
+  if (given == null || given.includes("\0")) return undefined;
+  if (!given.startsWith("file:") && /^[a-z][\w+.-]*:/i.test(given))
+    return undefined;
+  const file = path.resolve(
+    given.startsWith("file:") ? fileURLToPath(given) : given,
+  );
+  if (hasNodeModules(file)) return undefined;
+  return UNTRACKED.some(
+    (prefix) => file === prefix || file.startsWith(`${prefix}${path.sep}`),
+  )
+    ? undefined
+    : file;
+}
+
 function note(kind: Access, target: unknown): void {
-  const relative = inside(target);
+  const relative = inside(target) ?? outside(target);
   if (relative != null) emit({ kind, path: relative });
 }
 
@@ -269,19 +303,26 @@ function resolveCommand(command: string): string {
   return command;
 }
 
+const environment = process.env;
+
 function withTrace(env: unknown): Record<string, unknown> {
   const base: Record<string, unknown> =
-    typeof env === "object" && env != null ? { ...env } : { ...process.env };
+    typeof env === "object" && env != null ? { ...env } : { ...environment };
   const preload = `--import=${import.meta.url}`;
   const options =
     typeof base.NODE_OPTIONS === "string" ? base.NODE_OPTIONS : "";
+  const isOwn =
+    typeof base.NATIVIUM_TEST_TRACE === "string" &&
+    base.NATIVIUM_TEST_TRACE !== directory;
   return {
     ...base,
     NODE_OPTIONS: options.includes(preload)
       ? options
       : `${options} ${preload}`.trim(),
-    NATIVIUM_TEST_TRACE: directory,
-    NATIVIUM_TEST_TRACE_FILE: state.file,
+    ...(!isOwn && {
+      NATIVIUM_TEST_TRACE: directory,
+      NATIVIUM_TEST_TRACE_FILE: state.file,
+    }),
   };
 }
 
@@ -536,7 +577,37 @@ function patchAddons(): void {
   };
 }
 
+function readVariable(key: string | symbol): void {
+  if (typeof key === "string" && !VOLATILE.test(key))
+    emit({ kind: "var", name: key });
+}
+
+function patchEnvironment(): void {
+  process.env = new Proxy(environment, {
+    get(target, key) {
+      readVariable(key);
+      return Reflect.get(target, key) as unknown;
+    },
+    has(target, key) {
+      readVariable(key);
+      return Reflect.has(target, key);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      readVariable(key);
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys(target) {
+      emit({ kind: "var", name: "*" });
+      return Reflect.ownKeys(target);
+    },
+    set(target, key, value) {
+      return Reflect.set(target, key, value);
+    },
+  });
+}
+
 if (directory != null) {
+  patchEnvironment();
   patchFileSystem(fs, true);
   patchFileSystem(fs.promises, false);
   for (const name of SPAWNS) patchSpawn(name);
@@ -554,6 +625,7 @@ if (directory != null) {
     begin(file) {
       state.file = inside(file) ?? "";
       process.env.NATIVIUM_TEST_TRACE_FILE = state.file;
+      emit({ kind: "begin" });
     },
     emit,
   };

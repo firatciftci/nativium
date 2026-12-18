@@ -16,6 +16,7 @@ import * as capture from "#web/parts/capture";
 import * as webaudio from "#web/parts/webaudio";
 import * as webrtc from "#web/parts/webrtc";
 import type { WptResult } from "./wasm-wpt.ts";
+import { shardOf } from "./shard.ts";
 import { wptDifferences } from "./wasm-wpt.ts";
 import {
   hasWebRTCWpt,
@@ -50,9 +51,10 @@ for (const [name, value] of globals)
 const report = process.env.SN_WPT_REPORT;
 const isReady = hasWebRTCWpt() && headlessWebRTC() != null;
 const only = process.env.SN_WPT_ONLY ?? "";
+const isMine = shardOf(6);
 const cases = isReady
-  ? (report == null ? WEBRTC_SUBSET : webrtcCases()).filter((name) =>
-      name.includes(only),
+  ? (report == null ? WEBRTC_SUBSET : webrtcCases()).filter(
+      (name, index) => isMine(index) && name.includes(only),
     )
   : ["(no checkout; run pnpm webrtc:wpt)"];
 const { args, context } = inject("phone");
@@ -64,7 +66,7 @@ afterAll(async () => {
 
 it.skipIf(!isReady).for(cases)(
   "wPT %s matches Chromium",
-  { timeout: 60_000 },
+  { timeout: 150_000 },
   async (name) => {
     const bundle = webrtcBundle(name);
     const page = await webrtcPage(browser, context);

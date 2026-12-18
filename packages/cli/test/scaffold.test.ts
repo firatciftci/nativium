@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import process from "node:process";
 import { afterAll, expect, it } from "vitest";
 import { kotlinSpecs, link, swiftSpecs } from "#link";
 
@@ -21,8 +22,16 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function run(command: string, args: Array<string>): string {
-  const result = spawnSync(command, args, { cwd: module, encoding: "utf8" });
+const vitest = path.resolve(
+  import.meta.dirname,
+  "../../../node_modules/vitest/vitest.mjs",
+);
+
+function run(args: Array<string>): string {
+  const result = spawnSync(process.execPath, [vitest, ...args], {
+    cwd: module,
+    encoding: "utf8",
+  });
   expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
   return result.stdout;
 }
@@ -56,9 +65,7 @@ it("writes the spec, both native sides, the web version, a fake, and a test", ()
 });
 
 it("passes its own test on the web version and the fake", () => {
-  expect(run("pnpm", ["exec", "vitest", "run", "--root", "."])).toContain(
-    "4 passed",
-  );
+  expect(run(["run", "--root", "."])).toContain("4 passed");
 });
 
 it("links into a new app that depends on it", () => {

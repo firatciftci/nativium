@@ -1,5 +1,5 @@
 import type { TestProject } from "vitest/node";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   cpSync,
@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { inject } from "vitest";
 import { isStaleLock } from "nativium/internal/hosts";
+import { treeHash } from "../../../../scripts/test-store.ts";
 
 export const root = fileURLToPath(new URL("../../../../", import.meta.url));
 export const cache = path.join(root, ".nativium/release");
@@ -34,33 +35,6 @@ export const env = Object.fromEntries(
   ),
 );
 
-function git(args: Array<string>): string {
-  return execFileSync("git", args, {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-  });
-}
-
-export function filesOf(paths: Array<string>): string {
-  const hash = createHash("sha256");
-  hash.update(git(["ls-files", "-s", "--", ...paths]));
-  const changed = git([
-    "ls-files",
-    "-m",
-    "-o",
-    "--exclude-standard",
-    "--",
-    ...paths,
-  ]);
-  for (const file of changed.split("\n")) {
-    const full = path.join(root, file);
-    if (file === "" || !existsSync(full)) continue;
-    hash.update(file).update(readFileSync(full));
-  }
-  return hash.digest("hex");
-}
-
 declare module "vitest" {
   export interface ProvidedContext {
     releaseTooling: string;
@@ -69,8 +43,8 @@ declare module "vitest" {
 
 export function releaseTooling(): string {
   return (
-    filesOf(["packages", "pnpm-lock.yaml", ":!packages/*/test/**"]) +
-    filesOf(["packages/cli/test/fixtures/vm/bundle.ts"])
+    treeHash(root, ["packages", "pnpm-lock.yaml", ":!packages/*/test/**"]) +
+    treeHash(root, ["packages/cli/test/fixtures/vm/bundle.ts"])
   );
 }
 
@@ -82,7 +56,7 @@ export function inputHash(app: string): string {
   return createHash("sha256")
     .update(hermesKey)
     .update(inject("releaseTooling"))
-    .update(filesOf([path.relative(root, app)]))
+    .update(treeHash(root, [path.relative(root, app)]))
     .digest("hex")
     .slice(0, 16);
 }

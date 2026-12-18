@@ -10,6 +10,7 @@ import * as webrtc from "#web/parts/webrtc";
 import { launch } from "@nativium/core/headless";
 import type { WptResult } from "./wasm-wpt.ts";
 import Counter from "./fixtures/Counter.ts";
+import { shardOf } from "./shard.ts";
 import { wptDifferences } from "./wasm-wpt.ts";
 import {
   hasWebRTCWpt,
@@ -26,13 +27,14 @@ const WORKER_ONLY = new Set(["RTCRtpScriptTransformer", "RTCTransformEvent"]);
 const report = process.env.SN_WPT_REPORT;
 const isReady = hasWebRTCWpt() && headlessWebRTC() != null;
 const only = process.env.SN_WPT_ONLY ?? "";
+const isMine = shardOf(3);
 const cases = isReady
   ? (report == null
       ? WEBRTC_ENCODED
       : webrtcCases().filter((name) =>
           name.startsWith("webrtc-encoded-transform/"),
         )
-    ).filter((name) => name.includes(only))
+    ).filter((name, index) => isMine(index) && name.includes(only))
   : ["(no checkout; run pnpm webrtc:wpt)"];
 const { args, context } = inject("phone");
 const browser = await webrtcBrowser(args);
@@ -43,7 +45,7 @@ afterAll(async () => {
 
 it.skipIf(!isReady).for(cases)(
   "wPT %s matches Chromium",
-  { timeout: 90_000 },
+  { timeout: 150_000 },
   async (name) => {
     const bundle = webrtcBundle(name);
     const page = await webrtcPage(browser, context);
@@ -108,27 +110,28 @@ const TRANSFER = `(async () => {
   return JSON.stringify(out);
 })()`;
 
-it.skipIf(!isReady)(
-  "transfers an RTCDataChannel to a dedicated worker as Chromium does",
-  { timeout: 30_000 },
-  async () => {
-    const page = await webrtcPage(browser, context);
-    const expected = await page.evaluate<string>(TRANSFER);
-    await page.close();
-    const app = launch(Counter, { url: "https://localhost/" });
-    Reflect.set(globalThis, "__nativium", {
-      webrtc: headlessWebRTC,
-      tracks: headlessTracks,
-    });
-    for (const [key, value] of Object.entries(webrtc))
-      if (/^[A-Z]/.test(key) && !WORKER_ONLY.has(key))
-        Reflect.set(globalThis, key, value);
-    try {
-      expect(JSON.parse(String(await evaluate(TRANSFER)))).toEqual(
-        JSON.parse(expected),
-      );
-    } finally {
-      await app.destroy();
-    }
-  },
-);
+if (isMine(0))
+  it.skipIf(!isReady)(
+    "transfers an RTCDataChannel to a dedicated worker as Chromium does",
+    { timeout: 30_000 },
+    async () => {
+      const page = await webrtcPage(browser, context);
+      const expected = await page.evaluate<string>(TRANSFER);
+      await page.close();
+      const app = launch(Counter, { url: "https://localhost/" });
+      Reflect.set(globalThis, "__nativium", {
+        webrtc: headlessWebRTC,
+        tracks: headlessTracks,
+      });
+      for (const [key, value] of Object.entries(webrtc))
+        if (/^[A-Z]/.test(key) && !WORKER_ONLY.has(key))
+          Reflect.set(globalThis, key, value);
+      try {
+        expect(JSON.parse(String(await evaluate(TRANSFER)))).toEqual(
+          JSON.parse(expected),
+        );
+      } finally {
+        await app.destroy();
+      }
+    },
+  );
