@@ -420,6 +420,16 @@ it("starts a new app session with empty sessionStorage", async () => {
   ).toBeNull();
 });
 
+it("waits for a named device that connects after the request", async () => {
+  const late = new HeadlessHost(url, { name: "late" });
+  onTestFinished(() => {
+    late.close();
+  });
+  const answer = drive("eval", ["1 + 1"], "late");
+  await late.start();
+  expect(await answer).toBe(2);
+});
+
 it("fails the requests of a device that disconnects", async () => {
   const pending = expect(
     drive(

@@ -1,5 +1,6 @@
 export { binding } from "./binding.ts";
 export {
+  APP_NOT_STARTED,
   CLIENT_PATH,
   DEV_AUTH_SCHEME,
   ENGINE_GLOBAL,

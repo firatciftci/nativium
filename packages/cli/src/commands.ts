@@ -80,7 +80,13 @@ export const COMMANDS: Record<
     args: "[platforms...]",
     flags: ["on", "port", "team", "lan"],
     summary:
-      "Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator. To install and launch the dev app on a phone, name the phone with `--on`: an iPhone paired with Xcode over USB or Wi-Fi, or an Android phone that `adb devices` lists.",
+      "Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator. To install and launch the dev app on a phone, name the phone with `--on`: an iPhone paired with Xcode over USB or Wi-Fi, or an Android phone that `adb devices` lists. With `--port`, the server listens on that port. If another process already listens there, `dev` names that process and exits instead of picking another port. When the process that started `dev` exits, the dev server stops too.",
+  },
+  smoke: {
+    args: "[platforms...]",
+    flags: ["on", "port", "team", "lan"],
+    summary:
+      "Starts the dev server for the app in the current directory, waits until every device you name has loaded the app, runs the checks of `nativium verify` on each one, and then stops. If the app doesn't load, logs an error, or fails a check, it exits with an error. If you name neither a platform nor `--on`, it checks the app on the headless host.",
   },
   devices: {
     args: "",

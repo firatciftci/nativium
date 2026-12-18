@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { xcodeCache } from "#cli/hosts";
+import { runXcode, xcodeCache } from "#cli/hosts";
 import { auditCases, twinCases as twinOnly } from "#twins/cases";
 import type { Snapshot } from "./a11y-snapshot.ts";
 import { jdk } from "./a11y-actions.ts";
@@ -64,19 +64,22 @@ function say(line: string): void {
 function buildTwin(): void {
   if (platform === "ios") {
     const derived = path.join(root, "tools/twins/ios/build");
-    output("xcodebuild", [
-      "-project",
-      path.join(root, "tools/twins/ios/Twins.xcodeproj"),
-      "-scheme",
-      "Twins",
-      "-destination",
-      "generic/platform=iOS Simulator",
-      "-derivedDataPath",
-      derived,
-      "-quiet",
-      ...xcodeCache([root]),
-      "build",
-    ]);
+    runXcode(
+      [
+        "-project",
+        path.join(root, "tools/twins/ios/Twins.xcodeproj"),
+        "-scheme",
+        "Twins",
+        "-destination",
+        "generic/platform=iOS Simulator",
+        "-derivedDataPath",
+        derived,
+        "-quiet",
+        ...xcodeCache([root]),
+        "build",
+      ],
+      root,
+    );
     simctl([
       "install",
       device,
@@ -404,9 +407,9 @@ async function startLab(): Promise<ChildProcess> {
     { stdio: "inherit" },
   );
   const dev = spawn(
-    "pnpm",
+    process.execPath,
     [
-      "nativium",
+      path.join(root, "packages/cli/src/cli.ts"),
       "dev",
       platform,
       "--on",

@@ -740,9 +740,9 @@ function screen(): Buffer {
 async function native(): Promise<Shot> {
   const devPort = await freePort();
   const dev = spawn(
-    "pnpm",
+    process.execPath,
     [
-      "nativium",
+      path.join(root, "packages/cli/src/cli.ts"),
       "dev",
       platform,
       "--on",

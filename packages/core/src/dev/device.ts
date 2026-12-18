@@ -3,7 +3,7 @@ import { FAMILY_REPORTER } from "#native/linked";
 import { beforeActivation, isPrerendering } from "#web/prerender";
 import type { Log, Message, Platform } from "./protocol.ts";
 import type { Clock, DevState } from "./state.ts";
-import { AUTH_REPORTER } from "./protocol.ts";
+import { APP_NOT_STARTED, AUTH_REPORTER } from "./protocol.ts";
 import { setDevState } from "./state.ts";
 
 type Timer = { due: number; callback: () => void; handle?: unknown };
@@ -188,7 +188,7 @@ async function run(
   message: Extract<Message, { channel: "drive" }>,
 ): Promise<void> {
   try {
-    if (state.drive == null) throw new Error("the app has not started");
+    if (state.drive == null) throw new Error(APP_NOT_STARTED);
     const value = await state.drive(message.op, message.args);
     send({ channel: "result", id: message.id, value });
   } catch (error) {

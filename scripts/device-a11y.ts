@@ -24,6 +24,7 @@ import {
 import {
   adb,
   androidEntries,
+  cli,
   diff,
   dump,
   emulator,
@@ -400,8 +401,8 @@ const isLabUsed = names.length + flowNames.length + tableNames.length > 0;
 if (isLabUsed) buildDev(app);
 const dev = isLabUsed
   ? spawn(
-      "pnpm",
-      ["nativium", "dev", platform, "--on", device, "--port", String(port)],
+      process.execPath,
+      [cli, "dev", platform, "--on", device, "--port", String(port)],
       { cwd: app, stdio: ["ignore", "inherit", "inherit"], detached: true },
     )
   : null;

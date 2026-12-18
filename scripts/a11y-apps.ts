@@ -13,7 +13,7 @@ import type {
   SnapshotServer,
 } from "./a11y-snapshot.ts";
 import { stepLabel } from "./a11y-actions.ts";
-import { findNode, iosEntries, root, saveRaw } from "./a11y-snapshot.ts";
+import { cli, findNode, iosEntries, root, saveRaw } from "./a11y-snapshot.ts";
 
 export function appFlowFile(platform: Platform): string {
   return path.join(root, "tools/oracle/platform", `a11y-apps-${platform}.json`);
@@ -71,12 +71,16 @@ export function serveApp(
   port: number,
   launch: Array<string> = [],
 ): ChildProcess {
-  return spawn("pnpm", ["nativium", "dev", ...launch, "--port", String(port)], {
-    cwd: path.join(root, flow.app),
-    env: { ...process.env, ...flow.env },
-    stdio: ["ignore", "inherit", "inherit"],
-    detached: true,
-  });
+  return spawn(
+    process.execPath,
+    [cli, "dev", ...launch, "--port", String(port)],
+    {
+      cwd: path.join(root, flow.app),
+      env: { ...process.env, ...flow.env },
+      stdio: ["ignore", "inherit", "inherit"],
+      detached: true,
+    },
+  );
 }
 
 export async function waitForApp(

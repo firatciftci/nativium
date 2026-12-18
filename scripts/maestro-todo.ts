@@ -3,6 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  cli,
   emulator,
   output,
   root,
@@ -43,8 +44,8 @@ execFileSync(
   { stdio: "inherit" },
 );
 const dev = spawn(
-  "pnpm",
-  ["nativium", "dev", platform, "--on", device, "--port", String(port)],
+  process.execPath,
+  [cli, "dev", platform, "--on", device, "--port", String(port)],
   { cwd: app, stdio: ["ignore", "inherit", "inherit"], detached: true },
 );
 try {

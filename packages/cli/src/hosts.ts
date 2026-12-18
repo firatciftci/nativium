@@ -128,6 +128,49 @@ export function run(command: string, args: Array<string>, cwd: string): void {
   if (status !== 0) throw new Error(`${command} exited with ${status}`);
 }
 
+const XCODE_QUIET_WARNING =
+  "error: the following command failed with exit code 0 but produced no further output";
+
+export function withoutXcodeNoise(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => line !== XCODE_QUIET_WARNING)
+    .join("\n");
+}
+
+function iosLayout(): string {
+  try {
+    const { directory } = host("ios");
+    const frameworks = path.join(directory, "Frameworks");
+    return [
+      ...readdirSync(directory),
+      ...(existsSync(frameworks) ? readdirSync(frameworks) : []),
+    ]
+      .toSorted((a, b) => a.localeCompare(b, "en"))
+      .join(",");
+  } catch {
+    return "";
+  }
+}
+
+export function runXcode(args: Array<string>, cwd: string): string {
+  const { status, error, stdout, stderr } = spawnSync(
+    "/usr/bin/env",
+    [`NATIVIUM_IOS_LAYOUT=${iosLayout()}`, "xcodebuild", ...args],
+    {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 512 * 1024 * 1024,
+    },
+  );
+  if (error != null) throw error;
+  process.stdout.write(withoutXcodeNoise(stdout));
+  process.stderr.write(stderr);
+  if (status !== 0) throw new Error(`xcodebuild exited with ${status}`);
+  return stdout;
+}
+
 export function installHermes(checkout: string): void {
   if (process.platform === "win32") return;
   run(process.execPath, ["scripts/hermes.ts", "install"], checkout);

@@ -17,6 +17,7 @@ import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { createServer } from "vite";
 import type { Shell } from "./build.ts";
@@ -49,12 +50,20 @@ import {
   qrCode,
   recordInstall,
 } from "./phones.ts";
-import { findServer, projectServers, recordServer } from "./servers.ts";
+import {
+  findServer,
+  projectServers,
+  recordServer,
+  stopWithParent,
+  takenPort,
+} from "./servers.ts";
 import { rebuildCommand } from "./stamp.ts";
 import { artifact, submitAndroid, submitIos } from "./submit.ts";
 import { symbolicate } from "./symbolicate.ts";
 import { screenshot, verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
+
+const SMOKE_TIMEOUT = 600_000;
 
 type Tree = {
   tag: string;
@@ -301,7 +310,7 @@ async function serveVite(
     root,
     mode: "development",
     server: {
-      ...(port != null && { port: Number(port) }),
+      ...(port != null && { port: Number(port), strictPort: true }),
       ...(host != null && { host }),
     },
   });
@@ -373,12 +382,19 @@ async function launch(
   return launchIos(url, device, config);
 }
 
-async function dev(
+type Started = {
+  root: string;
+  url: string;
+  expected: number;
+  close: () => Promise<void>;
+};
+
+async function startDev(
   names: Array<string>,
   on: Array<string>,
   port: string | undefined,
   { team, lan }: { team: string | undefined; lan: boolean },
-): Promise<void> {
+): Promise<Started> {
   const platforms = platformsOf(names);
   const native = NATIVE.filter((platform) => platforms.has(platform));
   const devices =
@@ -391,6 +407,8 @@ async function dev(
       : [];
   const address = localAddress(lan, devices);
   const root = process.cwd();
+  const taken = port == null ? null : await takenPort(Number(port));
+  if (taken != null) throw new Error(taken);
   const server = await serve(root, port, address != null);
   const url = server.origin;
   const phoneURL = address == null ? null : onHost(url, address);
@@ -414,12 +432,105 @@ async function dev(
     await close();
     throw error;
   }
+  const expected =
+    devices.length + (headless == null ? 0 : 1) + (web == null ? 0 : 1);
+  return { root, url, expected, close };
+}
+
+async function dev(
+  names: Array<string>,
+  on: Array<string>,
+  port: string | undefined,
+  options: { team: string | undefined; lan: boolean },
+): Promise<void> {
+  const started: { close?: () => Promise<void> } = {};
   const stop = async (): Promise<void> => {
-    await close();
+    await started.close?.();
     process.exit(0);
   };
   process.once("SIGINT", () => void stop());
   process.once("SIGTERM", () => void stop());
+  stopWithParent(() => void stop());
+  const { close } = await startDev(names, on, port, options);
+  started.close = close;
+}
+
+async function readyState(
+  controller: Controller,
+  device: Device,
+): Promise<unknown> {
+  try {
+    return await controller.drive("eval", ["document.readyState"], device.id);
+  } catch {
+    return null;
+  }
+}
+
+async function readyDevices(
+  controller: Controller,
+  expected: number,
+): Promise<Array<Device>> {
+  const deadline = Date.now() + SMOKE_TIMEOUT;
+  while (Date.now() < deadline) {
+    const devices = await controller.devices();
+    const states = await Promise.all(
+      devices.map(async (device) => readyState(controller, device)),
+    );
+    if (
+      devices.length >= expected &&
+      states.every((state) => state === "complete")
+    )
+      return devices;
+    await delay(500);
+  }
+  throw new Error(
+    `no app finished loading within ${SMOKE_TIMEOUT / 1000} seconds`,
+  );
+}
+
+async function smoke(
+  names: Array<string>,
+  on: Array<string>,
+  port: string | undefined,
+  options: { team: string | undefined; lan: boolean },
+): Promise<number> {
+  const started = await startDev(
+    names.length === 0 && on.length === 0 ? ["headless"] : names,
+    on,
+    port,
+    options,
+  );
+  try {
+    const controller = await Controller.connect(started.url);
+    try {
+      await readyDevices(controller, Math.max(started.expected, 1));
+      await delay(1000);
+      const problems = await verify(
+        controller,
+        started.root,
+        [],
+        projectApps(started.root),
+      );
+      return problems === 0 ? 0 : 1;
+    } finally {
+      controller.close();
+    }
+  } finally {
+    await started.close();
+  }
+}
+
+async function smokeAndExit(...args: Parameters<typeof smoke>): Promise<never> {
+  let code = 1;
+  try {
+    code = await smoke(...args);
+  } catch (error) {
+    process.stderr.write(
+      `${error instanceof Error ? error.message : String(error)}\n`,
+    );
+  }
+  if (process.stdout.writableNeedDrain) await once(process.stdout, "drain");
+  process.exit(code);
 }
 
 function pickedFile(file: string): string {
@@ -581,6 +692,12 @@ async function main(): Promise<number> {
     return command == null && !values.help ? 1 : 0;
   }
   switch (command) {
+    case "smoke": {
+      return smokeAndExit(rest, values.on ?? [], values.port, {
+        team: values.team,
+        lan: values.lan,
+      });
+    }
     case "dev": {
       await dev(rest, values.on ?? [], values.port, {
         team: values.team,

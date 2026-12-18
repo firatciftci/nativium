@@ -23,7 +23,7 @@ import { createServer } from "vite";
 import type { Controller } from "#core/dev/index";
 import { buildAndroid } from "#cli/android";
 import { bundleApp } from "#cli/build";
-import { xcodeCache } from "#cli/hosts";
+import { runXcode, xcodeCache } from "#cli/hosts";
 import { buildIos } from "#cli/ios";
 import { nativeApi } from "#vite/integration";
 import { notePackage, ownerOf, pinPackages } from "#vite/pinned";
@@ -278,29 +278,33 @@ async function build(root: string): Promise<string> {
     });
     if (simulator != null) return built;
     const project = path.join(root, ".nativium/ios");
-    run("xcodebuild", [
-      "-project",
-      path.join(project, `${app.product}.xcodeproj`),
-      "-scheme",
-      app.product,
-      "-configuration",
-      "Release",
-      "-derivedDataPath",
-      path.join(project, "build"),
-      "-destination",
-      `id=${device}`,
-      "-allowProvisioningUpdates",
-      "-allowProvisioningDeviceRegistration",
-      `DEVELOPMENT_TEAM=${TEAM}`,
-      "CODE_SIGN_STYLE=Automatic",
-      ...(process.env.NATIVIUM_SIGNING_KEYCHAIN == null
-        ? []
-        : [
-            `OTHER_CODE_SIGN_FLAGS=--keychain=${process.env.NATIVIUM_SIGNING_KEYCHAIN}`,
-          ]),
-      ...xcodeCache([root]),
-      "build",
-    ]);
+    runXcode(
+      [
+        "-project",
+        path.join(project, `${app.product}.xcodeproj`),
+        "-scheme",
+        app.product,
+        "-configuration",
+        "Release",
+        "-derivedDataPath",
+        path.join(project, "build"),
+        "-destination",
+        `id=${device}`,
+        "-allowProvisioningUpdates",
+        "-allowProvisioningDeviceRegistration",
+        `DEVELOPMENT_TEAM=${TEAM}`,
+        "CODE_SIGN_STYLE=Automatic",
+        ...(process.env.NATIVIUM_SIGNING_KEYCHAIN == null
+          ? []
+          : [
+              `OTHER_CODE_SIGN_FLAGS=--keychain=${process.env.NATIVIUM_SIGNING_KEYCHAIN}`,
+            ]),
+        "-quiet",
+        ...xcodeCache([root]),
+        "build",
+      ],
+      root,
+    );
     return path.join(
       project,
       "build/Build/Products/Release-iphoneos",

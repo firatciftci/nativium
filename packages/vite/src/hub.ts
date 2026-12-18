@@ -16,7 +16,11 @@ import type {
   ViteDevServer,
 } from "vite";
 import type { WebSocket } from "ws";
-import { DEV_AUTH_SCHEME, HUB_PATH } from "@nativium/core/internal/build";
+import {
+  APP_NOT_STARTED,
+  DEV_AUTH_SCHEME,
+  HUB_PATH,
+} from "@nativium/core/internal/build";
 import { createHash } from "node:crypto";
 import { WebSocketServer } from "ws";
 import type { Mapped } from "./stack.ts";
@@ -29,6 +33,7 @@ type Fetched = {
   result?: { code?: unknown; id?: unknown; invalidate?: boolean };
 };
 
+const DEVICE_WAIT = 20_000;
 const VERSION = /([?&]v=)[\da-f]+\b/g;
 const IMPORT_CALL = /(__vite_ssr_(?:dynamic_)?import__\()"([^"]+)"/g;
 
@@ -193,7 +198,7 @@ export class Hub {
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly pending = new Map<
     number,
-    { socket: WebSocket; id: number; device: WebSocket }
+    { socket: WebSocket; id: number; device: WebSocket; retry: () => boolean }
   >();
   private readonly server = new WebSocketServer({ noServer: true });
   private nextId = 0;
@@ -377,24 +382,19 @@ export class Hub {
         return;
       }
       case "drive": {
-        const target = this.target(message.target);
-        if (typeof target === "string") {
-          this.post(socket, {
-            channel: "result",
-            id: message.id,
-            error: target,
-          });
-          return;
-        }
-        const id = ++this.nextId;
-        this.pending.set(id, { socket, id: message.id, device: target });
-        this.post(target, { ...message, id });
+        this.drive(socket, message, Date.now() + DEVICE_WAIT);
         return;
       }
       case "result": {
         const pending = this.pending.get(message.id);
         if (pending == null) return;
         this.pending.delete(message.id);
+        if (
+          "error" in message &&
+          message.error === APP_NOT_STARTED &&
+          pending.retry()
+        )
+          return;
         this.post(pending.socket, { ...message, id: pending.id });
         return;
       }
@@ -474,6 +474,42 @@ export class Hub {
     this.logger().warn(
       `the app uses ${name}, but the build can't see where, so a release build won't link it; add "${name}" to capabilities.include in nativium()`,
     );
+  }
+
+  private drive(
+    socket: WebSocket,
+    message: Extract<Message, { channel: "drive" }>,
+    deadline: number,
+  ): void {
+    const target = this.target(message.target);
+    if (typeof target !== "string") {
+      const id = ++this.nextId;
+      this.pending.set(id, {
+        socket,
+        id: message.id,
+        device: target,
+        retry: () => {
+          if (Date.now() >= deadline) return false;
+          setTimeout(() => {
+            this.drive(socket, message, deadline);
+          }, 100);
+          return true;
+        },
+      });
+      this.post(target, { ...message, id });
+      return;
+    }
+    if (
+      !target.startsWith("more than one") &&
+      Date.now() < deadline &&
+      socket.readyState === socket.OPEN
+    ) {
+      setTimeout(() => {
+        this.drive(socket, message, deadline);
+      }, 100);
+      return;
+    }
+    this.post(socket, { channel: "result", id: message.id, error: target });
   }
 
   private target(name: string | undefined): WebSocket | string {

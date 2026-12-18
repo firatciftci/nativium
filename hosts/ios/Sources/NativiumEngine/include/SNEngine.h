@@ -174,7 +174,7 @@ NS_SWIFT_UI_ACTOR
 - (void)scrollEnded:(uint32_t)target NS_SWIFT_NAME(scrollEnded(_:));
 - (void)receive:(NSString *)text;
 - (void)purge;
-- (BOOL)inspect:(NSString *)text;
+- (BOOL)inspect:(NSString *)text NS_SWIFT_NONISOLATED;
 - (void)wake;
 - (void)setViewportWidth:(double)width height:(double)height NS_SWIFT_NAME(setViewport(width:height:));
 - (void)setScreenWidth:(double)width height:(double)height NS_SWIFT_NAME(setScreen(width:height:));

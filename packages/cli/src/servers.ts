@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -6,6 +7,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { connect } from "node:net";
 import path from "node:path";
 import process from "node:process";
 
@@ -116,4 +118,59 @@ export function findServer(from: string): { root: string; url: string } {
       "no dev server is running here; start one with `nativium dev`",
     );
   return { root, url: newest.url };
+}
+
+async function isListening(port: number, host: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ port, host });
+    socket.setTimeout(1000);
+    const finish = (isOpen: boolean): void => {
+      socket.destroy();
+      resolve(isOpen);
+    };
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+    socket.once("timeout", () => finish(false));
+  });
+}
+
+function listener(port: number): string | null {
+  try {
+    const pid = execFileSync(
+      "lsof",
+      ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    )
+      .trim()
+      .split("\n", 1)[0];
+    if (pid == null || pid === "") return null;
+    const command = execFileSync("ps", ["-o", "command=", "-p", pid], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return `process ${pid} (${command})`;
+  } catch {
+    return null;
+  }
+}
+
+export async function takenPort(port: number): Promise<string | null> {
+  const checks = await Promise.all(
+    ["127.0.0.1", "::1"].map(async (host) => isListening(port, host)),
+  );
+  if (!checks.includes(true)) return null;
+  const owner = listener(port);
+  return owner == null
+    ? `port ${port} is already in use; stop what listens there or pass another --port`
+    : `port ${port} is already in use by ${owner}; stop it or pass another --port`;
+}
+
+export function stopWithParent(stop: () => void): void {
+  const parent = process.ppid;
+  if (parent <= 1) return;
+  const watch = setInterval(() => {
+    if (process.ppid === parent) return;
+    clearInterval(watch);
+    stop();
+  }, 1000).unref();
 }

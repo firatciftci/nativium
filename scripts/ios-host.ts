@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { License } from "#core/native/output";
-import { sourceLicense } from "#cli/hosts";
+import { runXcode, sourceLicense } from "#cli/hosts";
 import { frameworkInfo } from "./ios-frameworks.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -51,8 +51,8 @@ const FLAVORS = ["Release", "Debug"];
 const ENGINE_MODULE_MAP =
   'framework module NativiumEngine {\n  umbrella "Headers"\n  export *\n  module * { export * }\n}\n';
 
-function run(command: string, args: Array<string>, cwd = root): void {
-  execFileSync(command, args, { cwd, stdio: "inherit" });
+function run(command: string, args: Array<string>): void {
+  execFileSync(command, args, { cwd: root, stdio: "inherit" });
 }
 
 function overlay(directory: string, isDebug: boolean): string {
@@ -143,8 +143,7 @@ export function buildHost(): void {
     const pkg = overlay(path.join(scratch, flavor), isDebug);
     const built = new Map<string, Array<string>>();
     for (const slice of SLICES) {
-      run(
-        "xcodebuild",
+      runXcode(
         [
           "-scheme",
           "Nativium-Package",

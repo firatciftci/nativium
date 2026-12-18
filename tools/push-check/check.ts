@@ -14,6 +14,7 @@ import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
+import { runXcode } from "../../packages/cli/src/hosts.ts";
 import {
   adbPath,
   devices,
@@ -171,23 +172,26 @@ export function buildIos(isSigned: boolean): string {
   if (name == null) throw new Error("the iOS project is missing");
   const product = name.slice(0, -".xcodeproj".length);
   if (!isSigned) return path.join(HERE, "dist/ios/device", `${product}.app`);
-  run("xcodebuild", [
-    "-project",
-    path.join(project, name),
-    "-scheme",
-    product,
-    "-configuration",
-    "Release",
-    "-derivedDataPath",
-    path.join(project, "signed"),
-    "-destination",
-    "generic/platform=iOS",
-    "-allowProvisioningUpdates",
-    `DEVELOPMENT_TEAM=${TEAM}`,
-    "CODE_SIGN_STYLE=Automatic",
-    "-quiet",
-    "build",
-  ]);
+  runXcode(
+    [
+      "-project",
+      path.join(project, name),
+      "-scheme",
+      product,
+      "-configuration",
+      "Release",
+      "-derivedDataPath",
+      path.join(project, "signed"),
+      "-destination",
+      "generic/platform=iOS",
+      "-allowProvisioningUpdates",
+      `DEVELOPMENT_TEAM=${TEAM}`,
+      "CODE_SIGN_STYLE=Automatic",
+      "-quiet",
+      "build",
+    ],
+    HERE,
+  );
   return path.join(
     project,
     "signed/Build/Products/Release-iphoneos",

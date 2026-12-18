@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { xcodeCache } from "#cli/hosts";
+import { runXcode, xcodeCache } from "#cli/hosts";
 import { a11yFlows, a11yPages, flowLogger } from "#oracle/a11y-pages";
 import { adb as run } from "./adb.ts";
 import { simctl } from "./simctl.ts";
@@ -37,6 +37,7 @@ export type Snapshot = {
 };
 
 export const root = path.resolve(import.meta.dirname, "..");
+export const cli = path.join(root, "packages/cli/src/cli.ts");
 const tool = path.join(root, "tools/oracle/ax-snapshot");
 const build = path.join(tool, "build");
 const raw = path.join(build, "raw");
@@ -219,19 +220,22 @@ export class SnapshotServer {
 }
 
 function xctestrun(): string {
-  output("xcodebuild", [
-    "-project",
-    path.join(tool, "AXSnapshot.xcodeproj"),
-    "-scheme",
-    "Snapshot",
-    "-destination",
-    "generic/platform=iOS Simulator",
-    "-derivedDataPath",
-    path.join(build, "derived"),
-    "-quiet",
-    ...xcodeCache([root]),
-    "build-for-testing",
-  ]);
+  runXcode(
+    [
+      "-project",
+      path.join(tool, "AXSnapshot.xcodeproj"),
+      "-scheme",
+      "Snapshot",
+      "-destination",
+      "generic/platform=iOS Simulator",
+      "-derivedDataPath",
+      path.join(build, "derived"),
+      "-quiet",
+      ...xcodeCache([root]),
+      "build-for-testing",
+    ],
+    root,
+  );
   const products = path.join(build, "derived/Build/Products");
   const file = readdirSync(products).find((name) =>
     name.endsWith(".xctestrun"),

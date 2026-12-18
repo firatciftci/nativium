@@ -393,9 +393,9 @@ async function freePort(): Promise<number> {
 async function native(): Promise<Array<Capture>> {
   const devPort = await freePort();
   const dev = spawn(
-    "pnpm",
+    process.execPath,
     [
-      "nativium",
+      path.join(root, "packages/cli/src/cli.ts"),
       "dev",
       platform,
       "--on",

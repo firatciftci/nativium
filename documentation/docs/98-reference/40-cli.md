@@ -12,10 +12,25 @@ pnpm nativium dev ios
 
 ## nativium dev
 
-Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator. To install and launch the dev app on a phone, name the phone with `--on`: an iPhone paired with Xcode over USB or Wi-Fi, or an Android phone that `adb devices` lists.
+Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator. To install and launch the dev app on a phone, name the phone with `--on`: an iPhone paired with Xcode over USB or Wi-Fi, or an Android phone that `adb devices` lists. With `--port`, the server listens on that port. If another process already listens there, `dev` names that process and exits instead of picking another port. When the process that started `dev` exits, the dev server stops too.
 
 ```sh
 nativium dev [platforms...]
+```
+
+Options:
+
+- `--on <device>`: Picks one device by its simulator name or UDID, its emulator AVD name or `adb` serial, or, for a phone, its name, UDID, model, or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
+- `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
+- `--team <id>`: Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`. In `dev`, it signs the dev app for the iPhone you name with `--on`. Without it, `dev` takes `DEVELOPMENT_TEAM` from `native.ios.settings`, or else the only team with an Apple Development certificate in your keychain.
+- `--lan`: Serves the app on the local network and prints a QR code. When you scan the code with the camera of a phone that has the dev app, the dev app connects to this dev server over Wi-Fi instead of a cable.
+
+## nativium smoke
+
+Starts the dev server for the app in the current directory, waits until every device you name has loaded the app, runs the checks of `nativium verify` on each one, and then stops. If the app doesn't load, logs an error, or fails a check, it exits with an error. If you name neither a platform nor `--on`, it checks the app on the headless host.
+
+```sh
+nativium smoke [platforms...]
 ```
 
 Options:

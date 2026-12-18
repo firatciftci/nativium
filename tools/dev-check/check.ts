@@ -43,12 +43,16 @@ async function ask(question: string): Promise<void> {
   prompt.close();
 }
 
+let dev: ChildProcessByStdio<null, Readable, Readable> | null = null;
+
 async function until<T>(
   read: () => Promise<T | null>,
   seconds: number,
 ): Promise<T | null> {
   const end = Date.now() + seconds * 1000;
   while (Date.now() < end) {
+    if (dev != null && (dev.exitCode != null || dev.signalCode != null))
+      throw new Error("nativium dev exited; its output above says why");
     try {
       const value = await read();
       if (value != null) return value;
@@ -427,7 +431,6 @@ async function crashes(
 
 const original = readFileSync(MESSAGE, "utf8");
 const device = target();
-let dev: ChildProcessByStdio<null, Readable, Readable> | null = null;
 let controller: Controller | null = null;
 try {
   buildDevApp(device);

@@ -488,9 +488,9 @@ async function freePort(): Promise<number> {
 async function native(): Promise<Result> {
   const devPort = await freePort();
   const dev = spawn(
-    "pnpm",
+    process.execPath,
     [
-      "nativium",
+      path.join(root, "packages/cli/src/cli.ts"),
       "dev",
       platform,
       "--on",
@@ -504,6 +504,8 @@ async function native(): Promise<Result> {
     const deadline = Date.now() + 300_000;
     for (;;) {
       await delay(3000);
+      if (dev.exitCode != null || dev.signalCode != null)
+        throw new Error("nativium dev exited before serving");
       try {
         drive(devPort, `${SETUP}(${JSON.stringify(base)})`);
         break;

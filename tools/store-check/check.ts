@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { runXcode } from "../../packages/cli/src/hosts.ts";
 import { adb, devices, emulator as guard } from "../../scripts/adb.ts";
 
 const HERE = import.meta.dirname;
@@ -64,23 +65,26 @@ function ios(): void {
   const name = readdirSync(project).find((file) => file.endsWith(".xcodeproj"));
   if (name == null) throw new Error("the iOS project is missing");
   const product = name.slice(0, -".xcodeproj".length);
-  run("xcodebuild", [
-    "-project",
-    path.join(project, name),
-    "-scheme",
-    product,
-    "-configuration",
-    "Release",
-    "-derivedDataPath",
-    path.join(project, "signed"),
-    "-destination",
-    "generic/platform=iOS",
-    "-allowProvisioningUpdates",
-    `DEVELOPMENT_TEAM=${TEAM}`,
-    "CODE_SIGN_STYLE=Automatic",
-    "-quiet",
-    "build",
-  ]);
+  runXcode(
+    [
+      "-project",
+      path.join(project, name),
+      "-scheme",
+      product,
+      "-configuration",
+      "Release",
+      "-derivedDataPath",
+      path.join(project, "signed"),
+      "-destination",
+      "generic/platform=iOS",
+      "-allowProvisioningUpdates",
+      `DEVELOPMENT_TEAM=${TEAM}`,
+      "CODE_SIGN_STYLE=Automatic",
+      "-quiet",
+      "build",
+    ],
+    HERE,
+  );
   const app = path.join(
     project,
     "signed/Build/Products/Release-iphoneos",

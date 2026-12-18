@@ -13,7 +13,12 @@ export class Controller {
       socket.addEventListener("open", () => resolve(), { once: true });
       socket.addEventListener(
         "error",
-        () => reject(new Error(`no dev server at ${url}`)),
+        () =>
+          reject(
+            new Error(
+              `no dev server at ${url}; start one with \`nativium dev\``,
+            ),
+          ),
         { once: true },
       );
     });

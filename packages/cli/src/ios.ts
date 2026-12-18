@@ -32,6 +32,7 @@ import {
   host,
   lockHost,
   run,
+  runXcode,
   sourceLicense,
   stage,
   stageLicenses,
@@ -952,8 +953,7 @@ function xcodebuild(
   args: Array<string>,
 ): void {
   const ios = host("ios");
-  run(
-    "xcodebuild",
+  runXcode(
     [
       "-project",
       path.join(project, `${shell.product}.xcodeproj`),
@@ -974,8 +974,7 @@ function xcodebuild(
 
 function swiftPackageLicenses(app: App, project: string): Array<License> {
   const packages = path.join(project, "build", "SourcePackages");
-  run(
-    "xcodebuild",
+  runXcode(
     [
       "-resolvePackageDependencies",
       "-project",
