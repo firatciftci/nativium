@@ -2,7 +2,7 @@
 title: Audio and video
 ---
 
-The audio and video APIs work as they do in Chrome on Android. Each platform's own audio and video stack runs them: Core Audio, AVFoundation, and VideoToolbox on iOS, and AAudio, ExoPlayer, and MediaCodec on Android. Each API lives in its own native unit, so your app includes only the ones it uses.
+The audio and video APIs work as they do in Chrome on Android. Nativium uses each platform's native audio and video stack: Core Audio, AVFoundation, and VideoToolbox on iOS, and AAudio, ExoPlayer, and MediaCodec on Android. Each API lives in its own native unit, so your app includes only the ones it uses.
 
 ## Web Audio
 
@@ -20,7 +20,9 @@ An `AudioContext` follows Chrome on Android's autoplay policy. A context that yo
 
 ## Media Source Extensions
 
-`MediaSource` and `SourceBuffer` play fragmented MP4 with H.264, HEVC, and AAC on both platforms, plus VP9 and AV1 on Android. So players built on Media Source Extensions, such as hls.js and dash.js, work, including switching levels while they play. `navigator.mediaCapabilities` answers `decodingInfo()` and `encodingInfo()` from the same list, and reports H.264 and HEVC as power efficient because phones decode them in hardware.
+`MediaSource` and `SourceBuffer` support fragmented MP4 with H.264, HEVC, and AAC on both platforms, plus VP9 and AV1 on Android. Players built on Media Source Extensions, such as hls.js and dash.js, can switch levels during playback.
+
+`navigator.mediaCapabilities` uses the same codec list for `decodingInfo()` and `encodingInfo()`. It reports H.264 and HEVC as power efficient because phones decode them in hardware.
 
 ## Recording
 
@@ -30,8 +32,12 @@ Recording a canvas doesn't ask for camera or microphone permission.
 
 ## Picture in picture
 
-`video.requestPictureInPicture()` works on iOS and on Android 11 and later, where Chrome offers it. On Android 9 and 10, `document.pictureInPictureEnabled` is `false`. The video keeps playing in the window while the user leaves your app. As in Chrome, a request needs a tap, unless a video is already in picture in picture.
+`video.requestPictureInPicture()` works on iOS and on Android 11 and later, where Chrome offers it. On Android 9 and 10, `document.pictureInPictureEnabled` is `false`.
+
+As in Chrome, a request requires a tap unless a video is already in picture in picture. The video keeps playing in the window when the user leaves your app.
 
 ## Playback quality and controls
 
-`video.getVideoPlaybackQuality()` reports the frames that the decoder rendered and dropped. On Android, `controlslist="nofullscreen"` takes the fullscreen button out of the controls. iOS ignores `controlslist`, as Safari does.
+`video.getVideoPlaybackQuality()` reports how many frames the decoder rendered and how many it dropped.
+
+On Android, `controlslist="nofullscreen"` removes the fullscreen button from the controls. iOS ignores `controlslist`, as Safari does.

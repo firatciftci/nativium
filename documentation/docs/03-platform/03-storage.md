@@ -29,11 +29,11 @@ const db = await openDB("notes", 1, {
 await db.add("notes", { text: "Buy milk", created: new Date() });
 ```
 
-Once a transaction completes, its data is on the disk and survives even if the system kills the app a moment later. Because records are read when you ask for them, a database can be much larger than the memory of the phone.
+Once a transaction completes, its data is on disk and survives even if the system kills the app a moment later. Because records are read only when you request them, a database can be much larger than the phone's memory.
 
 ## Files
 
-Keep a file as a `Blob` in IndexedDB, then make a URL from it to show it:
+Store a file as a `Blob` in IndexedDB, then create a URL from it to display the file:
 
 ```ts
 image.src = URL.createObjectURL(blob);
@@ -41,7 +41,7 @@ image.src = URL.createObjectURL(blob);
 
 ## Offline responses
 
-Because a phone has no service workers, nothing answers `fetch` from a cache for you. Look in the cache yourself:
+On a phone, there are no service workers to serve cached responses to `fetch` requests. Check the cache yourself:
 
 ```ts
 const cache = await caches.open("trips");
@@ -63,7 +63,9 @@ const saved = await secureStorage.get("refresh-token");
 await secureStorage.delete("refresh-token");
 ```
 
-`get` resolves with `null` when there is no value. If you want the user to unlock a value with Face ID, Touch ID, or a fingerprint each time the app reads it, pass `requireAuthentication` when you save it and `prompt` when you read it:
+`get` resolves with `null` when there is no value.
+
+To require Face ID, Touch ID, or a fingerprint each time the app reads a value, pass `requireAuthentication` when you save the value and `prompt` when you read it:
 
 ```ts
 if (secureStorage.authenticationSupported)
@@ -76,6 +78,8 @@ const saved = await secureStorage.get("refresh-token", {
 });
 ```
 
-If the user cancels, `get` rejects with a `NotAllowedError`. If they add or remove a fingerprint or a face, the system discards the values that need it. In that case, `get` resolves with `null`. On iOS, Face ID needs a purpose string: add `permissions: { biometrics: "Why the app needs it" }` to `nativium()` in `vite.config.ts`.
+If the user cancels authentication, `get` rejects with a `NotAllowedError`. If the user adds or removes a fingerprint or face, the system discards values that require biometric authentication. For those values, `get` resolves with `null`.
 
-On the web, `secureStorage` keeps values in IndexedDB, encrypted with a key that scripts can't read. Since the browser doesn't keep that key in hardware and can't ask for biometrics, `authenticationSupported` is `false` there.
+On iOS, Face ID requires a purpose string. Add `permissions: { biometrics: "Why the app needs it" }` to `nativium()` in `vite.config.ts`.
+
+On the web, `secureStorage` stores values in IndexedDB and encrypts them with a key that scripts can't read. The browser doesn't store that key in hardware and can't prompt for biometrics, so `authenticationSupported` is `false`.

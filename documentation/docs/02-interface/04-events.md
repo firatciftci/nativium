@@ -20,11 +20,11 @@ The app waits for your handlers before it does anything else, so `preventDefault
 
 ## Taps and drags
 
-A touch counts as a click if the finger lifts close to where it landed. If it moves more than 10px on iOS, or 8dp on most Android devices, it's a drag instead. `pointermove` and `touchmove` then go to the element where the touch started. No `click` follows.
+A touch counts as a click if the finger lifts close to where it landed. If the finger moves more than 10px on iOS or 8dp on most Android devices, the touch counts as a drag instead. `pointermove` and `touchmove` then go to the element where the touch started. No `click` follows.
 
 If the page starts to scroll, the element gets `pointercancel` and `touchcancel`, as it would in a browser.
 
-Nothing hovers on a phone: `:hover` and `(hover: hover)` never match, while `:active` matches as soon as the finger lands.
+On a phone, `:hover` and `(hover: hover)` never match, while `:active` matches as soon as the finger lands.
 
 ## Canceling
 
@@ -34,7 +34,7 @@ Nothing hovers on a phone: `:hover` and `(hover: hover)` never match, while `:ac
 - on `touchend`, neither the mouse events nor `click` fire
 - on `click`, a link doesn't open, a checkbox doesn't change, and a form isn't submitted
 
-The first one is useful for a button beside a text field. Cancel `pointerdown`, and the keyboard stays open when the user taps the button:
+To keep the keyboard open when the user taps a button beside a text field, cancel `pointerdown` on the button:
 
 ```ts
 suggestion.addEventListener("pointerdown", (event) => event.preventDefault());
@@ -48,6 +48,6 @@ With a hardware keyboard, Tab and Shift-Tab move through the page, and `:focus-v
 
 ## Keys
 
-A soft keyboard doesn't send keys the way a hardware keyboard does. As in Chrome on Android, `keydown` reports `Unidentified`, so to follow what the user types, listen to `input`.
+To track what the user types on a soft keyboard, listen to `input`. As in Chrome on Android, `keydown` reports `Unidentified` rather than the key the user pressed.
 
-The return key is the exception: it fires `keydown` with `Enter`, which you can cancel to stop the line break or the submit.
+The return key is the exception: it fires `keydown` with `Enter`. Cancel that event to prevent a line break or form submission.

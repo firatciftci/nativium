@@ -17,13 +17,17 @@ my-app/
 
 ## index.html
 
-The web app loads this page. The native app reads the same page and builds its document from `<html>`, `<head>`, and `<body>` the way a browser parses them, so the meta tags, `<base>`, and the title end up in `document.head`. Vite replaces `%VITE_*%` placeholders in the page, as it does for the web build. Stylesheets from `<link rel="stylesheet">` and `<style>` go through Vite's CSS pipeline and ship in the bundle, so the first frame is already styled. Classic scripts in `<head>` run in order before your entry file. Module scripts stay in the document without running, and scripts in `<body>` are skipped, because a native app starts from its entry file.
+The web and native apps use the same page. The native app parses `<html>`, `<head>`, and `<body>` the way a browser does, so the meta tags, `<base>`, and the title end up in `document.head`.
 
-Keep `viewport-fit=cover` in the viewport meta tag, since without it a browser reports every [safe area inset](units-and-safe-areas#safe-areas) as zero.
+Vite replaces `%VITE_*%` placeholders in the page, just as it does for the web build. Vite also processes stylesheets from `<link rel="stylesheet">` and `<style>` through its CSS pipeline and includes them in the bundle, so the first frame is already styled.
+
+The native app starts from its entry file. Classic scripts in `<head>` run in order before the entry file runs. Module scripts stay in the document without running, and the native app skips scripts in `<body>`.
+
+Keep `viewport-fit=cover` in the viewport meta tag. Without it, a browser reports every [safe area inset](units-and-safe-areas#safe-areas) as zero.
 
 ## src/main.ts
 
-This file is the entry on every platform. If yours has another name, pass it to the plugin as `entry`.
+This file is the entry point on every platform. If your entry file has a different name, pass that name to the plugin as `entry`.
 
 ## vite.config.ts
 
@@ -48,7 +52,7 @@ export default defineConfig({
 - `build:ios` and `build:android` build the release apps
 - `check` checks the types
 
-They call the [`nativium` command](cli).
+These scripts call the [`nativium` command](cli).
 
 ## pnpm-workspace.yaml
 
@@ -59,4 +63,4 @@ pnpm refuses to install a package with an install script until you allow or deny
 - `dist/` holds the web app, the native bundle, and the release apps
 - `.nativium/` holds the generated Xcode and Gradle projects and the state of the dev server
 
-Both are in `.gitignore`. Every build writes the native projects again, so there is nothing in them to edit or commit.
+Both folders are in `.gitignore`. Every build regenerates the native projects, so don't edit or commit them.

@@ -2,11 +2,13 @@
 title: Compiler warnings
 ---
 
-The Vite plugin warns when a component uses something that works on the web but not on iOS and Android, so that you find the difference while you build rather than on a device. A warning never stops the build; it's about behavior that the web build keeps.
+The Vite plugin warns you at build time when a component uses a feature that works on the web but not on iOS and Android. Warnings never stop the build. The web build keeps the behavior the plugin warns about.
 
 ### Unsupported CSS
 
-The plugin checks every declaration in a component's `<style>` block, and the static text of its `style` attributes, against the [supported properties](css-properties). It also checks selectors, at-rules, media features, and container features against the [supported selectors](css-selectors) and [at-rules and queries](css-at-rules). The same checks run on the CSS that your `.css` files compile to, Tailwind's output included. Custom properties and declarations that use `var()` don't warn, since they aren't known until the cascade runs. Properties that Chromium doesn't ship don't warn either, because the web build ignores them.
+The plugin checks every declaration in a component's `<style>` block and the static text of its `style` attributes against the [supported properties](css-properties). It also checks selectors, at-rules, media features, and container features against the [supported selectors](css-selectors) and [at-rules and queries](css-at-rules). The same checks run on the compiled CSS from your `.css` files, including Tailwind's output.
+
+The plugin doesn't warn about custom properties or declarations that use `var()` because their values aren't known until the cascade runs. It also skips properties that Chromium doesn't ship because the web build ignores them.
 
 <!-- generated: warning-unsupported-css -->
 
@@ -56,4 +58,4 @@ These attribute values warn:
 
 <!-- end generated -->
 
-SVG animation elements (`<animate>`, `<animateTransform>`, and `<set>`) also warn when a static `begin` or `end` value depends on an event or on another animation, as in `begin="click"` or `end="spin.end"`. The native app ignores those values and runs only the time offsets.
+For SVG animation elements (`<animate>`, `<animateTransform>`, and `<set>`), the plugin also warns when a static `begin` or `end` value depends on an event or another animation, as in `begin="click"` or `end="spin.end"`. The native app ignores those values and uses only time offsets.

@@ -2,7 +2,9 @@
 title: Native components
 ---
 
-`@nativium/ui` is a set of custom elements for the controls a phone draws itself: dialogs, sheets, menus, selects, and popovers. On iOS and Android, each one is the platform's own control. On the web, each one wraps the closest HTML primitive, such as `<dialog>` or a popover and takes on that primitive's behavior. Because the elements don't depend on a framework, they work the same in Svelte, Preact, React, Vue, or plain HTML.
+`@nativium/ui` provides custom elements for dialogs, sheets, menus, selects, and popovers. On iOS and Android, each element uses the platform's own control. On the web, each element wraps the closest HTML primitive, such as `<dialog>` or a popover, and takes on its behavior.
+
+The elements don't depend on a framework, so they work the same in Svelte, Preact, React, Vue, or plain HTML.
 
 ```sh
 pnpm add @nativium/ui
@@ -17,7 +19,7 @@ import "@nativium/ui/elements.css";
 import "@nativium/ui/baseline.css";
 ```
 
-`@nativium/ui` on its own defines all of them.
+Importing `@nativium/ui` on its own defines all the elements.
 
 | Element                                             | On iOS               | On Android      | On the web                               |
 | --------------------------------------------------- | -------------------- | --------------- | ---------------------------------------- |
@@ -29,11 +31,17 @@ import "@nativium/ui/baseline.css";
 | `<nv-combobox>`                                     | a popover            | a popover       | a popover                                |
 | `<nv-navigation-bar>`                               | a navigation bar     | a top app bar   | a `<header>`                             |
 
-You style each element with your own classes; they win over the baseline because its selectors have no specificity. If you leave the baseline out, the elements keep their behavior and draw nothing of their own. The platform draws the container, with its corners and shadow, and the dim behind it. The element's background color fills the container, but its own position, margins, borders, and shadow don't apply. You style the pieces inside an element, such as the sheet's handle, with `::part()` (for example, `nv-sheet::part(handle)`). The dim behind a dialog or a sheet is its `::backdrop`, so you style it with `nv-dialog::part(dialog)::backdrop` or `nv-sheet::part(dialog)::backdrop`.
+Style each element with your own classes. They override the baseline styles because the baseline selectors have no specificity. If you omit the baseline, the elements keep their behavior but draw nothing of their own.
+
+The platform draws the container, including its corners and shadow, and dims the area behind it. The element's background color fills the container, but its position, margins, borders, and shadow don't apply.
+
+Use `::part()` to style parts of an element, such as a sheet's handle (`nv-sheet::part(handle)`). To style the dimmed area behind a dialog or sheet, target its `::backdrop` with `nv-dialog::part(dialog)::backdrop` or `nv-sheet::part(dialog)::backdrop`.
 
 ## Dialogs and sheets
 
-`<nv-dialog>`, `<nv-alert-dialog>`, and `<nv-sheet>` work like `<dialog>`. They have the `open` property, `show()`, `close()`, `requestClose()`, `closedby`, and `returnValue`, and they fire `beforetoggle`, `toggle`, `cancel`, and `close`. A `<form method="dialog">` inside closes them with the value of the button that submitted it. A button opens or closes one with `commandfor` and the `--show`, `--close`, `--request-close`, or `--toggle` command.
+`<nv-dialog>`, `<nv-alert-dialog>`, and `<nv-sheet>` work like `<dialog>`. They have the `open` property, `show()`, `close()`, `requestClose()`, `closedby`, and `returnValue`, and they fire `beforetoggle`, `toggle`, `cancel`, and `close`.
+
+Submitting a `<form method="dialog">` inside a dialog or sheet closes it with the value of the button that submitted the form. To open or close a dialog or sheet from a button, use `commandfor` with the `--show`, `--close`, `--request-close`, or `--toggle` command.
 
 ```html
 <button commandfor="delete" command="--show">Delete account</button>
@@ -46,9 +54,11 @@ You style each element with your own classes; they win over the baseline because
 </nv-alert-dialog>
 ```
 
-People close a dialog or a sheet by swiping it down, tapping outside, or going back. Each of these fires `cancel` first; canceling it keeps the dialog open. An alert dialog closes only from its own buttons, unless you set `closedby`.
+People can close a dialog or sheet by swiping down, tapping outside, or going back. Each action fires `cancel` first. Canceling the event keeps the dialog or sheet open. An alert dialog closes only from its own buttons unless you set `closedby`.
 
-`snap-points` on a sheet are the heights where it rests, in pixels or as fractions of the screen (Android allows three at most). The sheet fires `snap` when `snap-point`, the current one, changes. With `modal="false"`, the page behind the sheet stays active, which suits a sheet over a map.
+Use `snap-points` to set the heights where a sheet can rest, in pixels or as fractions of the screen. Android allows at most three snap points. The sheet fires `snap` when the current snap point, `snap-point`, changes.
+
+With `modal="false"`, the page behind the sheet stays active, which suits a sheet over a map.
 
 ```html
 <nv-sheet snap-points="148px 0.5 1" modal="false">…</nv-sheet>
@@ -56,7 +66,9 @@ People close a dialog or a sheet by swiping it down, tapping outside, or going b
 
 ## Menus and selects
 
-`<nv-menu for="options">` opens from a tap on the element whose id is `options`. With `context`, it opens from a long press or a right click instead. A menu holds `<nv-menuitem>`, `<nv-menuitemcheckbox>`, `<nv-menuitemradio>`, and `<nv-submenu>`, with `<hr>` between groups and `<fieldset>` with a `<legend>` for a group with a heading.
+`<nv-menu for="options">` opens when someone taps the element whose id is `options`. With `context`, it opens on a long press or right-click instead.
+
+A menu can contain `<nv-menuitem>`, `<nv-menuitemcheckbox>`, `<nv-menuitemradio>`, and `<nv-submenu>`. Separate groups with `<hr>`. For a group with a heading, use `<fieldset>` with a `<legend>`.
 
 ```html
 <button id="options">Options</button>
@@ -68,15 +80,19 @@ People close a dialog or a sheet by swiping it down, tapping outside, or going b
 </nv-menu>
 ```
 
-Choosing an item fires `click` and then `select` on it. After that, a checkbox item toggles and a radio item checks, each firing `change`, and the menu closes unless the item has `keepopen`. Canceling `select` skips this and keeps the menu open. The platform draws the whole menu, so only some of your markup reaches it: the text of each item, an `<svg>` at its start, a `<kbd>` shortcut, check marks, headings, separators, and submenus.
+Choosing a menu item fires `click` and then `select` on the item. Canceling `select` prevents the item from changing and keeps the menu open. Otherwise, a checkbox item toggles or a radio item becomes checked, and each fires `change`. The menu then closes unless the item has `keepopen`.
 
-`<nv-select>` is a menu of `<option>` elements, in `<optgroup>` groups if you like, that works as a form control. It has `name`, `value`, `values` with `multiple`, and `required`. It submits its value with the form around it and fires `input` and `change`. You render the button's label from `value`.
+The platform draws the whole menu, so it displays only the text of each item, an `<svg>` at the start of an item, a `<kbd>` shortcut, check marks, headings, separators, and submenus.
+
+`<nv-select>` is a form control that displays a menu of `<option>` elements. You can group them with `<optgroup>`. The control supports `name`, `value`, and `required`. With `multiple`, it also exposes `values`. It submits its value with the enclosing form and fires `input` and `change`. Render the button's label from `value`.
 
 ## Popovers and comboboxes
 
-`<nv-popover for="storage">` holds your own markup and opens from a tap on its anchor. `placement`, `distance`, and `skidding` place it. Because a phone has no hover, `<nv-tooltip>` and `<nv-link-preview>` open with a long press there. A short tap still clicks the anchor.
+`<nv-popover for="storage">` holds your own markup and opens when someone taps its anchor. Use `placement`, `distance`, and `skidding` to position it.
 
-`<nv-combobox for="country">` lists `<option>` elements under an `<input>`, and the input keeps the focus while people pick one. Filter the options yourself on the input's `input` event.
+Phones don't have hover, so `<nv-tooltip>` and `<nv-link-preview>` open on a long press. A short tap still clicks the anchor.
+
+`<nv-combobox for="country">` lists `<option>` elements under an `<input>`. The input keeps focus while people choose an option. Filter the options yourself on the input's `input` event.
 
 ## Navigation bars
 
@@ -89,11 +105,17 @@ Choosing an item fires `click` and then `select` on it. After that, a checkbox i
 </nv-navigation-bar>
 ```
 
-Each `<nv-bar-item>` is a button in the bar that fires `click` when tapped. Items go after the title unless they have `slot="leading"`. Give every item both text and a `symbol` (the name of an SF Symbol). iOS draws the symbol and puts the text in the overflow menu when the bar runs out of room. On a folded iPhone Duo, iOS leaves an item without a symbol out of the vertical bar. Android shows the text. `priority="high"` keeps an item in the bar; `priority="low"` moves it to the overflow menu first. `disabled` turns an item off.
+Each `<nv-bar-item>` is a button that fires `click` when tapped. Items appear after the title by default. Use `slot="leading"` to place an item before the title. Set `disabled` to disable an item.
 
-When the page's history can go back, the bar shows a back button. A tap on it fires a cancelable `back` event on the bar, then calls `history.back()`. Add `back-hidden` to leave the button out.
+Give every item both text and a `symbol` (the name of an SF Symbol). iOS draws the symbol and puts the text in the overflow menu when the bar runs out of room. On a folded iPhone Duo, iOS omits items without a symbol from the vertical bar. Android shows the text.
 
-The bar takes room from the page, so `env(safe-area-inset-top)` includes its height, and on a folded iPhone Duo, `env(safe-area-inset-right)` includes the width of the vertical bar. Pad your content with them, as you already do for the status bar. On Android, the page needs `viewport-fit=cover` in its viewport meta tag for the inset to include the bar.
+Use `priority="high"` to keep an item in the bar or `priority="low"` to move it to the overflow menu first.
+
+When the page's history can go back, the bar shows a back button. Tapping it fires a cancelable `back` event on the bar, then calls `history.back()`. Add `back-hidden` to hide the button.
+
+On Android, set `viewport-fit=cover` in the page's viewport meta tag so the safe area inset includes the bar.
+
+The bar takes up space on the page, so `env(safe-area-inset-top)` includes its height. On a folded iPhone Duo, `env(safe-area-inset-right)` includes the width of the vertical bar. Use these insets to pad your content as you do for the status bar.
 
 ## Frameworks
 
@@ -103,4 +125,6 @@ Svelte, Preact, and React set the elements' properties and listen for their even
 <nv-dialog open={isOpen} ontoggle={(event) => (isOpen = event.newState === "open")}>
 ```
 
-For types, add `import type {} from "@nativium/ui/svelte"` or `"@nativium/ui/preact"` to a file that the compiler checks. Vue needs `compilerOptions.isCustomElement` to treat tags that start with `nv-` as custom elements.
+For types, add `import type {} from "@nativium/ui/svelte"` or `"@nativium/ui/preact"` to a file that the compiler checks.
+
+In Vue, set `compilerOptions.isCustomElement` to treat tags that start with `nv-` as custom elements.

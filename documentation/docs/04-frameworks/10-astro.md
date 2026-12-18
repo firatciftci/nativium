@@ -8,7 +8,7 @@ The same pages, islands, and server routes that your Astro app has on the web al
 pnpm create nativium my-app --template astro
 ```
 
-If you already have an app, add `@nativium/astro` to its dependencies and put `nativium()` from it in the integrations of `astro.config.mjs`. It takes the same options as the [`nativium`](nativium-vite) plugin:
+If you already have an app, add `@nativium/astro` to its dependencies. Add `nativium()` from that package to the list of integrations in `astro.config.mjs`. The integration takes the same options as the [`nativium`](nativium-vite) plugin:
 
 ```js
 /// file: astro.config.mjs
@@ -37,22 +37,28 @@ An Astro app has no `vite.config.ts`. `nativium dev` and `nativium build` start 
 
 ## Where your code runs
 
-The phone takes the place of the browser, but your server stays a server:
+The phone runs the code that would run in a browser. Server-side code still runs on your server:
 
 | On the phone                         | On your server               |
 | ------------------------------------ | ---------------------------- |
 | islands (components with `client:*`) | pages and layouts (`.astro`) |
 |                                      | endpoints and middleware     |
 
-In development, the server is `nativium dev`. In a release app, it's the Astro app you deployed at `app.origin`, such as `node dist/server/entry.mjs`. The app asks that server for each page's HTML with the same request a browser sends, and it hydrates the page's islands with the components the build put into the app.
+In development, `nativium dev` runs the server. In a release app, the server is the Astro app you deployed at `app.origin`, for example by running `node dist/server/entry.mjs`.
+
+The app requests each page's HTML from that server just as a browser would. It then hydrates the page's islands with the components bundled into the app at build time.
 
 ## Static sites
 
-Static output, which is Astro's default, works without an adapter. In `astro.config.mjs`, leave out `output` and `adapter`, then set `app.origin` to the site where you host `dist/`. The app loads each page's prebuilt HTML from there. The first page ships inside the app, as it does with a server.
+Static output is Astro's default and works without an adapter. In `astro.config.mjs`, leave out `output` and `adapter`, then set `app.origin` to the site where you host `dist/`.
+
+The app loads each page's prebuilt HTML from that site. The first page ships inside the app, just as it does with server-rendered output.
 
 ## The first page
 
-When you run `nativium build`, Nativium opens your app's first page against your production build and puts into the app the HTML and stylesheets that the page loads. A release app shows its first page from them right away, even without a connection. It then asks your server again and shows the new page if it has changed. Because the build sends no cookies, a first page that depends on who is signed in shows the signed-out version until your server answers.
+A release app shows the first page immediately, even without a connection. It then requests the page from your server and updates it if it has changed.
+
+When you run `nativium build`, Nativium opens the first page of your production build and bundles the HTML and stylesheets it loads into the app. The build sends no cookies, so if the first page depends on who's signed in, the app shows the signed-out version until your server responds.
 
 ## What's different on the phone
 

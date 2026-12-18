@@ -2,7 +2,7 @@
 title: Native specs
 ---
 
-The interface in a `.native.ts` file is called a spec. This page lists what a spec can contain (for how to write one, see [Native modules](native-modules)).
+The interface in a `.native.ts` file is called a spec. This reference lists what a spec can contain. To learn how to write one, see [Native modules](native-modules).
 
 ## Types
 
@@ -31,15 +31,17 @@ The interface in a `.native.ts` file is called a spec. This page lists what a sp
 
 Any other type, such as `any`, a tuple, or a generic, fails the build.
 
-An inline type takes its name from where it stands: the detail of an event `tick` in the module `Device` is `DeviceTickDetail`. The parameter `style` of its method `haptic` is `DeviceHapticStyle`.
+The name of an inline type depends on where you use it. In the `Device` module, the detail type for the `tick` event is `DeviceTickDetail`, and the type of the `style` parameter of the `haptic` method is `DeviceHapticStyle`.
 
-In a synchronous method, a buffer points to the memory of JavaScript, without a copy. It's valid only until the method returns.
+In a synchronous method, a buffer points directly to JavaScript memory without copying it. The buffer is valid only until the method returns.
 
-In development, each call checks its arguments and throws a `TypeError` naming the argument that doesn't match.
+In development, each call checks its arguments. If an argument doesn't match its type, the call throws a `TypeError` that names the argument.
 
 ## Errors
 
-A native error arrives in JavaScript as a `DOMException` whose name you set with `DOMError.notAllowed("...")` in Swift or `DOMException.notAllowed("...")` in Kotlin. Any error becomes an `OperationError`, except a canceled task, which becomes an `AbortError`.
+A native error arrives in JavaScript as a `DOMException`. To set its name, use `DOMError.notAllowed("...")` in Swift or `DOMException.notAllowed("...")` in Kotlin.
+
+Any error becomes an `OperationError`, except a canceled task, which becomes an `AbortError`.
 
 ## Observed values
 
@@ -113,7 +115,9 @@ export interface Device {
 }
 ```
 
-The native side gets a `JSFunction` that takes one argument at most. Call it from any thread with `try await step(1)` in Swift or `step(1)` in a Kotlin coroutine. On the main thread, `callSync` calls it and returns at once. Because on iOS it waits for the JavaScript thread, use it only while JavaScript is calling your method, or when a stock control needs an answer right away.
+Native code receives a `JSFunction` that takes at most one argument. You can call it from any thread with `try await step(1)` in Swift or `step(1)` in a Kotlin coroutine.
+
+On the main thread, `callSync` calls the function synchronously. On iOS, it waits for the JavaScript thread, so use it only while JavaScript is calling your method or when a stock control needs an answer right away.
 
 ## Native objects
 
@@ -174,11 +178,15 @@ class Recorder(name: String) : RecorderSpec() {
 }
 ```
 
-- After `close()` releases the native object right away, any call to it throws an `InvalidStateError`.
-- The garbage collector releases an object that you never closed. Free what it holds in `deinit` in Swift and in `onRelease()` in Kotlin.
+- `close()` releases the native object immediately. Any subsequent call to the object throws an `InvalidStateError`.
+- If you never close an object, the garbage collector releases it. Free the resources the object holds in `deinit` in Swift and in `onRelease()` in Kotlin.
 - If an object holds a lot of memory, override `nativeSize` so that the garbage collector frees it sooner.
-- Objects can pass in and out of a module's methods, including inside arrays and records. JavaScript always gets the same object back, so `===` works.
+- A module's methods can take and return objects, including inside arrays and records. JavaScript always gets the same object back, so `===` works.
 
 ## Your own app delegate or activity
 
-If you write your own app delegate or activity, register your modules and views there before the first view appears. Call `registerNativeModules(DeviceModule.self, SliderViewModule.self)` on iOS or `registerNativeModules("Device" to { DeviceModule() }, "Slider" to { SliderViewModule() })` on Android.
+If you write your own app delegate or activity, register your modules and views there before the first view appears.
+
+On iOS, call `registerNativeModules(DeviceModule.self, SliderViewModule.self)`.
+
+On Android, call `registerNativeModules("Device" to { DeviceModule() }, "Slider" to { SliderViewModule() })`.

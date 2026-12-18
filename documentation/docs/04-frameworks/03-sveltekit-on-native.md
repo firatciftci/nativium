@@ -8,7 +8,7 @@ A SvelteKit app runs on iOS and Android with the routes, `load` functions, and f
 pnpm create nativium my-app --template sveltekit
 ```
 
-If you already have an app, add `@nativium/sveltekit` to your dependencies. Put `nativium` after SvelteKit's own plugin, which keeps the config it had. `nativium` finds the integration in your `package.json`:
+If you already have an app, add `@nativium/sveltekit` to your dependencies. Keep your existing SvelteKit plugin configuration and place `nativium` after the SvelteKit plugin. `nativium` finds the integration in your `package.json`:
 
 ```ts
 /// file: vite.config.ts
@@ -35,7 +35,7 @@ The app starts from SvelteKit's own client, with no `src/main.ts`.
 
 ## Where your code runs
 
-The phone takes the place of the browser, and your server stays a server:
+Code that normally runs in the browser runs on the phone. Server code still runs on the server:
 
 | On the phone               | On your server          |
 | -------------------------- | ----------------------- |
@@ -44,16 +44,16 @@ The phone takes the place of the browser, and your server stays a server:
 | `hooks.client.ts`          | `+server.ts` endpoints  |
 |                            | `hooks.server.ts`       |
 
-In development, the server is `nativium dev`; in a release app, it's the SvelteKit app that you deployed at `app.origin`. The app sends that server the same requests a browser would, with the same cookies.
+In development, the app sends requests to `nativium dev`. In a release build, it sends requests to the SvelteKit app you deployed at `app.origin`. In both cases, the app sends the same requests a browser would, with the same cookies.
 
-The server renders nothing for a phone, while the app renders every page itself, the first one too.
+The native app renders every page, including the first one. The server doesn't render any pages for the phone.
 
 ## Navigation
 
 Links, `goto`, preloading, snapshots, and scroll positions work the way they do on the web.
 
-- The back button and the back gesture on Android go back in the app's history, and so does a swipe from the left edge on iOS.
-- With `data-sveltekit-preload-data`, a page starts to load as soon as the finger lands on a link.
+- On Android, the back button and back gesture go back in the app's history. On iOS, swipe from the left edge to go back.
+- With `data-sveltekit-preload-data`, the page starts loading as soon as the user touches the link.
 - A link with `data-sveltekit-reload` restarts the app at the new page.
 
 ## Forms

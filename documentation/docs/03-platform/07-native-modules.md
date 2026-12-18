@@ -2,7 +2,7 @@
 title: Native modules
 ---
 
-When the web has no API for something, such as a haptic tap or a vendor's SDK, call Swift and Kotlin from your code: you write a TypeScript interface, and Nativium generates the code that connects the two sides.
+Use a native module to call Swift and Kotlin from TypeScript when the web has no API for what you need, such as a haptic tap or access to a vendor's SDK. You write a TypeScript interface, and Nativium generates the code that connects it to your native implementation.
 
 ## Declare it
 
@@ -26,11 +26,11 @@ export default defineModule<Device>("Device", {
 });
 ```
 
-A method that returns a Promise is asynchronous; any other method returns its value at once. [Native specs](native-specs) lists the types you can use, and shows streams, cancellation, callbacks, and native objects.
+A method that returns a Promise is asynchronous. All other methods are synchronous. [Native specs](native-specs) lists the types you can use and shows how to work with streams, cancellation, callbacks, and native objects.
 
 ## Write the native side
 
-On iOS, implement the generated protocol, which is the name of the module with `Spec` after it:
+On iOS, implement the generated protocol. Its name is the module name followed by `Spec`:
 
 ```swift
 /// file: ios/DeviceModule.swift
@@ -87,9 +87,11 @@ class DeviceModule : DeviceSpec() {
 }
 ```
 
-There's nothing to register: the build compiles the Swift files in `ios/` and the Kotlin files in `android/` and then finds the class that implements each interface. If a method is missing or a type has changed, the build fails. A module on Android also has a `context` and an `activity`.
+You don't need to register the module. The build compiles the Swift files in `ios/` and the Kotlin files in `android/`, then finds the class that implements each interface. If a method is missing or a type has changed, the build fails.
 
-`observe` tells the native side when to produce an event: `active` is true when the first listener arrives and false when the last one leaves.
+On Android, the module also has a `context` and an `activity`.
+
+`observe` tells the native side when to start and stop producing events. `active` is true when the first listener subscribes and false when the last listener unsubscribes.
 
 ## Use it
 
@@ -107,11 +109,13 @@ If the native code throws an error, your code receives a `DOMException`.
 
 ## Threads
 
-Synchronous methods and events run on the main thread, so keep them quick. On iOS, your JavaScript waits on its own thread while a synchronous method runs, unlike on Android, where it runs on the main thread. Asynchronous methods run on other threads. If one needs UIKit or a View, mark it `@MainActor` in Swift, or wrap it in `withContext(Dispatchers.Main)` in Kotlin.
+Synchronous methods and events run on the main thread, so keep them quick. On iOS, JavaScript waits on its own thread while a synchronous method runs. On Android, JavaScript runs on the main thread.
+
+Asynchronous methods run on other threads. If an asynchronous method needs UIKit or a View, mark it `@MainActor` in Swift or wrap it in `withContext(Dispatchers.Main)` in Kotlin.
 
 ## On the web
 
-The `web` option points to a version for the browser, which has the same methods and an `observe` that starts an event and returns a function to stop it:
+Use the `web` option to point to a browser implementation of the module. It has the same methods as the native module. Its `observe` method starts producing events and returns a function that stops them:
 
 ```ts
 /// file: src/device.web.ts
@@ -131,7 +135,7 @@ export default {
 } satisfies WebModule<Device>;
 ```
 
-You can leave it out. `Device.supported` is then `false` in a browser, where a call throws a `NotSupportedError`.
+If you leave it out, `Device.supported` is `false` in a browser and calls to the module throw a `NotSupportedError`.
 
 ## Permissions
 
@@ -154,7 +158,7 @@ export default defineModule<Contacts>("Contacts", {
 });
 ```
 
-The native side gets two more methods to implement, `permissionState(name:)` and `requestPermission(name:)`. The app calls them before it calls `count()`. If the user refuses, the call rejects with a `NotAllowedError`, which stops `count()` from running.
+Implement two additional methods on the native side: `permissionState(name:)` and `requestPermission(name:)`. The app calls them before it calls `count()`. If the user denies permission, the call rejects with a `NotAllowedError` and `count()` never runs.
 
 List the permission itself in `package.json`:
 
@@ -178,11 +182,15 @@ A [worker](workers) can call a module that has `workers: true`:
 export default defineModule<Hasher>("Hasher", { workers: true });
 ```
 
-Each worker then has its own instance, on its own thread. The Swift class has to be `Sendable`, and any UIKit or View work has to go to the main thread, which you handle yourself. A module with permissions, native objects, callbacks, or streams can't run in a worker.
+Each worker gets its own instance of the module on its own thread. The Swift class must be `Sendable`. You're responsible for moving any UIKit or View work to the main thread.
+
+A module with permissions, native objects, callbacks, or streams can't run in a worker.
 
 ## Publish it
 
-An npm package can carry a module. Put the `.native.ts` file in the package with its `ios` and `android` folders, and the build finds it in any app that depends on the package. The same `nativium` field adds libraries and build settings (see [native settings](building-for-release#native-settings)). A release app includes the native code only if it imports the module.
+To distribute a native module in an npm package, include the `.native.ts` file and the `ios` and `android` folders. The build finds the module in any app that depends on the package. A release app includes the native code only if it imports the module.
+
+Use the `nativium` field to add libraries and build settings (see [native settings](building-for-release#native-settings)).
 
 To create a package, run:
 
@@ -190,6 +198,10 @@ To create a package, run:
 pnpm dlx nativium create module my-greeter
 ```
 
-The package it writes holds a module named `MyGreeter`, which has two methods. The spec is in `src` with the web version, the Swift is in `ios`, and the Kotlin is in `android`. There's a fake in `test`. A test runs the same checks on the web version and on the fake. `pnpm test` runs that test in Node, without a device.
+The generated package contains a module named `MyGreeter` with two methods. The spec and web implementation are in `src`, the Swift code is in `ios`, and the Kotlin code is in `android`.
 
-Publish the `.native.ts` file itself, and point the package's `exports` at it instead of at JavaScript compiled from it. The Nativium Vite plugin compiles the spec inside each app, in the dev server and in release builds, so it doesn't matter which tool builds the rest of your package. If an app imports a compiled spec whose source isn't in the package, the build stops with an error that says so. The package that `nativium create module` writes already lists `src` in `files` and points `exports` at the spec.
+The `test` folder contains a fake implementation. Run `pnpm test` to run the same checks on the web implementation and the fake in Node, without a device.
+
+Publish the `.native.ts` file itself and point the package's `exports` at it, not at the compiled JavaScript. The package that `nativium create module` generates already lists `src` in `files` and points `exports` at the spec.
+
+The Nativium Vite plugin compiles the spec inside each app, both in the dev server and in release builds. You can use any tool to build the rest of your package. If an app imports a compiled spec and the package doesn't include its source, the build stops with an error explaining that the source is missing.

@@ -16,13 +16,15 @@ Transitions, keyframes, scroll-driven animations, and `element.animate()` all ru
 
 ```
 
-Because the core plays them, a running animation needs no JavaScript.
+The core plays animations, so they don't need JavaScript once they're running.
 
-`document.startViewTransition()` animates as well. The core captures every element that has a `view-transition-name`, builds the `::view-transition` pseudo-elements over the page, and plays the default cross-fade and any animations that your CSS gives those pseudo-elements, with the same timing as in Chrome. If you start a transition on an element with `element.startViewTransition()`, the change applies without animating.
+`document.startViewTransition()` animates changes to the page. The core captures every element that has a `view-transition-name` and builds the `::view-transition` pseudo-elements over the page. It plays the default cross-fade and any animations you define in CSS for those pseudo-elements, with the same timing as in Chrome.
+
+If you call `element.startViewTransition()`, the change takes effect without an animation.
 
 ## Entering and leaving
 
-`@starting-style` gives an element a style to come from when it first appears, and `allow-discrete` lets it finish its transition before it goes:
+`@starting-style` sets the initial style for an element's transition when it first appears. `allow-discrete` lets the element finish its transition before it disappears:
 
 ```css
 .toast {
@@ -64,7 +66,7 @@ Because the core plays them, a running animation needs no JavaScript.
 
 ## Animating a custom property
 
-Register a property with `@property`, and everything that reads it moves with it:
+Register a custom property with `@property`. When you animate it, every property that uses its value animates with it:
 
 ```css
 @property --progress {
@@ -84,11 +86,13 @@ Register a property with `@property`, and everything that reads it moves with it
 
 ## Keeping it smooth
 
-On iOS, animations of `transform` and `opacity` run outside your app, so they stay smooth even while your code is busy. Everything else shares the main thread with your JavaScript, where a long task holds it up. [Threads](threads) shows how to avoid one.
+On iOS, `transform` and `opacity` animations usually run outside your app, so they can keep running even while your code is busy.
+
+A long task on the JavaScript thread delays animations that run on that thread. See [Threads](threads) for how to avoid long tasks.
 
 ## Reduced motion
 
-`prefers-reduced-motion` follows the setting of the phone. Because nothing turns your animations off for you, turn off the ones that move things around:
+`prefers-reduced-motion` reflects the phone's setting, but it doesn't turn off animations automatically. When the user prefers reduced motion, turn off animations that move elements around:
 
 ```css
 @media (prefers-reduced-motion: reduce) {

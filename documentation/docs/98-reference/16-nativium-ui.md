@@ -2,7 +2,7 @@
 title: "@nativium/ui"
 ---
 
-The custom elements of `@nativium/ui` are the platform's own controls on iOS and Android, which each wrap the closest HTML primitive on the web. See [Native components](native-components).
+On iOS and Android, `@nativium/ui` custom elements use the platform's native controls. On the web, each custom element wraps the closest HTML primitive. See [Native components](native-components).
 
 <!-- generated: ui-components -->
 

@@ -2,7 +2,9 @@
 title: What 1.0 covers
 ---
 
-Any difference from Chromium within the behavior this page lists, which is what Nativium 1.0 promises, is a bug. Anything outside that behavior is absent in a way feature detection can see (an API that isn't there is `undefined`). The compiler warns about HTML and CSS that apps can't use.
+Nativium 1.0 promises to match Chromium for the behavior listed on this page. Any difference within that scope is a bug.
+
+Everything outside that scope is absent, and feature detection can tell you what's missing. For example, an API that isn't there is `undefined`. The compiler warns about unsupported HTML and CSS.
 
 ## Platforms
 

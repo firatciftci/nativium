@@ -10,7 +10,7 @@ The Svelte integration for Nativium.
 
 ## @nativium/svelte/native
 
-`@nativium/svelte/native` also exports everything in [`@nativium/core/native`](nativium-core-native), apart from the `defineView` that this one replaces.
+`@nativium/svelte/native` re-exports everything from [`@nativium/core/native`](nativium-core-native) except `defineView`, which it replaces with its own implementation.
 
 <!-- generated: svelte-native -->
 
@@ -22,7 +22,9 @@ import { defineView } from "@nativium/svelte/native";
 
 ### defineView
 
-Defines a native view from its spec, the interface you pass as `Spec`. Call it in a `.native.ts` file (the Vite plugin compiles it into a component and an attachment for the view). In the web build, both mount the `web` component instead.
+Defines a native view from its spec, the interface you pass as `Spec`. Call it in a `.native.ts` file.
+
+The Vite plugin compiles the file into a component and an attachment for the view. In the web build, both mount the `web` component instead.
 
 <!-- generated: svelte-native-defineView -->
 
@@ -37,7 +39,7 @@ export function defineView<Spec extends ViewSpec>(
 
 ### SvelteView
 
-`defineView` returns `Component`, which renders the view in a `<div>`. `attach` is the attachment that shows the view in an element you write yourself.
+`defineView` returns two ways to render the view. Use `Component` to render it in a `<div>`, or use the `attach` attachment to render it in an element you provide.
 
 <!-- generated: svelte-native-SvelteView -->
 
@@ -52,7 +54,7 @@ export type SvelteView<Spec extends ViewSpec> = {
 
 ### SvelteViewOptions
 
-What you pass to `defineView` (`web` loads the component that stands in for the view on the web).
+The options you pass to `defineView`. The `web` option loads the component that replaces the native view in the web build.
 
 <!-- generated: svelte-native-SvelteViewOptions -->
 
@@ -86,7 +88,7 @@ export type ViewAttachment<Spec extends ViewSpec> = ((
 
 ### ViewComponent
 
-The component of a native view. It accepts the view's props and event handlers along with the attributes of a `<div>`, exports the view's methods, and lets you use `bind:` with each [`Bindable`](nativium-core-native#bindable) prop.
+The component for a native view accepts the view's props and event handlers along with the attributes of a `<div>`. It exports the view's methods and lets you use `bind:` with each [`Bindable`](nativium-core-native#bindable) prop.
 
 <!-- generated: svelte-native-ViewComponent -->
 

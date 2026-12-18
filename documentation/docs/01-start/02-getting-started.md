@@ -11,7 +11,7 @@ pnpm install
 pnpm dev
 ```
 
-This is a Vite project, so the address it prints shows an ordinary web app. Next, put the same app on a phone.
+Open the address Vite prints in your browser to see the app running as an ordinary web app. Next, run the same app on a phone.
 
 ## Run it on iOS
 
@@ -29,9 +29,9 @@ You need the Android SDK and JDK 21, on a Mac or on Windows. Start an emulator w
 pnpm dev:android
 ```
 
-The first run on each platform takes about a minute, because the command builds and installs the Nativium dev app. After that, the dev app loads your code from the dev server. Every file you save updates the phone and the browser together.
+The first run on each platform takes about a minute because the command builds and installs the Nativium dev app. The dev app then loads your code from the dev server. Each time you save a file, the app updates on both the phone and the browser.
 
-To run everything at once, name both platforms:
+To run everything at once, specify both platforms:
 
 ```sh
 pnpm nativium dev ios android
@@ -41,7 +41,7 @@ pnpm nativium dev ios android
 
 ## Pick a template
 
-To pick another one (the default template uses Svelte), use `--template`:
+The default template uses Svelte. To choose a different template, use `--template`:
 
 ```sh
 pnpm create nativium my-app --template preact
@@ -58,10 +58,10 @@ To start without a framework, see [other frameworks](other-frameworks#without-a-
 ## Requirements
 
 - Node.js 26 or later
-- Vite 8, from 8.4.4 on
+- Vite 8, starting with 8.4.4
 - for iOS, a Mac with Xcode 27.3 or later
 - for Android, the Android SDK and JDK 21
 
-You don't need Rust or the Android NDK, since the native parts of Nativium come prebuilt.
+To check the requirements, run `pnpm nativium doctor` in your app. It lists what's missing and the command to fix each problem.
 
-To check them, run `pnpm nativium doctor` in your app, which lists what's missing and the command that fixes each problem.
+You don't need Rust or the Android NDK because the native parts of Nativium come prebuilt.

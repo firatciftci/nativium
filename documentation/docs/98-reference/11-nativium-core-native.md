@@ -2,7 +2,7 @@
 title: "@nativium/core/native"
 ---
 
-These declare [native modules](native-modules) and [native views](native-views) without a framework. A Svelte app imports them from [`@nativium/svelte/native`](nativium-svelte), where `defineView` returns a Svelte component.
+Use these functions to declare [native modules](native-modules) and [native views](native-views) without a framework. In a Svelte app, import them from [`@nativium/svelte/native`](nativium-svelte), where `defineView` returns a Svelte component.
 
 <!-- generated: native -->
 
@@ -48,7 +48,9 @@ export class AppleSignIn {
 
 ## appleSignIn
 
-Signs the person in with Sign in with Apple and resolves with the response from Sign in with Apple JS. iOS shows the system sheet. Android and the web run Apple's web flow with `clientId` and `redirectURI`. `supported` is `false` where neither is available (see [Sign in with Apple](web-apis#sign-in-with-apple)).
+Signs the user in with Sign in with Apple and resolves with the response from Sign in with Apple JS.
+
+iOS shows the system sheet. Android and the web use Apple's web flow with `clientId` and `redirectURI`. If neither flow is available, `supported` is `false` (see [Sign in with Apple](web-apis#sign-in-with-apple)).
 
 <!-- generated: native-appleSignIn -->
 
@@ -75,7 +77,9 @@ export class AppReview {
 
 ## appReview
 
-Asks the App Store or Google Play to show its rating and review prompt. The store decides whether the prompt appears and doesn't tell the app, so `request()` resolves either way. Call it after the user finishes something in the app, not in response to a tap. On the web, and on an Android device without Google Play, `supported` is `false`. There, `request()` does nothing.
+Asks the App Store or Google Play to show its rating and review prompt. The store decides whether to show the prompt and doesn't tell the app whether it did, so `request()` resolves either way. Call it after the user finishes something in the app, not in response to a tap.
+
+On the web and on Android devices without Google Play, `supported` is `false` and `request()` does nothing.
 
 <!-- generated: native-appReview -->
 
@@ -87,7 +91,7 @@ export const appReview: AppReview;
 
 ## BundleUpdates
 
-The class of `updates`: when `update()` downloads a new version, it fires `updatefound`.
+`updates` is an instance of this class. When `update()` downloads a new version, the instance fires `updatefound`.
 
 <!-- generated: native-BundleUpdates -->
 
@@ -104,7 +108,7 @@ export class BundleUpdates extends EventTarget {
 
 ## defineModule
 
-Defines a native module from its spec, the interface you pass as `Spec`. Call it as the default export of a `.native.ts` file, which the Vite plugin compiles into calls to the native side. In the web build, the module uses its `web` implementation.
+Defines a native module from the interface you pass as `Spec`. Use the call as the default export of a `.native.ts` file. The Vite plugin compiles the file into calls to the native side. In the web build, the module uses its `web` implementation.
 
 <!-- generated: native-defineModule -->
 
@@ -119,7 +123,7 @@ export function defineModule<Spec>(
 
 ## defineView
 
-Defines a native view from its spec, the interface you pass as `Spec`. Call it in a `.native.ts` file (the Vite plugin connects it to the native side). In the web build, the view uses its `web` implementation instead.
+Defines a native view from the interface you pass as `Spec`. Call it in a `.native.ts` file so the Vite plugin can connect the view to the native side. In the web build, the view uses its `web` implementation instead.
 
 <!-- generated: native-defineView -->
 
@@ -153,7 +157,17 @@ export class ExtensionStorage {
 
 ## extensionStorage
 
-Keeps the values that the app's extensions can read, such as a widget's data. On iOS, the values go to the `UserDefaults` of the app's App Group, which the build gives to the app and to each of its extensions. Integers are stored as integers. A widget reads a value with `UserDefaults(suiteName:)` and the group name in the `nativiumAppGroup` key of its `Info.plist`. On Android, the values go to the `SharedPreferences` file named `nativium.extensionStorage`, where integers are stored as `Long` and other numbers as `Float`. `reloadWidgets()` asks the system to draw the app's widgets again; pass a widget's kind on iOS, or its receiver class on Android, to reload only that widget. Values are strings, finite numbers, and booleans; `set()` throws a `TypeError` for any other value. On the web, `supported` is `false` and the values stay in `localStorage`.
+Stores values that the app's extensions can read, such as a widget's data.
+
+On iOS, the build gives the app and each of its extensions access to the same App Group. Values go into the App Group's `UserDefaults`, and integers are stored as integers. To read a value in a widget, call `UserDefaults(suiteName:)` with the group name from the `nativiumAppGroup` key in the widget's `Info.plist`.
+
+On Android, values go into the `SharedPreferences` file named `nativium.extensionStorage`. Integers are stored as `Long` and other numbers as `Float`.
+
+`reloadWidgets()` asks the system to redraw the app's widgets. To reload only one widget, pass its kind on iOS or its receiver class on Android.
+
+Values can be strings, finite numbers, or booleans. `set()` throws a `TypeError` for any other value.
+
+On the web, `supported` is `false` and the values stay in `localStorage`.
 
 <!-- generated: native-extensionStorage -->
 
@@ -182,7 +196,9 @@ export class Haptics {
 
 ## haptics
 
-Plays the platform's own haptic feedback: an impact, the feedback for a success, a warning, or an error, and the tick of a changing selection. Because iOS uses its feedback generators and Android uses the view's haptic feedback, the feedback follows the user's system settings. On the web, `haptics` falls back to `navigator.vibrate()` with a short pattern for each kind. `supported` is `false` in a browser without vibration, such as Safari.
+Plays the platform's haptic feedback for an impact, a success, a warning, or an error. It also plays a tick when the selection changes. The feedback follows the user's system settings because iOS uses its feedback generators and Android uses the view's haptic feedback.
+
+On the web, `haptics` falls back to `navigator.vibrate()` with a short pattern for each kind of feedback. In browsers without vibration support, such as Safari, `supported` is `false`.
 
 <!-- generated: native-haptics -->
 
@@ -225,7 +241,9 @@ export function openPermissionSettings(): Promise<void>;
 
 ## permissionDetails
 
-Returns a permission's state together with what the platform tells beyond it: whether the app can still ask (`canAsk`), and whether the grant is limited, provisional, precise, or covers the background. On the web, only `state` and `canAsk` come from the browser.
+Returns the permission's state and any additional details the platform reports: whether the app can still ask (`canAsk`) and whether the grant is limited, provisional, precise, or extends to the background.
+
+On the web, only `state` and `canAsk` come from the browser.
 
 <!-- generated: native-permissionDetails -->
 
@@ -286,7 +304,9 @@ export const secureStorage: SecureStorage;
 
 ## updates
 
-Checks for over-the-air updates and tells you which version of the app's bundle runs now and which one waits for the next launch. On the web, `supported` is `false`. There, `update()` resolves with `null` (see [over-the-air updates](building-for-release#over-the-air-updates) for details).
+Checks for over-the-air updates and reports which version of the app's bundle is running and which version is ready for the next launch.
+
+On the web, `supported` is `false` and `update()` resolves with `null` (see [over-the-air updates](building-for-release#over-the-air-updates) for details).
 
 <!-- generated: native-updates -->
 
@@ -300,7 +320,9 @@ export const updates: BundleUpdates;
 
 ### AppleSignInOptions
 
-The options of `appleSignIn.signIn()`. `clientId` is the Services ID, and `redirectURI` is its return URL (which Apple's web flow needs and iOS ignores). `scope` lists `name` and `email`, separated by a space. The response includes `state` unchanged, and Apple copies `nonce` into the `id_token`.
+Options for `appleSignIn.signIn()`. `clientId` is the Services ID, and `redirectURI` is its return URL. Apple's web flow requires the return URL, but iOS ignores it.
+
+`scope` lists `name` and `email`, separated by a space. The response includes `state` unchanged, and Apple copies `nonce` into the `id_token`.
 
 <!-- generated: native-AppleSignInOptions -->
 
@@ -334,7 +356,7 @@ export type AppleSignInResponse = {
 
 ### Bindable
 
-Marks a view prop whose value the native side can change. The new value arrives in the detail of the `EventName` event (`change` by default), which a framework integration uses to write it back (as `bind:` does in Svelte).
+Marks a view prop whose value the native side can change. The `EventName` event (`change` by default) carries the new value in its detail. A framework integration uses the event to write the value back to the prop, as `bind:` does in Svelte.
 
 <!-- generated: native-Bindable -->
 
@@ -360,7 +382,7 @@ export type BundleVersion = { readonly id: string; readonly created: string };
 
 ### Event
 
-Declares an event in a spec, with the type of its detail.
+Declares an event and the type of its detail in a spec.
 
 <!-- generated: native-Event -->
 
@@ -434,7 +456,7 @@ export type Latest<Item> = { readonly [LATEST]: Item };
 
 ### ModuleOptions
 
-What you pass to `defineModule`, where `workers: true` makes the module available in Web Workers and `web` loads the module's web implementation.
+Options for `defineModule`. Set `workers: true` to make the module available in Web Workers. `web` loads the module's web implementation.
 
 <!-- generated: native-ModuleOptions -->
 
@@ -450,7 +472,7 @@ export type ModuleOptions<Spec> = {
 
 ### MountedView
 
-What a view's `mount` returns. `methods` holds the view's methods, `update` passes it new props, and `close` removes it from its element.
+The object returned by a view's `mount` method. `methods` holds the view's methods, `update` passes new props to the view, and `close` removes the view from its element.
 
 <!-- generated: native-MountedView -->
 
@@ -466,7 +488,7 @@ export type MountedView<Spec extends ViewSpec> = {
 
 ### NativeModule
 
-The module that `defineModule` returns, with the spec's functions, `supported` to check whether the running app links the module, and `on` to listen for an event.
+The module returned by `defineModule`. It exposes the functions in the spec. Use `supported` to check whether the running app links the module and `on` to listen for an event.
 
 <!-- generated: native-NativeModule -->
 
@@ -514,7 +536,7 @@ export type NativeView<Spec extends ViewSpec> = {
 
 ### Observed
 
-Declares a property in a spec that the native side reports whenever its value changes, so that reading it in a template or in `$derived` stays current.
+Declares a property in a spec. The native side reports each change to the property's value, so templates and `$derived` expressions that read it stay up to date.
 
 <!-- generated: native-Observed -->
 
@@ -557,7 +579,7 @@ export type PermissionState = "granted" | "denied" | "prompt";
 
 ### SecureStorageGetOptions
 
-The options of `secureStorage.get()`: `prompt` is the text that the biometric prompt shows when the value needs authentication.
+Options for `secureStorage.get()`. `prompt` sets the text shown in the biometric prompt when the value requires authentication.
 
 <!-- generated: native-SecureStorageGetOptions -->
 
@@ -569,7 +591,7 @@ export type SecureStorageGetOptions = { prompt?: string };
 
 ### SecureStorageSetOptions
 
-The options of `secureStorage.set()`: with `requireAuthentication`, the user has to unlock the value with biometrics each time the app reads it.
+Options for `secureStorage.set()`. With `requireAuthentication`, the user must unlock the value with biometrics each time the app reads it.
 
 <!-- generated: native-SecureStorageSetOptions -->
 
@@ -581,7 +603,7 @@ export type SecureStorageSetOptions = { requireAuthentication?: boolean };
 
 ### ViewMethods
 
-The methods of a view's spec, which a mounted view has in `methods`.
+The methods declared in a view's spec, available on the mounted view as `methods`.
 
 <!-- generated: native-ViewMethods -->
 
@@ -597,7 +619,7 @@ export type ViewMethods<Spec extends ViewSpec> = Spec extends {
 
 ### ViewOptions
 
-What you pass to `defineView`. `web` loads a module whose default export mounts the stand-in for the view on the web and returns a [`MountedView`](#mountedview).
+Options for `defineView`. `web` loads a module whose default export mounts the web implementation of the view and returns a [`MountedView`](#mountedview).
 
 <!-- generated: native-ViewOptions -->
 
@@ -696,7 +718,7 @@ export type WebModule<Spec> = {
 
 ### WebValue
 
-The type that a web implementation receives or returns in place of a spec's type. Each native object in it becomes the shape of its web class, with its `Observed` properties as plain values and without its events, even inside arrays, records, and Promises.
+The type a web implementation receives or returns in place of the type declared in a spec. Each native object takes the shape of its web class, with `Observed` properties as plain values and no events. This also applies to native objects inside arrays, records, and Promises.
 
 <!-- generated: native-WebValue -->
 

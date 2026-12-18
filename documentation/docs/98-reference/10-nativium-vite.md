@@ -12,7 +12,9 @@ import { nativium } from "@nativium/vite";
 
 ## nativium
 
-Returns the Vite plugins that build your app for iOS and Android next to the web build. Put it after your framework's plugin and after any other plugins in `vite.config.ts`. It finds the Nativium integration packages listed in your `package.json` (such as [`@nativium/svelte`](nativium-svelte) and [`@nativium/sveltekit`](nativium-sveltekit)) and pairs each one with its framework's own Vite plugin.
+Returns the Vite plugins that build your app for iOS and Android alongside the web build. Put it last in the plugin list in `vite.config.ts`, after your framework's plugin and any other plugins.
+
+It finds the Nativium integration packages listed in your `package.json` (such as [`@nativium/svelte`](nativium-svelte) and [`@nativium/sveltekit`](nativium-sveltekit)) and pairs each one with its framework's own Vite plugin.
 
 - `entry` is the module the native build starts from (`/src/main.ts` by default)
 - `intl` sets up the [`Intl` polyfills](internationalization)
@@ -143,7 +145,7 @@ export type AndroidProject = {
 
 ### AppConfig
 
-The native settings of `nativium()` are listed key by key in [Native settings](building-for-release#native-settings).
+For a description of each native setting for `nativium()`, see [Native settings](building-for-release#native-settings).
 
 <!-- generated: vite-AppConfig -->
 
@@ -321,7 +323,7 @@ export type AppOptions = {
 
 ### IntlOptions
 
-Lists the locales whose data the `Intl` polyfills bundle; setting `false` turns the polyfills off (see [Internationalization](internationalization)).
+Lists the locales for which the `Intl` polyfills bundle data. Set this option to `false` to turn off the polyfills. See [Internationalization](internationalization).
 
 <!-- generated: vite-IntlOptions -->
 
@@ -333,7 +335,7 @@ export type IntlOptions = false | { locales?: Array<string> };
 
 ### IosProject
 
-`hooks.ios` receives the Xcode project in [Xcode's JSON project format](https://github.com/apple/xcode-project-format), along with the `Info.plist` keys and entitlements of each target, keyed by target name. The build writes them after the hook returns.
+`hooks.ios` receives the Xcode project in [Xcode's JSON project format](https://github.com/apple/xcode-project-format), along with each target's `Info.plist` keys and entitlements, keyed by target name. The build writes the project, keys, and entitlements after the hook returns.
 
 <!-- generated: vite-IosProject -->
 
@@ -354,7 +356,7 @@ export type IosProject = {
 
 ### PlistValue
 
-A value that a property list can hold, for `Info.plist` keys and entitlements.
+A property list value for an `Info.plist` key or entitlement.
 
 <!-- generated: vite-PlistValue -->
 
@@ -371,7 +373,7 @@ export type PlistValue =
 
 ### XcodeFile
 
-An entry in the Xcode project's `files` tree: a file, a group of entries, or a folder whose files Xcode adds to the targets it names.
+An entry in the Xcode project's `files` tree can be a file, a group of entries, or a folder. For a folder, Xcode adds the files to the targets named in the folder entry.
 
 <!-- generated: vite-XcodeFile -->
 
@@ -403,7 +405,7 @@ export type XcodeFile = {
 
 ### XcodeProject
 
-Apple's [`xcode-project-format`](https://github.com/apple/xcode-project-format) package documents each key of the Xcode project that the build writes as `project.xcproj`.
+Apple's [`xcode-project-format`](https://github.com/apple/xcode-project-format) package documents each key in the Xcode project. The build writes the project as `project.xcproj`.
 
 <!-- generated: vite-XcodeProject -->
 

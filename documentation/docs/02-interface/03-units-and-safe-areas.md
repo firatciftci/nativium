@@ -4,13 +4,13 @@ title: Units and safe areas
 
 CSS lengths mean the same thing on a phone as they do in a mobile browser.
 
-- `px` is a point on iOS and a dp on Android, the unit that both platforms lay out in.
+- `px` corresponds to each platform’s layout unit: a point on iOS and a dp on Android.
 - `rem` follows the text size the user picked in the system settings (16px at the default size).
-- `vw`, `vh`, and the other viewport units measure the app's viewport, which is the whole screen unless the keyboard or the safe areas take some of it (see below). Because an app has no toolbar to hide, `svh`, `lvh`, and `dvh` all equal `vh`.
+- `vw`, `vh`, and the other viewport units measure the app's viewport. It fills the screen unless the keyboard or safe areas reduce the available space (see below). Because an app has no toolbar to hide, `svh`, `lvh`, and `dvh` all equal `vh`.
 
 ## Text that scales
 
-Text in `rem` follows along when people change the text size of their phone, but text in `px` doesn't:
+When users change the text size in their phone's settings, text in `rem` scales with it, but text in `px` stays the same size:
 
 ```css
 p {
@@ -18,9 +18,9 @@ p {
 }
 ```
 
-Leave the root font size alone or set it as a percentage; a root size in `px` pins every `rem` in the app.
+Leave the root font size alone or set it as a percentage. Setting it in `px` prevents every `rem` in the app from scaling with the system text size.
 
-To try a size without opening the settings, run [`nativium drive prefer font-scale=2`](driver#prefer). [`nativium verify`](verifying-an-app) checks every screen at the largest size for you.
+To try a different text size without opening the system settings, run [`nativium drive prefer font-scale=2`](driver#prefer). [`nativium verify`](verifying-an-app) checks every screen at the largest text size.
 
 ## Safe areas
 
@@ -35,9 +35,11 @@ body {
 }
 ```
 
-The other two insets are `safe-area-inset-left` and `safe-area-inset-right`, which matter when the phone is on its side. The page updates when any of them changes.
+The other two insets, `safe-area-inset-left` and `safe-area-inset-right`, matter when the phone is on its side. The page updates whenever any inset changes.
 
-Like a browser, the app reports the insets only if the page asks for them. Without `viewport-fit=cover`, the app keeps the page inside the safe area, fills the margins with the page's background, and reports every inset as `0`. The templates ask for the insets with this tag:
+As in a browser, the page must request the insets with `viewport-fit=cover`. Without it, the app keeps the page inside the safe area, fills the margins with the page's background, and reports every inset as `0`.
+
+The templates request the insets with this tag:
 
 ```html
 <!--- file: index.html --->
@@ -49,9 +51,9 @@ Like a browser, the app reports the insets only if the page asks for them. Witho
 
 ## The keyboard
 
-The `interactive-widget` key of the same tag decides what the keyboard resizes, as it does in Chrome on Android and Safari on iOS:
+As in Chrome on Android and Safari on iOS, the `interactive-widget` key in the viewport meta tag controls what resizes when the keyboard opens:
 
-- `resizes-content`, which the templates use, shrinks the viewport to the space above the keyboard. `innerHeight` and the viewport units shrink with it, so a toolbar fixed to the bottom of the screen sits on top of the keyboard.
+- `resizes-content`, which the templates use, shrinks the viewport to the space above the keyboard. `innerHeight` and the viewport units shrink with it, so a toolbar fixed to the bottom of the viewport sits just above the keyboard.
 - `resizes-visual`, the default, keeps the layout as it is and lets the keyboard cover the page. Only `visualViewport` shrinks by the height of the keyboard and fires `resize`:
 
 ```ts
@@ -60,4 +62,4 @@ visualViewport?.addEventListener("resize", () => {
 });
 ```
 
-- `overlays-content` resizes nothing. `navigator.virtualKeyboard` fires `geometrychange` with the keyboard's rectangle in `boundingRect`, and CSS gets the same rectangle from `env(keyboard-inset-top)`, `env(keyboard-inset-height)`, and the other `keyboard-inset-*` variables. Setting `navigator.virtualKeyboard.overlaysContent` to `true` does the same with any value of the key.
+- `overlays-content` resizes nothing. `navigator.virtualKeyboard` fires `geometrychange` with the keyboard's rectangle in `boundingRect`. In CSS, you can get the same rectangle from `env(keyboard-inset-top)`, `env(keyboard-inset-height)`, and the other `keyboard-inset-*` variables. Setting `navigator.virtualKeyboard.overlaysContent` to `true` has the same effect regardless of the key's value.

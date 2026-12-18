@@ -2,7 +2,7 @@
 title: Headless tests
 ---
 
-A headless test runs your app against the real core in Node, without a simulator or a browser. It can tap and type, then check the text, the boxes, the styles, and the accessibility tree a phone would have.
+A headless test runs your app against the real core in Node, without a simulator or a browser. It can tap and type, then check the text, layout boxes, styles, and accessibility tree your app would have on a phone.
 
 ```sh
 pnpm add -D vitest
@@ -46,7 +46,7 @@ app.drag(card, [
 
 Each call waits until the app has settled: the framework has updated, the core has laid out the page, and the images have loaded. You can check the result on the next line.
 
-Animations run on a clock of their own, which `app.advance(200)` moves forward by 200 ms.
+Animations run on a separate clock. Call `app.advance(200)` to move it forward by 200 ms.
 
 ## Check
 
@@ -58,9 +58,9 @@ app.focused();
 app.a11y();
 ```
 
-The core answers, so the values are the ones a phone would use.
+Checks read values directly from the core, so you get the same values a phone would use.
 
-Text is the exception. Every character is a square as wide as the font size, which makes a test give the same result on every machine. It also means that a test can't tell you whether a label fits. For that, use [`nativium verify`](verifying-an-app).
+Text measurement is the exception. The test treats every character as a square as wide as the font size. This gives the same result on every machine, but it means a test can't tell you whether a label fits. For that, use [`nativium verify`](verifying-an-app).
 
 ## Set the stage
 
@@ -75,13 +75,13 @@ const app = launch(start, {
 });
 ```
 
-- `viewport` sets the size of the screen and the user's settings, which `app.prefer({ dark: true })` changes during a test.
+- `viewport` sets the screen size and the user's preferences. To change those preferences during a test, use `app.prefer({ dark: true })`.
 - `localStorage` and `data` hold what the app has stored.
 - `images` gives each image a size, because the test downloads nothing.
-- `profile` picks whose form controls and editing the test follows, `"android"` or `"ios"`.
+- `profile` selects which platform's form controls and editing behavior to use: `"android"` or `"ios"`.
 - `modules` and `views` replace [native modules](native-modules) and [views](native-views) with stubs; without a stub, a test runs the web version. `app.natives.log` lists the calls.
 
-In a test that loads data, replace `fetch`, which is Node's own, with `vi.stubGlobal("fetch", ...)`.
+If a test loads data, replace Node's built-in `fetch` with `vi.stubGlobal("fetch", ...)`.
 
 ## Before you start
 

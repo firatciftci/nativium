@@ -25,9 +25,9 @@ Pick one of several running devices with `--on`, or repeat the flag to use more 
 pnpm nativium dev --on "iPhone 17" --on emulator-5556
 ```
 
-A simulator, which needs iOS 26 or later, is picked by the name or UDID that `xcrun simctl list devices` shows. If it isn't running, the command boots it.
+Choose a simulator with iOS 26 or later. Use its name or UDID from `xcrun simctl list devices`. The command that selects the simulator also boots it if it isn't running.
 
-An emulator, which needs Android 9 or later, has an AVD name or a serial that `adb devices` shows. Start it first, either in Android Studio or with `emulator -avd <name>`.
+For Android, start an emulator with Android 9 or later in Android Studio or with `emulator -avd <name>`. Then select it by its AVD name or the serial shown by `adb devices`.
 
 ## Run on a phone
 
@@ -38,11 +38,15 @@ pnpm nativium dev --on "Ada's iPhone"
 pnpm nativium dev --on "Pixel 8"
 ```
 
-An iPhone has to be paired with Xcode, over USB or Wi-Fi, and have Developer Mode turned on. The first run builds the dev app and signs it with your Apple development team, which can be the free personal team that Xcode makes when you sign in with your Apple ID. If your keychain has certificates for more than one team, pick one with `--team`. With a personal team, trust your certificate on the iPhone in Settings, under General and then VPN & Device Management. The iPhone loads your app over the local network, so it has to be on the same Wi-Fi as your computer. Allow local network access when the dev app asks for it.
+Pair your iPhone with Xcode over USB or Wi-Fi and turn on Developer Mode. The iPhone loads your app over the local network, so connect it to the same Wi-Fi as your computer.
 
-An Android phone loads your app through the cable once you turn on USB debugging and `adb devices` lists the phone.
+The first run builds the dev app and signs it with your Apple development team. You can use the free personal team that Xcode creates when you sign in with your Apple ID. If your keychain has certificates for more than one team, select one with `--team`.
 
-A phone gets the same hot updates as a simulator. The dev app stays on the phone and connects again whenever you open it, as long as the dev server is running.
+If you use a personal team, trust your certificate on the iPhone under Settings > General > VPN & Device Management. Allow local network access when the dev app asks for it.
+
+On an Android phone, turn on USB debugging and check that `adb devices` lists the phone. The phone loads your app through the cable.
+
+A phone gets the same hot updates as a simulator. The dev app stays on the phone and reconnects whenever you open it, as long as the dev server is running.
 
 ## Connect without a cable
 
@@ -52,13 +56,15 @@ A phone that already has the dev app can connect over Wi-Fi:
 pnpm nativium dev --lan
 ```
 
-The command serves your app on the local network and prints a QR code. Scan it with the phone's camera to open the dev app on this dev server. Because the dev app remembers the server, it connects to the same one the next time you open it from its icon.
+The command serves your app on the local network and prints a QR code. Scan the code with the phone's camera to open the dev app and connect it to this dev server. The dev app remembers the server and reconnects to it the next time you open the app from its icon.
 
 ## Logs and errors
 
-The terminal running `nativium dev` prints every `console` call from the app, with the device's name in brackets, so that you can tell several devices apart.
+The terminal running `nativium dev` prints every `console` call from the app. The device's name appears in brackets so you can tell which device logged each call.
 
-If the app throws an error that nothing catches, or a promise rejects and nothing handles it, the terminal prints the stack mapped back to your source files, along with the lines around the one that threw. The device also shows that error over the app. The overlay closes when you tap it, or when the next hot update arrives after you save a fix. A file that doesn't compile shows its error in the same overlay.
+For an uncaught exception or an unhandled promise rejection, the terminal prints the stack trace mapped back to your source files, along with the lines around the error.
+
+On the device, the error appears in an overlay. Compilation errors appear there too. Tap to dismiss the overlay, or save a fix and it closes on the next hot update.
 
 ## List what's connected
 

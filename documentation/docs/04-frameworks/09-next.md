@@ -30,7 +30,7 @@ export default defineConfig({
 });
 ```
 
-If your app still builds with `next build`, move it to vinext first, using vinext's `vinext init` to set that up.
+If your app still builds with `next build`, run `vinext init` to move it to vinext first.
 
 ## Where your code runs
 
@@ -42,11 +42,15 @@ The phone takes the place of the browser, but your server stays a server:
 | `next/link` and `next/navigation`  | Server Functions (`"use server"`) |
 |                                    | route handlers and middleware     |
 
-In development, the server is `nativium dev`; in a release app, it's the vinext app you deployed at `app.origin`, such as `vinext start`. The app asks that server for each page's Server Component payload and calls your Server Functions with the same requests a browser sends.
+In development, `nativium dev` runs the server. A release app connects to the vinext app you deployed at `app.origin`, for example with `vinext start`.
+
+The app requests each page's Server Component payload and calls your Server Functions using the same requests a browser sends.
 
 ## The first page
 
-When you run `nativium build`, Nativium opens your app's first page against your production build and puts the Server Component payload that the page loads into the app. A release app shows its first page from that payload right away, even without a connection. It then asks your server again and shows the new page if it has changed. Because the build sends no cookies, a first page that depends on who is signed in shows the signed-out version until your server answers.
+A release app shows its first page right away, even without a connection. It then requests the page from your server and updates it if it has changed.
+
+When you run `nativium build`, Nativium opens the first page of your production build and bundles the page's Server Component payload with the app. The build sends no cookies, so if the first page depends on who's signed in, the app shows the signed-out version until your server responds.
 
 ## What's different on the phone
 

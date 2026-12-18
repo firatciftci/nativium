@@ -2,7 +2,7 @@
 title: "@nativium/core/integration"
 ---
 
-These connect a framework to Nativium. Unlike an app that renders to the DOM, which doesn't need them, a framework that batches its updates needs them, so that its changes reach the screen in the same frame as the event that caused them. [`@nativium/svelte`](nativium-svelte) is built on them.
+These functions connect a framework to Nativium. A framework that batches updates needs them to show changes on screen in the same frame as the event that caused them. An app that renders to the DOM doesn't need them. [`@nativium/svelte`](nativium-svelte) is built on these functions.
 
 <!-- generated: integration -->
 
@@ -21,7 +21,7 @@ import {
 
 ## bindRef
 
-Binds a ref to a mounted view through a function that calls one of its methods. Pass `null` to unbind it.
+Binds a ref to a mounted view through a function that calls one of the view's methods. Pass `null` to unbind the ref.
 
 <!-- generated: integration-bindRef -->
 
@@ -36,7 +36,7 @@ export function bindRef(
 
 ## createRef
 
-Creates a ref for a native view, an object whose methods call the view that the ref is bound to. Calling any of those methods while the view isn't mounted throws an error.
+Creates a ref for a native view. The ref is an object whose methods call the corresponding methods on the bound view. Calling any of these methods while the view isn't mounted throws an error.
 
 <!-- generated: integration-createRef -->
 
@@ -48,7 +48,11 @@ export function createRef<Methods extends object>(name: string): Methods;
 
 ## onObserve
 
-Registers a function that makes the [`Observed`](nativium-core-native#observed) properties of native modules reactive in the framework. It receives a `start` function, which subscribes to a property and returns a function that stops, and returns a function that Nativium calls on each read of the property. Svelte's integration passes `createSubscriber`.
+Registers a function that makes the [`Observed`](nativium-core-native#observed) properties of native modules reactive in the framework.
+
+The registered function receives a `start` function that subscribes to a property and returns a function that stops the subscription. The registered function itself returns a function that Nativium calls each time the property is read.
+
+Svelte's integration passes `createSubscriber`.
 
 <!-- generated: integration-onObserve -->
 
@@ -90,11 +94,15 @@ export function registerModules(
 
 ## serverData
 
-Serves the responses that the release build recorded for the app's first page. It also keeps the app's server data for offline use. The framework's native entry calls it before the framework sends its first request.
+Serves the responses that the release build recorded for the app's first page and stores server data for offline use. The framework's native entry calls it before the framework sends its first request.
 
-While the app is still on the page it launched at, the first request for a recorded URL gets the recorded response at once, while the app asks the server again in the background. If the server answers with something different, the app stores the answer and calls `refresh`, which reloads the framework's data. The reload gets the answer without another request.
+While the app is still on the page it launched on, the first request for a recorded URL gets the recorded response immediately. The app requests the same URL from the server in the background. If the response differs, the app stores the new response and calls `refresh` to reload the framework's data. The reload uses the new response without another request.
 
-`match` picks which other same-origin `GET` requests to keep. The app stores their responses unless the server sends `no-store`, uses a stored response when the network fails, and at launch shows one that is still within its `stale-while-revalidate` window. `version` names the build that stored responses belong to (it defaults to a name that changes with every build). SvelteKit's integration passes a test for `__data.json` requests as `match` and `invalidateAll` as `refresh`.
+`match` selects which other same-origin `GET` requests to keep. The app stores their responses unless the server sends `no-store`. If the network fails, the app uses a stored response. At launch, it shows a stored response if it's still within its `stale-while-revalidate` window.
+
+`version` identifies the build that the stored responses belong to. By default, the name changes with every build.
+
+SvelteKit's integration passes a test for `__data.json` requests as `match` and `invalidateAll` as `refresh`.
 
 <!-- generated: integration-serverData -->
 
@@ -110,7 +118,9 @@ export function serverData(options: {
 
 ## Frameworks that start Vite themselves
 
-An integration package exports `integration()` from its `./vite` entry, which `nativium` looks for in the app's `package.json`. Some frameworks, such as Nuxt, start Vite themselves, so their apps have no `vite.config.ts`. For those, the `Integration` that `integration()` returns can have a `runner`, which `nativium dev` and `nativium build` call instead of starting Vite:
+An integration package exports `integration()` from its `./vite` entry, which `nativium` looks for in the app's `package.json`.
+
+Some frameworks, such as Nuxt, start Vite themselves, so their apps have no `vite.config.ts`. For these frameworks, the `Integration` returned by `integration()` can include a `runner`. If present, `nativium dev` and `nativium build` call it instead of starting Vite:
 
 ```ts
 import type { Build, DevServer, Integration } from "@nativium/vite/integration";
@@ -156,7 +166,11 @@ type BuildManifest = {
 };
 ```
 
-Of the options of `nativium()`, the `app` ones go in `app` and the rest, except `hooks`, go in `config`. `capabilities.families` lists each API family that the bundle uses, along with the source locations that use it. `capabilities.linked` lists the families to link into the app once `capabilities.include` and `capabilities.exclude` apply. `capabilities.specs` names the native module specs in the bundle. The CLI reads each spec from its package, compiles the scripts to Hermes bytecode, and leaves `nativium.json` out of the app.
+In the build output, the `nativium()` options are split between two fields. The `app` options appear in `app`. All other options except `hooks` appear in `config`.
+
+`capabilities.families` lists each API family the bundle uses and the source locations that use it. `capabilities.linked` lists the families to link into the app after applying `capabilities.include` and `capabilities.exclude`. `capabilities.specs` names the native module specs in the bundle.
+
+The CLI reads each spec from its package, compiles the scripts to Hermes bytecode, and leaves `nativium.json` out of the app.
 
 ## The first page in the bundle
 
@@ -169,4 +183,6 @@ type Origin = { url: string; close: () => Promise<void> };
 type Prerender = (build: Build) => Promise<Origin>;
 ```
 
-After the native build, `nativium build` calls `prerender`, opens the app's first page on the headless host with that server as its origin, and records every same-origin `GET` response with status 200 that the page loads until the network goes quiet. Those responses go into the bundle, where `serverData` finds them. `previewOrigin` starts Vite's preview server, which serves the production build of SvelteKit, React Router, TanStack Start, and vinext apps. Nuxt's integration starts `.output/server/index.mjs` instead.
+After the native build, `nativium build` calls `prerender` and opens the app's first page on the headless host, using the server supplied by that call as the origin. Until the network goes quiet, it records every same-origin `GET` response with status 200 that the page loads. Those responses go into the bundle, where `serverData` finds them.
+
+`previewOrigin` starts Vite's preview server, which serves the production build of SvelteKit, React Router, TanStack Start, and vinext apps. Nuxt's integration starts `.output/server/index.mjs` instead.

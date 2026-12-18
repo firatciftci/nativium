@@ -2,7 +2,9 @@
 title: Svelte
 ---
 
-A Svelte app already runs on iOS and Android as it is, with its stores, transitions, animations, attachments, and scoped styles. The `@nativium/svelte` package adds native views as components and hot reloading on the device. Start with the template:
+Your Svelte app runs on iOS and Android without changes, including its stores, transitions, animations, attachments, and scoped styles. The `@nativium/svelte` package adds native views as components and hot reloading on the device.
+
+To create a new app, start with the template:
 
 ```sh
 pnpm create nativium my-app
@@ -30,7 +32,7 @@ mount(App, { target: document.body });
 
 ## Native modules
 
-When you write a [native module](native-modules), import `defineModule` from `@nativium/svelte/native`. Its [observed values](native-specs#observed-values) are then reactive, and `$effect` takes the cleanup that `on` returns:
+When you write a [native module](native-modules), import `defineModule` from `@nativium/svelte/native` to make the module's [observed values](native-specs#observed-values) reactive. In `$effect`, you can return the cleanup function that `on` returns:
 
 ```svelte
 <script lang="ts">
@@ -77,9 +79,9 @@ export const { Component: Slider } = defineView<SliderSpec>("Slider", {
 <button onclick={() => slider.reset()}>Reset</button>
 ```
 
-A `Bindable` prop works with `bind:`, events arrive at props such as `onchange`, and the methods of the view are exports of the component. The component renders a `<div>`, which gets the `class`, the `style`, and any other attribute.
+A `Bindable` prop works with `bind:`. Handle events with props such as `onchange`. The component exports the view's methods and renders a `<div>` that receives `class`, `style`, and any other attributes.
 
-To put the view on an element of your own, use the attachment that `defineView` also returns, `attach`. The [reference](nativium-svelte#viewattachment) has the details.
+To attach the view to your own element, use the attachment that `defineView` returns as `attach`. See the [reference](nativium-svelte#viewattachment) for details.
 
 ## Tests
 

@@ -8,7 +8,7 @@ A React Router app in framework mode runs on iOS and Android with the same route
 pnpm create nativium my-app --template react-router
 ```
 
-If you already have an app, add `@nativium/react-router` to its dependencies. Put `nativium` after React Router's own plugin, which keeps the config it had. `nativium` finds the integration in your `package.json`:
+If you already have an app, add `@nativium/react-router` to its dependencies. Keep your existing React Router plugin configuration and put `nativium` after the React Router plugin. `nativium` finds the integration in your `package.json`:
 
 ```ts
 /// file: vite.config.ts
@@ -32,7 +32,7 @@ export default defineConfig({
 
 ## Where your code runs
 
-The phone takes the place of the browser; your server stays a server:
+The phone runs the code that would run in the browser. Server code still runs on your server:
 
 | On the phone                      | On your server     |
 | --------------------------------- | ------------------ |
@@ -40,13 +40,15 @@ The phone takes the place of the browser; your server stays a server:
 | `clientLoader` and `clientAction` | `action` functions |
 |                                   | `entry.server.tsx` |
 
-In development, the server is `nativium dev`. In a release app, it's the React Router app you deployed at `app.origin`. The app loads each page's data from that server with the same `.data` requests a browser sends.
+The server renders nothing for a phone, so the app renders every page itself. It loads each page's data from the server with the same `.data` requests a browser sends.
 
-Since the server renders nothing for a phone, the app renders every page itself.
+In development, the server is `nativium dev`. In a release app, it's the React Router app you deployed at `app.origin`.
 
 ## The first page
 
-When you run `nativium build`, Nativium opens your app's first page against your production build and puts the `.data` responses that the page loads into the app. A release app shows its first page from them right away, even without a connection. It then asks your server again and shows the new data if it has changed. Because the build sends no cookies, a first page that depends on who is signed in shows the signed-out version until your server answers.
+A release app shows its first page right away, even without a connection. It then requests the page's data from your server and updates the page if the data has changed.
+
+When you run `nativium build`, Nativium opens the first page against your production build and bundles the page's `.data` responses with the app. The build sends no cookies, so if the first page depends on who's signed in, the app shows the signed-out version until your server responds.
 
 ## What's different on the phone
 

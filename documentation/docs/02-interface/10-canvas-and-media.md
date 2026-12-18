@@ -2,11 +2,13 @@
 title: Canvas and media
 ---
 
-`<canvas>`, `<video>`, and `<audio>` take the same APIs as in a browser, so libraries like Chart.js run unchanged.
+`<canvas>`, `<video>`, and `<audio>` support the same APIs as in a browser, so libraries like Chart.js run unchanged.
 
 ## 2D canvas
 
-`getContext("2d")` returns the whole API, including `Path2D`, filters, and `OffscreenCanvas`. Because the core draws it, a drawing looks the same on iOS and Android. As on the web, multiply the size by `devicePixelRatio` for sharp lines:
+`getContext("2d")` returns the full canvas API, including `Path2D`, filters, and `OffscreenCanvas`. The core renders the canvas, so drawings look the same on iOS and Android.
+
+As on the web, multiply the canvas width and height by `devicePixelRatio` for sharp lines:
 
 ```ts
 const canvas = document.querySelector("canvas")!;
@@ -21,7 +23,7 @@ context.fill();
 
 ## WebGL and WebGPU
 
-`webgl`, `webgl2`, and `webgpu` contexts draw on the GPU. WebGL runs on ANGLE and WebGPU on Dawn, the two libraries Chrome uses. The app includes a library only if your code asks for that kind of context.
+`webgl`, `webgl2`, and `webgpu` contexts draw on the GPU. Nativium uses the same libraries as Chrome: ANGLE for WebGL and Dawn for WebGPU. Your app includes each library only if your code requests the corresponding context.
 
 ## Video and audio
 
@@ -29,7 +31,7 @@ context.fill();
 <video src="/clip.mp4" poster="/clip.webp" controls playsinline></video>
 ```
 
-On iOS, the file plays through AVPlayer; on Android, through ExoPlayer. With `controls`, the player shows the platform's own buttons. The `<track>` subtitles, `requestFullscreen()`, and `navigator.mediaSession` features also work.
+Video and audio play through AVPlayer on iOS and ExoPlayer on Android. Set `controls` to show the platform's own playback buttons. You can also use `<track>` for subtitles, `requestFullscreen()`, and `navigator.mediaSession`.
 
 - Autoplay needs `muted`, as it does in Chrome.
 - Offer an MP4 first on iOS, which doesn't play WebM or Ogg:

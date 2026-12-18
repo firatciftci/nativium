@@ -19,13 +19,13 @@ You style an app with CSS by importing a stylesheet, adding a `class`, or settin
 }
 ```
 
-A stylesheet that your code imports goes into `document.head`, as it does on the web: a `<style>` element in development and a `<link rel="stylesheet">` in a release build, so that `document.styleSheets`, CSSOM edits, and the inspector can see it.
+When you import a stylesheet, it goes into `document.head` as a `<style>` element in development or a `<link rel="stylesheet">` in a release build. As on the web, you can find the stylesheet in `document.styleSheets`, edit it through the CSSOM, and view it in the inspector.
 
-There are no style objects and no properties of our own. The core parses your stylesheets, matches the selectors, and runs the cascade in the order you already know: layers, specificity, and source order. `getComputedStyle()` returns what the core computed, written the way Chrome writes it.
+Nativium has no style objects or properties of its own. The core parses your stylesheets, matches selectors, and applies the cascade in the usual order: layers, specificity, and source order. `getComputedStyle()` returns the values the core computed, formatted the same way as in Chrome.
 
 ## What's supported
 
-The core covers most of what Chromium ships: grid, flexbox, container queries, nesting, `:has()`, cascade layers, `@property`, scroll snap, masks, filters, floats, and the rest. These lists are generated from the core, so they're always exact:
+The core supports most of what Chromium ships, including grid, flexbox, container queries, nesting, `:has()`, cascade layers, `@property`, scroll snap, masks, filters, and floats. These lists are generated from the core and show exactly what it supports:
 
 - [CSS properties](css-properties)
 - [CSS selectors](css-selectors)
@@ -41,7 +41,9 @@ It checks your stylesheets and the `style` attributes in your components, but no
 
 ## Default styles
 
-The core starts from Chromium's own stylesheet. An `<h1>` is bold, a `<ul>` has bullets, and a `<button>` looks like a button until you style it. Text without a `font-family` is set in Times, the same as in Chrome. To use the system font, ask for it:
+The core starts from Chromium's own stylesheet. An `<h1>` is bold, a `<ul>` has bullets, and a `<button>` looks like a button until you style it.
+
+Text without a `font-family` defaults to Times, just as in Chrome. To use the system font instead:
 
 ```css
 :root {
@@ -51,7 +53,7 @@ The core starts from Chromium's own stylesheet. An `<h1>` is bold, a `<ul>` has 
 
 ## Dark mode
 
-`prefers-color-scheme` follows the system. To give the page, the form controls, and `light-dark()` a dark version, opt in the way you would on the web:
+`prefers-color-scheme` follows the system setting. To enable dark mode for the page, form controls, and `light-dark()`, opt in as you would on the web:
 
 ```css
 :root {
@@ -61,7 +63,7 @@ The core starts from Chromium's own stylesheet. An `<h1>` is bold, a `<ul>` has 
 
 ## Platform styles
 
-To style one platform, use the custom media queries `--ios`, `--android`, `--native`, and `--web`. You don't declare them yourself, because the Nativium plugin defines them:
+To apply styles by platform, use the custom media queries `--ios`, `--android`, `--native`, and `--web`. The Nativium plugin defines them for you:
 
 ```css
 .toolbar {
@@ -82,11 +84,17 @@ To style one platform, use the custom media queries `--ios`, `--android`, `--nat
 }
 ```
 
-The native build keeps one stylesheet for both phones. Because the core evaluates each query on the device, the first frame already has the right styles. The web build turns `--web` into a query that always matches and the other three into queries that never match. As with the [platform constants](web-apis#checking-the-platform), reach for these last, because a feature query, a container query, or a native component usually fits better.
+The native build keeps one stylesheet for both phones. The core evaluates each query on the device, so the platform styles apply from the first frame.
+
+The web build turns `--web` into a query that always matches and the other three into queries that never match.
+
+As with the [platform constants](web-apis#checking-the-platform), use platform queries as a last resort. A feature query, a container query, or a native component usually fits better.
 
 ## Platform colors and text styles
 
-On iOS, WebKit's semantic colors and text styles work the way they do in Safari. A `-apple-system-*` color (such as `-apple-system-label` or `-apple-system-secondary-grouped-background`) follows the element's color scheme and the Increase Contrast setting. `font: -apple-system-body` and the other text styles (such as `-apple-system-headline` and `-apple-system-title1`) follow the text size the user picked. Chrome doesn't know these keywords, so you need to put them in an `--ios` query:
+On iOS, WebKit's semantic colors and text styles work the way they do in Safari. A `-apple-system-*` color (such as `-apple-system-label` or `-apple-system-secondary-grouped-background`) follows the element's color scheme and the Increase Contrast setting. `font: -apple-system-body` and the other text styles (such as `-apple-system-headline` and `-apple-system-title1`) follow the user's text size setting.
+
+Chrome doesn't recognize these keywords, so put them in an `--ios` query:
 
 ```css
 @media (--ios) {
@@ -97,7 +105,11 @@ On iOS, WebKit's semantic colors and text styles work the way they do in Safari.
 }
 ```
 
-On Android, Material's color roles are custom properties on `:root`, with the names that Material's web components use (`--md-sys-color-primary`, `--md-sys-color-surface-container`, and the rest). On Android 12 and later, the colors come from the user's wallpaper. Earlier versions get Material's baseline colors. Because each one follows the element's color scheme, a page that sets `color-scheme: light dark` gets the dark colors in dark mode. Give them a fallback for iOS and the web:
+On Android, Material's color roles are custom properties on `:root`. They have the same names that Material's web components use, such as `--md-sys-color-primary` and `--md-sys-color-surface-container`.
+
+On Android 12 and later, the colors come from the user's wallpaper. Earlier versions use Material's baseline colors. Each color follows the element's color scheme, so a page that sets `color-scheme: light dark` gets the dark colors in dark mode.
+
+Provide fallback colors for iOS and the web:
 
 ```css
 .button {
@@ -119,7 +131,7 @@ import { defineConfig } from "vite";
 export default defineConfig({ plugins: [tailwindcss(), nativium()] });
 ```
 
-...and import it in a stylesheet:
+Then import it in a stylesheet:
 
 ```css
 /* file: src/app.css */
@@ -134,8 +146,12 @@ To get variants and colors for each platform, import the Nativium preset after T
 @import "@nativium/core/tailwind.css";
 ```
 
-It adds the `ios:`, `android:`, `native:`, and `web:` variants, which use the queries above, and theme colors that match each platform's semantic colors. The `ios-*` colors (such as `text-ios-label` and `bg-ios-grouped-background`) use WebKit's `-apple-system-*` keywords. Material's `--md-sys-color-*` properties set the `md-*` colors (such as `bg-md-primary` and `text-md-on-surface`). The preset is plain CSS that uses only Tailwind's `@custom-variant` and `@theme` directives.
+The preset adds the `ios:`, `android:`, `native:`, and `web:` variants. Each uses the corresponding platform media query.
+
+The preset also adds theme colors that match each platform's semantic colors. The `ios-*` colors (such as `text-ios-label` and `bg-ios-grouped-background`) use WebKit's `-apple-system-*` keywords. The `md-*` colors (such as `bg-md-primary` and `text-md-on-surface`) use Material's `--md-sys-color-*` properties.
+
+The preset is plain CSS that uses only Tailwind's `@custom-variant` and `@theme` directives.
 
 ## Text
 
-Lines break where Chrome breaks them, including with `text-wrap: balance`, `text-wrap: pretty`, and `hyphens: auto`. Because the platform draws the words itself, a line can come out a little wider or narrower than in Chrome when the font is different. [Fonts](fonts) shows how to use your own.
+Nativium uses the same line-breaking rules as Chrome, including for `text-wrap: balance`, `text-wrap: pretty`, and `hyphens: auto`. The platform draws the text, so if the font differs from Chrome's, a line can be slightly wider or narrower. [Fonts](fonts) shows how to use your own fonts.

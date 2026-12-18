@@ -8,9 +8,9 @@ Nativium runs modules on [Wasmtime](https://wasmtime.dev), which your app includ
 
 ## Compiling ahead of time
 
-When you build a release, `nativium build` finds every module in your bundle (both `.wasm` files and modules inlined as base64) and compiles them to machine code for iOS and arm64 Android. The app then starts them without compiling anything.
+For release builds, `nativium build` finds every module in your bundle, including `.wasm` files and modules inlined as base64. It compiles them to machine code for iOS and arm64 Android, so the app can start them without recompiling them.
 
-A module that the build can't see, since the app downloads or generates it at run time, is compiled on the device:
+If your app downloads or generates a module at run time, the build can't compile it ahead of time. Instead, the device compiles it according to the platform:
 
 - On Android, Wasmtime compiles it to machine code, as Chrome does.
 - On iOS, apps can't create machine code at run time, so the module runs on Wasmtime's interpreter instead. It behaves the same, but runs about 15 times slower than compiled code.
@@ -19,13 +19,15 @@ On both platforms, modules of 128 KB or more go to a code cache, which lets the 
 
 ## Threads
 
-A module can use a shared `WebAssembly.Memory` and its atomic instructions when the app is [cross-origin isolated](workers#sharing-memory). When you post the memory and the module to a worker, both threads see the same bytes. `memory.atomic.wait32` in a worker and `Atomics.notify()` in JavaScript wake each other, as do `Atomics.wait()` and `memory.atomic.notify`. As in Chrome, a wait on the main thread throws a `RuntimeError`, because the main thread can't block.
+To use a shared `WebAssembly.Memory` and atomic instructions, your app must be [cross-origin isolated](workers#sharing-memory). When you post the memory and the module to a worker, both threads see the same bytes.
 
-On iOS, only a module that the build compiles ahead of time can use threads. The interpreter doesn't support them, so a module compiled at run time that has a shared memory or atomic instructions throws a `CompileError`, and so does every such module in the dev app.
+A worker waiting on `memory.atomic.wait32` can be woken by `Atomics.notify()` in JavaScript. Similarly, a thread waiting on `Atomics.wait()` can be woken by `memory.atomic.notify`. As in Chrome, a wait on the main thread throws a `RuntimeError` because the main thread can't block.
+
+On iOS, only modules compiled ahead of time can use threads. The interpreter doesn't support threads, so compiling a module with shared memory or atomic instructions at run time throws a `CompileError`. In the iOS dev app, this applies to every module with shared memory or atomic instructions.
 
 ## Speed
 
-Lower is better; times are in milliseconds for release builds, measured on a Mac in an iOS Simulator and an arm64 Android emulator.
+Times are in milliseconds for release builds. Lower is better. Measurements were taken on a Mac using an iOS Simulator and an arm64 Android emulator.
 
 |                                    | iOS | Safari | Android | Chrome |
 | ---------------------------------- | --- | ------ | ------- | ------ |

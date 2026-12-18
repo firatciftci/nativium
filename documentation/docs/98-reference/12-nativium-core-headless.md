@@ -60,7 +60,7 @@ export function walk(node: HeadlessAXNode): Generator<HeadlessAXNode>;
 
 ### Headless
 
-When you call a method on the harness that `launch` returns, the app settles before the method returns.
+`launch` returns a harness whose methods wait for the app to settle before returning.
 
 <!-- generated: headless-Headless -->
 
@@ -208,27 +208,27 @@ export interface Headless {
 - `natives` holds the tools for testing [native modules](native-modules) and [native views](native-views)
 - `settle()` flushes Svelte's updates into the core, loads images, and runs animation frames until nothing is left to do
 - `now()` returns the harness clock in milliseconds, and `advance(milliseconds)` moves it forward one frame at a time
-- `find(isMatch)` returns the first element that matches, `byText(text)` the first element whose trimmed text is `text`, and `byTag(tag)` the first element with that tag (each throws when nothing matches). `elements()` iterates over every element
-- `text(element)` returns the text of an element, or of the whole page without one
-- `rect(element)` returns the border box of an element, `rects(element)` one box per fragment (one per line for an inline element), and `textRects(element)` one box per line of its own text
+- `find(isMatch)` returns the first matching element. `byText(text)` returns the first element whose trimmed text is `text`, and `byTag(tag)` returns the first element with that tag. All three throw if nothing matches. `elements()` iterates over every element
+- `text(element)` returns the element's text. Omit the element to get the text of the whole page
+- `rect(element)` returns the element's border box. `rects(element)` returns one box per fragment (one per line for an inline element), and `textRects(element)` returns one box per line of the element's own text
 - `style(element, property)` returns a computed value, serialized as `getComputedStyle` would
 - Use `tap(element)` to fire the whole tap sequence from `pointerdown` to `click`, `longPress(element)` to open the context menu of an element, and `drag(element, path)` to move a touch along a path
-- `type(element, text)` types into a text field, where `\n` presses the return key
-- `compose(element, text, marked)` composes text in a text field the way a Japanese, Chinese, or Korean keyboard does, where each `marked` string replaces the marked text in turn, and then `text` commits the composition
-- `press(element, key)` fires the `keydown` and `keyup` of a key, and returns `false` when a listener prevented its default action
+- `type(element, text)` types into a text field. Each `\n` presses the return key
+- `compose(element, text, marked)` composes text in a text field the way a Japanese, Chinese, or Korean keyboard does. Each `marked` string replaces the marked text in turn, and then `text` commits the composition
+- `press(element, key)` fires the `keydown` and `keyup` events for a key and returns `false` if a listener prevented the key's default action
 - Use `keyboard(inset)` to show the on-screen keyboard at that height, and `keyboard(0)` to hide it
-- Use `focused()` to return the focused element, `tab(isBackward)` to move focus as the Tab key would and return whether it moved, and `blur()` to remove focus
+- `focused()` returns the focused element. `tab(isBackward)` moves focus as the Tab key would and returns whether focus moved. `blur()` removes focus
 - `scroll(element, x, y)` scrolls a container to an offset
-- `tapAt(x, y, surface)` hit-tests a point through the core, inside `surface` when you pass one, and taps and returns the element there
-- `surfaces()` lists the native sheets, dialogs, alerts, popovers, and menus that `@nativium/ui` has presented. `dismiss(reason)` dismisses the topmost one, as a tap outside it or the Escape key would, and returns whether it agreed to close. `select(title)` picks the item with that title in the topmost menu
-- `a11y()` returns the accessibility tree, with `focusOrder()` listing the elements in the order that Tab reaches them
+- `tapAt(x, y, surface)` uses the core to hit-test a point, then taps and returns the element at that point. If you pass `surface`, the hit test runs inside it
+- `surfaces()` lists the native sheets, dialogs, alerts, popovers, and menus that `@nativium/ui` has presented. `dismiss(reason)` requests dismissal of the topmost surface, as a tap outside it or the Escape key would, and returns whether the surface agreed to close. `select(title)` picks the item with that title in the topmost menu
+- `a11y()` returns the accessibility tree. `focusOrder()` lists elements in the order the Tab key reaches them
 - `act(target, action, value)` performs an accessibility action on an element or an accessibility node, as a screen reader would, and returns whether the app handled it
 - `prefer(changes)` changes the viewport and the user's preferences, and fires the events that a device would
 - `destroy()` unmounts the app and destroys its native views
 
 ### HeadlessAction
 
-The actions that `act` performs: the accessibility actions, plus `escape`, which is the gesture that dismisses with a screen reader.
+`act` supports the accessibility actions plus `escape`, the screen reader's dismissal gesture.
 
 <!-- generated: headless-HeadlessAction -->
 
@@ -263,7 +263,9 @@ export type HeadlessAction =
 
 ### HeadlessAXNode
 
-A node of the accessibility tree. `role` is the ARIA role, with `kind` the native control that the hosts present the node as. `rect` is relative to the page, or to the surface for a node inside a native surface (`surface` marks the root of one).
+A node in the accessibility tree. `role` is the node's ARIA role, and `kind` identifies the native control the hosts use to present it.
+
+`rect` is relative to the page unless the node is inside a native surface. In that case, it's relative to the surface. `surface` marks the root of a native surface.
 
 <!-- generated: headless-HeadlessAXNode -->
 
@@ -366,7 +368,7 @@ export type HeadlessBattery = {
 
 ### HeadlessCall
 
-An entry of `natives.log`: a call from the app to a native module or view.
+An entry in `natives.log`: a call from the app to a native module or view.
 
 <!-- generated: headless-HeadlessCall -->
 
@@ -411,7 +413,9 @@ export type HeadlessContact = {
 
 ### HeadlessContacts
 
-`app.contacts` stands in for the contact picker in a headless test. When the app calls `navigator.contacts.select()`, `isOpen` turns `true` and `request` holds what the app asked for. `choose(contacts)` hands contacts to the app, `cancel()` closes the picker the way a user does (so `select()` resolves with an empty list), and `fail()` makes `select()` reject the way it does when the picker can't open.
+`app.contacts` stands in for the contact picker in a headless test. When the app calls `navigator.contacts.select()`, `isOpen` becomes `true` and `request` holds what the app asked for.
+
+Use `choose(contacts)` to pass contacts to the app. `cancel()` simulates the user closing the picker, so `select()` resolves with an empty list. `fail()` makes `select()` reject as it would if the picker couldn't open.
 
 <!-- generated: headless-HeadlessContacts -->
 
@@ -437,7 +441,9 @@ export interface HeadlessContacts {
 
 ### HeadlessCrash
 
-A crash in `app.crashReports.crashes` has the `reason`. Its other details are whether the app was `visible`, the page's `url`, the crash report `data`, the `time` of the crash (in milliseconds since the epoch), and the `trace` that the host sampled from JavaScript when the app stopped responding (a Hermes sampling-profiler trace, or an empty string).
+Each crash in `app.crashReports.crashes` records the `reason`, whether the app was `visible`, the page's `url`, the crash report `data`, and the `time` of the crash in milliseconds since the epoch.
+
+`trace` is the Hermes sampling-profiler trace the host sampled from JavaScript when the app stopped responding, or an empty string.
 
 <!-- generated: headless-HeadlessCrash -->
 
@@ -456,7 +462,11 @@ export type HeadlessCrash = {
 
 ### HeadlessCrashReports
 
-`app.crashReports` stands in for the crash records that the host keeps between launches. `url` and `data` hold what the page last wrote for a crash report. `crash()` records a crash of the current session (with an optional `reason`, `visible`, and `trace`). After its next startup, the page sends it to the endpoint in the `reportingEndpoints` launch option. When the `documentPolicy` launch option includes `include-js-call-stacks-in-crash-reports`, an `unresponsive` report carries the trace's stack. `crashes` lists the crashes that the page hasn't taken yet.
+`app.crashReports` stands in for the crash records the host keeps between launches. `url` and `data` hold what the page last wrote for a crash report.
+
+Use `crash()` to record a crash in the current session. You can specify `reason`, `visible`, and `trace`. `crashes` lists the crashes the page hasn't taken yet.
+
+After its next startup, the page sends the report to the endpoint in the `reportingEndpoints` launch option. If the `documentPolicy` launch option includes `include-js-call-stacks-in-crash-reports`, an `unresponsive` report includes the stack from the trace.
 
 <!-- generated: headless-HeadlessCrashReports -->
 
@@ -478,7 +488,13 @@ export interface HeadlessCrashReports {
 
 ### HeadlessCredentials
 
-`app.credentials` stands in for the passkey provider and the SMS inbox in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`. For one-time codes, `isWaitingForSms` is `true` while a `get()` with `otp` waits for a message. `sms(message)` hands it an SMS that the user agreed to share, and `declineSms()` declines one. Setting `hasSmsBackend` to `false` makes those requests fail the way they do on a phone without Google Play services. With the `android` profile, `google` answers a FedCM request whose only provider is Google, the way Credential Manager does: It gets the client ID, the nonce, and the two Sign in with Google options, and resolves with the ID token. By default, it rejects, as it does when no Google account is on the phone.
+`app.credentials` stands in for the passkey provider and the SMS inbox in a headless test.
+
+It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the stored passkeys. Set `isAvailable` to `false` to make `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`.
+
+For one-time codes, `isWaitingForSms` is `true` while a `get()` request with `otp` waits for a message. Use `sms(message)` to deliver an SMS the user agreed to share or `declineSms()` to decline one. Set `hasSmsBackend` to `false` to make those requests fail as they would on a phone without Google Play services.
+
+With the `android` profile, `google` handles FedCM requests whose only provider is Google, the way Credential Manager does. It receives the client ID, the nonce, and the two Sign in with Google options and resolves with the ID token. By default, it rejects as it would if the phone had no Google account.
 
 <!-- generated: headless-HeadlessCredentials -->
 
@@ -509,7 +525,9 @@ export interface HeadlessCredentials {
 
 ### HeadlessIdentity
 
-`app.identity` stands in for the FedCM account chooser and the provider's sign-in web view in a headless test. `sheets` lists every chooser the app showed, and `answer` decides what the person does with each one. `signIn` plays the provider's sign-in page: it gets the `login_url` or `continue_on` URL and resolves with the login status and the token that the page reported. `signIns` lists the URLs it opened.
+`app.identity` stands in for the FedCM account chooser and the provider's sign-in web view in a headless test. `sheets` lists every chooser the app showed, and `answer` determines how the user responds to each one.
+
+`signIn` simulates the provider's sign-in page. It receives the `login_url` or `continue_on` URL and resolves with the login status and token the page reported. `signIns` lists the URLs it opened.
 
 <!-- generated: headless-HeadlessIdentity -->
 
@@ -527,7 +545,7 @@ export interface HeadlessIdentity {
 
 ### HeadlessIdentityAnswer
 
-What the person does with a FedCM account chooser: `{ select: n }` picks the account at index `n`, `"continue"` opens the provider's sign-in page, `"dismiss"` closes the chooser, and `"wait"` leaves it open so that the test can abort the request.
+The user's response to a FedCM account chooser. `{ select: n }` picks the account at index `n`, and `"continue"` opens the provider's sign-in page. `"dismiss"` closes the chooser, while `"wait"` leaves it open so the test can abort the request.
 
 <!-- generated: headless-HeadlessIdentityAnswer -->
 
@@ -543,7 +561,7 @@ export type HeadlessIdentityAnswer =
 
 ### HeadlessIdentitySheet
 
-The FedCM account chooser, as the app showed it, has the title, the accounts, the button and disclosure text, the message and button for a person who's signed out, and the provider's branding colors.
+The FedCM account chooser as the app displayed it. It includes the title, accounts, button and disclosure text, the message and button for signed-out users, and the provider's branding colors.
 
 <!-- generated: headless-HeadlessIdentitySheet -->
 
@@ -582,7 +600,9 @@ export type HeadlessGamepad = {
 
 ### HeadlessGamepads
 
-`app.gamepads` stands in for the controllers connected to the device during a headless test. `connect()` returns the new gamepad's index, and `press()`, `move()`, and `disconnect()` change it. As in Chromium, `navigator.getGamepads()` reports no gamepads until a button is pressed or an axis moves past half its range. `isActive` tells you whether the app is reading gamepads, and `vibrations` lists every vibration the app asked for.
+`app.gamepads` stands in for the controllers connected to the device during a headless test. `connect()` returns the new gamepad's index. Use `press()`, `move()`, and `disconnect()` to change the gamepad's state.
+
+As in Chromium, `navigator.getGamepads()` reports no gamepads until a button is pressed or an axis moves past half its range. `isActive` tells you whether the app is reading gamepads, and `vibrations` lists every vibration the app requested.
 
 <!-- generated: headless-HeadlessGamepads -->
 
@@ -608,7 +628,9 @@ export interface HeadlessGamepads {
 
 ### HeadlessData
 
-Holds the IndexedDB databases and Cache Storage that the `data` option backs. To relaunch an app with the data of an earlier launch, pass the same instance to a second `launch`. A `path` keeps the data in a SQLite file instead of in memory; `close()` closes that file.
+Holds the IndexedDB databases and Cache Storage for the `data` option. To reuse data from an earlier launch, pass the same instance to a second `launch`.
+
+Specify a `path` to store the data in a SQLite file instead of in memory. `close()` closes the file.
 
 <!-- generated: headless-HeadlessData -->
 
@@ -646,7 +668,11 @@ export interface HeadlessDevice {
 
 ### HeadlessFrame
 
-An `<iframe>`, as `natives.frame(element)` returns it. Because nothing loads in the headless host, the frame stands in for the page inside it. `url` and `attributes` describe the frame. `loads` counts its loads, `navigations` lists the URLs it navigated to, and `messages` holds what the app posted to it. From the frame, use `reply(data, origin)` to post a message to the app or `open(url)` to open a new window.
+For an `<iframe>`, `natives.frame(element)` returns a frame that stands in for the page inside it because nothing loads in the headless host.
+
+`url` and `attributes` describe the frame. `loads` counts its loads, `navigations` lists the URLs it navigated to, and `messages` holds what the app posted to it.
+
+From the frame, use `reply(data, origin)` to post a message to the app or `open(url)` to open a new window.
 
 <!-- generated: headless-HeadlessFrame -->
 
@@ -667,7 +693,7 @@ export type HeadlessFrame = {
 
 ### HeadlessExtensionStorage
 
-`app.extensionStorage` stands in for the storage that the app shares with its extensions. `values` holds what the app stored. `reloads` lists each `reloadWidgets()` call by the kind it named (an empty string for all widgets).
+`app.extensionStorage` stands in for the storage the app shares with its extensions. `values` holds what the app stored. For each `reloadWidgets()` call, `reloads` lists the widget kind the app specified, or an empty string for all widgets.
 
 <!-- generated: headless-HeadlessExtensionStorage -->
 
@@ -683,7 +709,7 @@ export interface HeadlessExtensionStorage {
 
 ### HeadlessHaptics
 
-`app.haptics` records the haptic feedback the app plays in a headless test. `played` lists each one in order (for example, `"impact medium"`, `"notification error"`, or `"selection"`).
+`app.haptics` records the haptic feedback the app plays in a headless test. `played` lists the effects in order (for example, `"impact medium"`, `"notification error"`, or `"selection"`).
 
 <!-- generated: headless-HeadlessHaptics -->
 
@@ -698,7 +724,11 @@ export interface HeadlessHaptics {
 
 ### HeadlessGeolocation
 
-`app.geolocation` stands in for the device's location in a headless test. Once the app starts watching, it reports `position` to the app, and `move(position)` changes the position and reports it again. `fail(message)` sends a `POSITION_UNAVAILABLE` error. `isRunning` and `isHighAccuracy` tell whether the app is watching and whether it asked for high accuracy. The app gets a position only after the `geolocation` permission is granted through `app.permissions`.
+`app.geolocation` stands in for the device's location in a headless test. Once the app starts watching, it receives `position`. `move(position)` updates the position and reports it again. `fail(message)` sends a `POSITION_UNAVAILABLE` error.
+
+`isRunning` tells you whether the app is watching, and `isHighAccuracy` tells you whether it requested high accuracy.
+
+The app receives a position only after you grant the `geolocation` permission through `app.permissions`.
 
 <!-- generated: headless-HeadlessGeolocation -->
 
@@ -760,9 +790,13 @@ export interface HeadlessAppReview {
 
 ### HeadlessAuth
 
-`app.auth` stands in for the system's sign-in browser in a headless test. Each sign-in that the app starts appears in `sessions`. The browser follows the provider's HTTP redirects until it reaches the redirect URL, so a local OAuth or OpenID Connect server that approves the request at once completes the sign-in by itself. To stop at the provider's page instead, set `followsRedirects` to `false`, then call `finish()` with the redirect URL or `cancel()` on the session.
+`app.auth` stands in for the system's sign-in browser in a headless test. Each sign-in the app starts appears in `sessions`.
 
-`scheme` is the URL scheme the app reports for redirects back to it; on a device it is `<app id>.auth`.
+The browser follows the provider's HTTP redirects until it reaches the redirect URL. A local OAuth or OpenID Connect server that approves the request immediately therefore completes sign-in automatically.
+
+To stop at the provider's page instead, set `followsRedirects` to `false`. Then call `finish()` with the redirect URL or `cancel()` on the session.
+
+`scheme` is the URL scheme the app reports for redirects back to it. On a device, the scheme is `<app id>.auth`.
 
 <!-- generated: headless-HeadlessAuth -->
 
@@ -779,7 +813,7 @@ export interface HeadlessAuth {
 
 ### HeadlessAuthSession
 
-One sign-in in `app.auth.sessions`. `url` is the page the app opened, `callback` is the redirect that ends the sign-in, `visited` lists the URLs that the browser loaded, and `state` is `"pending"`, `"done"`, or `"canceled"`.
+A sign-in session in `app.auth.sessions`. `url` is the page the app opened, and `callback` is the redirect that ends the sign-in. `visited` lists the URLs the browser loaded. `state` is `"pending"`, `"done"`, or `"canceled"`.
 
 <!-- generated: headless-HeadlessAuthSession -->
 
@@ -798,7 +832,11 @@ export type HeadlessAuthSession = {
 
 ### HeadlessLaunch
 
-`app.launches` stands in for the system when it launches the app with a share or a file in a headless test. Use `file()` to write a file into the folder where the host keeps launched files. It returns the file. `record()` builds a launch at a URL, with files and, for a share, the share's title, text, and share target. To test a cold launch, push a record onto `pending` before the app starts. Pass it to `focus()` to deliver it to the running page, the way a warm `focus-existing` launch does.
+Use `app.launches` to simulate the system launching the app with a share or a file in a headless test.
+
+`file()` writes a file to the folder where the host keeps launched files and returns the file. `record()` builds a launch record for a URL with files and, for a share, the share's title, text, and share target.
+
+To test a cold launch, push a record onto `pending` before the app starts. To test a warm `focus-existing` launch, pass the record to `focus()` to deliver it to the running page.
 
 <!-- generated: headless-HeadlessLaunch -->
 
@@ -838,7 +876,7 @@ export type HeadlessLaunchFile = { path: string; name: string; type: string };
 
 ### HeadlessLaunchRecord
 
-One launch that `app.launches.record()` builds, with `files` listing the launched files and `target` holding the share target as JSON. `isShare` is `true` for a share.
+A launch record built by `app.launches.record()`. `files` lists the launched files, and `target` holds the share target as JSON. `isShare` is `true` for a share.
 
 <!-- generated: headless-HeadlessLaunchRecord -->
 
@@ -857,7 +895,11 @@ export type HeadlessLaunchRecord = {
 
 ### HeadlessDigitalGoods
 
-`app.digitalGoods` stands in for the store in a headless test. Put the items for sale in `items`. When the app shows a `PaymentRequest`, `isOpen` turns `true` and `request` holds the item and the options the app asked for. `approve()` completes the purchase and returns its token, which then appears in `owned` and `history`, and `cancel()` closes the sheet the way a user does (so `show()` rejects with `AbortError`). To test a failing store, set `failure` to a result name such as `"clientAppUnavailable"`, and to test the App Store, set `provider` to `"https://apps.apple.com/billing"`.
+`app.digitalGoods` stands in for the store in a headless test. Put the items for sale in `items`. To test the App Store, set `provider` to `"https://apps.apple.com/billing"`. To simulate a store failure, set `failure` to a result name such as `"clientAppUnavailable"`.
+
+When the app shows a `PaymentRequest`, `isOpen` becomes `true` and `request` holds the item and options the app requested.
+
+`approve()` completes the purchase and returns its token, which then appears in `owned` and `history`. `cancel()` simulates the user closing the sheet, so `show()` rejects with `AbortError`.
 
 <!-- generated: headless-HeadlessDigitalGoods -->
 
@@ -888,7 +930,7 @@ export interface HeadlessDigitalGoods {
 
 ### HeadlessItem
 
-If you set an optional field on an item for sale in `app.digitalGoods.items`, it shows up in `getDetails()`. Otherwise it doesn't.
+For an item for sale in `app.digitalGoods.items`, `getDetails()` returns every optional field you set and omits any you leave unset.
 
 <!-- generated: headless-HeadlessItem -->
 
@@ -941,7 +983,9 @@ export type HeadlessAudioSessionState = "inactive" | "active" | "interrupted";
 
 ### HeadlessMediaSession
 
-`app.mediaSession` stands in for the system's media controls (the lock screen and the notification shade) in a headless test. `states` lists each update the app sends while audible media plays, in order. `act(command)` presses a control the way a user would, so `act({ action: "nexttrack", seekTime: 0, seekOffset: 0 })` runs the app's `nexttrack` handler from `navigator.mediaSession.setActionHandler()`.
+`app.mediaSession` stands in for the system's media controls on the lock screen and in the notification shade in a headless test. `states` lists the updates the app sends while audible media plays, in the order it sends them.
+
+`act(command)` simulates a user pressing a control. For example, `act({ action: "nexttrack", seekTime: 0, seekOffset: 0 })` runs the `nexttrack` handler the app registered with `navigator.mediaSession.setActionHandler()`.
 
 <!-- generated: headless-HeadlessMediaSession -->
 
@@ -957,7 +1001,7 @@ export interface HeadlessMediaSession {
 
 ### HeadlessNotification
 
-One notification that the app showed through `registration.showNotification()`, as the system received it. `id` names the notification for `click()` and `dismiss()`. `key` is the tag that replaces an earlier notification, and `buttons` holds the actions the system shows (at most `Notification.maxActions` of them).
+A notification the app showed through `registration.showNotification()`, as the system received it. Use `id` to identify the notification in `click()` and `dismiss()`. `key` is the tag used to replace an earlier notification. `buttons` holds the actions the system shows, up to `Notification.maxActions`.
 
 <!-- generated: headless-HeadlessNotification -->
 
@@ -984,7 +1028,11 @@ export type HeadlessNotification = {
 
 ### HeadlessNotifications
 
-`app.notifications` stands in for the system's notification center in a headless test. `shown` lists the notifications on screen, oldest first, and `scheduled` lists the ones still waiting for their `showTrigger` time. `trigger()` moves every scheduled notification whose time has come into `shown`, so that a test can call it once that time has passed. When `click(id, action)` taps a notification, or one of its buttons (if `action` names it), the app's service worker gets a `notificationclick` event. When `dismiss(id)` swipes it away, the worker gets a `notificationclose` event. Showing a notification takes the `notifications` permission, which a test grants through `app.permissions`.
+`app.notifications` stands in for the system's notification center in a headless test. Before the app can show a notification, grant the `notifications` permission through `app.permissions`.
+
+`shown` lists the notifications on screen, oldest first. `scheduled` lists notifications waiting for their `showTrigger` time. Once that time has passed, call `trigger()` to move all due notifications into `shown`.
+
+`click(id, action)` taps the notification or, if `action` names a button, that button. The app's service worker receives a `notificationclick` event. `dismiss(id)` swipes the notification away and sends the worker a `notificationclose` event.
 
 <!-- generated: headless-HeadlessNotifications -->
 
@@ -1004,7 +1052,9 @@ export interface HeadlessNotifications {
 
 ### HeadlessBackgroundFetch
 
-`app.backgroundFetch` stands in for the system's download service in a headless test. When a page calls `registration.backgroundFetch.fetch()`, the requests download one after another with Node's `fetch`, and the page and the service worker get the same progress and events that they get on a device. `jobs` lists the background fetches the app still keeps, with the title and icon the system shows for each. `click(key)` taps a fetch's download notification, which sends the service worker a `backgroundfetchclick` event.
+`app.backgroundFetch` stands in for the system's download service in a headless test. When a page calls `registration.backgroundFetch.fetch()`, the service uses Node's `fetch` to download the requests one at a time. The page and service worker receive the same progress updates and events as on a device.
+
+`jobs` lists the background fetches the app still keeps, with the title and icon the system shows for each. `click(key)` taps a fetch's download notification and sends the service worker a `backgroundfetchclick` event.
 
 <!-- generated: headless-HeadlessBackgroundFetch -->
 
@@ -1020,7 +1070,7 @@ export interface HeadlessBackgroundFetch {
 
 ### HeadlessBackgroundFetchJob
 
-As the system sees it, one background fetch has its `key`, the `title` and `icon` that its notification shows (a worker's `updateUI()` changes them), its `downloadTotal`, and its requests.
+A background fetch as the system sees it. It includes the `key`, `downloadTotal`, requests, and the `title` and `icon` shown in the notification. A worker can change the title and icon with `updateUI()`.
 
 <!-- generated: headless-HeadlessBackgroundFetchJob -->
 
@@ -1043,7 +1093,9 @@ export type HeadlessBackgroundFetchJob = {
 
 ### HeadlessPush
 
-`app.push` stands in for the push service in a headless test. When a page subscribes through `pushManager.subscribe()`, the subscription's endpoint starts with `headless:push`. `send(subscription, data)` encrypts `data` for that subscription the way a push server does (RFC 8291, `aes128gcm`), delivers it, and resolves once the service worker's `push` event has finished. Pass the result of `subscription.toJSON()`. If you leave out `data`, the worker's event has `data` set to `null`. `isRegistered` tells you whether the app holds a registration with the push service. Set `isAvailable` to `false` to make `subscribe()` fail the way it does on a device that has no push service linked.
+`app.push` stands in for the push service in a headless test. When a page subscribes through `pushManager.subscribe()`, the subscription's endpoint starts with `headless:push`. `isRegistered` tells you whether the app has a registration with the push service. Set `isAvailable` to `false` to make `subscribe()` fail as it would on a device with no push service linked.
+
+To send a push message, pass the result of `subscription.toJSON()` as the first argument to `send(subscription, data)`. The method encrypts `data` for that subscription as a push server would (RFC 8291, `aes128gcm`), delivers it, and resolves once the service worker's `push` event has finished. If you omit `data`, the event's `data` is `null`.
 
 <!-- generated: headless-HeadlessPush -->
 
@@ -1080,7 +1132,7 @@ export type HeadlessMediaSessionCommand = {
 
 ### HeadlessMediaSessionState
 
-One update that the app sent to the system's media controls, which says whether a session is active and playing and carries the session's metadata and artwork, the actions the app handles, and the playback position.
+An update the app sent to the system's media controls. It reports whether the session is active and playing and includes the session's metadata and artwork, the actions the app handles, and the playback position.
 
 <!-- generated: headless-HeadlessMediaSessionState -->
 
@@ -1103,7 +1155,7 @@ export type HeadlessMediaSessionState = {
 
 ### HeadlessMenuEntry
 
-An entry of a native menu, as `surfaces()` reports it in `items`.
+A native menu entry reported by `surfaces()` in `items`.
 
 <!-- generated: headless-HeadlessMenuEntry -->
 
@@ -1156,7 +1208,9 @@ export type HeadlessNetwork = {
 
 ### HeadlessNativeTools
 
-Of the tools in `natives`, `log` records every call to a native module or view. `view(name)` returns a mounted native view. `emit(target, type, detail)` sends an event to a view or to every user of a module and returns what the handler returned. `isObserved(name, event)` tells whether anything listens to an event of a module. Because headless views have no size, `resize(view, width, height)` gives a view the natural size that a device would report. `frame(element)` returns the frame of an `<iframe>`.
+In `natives`, `log` records every call to a native module or view. `isObserved(name, event)` tells you whether anything listens for a module's event. `emit(target, type, detail)` sends an event to a view or to every user of a module and returns what the handler returned.
+
+`view(name)` returns a mounted native view. Headless views have no size, so use `resize(view, width, height)` to give a view the natural size a device would report. `frame(element)` returns the frame of an `<iframe>`.
 
 <!-- generated: headless-HeadlessNativeTools -->
 
@@ -1179,7 +1233,15 @@ export type HeadlessNativeTools = {
 
 ### HeadlessOptions
 
-The options of `launch`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `cssImages` gives the bytes of each image that CSS asks for by URL, such as a `shape-outside` image. Return `undefined` while the image is still loading and `null` when it fails; the harness asks again on every `settle`. `modules` and `views` hold stubs that answer the calls to native modules and views. `prerendering` starts the app as a prerendered page that stays hidden until the test calls `activate()` on the harness, the same way a navigation to the page would.
+Options for `launch`. `viewport` describes the screen. `prerendering` starts the app as a prerendered page. The page stays hidden until the test calls `activate()` on the harness, simulating navigation to the page.
+
+The `localStorage` option backs `localStorage` so a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage.
+
+The harness doesn't download images. Use `images` to give each `src` a natural size, or `null` for an image that fails to load.
+
+`cssImages` supplies the bytes of each image CSS requests by URL, such as a `shape-outside` image. Return `undefined` while the image is loading and `null` if it fails. The harness asks again on every `settle`.
+
+`modules` and `views` hold stubs that answer calls to native modules and views.
 
 <!-- generated: headless-HeadlessOptions -->
 
@@ -1271,7 +1333,9 @@ export type HeadlessRect = {
 
 ### HeadlessSecureStorage
 
-`app.secureStorage` stands in for the keychain and the keystore in a headless test. Set `canAuthenticate` to `false` to test a device without biometrics, and `authentication` to `"cancel"` to have the user cancel the prompt. `prompts` lists the prompt of each read that needed authentication, and `isProtected(key)` tells whether a value needs it. `changeEnrollment()` drops the protected values, as a phone does when the user adds a fingerprint.
+`app.secureStorage` stands in for the keychain and the keystore in a headless test. `isProtected(key)` tells you whether a value requires authentication. `prompts` lists the prompt for each read that required authentication.
+
+Set `canAuthenticate` to `false` to simulate a device without biometrics. Set `authentication` to `"cancel"` to simulate the user canceling the prompt. `changeEnrollment()` drops protected values, as a phone does when the user adds a fingerprint.
 
 <!-- generated: headless-HeadlessSecureStorage -->
 
@@ -1308,7 +1372,9 @@ export type HeadlessSensorKind =
 
 ### HeadlessSensors
 
-`app.sensors` stands in for the motion sensors in a headless test, and a sensor is available only after you add its kind to `available`. `running` maps each sensor that the app started to the frequency it asked for. `sample(kind, values)` sends a reading from a running sensor. The reading is `[x, y, z]` (acceleration in m/s² or rotation in rad/s) or `[x, y, z, w]` (an orientation quaternion).
+`app.sensors` stands in for motion sensors in a headless test. A sensor is unavailable until you add its kind to `available`. `running` maps each sensor the app started to the frequency it requested.
+
+Use `sample(kind, values)` to send a reading from a running sensor. Pass `[x, y, z]` for acceleration in m/s² or rotation in rad/s, or `[x, y, z, w]` for an orientation quaternion.
 
 <!-- generated: headless-HeadlessSensors -->
 
@@ -1334,7 +1400,15 @@ export interface HeadlessSensors {
 
 ### HeadlessSpeech
 
-`app.speech` stands in for the platform's speech synthesizer and speech recognizer in a headless test. `voices` holds the voices that `speechSynthesis.getVoices()` returns, and `setVoices(voices)` replaces them and fires `voiceschanged`. `spoken` records every utterance that the app sent to the synthesizer, and `current` is the one being spoken. `word(charIndex, charLength)` fires a word boundary on it, `finish()` ends it, and `fail()` ends it with an error. `listening` is the recognition request that is running. `hear(stage, error)` reports a stage of it, such as `soundstart`, and `recognize(results)` sends results. `availability` maps a language to its on-device status, and a language that isn't in it is `unavailable`. The microphone permission comes from `app.permissions`.
+`app.speech` stands in for the platform's speech synthesizer and speech recognizer in a headless test.
+
+`voices` holds the voices that `speechSynthesis.getVoices()` returns. `setVoices(voices)` replaces them and fires `voiceschanged`.
+
+`spoken` records every utterance the app sent to the synthesizer, and `current` is the utterance being spoken. `word(charIndex, charLength)` fires a word boundary on the current utterance. `finish()` ends the utterance, and `fail()` ends it with an error.
+
+For speech recognition, microphone permission comes from `app.permissions`. `availability` maps each language to its on-device status. A language not in the map is `unavailable`.
+
+`listening` is the active recognition request. `hear(stage, error)` reports a stage of the request, such as `soundstart`, and `recognize(results)` sends results.
 
 <!-- generated: headless-HeadlessSpeech -->
 
@@ -1455,7 +1529,7 @@ export type HeadlessStub = Record<
 
 ### HeadlessSurface
 
-A presented native surface: its `name` is `sheet`, `dialog`, `alert`, `popover`, or `menu`. `props` holds what its native view received, and `items` the entries of a menu.
+A native surface the app has presented. Its `name` is `sheet`, `dialog`, `alert`, `popover`, or `menu`. `props` holds what the native view received. For a menu, `items` holds the menu entries.
 
 <!-- generated: headless-HeadlessSurface -->
 
@@ -1488,7 +1562,7 @@ export type HeadlessView = {
 
 ### HeadlessViewContext
 
-The `this` of a view's method stub: the view's current `props` and `emit`, which fires one of the view's events and returns what the app's handler returned.
+The value of `this` in a view's method stub. It provides the view's current `props` and an `emit` method that fires one of the view's events and returns what the app's handler returned.
 
 <!-- generated: headless-HeadlessViewContext -->
 
@@ -1503,7 +1577,7 @@ export type HeadlessViewContext = {
 
 ### HeadlessViewport
 
-The screen in `px` (390 by 844 by default), the text size (`fontScale`), dark mode, reduced motion, increased contrast (`moreContrast`), reduced transparency, the safe-area insets, and the device pixel ratio (`scale`, 3 by default).
+The screen size in `px` (390 by 844 by default) and the device pixel ratio (`scale`, 3 by default). The viewport also includes the safe-area insets, text size (`fontScale`), dark mode, reduced motion, increased contrast (`moreContrast`), and reduced transparency.
 
 <!-- generated: headless-HeadlessViewport -->
 

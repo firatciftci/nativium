@@ -10,9 +10,9 @@ pnpm nativium drive type input "Buy milk\n" --on ios
 pnpm nativium drive screenshot --on ios --out add.png
 ```
 
-Pick an element with a CSS selector, or with `text=` and its exact text. If only one device is connected, leave `--on` out; otherwise, pass a platform or the name of a device.
+Select an element with a CSS selector or `text=` followed by the element’s exact text. If only one device is connected, omit `--on`. Otherwise, pass a platform or device name.
 
-A tap goes through the same steps as a finger: the app finds the element under the point, shows its pressed state, and fires the events.
+The app handles a tap just as it would a finger tap: it finds the element at the tap location, shows its pressed state, and fires the events.
 
 ## What you can do
 
@@ -37,4 +37,4 @@ pnpm nativium drive styles .card padding font-size --on ios
 pnpm nativium drive styles .card padding font-size --on web
 ```
 
-If the values match, the platform is drawing them differently, and [known differences](known-differences) may say why. If they don't, the cause is in the CSS or in the core.
+If the values match, the two platforms render the same styles differently. See [known differences](known-differences) for possible explanations. If the values differ, the cause is in the CSS or the core.

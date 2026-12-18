@@ -2,11 +2,13 @@
 title: Threads
 ---
 
-Your JavaScript runs on a thread of its own, the JavaScript thread. As in a browser, a page's scripts run on the main thread while another thread scrolls and draws. In the app, the UI thread keeps scrolling and drawing while your code runs.
+On Android, JavaScript runs on the UI thread, so a long handler can interrupt scrolling.
+
+On iOS, JavaScript runs on its own thread, so the UI thread can keep scrolling and drawing while your code runs. Browsers use a similar approach, with one thread for page scripts and another for scrolling and drawing.
 
 ![A tap reaches your handler on the JavaScript thread, which lays out the page and commits the frame. The UI thread then draws the committed frame.](./one-frame.svg)
 
-When a finger lands on a button, the app calls your handler on the JavaScript thread. Your changes go to the core, which lays out the page and hands the finished frame to the UI thread. In practice:
+When you tap a button on iOS, the app calls your handler on the JavaScript thread. The core lays out the page with your changes and passes the finished frame to the UI thread to draw. In practice:
 
 - the screen changes in the next frame, as in a browser
 - `preventDefault()` takes effect
@@ -14,17 +16,17 @@ When a finger lands on a button, the app calls your handler on the JavaScript th
 
 ## The cost
 
-While your code runs, nothing else on the JavaScript thread does. A handler that takes 200 ms delays your other handlers, timers, animations, and updates by 200 ms. Scrolling keeps going on the UI thread. Because each frame lasts 16 ms at 60 frames a second, keep your work well below that.
+A handler that takes 200 ms blocks the JavaScript thread for 200 ms, delaying your other handlers, timers, animations, and updates by that long. During that time, scrolling continues on iOS but stops on Android.
 
-[`nativium drive frames`](driver#frames) scrolls a list for you and reports the frames that came late.
+At 60 frames a second, each frame lasts 16 ms. Keep your work well below 16 ms per frame.
 
-On Android, JavaScript still runs on the UI thread for now, so a long handler there stops scrolling too.
+[`nativium drive frames`](driver#frames) scrolls a list for you and reports which frames were late.
 
 ## Long work
 
 If the work doesn't need the DOM, move it to a [worker](workers), which has a thread of its own.
 
-If it does, split it up so that the app can draw in between:
+If the work needs the DOM, split it into smaller tasks so the app can draw between them:
 
 ```ts
 for (const [index, row] of rows.entries()) {
@@ -35,4 +37,6 @@ for (const [index, row] of rows.entries()) {
 
 ## The engine
 
-The code runs on Hermes on both platforms. The build compiles it to bytecode, so a release app starts without parsing any JavaScript. You can write modern JavaScript, because the build translates what Hermes lacks. The whole app ships as one bundle; a dynamic `import()` works, but it doesn't split anything off.
+Your JavaScript runs on Hermes on both platforms. The build translates modern JavaScript features that Hermes doesn't support and compiles the code to bytecode. That lets a release app start without parsing any JavaScript.
+
+The whole app ships as one bundle. A dynamic `import()` works, but it doesn't create a separate bundle.

@@ -2,17 +2,17 @@
 title: Chrome DevTools
 ---
 
-`nativium dev` serves the Chrome DevTools Protocol for every device that runs your app, so the DevTools you already use on the web work on a native app too.
+You can use Chrome DevTools to debug your native app. `nativium dev` exposes the Chrome DevTools Protocol for each device running your app.
 
 ## Open DevTools
 
-1. Run `pnpm nativium dev` on a simulator, an emulator, or a phone.
+1. Run `pnpm nativium dev` to start your app on a simulator, an emulator, or a phone.
 2. Open `chrome://inspect` in Chrome.
 3. Under **Remote Target**, click **inspect** next to your app.
 
-By default, Chrome looks for targets on `localhost:9222`, where `nativium dev` answers. If another program holds that port, click **Configure** next to **Discover network targets** and add the dev server's address (such as `localhost:5173`).
+Each device appears as a separate target named after the app and the device.
 
-Each device shows up as its own target, named after the app and the device.
+By default, Chrome looks for targets on `localhost:9222`, where `nativium dev` listens. If another program is using that port, click **Configure** next to **Discover network targets** and add the dev server's address (such as `localhost:5173`).
 
 ## What works
 
@@ -30,8 +30,6 @@ Each device shows up as its own target, named after the app and the device.
 
 Hovering over a node in the Elements panel highlights it on the device. The **Select an element** tool lets you tap an element on the device to select it in the panel.
 
-The reload button reloads the app on the device.
+The reload button reloads the app on the device. The **Toggle screencast** button shows a live view of the device's screen next to the panels.
 
-The **Toggle screencast** button shows a live picture of the device's screen next to the panels.
-
-While the app is paused at a breakpoint, the device stops drawing and handling touches until you resume, just as a browser tab does.
+When the app pauses at a breakpoint, the device stops drawing and handling touches until you resume execution, just as a browser tab does.

@@ -24,11 +24,11 @@ export default defineNuxtConfig({
 });
 ```
 
-A Nuxt app has no `vite.config.ts`. `nativium dev` and `nativium build` start Nuxt themselves, and the module turns on Nuxt's `experimental.viteEnvironmentApi`, which builds the app for the phone beside the browser and the server.
+A Nuxt app has no `vite.config.ts`. Both `nativium dev` and `nativium build` start Nuxt for you. The module enables Nuxt's `experimental.viteEnvironmentApi` so Nuxt can build the app for the phone alongside the browser and server builds.
 
 ## Where your code runs
 
-The phone takes the place of the browser, but your server stays a server:
+The phone runs the code that normally runs in the browser. Server routes still run on your server:
 
 | On the phone                   | On your server                      |
 | ------------------------------ | ----------------------------------- |
@@ -36,12 +36,16 @@ The phone takes the place of the browser, but your server stays a server:
 | plugins and route middleware   | Nitro plugins and server middleware |
 | `useFetch` and `useAsyncData`  |                                     |
 
-In development, the server is `nativium dev`. In a release app, it's the Nuxt app you deployed at `app.origin`, such as `node .output/server/index.mjs`. `useFetch` and `$fetch` call your server routes on that server with the same requests a browser sends.
+In development, `nativium dev` runs the server. A release app connects to the Nuxt server you deployed at `app.origin`. For example, you can run that server with `node .output/server/index.mjs`.
+
+In both cases, `useFetch` and `$fetch` send the same requests to your server routes as a browser would.
 
 ## The first page
 
-When you run `nativium build`, Nativium opens your app's first page against your production build and puts the server route responses that the page loads into the app. A release app shows its first page from those responses right away, even without a connection. It then asks your server again and shows the new data if it has changed. Because the build sends no cookies, a first page that depends on who is signed in shows the signed-out version until your server answers.
+A release app displays its first page immediately, even without a connection. It uses server route responses bundled with the app, then requests the data again from your server and updates the page if the data has changed.
+
+When you run `nativium build`, Nativium opens the first page of your production build and bundles the server route responses that the page loads. The build sends no cookies, so if the first page depends on who's signed in, the app shows the signed-out version until your server responds.
 
 ## What's different on the phone
 
-- The server renders nothing for a phone, so the app renders every page itself and runs `useFetch` and `useAsyncData` for the first page as a browser does after a client-side navigation.
+- The app renders every page on the phone, not on the server. On the first page, the app runs `useFetch` and `useAsyncData` the same way a browser does after a client-side navigation.

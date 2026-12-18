@@ -29,12 +29,16 @@ img {
 
 ## Load late
 
-In a long list, set `loading="lazy"`. The app waits until the image is within about one screen of being visible. Images people can see load first.
+In a long list, set `loading="lazy"`. The app loads visible images first and waits to load the others until they’re within about one screen of being visible.
 
 ## One source per image
 
-On a phone, only `src` counts. `srcset`, `sizes`, and `<picture>` still work in the web app, but the native app ignores them. It decodes every image at the size it's shown, so one large file costs download time, not memory.
+The native app uses only `src`. It ignores `srcset`, `sizes`, and `<picture>`, which still work in the web app.
+
+The native app decodes each image at its display size, so using one large file costs download time, not extra memory.
 
 ## Background images
 
-`background-image` takes gradients and `url()` images, in several layers, with every `background-*` property. The only place that ignores images is `content`, along with `@counter-style`.
+`background-image` supports multiple layers of gradients and `url()` images. You can use all the `background-*` properties with these layers.
+
+Only `content` and `@counter-style` ignore images.

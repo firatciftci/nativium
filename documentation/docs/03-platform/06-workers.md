@@ -21,11 +21,11 @@ addEventListener("message", ({ data }) => {
 });
 ```
 
-On a phone, each worker gets its own thread and JavaScript engine. Because the build bundles the script with the app, a worker starts offline.
+On a phone, each worker gets its own thread and JavaScript engine. Workers can start offline because the build bundles their scripts with the app.
 
 ## What a worker has
 
-A worker has no DOM, but it has the rest of what you'd expect:
+A worker has no DOM, but it can use the following:
 
 - `fetch`, `WebSocket`, `EventSource`, and streams
 - `indexedDB` and `caches`, with the same data as the page
@@ -36,18 +36,20 @@ The [web API support](web-api-support#workers) page lists everything a worker ha
 
 ## Sending data
 
-`postMessage()` copies what you send, including dates, maps, files, and typed arrays. `MessageChannel` connects two workers directly, and `BroadcastChannel` reaches all of them.
+`postMessage()` copies what you send, including dates, maps, files, and typed arrays. If you put a buffer in the transfer list, ownership moves to the receiver, but the app still copies the bytes. Send large buffers once, not on every frame.
 
-A buffer in the transfer list moves to the other side, but the app still copies its bytes. Send large buffers once, not on every frame.
+`MessageChannel` connects two workers directly, and `BroadcastChannel` reaches all of them.
 
 ## Sharing memory
 
-`SharedArrayBuffer` and `Atomics` work as they do in Chromium when the app is cross-origin isolated, which means its document is served with these two headers:
+As in Chromium, `SharedArrayBuffer` and `Atomics` work when the app is cross-origin isolated. To isolate the app, serve its document with these two headers:
 
 - `Cross-Origin-Opener-Policy: same-origin`
 - `Cross-Origin-Embedder-Policy: require-corp` or `credentialless`
 
-Nativium reads them from your Vite config: from `server.headers` in development and from `preview.headers` in a release build. Vite's `preview.headers` defaults to `server.headers`, so one declaration covers both (and the web build gets the same headers when you serve it).
+Nativium reads the headers from your Vite config. It uses `server.headers` in development and `preview.headers` in a release build. (The web build gets the same headers when you serve it.)
+
+Vite's `preview.headers` defaults to `server.headers`, so one declaration covers both development and release:
 
 ```ts
 /// file: vite.config.ts
@@ -62,13 +64,15 @@ export default defineConfig({
 });
 ```
 
-In an isolated app, `crossOriginIsolated` is `true`, and `postMessage()` shares a `SharedArrayBuffer` with a worker instead of copying it. A worker can block in `Atomics.wait()`, but because the main thread can't, it calls `Atomics.waitAsync()` instead. Without the headers, `SharedArrayBuffer` is `undefined`, as it is in Chromium.
+If your framework sets response headers in server code, for example with SvelteKit's `setHeaders`, declare them in the Vite config as well. Nativium can't see headers set in server code.
 
-If your framework sets response headers in server code, such as SvelteKit's `setHeaders`, declare them in the Vite config as well, because Nativium can't see them.
+In an isolated app, `crossOriginIsolated` is `true`, and `postMessage()` shares a `SharedArrayBuffer` with a worker instead of copying it. Without the headers, `SharedArrayBuffer` is `undefined`, as it is in Chromium.
+
+A worker can block in `Atomics.wait()`. The main thread can't block, so use `Atomics.waitAsync()` there instead.
 
 ## Limits
 
-- `SharedWorker` and service workers don't exist.
-- A worker's requests to the network and to storage pass through the main thread. If that thread is busy, the answers arrive late.
-- `Intl` has only the parts that Hermes has, without [the rest](internationalization).
+- Nativium doesn't support `SharedWorker` or service workers.
+- A worker's network and storage requests pass through the main thread. If the main thread is busy, responses are delayed.
+- Workers support only the parts of `Intl` that Hermes provides, not [the rest](internationalization).
 - A worker can call a [native module](native-modules#in-a-worker) only if the module allows it.

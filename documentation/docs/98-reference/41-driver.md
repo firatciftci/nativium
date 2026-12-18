@@ -8,7 +8,9 @@ title: Driver operations
 pnpm nativium drive tap "text=Add" --on ios
 ```
 
-A selector is a CSS selector (matched by the same engine as your styles) or `text=` followed by an element's exact text. If no element in the document matches it, the driver looks inside open shadow roots, so that a selector can match the elements a web component renders, such as a Lit element.
+Use a CSS selector or `text=` followed by an element's exact text. The driver matches CSS selectors with the same engine that matches your styles.
+
+If no element in the document matches the selector, the driver searches open shadow roots. This lets you match elements rendered by web components such as Lit elements.
 
 <!-- generated: driver -->
 

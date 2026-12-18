@@ -8,7 +8,7 @@ A TanStack Start app runs on iOS and Android with the same routes, loaders, and 
 pnpm create nativium my-app --template tanstack-start
 ```
 
-If you already have an app, add `@nativium/tanstack-start` to its dependencies. Put `nativium` after `tanstackStart` and `react`, which keep the config they had. `nativium` finds the integration in your `package.json`:
+If you already have an app, add `@nativium/tanstack-start` to its dependencies. Keep the existing configuration for `tanstackStart` and `react` and put `nativium` after both. `nativium` finds the integration in your `package.json`:
 
 ```ts
 /// file: vite.config.ts
@@ -34,7 +34,7 @@ export default defineConfig({
 
 ## Where your code runs
 
-The phone takes the place of the browser, but your server stays a server:
+Code that runs in the browser on the web runs on the phone instead. Server code still runs on your server:
 
 | On the phone                    | On your server                      |
 | ------------------------------- | ----------------------------------- |
@@ -42,13 +42,15 @@ The phone takes the place of the browser, but your server stays a server:
 | `loader` and `beforeLoad`       | server routes                       |
 |                                 | request middleware                  |
 
-Loaders in TanStack Start run wherever the page renders. On a phone, the server renders nothing, so the app runs the loaders for every page itself, including the first one.
+TanStack Start runs loaders wherever the page renders. On a phone, the app renders every page, including the first one, so all loaders run on the phone.
 
-In development, the server is `nativium dev`; in a release app, it's the TanStack Start app you deployed at `app.origin`. The app calls your server functions on that server with the same requests a browser sends.
+The app calls your server functions with the same requests a browser sends. In development, it sends those requests to `nativium dev`. In a release app, it sends them to the TanStack Start app you deployed at `app.origin`.
 
 ## The first page
 
-When you run `nativium build`, Nativium opens your app's first page against your production build and puts the server function responses that the page loads into the app. A release app shows its first page from those responses right away, even without a connection. It then asks your server again and shows the new data if it has changed. Because the build sends no cookies, a first page that depends on who is signed in shows the signed-out version until your server answers.
+A release app shows the first page right away, even without a connection. It uses server function responses saved during the build, then requests fresh data from your server and updates the page if the data has changed.
+
+When you run `nativium build`, Nativium opens the first page of your production build and bundles the server function responses for that page with the app. The build sends no cookies, so if the first page depends on who's signed in, the app shows the signed-out version until your server responds.
 
 ## What's different on the phone
 

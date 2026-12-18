@@ -2,7 +2,7 @@
 title: Forms
 ---
 
-Forms are HTML forms whose fields, pickers, and keyboard come from the platform:
+HTML forms use the platform's native fields, pickers, and keyboard:
 
 ```html src=./examples/signup/signup.html
 
@@ -18,19 +18,23 @@ Forms are HTML forms whose fields, pickers, and keyboard come from the platform:
 
 ## Text fields
 
-`<input>`, `<textarea>`, and `contenteditable` elements are the platform's own text fields, so selection, autocorrect, autofill, dictation, and keyboards for every language all work. These attributes shape the keyboard:
+`<input>`, `<textarea>`, and `contenteditable` elements use the platform's native text fields, so they support selection, autocorrect, autofill, dictation, and keyboards for every language.
+
+These attributes control the keyboard and text entry:
 
 - `type` and `inputmode` pick the layout (`email`, `tel`, `numeric`, and so on)
 - `enterkeyhint` sets the label of the return key
-- `autocomplete` says what to fill in
-- `autocapitalize`, `autocorrect`, and `spellcheck` turn the corrections on and off
+- `autocomplete` tells the autofill service what to fill in
+- `autocapitalize`, `autocorrect`, and `spellcheck` turn automatic capitalization, autocorrection, and spellchecking on or off
 
-On Android, submitting a form tells the system's autofill service that the user is done, which lets the service offer to save a new password. If your app cancels the `submit` event and signs in with `fetch`, the service learns about it once the form leaves the page or the URL changes, as in Chrome. `:autofill` matches a field the autofill service has filled, until its value changes. iOS doesn't tell apps when it fills a field, so `:autofill` never matches there.
+On Android, submitting a form tells the system's autofill service that the user is done, so the service can offer to save a new password. If your app cancels the `submit` event and signs in with `fetch`, the service gets notified when the form leaves the page or the URL changes, as in Chrome.
+
+On Android, `:autofill` matches a field the autofill service has filled until the field's value changes. On iOS, `:autofill` never matches because the system doesn't tell apps when it fills a field.
 
 ## Pickers
 
-- `<select>` opens a menu on iOS and a list dialog on Android. With `multiple`, it stays a list in the page.
-- `date`, `time`, `datetime-local`, `month`, `week`, and `color` inputs open the platform's pickers, in the language of the phone.
+- `<select>` opens a menu on iOS and a list dialog on Android. With `multiple`, it appears as a list on the page instead.
+- `date`, `time`, `datetime-local`, `month`, `week`, and `color` inputs open the platform's pickers in the phone's language.
 - `file` inputs open the photo picker when `accept` has only image and video types. Otherwise, they open the document picker.
 - `list` shows the options of a `<datalist>` as suggestions.
 
@@ -40,7 +44,7 @@ On Android, submitting a form tells the system's autofill service that the user 
 
 ## Submitting
 
-A form is submitted by its button, by the return key, or by `requestSubmit()`. Handle `submit` and send a `FormData` yourself:
+Users can submit a form with its submit button or the return key. To submit it programmatically, call `requestSubmit()`. Handle the `submit` event and send the form data yourself using `FormData`:
 
 ```ts
 form.addEventListener("submit", async (event) => {

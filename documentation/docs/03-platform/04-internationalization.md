@@ -2,13 +2,13 @@
 title: Internationalization
 ---
 
-`Intl` works on a phone as it does in a browser, and `navigator.languages` follows the languages of the phone:
+`Intl` works on a phone as it does in a browser, and `navigator.languages` reflects the phone’s language preferences:
 
 ```ts
 new Intl.DateTimeFormat(navigator.languages, { dateStyle: "full" }).format();
 ```
 
-Hermes, the engine that runs your code, has only part of `Intl`. The build fills in the rest, and to do that it needs to know which languages your app uses:
+Hermes, the engine that runs your code, supports only part of `Intl`. To fill in the rest, the build needs to know which languages your app uses:
 
 ```ts
 /// file: vite.config.ts
@@ -20,9 +20,11 @@ export default defineConfig({
 });
 ```
 
-Numbers, lists, relative times, and display names in any other language come out in English. Dates and plurals work in every language without this setting, because dates come from the phone. If your app uses Paraglide, the build reads the languages from its settings.
+If your app uses Paraglide, the build reads the languages from your Paraglide settings. For languages the build doesn't include, numbers, lists, relative times, and display names default to English.
 
-Each API loads the first time you use it. With one language, all of them together add about 440 KB (gzipped) to the app, and each extra language adds a little more. If your app doesn't format anything, leave them out with `intl: false`.
+Dates and plurals work in every language without this setting. The phone handles date formatting.
+
+Each API loads the first time you use it. With one language, all of them together add about 440 KB (gzipped) to the app, and each extra language adds a little more. If your app doesn't format anything, set `intl: false` to leave them out.
 
 ## Text direction
 

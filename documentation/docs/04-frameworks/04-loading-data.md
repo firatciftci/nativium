@@ -6,11 +6,13 @@ Server and universal `load` functions, streamed promises, `invalidate`, and `dep
 
 ## From your server
 
-When someone opens a page that has a server `load`, the app asks your server for the page's `__data.json`. A browser only does this after its first page, but the app does it for the first page too.
+When someone opens a page with a server `load`, the app requests the page's `__data.json` from your server. A browser makes this request only for pages after the first, but the app makes it for the first page too.
 
-In a release app, the first page still doesn't wait for your server. When you run `nativium build`, Nativium opens the app's first page against your production build and puts the `__data.json` that the page loads into the app. The app shows that first page from the data right away, even without a connection. Then it asks your server again and shows the new data if it has changed. Because the build sends no cookies, a first page that depends on who is signed in shows the signed-out version until your server answers.
+In a release app, the first page appears right away, even without a connection. When you run `nativium build`, Nativium opens the first page against your production build and bundles the `__data.json` it loads with the app. The app shows the page using the bundled data, then requests fresh data from your server and updates the page if the data has changed.
 
-A page with `export const prerender = true` doesn't wait either, since the build puts its data in the app.
+The build sends no cookies, so if the first page depends on who's signed in, the app shows the signed-out version until your server responds.
+
+A page with `export const prerender = true` doesn't wait for your server either, since the build bundles the page's data with the app.
 
 ## Offline data
 
@@ -30,9 +32,11 @@ export const load: PageServerLoad = async ({ setHeaders }) => {
 ```
 
 - The app asks the server first. If the request fails, it uses the data it stored last time.
-- With `stale-while-revalidate`, the first screen doesn't wait at all; it shows the stored data and updates when the server answers.
+- With `stale-while-revalidate`, the first screen shows the stored data right away and updates when the server responds.
 
-The app stores the 50 most recent responses and deletes them when a new version of the app starts. By default SvelteKit sends `no-store`, so nothing is stored unless you ask for it. Leave it that way for data that someone shouldn't see after signing out.
+By default, SvelteKit sends `no-store`, so the app doesn't store any responses. Keep this default for data that someone shouldn't see after signing out.
+
+If you enable caching, the app stores the 50 most recent responses and deletes them when a new version of the app starts.
 
 ## From other servers
 

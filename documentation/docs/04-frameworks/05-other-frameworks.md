@@ -2,7 +2,7 @@
 title: Other frameworks
 ---
 
-A framework that renders to the DOM runs on Nativium with no integration. Add [`nativium`](nativium-vite) after the framework's own plugin, with `entry` pointing to the file that starts the app if that file isn't `/src/main.ts`.
+Any framework that renders to the DOM runs on Nativium without a framework-specific integration. Add [`nativium`](nativium-vite) after the framework's own plugin. Set `entry` to the file that starts your app if it isn't `/src/main.ts`.
 
 The examples on this page render into the element in `index.html`:
 
@@ -102,7 +102,7 @@ export default defineConfig({ plugins: [nativium()] });
 
 ## Preact
 
-There's a template:
+To start an app from a template:
 
 ```sh
 pnpm create nativium my-app --template preact
@@ -135,7 +135,9 @@ export default defineConfig({
 
 ## Angular
 
-Use Analog's Vite plugin, [`@analogjs/vite-plugin-angular`](https://analogjs.org/docs/packages/vite-plugin-angular/overview). It compiles your components ahead of time from the files in `tsconfig.app.json`. Put the root component's element in `index.html`:
+Use Analog's Vite plugin, [`@analogjs/vite-plugin-angular`](https://analogjs.org/docs/packages/vite-plugin-angular/overview). It compiles your components ahead of time from the files included by `tsconfig.app.json`.
+
+Put the root component's element in `index.html`:
 
 ```html
 <!--- file: index.html --->
@@ -194,7 +196,7 @@ All the examples in these docs are written this way.
 
 ## When changes appear
 
-Changes that a framework makes in the event handler, or in a microtask after it, appear in the same frame as the tap. If it waits for a timer or for `requestAnimationFrame()`, they appear later, as they would in a browser.
+Changes appear in the same frame as the tap if the framework makes them in the event handler or in a microtask after the handler runs. If the framework waits for a timer or for `requestAnimationFrame()`, the changes appear later, just as they would in a browser.
 
 ## Tests
 
@@ -220,4 +222,4 @@ it("counts taps", async () => {
 });
 ```
 
-If you maintain a framework, [`@nativium/core/integration`](nativium-core-integration) has what an integration can build on.
+If you maintain a framework, you can build an integration using [`@nativium/core/integration`](nativium-core-integration).

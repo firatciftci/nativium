@@ -9,7 +9,7 @@ pnpm nativium build ios
 pnpm nativium build android
 ```
 
-It bundles your code as Hermes bytecode, generates an Xcode or a Gradle project in `.nativium/`, and builds it. The app runs without a dev server and starts without a network.
+The command bundles your code as Hermes bytecode, generates an Xcode or Gradle project in `.nativium/`, and builds it. The app runs without a dev server and can start offline.
 
 ## The app option
 
@@ -27,24 +27,26 @@ nativium({
 ```
 
 - `name` goes under the icon. If you leave it out, the app uses the `name` in `package.json`.
-- After the first release, you can't change `id`, which identifies the app in the stores.
+- `id` identifies the app in the stores. You can't change it after the first release.
 - `icon` is a square PNG (1024 by 1024 pixels).
-- `splash` is the launch screen, which shows an image in the center of a color.
+- `splash` sets the launch screen, which shows an image centered on a solid background color.
 - `origin` is the [origin of the page](#the-page-origin).
 
-The version comes from `package.json`. Version `1.2.3` gets the build number `1002003`, and the stores refuse any build number they have already seen, so raise the version for each upload.
+Increase the version in `package.json` for each upload. The build derives the build number from the version, and the stores reject build numbers they've already seen. For example, version `1.2.3` gets the build number `1002003`.
 
 ## The page origin
 
 Like a page in a browser, an app has an origin, which is `https://localhost` unless you set `origin`.
 
-- The files in your build and your public folder are in the app. The app serves them at that origin, offline.
+- The app includes the files from your build and your public folder and serves them at that origin, even offline.
 - Any other request to that origin goes to the network. If your code calls `fetch("/api/posts")`, set `origin` to the server that answers it.
-- A server on another origin has to allow yours with [CORS](network#the-app-has-an-origin).
+- A server on another origin must allow requests from your app's origin through [CORS](network#the-app-has-an-origin).
 
 ## Build variants
 
-To install a staging build next to the production one, give it its own app ID. `nativium build` and `nativium update` take Vite's `--mode`, a mode your config can read, which picks the `.env.[mode]` file that sets `import.meta.env`:
+To install a staging build alongside the production build, give it its own app ID.
+
+Both `nativium build` and `nativium update` accept Vite's `--mode` flag. Your config can read the selected mode, which determines which `.env.[mode]` file supplies the values in `import.meta.env`:
 
 ```ts
 /// file: vite.config.ts
@@ -68,11 +70,15 @@ export default defineConfig(({ mode }) => ({
 pnpm nativium build ios --mode staging
 ```
 
-Without `--mode`, a build uses the `production` mode. Nuxt doesn't use Vite modes, so with Nuxt, `--mode` sets the environment name, which applies the `$env` overrides of `nuxt.config`. Because an update goes only to apps with the same ID, build each variant's update with its own mode.
+Without `--mode`, a build uses `production` mode.
+
+Nuxt doesn't use Vite modes. With Nuxt, `--mode` sets the environment name and applies the corresponding `$env` overrides from `nuxt.config`.
+
+Build each variant's update with that variant's mode. Only apps with the same ID receive the update.
 
 ## The web app manifest
 
-If your app has a web app manifest (`manifest.webmanifest`, `manifest.json`, or `site.webmanifest` in `static/` or `public/`), the build reads it, so the app on a phone gets the config your web app already uses.
+If your app has a web app manifest, the build reads it so the native app uses the same settings as your web app. The build looks for `manifest.webmanifest`, `manifest.json`, or `site.webmanifest` in `static/` or `public/`.
 
 | Manifest member                  | On a phone                                                                                             |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -90,9 +96,15 @@ If your app has a web app manifest (`manifest.webmanifest`, `manifest.json`, or 
 | `file_handlers`                  | the file types the app opens, and the page that opens them                                             |
 | `launch_handler`                 | with `focus-existing`, a share or a file reaches the open page instead of loading a new one            |
 
-Shares reach the page the same way they do in Chrome on Android. A `GET` share target opens its `action` URL with the shared title and text in the query. A `POST` share target sends a form with the shared title, text, and files to its `action`, which your service worker answers, usually with a redirect. When the app opens a file, the page at the file handler's `action` gets it from `window.launchQueue` as a `FileSystemFileHandle`. On iOS, the build adds a share extension for the share target and document types for the file handlers.
+Shares reach the page the same way they do in Chrome on Android. A `GET` share target opens its `action` URL with the shared title and text in the query string. A `POST` share target sends a form with the shared title, text, and files to its `action`. Your service worker responds to the request, usually with a redirect.
 
-When the scope is an `https` URL, links to it open the app once your site allows it with an `apple-app-site-association` file and an `assetlinks.json` file. The app can also use the site's passkeys, under that same condition. If the manifest and the `app` option set the same thing to different values, the build stops and names both files.
+When the app opens a file, the page at the file handler's `action` gets the file from `window.launchQueue` as a `FileSystemFileHandle`.
+
+On iOS, the build adds a share extension for the share target and document types for the file handlers.
+
+If the scope is an `https` URL, links to that scope open the app once your site allows it with an `apple-app-site-association` file and an `assetlinks.json` file. The app can then also use the site's passkeys.
+
+If the manifest and the `app` option specify different values for the same setting, the build stops and names both files.
 
 ## iOS
 
@@ -111,7 +123,7 @@ Your team ID is in your Apple developer account, and Xcode creates the certifica
 
 The build puts an `.apk` and an `.aab` in `dist/android`. Install the `.apk` on a phone with `adb install`, then upload the `.aab` to Google Play.
 
-Google Play needs an app that you signed with your own key. Put the key in your own Gradle settings, since each build writes the project again:
+Google Play requires you to sign the app with your own key. Before you build, put the key in your own Gradle settings, since each build regenerates the project:
 
 ```properties
 /// file: ~/.gradle/gradle.properties
@@ -140,32 +152,44 @@ adb reverse tcp:5173 tcp:5173
 adb shell am start -n com.example.todos/dev.nativium.NativiumActivity --es nativiumServer http://localhost:5173/
 ```
 
-Don't upload a build with `--driver`, because it also allows connections without encryption.
+Don't upload a build made with `--driver`. The flag also allows unencrypted connections.
 
 ## Upload to the stores
 
-`nativium submit` uploads the release build to the store through the store's own API, so you don't need Xcode, Transporter, or Play Console for each build.
+`nativium submit` uploads the release build through the store's API, so you don't need Xcode, Transporter, or Play Console for each build.
 
 ```sh
 pnpm nativium submit ios --key ~/keys/AuthKey_ABC123DEF4.p8 --issuer 69a6de70-0000-47e3-e053-5b8c7c11a4d1
 pnpm nativium submit android --key ~/keys/play-service-account.json
 ```
 
-On iOS, it uploads the signed `.ipa` from `dist/ios/device` to App Store Connect and waits while Apple processes it. Once processing finishes, the build shows up in TestFlight. You need an App Store Connect API key with the App Manager role, which you create under Users and Access > Integrations. Keep the file name that App Store Connect gives it, since the name carries the key ID. You also need the issuer ID, which is shown above the list of keys. The app must already exist under Apps in App Store Connect.
+On iOS, the app must already exist under Apps in App Store Connect. Under Users and Access > Integrations, create an App Store Connect API key with the App Manager role. Keep the file name App Store Connect gives you because it contains the key ID. You'll also need the issuer ID shown above the list of keys.
 
-On Android, it uploads the `.aab` from `dist/android` to the internal testing track of Google Play. The key is the JSON key of a Google Cloud service account that you invite to Play Console under Users and permissions, with permission to release to testing tracks. The first upload of a new app still goes through Play Console, which creates the app. If the app has never been published, Google Play keeps the release as a draft that you roll out in Play Console.
+The command uploads the signed `.ipa` from `dist/ios/device` to App Store Connect and waits for Apple to process it. Once processing finishes, the build appears in TestFlight.
 
-To upload a build from somewhere else, name its file after the platform: `nativium submit ios path/to/App.ipa --key ...`.
+On Android, upload a new app through Play Console the first time to create the app. For subsequent uploads, use the JSON key of a Google Cloud service account. In Play Console, invite the service account under Users and permissions and give it permission to release to testing tracks.
+
+The command uploads the `.aab` from `dist/android` to the internal testing track of Google Play. If the app has never been published, Google Play keeps the release as a draft. Roll it out in Play Console.
+
+To upload a build from another location, pass the file path after the platform name: `nativium submit ios path/to/App.ipa --key ...`.
 
 ## Store privacy answers
 
-Apple asks what data your app collects in the App Privacy section of App Store Connect, and Google asks the same question in the Data safety form of Play Console. For each release build, `nativium build` writes a draft of those answers (`privacy.md` in `dist/ios` or `dist/android`) from the web APIs that your app's code calls. For each API that reads personal data, such as `navigator.geolocation` or `getUserMedia()`, the draft lists the store's data types and the lines that call it. Because the stores only ask about data that leaves the device, keep the data types that your app sends to a server and answer the rest of the form yourself.
+For each release build, `nativium build` drafts answers about the data your app collects and writes them to `privacy.md` in `dist/ios` or `dist/android`. Apple asks for this information in the App Privacy section of App Store Connect, and Google asks for it in the Data safety form in Play Console.
+
+The draft is based on the web APIs your code calls. For each API that reads personal data, such as `navigator.geolocation` or `getUserMedia()`, it lists the store's data types and the lines of code that call the API. The stores only ask about data that leaves the device, so keep only the data types your app sends to a server. Answer the rest of the form yourself.
 
 On iOS, the app's `Info.plist` sets `ITSAppUsesNonExemptEncryption` to `false`, so App Store Connect doesn't ask about export compliance for each build. HTTPS and the Web Crypto API are exempt. If your app uses other encryption, set the key to `true` in `ios.info`.
 
 ## Open-source licenses
 
-The build writes `licenses.json` next to your app's other files. It lists the npm packages in your bundle, which Vite's [`build.license`](https://vite.dev/config/build-options#build-license) collects. On iOS and Android, it also lists the native code the app links: Nativium itself, Hermes, the Rust crates of the engine (such as Taffy and Wasmtime), the video and audio codecs that recording and playback use, the Swift packages of the iOS app (such as Nuke), and the Maven libraries of the Android app. For a Maven library, the entry holds the license name and URL from the library's POM file instead of the full text, as Google's `oss-licenses-plugin` does. Each entry has the shape of Vite's license metadata:
+The build writes `licenses.json` next to your app's other files. It lists the npm packages in your bundle, which Vite's [`build.license`](https://vite.dev/config/build-options#build-license) collects.
+
+On iOS and Android, the file also lists the native code the app links to: Nativium itself, Hermes, the engine's Rust crates (such as Taffy and Wasmtime), and the video and audio codecs used for recording and playback. It also lists the iOS app's Swift packages (such as Nuke) or the Android app's Maven libraries.
+
+For Maven libraries, each entry includes the license name and URL from the library's POM file instead of the full license text, as Google's `oss-licenses-plugin` does.
+
+Each entry follows Vite's license metadata format:
 
 ```json
 {
@@ -176,7 +200,7 @@ The build writes `licenses.json` next to your app's other files. It lists the np
 }
 ```
 
-The app serves the file at its origin, so one piece of code shows the licenses on every platform:
+The app serves the file at its origin, so you can use the same code to display licenses on every platform:
 
 ```ts
 const response = await fetch(`${import.meta.env.BASE_URL}licenses.json`);
@@ -194,7 +218,9 @@ Error: empty name
     at check (address at main.js:1:4821)
 ```
 
-The build writes a source map beside each bytecode file in `dist/native`, with `main.hbc.map` for `main.js` and one map for each chunk in `__nativium/chunks`. Use `nativium symbolicate` to map a stack back to your source with these maps. Give it a file that holds the stack, or pipe the stack in:
+The build writes a source map beside each bytecode file in `dist/native`: `main.hbc.map` for `main.js` and one map for each chunk in `__nativium/chunks`.
+
+Use `nativium symbolicate` to convert bytecode addresses in a stack trace to source locations. Pass it a file containing the stack trace or pipe the trace in:
 
 ```sh
 pnpm nativium symbolicate stack.txt
@@ -205,13 +231,13 @@ Error: empty name
     at check (src/lib/check.ts:4:31)
 ```
 
-Keep `dist/native` for every build you release, because only the maps from the build that made the app fit its addresses.
+Keep `dist/native` for every build you release. Only the source maps from that build match its bytecode addresses.
 
-To read these stacks in an error service, upload the maps with the service's own tool when you release. Upload each map under the name of the script that the frames show: `main.hbc.map` as the map of `main.js`, and a chunk's map as the map of the chunk's URL. In every frame the line is 1 and the column is the address.
+To read stack traces in an error service, upload the maps with the service's own tool when you release. Match each map to the script name shown in the stack frames: upload `main.hbc.map` for `main.js` and each chunk's map for that chunk's URL. In every frame, the line is 1 and the column is the bytecode address.
 
 ## Over-the-air updates
 
-An update replaces the app's code, styles, and files without a new store release. Set the URL that serves updates and the public key that signs them:
+An update replaces the app's code, styles, and files without a new store release. Set the URL that serves updates and the public key for verifying their signatures:
 
 ```ts
 /// file: vite.config.ts
@@ -232,13 +258,13 @@ openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt 
 openssl ec -in update-key.pem -pubout -outform der | openssl base64 -A
 ```
 
-To publish an update, build it and upload the contents of `dist/update` to the URL. Upload the `files` folder before `manifest.json` and `manifest.sig`, so that a phone never reads a manifest whose files aren't there yet.
+To publish an update, build it and upload the contents of `dist/update` to the URL. Upload the `files` folder before `manifest.json` and `manifest.sig` so that all the files are available when a phone reads the manifest.
 
 ```sh
 pnpm nativium update --key update-key.pem
 ```
 
-In the app, `updates.update()` fetches the manifest, checks its signature, downloads the files that changed, and resolves with the new version, or with `null` when there is none. Like a waiting service worker, the new version takes over on the next launch.
+In the app, `updates.update()` fetches the manifest and checks its signature. If an update is available, it downloads the changed files and resolves with the new version. Otherwise, it resolves with `null`. Like a waiting service worker, the new version takes over on the next launch.
 
 ```ts
 import { updates } from "@nativium/core/native";
@@ -246,15 +272,15 @@ import { updates } from "@nativium/core/native";
 await updates.update();
 ```
 
-- `updates.active` and `updates.waiting` give the `id` and `created` time of the running version and of the one that waits for the next launch.
-- If the new version fails before it draws its first frame, the next launch goes back to the version before it.
-- The build records the native modules the app was built with. An update that needs different native code is refused, and that change needs a store release.
+- `updates.active` describes the running version, and `updates.waiting` describes the version waiting for the next launch. Both give the version's `id` and `created` time.
+- If the new version fails before it draws its first frame, the app reverts to the previous version on the next launch.
+- The build records which native modules the app was built with. Updates that require different native code are refused. To change the native code, publish a new store release.
 - A store release replaces any update that was published before it.
 - On the web, `updates.supported` is `false` (a service worker does this job).
 
 ## Native settings
 
-The build knows which web APIs your code uses and adds what each of them needs, such as a permission. For anything else, use the `native` option:
+The build detects which web APIs your code uses and adds what they require, such as permissions. For other settings, use the `native` option:
 
 ```ts
 nativium({
@@ -272,7 +298,7 @@ nativium({
 });
 ```
 
-`permissions` holds the reasons that iOS shows when it asks the user. If a reason is missing, the build fails and tells you where your code needs it. For several languages, pass an object such as `{ en: "…", fr: "…" }`.
+Use `permissions` to explain why your app needs each permission. iOS shows the explanation when it asks the user for permission. If an explanation is missing, the build fails and tells you where your code needs it. To supply explanations in several languages, pass an object such as `{ en: "…", fr: "…" }`.
 
 The keys for iOS:
 
@@ -305,4 +331,4 @@ The keys for Android:
 
 A package sets the same keys in the `nativium` field of its `package.json`.
 
-If your code reaches an API in a way the build can't see, name the API in `capabilities.include`. To change anything else in the generated projects, use [`hooks`](nativium-vite).
+If the build can't detect that your code uses an API, list the API in `capabilities.include`. To make other changes to the generated projects, use [`hooks`](nativium-vite).

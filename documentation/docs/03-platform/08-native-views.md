@@ -56,7 +56,9 @@ struct SliderContent: SliderContentSpec {
 }
 ```
 
-The body draws again when a prop changes. To use UIKit, write a `UIView` that conforms to `SliderViewSpec` and takes `events` in its initializer. Nativium calls `update(_:changed:)` with the new props.
+The body redraws when a prop changes.
+
+To use UIKit, write a `UIView` that conforms to `SliderViewSpec` and takes `events` in its initializer. Nativium calls `update(_:changed:)` with the new props.
 
 ## Write it for Android
 
@@ -93,7 +95,7 @@ object SliderContent : SliderContentSpec {
 }
 ```
 
-Add Compose's libraries in `package.json`:
+Add the Compose libraries to `package.json`:
 
 ```json
 /// file: package.json
@@ -106,7 +108,7 @@ Add Compose's libraries in `package.json`:
 }
 ```
 
-An Android `View` works too if you write a class that takes `(context: Context, events: SliderEvents)` and implements `SliderViewSpec`.
+To use an Android `View` instead, write a class that takes `(context: Context, events: SliderEvents)` in its constructor and implements `SliderViewSpec`.
 
 ## Show it
 
@@ -166,21 +168,31 @@ customElements.define("volume-slider", VolumeSlider);
 <volume-slider aria-label="Volume" max="10"></volume-slider>
 ```
 
-`props` gives each prop its default. Because each prop becomes a property and an attribute, `max="10"` and `slider.max = 10` do the same thing. A `Bindable` prop, such as `value`, works like an input's `value`: the attribute sets where it starts, and the property holds what the person picked.
+`props` sets the default value for each prop. Each prop becomes both a property and an attribute, so `max="10"` and `slider.max = 10` do the same thing. A `Bindable` prop, such as `value`, works like an input's `value`: the attribute sets the initial value, and the property holds the current selection.
 
-Each event fires on the element as a DOM event, with the detail in `event.detail`, after `value` has taken the new value. An event whose result is `boolean` can be canceled: when a listener calls `preventDefault()`, the native side gets `false`. A `label` prop gets the text of `aria-label` or `aria-labelledby` unless you set it.
+Each event fires on the element as a DOM event, with details in `event.detail`, after `value` updates. You can cancel an event whose result is `boolean`: if a listener calls `preventDefault()`, the native side gets `false`.
 
-On iOS and Android, the element shows the native view. On the web, it calls `skeleton()` to build its content in its shadow root (`emit()` fires an event as the native side would). Give the element `appearance: base` in CSS to use the skeleton on iOS and Android too, so that the design looks the same everywhere. The element reads `appearance` when it enters the page and when its `class` or `style` attribute changes. `updated()` runs each time a prop changes. Because the element is `inline-block`, give it `display: block` to fill its row.
+If you don't set the `label` prop, it takes the text of `aria-label` or `aria-labelledby`.
+
+On iOS and Android, the element shows the native view. On the web, it calls `skeleton()` to build its content in its shadow root. The skeleton can call `emit()` to fire an event as the native side would.
+
+To use the skeleton on iOS and Android too, set `appearance: base` in CSS. This gives the element the same look on all platforms. The element reads `appearance` when it enters the page and when its `class` or `style` attribute changes. `updated()` runs each time a prop changes.
+
+The element is `inline-block` by default. Set `display: block` to make it fill its row.
 
 ## Style it
 
 Three CSS properties on the element reach the native view:
 
-- `accent-color` tints the control, but with `auto` the control keeps the platform's tint.
-- `color-scheme` picks the light or dark look of the control. Because the view takes the element's used color scheme, the control stays light in dark mode on a page that doesn't set `color-scheme`, the way form controls do in a browser.
+- `accent-color` tints the control. Set it to `auto` to keep the platform's tint.
+- `color-scheme` controls whether the native view uses a light or dark appearance. The view follows the element's used color scheme, just like a form control in a browser. If the page doesn't set `color-scheme`, the control stays light even in dark mode.
 - `font-size` scales the control's text. At `medium` (which follows the system text size), the control matches the system's own controls.
 
-On iOS, the view gets them as its `tintColor`, its `overrideUserInterfaceStyle`, and the Dynamic Type size nearest to the element's font size, which UIKit controls and SwiftUI views follow without any code of yours. On Android, Compose content gets them from the composition: `isSystemInDarkTheme()` follows the element, `LocalDensity` carries the font scale, and `LocalNativeStyle.current.accent` holds the accent color (or `null` for `auto`). Material 3 controls take their colors from `MaterialTheme`, so pass the accent to the theme:
+On iOS, the view gets these settings as its `tintColor`, its `overrideUserInterfaceStyle`, and the Dynamic Type size closest to the element's font size. UIKit controls and SwiftUI views follow these settings automatically.
+
+On Android, Compose content gets these values from the composition. `isSystemInDarkTheme()` follows the element's color scheme, `LocalDensity` carries the font scale, and `LocalNativeStyle.current.accent` holds the accent color (or `null` for `auto`).
+
+Material 3 controls take their colors from `MaterialTheme`, so pass the accent to the theme:
 
 ```kotlin
 val scheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
@@ -192,17 +204,21 @@ MaterialTheme(colorScheme = if (accent == null) scheme else scheme.copy(primary 
 
 An Android `View` that implements `NativeStyled` gets the same values in a `NativeStyle`.
 
-The skeleton names its pieces with the `part` attribute and keeps its state in `data-state` on the element, so that a page can style it with `::part()` selectors. Put the skeleton's look in a stylesheet of its own, written with those selectors, so that an app can leave it out and still get a working skeleton. The shadow root keeps only the styles that the skeleton needs to work.
+The skeleton names its parts with the `part` attribute and stores its state in `data-state` on the element. A page can style those parts with `::part()` selectors.
+
+Use those selectors in a separate stylesheet for the skeleton's appearance. Keep only the styles the skeleton needs to work in the shadow root. That way, an app can omit the stylesheet and still get a working skeleton.
 
 ## Size and methods
 
-Because the page measures the native view during layout, with the width that the element gets, a view whose height depends on its width comes out right. A `width` or a `height` in CSS wins over the measured size. If the size changes on its own, the native side calls `events.invalidateSize()`.
+During layout, the page measures the native view at the width allocated to the element. This lets the view's height depend on its width. Setting `width` or `height` in CSS overrides the corresponding measurement. If the view's size changes on its own, the native side calls `events.invalidateSize()`.
 
-Everything in a view runs on the main thread, its asynchronous methods included. On iOS, the main thread measures the view while the page waits for its size on the JavaScript thread.
+Everything in a view runs on the main thread, including asynchronous methods. On iOS, the main thread measures the view while the page waits for its size on the JavaScript thread.
 
 ## HTML inside a native view
 
-A prop typed `HTMLElement | null` hands an element from the page to the native view, which draws that element and everything inside it. Native code gets a `NativeSurface`, which is a `UIView` on iOS and a `View` on Android. The element leaves the page's flow while the view holds it, and taps, focus, and the screen reader reach it inside the view as they do on the page. The surface takes the width that the native layout gives it and is as tall as the element's content. When that height changes, it calls `onResize`; pass it `events.invalidateSize()`.
+Use a prop typed `HTMLElement | null` to pass an element from the page to the native view. The view draws the element and everything inside it. While the view holds the element, the element leaves the page's flow. Taps, focus, and the screen reader still reach it inside the view as they do on the page.
+
+Native code gets a `NativeSurface`, which is a `UIView` on iOS and a `View` on Android. The surface takes its width from the native layout and its height from the element's content. When the height changes, the surface calls `onResize`. Pass it `events.invalidateSize()`:
 
 ```ts
 /// file: src/card.native.ts
@@ -233,19 +249,23 @@ object CardContent : CardContentSpec {
 
 In `NativeElement`, a prop whose default is `null` holds an element. Its attribute takes an id, as `popovertarget` does, so `<app-card content="note">` draws the element whose id is `note`.
 
-A prop typed `Element | null` points at an element without taking it out of the page. Native code gets a `NativeNode`, and `nativeAnchor(node)` returns the element's frame in window coordinates and the view it's drawn in, for a popover or a menu to point at. `nativePresenter()` returns the view controller on iOS, or the activity on Android, from which a view presents its own controller, dialog, or popup window.
+To point to an element without taking it out of the page, use a prop typed `Element | null`. Native code gets a `NativeNode`. To anchor a popover or menu to the element, call `nativeAnchor(node)`. It returns the element's frame in window coordinates and the view the element is drawn in.
+
+`nativePresenter()` returns the view controller on iOS or the activity on Android. The view presents its own controller, dialog, or popup window from that controller or activity.
 
 ## Views that present
 
-A view that presents its content somewhere else, such as a sheet, a popover, or a menu, takes no place in the page. Declare it `NativePresentingView` (a protocol on iOS, an interface on Android). The host never embeds it in its element's box, so the element keeps the look the page gives it. Mount such a view on an element that is `display: contents`, or on one that the page draws itself, as `<select>` does with its picker.
+If a view presents its content elsewhere, such as in a sheet, a popover, or a menu, declare it `NativePresentingView` (a protocol on iOS, an interface on Android). The view takes up no space in the page. The host never embeds it in its element's box, so the element keeps the appearance the page gives it.
 
-These hooks help a view present, and the host calls each of them on the main thread:
+Mount the view on an element with `display: contents` or on an element the page draws itself, as `<select>` does with its picker.
 
-- If the view implements `NativeFrameObserver`, the host calls its `nativeFrame()` after it applies each frame from the page and after a native scroll. On Android, it also calls it after a relayout. In that call, move the view to follow its anchor or lay out its surface again.
-- `layOut(width:insets:)` on a `NativeSurface` (`layOut(width, insets)` on Android) lays the surface out at a width you choose, for a sheet or a popover that no native layout sizes. `detach()` gives the width back to the page. `contentSize` (`contentWidth` and `contentHeight` on Android) and `canvasColor` return the size and the background color of the surface's last frame.
-- A surface's `onEscape` handles the escape gesture and the screen reader's dismiss action. Return `true` when you have handled them.
-- When the app reloads, the host calls `close()` on every view instance, so that a controller or a dialog a view presented goes away with the page.
-- On iOS, the page's long press gives way to any `UIContextMenuInteraction` whose delegate returns a configuration at that point. `nativeHit(at:in:)` returns the node under a point along with its ancestors. On Android, `nativeLongPress(node, handler)` claims the long presses on a node and passes the handler the point in the window.
+The host calls each of these hooks on the main thread:
+
+- If the view implements `NativeFrameObserver`, the host calls `nativeFrame()` after applying each frame from the page and after a native scroll. On Android, the host also calls it after a relayout. Use this callback to move the view with its anchor or lay out its surface again.
+- If no native layout sizes a sheet or popover, call `layOut(width:insets:)` on its `NativeSurface` (`layOut(width, insets)` on Android) to lay out the surface at a width you choose. Call `detach()` to let the page control the width again. `contentSize` (`contentWidth` and `contentHeight` on Android) returns the size of the surface's last frame, and `canvasColor` returns its background color.
+- A surface's `onEscape` handles the escape gesture and the screen reader's dismiss action. Return `true` when you've handled the gesture or action.
+- When the app reloads, the host calls `close()` on every view instance to dismiss any controller or dialog the view presented.
+- On iOS, a `UIContextMenuInteraction` takes precedence over the page's long press if its delegate returns a configuration at the press location. `nativeHit(at:in:)` returns the node under a point and its ancestors. On Android, `nativeLongPress(node, handler)` claims long presses on a node and passes the press location to the handler in window coordinates.
 - On iOS, `nativeImage(node, size:)` draws an SVG element into an image, for example the icon of a menu item.
 - On Android, a surface's `page` returns a `NativePage`, which gives the page's view, density, dark mode, reduced motion setting, and safe area.
 
@@ -255,7 +275,9 @@ An element that presents mounts its view only once `wantsView()` returns `true`.
 
 ## On the web
 
-A view that you show with `mount()` needs a web version, because a browser has no native code to run. An element's skeleton takes that role, so a view that you only use in an element can leave out `web`. Export a function that fills the element and returns the same three things as `mount()`:
+A view you show with `mount()` needs a web version because a browser has no native code to run. If you use the view only in an element, the element's skeleton serves as the web version and you can omit `web`.
+
+To provide a web version, export a function that fills the element and returns the same three things as `mount()`:
 
 ```ts
 /// file: src/slider.web.ts
