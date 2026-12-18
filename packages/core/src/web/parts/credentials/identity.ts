@@ -1,21 +1,21 @@
 import { profile } from "#profile";
 import { document } from "#renderer";
-import type { Dictionary } from "./credential.ts";
-import { Credential, illegal, INTERNAL, Reader } from "./credential.ts";
-import Credentials from "./credentials.native.ts";
-import { DOMException, userActivation } from "./events.ts";
+import Credentials from "#web/credentials.native";
+import { DOMException, userActivation } from "#web/events";
 import {
   browserFetch,
   isTrustworthy,
   Request,
   setBrowserInitiated,
   setUserAgentHeader,
-} from "./fetch.ts";
-import Native from "./identity.native.ts";
-import { idl, slotted } from "./idl.ts";
-import { KeyBuilder } from "./keys.ts";
-import { part } from "./parts.ts";
-import { hostDataStore } from "./storage.ts";
+} from "#web/fetch";
+import Native from "#web/identity.native";
+import { idl, slotted } from "#web/idl";
+import { KeyBuilder } from "#web/keys";
+import { part } from "#web/parts";
+import { hostDataStore } from "#web/storage";
+import type { Dictionary } from "./credential.ts";
+import { Credential, illegal, INTERNAL, Reader } from "./credential.ts";
 
 const TOKEN_ERROR = "Error retrieving a token.";
 const DISCONNECT_ERROR = "Error disconnecting account.";

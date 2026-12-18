@@ -1,8 +1,8 @@
+import type { ContactAddressRecord, ContactRecord } from "#web/contacts.native";
 import { hasFamily, useFamily } from "#native/linked";
-import type { ContactAddressRecord, ContactRecord } from "./contacts.native.ts";
-import Native from "./contacts.native.ts";
-import { DOMException, missingArguments, userActivation } from "./events.ts";
-import { idl, slotted } from "./idl.ts";
+import Native from "#web/contacts.native";
+import { DOMException, missingArguments, userActivation } from "#web/events";
+import { idl, slotted } from "#web/idl";
 
 const INTERNAL = Symbol("contacts");
 const PROPERTIES = ["email", "name", "tel", "address", "icon"] as const;
@@ -239,4 +239,22 @@ export function installContacts(): Record<string, unknown> {
 export function contactsInterfaces(): Record<string, unknown> {
   if (!isLinked()) return {};
   return { ContactAddress, ContactsManager, PaymentAddress };
+}
+
+export function hasCompletedContacts(value: string): boolean {
+  if (!Native.supported || !value.startsWith("[")) return false;
+  const chosen = JSON.parse(value) as Array<{
+    name?: string;
+    email?: Array<string>;
+    tel?: Array<string>;
+  }>;
+  return Native.complete(
+    chosen.map((contact) => ({
+      name: contact.name == null ? [] : [contact.name],
+      email: contact.email ?? [],
+      tel: contact.tel ?? [],
+      address: [],
+      icon: [],
+    })),
+  );
 }

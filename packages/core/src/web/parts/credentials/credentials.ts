@@ -1,9 +1,10 @@
 import { hasFamily, useFamily } from "#native/linked";
 import { profile } from "#profile";
+import Native from "#web/credentials.native";
+import { DOMException } from "#web/events";
+import { idl, slotted } from "#web/idl";
 import type { Dictionary } from "./credential.ts";
 import { Credential, illegal, INTERNAL, Reader } from "./credential.ts";
-import Native from "./credentials.native.ts";
-import { DOMException } from "./events.ts";
 import {
   IdentityCredential,
   IdentityCredentialError,
@@ -12,7 +13,6 @@ import {
   navigatorLogin,
   requestIdentity,
 } from "./identity.ts";
-import { idl, slotted } from "./idl.ts";
 
 const NOT_ALLOWED =
   "The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.";

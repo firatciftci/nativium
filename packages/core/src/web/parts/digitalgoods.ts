@@ -1,15 +1,15 @@
+import type { ItemRecord, PurchaseRecord } from "#web/digital-goods.native";
+import type { Event } from "#web/events";
 import { hasFamily, useFamily } from "#native/linked";
-import type { ItemRecord, PurchaseRecord } from "./digital-goods.native.ts";
-import type { Event } from "./events.ts";
-import Native from "./digital-goods.native.ts";
+import Native from "#web/digital-goods.native";
 import {
   consumeActivation,
   DOMException,
   EventTarget,
   missingArguments,
   withEventHandlers,
-} from "./events.ts";
-import { idl, slotted } from "./idl.ts";
+} from "#web/events";
+import { idl, slotted } from "#web/idl";
 
 const INTERNAL = Symbol("digital-goods");
 const FAMILY = "digital-goods";

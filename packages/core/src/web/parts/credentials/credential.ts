@@ -1,4 +1,4 @@
-import { idl, slotted } from "./idl.ts";
+import { idl, slotted } from "#web/idl";
 
 export const INTERNAL = Symbol("credentials");
 

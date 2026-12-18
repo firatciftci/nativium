@@ -28,11 +28,11 @@ import {
   SNElement,
   SNText,
 } from "#renderer";
-import Contacts from "#web/contacts.native";
 import Editor from "#web/editor.native";
 import { allowAutoplay } from "#web/events";
 import Files from "#web/files.native";
 import Forms from "#web/forms.native";
+import { isPartLoaded, part } from "#web/parts";
 import { dismissShare, pendingShares } from "#web/share";
 import type { Op } from "./protocol.ts";
 import { dragOf, pointOf, preferences } from "./protocol.ts";
@@ -578,26 +578,11 @@ function fromBase64(text: string): Uint8Array {
   return out;
 }
 
-function hasCompletedContacts(value: string): boolean {
-  if (!Contacts.supported || !value.startsWith("[")) return false;
-  const chosen = JSON.parse(value) as Array<{
-    name?: string;
-    email?: Array<string>;
-    tel?: Array<string>;
-  }>;
-  return Contacts.complete(
-    chosen.map((contact) => ({
-      name: contact.name == null ? [] : [contact.name],
-      email: contact.email ?? [],
-      tel: contact.tel ?? [],
-      address: [],
-      icon: [],
-    })),
-  );
-}
-
 function choose(value: string): { chose: string } {
-  if (!Forms.completePicker(value) && !hasCompletedContacts(value))
+  if (
+    !Forms.completePicker(value) &&
+    !(isPartLoaded("contacts") && part("contacts").hasCompletedContacts(value))
+  )
     throw new Error("no picker is open");
   settle();
   return { chose: value };

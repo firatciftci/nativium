@@ -198,7 +198,18 @@ impl Sources {
     }
 }
 
+fn decode_raster(kind: &usvg::ImageKind) -> Option<resvg::tiny_skia::Pixmap> {
+    match kind {
+        usvg::ImageKind::JPEG(data)
+        | usvg::ImageKind::PNG(data)
+        | usvg::ImageKind::GIF(data)
+        | usvg::ImageKind::WEBP(data) => crate::canvas::image::decode(data),
+        usvg::ImageKind::SVG(_) => None,
+    }
+}
+
 pub(crate) fn resolvers(sources: &Sources) -> usvg::Resolvers<'_> {
+    resvg::set_raster_decoder(decode_raster);
     usvg::Resolvers {
         image_href: usvg::ImageHrefResolver {
             resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
@@ -2772,6 +2783,37 @@ mod tests {
         Markup {
             text: text.to_owned(),
             ..Markup::default()
+        }
+    }
+
+    #[test]
+    fn raster_images_decode_through_the_core() {
+        for (kind, data) in [
+            (
+                "png",
+                "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGP4z8DwH4QZYAwAR8oH+WdZbrcAAAAASUVORK5CYII=",
+            ),
+            ("gif", "R0lGODlhAQABAIAAAAAA/wAAACwAAAAAAQABAAACAkQBADs="),
+        ] {
+            let markup = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><image width="4" height="4" preserveAspectRatio="none" href="data:image/{kind};base64,{data}"/></svg>"##
+            );
+            let tree = usvg::Tree::from_str(
+                &markup,
+                &usvg::Options::default(),
+                &resolvers(&Sources::default()),
+            )
+            .unwrap();
+            let mut pixmap = resvg::tiny_skia::Pixmap::new(4, 4).unwrap();
+            resvg::render(&tree, usvg::Transform::default(), &mut pixmap.as_mut());
+            let center = pixmap.pixel(2, 2).unwrap();
+            let rgba = (center.red(), center.green(), center.blue(), center.alpha());
+            let expected = if kind == "png" {
+                (255, 0, 0, 255)
+            } else {
+                (0, 0, 255, 255)
+            };
+            assert_eq!(rgba, expected, "{kind}");
         }
     }
 

@@ -12,7 +12,7 @@ members = [
   "crates/recorder",
   "crates/wasm",
 ]
-exclude = ["vendor/taffy", "vendor/wasmtime"]
+exclude = ["vendor/resvg", "vendor/taffy", "vendor/wasmtime"]
 
 [workspace.package]
 edition = "2024"
@@ -71,5 +71,6 @@ opt-level = 2
 debug = false
 
 [patch.crates-io]
+resvg = { path = "vendor/resvg" }
 taffy = { path = "vendor/taffy" }
 wasmtime = { path = "vendor/wasmtime" }

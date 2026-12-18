@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from "vitest";
-import { parseSms } from "#web/credentials";
+import { parseSms } from "#web/parts/credentials/credentials";
 import { launch } from "@nativium/core/headless";
 import { sharedChromium } from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.ts";

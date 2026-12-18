@@ -1,3 +1,8 @@
+import type * as contacts from "./parts/contacts.ts";
+import type * as credentials from "./parts/credentials.ts";
+import type * as digitalgoods from "./parts/digitalgoods.ts";
+import type * as geolocation from "./parts/geolocation.ts";
+import type * as speech from "./parts/speech.ts";
 import type * as xpath from "./parts/xpath.ts";
 import "./early-globals.ts";
 import * as canvas from "./parts/canvas.ts";
@@ -36,7 +41,14 @@ const PARTS = {
   webrtc,
 };
 
-type DomParts = { xpath: typeof xpath };
+type DomParts = {
+  contacts: typeof contacts;
+  credentials: typeof credentials;
+  digitalgoods: typeof digitalgoods;
+  geolocation: typeof geolocation;
+  speech: typeof speech;
+  xpath: typeof xpath;
+};
 
 export type Parts = typeof PARTS & DomParts;
 
@@ -45,8 +57,11 @@ function domParts(): Partial<DomParts> {
     {}) as Partial<DomParts>;
 }
 
-export function registerDomParts(parts: DomParts): void {
-  Reflect.set(globalThis, Symbol.for("nativium.domParts"), parts);
+export function registerDomParts(parts: Partial<DomParts>): void {
+  Reflect.set(globalThis, Symbol.for("nativium.domParts"), {
+    ...domParts(),
+    ...parts,
+  });
 }
 
 export function part<Name extends keyof Parts>(name: Name): Parts[Name] {

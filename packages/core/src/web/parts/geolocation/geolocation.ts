@@ -1,14 +1,14 @@
-import { hasFamily, useFamily } from "#native/linked";
-import { sourceRequest, sourceState } from "#native/permissions";
 import type {
   GeolocationFailure,
   GeolocationReading,
-} from "./geolocation.native.ts";
-import { missingArguments, report } from "./events.ts";
-import { installGeolocationElement } from "./geolocation-element.ts";
-import Native from "./geolocation.native.ts";
-import { idl, slotted } from "./idl.ts";
-import { whenActivated } from "./prerender.ts";
+} from "#web/geolocation.native";
+import { hasFamily, useFamily } from "#native/linked";
+import { sourceRequest, sourceState } from "#native/permissions";
+import { missingArguments, report } from "#web/events";
+import Native from "#web/geolocation.native";
+import { idl, slotted } from "#web/idl";
+import { whenActivated } from "#web/prerender";
+import { installGeolocationElement } from "./element.ts";
 
 const INTERNAL = Symbol("geolocation");
 const MAX_UNSIGNED_LONG = 0xff_ff_ff_ff;

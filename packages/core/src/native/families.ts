@@ -336,6 +336,13 @@ export const FAMILIES: Array<Family> = [
     native: {},
   },
   {
+    name: "eventsource",
+    globals: ["EventSource"],
+    elements: [],
+    purposes: [],
+    native: {},
+  },
+  {
     name: "xpath",
     globals: ["XPathEvaluator", "XPathExpression", "XPathResult"],
     members: ["evaluate", "createExpression", "createNSResolver"],

@@ -15,6 +15,7 @@ export function sourceStamp(platform: NativePlatform): string {
     "Cargo.lock",
     "crates/core",
     "crates/crypto",
+    "vendor/resvg",
     "vendor/taffy",
     "crates/gl",
     "crates/gpu",

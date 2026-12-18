@@ -14,4 +14,6 @@ Reflect.set(globalThis, "reach", {
   storage: () => indexedDB,
   canvas: () => document.createElement("canvas").getContext("2d"),
   subtle: () => crypto.subtle,
+  speech: () => speechSynthesis,
+  contacts: () => navigator.contacts,
 });

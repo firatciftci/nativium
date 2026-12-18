@@ -18,7 +18,7 @@ import {
   SNElement,
   watchElements,
 } from "#renderer";
-import { dispatch, Event, trust } from "./events.ts";
+import { dispatch, Event, trust } from "#web/events";
 
 type Reason =
   | "recently_attached"

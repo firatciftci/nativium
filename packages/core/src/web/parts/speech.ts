@@ -1,3 +1,14 @@
+import type {
+  RecognitionAvailability,
+  RecognitionQuality,
+  RecognitionResult,
+  RecognitionUpdate,
+} from "#web/recognition.native";
+import type {
+  SpeechProgress,
+  SpeechRequest,
+  SpeechVoice,
+} from "#web/speech.native";
 import { hasFamily, useFamily } from "#native/linked";
 import {
   permissionSource,
@@ -5,17 +16,6 @@ import {
   sourceRequest,
   sourceState,
 } from "#native/permissions";
-import type {
-  RecognitionAvailability,
-  RecognitionQuality,
-  RecognitionResult,
-  RecognitionUpdate,
-} from "./recognition.native.ts";
-import type {
-  SpeechProgress,
-  SpeechRequest,
-  SpeechVoice,
-} from "./speech.native.ts";
 import {
   consumeActivation,
   dispatch,
@@ -27,10 +27,10 @@ import {
   trust,
   userActivation,
   withEventHandlers,
-} from "./events.ts";
-import { idl, slotted } from "./idl.ts";
-import Recognition from "./recognition.native.ts";
-import Synthesis from "./speech.native.ts";
+} from "#web/events";
+import { idl, slotted } from "#web/idl";
+import Recognition from "#web/recognition.native";
+import Synthesis from "#web/speech.native";
 
 const INTERNAL = Symbol("speech");
 const NOT_SET = -1;

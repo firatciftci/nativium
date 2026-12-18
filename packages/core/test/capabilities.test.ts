@@ -58,7 +58,7 @@ function found(code: string): Array<string> {
   return [...new Set(families(code))];
 }
 
-it("finds canvas, IndexedDB, Web Crypto, and XPath through their globals, members, and elements", () => {
+it("finds canvas, IndexedDB, Web Crypto, XPath, and EventSource through their globals, members, and elements", () => {
   expect(found('document.createElement("canvas");')).toEqual(["canvas"]);
   expect(found("var root = $.from_html(`<canvas></canvas>`);")).toEqual([
     "canvas",
@@ -73,6 +73,7 @@ it("finds canvas, IndexedDB, Web Crypto, and XPath through their globals, member
     "web-crypto",
   ]);
   expect(found('document.evaluate("//p", document);')).toEqual(["xpath"]);
+  expect(found('new EventSource("/events");')).toEqual(["eventsource"]);
   expect(found("crypto.getRandomValues(bytes); crypto.randomUUID();")).toEqual(
     [],
   );

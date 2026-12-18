@@ -5,6 +5,9 @@ import {
   PARTS_PATH,
   SHARED_GLOBAL,
   SOURCE_ROOT,
+  specModule,
+  specOutput,
+  transformSpec,
 } from "@nativium/core/internal/build";
 import path from "node:path";
 import { build } from "vite";
@@ -12,15 +15,23 @@ import { WORKER_ENTRY } from "./workers.ts";
 
 const PARTS_MODULE = modulePath("web/parts");
 const LOADER = modulePath("web/part-loader");
-const DOM_PARTS_MODULE = modulePath("web/dom-parts");
+const DOM_PARTS_MODULES = new Set([
+  modulePath("web/dom-parts"),
+  modulePath("web/window-parts"),
+]);
 const PART_NAMES = [
   "canvas",
   "capture",
+  "contacts",
+  "credentials",
+  "digitalgoods",
   "domains",
   "eventsource",
+  "geolocation",
   "indexeddb",
   "mse",
   "recorder",
+  "speech",
   "streams",
   "subtle",
   "timing",
@@ -34,7 +45,23 @@ const PART_NAMES = [
 ];
 const ENTRY = "\0nativium:part";
 
-const PAGE_PARTS = new Set(["indexeddb", "xpath"]);
+const PAGE_PARTS = new Set([
+  "contacts",
+  "credentials",
+  "digitalgoods",
+  "geolocation",
+  "indexeddb",
+  "speech",
+  "xpath",
+]);
+const PART_SPECS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  capture: ["capture"],
+  contacts: ["contacts"],
+  credentials: ["credentials", "identity"],
+  digitalgoods: ["digital-goods"],
+  geolocation: ["geolocation"],
+  speech: ["recognition", "speech"],
+};
 
 type Built = {
   code: Map<string, string>;
@@ -48,7 +75,10 @@ const sharedName = (id: string): string =>
 function isOwnModule(name: string, id: string): boolean {
   return (
     id === modulePath(`web/parts/${name}`) ||
-    id.startsWith(`${SOURCE_ROOT}web/parts/${name}/`)
+    id.startsWith(`${SOURCE_ROOT}web/parts/${name}/`) ||
+    (PART_SPECS[name] ?? []).some(
+      (spec) => id === modulePath(`web/${spec}.native`),
+    )
   );
 }
 
@@ -79,6 +109,21 @@ async function buildPart(
         name: "nativium:part-entry",
         resolveId: (id) => (id === ENTRY ? id : null),
         load: (id) => (id === ENTRY ? entry : null),
+      },
+      {
+        name: "nativium:part-specs",
+        enforce: "pre",
+        async transform(code, id) {
+          const module = specModule(id, code);
+          if (module == null) return null;
+          return {
+            code: await specOutput(
+              module,
+              transformSpec(module.code, module.spec, "native", false),
+            ),
+            map: null,
+          };
+        },
       },
       {
         name: "nativium:part-shared",
@@ -172,7 +217,7 @@ export function lazyParts(target: string): Plugin {
       current.built = buildParts(target);
     },
     async load(id) {
-      if (id === DOM_PARTS_MODULE) return "";
+      if (DOM_PARTS_MODULES.has(id)) return "";
       if (id !== PARTS_MODULE || current.built == null) return null;
       isLoaded = true;
       const { shared, workerShared } = await current.built;
@@ -196,7 +241,7 @@ export function lazyPartsModule(target: string): Plugin {
   return {
     name: "nativium:lazy-parts-module",
     async load(id) {
-      if (id === DOM_PARTS_MODULE) return "";
+      if (DOM_PARTS_MODULES.has(id)) return "";
       if (id !== PARTS_MODULE) return null;
       current.built ??= buildParts(target);
       const { workerShared } = await current.built;

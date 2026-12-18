@@ -222,7 +222,7 @@ it("keeps every global interface's Chromium name in a release bundle", async () 
   }
 }, 120_000);
 
-it("loads XPath, IndexedDB, and canvas from their parts on first use in a release bundle", async () => {
+it("loads linked family parts at startup and XPath, IndexedDB, and canvas on first use in a release bundle", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "sn-parts-"));
   const app = await bundleApp(partsApp, { outDir: out });
   const { server, port } = await serve(app.bundle);
@@ -233,7 +233,12 @@ it("loads XPath, IndexedDB, and canvas from their parts on first use in a releas
     host.evaluate("Object.keys(globalThis.__nativiumParts ?? {}).join()");
   try {
     await host.start();
-    expect(parts()).toBe("");
+    expect(parts()).toBe("contacts,speech");
+    expect(
+      host.evaluate(
+        "[typeof SpeechSynthesisUtterance, typeof navigator.contacts.select].join()",
+      ),
+    ).toBe("function,function");
     expect(
       host.evaluate(
         'document.evaluate("count(//button)", document, null, XPathResult.NUMBER_TYPE, null).numberValue',
@@ -244,19 +249,19 @@ it("loads XPath, IndexedDB, and canvas from their parts on first use in a releas
         "[document.evaluate.length, document.evaluate.name, document.createExpression('//p').evaluate(document, 9).singleNodeValue.className, new XPathEvaluator().evaluate('string(//h1)', document).stringValue, String(XPathResult)].join()",
       ),
     ).toBe("2,evaluate,count,Parts,function XPathResult() { [native code] }");
-    expect(parts()).toBe("xpath");
+    expect(parts()).toBe("contacts,speech,xpath");
     expect(
       await (host.evaluate(
         'new Promise((resolve, reject) => { const request = indexedDB.open("parts", 1); request.onupgradeneeded = () => request.result.createObjectStore("store"); request.onerror = () => reject(request.error); request.onsuccess = () => { const transaction = request.result.transaction("store", "readwrite"); transaction.objectStore("store").put("value", "key"); transaction.oncomplete = () => resolve([request.result instanceof IDBDatabase, String(indexedDB), IDBKeyRange.only(1).lower].join()); }; })',
       ) as Promise<string>),
     ).toBe("true,[object IDBFactory],1");
-    expect(parts()).toBe("xpath,indexeddb");
+    expect(parts()).toBe("contacts,speech,xpath,indexeddb");
     expect(
       host.evaluate(
         'const context = document.createElement("canvas").getContext("2d"); context.fillStyle = "red"; [context instanceof CanvasRenderingContext2D, context.fillStyle, typeof createImageBitmap].join()',
       ),
     ).toBe("true,#ff0000,function");
-    expect(parts()).toBe("xpath,indexeddb,canvas");
+    expect(parts()).toBe("contacts,speech,xpath,indexeddb,canvas");
   } finally {
     host.close();
     server.close();
@@ -267,7 +272,19 @@ it("loads XPath, IndexedDB, and canvas from their parts on first use in a releas
 it("leaves out the parts of API families that a release bundle never reaches", async () => {
   const bundle = path.join(await releaseBuild(counter), "native");
   expect(
-    ["canvas", "domains", "indexeddb", "subtle", "xpath"].filter((name) =>
+    [
+      "canvas",
+      "contacts",
+      "credentials",
+      "digitalgoods",
+      "domains",
+      "eventsource",
+      "geolocation",
+      "indexeddb",
+      "speech",
+      "subtle",
+      "xpath",
+    ].filter((name) =>
       existsSync(path.join(bundle, "__nativium", `${name}.js`)),
     ),
   ).toEqual([]);
@@ -279,9 +296,11 @@ it("leaves out the parts of API families that a release bundle never reaches", a
     await host.start();
     expect(
       host.evaluate(
-        '["XPathResult", "indexedDB", "IDBKeyRange", "OffscreenCanvas", "SubtleCrypto"].map((name) => typeof globalThis[name]).join()',
+        '["XPathResult", "indexedDB", "IDBKeyRange", "OffscreenCanvas", "SubtleCrypto", "speechSynthesis", "GeolocationPosition", "PublicKeyCredential", "ContactsManager", "DigitalGoodsService", "EventSource"].map((name) => typeof globalThis[name]).join() + "," + typeof navigator.geolocation + "," + typeof navigator.credentials',
       ),
-    ).toBe("undefined,undefined,undefined,undefined,undefined");
+    ).toBe(
+      "undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined",
+    );
     expect(
       host.evaluate(
         'try { document.createElement("canvas").getContext("2d"); } catch (error) { [error.name, error.message].join(": "); }',
