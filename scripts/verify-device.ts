@@ -287,11 +287,16 @@ async function build(root: string): Promise<string> {
       "-derivedDataPath",
       path.join(project, "build"),
       "-destination",
-      "generic/platform=iOS",
+      `id=${device}`,
       "-allowProvisioningUpdates",
+      "-allowProvisioningDeviceRegistration",
       `DEVELOPMENT_TEAM=${TEAM}`,
       "CODE_SIGN_STYLE=Automatic",
-      "-quiet",
+      ...(process.env.NATIVIUM_SIGNING_KEYCHAIN == null
+        ? []
+        : [
+            `OTHER_CODE_SIGN_FLAGS=--keychain=${process.env.NATIVIUM_SIGNING_KEYCHAIN}`,
+          ]),
       ...xcodeCache([root]),
       "build",
     ]);
@@ -366,6 +371,7 @@ function launch(id: string, hub: string): number | null {
       device,
       "--terminate-existing",
       id,
+      "--",
       "-nativiumServer",
       hub,
     ]);
