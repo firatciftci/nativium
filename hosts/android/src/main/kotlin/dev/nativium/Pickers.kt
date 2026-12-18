@@ -23,6 +23,8 @@ import java.util.GregorianCalendar
 import java.util.Locale
 import kotlin.math.roundToInt
 
+internal const val CHROME_DIM = 0.32f
+
 internal class ValuePicker(
   private val context: Context,
   private val type: String,
@@ -48,6 +50,7 @@ internal class ValuePicker(
     shown.setOnDismissListener { finish(chosen) }
     dialog = shown
     shown.show()
+    shown.window?.setDimAmount(CHROME_DIM)
   }
 
   fun complete(value: String?) {

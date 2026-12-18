@@ -7982,6 +7982,15 @@ function blurRemoved(node: SNChild): void {
   focus.isRemoving = false;
 }
 
+const shownPicker: { input: SNElement | null } = { input: null };
+
+function closeRemovedPicker(node: SNChild): void {
+  if (shownPicker.input == null || !isShadowIncluding(node, shownPicker.input))
+    return;
+  shownPicker.input = null;
+  Forms.completePicker(null);
+}
+
 function leaveFocused(element: SNElement): void {
   if (focus.isRemoving || (!isSelectable(element) && !isEditingHost(element)))
     return;
@@ -8011,6 +8020,7 @@ function selectFocused(element: SNElement, isFromHost: boolean): void {
 
 function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   blurRemoved(node);
+  closeRemovedPicker(node);
   const { parent } = slots(node);
   if (parent != null) {
     if (isRecorded)
@@ -8588,6 +8598,7 @@ function openPicker(input: SNElement): void {
   const anchor = input.getBoundingClientRect();
   pickerTypes.set(input, input.type);
   if (!Forms.supported) return;
+  shownPicker.input = input;
   Forms.openPicker(slots(input).nodeId, {
     type: input.type,
     value: input.value,
@@ -8603,6 +8614,7 @@ Forms.on("chosen", ({ node, value }) => {
   if (input == null) return;
   const type = pickerTypes.get(input);
   pickerTypes.delete(input);
+  if (shownPicker.input === input) shownPicker.input = null;
   if (
     value == null ||
     value === input.value ||

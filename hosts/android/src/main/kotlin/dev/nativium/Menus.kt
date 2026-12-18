@@ -329,6 +329,7 @@ internal class SnMenuView(context: Context, private val events: SnMenuEvents) : 
     }
     dialog = shown
     shown.show()
+    shown.window?.setDimAmount(CHROME_DIM)
   }
 
   private fun showDropdown(anchorView: View) {

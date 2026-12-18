@@ -42,6 +42,7 @@ final class ValuePicker: NSObject, UIPopoverPresentationControllerDelegate, UICo
         popover.delegate = self
       }
     } else {
+      controller.sheetPresentationController?.detents = [.medium(), .large()]
       controller.presentationController?.delegate = self
     }
     presenter.present(controller, animated: true)

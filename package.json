@@ -109,6 +109,7 @@
     "#corpus/*": "./apps/corpus/src/*.ts",
     "#oracle/*": "./tools/oracle/src/*.ts",
     "#scripts/*": "./scripts/*.ts",
+    "#twins/*": "./tools/twins/*.ts",
     "#vite/*": "./packages/vite/src/*.ts"
   }
 }

@@ -74,7 +74,7 @@ function newest(folder: string): string {
   return path.join(folder, last);
 }
 
-function jdk(): string {
+export function jdk(): string {
   const candidates = [
     process.env.JAVA_HOME,
     "/Applications/Android Studio.app/Contents/jbr/Contents/Home",

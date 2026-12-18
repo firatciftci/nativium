@@ -28,3 +28,5 @@ hosts/ios/licenses.json
 hosts/android/licenses.json
 hosts/ios/Sources/*/Specs/
 hosts/android/src/main/kotlin/dev/nativium/specs/
+.gradle/
+.kotlin/

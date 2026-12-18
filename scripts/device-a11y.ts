@@ -24,6 +24,7 @@ import {
 import {
   adb,
   androidEntries,
+  diff,
   dump,
   emulator,
   findNode,
@@ -334,47 +335,6 @@ function show(name: string, logger = ""): string {
   ${page.setup ?? ""}
   return "shown";
 })()`;
-}
-
-function diff(expected: Array<string>, actual: Array<string>): Array<string> {
-  const rows = expected.length + 1;
-  const columns = actual.length + 1;
-  const table: Array<number> = [];
-  for (let index = 0; index < rows * columns; index++) table.push(0);
-  for (let row = expected.length - 1; row >= 0; row--)
-    for (let column = actual.length - 1; column >= 0; column--)
-      table[row * columns + column] =
-        expected[row] === actual[column]
-          ? (table[(row + 1) * columns + column + 1] ?? 0) + 1
-          : Math.max(
-              table[(row + 1) * columns + column] ?? 0,
-              table[row * columns + column + 1] ?? 0,
-            );
-  const out: Array<string> = [];
-  let row = 0;
-  let column = 0;
-  while (row < expected.length || column < actual.length) {
-    if (
-      row < expected.length &&
-      column < actual.length &&
-      expected[row] === actual[column]
-    ) {
-      row++;
-      column++;
-    } else if (
-      column < actual.length &&
-      (row === expected.length ||
-        (table[row * columns + column + 1] ?? 0) >=
-          (table[(row + 1) * columns + column] ?? 0))
-    ) {
-      out.push(`+ ${actual[column] ?? ""}`);
-      column++;
-    } else {
-      out.push(`- ${expected[row] ?? ""}`);
-      row++;
-    }
-  }
-  return out;
 }
 
 function editorText(lines: Array<string>): Array<string> {

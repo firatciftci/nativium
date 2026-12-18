@@ -23,6 +23,31 @@ it("takes a textarea's default value from its child text", async () => {
   await app.destroy();
 });
 
+it("closes the native picker when its input leaves the document, as Chromium does", async () => {
+  const app = launch(Counter);
+  const web = internals(app).web;
+  const section = document.createElement("section");
+  const input = document.createElement("input");
+  input.type = "color";
+  section.append(input);
+  document.body.append(section);
+  const events: Array<string> = [];
+  input.addEventListener("input", () => {
+    events.push("input");
+  });
+  app.tap(dom(input));
+  expect(web.picker?.type).toBe("color");
+  section.remove();
+  expect(web.picker).toBeNull();
+  document.body.append(section);
+  app.tap(dom(input));
+  expect(web.picker?.type).toBe("color");
+  web.choosePicked("#ff0000");
+  expect(events).toEqual(["input"]);
+  section.remove();
+  await app.destroy();
+});
+
 it("asks the native picker and applies its choice like Chromium", async () => {
   const app = launch(Counter);
   const web = internals(app).web;
