@@ -198,6 +198,8 @@ export type HeadlessViewport = {
   reducedMotion?: boolean;
   moreContrast?: boolean;
   reducedTransparency?: boolean;
+  invertedColors?: boolean;
+  highDynamicRange?: boolean;
   scale?: number;
 };
 const PHONE: HeadlessViewport = { width: 390, height: 844 };

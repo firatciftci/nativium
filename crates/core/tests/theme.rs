@@ -91,6 +91,8 @@ impl Page {
                     reduced_motion: false,
                     more_contrast: false,
                     reduced_transparency: false,
+                    inverted_colors: false,
+                    high_dynamic_range: false,
                     safe_area: [0.0; 4],
                     scale: 3.0,
                 },

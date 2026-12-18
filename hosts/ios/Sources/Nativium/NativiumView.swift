@@ -1,3 +1,4 @@
+import AVFoundation
 import OSLog
 import NativiumCore
 import NativiumEngine
@@ -184,6 +185,8 @@ private let measureView: SnMeasureView = {
       UIAccessibility.reduceMotionStatusDidChangeNotification,
       UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
       UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+      UIAccessibility.invertColorsStatusDidChangeNotification,
+      AVPlayer.eligibleForHDRPlaybackDidChangeNotification,
     ] {
       center.addObserver(self, selector: #selector(accessibilityChanged), name: name, object: nil)
     }
@@ -372,6 +375,8 @@ private let measureView: SnMeasureView = {
       reduced_motion: reducedMotion ?? UIAccessibility.isReduceMotionEnabled,
       more_contrast: UIAccessibility.isDarkerSystemColorsEnabled,
       reduced_transparency: UIAccessibility.isReduceTransparencyEnabled,
+      inverted_colors: UIAccessibility.isInvertColorsEnabled,
+      high_dynamic_range: AVPlayer.eligibleForHDRPlayback,
       safe_area: (Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left)),
       scale: Float(traitCollection.displayScale))
     guard env.map({ !$0.matches(next) }) ?? true else { return }
@@ -1655,6 +1660,7 @@ extension SnEnv {
     width == other.width && height == other.height && font_scale == other.font_scale && dark == other.dark
       && hover == other.hover && coarse_pointer == other.coarse_pointer && reduced_motion == other.reduced_motion
       && more_contrast == other.more_contrast && reduced_transparency == other.reduced_transparency
+      && inverted_colors == other.inverted_colors && high_dynamic_range == other.high_dynamic_range
       && safe_area == other.safe_area && scale == other.scale
   }
 }

@@ -1962,6 +1962,46 @@ fn contrast_and_transparency_follow_the_system_settings() {
 }
 
 #[test]
+fn dynamic_range_and_inverted_colors_follow_the_display_and_smart_invert() {
+    use nativium_core::style::{Profile, media_matches};
+    let standard = Env {
+        profile: Profile::Android,
+        ..Env::default()
+    };
+    let high = Env {
+        high_dynamic_range: true,
+        inverted_colors: true,
+        ..standard
+    };
+    let ios = Env {
+        profile: Profile::Ios,
+        ..high
+    };
+    let cases = [
+        ("(dynamic-range: standard)", &standard, true),
+        ("(dynamic-range: high)", &standard, false),
+        ("(dynamic-range: standard)", &high, true),
+        ("(dynamic-range: high)", &high, true),
+        ("(dynamic-range)", &standard, true),
+        ("(inverted-colors)", &high, false),
+        ("(inverted-colors: inverted)", &high, false),
+        ("(inverted-colors: inverted)", &ios, true),
+        ("(inverted-colors: none)", &ios, false),
+        (
+            "(inverted-colors: none)",
+            &Env {
+                inverted_colors: false,
+                ..ios
+            },
+            true,
+        ),
+    ];
+    for (query, env, expected) in cases {
+        assert_eq!(media_matches(query, env), expected, "{query}");
+    }
+}
+
+#[test]
 fn media_features_match_chromium_on_a_phone() {
     use nativium_core::style::media_matches;
     let env = Env {
@@ -2522,6 +2562,8 @@ fn background_layers_fill_the_snapped_box_at_fractional_device_pixels() {
                 reduced_motion: false,
                 more_contrast: false,
                 reduced_transparency: false,
+                inverted_colors: false,
+                high_dynamic_range: false,
                 safe_area: [0.0; 4],
                 scale: 2.625,
             },

@@ -3220,11 +3220,13 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetEnv(JNIEnv*, jobject, jlong handle, jfloat width,
                                                                       jfloat height, jfloat fontScale, jboolean dark,
                                                                       jboolean reducedMotion, jboolean highContrast,
-                                                                      jfloat top, jfloat right, jfloat bottom,
-                                                                      jfloat left, jfloat scale) {
+                                                                      jboolean highDynamicRange, jfloat top,
+                                                                      jfloat right, jfloat bottom, jfloat left,
+                                                                      jfloat scale) {
   from(handle)->setEnv(SnEnv{width, height, fontScale, static_cast<bool>(dark), false, true,
                              static_cast<bool>(reducedMotion), static_cast<bool>(highContrast),
-                             static_cast<bool>(highContrast), {top, right, bottom, left}, scale});
+                             static_cast<bool>(highContrast), false, static_cast<bool>(highDynamicRange),
+                             {top, right, bottom, left}, scale});
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetSystemSheet(JNIEnv* env, jobject, jlong handle, jstring css) {

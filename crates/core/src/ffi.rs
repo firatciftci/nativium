@@ -121,6 +121,8 @@ pub struct SnEnv {
     pub reduced_motion: bool,
     pub more_contrast: bool,
     pub reduced_transparency: bool,
+    pub inverted_colors: bool,
+    pub high_dynamic_range: bool,
     pub safe_area: [f32; 4],
     pub scale: f32,
 }
@@ -1580,6 +1582,8 @@ pub unsafe extern "C" fn sn_core_set_env(core: *mut SnCore, env: SnEnv) {
         reduced_motion: env.reduced_motion,
         more_contrast: env.more_contrast,
         reduced_transparency: env.reduced_transparency,
+        inverted_colors: env.inverted_colors,
+        high_dynamic_range: env.high_dynamic_range,
         safe_area: env.safe_area,
         scale: env.scale,
         ..core.core.env()

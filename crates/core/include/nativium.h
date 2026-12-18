@@ -86,6 +86,8 @@ typedef struct {
   bool reduced_motion;
   bool more_contrast;
   bool reduced_transparency;
+  bool inverted_colors;
+  bool high_dynamic_range;
   float safe_area[4];
   float scale;
 } SnEnv;

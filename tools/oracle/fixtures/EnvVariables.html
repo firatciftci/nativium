@@ -1,0 +1,48 @@
+<div class="safe"></div>
+<div class="safe-max"></div>
+<div class="keyboard-top"></div>
+<div class="keyboard-height"></div>
+<div class="keyboard-width"></div>
+<div class="text-scale"></div>
+<div class="titlebar"></div>
+<div class="unknown"></div>
+
+<style>
+  div {
+    height: 4px;
+    margin-bottom: 2px;
+    background: black;
+  }
+
+  .safe {
+    width: calc(10px + env(safe-area-inset-left, 50px));
+  }
+
+  .safe-max {
+    width: calc(12px + env(safe-area-max-inset-bottom, 50px));
+  }
+
+  .keyboard-top {
+    width: calc(14px + env(keyboard-inset-top, 50px));
+  }
+
+  .keyboard-height {
+    width: calc(16px + env(keyboard-inset-height, 50px));
+  }
+
+  .keyboard-width {
+    width: calc(18px + env(keyboard-inset-width, 50px));
+  }
+
+  .text-scale {
+    width: calc(20px * env(preferred-text-scale, 3));
+  }
+
+  .titlebar {
+    width: calc(22px + env(titlebar-area-height, 50px));
+  }
+
+  .unknown {
+    width: calc(24px + env(not-a-variable, 50px));
+  }
+</style>
