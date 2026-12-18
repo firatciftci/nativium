@@ -677,6 +677,12 @@ function appInfo(
       "UIInterfaceOrientationLandscapeLeft",
       "UIInterfaceOrientationLandscapeRight",
     ],
+    "UISupportedInterfaceOrientations~ipad": [
+      "UIInterfaceOrientationPortrait",
+      "UIInterfaceOrientationPortraitUpsideDown",
+      "UIInterfaceOrientationLandscapeLeft",
+      "UIInterfaceOrientationLandscapeRight",
+    ],
     ...(native.backgroundModes != null && {
       UIBackgroundModes: native.backgroundModes,
     }),
