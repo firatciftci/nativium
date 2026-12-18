@@ -414,6 +414,7 @@ const MEASURE = `JSON.stringify({
 const WITH_SAFARI_METRICS = String.raw`(() => {
   const probes = [...document.querySelectorAll("#sn-paint .probe")];
   const sizes = new Set();
+  const lines = [];
   for (const probe of probes.filter((element) => element.matches(${JSON.stringify(SAFARI_METRICS.join(", "))}))) {
     for (const element of [probe, ...probe.querySelectorAll("*")]) {
       const style = getComputedStyle(element);
@@ -423,6 +424,14 @@ const WITH_SAFARI_METRICS = String.raw`(() => {
       element.style.fontFamily = "sn-safari-" + size;
     }
   }
+  for (const sheet of document.styleSheets) {
+    for (const rule of sheet.cssRules) {
+      if (!rule.selectorText?.includes("::first-line") || !rule.style.fontSize.endsWith("px") || !${JSON.stringify(SAFARI_METRICS)}.some((selector) => rule.selectorText.includes(selector))) continue;
+      const size = parseFloat(rule.style.fontSize);
+      sizes.add(size);
+      lines.push(rule.selectorText + " { font-family: sn-safari-" + size + "; }");
+    }
+  }
   const faces = [...sizes].map((size) => {
     const [rawAscent, rawDescent] = [size * 1577 / 2048, size * 471 / 2048];
     const descent = Math.round(rawDescent);
@@ -430,7 +439,7 @@ const WITH_SAFARI_METRICS = String.raw`(() => {
     return "@font-face { font-family: sn-safari-" + size + "; src: local('Arial'); ascent-override: " + ascent / size * 100 + "%; descent-override: " + descent / size * 100 + "%; line-gap-override: 0%; }";
   });
   const sheet = document.createElement("style");
-  sheet.textContent = faces.join("\n");
+  sheet.textContent = [...faces, ...lines].join("\n");
   document.head.append(sheet);
   return document.fonts.ready.then(() => 0);
 })()`;
@@ -899,6 +908,11 @@ let actual: Shot;
 let fallback: Shot | null = null;
 let metrics: Shot | null = null;
 const reference = platform === "android" ? "Chrome" : "Chromium";
+const night =
+  platform === "android"
+    ? shell("cmd", "uimode", "night").split(": ", 2)[1]
+    : null;
+if (night != null && night !== "no") shell("cmd", "uimode", "night", "no");
 try {
   execFileSync(
     "pnpm",
@@ -923,6 +937,10 @@ try {
     metrics = await oracle(actual.dpr, actual.width, true);
 } finally {
   server.close();
+  if (night != null && night !== "no")
+    try {
+      shell("cmd", "uimode", "night", night);
+    } catch {}
   if (platform === "ios") quietly(["simctl", "shutdown", udid ?? ""]);
 }
 
@@ -1009,6 +1027,7 @@ try {
     `a tap on the animated fixed toast hit ${actual.toasted}\n`,
   );
   let sceneWrong = -1;
+  let isHeld = false;
   if (
     actual.composited != null &&
     actual.covered != null &&
@@ -1032,6 +1051,20 @@ try {
           sceneWrong += 1;
       }
     }
+    const tint = (x: number): [number, number] => {
+      const at =
+        (Math.round(285 * actual.dpr) * one.width +
+          Math.round(x * actual.dpr)) *
+        4;
+      return [one.data[at] ?? 0, (one.data[at + 2] ?? 0) - (one.data[at] ?? 0)];
+    };
+    const [, inside] = tint(34);
+    const [faded] = tint(80);
+    const [, outside] = tint(116);
+    isHeld = inside > 60 && faded > 60 && outside < 30;
+    process.stdout.write(
+      `the composited toast ${isHeld ? "holds" : "lacks"} its constant animation (translate -8px, opacity 0.6)\n`,
+    );
     process.stdout.write(
       `composited scene: ${sceneWrong} wrong of ${(bottom - top) * one.width} device pixels against the main-thread path, with ${actual.promoted} promotions to a surface and ${actual.returned} returns to the window after a content change\n`,
     );
@@ -1067,6 +1100,7 @@ try {
     cued[0] > 100 && cued[1] > 1000 && cued[2] > 100 && cued[3] > 300;
   if (
     sceneWrong !== 0 ||
+    !isHeld ||
     !isGated ||
     !isSized ||
     !isCued ||
@@ -1074,7 +1108,7 @@ try {
     actual.toasted !== "the toast" ||
     (actual.promoted ?? 0) < (platform === "android" ? 2 : 0) ||
     (actual.returned ?? 0) < (platform === "android" ? 1 : 0) ||
-    lines.some((line) => !line.includes(": 0 wrong"))
+    lines.some((line) => !/^probe \d+: 0 wrong/.test(line))
   )
     process.exitCode = 1;
 } finally {

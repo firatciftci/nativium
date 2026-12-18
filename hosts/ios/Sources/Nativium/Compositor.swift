@@ -89,14 +89,15 @@ final class Compositor {
     let begin = layer.convertTime(track.begin + lag, from: nil)
     let now = layer.convertTime(CACurrentMediaTime(), from: nil)
 
-    let before = CABasicAnimation(keyPath: keyPath)
-    before.fromValue = value(track.before)
-    before.toValue = before.fromValue
-    before.beginTime = now
-    before.duration = max(begin - now, 1e-3)
-    before.fillMode = .both
-    before.isRemovedOnCompletion = false
-    layer.add(before, forKey: Self.name(key, "before"))
+    if begin > now {
+      let before = CABasicAnimation(keyPath: keyPath)
+      before.fromValue = value(track.before)
+      before.toValue = before.fromValue
+      before.beginTime = now
+      before.duration = begin - now
+      before.isRemovedOnCompletion = false
+      layer.add(before, forKey: Self.name(key, "before"))
+    }
 
     let period = CAKeyframeAnimation(keyPath: keyPath)
     period.values = track.values.map(value)
