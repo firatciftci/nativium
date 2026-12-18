@@ -9,19 +9,34 @@ import path from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
+import { parseArgs } from "node:util";
 import { adb, devices as adbDevices, emulator } from "../../scripts/adb.ts";
 import { simctl } from "../../scripts/simctl.ts";
+import { systemTaps } from "../../scripts/system-taps.ts";
 
 const HERE = import.meta.dirname;
 const REPO = path.resolve(HERE, "../..");
 const CLI = path.join(REPO, "packages/cli/src/cli.ts");
 const MESSAGE = path.join(HERE, "src/message.ts");
-const [platform] = process.argv.slice(2);
+const { values: flags, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    unattended: { type: "boolean", default: false },
+    device: { type: "string" },
+  },
+});
+const [platform] = positionals;
 if (platform !== "ios" && platform !== "android")
-  throw new Error("usage: pnpm dev:check ios|android");
+  throw new Error(
+    "usage: pnpm dev:check ios|android [--device <udid or serial>] [--unattended]",
+  );
 const TEAM = process.env.NATIVIUM_TEAM ?? "55PN4MC8Q6";
-const ID = "dev.nativium.devapp";
 const isOwner = process.env.SN_DEVICE == null;
+const isUnattended = flags.unattended;
+const ID =
+  platform === "ios" && isOwner
+    ? `dev.nativium.devapp.${TEAM.toLowerCase()}`
+    : "dev.nativium.devapp";
 const PORT = platform === "ios" ? 5397 : 5398;
 const LOCAL = `http://localhost:${PORT}/`;
 
@@ -44,6 +59,17 @@ async function ask(question: string): Promise<void> {
 }
 
 let dev: ChildProcessByStdio<null, Readable, Readable> | null = null;
+const devOutput: Array<string> = [];
+
+function missingSetup(): string {
+  const group =
+    /Provisioning profile "[^"]*" doesn't match the entitlements file's value for the com\.apple\.security\.application-groups/.exec(
+      devOutput.join(""),
+    );
+  if (group != null)
+    return "the team's provisioning profiles lack the dev app's App Group; register it for the dev app and its extensions in the Apple Developer portal";
+  return "its output above says why";
+}
 
 async function until<T>(
   read: () => Promise<T | null>,
@@ -52,7 +78,7 @@ async function until<T>(
   const end = Date.now() + seconds * 1000;
   while (Date.now() < end) {
     if (dev != null && (dev.exitCode != null || dev.signalCode != null))
-      throw new Error("nativium dev exited; its output above says why");
+      throw new Error(`nativium dev exited: ${missingSetup()}`);
     try {
       const value = await read();
       if (value != null) return value;
@@ -118,6 +144,7 @@ function target(): string {
     if (platform === "ios") return process.env.SN_SIMULATOR_UDID ?? "";
     return emulator();
   }
+  if (flags.device != null) return flags.device;
   return platform === "ios" ? iphone().udid : androidPhone();
 }
 
@@ -157,8 +184,11 @@ function startDev(
     cwd: HERE,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  child.stdout.pipe(process.stdout);
-  child.stderr.pipe(process.stderr);
+  for (const stream of [child.stdout, child.stderr])
+    stream.on("data", (chunk: Uint8Array) => {
+      devOutput.push(String(chunk));
+      process.stdout.write(chunk);
+    });
   return child;
 }
 
@@ -188,7 +218,36 @@ function lanOrigin(output: string): string | null {
 }
 
 async function openLink(device: string, link: string): Promise<void> {
-  if (isOwner) {
+  if (isOwner && isUnattended && platform === "ios") {
+    execFileSync("xcrun", [
+      "devicectl",
+      "device",
+      "process",
+      "launch",
+      "--device",
+      device,
+      "--terminate-existing",
+      "--payload-url",
+      link,
+      ID,
+    ]);
+    return;
+  }
+  if (isOwner && isUnattended) {
+    process.stdout.write(
+      "skip unplugging the phone, which stays with the owner; the link still goes over the local network\n",
+    );
+    try {
+      adb(device, [
+        "shell",
+        "pm",
+        "grant",
+        ID,
+        "android.permission.ACCESS_LOCAL_NETWORK",
+      ]);
+    } catch {}
+  }
+  if (isOwner && !isUnattended) {
     await ask(
       platform === "ios"
         ? "Scan the QR code above with the iPhone's camera and tap the banner to open the dev app."
@@ -218,7 +277,14 @@ async function openLink(device: string, link: string): Promise<void> {
 }
 
 async function reopen(device: string): Promise<void> {
-  if (isOwner) {
+  if (isOwner && isUnattended && platform === "ios") {
+    systemTaps({ udid: device, team: TEAM }, [
+      { op: "quit", app: ID },
+      { op: "icon", name: "Nativium" },
+    ]);
+    return;
+  }
+  if (isOwner && !isUnattended) {
     await ask(
       "Close the dev app from the app switcher, then open it again from its icon.",
     );
@@ -445,6 +511,10 @@ try {
   const hub = controller;
   const lan = await until(async () => lanOrigin(output), 600);
   if (lan == null) throw new Error("nativium dev printed no phone address");
+  if (isOwner && isUnattended && platform === "ios")
+    systemTaps({ udid: device, team: TEAM }, [
+      { op: "alert", button: "Allow", optional: true, wait: 20 },
+    ]);
   const first = await until(
     async () => connected(hub, platform === "ios" && isOwner ? lan : LOCAL),
     600,

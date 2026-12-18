@@ -19,7 +19,6 @@ import { installActions, runFlow } from "./a11y-actions.ts";
 import {
   appTitle,
   appUrl,
-  freePort,
   iosContent,
   masked,
   runIosAppFlow,
@@ -48,6 +47,7 @@ import {
   startRunner,
   stopRunner,
 } from "./a11y-snapshot.ts";
+import { freePort } from "./device.ts";
 
 const CHROME = "com.android.chrome";
 const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";

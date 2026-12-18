@@ -1,6 +1,4 @@
-import type { ChildProcess } from "node:child_process";
 import type { Page } from "playwright-core";
-import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright-core";
 import { phone, PHONE_ARGS } from "#oracle/phone";
 import type { WptResult } from "../../packages/core/test/wasm-wpt.ts";
+import type { Dev } from "../device.ts";
 import { DEV_APP } from "../../packages/cli/src/hosts.ts";
 import {
   acceptCanvas,
@@ -41,23 +40,13 @@ import {
   webrtcBundle,
   webrtcPage,
 } from "../../packages/core/test/webrtc-wpt.ts";
-import { adbPath, emulator } from "../adb.ts";
+import { adb } from "../adb.ts";
+import { startDev, target } from "../device.ts";
 
-const serial =
-  process.env.ANDROID_SERIAL == null
-    ? undefined
-    : emulator(process.env.ANDROID_SERIAL);
-const device = process.env.SN_DEVICE;
-if (device == null || (serial == null && process.env.SN_SIMULATOR_UDID == null))
-  throw new Error(
-    "run this under heavy.ts with --device so that SN_DEVICE and ANDROID_SERIAL or SN_SIMULATOR_UDID name the device",
-  );
-const platform = serial == null ? "ios" : "android";
+const { platform, name: device, serial = "" } = target();
 const root = path.resolve(import.meta.dirname, "..", "..");
-const CLI = path.join(root, "packages/cli/src/cli.ts");
 const lab = path.join(root, "apps/lab");
 const PORT = platform === "ios" ? 5390 : 5391;
-const adb = adbPath();
 const CHROME = "com.android.chrome";
 const MEDIA = [
   "--use-fake-ui-for-media-stream",
@@ -66,50 +55,33 @@ const MEDIA = [
 const FLAGS = "/data/local/tmp/chrome-command-line";
 
 function shell(...args: Array<string>): string {
-  return execFileSync(adb, ["-s", serial ?? "", "shell", ...args], {
-    encoding: "utf8",
-  });
+  return adb(serial, ["shell", ...args]);
 }
 
-function drive(code: string, timeout = 0, command = "eval"): unknown {
-  const output = execFileSync(
-    process.execPath,
-    [CLI, "drive", command, code, "--on", device ?? "", "--port", String(PORT)],
-    { cwd: lab, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout },
-  );
-  return JSON.parse(output) as unknown;
+let dev: Dev | undefined;
+
+async function drive(
+  code: string,
+  timeout = 0,
+  op: "eval" | "autoplay" = "eval",
+): Promise<unknown> {
+  if (dev == null) throw new Error("the lab isn't running");
+  const run = dev.drive(op, op === "eval" ? [code] : []);
+  if (timeout === 0) return run;
+  const timer = async (): Promise<never> => {
+    await delay(timeout);
+    throw new Error(`the drive took longer than ${timeout} ms`);
+  };
+  return Promise.race([run, timer()]);
 }
 
-function call(
+async function call(
   fn: (...args: Array<string>) => unknown,
   ...args: Array<string>
-): unknown {
+): Promise<unknown> {
   return drive(
     `(${fn.toString()})(${args.map((arg) => JSON.stringify(arg)).join(", ")})`,
   );
-}
-
-async function server(): Promise<ChildProcess> {
-  const child = spawn(
-    process.execPath,
-    [CLI, "dev", platform, "--on", device ?? "", "--port", String(PORT)],
-    { cwd: lab, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  let output = "";
-  for (const stream of [child.stdout, child.stderr])
-    stream.on("data", (chunk: Uint8Array) => {
-      output += String(chunk);
-    });
-  const deadline = Date.now() + 600_000;
-  for (;;) {
-    if (child.exitCode != null) throw new Error(`dev exited:\n${output}`);
-    try {
-      if (drive("typeof RTCPeerConnection") === "function") return child;
-    } catch {}
-    if (Date.now() > deadline)
-      throw new Error(`the app didn't start:\n${output}`);
-    await delay(2000);
-  }
 }
 
 async function androidChrome(): Promise<{
@@ -120,17 +92,11 @@ async function androidChrome(): Promise<{
     `echo '_ --disable-fre --no-default-browser-check --no-first-run --disable-features=WebRtcHideLocalIpsWithMdns ${MEDIA.join(" ")}' > ${FLAGS}`,
   );
   shell("am", "set-debug-app", "--persistent", CHROME);
-  const forward = execFileSync(
-    adb,
-    [
-      "-s",
-      serial ?? "",
-      "forward",
-      "tcp:0",
-      "localabstract:chrome_devtools_remote",
-    ],
-    { encoding: "utf8" },
-  ).trim();
+  const forward = adb(serial, [
+    "forward",
+    "tcp:0",
+    "localabstract:chrome_devtools_remote",
+  ]).trim();
   shell("am", "force-stop", CHROME);
   const url = `http://localhost:${PORT}/@vite/client?peer=${Date.now()}`;
   shell(
@@ -160,13 +126,7 @@ async function androidChrome(): Promise<{
             shell("am", "force-stop", CHROME);
             shell("am", "clear-debug-app");
             shell("rm", "-f", FLAGS);
-            execFileSync(adb, [
-              "-s",
-              serial ?? "",
-              "forward",
-              "--remove",
-              `tcp:${forward}`,
-            ]);
+            adb(serial, ["forward", "--remove", `tcp:${forward}`]);
           },
         };
       await browser.close();
@@ -195,17 +155,13 @@ async function desktopChromium(): Promise<{
   return { page, close: async () => browser.close() };
 }
 
-execFileSync(
-  process.execPath,
-  [
-    path.join(root, "scripts", `build-dev-${platform}.ts`),
-    lab,
-    "--device",
-    device,
-  ],
-  { cwd: root, stdio: "inherit" },
-);
-const dev = await server();
+dev = await startDev(lab, {
+  launch: [platform],
+  on: device,
+  port: PORT,
+  ready: 'typeof RTCPeerConnection === "function"',
+  timeout: 600_000,
+});
 const results: Array<[string, boolean]> = [];
 const expected = { replies: ["ping:echo", [2, 4, 6]], state: "connected" };
 try {
@@ -214,9 +170,9 @@ try {
   try {
     let matched = 0;
     const wpt = await webrtcBrowser(PHONE_ARGS);
-    drive("__nativium.tracks.isFakeCapture = true");
-    drive("", 0, "autoplay");
-    drive("globalThis.__open = window.open; window.open = () => null");
+    await drive("__nativium.tracks.isFakeCapture = true");
+    await drive("", 0, "autoplay");
+    await drive("globalThis.__open = window.open; window.open = () => null");
     const files = [...WEBRTC_SUBSET, ...WEBRTC_ENCODED].filter((file) =>
       file.includes(process.env.SN_WPT_ONLY ?? ""),
     );
@@ -227,7 +183,7 @@ try {
       await page.close();
       let ours: WptResult = { status: "timeout", tests: [] };
       try {
-        ours = drive(bundle, 90_000) as WptResult;
+        ours = (await drive(bundle, 90_000)) as WptResult;
       } catch {}
       const differences = wptDifferences(ours, theirs).filter(
         (line) => !isKnownDifference(line),
@@ -236,15 +192,15 @@ try {
       else process.stdout.write(`${name}\n  ${differences.join("\n  ")}\n`);
     }
     await wpt.close();
-    drive("__nativium.tracks.isFakeCapture = false");
-    drive("window.open = globalThis.__open");
+    await drive("__nativium.tracks.isFakeCapture = false");
+    await drive("window.open = globalThis.__open");
     if (platform === "android")
       for (const permission of ["CAMERA", "RECORD_AUDIO"])
         shell("pm", "grant", DEV_APP, `android.permission.${permission}`);
-    const camera = call(
+    const camera = (await call(
       captureCamera,
       platform === "android" ? "ask" : "query",
-    ) as {
+    )) as {
       kinds: Array<string>;
       state: string;
       size?: Array<number>;
@@ -261,7 +217,7 @@ try {
         : camera.state === "prompt";
     results.push(["camera capture", isCamera]);
     if (platform === "android") {
-      const crop = call(cropCamera);
+      const crop = await call(cropCamera);
       process.stdout.write(`camera crop\n  ours ${JSON.stringify(crop)}\n`);
       results.push([
         "camera crop",
@@ -287,7 +243,7 @@ try {
       ["certificates", certificates],
       ["transports", transports],
     ] as Array<[string, () => Promise<unknown>]>) {
-      const ours = call(probe);
+      const ours = await call(probe);
       const theirs = await reference.page.evaluate(probe);
       const isSame = JSON.stringify(ours) === JSON.stringify(theirs);
       if (!isSame)
@@ -296,8 +252,11 @@ try {
         );
       results.push([name, isSame]);
     }
-    const remote = await peer.page.evaluate(answer, call(offer) as string);
-    const echoed = call(exchange, remote);
+    const remote = await peer.page.evaluate(
+      answer,
+      (await call(offer)) as string,
+    );
+    const echoed = await call(exchange, remote);
     const isEchoed = isDeepStrictEqual(echoed, expected);
     if (!isEchoed)
       process.stdout.write(
@@ -305,8 +264,11 @@ try {
       );
     results.push(["chromium peer", isEchoed]);
     const sent = await peer.page.evaluate(sendVideo);
-    await peer.page.evaluate(acceptVideo, call(receiveVideo, sent) as string);
-    const played = call(playVideo);
+    await peer.page.evaluate(
+      acceptVideo,
+      (await call(receiveVideo, sent)) as string,
+    );
+    const played = await call(playVideo);
     await peer.page.evaluate(stopVideo);
     const isPlayed = isDeepStrictEqual(played, {
       events: ["loadedmetadata", "playing"],
@@ -320,10 +282,10 @@ try {
         `video playback\n  ours ${JSON.stringify(played)}\n`,
       );
     results.push(["video playback", isPlayed]);
-    const captured = call(sendCanvas) as string;
-    call(acceptCanvas, await peer.page.evaluate(receiveVideo, captured));
+    const captured = (await call(sendCanvas)) as string;
+    await call(acceptCanvas, await peer.page.evaluate(receiveVideo, captured));
     const shown = await peer.page.evaluate(playVideo);
-    call(stopCanvas);
+    await call(stopCanvas);
     const isCaptured = isDeepStrictEqual(shown, {
       events: ["loadedmetadata", "playing"],
       size: [80, 60],
@@ -341,7 +303,7 @@ try {
     if (peer !== reference) await peer.close();
   }
 } finally {
-  dev.kill("SIGINT");
+  await dev.close();
 }
 for (const [name, isPassing] of results)
   process.stdout.write(`${isPassing ? "pass" : "FAIL"} ${device} ${name}\n`);

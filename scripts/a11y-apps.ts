@@ -1,7 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -56,14 +55,6 @@ export function safariRoot(title: string): (node: Snapshot) => boolean {
 
 export function appUrl(flow: AppFlow, port: number): string {
   return `http://localhost:${port}${flow.path ?? "/"}`;
-}
-
-export async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const bound = probe.address();
-  probe.close();
-  return typeof bound === "object" && bound != null ? bound.port : 0;
 }
 
 export function serveApp(

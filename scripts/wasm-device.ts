@@ -1,8 +1,7 @@
-import type { ChildProcess } from "node:child_process";
 import type { Page } from "playwright-core";
 import { DEV_APP } from "nativium/internal/hosts";
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -30,20 +29,12 @@ import {
   wptCases,
   wptDifferences,
 } from "#core-test/wasm-wpt";
-import { adbPath, emulator } from "./adb.ts";
+import type { Dev } from "./device.ts";
+import { adb as runAdb } from "./adb.ts";
+import { isEventually, startDev, target } from "./device.ts";
 import { simctl } from "./simctl.ts";
 
-const device = process.env.SN_DEVICE;
-const serial =
-  process.env.ANDROID_SERIAL == null
-    ? undefined
-    : emulator(process.env.ANDROID_SERIAL);
-const udid = process.env.SN_SIMULATOR_UDID;
-if (device == null || (serial == null && udid == null))
-  throw new Error(
-    "run this under heavy.ts with --device so that SN_DEVICE and ANDROID_SERIAL or SN_SIMULATOR_UDID name the device",
-  );
-const platform = serial == null ? "ios" : "android";
+const { platform, name: device, udid = "", serial = "" } = target();
 const root = path.resolve(import.meta.dirname, "..");
 const CLI = path.join(root, "packages/cli/src/cli.ts");
 const PORT = 5397;
@@ -93,82 +84,36 @@ function say(line: string): void {
   process.stdout.write(`${line}\n`);
 }
 
-function drive(app: string, code: string): unknown {
-  const output = execFileSync(
-    process.execPath,
-    [CLI, "drive", "eval", code, "--on", device ?? "", "--port", String(PORT)],
-    { cwd: app, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-  );
-  return JSON.parse(output) as unknown;
+async function drive(dev: Dev, code: string): Promise<unknown> {
+  return dev.drive("eval", [code]);
 }
 
-async function startServer(
-  app: string,
-  args = [platform, "--on", device ?? ""],
-): Promise<ChildProcess> {
-  const child = spawn(
-    process.execPath,
-    [CLI, "dev", ...args, "--port", String(PORT)],
-    { cwd: app, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  const output: Array<string> = [];
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`the dev server didn't start:\n${output.join("")}`));
-    }, 180_000);
-    for (const stream of [child.stdout, child.stderr])
-      stream.on("data", (chunk: Uint8Array) => {
-        output.push(String(chunk));
-        if (!output.join("").includes("Local:")) return;
-        if (!output.join("").includes(`:${PORT}/`)) {
-          reject(new Error(`the dev server couldn't listen on ${PORT}`));
-          return;
-        }
-        clearTimeout(timer);
-        resolve();
-      });
-    child.on("exit", (code) => {
-      clearTimeout(timer);
-      const error = `the dev server exited with ${code}:\n${output.join("")}`;
-      reject(new Error(error));
-      if (code !== 0 && code != null) say(error);
-    });
+async function start(app: string, isLaunched = true): Promise<Dev> {
+  return startDev(app, {
+    port: PORT,
+    ...(isLaunched && { launch: [platform], on: device }),
   });
-  return child;
 }
 
-async function connect(
-  app: string,
-  isIsolated: boolean,
-  server: ChildProcess,
-): Promise<void> {
+async function connect(dev: Dev, isIsolated: boolean): Promise<void> {
   let last = "";
-  for (let attempt = 0; attempt < 90; attempt++) {
-    if (server.exitCode != null)
-      throw new Error(`the dev server exited with ${server.exitCode}`);
+  const isReady = async (): Promise<boolean> => {
     try {
-      last = String(drive(app, "[typeof WebAssembly, crossOriginIsolated]"));
-      if (last === `object,${isIsolated}`) return;
+      last = String(
+        await drive(dev, "[typeof WebAssembly, crossOriginIsolated]"),
+      );
     } catch (error) {
       last = String(error);
+      throw error;
     }
-    await delay(1000);
-  }
-  throw new Error(
-    `WebAssembly${isIsolated ? " with cross-origin isolation" : ""} never showed up on ${device}: ${last}`,
-  );
+    return last === `object,${isIsolated}`;
+  };
+  if (!(await isEventually(isReady, 90_000)))
+    throw new Error(
+      `WebAssembly${isIsolated ? " with cross-origin isolation" : ""} never showed up on ${device}: ${last}`,
+    );
 }
 
-if (process.env.DEVAPP === "1")
-  execFileSync(
-    process.execPath,
-    [
-      path.join(root, "scripts", `build-dev-${platform}.ts`),
-      "--device",
-      device,
-    ],
-    { cwd: root, stdio: "inherit" },
-  );
 const browser = await chromium.launch();
 
 async function pass(app: string, isIsolated: boolean): Promise<number> {
@@ -182,9 +127,9 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
     }),
   );
   await page.goto("http://localhost/");
-  const server = await startServer(app);
+  const dev = await start(app);
   try {
-    await connect(app, isIsolated, server);
+    await connect(dev, isIsolated);
     for (const [name, { run, isolation }] of Object.entries(SCENARIOS)) {
       if (!isolation.includes(isIsolated)) continue;
       const label = isIsolated ? `${name} (isolated)` : name;
@@ -192,7 +137,7 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
       const expected: unknown = await page.evaluate(code);
       let actual: unknown;
       try {
-        actual = drive(app, code);
+        actual = await drive(dev, code);
       } catch (error) {
         actual = String(error);
       }
@@ -209,15 +154,15 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
       say(`  expected ${JSON.stringify(expected)}`);
       say(`  actual   ${JSON.stringify(actual)}`);
     }
-    if (!isIsolated) failures += await wpt(app, page);
+    if (!isIsolated) failures += await wpt(dev, page);
   } finally {
-    await stop(server);
+    await dev.close();
     await page.close();
   }
   return failures;
 }
 
-async function wpt(app: string, page: Page): Promise<number> {
+async function wpt(dev: Dev, page: Page): Promise<number> {
   if (!hasWpt()) {
     say("wpt skipped: set SN_WPT after pnpm wasm:wpt");
     return 0;
@@ -230,7 +175,7 @@ async function wpt(app: string, page: Page): Promise<number> {
     let differences: Array<string>;
     try {
       differences = wptDifferences(
-        drive(app, settled(bundle)) as WptResult,
+        (await drive(dev, settled(bundle))) as WptResult,
         expected,
       );
     } catch (error) {
@@ -244,17 +189,11 @@ async function wpt(app: string, page: Page): Promise<number> {
   return mismatches.length;
 }
 
-async function stop(server: ChildProcess): Promise<void> {
-  if (server.exitCode != null) return;
-  server.kill("SIGINT");
-  await new Promise((resolve) => server.once("exit", resolve));
-}
-
-async function packages(label: string, server: ChildProcess): Promise<number> {
+async function packages(label: string, dev: Dev): Promise<number> {
   let failures = 0;
   const page = await webPage(browser);
   try {
-    await connect(FIXTURE, true, server);
+    await connect(dev, true);
     const names = await page.evaluate(
       () => Reflect.get(globalThis, "wasmPackageNames") as Array<string>,
     );
@@ -264,7 +203,7 @@ async function packages(label: string, server: ChildProcess): Promise<number> {
       const started = Date.now();
       let actual: unknown;
       try {
-        actual = drive(FIXTURE, code);
+        actual = await drive(dev, code);
       } catch (error) {
         actual = String(error);
       }
@@ -283,10 +222,10 @@ async function packages(label: string, server: ChildProcess): Promise<number> {
       say(`  actual   ${JSON.stringify(actual)}`);
     }
     say(
-      `${label}bench ${JSON.stringify(drive(FIXTURE, settled("globalThis.wasmBench()")))}`,
+      `${label}bench ${JSON.stringify(await drive(dev, settled("globalThis.wasmBench()")))}`,
     );
   } finally {
-    await stop(server);
+    await dev.close();
     await page.close();
   }
   return failures;
@@ -314,30 +253,28 @@ async function release(): Promise<number> {
     { encoding: "utf8" },
   ).trim();
   try {
-    simctl(["terminate", udid ?? "", DEV_APP]);
+    simctl(["terminate", udid, DEV_APP]);
   } catch {}
-  simctl(["install", udid ?? "", bundle]);
-  const server = await startServer(FIXTURE, []);
+  simctl(["install", udid, bundle]);
+  const dev = await start(FIXTURE, false);
   simctl([
     "launch",
     "--terminate-running-process",
-    udid ?? "",
+    udid,
     id,
     "-nativiumServer",
     `http://localhost:${PORT}/`,
   ]);
   try {
-    return await packages("release ", server);
+    return await packages("release ", dev);
   } finally {
-    simctl(["terminate", udid ?? "", id]);
-    simctl(["uninstall", udid ?? "", id]);
+    simctl(["terminate", udid, id]);
+    simctl(["uninstall", udid, id]);
   }
 }
 
 function adb(...args: Array<string>): string {
-  return execFileSync(adbPath(), ["-s", serial ?? "", ...args], {
-    encoding: "utf8",
-  });
+  return runAdb(serial, args);
 }
 
 async function releaseAndroid(): Promise<number> {
@@ -357,7 +294,7 @@ async function releaseAndroid(): Promise<number> {
   if (id == null) throw new Error("no applicationId in the generated project");
   adb("shell", "am", "force-stop", DEV_APP);
   adb("install", "-r", path.join(dist, apk));
-  const server = await startServer(FIXTURE, []);
+  const dev = await start(FIXTURE, false);
   adb("reverse", `tcp:${PORT}`, `tcp:${PORT}`);
   const launch = (): string =>
     adb(
@@ -372,12 +309,12 @@ async function releaseAndroid(): Promise<number> {
       `http://localhost:${PORT}/`,
       "--es",
       "nativiumDevice",
-      device ?? "",
+      device,
     );
   launch();
   try {
-    const failures = await packages("release ", server);
-    const again = await startServer(FIXTURE, []);
+    const failures = await packages("release ", dev);
+    const again = await start(FIXTURE, false);
     launch();
     return failures + (await packages("release cached ", again));
   } finally {
@@ -425,11 +362,11 @@ async function webBench(open: (url: string) => void): Promise<string> {
 async function safari(): Promise<void> {
   try {
     say(
-      `safari bench ${await webBench((url) => simctl(["openurl", udid ?? "", url]))}`,
+      `safari bench ${await webBench((url) => simctl(["openurl", udid, url]))}`,
     );
   } finally {
     try {
-      simctl(["terminate", udid ?? "", "com.apple.mobilesafari"]);
+      simctl(["terminate", udid, "com.apple.mobilesafari"]);
     } catch {}
   }
 }
@@ -471,12 +408,7 @@ function clearCodeCache(): void {
     adb("shell", "run-as", DEV_APP, "rm", "-rf", "cache/nativium-units/wasm");
     return;
   }
-  const data = simctl([
-    "get_app_container",
-    udid ?? "",
-    DEV_APP,
-    "data",
-  ]).trim();
+  const data = simctl(["get_app_container", udid, DEV_APP, "data"]).trim();
   rmSync(path.join(data, "Library/Caches/nativium-units"), {
     recursive: true,
     force: true,
@@ -490,7 +422,7 @@ try {
     (await pass(isolated, true));
   clearCodeCache();
   failures +=
-    (await packages("", await startServer(FIXTURE))) +
+    (await packages("", await start(FIXTURE))) +
     (platform === "ios" ? await release() : await releaseAndroid());
   if (platform === "ios") await safari();
   else if (serial === "emulator-5584") await chrome();
@@ -498,5 +430,5 @@ try {
 } finally {
   rmSync(isolated, { recursive: true, force: true });
   await browser.close();
-  if (platform === "ios") simctl(["shutdown", udid ?? ""]);
+  if (platform === "ios") simctl(["shutdown", udid]);
 }

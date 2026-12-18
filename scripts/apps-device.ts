@@ -23,7 +23,8 @@ import { parseArgs, promisify } from "node:util";
 import { chromium } from "playwright-core";
 import { createLogger } from "vite";
 import { bundleApp } from "#cli/build";
-import { HeadlessHost } from "#core/dev/index";
+import { Controller, HeadlessHost } from "#core/dev/index";
+import { isOp } from "#core/dev/protocol";
 import { phone, PHONE_ARGS } from "#oracle/phone";
 import { Hub } from "#vite/hub";
 import { adbPath, emulator } from "./adb.ts";
@@ -120,15 +121,20 @@ function say(line: string): void {
   process.stdout.write(`${line}\n`);
 }
 
+const controllers = new Map<number, Promise<Controller>>();
+
 async function drive(port: number, args: Array<string>): Promise<string> {
+  const [op = "", ...rest] = args;
   try {
-    const { stdout } = await execFileAsync(
-      process.execPath,
-      [CLI, "drive", ...args, "--on", on, "--port", String(port)],
-      { cwd: root, encoding: "utf8", timeout: 60_000 },
-    );
-    return stdout.trim();
+    if (!isOp(op)) throw new Error(`unknown operation ${op}`);
+    const known = controllers.get(port);
+    const controller = known ?? Controller.connect(`http://localhost:${port}/`);
+    if (known == null) controllers.set(port, controller);
+    const connected = await controller;
+    const value = await connected.drive(op, rest, on);
+    return JSON.stringify(value, null, 2);
   } catch (error) {
+    controllers.delete(port);
     return String(error);
   }
 }
@@ -461,11 +467,22 @@ const APPS: Record<string, App> = {
     acts(["tap", ".actions button:last-child"], text(".count"), "1"),
   ]),
   todo: ladder("todo", "Todos", 5362, [
+    acts(
+      [
+        "eval",
+        'for (const button of document.querySelectorAll(".delete")) button.click()',
+      ],
+      text("li.empty"),
+      "Nothing to do yet.",
+    ),
     async (target) => {
       await target.act(["type", "input.new", "Milk"]);
       await target.act(["tap", "button.add"]);
       return isShowing(target, listsMilk("li"), "true");
     },
+    shows(text(".remaining"), "1 item left"),
+    acts(["tap", "li input"], text(".remaining"), "0 items left"),
+    acts(["tap", "button.delete"], text("li.empty"), "Nothing to do yet."),
   ]),
   feed: ladder("feed", "Feed", 5364, [
     shows('document.querySelectorAll("article.post").length > 0', "true"),

@@ -59,6 +59,7 @@ Work is ordered by a ladder of real apps, each running on iOS, Android, the web,
 - **Rung checkpoints only:** `pnpm lint` over the whole repo, `knip`, and a size report.
 - **No:** coverage thresholds, budgets, landing scripts, scheduled suites, or bisect bots. A benchmark runs only to decide an architecture question.
 - **Bugs outside the current rung** get one line in NOTES.md, not a fix.
+- **Device checks:** `pnpm device <suite...> [--on sn-ios,sn-android] [-- args]` leases each device through `scripts/heavy.ts`, runs the named suites in one lease, and prints one line per suite. Suites: a11y, apps, paint, selection, text, twins, wasm, webrtc, windows. A suite script starts its app through `startDev()` in `scripts/device.ts`, never through `pnpm nativium drive`.
 - **Commands written into the repo** (scripts, docs) use pnpm.
 - **Machines:** local first, headless, off the owner's screens. Simulators are named `sn-<purpose>`: `sn-ios` and `sn-ios-2` on the latest iOS, `sn-ios-26` on the minimum.
 - **Public text** never mentions the proof app by name or any private project.

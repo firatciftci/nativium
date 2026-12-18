@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-18: Unattended phone checks
+
+- `pnpm dev:check` and `pnpm push:check` take `--device <UDID or serial>` and `--unattended`. On an iPhone, every "Press Enter" step runs unattended through `scripts/system-taps.ts`. It drives a small XCUITest runner (`tools/system-taps`) that runs a list of steps in one `xcodebuild test-without-building` run: tap a labeled element in an app, tap a button in a system alert, press Home, quit an app, open an app from its Home Screen icon, or open a notification. For a phone, the runner is signed with the team. The QR code step on an iPhone opens the link with `devicectl device process launch --payload-url`. On Android, adb already did these steps. The passkey steps and the unplugged local network step stay with the owner. The check prints a line that says it skipped them, because they need the owner's account, a screen lock, and biometrics.
+- Android 17 blocks local network connections for apps that target API 37 unless the app holds `ACCESS_LOCAL_NETWORK` (a runtime permission in the Nearby devices group). Without it, the dev app's connection to the dev server's LAN address timed out after 10 s on every try, while `adb shell` could reach the same port. The dev app now declares the permission and asks for it when its server isn't localhost. An unattended `dev:check` grants it with `pm grant`. With that in place, `pnpm dev:check android --unattended` passes all 8 steps on the Pixel 6a. If a release app talks to a LAN address, it needs the same permission.
+- Prior art checked: Maestro and Detox answer system alerts through XCUITest's SpringBoard application, and devicectl's `process launch` takes `--payload-url` to open a URL in the app it launches.
+
 ### 2026-12-18: One device library for the device scripts
 
 - `scripts/device.ts` holds what every device script used to write for itself: `target()` reads the device that `heavy.ts --device` leased, `startDev()` starts `nativium dev` on a free port and returns a `drive()` that talks to the hub over one WebSocket, and `screenshot()`, `freePort()`, and `isEventually()` cover the rest. Before, the scripts started `pnpm nativium drive` once per call. On the headless host that costs 335 ms per call, against 1.5 ms over the hub connection. The scripts also poll through drive in loops.

@@ -53,7 +53,7 @@ export function screenshot(device: Target): Buffer {
   }
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const probe = createServer();
   await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
   const bound = probe.address();

@@ -1,7 +1,6 @@
-import type { ChildProcess } from "node:child_process";
 import type { Server } from "node:http";
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -11,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { runXcode, xcodeCache } from "#cli/hosts";
 import { auditCases, twinCases as twinOnly } from "#twins/cases";
 import type { Snapshot } from "./a11y-snapshot.ts";
+import type { Dev } from "./device.ts";
 import { jdk } from "./a11y-actions.ts";
 import {
   adb,
@@ -21,7 +21,6 @@ import {
   findNode,
   iosEntries,
   openSafari,
-  output,
   root,
   runningDevApp,
   simulator,
@@ -30,6 +29,7 @@ import {
   stopRunner,
 } from "./a11y-snapshot.ts";
 import { adbPath } from "./adb.ts";
+import { isEventually, LAB_READY, startDev } from "./device.ts";
 import { simctl } from "./simctl.ts";
 
 type Side = "twin" | "browser" | "ours";
@@ -54,6 +54,7 @@ const names = Object.keys(twinCases).filter(
   (name) => only.length === 0 || only.includes(name),
 );
 const server = new SnapshotServer();
+let lab: Dev | undefined;
 const logs = path.join(tmpdir(), "nativium-ui-twins", device);
 mkdirSync(logs, { recursive: true });
 
@@ -357,20 +358,9 @@ function openBrowser(name: string): void {
     );
 }
 
-function drive(script: string): string {
-  return output("pnpm", [
-    "--dir",
-    LAB,
-    "nativium",
-    "drive",
-    "eval",
-    "--on",
-    platform === "ios" ? device : (process.env.SN_DEVICE ?? device),
-    "--port",
-    String(PORT),
-    "--",
-    script,
-  ]);
+async function drive(script: string): Promise<string> {
+  if (lab == null) throw new Error("the lab isn't running");
+  return String(await lab.drive("eval", [script]));
 }
 
 const INSETS = `(() => {
@@ -395,58 +385,19 @@ function show(name: string): string {
 })()`;
 }
 
-async function startLab(): Promise<ChildProcess> {
-  execFileSync(
-    "node",
-    [
-      path.join(root, `scripts/build-dev-${platform}.ts`),
-      "--device",
-      platform === "ios" ? device : (process.env.SN_DEVICE ?? ""),
-      LAB,
-    ],
-    { stdio: "inherit" },
-  );
-  const dev = spawn(
-    process.execPath,
-    [
-      path.join(root, "packages/cli/src/cli.ts"),
-      "dev",
-      platform,
-      "--on",
-      platform === "ios" ? device : (process.env.SN_DEVICE ?? device),
-      "--port",
-      String(PORT),
-    ],
-    { cwd: LAB, stdio: ["ignore", "inherit", "inherit"], detached: true },
-  );
-  const deadline = Date.now() + 600_000;
-  for (;;) {
-    await delay(3000);
-    if (dev.exitCode != null) throw new Error("the lab dev server exited");
-    try {
-      await reload();
-      return dev;
-    } catch (error) {
-      if (Date.now() > deadline) throw error;
-    }
-  }
-}
-
 async function reload(): Promise<void> {
   try {
-    drive("location.reload()");
+    await drive("location.reload()");
   } catch {}
-  const deadline = Date.now() + 60_000;
-  for (;;) {
-    await delay(2000);
-    try {
-      drive("document.readyState");
-      await delay(5000);
-      return;
-    } catch (error) {
-      if (Date.now() > deadline) throw error;
-    }
-  }
+  await delay(1000);
+  if (
+    !(await isEventually(
+      async () => (await drive(LAB_READY)) === "true",
+      60_000,
+    ))
+  )
+    throw new Error("the lab didn't render again after a reload");
+  await delay(5000);
 }
 
 async function dismissSafariIntro(): Promise<void> {
@@ -468,7 +419,6 @@ if (hasTwins) buildTwin();
 await server.start();
 const pages = await servePages();
 const runner = platform === "ios" ? startRunner(device, server) : null;
-let dev: ChildProcess | null = null;
 let differences = 0;
 try {
   const references = new Map<
@@ -488,14 +438,19 @@ try {
       differences += 1;
     }
   }
-  dev = await startLab();
+  lab = await startDev(LAB, {
+    launch: [platform],
+    on: process.env.SN_DEVICE ?? device,
+    port: PORT,
+    ready: LAB_READY,
+  });
   for (const [name, side] of sides) {
     await reload();
-    drive(show(name));
+    await drive(show(name));
     const reference = references.get(name);
     if (reference == null) continue;
     const ours = await capture("ours", name);
-    const insets = drive(INSETS);
+    const insets = await drive(INSETS);
     const lines = diff(reference.entries, ours.entries);
     differences += lines.length;
     const share = differing(reference.screen, ours.screen);
@@ -509,9 +464,7 @@ try {
   server.close();
   pages.closeAllConnections();
   pages.close();
-  try {
-    if (dev?.pid != null) process.kill(-dev.pid);
-  } catch {}
+  await lab?.close();
   if (hasTwins) {
     if (platform === "ios") simctl(["uninstall", device, TWIN]);
     else adb(device, "uninstall", TWIN);

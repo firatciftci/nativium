@@ -1,6 +1,9 @@
 package dev.nativium.devapp
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -8,6 +11,7 @@ import android.util.Log
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import dev.nativium.AuthSessions
 import dev.nativium.Clients
 import dev.nativium.DevApi
@@ -35,11 +39,13 @@ class DevActivity : ComponentActivity() {
   private var failures = 0
   private var windows = 1
   private val panes = ArrayList<NativiumView>()
+  private val localNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     server = serverOf(intent) ?: remembered() ?: "http://localhost:5173".toHttpUrl()
     remember(server)
+    askForLocalNetwork()
     DeviceName.take(intent)
     windows = intent.getIntExtra(WINDOWS_KEY, 1)
     load(null)
@@ -52,6 +58,7 @@ class DevActivity : ComponentActivity() {
     DeviceName.take(intent)
     server = next
     remember(next)
+    askForLocalNetwork()
     prerenders.active?.let(::discard)
     prerenders.active = null
     failures = 0
@@ -62,6 +69,12 @@ class DevActivity : ComponentActivity() {
     val link = intent.data?.takeIf { it.scheme == "nativium-dev" && it.host == "connect" }
     val value = link?.getQueryParameter("url") ?: intent.getStringExtra("nativiumServer")
     return value?.toHttpUrlOrNull()?.takeIf { it.scheme == "http" || it.scheme == "https" }
+  }
+
+  private fun askForLocalNetwork() {
+    if (Build.VERSION.SDK_INT < 37 || server.host == "localhost" || server.host == "127.0.0.1") return
+    if (checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) return
+    localNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
   }
 
   private fun remembered(): HttpUrl? = getPreferences(MODE_PRIVATE).getString(SERVER_KEY, null)?.toHttpUrlOrNull()

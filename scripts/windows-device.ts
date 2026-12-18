@@ -1,71 +1,21 @@
-import type { ChildProcess } from "node:child_process";
 import { DEV_APP } from "nativium/internal/hosts";
-import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
-import { setTimeout as delay } from "node:timers/promises";
 import { devShell } from "#cli/build";
-import { Controller } from "#core/dev/index";
-import { adbPath, emulator } from "./adb.ts";
+import { adb as runAdb } from "./adb.ts";
+import { isEventually, startDev, target } from "./device.ts";
 import { simctl } from "./simctl.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const app = path.join(root, "apps/counter");
-const CLI = path.join(root, "packages/cli/src/cli.ts");
-const device = process.env.SN_DEVICE;
-const udid = process.env.SN_SIMULATOR_UDID;
-if (device == null || (udid == null && process.env.ANDROID_SERIAL == null))
-  throw new Error(
-    "run this under heavy.ts with --device so that SN_DEVICE and ANDROID_SERIAL or SN_SIMULATOR_UDID name the device",
-  );
 const PORT = 5391;
-const serial =
-  process.env.ANDROID_SERIAL == null
-    ? undefined
-    : emulator(process.env.ANDROID_SERIAL);
-const platform = serial == null ? "ios" : "android";
+const { platform, name: device, udid = "", serial = "" } = target();
 const url = `http://localhost:${PORT}/`;
 const first = `${device} 1`;
 const second = `${device} 2`;
 
 function adb(...args: Array<string>): string {
-  return execFileSync(adbPath(), ["-s", serial ?? "", ...args], {
-    encoding: "utf8",
-  });
-}
-
-async function serve(): Promise<ChildProcess> {
-  const child = spawn(
-    process.execPath,
-    [CLI, "dev", platform, "--on", device ?? "", "--port", String(PORT)],
-    { cwd: app, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  const output: Array<string> = [];
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`the dev server didn't start:\n${output.join("")}`));
-    }, 900_000);
-    for (const stream of [child.stdout, child.stderr])
-      stream.on("data", (chunk: Uint8Array) => {
-        output.push(String(chunk));
-        process.stderr.write(chunk);
-        const text = output.join("");
-        if (!/Local:\s+http:\/\/[^\s:]+:\d+\//.test(text)) return;
-        clearTimeout(timer);
-        if (text.includes(`:${PORT}/`)) resolve();
-        else
-          reject(
-            new Error(`the dev server didn't take port ${PORT}:\n${text}`),
-          );
-      });
-    child.on("exit", (code) => {
-      clearTimeout(timer);
-      reject(
-        new Error(`the dev server exited with ${code}:\n${output.join("")}`),
-      );
-    });
-  });
-  return child;
+  return runAdb(serial, args);
 }
 
 async function launchWindows(id: string): Promise<void> {
@@ -73,7 +23,7 @@ async function launchWindows(id: string): Promise<void> {
     simctl([
       "launch",
       "--terminate-running-process",
-      udid ?? "",
+      udid,
       id,
       "-nativiumServer",
       url,
@@ -97,53 +47,17 @@ async function launchWindows(id: string): Promise<void> {
     url,
     "--es",
     "nativiumDevice",
-    device ?? "",
+    device,
     "--ei",
     "nativiumWindows",
     "2",
   );
 }
 
-async function isEventually(
-  isDone: () => Promise<boolean>,
-  timeout = 120_000,
-): Promise<boolean> {
-  const started = Date.now();
-  while (Date.now() - started < timeout) {
-    try {
-      if (await isDone()) return true;
-    } catch {}
-    await delay(250);
-  }
-  return false;
-}
-
-execFileSync(
-  process.execPath,
-  [path.join(root, "scripts", `build-dev-${platform}.ts`), "--device", device],
-  { stdio: "inherit" },
-);
 const results: Array<[string, boolean]> = [];
-const server = await serve();
-let controller: Controller;
-try {
-  controller = await Controller.connect(url);
-} catch (error) {
-  server.kill("SIGINT");
-  throw error;
-}
-async function closing(): Promise<never> {
-  await controller.closed();
-  throw new Error("the dev server closed its connection");
-}
-const closed = closing();
-const drive = async (
-  op: "eval" | "tap",
-  args: Array<string>,
-  on: string,
-): Promise<unknown> => Promise.race([controller.drive(op, args, on), closed]);
+const dev = await startDev(app, { launch: [platform], on: device, port: PORT });
 const evaluate = async (on: string, code: string): Promise<unknown> =>
-  drive("eval", [code], on);
+  dev.drive("eval", [code], on);
 const check = (name: string, isPassing: boolean): void => {
   results.push([name, isPassing]);
   process.stdout.write(`${isPassing ? "ok" : "FAILED"} ${name}\n`);
@@ -217,9 +131,9 @@ try {
     ),
   );
 
-  await drive("tap", [".plus"], first);
-  await drive("tap", [".plus"], first);
-  await drive("tap", [".plus"], second);
+  await dev.drive("tap", [".plus"], first);
+  await dev.drive("tap", [".plus"], first);
+  await dev.drive("tap", [".plus"], second);
   check(
     "taps reach only their window",
     await isEventually(
@@ -252,11 +166,10 @@ try {
       Number(await evaluate(second, MEASURE)) > 0,
   );
 } finally {
-  controller.close();
-  server.kill("SIGINT");
+  await dev.close();
   if (platform === "ios") {
     try {
-      simctl(["terminate", udid ?? "", id]);
+      simctl(["terminate", udid, id]);
     } catch {}
   } else {
     adb("shell", "am", "force-stop", id);

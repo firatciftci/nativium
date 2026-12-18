@@ -1,5 +1,3 @@
-import type { ChildProcess } from "node:child_process";
-import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -12,19 +10,12 @@ import {
   flowLogger,
 } from "#oracle/a11y-pages";
 import type { FlowReference, Reference, Snapshot } from "./a11y-snapshot.ts";
+import type { Dev } from "./device.ts";
 import { installActions, runFlow } from "./a11y-actions.ts";
-import {
-  freePort,
-  masked,
-  readAppFlows,
-  runIosAppFlow,
-  serveApp,
-  stopApp,
-} from "./a11y-apps.ts";
+import { masked, readAppFlows, runIosAppFlow } from "./a11y-apps.ts";
 import {
   adb,
   androidEntries,
-  cli,
   diff,
   dump,
   emulator,
@@ -32,7 +23,6 @@ import {
   flowFile,
   idleEvents,
   iosEntries,
-  output,
   referenceFile,
   root,
   runningDevApp,
@@ -42,6 +32,7 @@ import {
   startRunner,
   stopRunner,
 } from "./a11y-snapshot.ts";
+import { startDev } from "./device.ts";
 
 const app = path.join(root, "frameworks/lit");
 const platform = process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
@@ -248,22 +239,11 @@ const accepted = new Set<string>(
     : [...CHROME_KNOWN, ...CHROME_TOLERATED],
 );
 
-const port = await freePort();
+let lab: Dev | undefined;
 
-function drive(script: string, at = port, folder = app): string {
-  return output("pnpm", [
-    "--dir",
-    folder,
-    "nativium",
-    "drive",
-    "eval",
-    "--on",
-    platform,
-    "--port",
-    String(at),
-    "--",
-    script,
-  ]);
+async function drive(script: string, dev = lab): Promise<void> {
+  if (dev == null) throw new Error("no dev server is running");
+  await dev.drive("eval", [script]);
 }
 
 type ReaderTable = {
@@ -276,19 +256,9 @@ type ReaderTable = {
   columnHeaders: Array<Array<string>>;
 };
 
-function reader(): Array<ReaderTable> {
-  const text = output("pnpm", [
-    "--dir",
-    app,
-    "nativium",
-    "drive",
-    "reader",
-    "--on",
-    platform,
-    "--port",
-    String(port),
-  ]);
-  const tree = JSON.parse(text) as {
+async function reader(): Promise<Array<ReaderTable>> {
+  if (lab == null) throw new Error("no dev server is running");
+  const tree = (await lab.drive("reader")) as {
     containers: Array<{ tables?: Array<ReaderTable> }>;
   };
   return tree.containers.flatMap((container) => container.tables ?? []);
@@ -365,47 +335,7 @@ const flowReference =
   flowNames.length > 0
     ? (JSON.parse(readFileSync(flowFile(platform), "utf8")) as FlowReference)
     : null;
-function buildDev(folder: string): void {
-  execFileSync(
-    "node",
-    [
-      path.join(root, `scripts/build-dev-${platform}.ts`),
-      "--device",
-      platform === "ios" ? device : (process.env.SN_DEVICE ?? ""),
-      folder,
-    ],
-    { stdio: "inherit" },
-  );
-}
-
-async function waitForDrive(
-  at: number,
-  folder: string,
-  server: ChildProcess,
-): Promise<void> {
-  const deadline = Date.now() + 600_000;
-  for (;;) {
-    await delay(3000);
-    if (server.exitCode != null || server.signalCode != null)
-      throw new Error(`the dev server for ${folder} exited`);
-    try {
-      drive("1", at, folder);
-      return;
-    } catch (error) {
-      if (Date.now() > deadline) throw error;
-    }
-  }
-}
-
 const isLabUsed = names.length + flowNames.length + tableNames.length > 0;
-if (isLabUsed) buildDev(app);
-const dev = isLabUsed
-  ? spawn(
-      process.execPath,
-      [cli, "dev", platform, "--on", device, "--port", String(port)],
-      { cwd: app, stdio: ["ignore", "inherit", "inherit"], detached: true },
-    )
-  : null;
 const server = new SnapshotServer();
 await server.start();
 const runner = platform === "ios" ? startRunner(device, server) : null;
@@ -431,10 +361,16 @@ async function capture(name: string, previous: string): Promise<Array<string>> {
   return actual;
 }
 try {
-  if (dev != null) await waitForDrive(port, app, dev);
+  if (isLabUsed)
+    lab = await startDev(app, {
+      launch: [platform],
+      on: device,
+      ready: "true",
+      timeout: 600_000,
+    });
   let previous = "";
   for (const name of names) {
-    drive(
+    await drive(
       show(
         name,
         a11yFlows[name] == null
@@ -469,7 +405,7 @@ try {
     installActions(device);
   }
   for (const name of flowNames) {
-    drive(show(name, flowLogger(server.logUrl(name))));
+    await drive(show(name, flowLogger(server.logUrl(name))));
     const actual = await runFlow(
       device,
       server,
@@ -487,21 +423,17 @@ try {
   }
   const tableReference = readTables();
   for (const name of tableNames) {
-    drive(show(name));
+    await drive(show(name));
     await delay(1500);
-    const lines = diff(tableReference[name] ?? [], tableLines(reader()));
+    const lines = diff(tableReference[name] ?? [], tableLines(await reader()));
     differences += lines.length;
     process.stdout.write(
       `tables ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
   }
-  if (dev != null && appNames.length > 0) stopApp(dev);
+  if (appNames.length > 0) await lab?.close();
   const appReference = readAppFlows(platform);
-  const running: { key: string; server: ChildProcess | null; port: number } = {
-    key: "",
-    server: null,
-    port: 0,
-  };
+  const running: { key: string; dev?: Dev } = { key: "" };
   try {
     for (const name of appNames) {
       const flow = appFlows[name];
@@ -509,21 +441,20 @@ try {
       const folder = path.join(root, flow.app);
       const key = `${flow.app} ${JSON.stringify(flow.env ?? {})}`;
       if (running.key !== key) {
-        if (running.server != null) stopApp(running.server);
-        buildDev(folder);
+        await running.dev?.close();
         running.key = key;
-        running.port = await freePort();
-        running.server = serveApp(flow, running.port, [
-          platform,
-          "--on",
-          device,
-        ]);
-        await waitForDrive(running.port, folder, running.server);
+        running.dev = await startDev(folder, {
+          launch: [platform],
+          on: device,
+          env: flow.env ?? {},
+          ready: "true",
+          timeout: 600_000,
+        });
         await delay(3000);
       }
       const { hash } = new URL(flow.path ?? "/", "http://localhost");
       if (hash !== "")
-        drive(`location.hash = ${JSON.stringify(hash)}`, running.port, folder);
+        await drive(`location.hash = ${JSON.stringify(hash)}`, running.dev);
       const actual =
         platform === "ios"
           ? await runIosAppFlow(
@@ -544,14 +475,12 @@ try {
       );
     }
   } finally {
-    if (running.server != null) stopApp(running.server);
+    await running.dev?.close();
   }
 } finally {
   if (runner != null) await stopRunner(runner, server);
   server.close();
-  try {
-    if (dev?.pid != null) process.kill(-dev.pid);
-  } catch {}
+  await lab?.close();
 }
 process.stdout.write(
   `${names.length} pages against ${reference.browser} on ${reference.os}, ${differences} differences\n`,

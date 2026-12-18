@@ -14,6 +14,8 @@ import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import type { Step } from "../../scripts/system-taps.ts";
 import { runXcode } from "../../packages/cli/src/hosts.ts";
 import {
   adbPath,
@@ -21,6 +23,7 @@ import {
   emulator as guard,
   adb as guardedAdb,
 } from "../../scripts/adb.ts";
+import { systemTaps } from "../../scripts/system-taps.ts";
 import { FOLDER, ID, ORIGIN, pushFile, TEAM } from "./kit.ts";
 
 const HERE = import.meta.dirname;
@@ -47,6 +50,13 @@ type Status = {
 type Message = { title: string; body: string; tag: string; image?: string };
 
 const results: Array<[string, boolean, string]> = [];
+const { values: flags, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    unattended: { type: "boolean", default: false },
+    device: { type: "string" },
+  },
+});
 
 function report(step: string, isOk: boolean, detail = ""): void {
   results.push([step, isOk, detail]);
@@ -87,6 +97,19 @@ async function ask(question: string): Promise<string> {
   const answer = await lines.question(`\n>>> ${question}\n`);
   lines.close();
   return answer;
+}
+
+async function act(
+  udid: string,
+  question: string,
+  steps: Array<Step>,
+): Promise<void> {
+  if (flags.unattended) systemTaps({ udid, team: TEAM }, steps);
+  else await ask(question);
+}
+
+function skipPasskeys(reason: string): void {
+  process.stdout.write(`skip passkeys: ${reason}\n`);
 }
 
 async function until<T>(
@@ -287,7 +310,7 @@ async function ios(): Promise<void> {
       privateKey: readFileSync(key.file, "utf8"),
     },
   };
-  const udid = iphone();
+  const udid = flags.device ?? iphone();
   const app = buildIos(true);
   const executable = run(
     "plutil",
@@ -313,8 +336,13 @@ async function ios(): Promise<void> {
     "--terminate-existing",
     ID,
   ]);
-  await ask(
+  await act(
+    udid,
     'On the iPhone, tap "Allow notifications" in Push Check, then tap Allow. Press Enter here when you have.',
+    [
+      { op: "tap", app: ID, label: "Allow notifications" },
+      { op: "alert", button: "Allow" },
+    ],
   );
   const seen: { status: Status | null } = { status: null };
   const subscribed = await until(() => {
@@ -333,16 +361,20 @@ async function ios(): Promise<void> {
   );
   if (subscribed == null) return;
 
-  await ask(
+  await act(
+    udid,
     "Go to the Home Screen, leaving Push Check in the background. Press Enter here when you have.",
+    [{ op: "home" }],
   );
   report(
     "background push sent",
     true,
     await send(subscribed, MESSAGES.background, apns),
   );
-  await ask(
+  await act(
+    udid,
     "Swipe Push Check away in the app switcher so that it quits. Press Enter here when you have.",
+    [{ op: "quit", app: ID }],
   );
   report(
     "push after quit sent",
@@ -362,8 +394,10 @@ async function ios(): Promise<void> {
       ? "the extension recorded nothing"
       : `${(peak / 1_048_576).toFixed(1)} MB, at most 20 MB allowed`,
   );
-  await ask(
+  await act(
+    udid,
     "Three notifications should be on the iPhone, the last one with an image. Open Push Check from its icon (leave the notifications there). Press Enter here when it's open.",
+    [{ op: "icon", name: "Push Check" }],
   );
   const shown = await until(() => {
     const status = phoneStatus(udid);
@@ -379,6 +413,21 @@ async function ios(): Promise<void> {
     ) === true,
   );
 
+  if (flags.unattended)
+    skipPasskeys(
+      "creating, signing in with, and autofilling a passkey need the owner's Apple account and Face ID",
+    );
+  else await passkeys(udid);
+
+  await act(
+    udid,
+    'Tap "Start the sync check", then go to the Home Screen (don\'t quit the app). Press Enter here when you have.',
+    [{ op: "tap", app: ID, label: "Start the sync check" }, { op: "home" }],
+  );
+  await syncCheck(udid, executable);
+}
+
+async function passkeys(udid: string): Promise<void> {
   await ask(
     'Tap "Create a passkey" and confirm with Face ID or your passcode. Press Enter here when you have.',
   );
@@ -403,10 +452,9 @@ async function ios(): Promise<void> {
     return passkey?.autofilled != null ? passkey : null;
   }, 60);
   report("passkey autofill", filled?.autofilled === true, filled?.error ?? "");
+}
 
-  await ask(
-    'Tap "Start the sync check", then go to the Home Screen (don\'t quit the app). Press Enter here when you have.',
-  );
+async function syncCheck(udid: string, executable: string): Promise<void> {
   process.stdout.write(
     "Waiting 5 minutes for the sync's retry to come due...\n",
   );
@@ -448,7 +496,7 @@ function adb(serial: string, args: Array<string>): string {
 }
 
 function device(): { serial: string; isPhone: boolean } {
-  const chosen = process.env.ANDROID_SERIAL;
+  const chosen = flags.device ?? process.env.ANDROID_SERIAL;
   if (chosen != null)
     return { serial: guard(chosen), isPhone: !chosen.startsWith("emulator-") };
   const phones = devices().filter((serial) => !serial.startsWith("emulator-"));
@@ -654,6 +702,12 @@ async function android(): Promise<void> {
         : null;
     }, 45);
     report("image push shown with its picture", hasPicture != null);
+    if (isPhone && flags.unattended) {
+      skipPasskeys(
+        "creating, signing in with, and autofilling a passkey need the owner's Google account and screen lock",
+      );
+      return;
+    }
     const accounts = adb(serial, ["shell", "dumpsys", "account"]);
     const hasAccount = accounts.includes("type=com.google");
     report(
@@ -733,9 +787,11 @@ async function android(): Promise<void> {
 }
 
 async function main(): Promise<number> {
-  const platform = process.argv[2];
+  const [platform] = positionals;
   if (platform !== "ios" && platform !== "android") {
-    process.stderr.write("usage: pnpm push:check <ios|android>\n");
+    process.stderr.write(
+      "usage: pnpm push:check <ios|android> [--device <udid or serial>] [--unattended]\n",
+    );
     return 2;
   }
   process.stdout.write(
