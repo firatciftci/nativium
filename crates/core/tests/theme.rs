@@ -88,6 +88,8 @@ impl Page {
                     dark,
                     hover: false,
                     coarse_pointer: true,
+                    any_hover: false,
+                    any_fine_pointer: false,
                     reduced_motion: false,
                     more_contrast: false,
                     reduced_transparency: false,

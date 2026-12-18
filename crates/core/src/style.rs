@@ -39,6 +39,8 @@ pub struct Env {
     pub dark: bool,
     pub hover: bool,
     pub coarse_pointer: bool,
+    pub any_hover: bool,
+    pub any_fine_pointer: bool,
     pub reduced_motion: bool,
     pub more_contrast: bool,
     pub reduced_transparency: bool,
@@ -85,6 +87,8 @@ impl Default for Env {
             dark: false,
             hover: false,
             coarse_pointer: true,
+            any_hover: false,
+            any_fine_pointer: false,
             reduced_motion: false,
             more_contrast: false,
             reduced_transparency: false,
@@ -107,7 +111,7 @@ impl Default for Env {
 
 impl Env {
     pub fn medium(&self) -> f32 {
-        16.0 * self.font_scale
+        (16.0 * self.font_scale).round()
     }
 }
 
@@ -5786,11 +5790,27 @@ fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
         ),
         "scripting" => (MediaValue::Ident("enabled"), false),
         "forced-colors" => (MediaValue::Ident("none"), false),
-        "hover" | "any-hover" => (
+        "hover" => (
             MediaValue::Ident(if env.hover { "hover" } else { "none" }),
             false,
         ),
-        "pointer" | "any-pointer" => (MediaValue::Ident(pointer), false),
+        "any-hover" => (
+            MediaValue::Ident(if env.hover || env.any_hover {
+                "hover"
+            } else {
+                "none"
+            }),
+            false,
+        ),
+        "pointer" => (MediaValue::Ident(pointer), false),
+        "any-pointer" => (
+            MediaValue::Ident(if env.coarse_pointer && env.any_fine_pointer {
+                "coarse fine"
+            } else {
+                pointer
+            }),
+            false,
+        ),
         "color-gamut" => (
             MediaValue::Ident(if env.profile == Profile::Ios {
                 "p3"
@@ -5851,7 +5871,8 @@ fn media_compare(actual: MediaValue, op: &str, value: MediaValue, name: &str) ->
             if let (Some(a), Some(b)) = (rank(a), rank(b)) {
                 return Some(op == "=" && b <= a);
             }
-            return (!b.is_empty()).then_some(op == "=" && !a.is_empty() && a == b);
+            return (!b.is_empty())
+                .then_some(op == "=" && !a.is_empty() && a.split(' ').any(|a| a == b));
         }
         (MediaValue::Length(a), MediaValue::Length(b))
         | (MediaValue::Ratio(a), MediaValue::Ratio(b))

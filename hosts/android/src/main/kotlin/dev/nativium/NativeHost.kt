@@ -128,9 +128,28 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     reducedMotion: Boolean,
     highContrast: Boolean,
     highDynamicRange: Boolean,
+    pointers: Pointers,
     safeArea: FloatArray,
     scale: Float,
-  ) = nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, highContrast, highDynamicRange, safeArea[0], safeArea[1], safeArea[2], safeArea[3], scale)
+  ) = nativeSetEnv(
+    handle,
+    width,
+    height,
+    fontScale,
+    dark,
+    reducedMotion,
+    highContrast,
+    highDynamicRange,
+    pointers.hover,
+    pointers.coarse,
+    pointers.anyHover,
+    pointers.anyFine,
+    safeArea[0],
+    safeArea[1],
+    safeArea[2],
+    safeArea[3],
+    scale,
+  )
 
   fun setSystemSheet(css: String) = nativeSetSystemSheet(handle, css)
 
@@ -641,6 +660,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     reducedMotion: Boolean,
     highContrast: Boolean,
     highDynamicRange: Boolean,
+    hover: Boolean,
+    coarse: Boolean,
+    anyHover: Boolean,
+    anyFine: Boolean,
     top: Float,
     right: Float,
     bottom: Float,

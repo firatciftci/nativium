@@ -110,18 +110,41 @@ function changedBox(a: Pixels, b: Pixels): Box | null {
   return box;
 }
 
+async function settled(): Promise<string> {
+  let last = await capture();
+  for (let attempt = 0; attempt < 60; attempt++) {
+    await page.waitForTimeout(50);
+    const next = await capture();
+    if (next === last) return next;
+    last = next;
+  }
+  throw new Error("the page never stopped changing");
+}
+
+async function highlighted(
+  before: string,
+  deadline: number,
+): Promise<string | null> {
+  let shown: string | null = null;
+  while (Date.now() < deadline) {
+    const shot = await capture();
+    if (shot !== before && shot === shown) return shot;
+    shown = shot === before ? null : shot;
+  }
+  return null;
+}
+
 async function chromium(point: { x: number; y: number }): Promise<Seen> {
-  const before = await capture();
+  const before = await settled();
   const tap = cdp.send("Input.synthesizeTapGesture", {
     x: point.x,
     y: point.y,
     duration: 700,
     gestureSourceType: "touch",
   });
-  await page.waitForTimeout(350);
-  const held = await capture();
+  const held = await highlighted(before, Date.now() + 650);
   await tap;
-  await page.waitForTimeout(400);
+  if (held == null) return null;
   const [a, b] = await decode([before, held]);
   if (a == null || b == null) return null;
   const box = changedBox(a, b);
@@ -232,5 +255,5 @@ describe("-webkit-tap-highlight-color", () => {
         : { ...result, nativium: result.chromium },
     );
     expect(results).toEqual(wanted);
-  }, 60_000);
+  }, 90_000);
 });

@@ -217,7 +217,20 @@ async function chromiumTargets(
     );
     await settle();
   }
-  return page.evaluate<Array<string>>(`(${anchorColors.toString()})()`);
+  return steadyColors();
+}
+
+async function steadyColors(): Promise<Array<string>> {
+  const read = async (): Promise<Array<string>> =>
+    page.evaluate<Array<string>>(`(${anchorColors.toString()})()`);
+  let last = await read();
+  for (let attempt = 0; attempt < 20; attempt++) {
+    await settle();
+    const next = await read();
+    if (next.join(",") === last.join(",")) return next;
+    last = next;
+  }
+  return last;
 }
 
 async function headlessTargets(

@@ -61,6 +61,8 @@ pub struct Viewport {
     pub reduced_transparency: Option<bool>,
     pub inverted_colors: Option<bool>,
     pub high_dynamic_range: Option<bool>,
+    pub any_hover: Option<bool>,
+    pub any_fine_pointer: Option<bool>,
     pub scale: Option<f64>,
     pub profile: Option<String>,
 }
@@ -309,6 +311,8 @@ impl Core {
             reduced_transparency: viewport.reduced_transparency.unwrap_or(false),
             inverted_colors: viewport.inverted_colors.unwrap_or(false),
             high_dynamic_range: viewport.high_dynamic_range.unwrap_or(false),
+            any_hover: viewport.any_hover.unwrap_or(false),
+            any_fine_pointer: viewport.any_fine_pointer.unwrap_or(false),
             scale: viewport.scale.unwrap_or(3.0) as f32,
             profile: if viewport.profile.as_deref() == Some("ios") {
                 Profile::Ios

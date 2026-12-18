@@ -20,7 +20,6 @@ type Shot = {
   width: number;
   probes: Array<Rect>;
   lacking: Array<[number, string]>;
-  tolerated: Array<Rect>;
   emulated: Array<[number, number, string]>;
   android: Array<[number, number, string]>;
   safari: Array<number>;
@@ -393,11 +392,6 @@ const ANDROID_TOLERATED = {
   ".svt": [40, "snapped moving snapshot"],
 };
 
-const TOLERATED_SHIFT = {
-  "#sn-paint .vmarks .lr li":
-    "the markers of the 15px vertical lists in probe 25 may sit 1 device pixel off on iOS, because Chromium's 15% ascent adjustment lets the override reach a 44 or 46 device-pixel ascent at 15px but not Safari's 45",
-};
-
 const SAFARI_METRICS = [
   ".lines",
   ".marks",
@@ -415,10 +409,9 @@ const MEASURE = `JSON.stringify({
   emulated: (() => { try { const gl = document.createElement("canvas").getContext("webgl"); const info = gl?.getExtension("WEBGL_debug_renderer_info"); return info != null && String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).includes("SwiftShader"); } catch { return false; } })() ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(EMULATOR_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, limit]) => [index, limit, "emulator GPU"])) : [],
   android: navigator.userAgent.includes("Android") ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(ANDROID_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, [limit, kind]]) => [index, limit, kind])) : [],
   safari: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(${JSON.stringify(SAFARI_METRICS.join(", "))}) ? [index] : []),
-  tolerated: [...document.querySelectorAll(${JSON.stringify(Object.keys(TOLERATED_SHIFT).join(", "))})].map((item) => { const r = item.getBoundingClientRect(); const top = item.parentElement.getBoundingClientRect().y; const end = item.querySelector("i").getBoundingClientRect().y; return { x: r.x, y: top, width: r.width, height: end - top }; }),
 })`;
 
-const withSafariMetrics = (dpr: number): string => String.raw`(() => {
+const WITH_SAFARI_METRICS = String.raw`(() => {
   const probes = [...document.querySelectorAll("#sn-paint .probe")];
   const sizes = new Set();
   for (const probe of probes.filter((element) => element.matches(${JSON.stringify(SAFARI_METRICS.join(", "))}))) {
@@ -430,14 +423,11 @@ const withSafariMetrics = (dpr: number): string => String.raw`(() => {
       element.style.fontFamily = "sn-safari-" + size;
     }
   }
-  const dpr = ${dpr};
   const faces = [...sizes].map((size) => {
     const [rawAscent, rawDescent] = [size * 1577 / 2048, size * 471 / 2048];
     const descent = Math.round(rawDescent);
-    const target = Math.round(rawAscent + Math.round((rawAscent + rawDescent) * 0.15)) * dpr;
-    let chromium = target;
-    while (chromium + Math.floor((chromium + descent * dpr) * 0.15 + 0.5) > target) chromium -= 1;
-    return "@font-face { font-family: sn-safari-" + size + "; src: local('Helvetica'); ascent-override: " + chromium / dpr / size * 100 + "%; descent-override: " + descent / size * 100 + "%; line-gap-override: 0%; }";
+    const ascent = Math.round(rawAscent + Math.round((rawAscent + rawDescent) * 0.15));
+    return "@font-face { font-family: sn-safari-" + size + "; src: local('Arial'); ascent-override: " + ascent / size * 100 + "%; descent-override: " + descent / size * 100 + "%; line-gap-override: 0%; }";
   });
   const sheet = document.createElement("style");
   sheet.textContent = faces.join("\n");
@@ -497,16 +487,10 @@ function wrongPixels(
   from: [number, number],
   to: [number, number],
   size: [number, number],
-  loose: Array<[number, number, number, number]> = [],
-): [number, number] {
-  const isDifferent = (
-    x: number,
-    y: number,
-    dx: number,
-    dy: number,
-  ): boolean => {
+): number {
+  const isDifferent = (x: number, y: number): boolean => {
     const i = ((from[1] + y) * a.width + from[0] + x) * 4;
-    const j = ((to[1] + y + dy) * b.width + to[0] + x + dx) * 4;
+    const j = ((to[1] + y) * b.width + to[0] + x) * 4;
     let difference = 0;
     for (const c of [0, 1, 2])
       difference = Math.max(
@@ -516,24 +500,9 @@ function wrongPixels(
     return difference > 96;
   };
   let wrong = 0;
-  let forgiven = 0;
   for (let y = 0; y < size[1]; y++)
-    for (let x = 0; x < size[0]; x++) {
-      if (!isDifferent(x, y, 0, 0)) continue;
-      const isLoose = loose.some(
-        ([left, top, right, bottom]) =>
-          x >= left && x < right && y >= top && y < bottom,
-      );
-      if (
-        isLoose &&
-        [-1, 0, 1].some((dx) =>
-          [-1, 0, 1].some((dy) => !isDifferent(x, y, dx, dy)),
-        )
-      )
-        forgiven++;
-      else wrong++;
-    }
-  return [wrong, forgiven];
+    for (let x = 0; x < size[0]; x++) if (isDifferent(x, y)) wrong++;
+  return wrong;
 }
 
 function compare(
@@ -542,7 +511,6 @@ function compare(
   wanted: Array<Rect>,
   got: Array<Rect>,
   dpr: number,
-  tolerated: Array<Rect> = [],
   emulated: Array<[number, number, string]> = [],
 ): Array<string> {
   const [ax, ay] = origin(a);
@@ -561,21 +529,12 @@ function compare(
     ];
     const left = device(rect.x - marker.x);
     const top = device(rect.y - marker.y);
-    const local = (value: number, from: number, start: number): number =>
-      Math.round((value - from) * dpr) - start;
-    const loose = tolerated.map((area): [number, number, number, number] => [
-      local(area.x, marker.x, left),
-      local(area.y, marker.y, top),
-      local(area.x + area.width, marker.x, left),
-      local(area.y + area.height, marker.y, top),
-    ]);
-    const [wrong, forgiven] = wrongPixels(
+    const wrong = wrongPixels(
       a,
       b,
       [ax + left, ay + top],
       [bx + device(other.x - gotMarker.x), by + device(other.y - gotMarker.y)],
       size,
-      loose,
     );
     const [, allowed, kind] = emulated.find(([at]) => at === index) ?? [
       index,
@@ -584,7 +543,7 @@ function compare(
     ];
     const excused = wrong <= allowed ? wrong : 0;
     out.push(
-      `probe ${index}: ${wrong - excused} wrong of ${size[0] * size[1]} device pixels${forgiven > 0 ? ` (${forgiven} within the tolerated shift)` : ""}${excused > 0 ? ` (${excused} within the ${kind} tolerance)` : ""}`,
+      `probe ${index}: ${wrong - excused} wrong of ${size[0] * size[1]} device pixels${excused > 0 ? ` (${excused} within the ${kind} tolerance)` : ""}`,
     );
   }
   return out;
@@ -705,7 +664,7 @@ async function oracle(
       hasTouch: true,
     });
     await page.goto(`${base}/oracle`);
-    if (hasSafariMetrics) await page.evaluate(withSafariMetrics(dpr));
+    if (hasSafariMetrics) await page.evaluate(WITH_SAFARI_METRICS);
     await delay(1000);
     const measured = JSON.parse(await page.evaluate<string>(MEASURE)) as Omit<
       Shot,
@@ -986,15 +945,10 @@ try {
   };
   const a = await settled(expected);
   const b = await decode(page, actual.png);
-  const lines = compare(
-    a,
-    b,
-    expected.probes,
-    actual.probes,
-    actual.dpr,
-    [],
-    [...expected.emulated, ...expected.android],
-  );
+  const lines = compare(a, b, expected.probes, actual.probes, actual.dpr, [
+    ...expected.emulated,
+    ...expected.android,
+  ]);
   if (fallback != null) {
     const chromium = compare(
       await settled(fallback),
@@ -1002,7 +956,6 @@ try {
       fallback.probes,
       actual.probes,
       actual.dpr,
-      [],
       expected.android,
     );
     for (const [index, reason] of expected.lacking)
@@ -1016,7 +969,6 @@ try {
       metrics.probes,
       actual.probes,
       actual.dpr,
-      metrics.tolerated,
     );
     for (const index of metrics.safari)
       lines[index] =

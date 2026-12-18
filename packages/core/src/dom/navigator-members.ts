@@ -209,9 +209,11 @@ export function keyboardGeometry(
   inset: number,
 ): void {
   const slot = keyboards.slot(virtualKeyboard);
+  const top = Math.ceil(height - inset - 1e-3);
+  const bottom = Math.floor(height + 1e-3);
   slot.rect =
     inset > 0
-      ? new DOMRect(0, height - inset, width, inset)
+      ? new DOMRect(0, top, Math.floor(width + 1e-3), bottom - top)
       : new DOMRect(0, 0, 0, 0);
   syncKeyboard(slot);
   const event = new Event("geometrychange");

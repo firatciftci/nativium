@@ -6,6 +6,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
+import android.hardware.input.InputManager
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -226,6 +227,15 @@ public class NativiumView @JvmOverloads public constructor(
       override fun onChange(selfChange: Boolean) {
         if (viewportWidth >= 0) updateEnv(viewportWidth, viewportHeight)
       }
+    }
+
+  private val inputDevices =
+    object : InputManager.InputDeviceListener {
+      override fun onInputDeviceAdded(deviceId: Int) = motionObserver.onChange(false)
+
+      override fun onInputDeviceRemoved(deviceId: Int) = motionObserver.onChange(false)
+
+      override fun onInputDeviceChanged(deviceId: Int) = motionObserver.onChange(false)
     }
 
   private var contrastListener: Any? = null
@@ -1356,6 +1366,7 @@ public class NativiumView @JvmOverloads public constructor(
       motionObserver,
     )
     context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(HIGH_TEXT_CONTRAST), false, motionObserver)
+    context.getSystemService(InputManager::class.java)?.registerInputDeviceListener(inputDevices, Handler(Looper.getMainLooper()))
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       val listener = UiModeManager.ContrastChangeListener { motionObserver.onChange(false) }
       context.getSystemService(UiModeManager::class.java)?.addContrastChangeListener(context.mainExecutor, listener)
@@ -1392,6 +1403,7 @@ public class NativiumView @JvmOverloads public constructor(
     accessibility.detach()
     removeOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.unregisterContentObserver(motionObserver)
+    context.getSystemService(InputManager::class.java)?.unregisterInputDeviceListener(inputDevices)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       (contrastListener as? UiModeManager.ContrastChangeListener)?.let {
         context.getSystemService(UiModeManager::class.java)?.removeContrastChangeListener(it)
@@ -1479,6 +1491,7 @@ public class NativiumView @JvmOverloads public constructor(
       reducedMotion,
       highContrast,
       display?.isHdr == true,
+      Pointers.of(configuration),
       safeArea,
       resources.displayMetrics.density,
     )

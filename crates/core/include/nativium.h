@@ -83,6 +83,8 @@ typedef struct {
   bool dark;
   bool hover;
   bool coarse_pointer;
+  bool any_hover;
+  bool any_fine_pointer;
   bool reduced_motion;
   bool more_contrast;
   bool reduced_transparency;

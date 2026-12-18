@@ -1,4 +1,5 @@
 import AVFoundation
+import GameController
 import OSLog
 import NativiumCore
 import NativiumEngine
@@ -187,6 +188,11 @@ final class Answer<Value>: @unchecked Sendable {
     addSubview(renderer.transitions.layer)
     addSubview(tapHighlightView)
     touches.onBegan = { [weak self] point in self?.pressed = self?.press(at: point) }
+    touches.onPencil = { [weak self] in
+      guard let self, !self.hasPencil else { return }
+      self.hasPencil = true
+      self.syncEnv()
+    }
     touches.onMoved = { [weak self] point in
       guard let self, let target = pressed else { return }
       move(target, to: point)
@@ -237,6 +243,8 @@ final class Answer<Value>: @unchecked Sendable {
       UIAccessibility.reduceTransparencyStatusDidChangeNotification,
       UIAccessibility.invertColorsStatusDidChangeNotification,
       AVPlayer.eligibleForHDRPlaybackDidChangeNotification,
+      .GCMouseDidConnect,
+      .GCMouseDidDisconnect,
     ] {
       center.addObserver(self, selector: #selector(accessibilityChanged), name: name, object: nil)
     }
@@ -261,6 +269,8 @@ final class Answer<Value>: @unchecked Sendable {
     else { return }
     _ = engine?.action(control.nodeID, name: "history", value: kind)
   }
+
+  private var hasPencil = false
 
   @objc private func accessibilityChanged() {
     syncEnv()
@@ -434,6 +444,8 @@ final class Answer<Value>: @unchecked Sendable {
       dark: traitCollection.userInterfaceStyle == .dark,
       hover: false,
       coarse_pointer: true,
+      any_hover: !GCMouse.mice().isEmpty,
+      any_fine_pointer: hasPencil || !GCMouse.mice().isEmpty,
       reduced_motion: reducedMotion ?? UIAccessibility.isReduceMotionEnabled,
       more_contrast: UIAccessibility.isDarkerSystemColorsEnabled,
       reduced_transparency: UIAccessibility.isReduceTransparencyEnabled,
@@ -1737,6 +1749,7 @@ final class ResizeGrip: UIView {
 final class TouchRecognizer: UIGestureRecognizer {
   var ignores: ((UITouch) -> Bool)?
   var onBegan: ((CGPoint) -> Void)?
+  var onPencil: (() -> Void)?
   var onEnded: ((CGPoint?) -> Void)?
   var onMoved: ((CGPoint) -> Void)?
   private var tracked: UITouch?
@@ -1749,6 +1762,7 @@ final class TouchRecognizer: UIGestureRecognizer {
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    if touches.contains(where: { $0.type == .pencil }) { onPencil?() }
     for touch in touches {
       if tracked == nil, !(touch.view is ResizeGrip), ignores?(touch) != true {
         tracked = touch
@@ -1798,7 +1812,8 @@ final class TouchRecognizer: UIGestureRecognizer {
 extension SnEnv {
   fileprivate func matches(_ other: SnEnv) -> Bool {
     width == other.width && height == other.height && font_scale == other.font_scale && dark == other.dark
-      && hover == other.hover && coarse_pointer == other.coarse_pointer && reduced_motion == other.reduced_motion
+      && hover == other.hover && coarse_pointer == other.coarse_pointer && any_hover == other.any_hover
+      && any_fine_pointer == other.any_fine_pointer && reduced_motion == other.reduced_motion
       && more_contrast == other.more_contrast && reduced_transparency == other.reduced_transparency
       && inverted_colors == other.inverted_colors && high_dynamic_range == other.high_dynamic_range
       && safe_area == other.safe_area && scale == other.scale

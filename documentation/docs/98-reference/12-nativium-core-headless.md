@@ -1519,6 +1519,8 @@ export type HeadlessViewport = {
   reducedTransparency?: boolean;
   invertedColors?: boolean;
   highDynamicRange?: boolean;
+  anyHover?: boolean;
+  anyFinePointer?: boolean;
   scale?: number;
 };
 ```

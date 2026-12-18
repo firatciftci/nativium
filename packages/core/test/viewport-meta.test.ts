@@ -186,6 +186,10 @@ it("overlays the keyboard with overlays-content or virtualKeyboard.overlaysConte
       overlaysContent: isOverlay,
       events: ["geometry"],
     });
+    app.keyboard(KEYBOARD + 0.6);
+    expect(measured.read()).toMatchObject({
+      keyboardRect: [0, 392, 390, KEYBOARD],
+    });
     app.keyboard(0);
     expect(measured.read()).toMatchObject({
       units: full(),

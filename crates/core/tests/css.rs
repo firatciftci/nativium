@@ -2002,6 +2002,43 @@ fn dynamic_range_and_inverted_colors_follow_the_display_and_smart_invert() {
 }
 
 #[test]
+fn any_pointer_and_any_hover_report_every_attached_input_while_the_primary_stays_touch() {
+    use nativium_core::style::media_matches;
+    let touch = Env::default();
+    let mouse = Env {
+        any_hover: true,
+        any_fine_pointer: true,
+        ..touch
+    };
+    let pencil = Env {
+        any_fine_pointer: true,
+        ..touch
+    };
+    let cases = [
+        ("(any-pointer: coarse)", &touch, true),
+        ("(any-pointer: fine)", &touch, false),
+        ("(any-hover: none)", &touch, true),
+        ("(any-hover)", &touch, false),
+        ("(pointer: coarse)", &mouse, true),
+        ("(pointer: fine)", &mouse, false),
+        ("(hover: none)", &mouse, true),
+        ("(hover)", &mouse, false),
+        ("(any-pointer: coarse)", &mouse, true),
+        ("(any-pointer: fine)", &mouse, true),
+        ("(any-pointer)", &mouse, true),
+        ("(any-hover: hover)", &mouse, true),
+        ("(any-hover: none)", &mouse, false),
+        ("(any-hover)", &mouse, true),
+        ("(any-pointer: fine)", &pencil, true),
+        ("(any-hover: hover)", &pencil, false),
+        ("(any-pointer: none)", &pencil, false),
+    ];
+    for (query, env, expected) in cases {
+        assert_eq!(media_matches(query, env), expected, "{query}");
+    }
+}
+
+#[test]
 fn media_features_match_chromium_on_a_phone() {
     use nativium_core::style::media_matches;
     let env = Env {
@@ -2559,6 +2596,8 @@ fn background_layers_fill_the_snapped_box_at_fractional_device_pixels() {
                 dark: false,
                 hover: false,
                 coarse_pointer: true,
+                any_hover: false,
+                any_fine_pointer: false,
                 reduced_motion: false,
                 more_contrast: false,
                 reduced_transparency: false,
@@ -2996,6 +3035,29 @@ fn apple_system_colors_resolve_on_ios_as_in_safari() {
     );
     assert_eq!(value(&mut android, light, "color"), "rgb(0, 0, 0)");
     assert_eq!(value(&mut android, supports, "width"), "384px");
+}
+
+#[test]
+fn medium_rounds_the_scaled_font_size_as_in_chrome() {
+    let mut b = Builder::new();
+    b.sheet("div { width: 1rem; } p { width: calc(env(preferred-text-scale) * 100px); }");
+    let div = b.element(BODY, "div", &[]);
+    let p = b.element(BODY, "p", &[]);
+    for (scale, rem, text) in [
+        (1.3, "21px", "130px"),
+        (1.15, "18px", "115px"),
+        (0.85, "14px", "85px"),
+    ] {
+        let mut core = profiled(
+            &b,
+            Env {
+                font_scale: scale,
+                ..Env::default()
+            },
+        );
+        assert_eq!(value(&mut core, div, "width"), rem);
+        assert_eq!(value(&mut core, p, "width"), text);
+    }
 }
 
 #[test]
