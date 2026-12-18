@@ -192,6 +192,23 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 rmSync(traces, { recursive: true, force: true });
 mkdirSync(traces, { recursive: true });
+const pnpmBin =
+  process.env.npm_execpath == null
+    ? undefined
+    : path.dirname(process.env.npm_execpath);
+for (const key of Object.keys(process.env))
+  if (
+    /^(?:npm_|pnpm_config_|PNPM_PACKAGE_NAME$|PNPM_SCRIPT_SRC_DIR$)/i.test(key)
+  )
+    Reflect.deleteProperty(process.env, key);
+process.env.PATH = (process.env.PATH ?? "")
+  .split(path.delimiter)
+  .filter(
+    (entry) =>
+      entry !== pnpmBin &&
+      !entry.endsWith(`${path.sep}node_modules${path.sep}.bin`),
+  )
+  .join(path.delimiter);
 const preload = `--import=${pathToFileURL(path.join(import.meta.dirname, "test-trace.ts")).href}`;
 process.env.NODE_OPTIONS =
   `${process.env.NODE_OPTIONS ?? ""} ${preload}`.trim();

@@ -242,3 +242,35 @@ it("checks a flag outside the repo", () => { expect(existsSync(${JSON.stringify(
     }
   },
 );
+
+it(
+  "runs tests outside the environment a pnpm script adds, so a test that needs it fails",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    writeFileSync(
+      path.join(root, "test/pnpm.test.ts"),
+      `import process from "node:process";
+import { expect, it } from "vitest";
+it("sees no pnpm script environment", () => {
+  expect(process.env.npm_execpath).toBeUndefined();
+  expect(process.env.npm_config_user_agent).toBeUndefined();
+  expect(process.env.PATH).not.toContain("node_modules/.bin");
+  expect(process.env.PATH).not.toContain("/pnpm-bin");
+});
+`,
+    );
+    const { status, output } = cache(root, store, {
+      npm_execpath: "/opt/pnpm-bin/pnpm.cjs",
+      npm_config_user_agent: "pnpm/12.23.0",
+      PATH: [
+        path.join(root, "node_modules", ".bin"),
+        "/opt/pnpm-bin",
+        process.env.PATH ?? "",
+      ].join(path.delimiter),
+    });
+    expect(output).not.toContain("test/pnpm.test.ts >");
+    expect(status).toBe(0);
+  },
+);

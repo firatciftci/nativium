@@ -22,6 +22,13 @@ export function packedCli(project: string): string {
   return path.join(project, "node_modules", "nativium", "src", "cli.js");
 }
 
+function pnpm(directory: string, args: Array<string>): void {
+  execFileSync("pnpm", ["--dir", directory, ...args], {
+    cwd: path.resolve(import.meta.dirname, ".."),
+    stdio: "ignore",
+  });
+}
+
 function scaffoldModule(project: string, module: string): void {
   execFileSync(
     process.execPath,
@@ -39,10 +46,7 @@ function addModules(directory: string, project: string): void {
   const modules = path.join(directory, "modules");
   scaffoldModule(project, published);
   mkdirSync(modules);
-  execFileSync("pnpm", ["pack", "--pack-destination", modules], {
-    cwd: published,
-    stdio: "ignore",
-  });
+  pnpm(published, ["pack", "--pack-destination", modules]);
   const tarball = readdirSync(modules).find((file) => file.endsWith(".tgz"));
   const manifest = read(project);
   manifest.dependencies = {
@@ -84,10 +88,7 @@ export function packedApp(directory: string): string {
   for (const source of PACKED) {
     const dist = path.join(directory, "dist", path.basename(source));
     buildSource(source, dist, versions);
-    execFileSync("pnpm", ["pack", "--pack-destination", packages], {
-      cwd: dist,
-      stdio: "ignore",
-    });
+    pnpm(dist, ["pack", "--pack-destination", packages]);
   }
   tryPackages(
     packages,
@@ -95,10 +96,7 @@ export function packedApp(directory: string): string {
     Object.fromEntries(NATIVE.map((native) => [read(native).name, native])),
   );
   addModules(directory, project);
-  execFileSync("pnpm", ["install", "--prefer-offline"], {
-    cwd: project,
-    stdio: "ignore",
-  });
+  pnpm(project, ["install", "--prefer-offline"]);
   return project;
 }
 

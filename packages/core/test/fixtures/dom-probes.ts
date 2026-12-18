@@ -1895,7 +1895,7 @@ export const probes: Record<string, () => unknown> = {
     const log: Array<string> = [];
     const wait = async (): Promise<void> =>
       new Promise((resolve) => {
-        setTimeout(resolve, 20);
+        requestAnimationFrame(() => setTimeout(resolve, 20));
       });
     const attempt = (run: () => unknown): unknown => {
       try {
