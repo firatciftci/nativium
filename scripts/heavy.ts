@@ -602,6 +602,14 @@ async function runOn(simulatorHost: {
     [
       ...runnerArgs,
       "env",
+      ...Object.entries(process.env)
+        .filter(
+          ([name]) =>
+            /^(?:SN|NATIVIUM)_/.test(name) &&
+            !name.startsWith("SN_HEAVY_") &&
+            name !== "NATIVIUM_IOS_HERE",
+        )
+        .map(([name, value]) => `${name}=${value}`),
       `TMPDIR=${results}`,
       "SN_HEAVY_REMOTE=1",
       "node",

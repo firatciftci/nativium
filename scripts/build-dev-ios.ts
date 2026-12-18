@@ -12,7 +12,11 @@ const { values, positionals } = parseArgs({
   options: { device: { type: "string" } },
   allowPositionals: true,
 });
-const device = values.device ?? process.env.SN_SIMULATOR_UDID ?? "sn-ios";
+const device = values.device ?? process.env.SN_SIMULATOR_UDID;
+if (device == null)
+  throw new Error(
+    "pass --device or run this under heavy.ts with --device, which sets SN_SIMULATOR_UDID",
+  );
 const [target] = positionals;
 const root =
   target == null

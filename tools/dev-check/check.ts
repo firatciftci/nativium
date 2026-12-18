@@ -121,13 +121,18 @@ function buildDevApp(device: string): void {
   if (platform === "ios" && isOwner) return;
   const script =
     platform === "ios" ? "build-dev-ios.ts" : "build-dev-android.ts";
-  execFileSync(process.execPath, [path.join(REPO, "scripts", script), HERE], {
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      ...(platform === "android" && { ANDROID_SERIAL: device }),
+  const target = platform === "ios" ? ["--device", device] : [];
+  execFileSync(
+    process.execPath,
+    [path.join(REPO, "scripts", script), HERE, ...target],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        ...(platform === "android" && { ANDROID_SERIAL: device }),
+      },
     },
-  });
+  );
 }
 
 function startDev(
