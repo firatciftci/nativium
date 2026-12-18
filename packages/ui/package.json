@@ -22,6 +22,7 @@
     "./select": "./src/select.ts",
     "./combobox": "./src/combobox.ts",
     "./alert-dialog": "./src/alert-dialog.ts",
+    "./navigation-bar": "./src/navigation-bar.ts",
     "./element": "./src/native-element.ts",
     "./elements.css": "./src/elements.css",
     "./baseline.css": "./src/baseline.css",

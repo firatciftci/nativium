@@ -17,7 +17,10 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
@@ -79,6 +82,22 @@ private fun Twin(name: String) {
         }
       }
     }
+    "navigation-bar" -> Scaffold(
+      topBar = {
+        TopAppBar(
+          title = {
+            Column {
+              Text("Inbox")
+              Text("3 unread", style = MaterialTheme.typography.bodyMedium)
+            }
+          },
+          actions = {
+            TextButton(onClick = {}) { Text("Edit") }
+            TextButton(onClick = {}) { Text("Compose") }
+          },
+        )
+      },
+    ) { padding -> Text("Mail", Modifier.padding(padding).padding(16.dp)) }
     else -> Page { Text("No twin named $name") }
   }
 }

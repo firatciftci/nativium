@@ -7,6 +7,7 @@ The custom elements of `@nativium/ui` are the platform's own controls on iOS and
 <!-- generated: ui-components -->
 
 - `<nv-alert-dialog>`
+- `<nv-bar-item>`
 - `<nv-combobox>`
 - `<nv-dialog>`
 - `<nv-link-preview>`
@@ -14,6 +15,7 @@ The custom elements of `@nativium/ui` are the platform's own controls on iOS and
 - `<nv-menuitem>`
 - `<nv-menuitemcheckbox>`
 - `<nv-menuitemradio>`
+- `<nv-navigation-bar>`
 - `<nv-popover>`
 - `<nv-select>`
 - `<nv-sheet>`

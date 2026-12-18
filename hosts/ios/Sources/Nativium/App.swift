@@ -65,8 +65,8 @@ public final class NativiumSceneDelegate: UIResponder, UIWindowSceneDelegate {
       options.urlContexts.first?.url ?? options.userActivities.lazy.compactMap(\.webpageURL).first
       ?? options.shortcutItem.flatMap { URL(string: $0.type) }
     let isRestoring = launch == nil && session.stateRestorationActivity?.activityType == Restoration.activityType
-    window.rootViewController = NativiumViewController(
-      launch: launch, isRestoring: isRestoring, window: session.persistentIdentifier)
+    window.rootViewController = NativiumNavigationController(
+      root: NativiumViewController(launch: launch, isRestoring: isRestoring, window: session.persistentIdentifier))
     window.makeKeyAndVisible()
     self.window = window
   }
@@ -76,7 +76,7 @@ public final class NativiumSceneDelegate: UIResponder, UIWindowSceneDelegate {
   }
 
   private var controller: NativiumViewController? {
-    window?.rootViewController as? NativiumViewController
+    (window?.rootViewController as? UINavigationController)?.viewControllers.first as? NativiumViewController
   }
 
   public func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
@@ -94,6 +94,33 @@ public final class NativiumSceneDelegate: UIResponder, UIWindowSceneDelegate {
     let url = URL(string: item.type)
     if let url { controller?.open(url) }
     completionHandler(url != nil)
+  }
+}
+
+open class NativiumNavigationController: UINavigationController {
+  public init(root: UIViewController) {
+    super.init(rootViewController: root)
+    isNavigationBarHidden = true
+    isToolbarHidden = true
+  }
+
+  @available(*, unavailable)
+  required public init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  override open func viewDidLoad() {
+    super.viewDidLoad()
+    interactivePopGestureRecognizer?.isEnabled = false
+  }
+
+  override open var childForStatusBarStyle: UIViewController? { topViewController }
+  override open var childForStatusBarHidden: UIViewController? { topViewController }
+  override open var childForHomeIndicatorAutoHidden: UIViewController? { topViewController }
+  override open var childForScreenEdgesDeferringSystemGestures: UIViewController? { topViewController }
+
+  override open var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+    topViewController?.supportedInterfaceOrientations ?? super.supportedInterfaceOrientations
   }
 }
 

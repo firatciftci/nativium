@@ -1,6 +1,7 @@
 export type TwinCase = {
   html: string;
   open?: string;
+  setup?: string;
   reference?: "browser";
   tap?: string;
   androidTap?: string;
@@ -21,6 +22,9 @@ export const twinCases: Record<string, TwinCase> = {
     open: `document.querySelector("nv-menu").open = true`,
     tap: "Options",
     until: "Profile",
+  },
+  "navigation-bar": {
+    html: `<style>body { margin: 0; font-family: system-ui; } main { padding: calc(16px + env(safe-area-inset-top)) 16px 16px; }</style><nv-navigation-bar heading="Inbox" subheading="3 unread"><nv-bar-item slot="leading" symbol="pencil">Edit</nv-bar-item><nv-bar-item symbol="square.and.pencil">Compose</nv-bar-item></nv-navigation-bar><main>Mail</main>`,
   },
 };
 
@@ -58,6 +62,14 @@ export const auditCases: Record<string, TwinCase> = {
   file: audit(`<input type="file" aria-label="Photo">`, { tap: "Photo" }),
   progress: audit(
     `<progress value="0.4" aria-label="Upload"></progress><progress aria-label="Waiting"></progress><meter value="0.6" aria-label="Storage"></meter>`,
+  ),
+  "select-removed": audit(
+    `<select aria-label="Size"><option>Small</option><option>Large</option></select>`,
+    {
+      tap: "Size",
+      until: "Removed",
+      setup: `const select = document.querySelector("select"); select.addEventListener("focus", () => setTimeout(() => select.replaceWith(Object.assign(document.createElement("p"), { textContent: "Removed" })), 800), { once: true })`,
+    },
   ),
   details: audit(
     `<details><summary>More</summary><p>Hidden text</p></details>`,

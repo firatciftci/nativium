@@ -49,7 +49,7 @@ final class DeviceHost: SnDeviceSpec {
   private weak var locked: NativiumHostController?
 
   private var controller: NativiumHostController? {
-    nativeView?.window?.rootViewController as? NativiumHostController
+    nativeView?.hostController as? NativiumHostController
   }
 
   isolated deinit {

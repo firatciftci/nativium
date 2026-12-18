@@ -46,6 +46,19 @@ struct Twin: View {
           Button("Billing") {}
         }
       }
+    case "navigation-bar":
+      NavigationStack {
+        Text("Mail")
+          .padding(16)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+          .navigationTitle("Inbox")
+          .navigationSubtitle("3 unread")
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            ToolbarItem(placement: .topBarLeading) { Button("Edit", systemImage: "pencil") {} }
+            ToolbarItem(placement: .topBarTrailing) { Button("Compose", systemImage: "square.and.pencil") {} }
+          }
+      }
     default:
       Page { Text("No twin named \(name)") }
     }

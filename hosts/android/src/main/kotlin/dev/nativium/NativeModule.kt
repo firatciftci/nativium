@@ -458,6 +458,10 @@ public abstract class NativeObject {
     return null
   }
 
+  public fun nativeBar(edge: Int, view: View?) {
+    nativeOwner?.view?.setBar(edge, view)
+  }
+
   public fun nativeAnchor(node: NativeNode): Pair<android.graphics.Rect, View>? {
     val view = nativeOwner?.view?.nodeView(node.id) ?: return null
     if (!view.isAttachedToWindow) return null

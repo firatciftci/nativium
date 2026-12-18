@@ -975,7 +975,9 @@ internal class Accessibility(
         info.isVisibleToUser = view.isShown
         info.isEnabled = view.isEnabled
         if (view === root) info.paneTitle = paneTitle
+        if (view === root) root.bar(0)?.let(info::addChild)
         for (child in layout.children[HOST] ?: IntArray(0)) addChild(info, child)
+        if (view === root) root.bar(1)?.let(info::addChild)
         val start = if (surface == NodeView.NONE) rootId else surface
         items[start]?.let { scrollActions(info, it) }
         if (surface != NodeView.NONE && isModal()) info.addAction(AccessibilityAction.ACTION_DISMISS)

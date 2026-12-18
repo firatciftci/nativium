@@ -86,6 +86,10 @@ open class NativeObject: Equatable {
     nativeView?.presenter()
   }
 
+  public func nativeController() -> UIViewController? {
+    nativeView?.hostController
+  }
+
   public func nativeAnchor(_ node: NativeNode) -> (frame: CGRect, view: UIView)? {
     guard let view = nativeView?.nodeView(node.id), view.window != nil else { return nil }
     return (view.convert(view.bounds, to: nil), view)

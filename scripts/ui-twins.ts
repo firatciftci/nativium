@@ -151,8 +151,12 @@ function screen(file: string): Screen {
       ],
     };
   }
-  simctl(["io", device, "screenshot", "--type=png", `${file}.png`]);
-  simctl(["io", device, "screenshot", "--type=bmp", `${file}.bmp`]);
+  const display =
+    process.env.NATIVIUM_DISPLAY == null
+      ? []
+      : [`--display=${process.env.NATIVIUM_DISPLAY}`];
+  simctl(["io", device, "screenshot", ...display, "--type=png", `${file}.png`]);
+  simctl(["io", device, "screenshot", ...display, "--type=bmp", `${file}.bmp`]);
   const bitmap = readFileSync(`${file}.bmp`);
   const offset = bitmap.readUInt32LE(10);
   const width = bitmap.readInt32LE(18);
@@ -308,7 +312,7 @@ async function capture(
 function page(name: string): string {
   const found = twinCases[name];
   if (found == null) return "";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${name}</title></head><body>${found.html}<script>setTimeout(() => { ${found.open ?? ""} }, 300)</script></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${name}</title></head><body>${found.html}<script>setTimeout(() => { ${found.setup ?? ""}; ${found.open ?? ""} }, 300)</script></body></html>`;
 }
 
 async function servePages(): Promise<Server> {
@@ -366,6 +370,16 @@ function drive(script: string): string {
   ]);
 }
 
+const INSETS = `(() => {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position: fixed; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
+  document.body.append(probe);
+  const style = getComputedStyle(probe);
+  const insets = [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].join(" ");
+  probe.remove();
+  return insets;
+})()`;
+
 function show(name: string): string {
   const found = twinCases[name];
   if (found == null) throw new Error(`no twin case ${name}`);
@@ -373,7 +387,7 @@ function show(name: string): string {
   for (const sheet of document.querySelectorAll('style, link[rel="stylesheet"]')) sheet.remove();
   document.title = ${JSON.stringify(name)};
   document.body.innerHTML = ${JSON.stringify(found.html)};
-  setTimeout(() => { ${found.open ?? ""}; }, 300);
+  setTimeout(() => { ${found.setup ?? ""}; ${found.open ?? ""}; }, 300);
   return "shown";
 })()`;
 }
@@ -478,12 +492,13 @@ try {
     const reference = references.get(name);
     if (reference == null) continue;
     const ours = await capture("ours", name);
+    const insets = drive(INSETS);
     const lines = diff(reference.entries, ours.entries);
     differences += lines.length;
     const share = differing(reference.screen, ours.screen);
     sideBySide(reference.screen, ours.screen, path.join(logs, name));
     say(
-      `${name} against the ${side}: ${lines.length === 0 ? "accessibility matches" : `${lines.length} accessibility differences`}, ${(share * 100).toFixed(1)}% of pixels differ\n${lines.map((line) => `  ${line}\n`).join("")}`,
+      `${name} against the ${side}: ${lines.length === 0 ? "accessibility matches" : `${lines.length} accessibility differences`}, ${(share * 100).toFixed(1)}% of pixels differ, safe area ${insets.trim()}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
   }
 } finally {

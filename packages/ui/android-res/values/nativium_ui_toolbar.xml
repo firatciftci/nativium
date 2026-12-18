@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="Nativium.Toolbar" parent="Theme.Material3.DayNight.NoActionBar">
+    <item name="actionMenuTextAppearance">@style/TextAppearance.Material3.LabelLarge</item>
+    <item name="actionMenuTextColor">?attr/colorPrimary</item>
+  </style>
+</resources>

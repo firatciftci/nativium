@@ -612,9 +612,9 @@ final class Answer<Value>: @unchecked Sendable {
       backgroundColor = UIColor(snColor: canvas)
       let blend = { (top: Float, bottom: Float) in top * canvas.a + bottom * (1 - canvas.a) }
       let isDark = SnColor(r: blend(canvas.r, base.r), g: blend(canvas.g, base.g), b: blend(canvas.b, base.b), a: 1).luminance <= 0.5
-      if let controller = window?.rootViewController as? NativiumHostController, controller.isCanvasDark != isDark {
+      if let controller = hostController as? NativiumHostController, controller.isCanvasDark != isDark {
         controller.isCanvasDark = isDark
-        window?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+        controller.setNeedsStatusBarAppearanceUpdate()
       }
     }
     accessibility.take(commit)
@@ -1105,6 +1105,15 @@ final class Answer<Value>: @unchecked Sendable {
   func editorBlurred() {
     contentEditor.end()
     if window != nil, focusedControl == nil { _ = becomeFirstResponder() }
+  }
+
+  var hostController: UIViewController? {
+    var responder = next
+    while let current = responder {
+      if let controller = current as? UIViewController { return controller }
+      responder = current.next
+    }
+    return nil
   }
 
   func presenter() -> UIViewController? {

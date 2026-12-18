@@ -3,6 +3,7 @@ import "@nativium/ui/combobox";
 import "@nativium/ui/dialog";
 import "@nativium/ui/link-preview";
 import "@nativium/ui/menu";
+import "@nativium/ui/navigation-bar";
 import "@nativium/ui/select";
 import "@nativium/ui/popover";
 import "@nativium/ui/sheet";

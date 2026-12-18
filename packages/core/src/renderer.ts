@@ -7993,13 +7993,25 @@ function blurRemoved(node: SNChild): void {
   focus.isRemoving = false;
 }
 
-const shownPicker: { input: SNElement | null } = { input: null };
+type Picker = { show: () => void; dismiss: () => void };
+
+const pickers = new WeakMap<SNElement, Picker | null>();
+
+const shownPicker: { input: SNElement | null; select: SNElement | null } = {
+  input: null,
+  select: null,
+};
 
 function closeRemovedPicker(node: SNChild): void {
-  if (shownPicker.input == null || !isShadowIncluding(node, shownPicker.input))
-    return;
-  shownPicker.input = null;
-  Forms.completePicker(null);
+  const { input, select } = shownPicker;
+  if (input != null && isShadowIncluding(node, input)) {
+    shownPicker.input = null;
+    Forms.completePicker(null);
+  }
+  if (select == null || !isShadowIncluding(node, select)) return;
+  shownPicker.select = null;
+  pickers.get(select)?.dismiss();
+  setExpanded(select, false);
 }
 
 function leaveFocused(element: SNElement): void {
@@ -11499,10 +11511,6 @@ function pickFromList(select: SNElement, target: SNElement): void {
   );
 }
 
-type Picker = { show: () => void; dismiss: () => void };
-
-const pickers = new WeakMap<SNElement, Picker | null>();
-
 function pickerEntries(select: SNElement): Array<MenuEntry> {
   const top: Array<MenuEntry> = [];
   const sections = new Map<SNElement, Array<MenuEntry>>();
@@ -11545,6 +11553,7 @@ function pickerOf(select: SNElement): Picker | null {
   const element: unknown = select;
   const anchor = element as Element;
   const collapse = (): void => {
+    if (shownPicker.select === select) shownPicker.select = null;
     setExpanded(select, false);
   };
   const view = mountView(MenuView, select, {
@@ -11601,6 +11610,7 @@ function openSelectPicker(select: SNElement): void {
   if (picker == null) return;
   focusElement(select, false);
   setExpanded(select, true);
+  shownPicker.select = select;
   picker.show();
 }
 

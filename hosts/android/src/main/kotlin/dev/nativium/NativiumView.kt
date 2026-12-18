@@ -195,6 +195,9 @@ public class NativiumView @JvmOverloads public constructor(
   private var bars = Insets.NONE
   override var safeArea: FloatArray = FloatArray(4)
     private set
+  private val chromeBars = arrayOfNulls<View>(2)
+  private val chromeHeights = IntArray(2)
+  private var isDestroyed = false
   override var reducedMotion: Boolean = false
     private set
   private var viewportWidth = -1
@@ -335,6 +338,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   public fun destroy() {
+    isDestroyed = true
     Choreographer.getInstance().removeFrameCallback(frameCallback)
     removeCallbacks(dueWake)
     tracks.stop()
@@ -1297,6 +1301,7 @@ public class NativiumView @JvmOverloads public constructor(
       this.bars = bars
       if (!isCovered) applyStage()
     }
+    padBars()
     if (!next.contentEquals(safeArea)) {
       safeArea = next
       if (viewportWidth >= 0) updateEnv(viewportWidth, viewportHeight)
@@ -1339,6 +1344,7 @@ public class NativiumView @JvmOverloads public constructor(
       layoutParams = params
     }
     (parent as? View)?.setBackgroundColor(canvasColor)
+    padBars()
     ViewCompat.requestApplyInsets(this)
   }
 
@@ -1449,7 +1455,54 @@ public class NativiumView @JvmOverloads public constructor(
         MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
       )
     }
+    for (bar in chromeBars) {
+      bar?.measure(
+        MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST),
+      )
+    }
   }
+
+  internal fun setBar(edge: Int, view: View?) {
+    val old = chromeBars[edge]
+    if (old === view) return
+    if (old != null) removeView(old)
+    chromeBars[edge] = view
+    if (view != null) {
+      (view.parent as? ViewGroup)?.removeView(view)
+      addView(view)
+    }
+    padBars()
+    requestLayout()
+    if (view == null) resizeBars()
+  }
+
+  internal fun bar(edge: Int): View? = chromeBars[edge]
+
+  private fun padBars() {
+    val inset = if (isCovered) bars else Insets.NONE
+    chromeBars[0]?.setPadding(inset.left, inset.top, inset.right, 0)
+    chromeBars[1]?.setPadding(inset.left, 0, inset.right, inset.bottom)
+  }
+
+  private fun resizeBars() {
+    var isChanged = false
+    for ((edge, bar) in chromeBars.withIndex()) {
+      val height = bar?.measuredHeight ?: 0
+      if (height == chromeHeights[edge]) continue
+      chromeHeights[edge] = height
+      isChanged = true
+    }
+    if (isChanged && viewportWidth >= 0) post { if (!isDestroyed) updateEnv(viewportWidth, viewportHeight) }
+  }
+
+  private fun pageSafeArea(): FloatArray =
+    floatArrayOf(
+      max(safeArea[0], chromeHeights[0] / density),
+      safeArea[1],
+      max(safeArea[2], chromeHeights[1] / density),
+      safeArea[3],
+    )
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     viewport.layout(0, 0, r - l, b - t)
@@ -1457,6 +1510,9 @@ public class NativiumView @JvmOverloads public constructor(
     tapHighlight.layout(0, 0, r - l, b - t)
     selection.layout(0, 0, r - l, b - t)
     editor.layout(0, 0, r - l, b - t)
+    chromeBars[0]?.let { it.layout(0, 0, r - l, it.measuredHeight) }
+    chromeBars[1]?.let { it.layout(0, b - t - it.measuredHeight, r - l, b - t) }
+    resizeBars()
   }
 
   private fun updateEnv(width: Int, height: Int) {
@@ -1492,7 +1548,7 @@ public class NativiumView @JvmOverloads public constructor(
       highContrast,
       display?.isHdr == true,
       Pointers.of(configuration),
-      safeArea,
+      pageSafeArea(),
       resources.displayMetrics.density,
     )
     val scale = resources.displayMetrics.density

@@ -83,7 +83,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       }
       return (controller: controller, view: view, dev: dev)
     }
-    window.rootViewController = panes.count == 1 ? panes[0].controller : SplitController(panes: panes.map(\.controller))
+    let roots = panes.map { NativiumNavigationController(root: $0.controller) }
+    window.rootViewController = roots.count == 1 ? roots[0] : SplitController(panes: roots)
     sessions = panes.map(\.dev)
     for pane in panes { pane.dev.start(pane.view) }
   }

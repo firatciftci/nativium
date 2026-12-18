@@ -9,6 +9,7 @@ import type {
   NvMenuItemRadio,
   NvSubmenu,
 } from "./menu.ts";
+import type { NvBarItem, NvNavigationBar } from "./navigation-bar.ts";
 import type { NvPopover } from "./popover.ts";
 import type { NvSelect } from "./select.ts";
 import type { NvSheet } from "./sheet.ts";
@@ -135,6 +136,21 @@ export type Elements = {
     element: NvAlertDialog;
     properties: { open: boolean; closedby: ClosedBy; returnValue: string };
     events: DialogEvents;
+  };
+  "nv-navigation-bar": {
+    element: NvNavigationBar;
+    properties: { heading: string; subheading: string; "back-hidden": boolean };
+    events: { back: Event };
+  };
+  "nv-bar-item": {
+    element: NvBarItem;
+    properties: {
+      slot: "leading" | "trailing";
+      symbol: string;
+      priority: "high" | "standard" | "low";
+      disabled: boolean;
+    };
+    events: { click: MouseEvent };
   };
 };
 

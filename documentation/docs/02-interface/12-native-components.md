@@ -27,6 +27,7 @@ import "@nativium/ui/baseline.css";
 | `<nv-menu>`, `<nv-select>`                          | `UIMenu`             | `PopupMenu`     | a popover                                |
 | `<nv-popover>`, `<nv-tooltip>`, `<nv-link-preview>` | a popover            | a popup window  | a popover                                |
 | `<nv-combobox>`                                     | a popover            | a popover       | a popover                                |
+| `<nv-navigation-bar>`                               | a navigation bar     | a top app bar   | a `<header>`                             |
 
 You style each element with your own classes; they win over the baseline because its selectors have no specificity. If you leave the baseline out, the elements keep their behavior and draw nothing of their own. The platform draws the container, with its corners and shadow, and the dim behind it. The element's background color fills the container, but its own position, margins, borders, and shadow don't apply. You style the pieces inside an element, such as the sheet's handle, with `::part()` (for example, `nv-sheet::part(handle)`). The dim behind a dialog or a sheet is its `::backdrop`, so you style it with `nv-dialog::part(dialog)::backdrop` or `nv-sheet::part(dialog)::backdrop`.
 
@@ -76,6 +77,23 @@ Choosing an item fires `click` and then `select` on it. After that, a checkbox i
 `<nv-popover for="storage">` holds your own markup and opens from a tap on its anchor. `placement`, `distance`, and `skidding` place it. Because a phone has no hover, `<nv-tooltip>` and `<nv-link-preview>` open with a long press there. A short tap still clicks the anchor.
 
 `<nv-combobox for="country">` lists `<option>` elements under an `<input>`, and the input keeps the focus while people pick one. Filter the options yourself on the input's `input` event.
+
+## Navigation bars
+
+`<nv-navigation-bar>` shows the platform's navigation bar at the top of the screen: a `UINavigationController` bar on iOS and a Material top app bar on Android. Use `heading` to set the title and `subheading` to set the line under it. On the web, the element renders a `<header>` that you style yourself.
+
+```html
+<nv-navigation-bar heading="Inbox" subheading="3 unread">
+  <nv-bar-item slot="leading" symbol="pencil">Edit</nv-bar-item>
+  <nv-bar-item symbol="square.and.pencil">Compose</nv-bar-item>
+</nv-navigation-bar>
+```
+
+Each `<nv-bar-item>` is a button in the bar that fires `click` when tapped. Items go after the title unless they have `slot="leading"`. Give every item both text and a `symbol` (the name of an SF Symbol). iOS draws the symbol and puts the text in the overflow menu when the bar runs out of room. On a folded iPhone Duo, iOS leaves an item without a symbol out of the vertical bar. Android shows the text. `priority="high"` keeps an item in the bar; `priority="low"` moves it to the overflow menu first. `disabled` turns an item off.
+
+When the page's history can go back, the bar shows a back button. A tap on it fires a cancelable `back` event on the bar, then calls `history.back()`. Add `back-hidden` to leave the button out.
+
+The bar takes room from the page, so `env(safe-area-inset-top)` includes its height, and on a folded iPhone Duo, `env(safe-area-inset-right)` includes the width of the vertical bar. Pad your content with them, as you already do for the status bar. On Android, the page needs `viewport-fit=cover` in its viewport meta tag for the inset to include the bar.
 
 ## Frameworks
 

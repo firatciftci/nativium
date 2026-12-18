@@ -10,17 +10,15 @@ final class ValuePicker: NSObject, UIPopoverPresentationControllerDelegate, UICo
   private(set) var controller: UIViewController?
   private var isFinished = false
 
-  private static let utc = TimeZone(identifier: "UTC") ?? .current
-
   private static var gregorian: Calendar {
     var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = utc
+    calendar.timeZone = .current
     return calendar
   }
 
   private static var weeks: Calendar {
     var calendar = Calendar(identifier: .iso8601)
-    calendar.timeZone = utc
+    calendar.timeZone = .current
     return calendar
   }
 
@@ -72,7 +70,7 @@ final class ValuePicker: NSObject, UIPopoverPresentationControllerDelegate, UICo
     let locale = SNDateFormats.locale
     var calendar = Self.gregorian
     calendar.locale = locale
-    picker.timeZone = Self.utc
+    picker.timeZone = .current
     picker.calendar = type == "week" ? Self.weeks : calendar
     picker.locale = locale
     switch type {
@@ -95,7 +93,7 @@ final class ValuePicker: NSObject, UIPopoverPresentationControllerDelegate, UICo
     }
     picker.minimumDate = parse(low)
     picker.maximumDate = parse(high)
-    picker.date = parse(initial) ?? Self.today()
+    picker.date = parse(initial) ?? Date()
     datePicker = picker
     let controller = UIViewController()
     controller.view.addSubview(picker)
@@ -111,12 +109,6 @@ final class ValuePicker: NSObject, UIPopoverPresentationControllerDelegate, UICo
     return controller
   }
 
-  private static func today() -> Date {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = .current
-    let local = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: Date())
-    return gregorian.date(from: local) ?? Date()
-  }
 
   private func parse(_ text: String) -> Date? {
     guard !text.isEmpty else { return nil }

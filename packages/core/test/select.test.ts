@@ -108,3 +108,19 @@ it("ignores taps on a disabled select and fires nothing for script changes", asy
   expect(app.text(byClass(app, "state"))).toBe("pear|b|");
   await app.destroy();
 });
+
+it("closes the native picker when its select leaves the document, as Chromium does", async () => {
+  const app = launch(Select);
+  const one = byClass(app, "one") as HTMLSelectElement;
+  const parent = one.parentElement;
+  app.tap(one);
+  expect(app.surfaces()).toHaveLength(1);
+  one.remove();
+  expect(app.surfaces()).toEqual([]);
+  parent?.append(one);
+  app.tap(one);
+  expect(app.surfaces()).toHaveLength(1);
+  app.select("Lime");
+  expect(app.surfaces()).toEqual([]);
+  await app.destroy();
+});
