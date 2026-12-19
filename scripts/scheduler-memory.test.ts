@@ -1,0 +1,303 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
+import { describe, it } from "vitest";
+import {
+  cappedJob,
+  cluster,
+  CREDENTIAL,
+  didHappen,
+  here,
+  within,
+} from "./scheduler-fixture.ts";
+
+async function shownMemory(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 8000, parts: "fast mac=1000" });
+  const file = path.join(scheduler.root, "started");
+  const run = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "3000",
+      "--label",
+      "fast mac",
+      "--",
+      "sh",
+      "-c",
+      `touch ${file}; sleep 2`,
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await didHappen(() => existsSync(file), 10_000);
+  const status = scheduler.status();
+  await within(run.done, 10_000);
+  scheduler.stop();
+  return status;
+}
+
+async function rangedGrant(
+  plant: string,
+  agentMemory: number,
+): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 4000, parts: "fast mac=1000" });
+  const agentStarted = path.join(scheduler.root, "agent");
+  const ended = path.join(scheduler.root, "ended");
+  const agent =
+    agentMemory > 0
+      ? scheduler.run([
+          "--mem",
+          String(agentMemory),
+          "--label",
+          "agent",
+          "--",
+          "sh",
+          "-c",
+          `touch ${agentStarted}; sleep 6; touch ${ended}`,
+        ])
+      : null;
+  if (agent != null) await didHappen(() => existsSync(agentStarted), 10_000);
+  const file = path.join(scheduler.root, "granted");
+  const run = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "2500",
+      "--workers",
+      "11",
+      "--label",
+      "fast mac",
+      "--",
+      "sh",
+      "-c",
+      `echo $NATIVIUM_JOB_MEMORY_MB $NATIVIUM_JOB_WORKERS $([ -e ${ended} ] && echo waited || echo at-once) > ${file}`,
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await within(run.done, 20_000);
+  if (agent != null) await within(agent.done, 20_000);
+  scheduler.stop();
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : run.output();
+}
+
+async function fittedGrants(plant: string): Promise<Array<string>> {
+  const scheduler = await cluster(plant);
+  await scheduler.restart(300, "SIGKILL", () => {
+    const db = new DatabaseSync(
+      path.join(scheduler.root, "state", "ledger.db"),
+    );
+    const insert = db.prepare(
+      "INSERT INTO jobs (spec, state, worker, attempt, submitted, started, ended, exit, peak, given) VALUES (?, 'done', 'w1', 1, ?, ?, ?, 0, ?, ?)",
+    );
+    const now = Date.now();
+    for (const workers of [2, 8, 2, 8, 2, 8])
+      insert.run(
+        JSON.stringify({
+          label: "fast mac",
+          class: "gate",
+          dims: {},
+          devices: [],
+          checkout: null,
+          commit: null,
+          tree: null,
+          staged: null,
+          toolchain: {},
+          limit: 900,
+          memory: 2500,
+          workers,
+          command: ["true"],
+          env: {},
+          nice: 0,
+          wait: 1800,
+        }),
+        now,
+        now,
+        now,
+        1000 + workers * 250,
+        workers,
+      );
+    db.close();
+  });
+  await scheduler.worker("w1", { memory: 8000, parts: "fast mac=1000" });
+  const status = scheduler.status();
+  const reserved = /fast mac \d+ MB, [^;)]*/.exec(status)?.[0] ?? status;
+  const grants: Array<string> = [];
+  for (const workers of ["2", "8"]) {
+    const file = path.join(scheduler.root, `granted-${workers}`);
+    const run = scheduler.run(
+      [
+        "--class",
+        "gate",
+        "--mem",
+        "2500",
+        "--workers",
+        workers,
+        "--label",
+        "fast mac",
+        "--",
+        "sh",
+        "-c",
+        `echo $NATIVIUM_JOB_MEMORY_MB > ${file}`,
+      ],
+      { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+    );
+    await within(run.done, 20_000);
+    grants.push(
+      existsSync(file) ? readFileSync(file, "utf8").trim() : run.output(),
+    );
+  }
+  scheduler.stop();
+  grants.push(reserved);
+  return grants;
+}
+
+async function gateCap(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 4000, parts: "fast linux=100" });
+  const run = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "300",
+      "--label",
+      "fast linux",
+      "--",
+      "timeout",
+      "20",
+      process.execPath,
+      "-e",
+      "const held = []; for (let i = 0; i < 6; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 7000)",
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  const exit = await within(run.done, 30_000);
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
+const JOB_142 = {
+  shown: "MemoryPeak=6442450944\nResult=oom-kill\n",
+  journal:
+    "Dec 19 10:17:17 muktedir systemd[1616]: Started nativium-job-142-1-da9468df.service - [systemd-run] /usr/bin/env -i HOME=/home/firatciftci\nDec 19 10:18:26 muktedir systemd[1616]: nativium-job-142-1-da9468df.service: systemd-oomd killed some process(es) in this unit.\nDec 19 10:18:26 muktedir systemd[1616]: nativium-job-142-1-da9468df.service: Main process exited, code=killed, status=9/KILL\nDec 19 10:18:27 muktedir systemd[1616]: nativium-job-142-1-da9468df.service: Failed with result 'oom-kill'.\n",
+};
+
+function classified(
+  plant: string,
+  recorded: { shown: string; journal: string },
+): { exit: number; report: string } | null {
+  const code = `const { classifyKill } = await import(${JSON.stringify(path.join(here, "kills.ts"))}); process.stdout.write(JSON.stringify(classifyKill({ id: 142, host: "muktedir", peak: 5733, memory: 6000, ...${JSON.stringify(recorded)} })));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    }),
+  ) as { exit: number; report: string } | null;
+}
+
+describe("the scheduler", () => {
+  it("shows a running job's grant, request, and estimate separately in status, and the control that leaves out the grant shows only the request and the estimate", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      shownMemory(""),
+      shownMemory("request-as-grant"),
+    ]);
+    expect(kept).toMatch(
+      /^job \d+ running gate fast mac on w1, attempt 1, granted 3000 MB, requested 3000 MB, estimated \d+ MB$/m,
+    );
+    expect(planted).not.toContain("granted");
+  });
+
+  it("grants a gate part as much of its need as is free when it starts, never waiting on agents and never less than its share of the reservation, with its workers sized to the grant, and the controls that wait for the whole need or hold it to its share fail", async ({
+    expect,
+  }) => {
+    expect(
+      await Promise.all([
+        rangedGrant("", 0),
+        rangedGrant("", 2000),
+        rangedGrant("", 3000),
+        rangedGrant("full-want", 3000),
+        rangedGrant("no-idle-borrow", 0),
+      ]),
+    ).toEqual([
+      "2500 11 at-once",
+      "2000 8 at-once",
+      "1000 4 at-once",
+      "2500 11 waited",
+      "1000 4 at-once",
+    ]);
+  });
+
+  it("fits a gate part's memory to its workers from runs at 2 and 8 workers, so each run's need follows its own workers, and the control that pools every run's peak gives both the same", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      fittedGrants(""),
+      fittedGrants("pooled-max"),
+    ]);
+    expect(kept).toEqual([
+      "1650",
+      "3300",
+      "fast mac 3300 MB, 1.1 × fit base 1000 MB + W × cost 250 MB from 6 samples at W = 8",
+    ]);
+    expect(planted[0]).toBe(planted[1]);
+  });
+
+  it("caps a gate part at 1.5 times its request when the estimate it was granted is smaller, and the control that caps at the grant kills it", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      gateCap("no-idle-borrow"),
+      gateCap("no-idle-borrow,granted-cap"),
+    ]);
+    expect(kept.exit, kept.output).toBe(0);
+    expect(planted.exit, planted.output).toBe(137);
+    expect(planted.output).toContain("cap 150 MB (1.5 × budget 100 MB)");
+  });
+
+  it("classifies job 142's recorded systemd-oomd kill below its cap as host pressure with exit 75 and a kill at the cap as exceeding it with exit 137, and the control that swaps the two classes reports each as the other", ({
+    expect,
+  }) => {
+    const capped = {
+      shown: "MemoryPeak=9437184000\nResult=oom-kill\n",
+      journal: JOB_142.journal.replace(/\n[^\n]*systemd-oomd killed[^\n]*/, ""),
+    };
+    const pressure = classified("", JOB_142);
+    expect(pressure?.exit).toBe(75);
+    expect(pressure?.report).toContain(
+      "systemd-oomd killed job 142 on muktedir under host-wide memory pressure, below its cap: peak 6144 MB of its 6000 MB budget (cap 9000 MB)",
+    );
+    const atCap = classified("", capped);
+    expect(atCap?.exit).toBe(137);
+    expect(atCap?.report).toContain(
+      "job 142 exceeded its memory cap: peak 9000 MB, cap 9000 MB (1.5 × budget 6000 MB), killed by the kernel at its unit's MemoryMax",
+    );
+    expect(
+      classified("", { shown: "Result=success\n", journal: "" }),
+    ).toBeNull();
+    expect(classified("swapped-kills", JOB_142)?.exit).toBe(137);
+    expect(classified("swapped-kills", capped)?.exit).toBe(75);
+  });
+
+  it("kills a job whose summed memory stays above 1.5 times its budget for 5 s under the process-group supervisor and reports it as exceeding its memory cap, and the control without the cap lets it finish", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      cappedJob("", "group"),
+      cappedJob("no-memory-cap", "group"),
+    ]);
+    expect(kept.exit, kept.output).toBe(137);
+    expect(kept.output).toMatch(
+      /job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB \(1\.5 × budget 200 MB\), killed by the worker after it stayed above its cap for 5 s/,
+    );
+    expect(planted.exit, planted.output).toBe(0);
+  });
+});

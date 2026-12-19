@@ -26,6 +26,7 @@ type Status = {
   workers: Array<Worker & { online: boolean; loads: Array<number> }>;
   jobs: Array<Job & { grant: number | null; why: string | null }>;
   recent: Array<Job>;
+  preemptions: { count: number; lost: number };
 };
 
 const SSH =
@@ -145,7 +146,11 @@ async function stage(
   return { commit, tree, staged };
 }
 
-type Request = Omit<Spec, "limit"> & { limit?: number; alone?: boolean };
+type Request = Omit<Spec, "limit" | "workers"> & {
+  limit?: number;
+  workers?: number;
+  alone?: boolean;
+};
 
 async function submit(spec: Request): Promise<number> {
   let body: { id?: number; error?: string };
@@ -405,6 +410,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
           checkout: { type: "string" },
           here: { type: "boolean", default: false },
           mem: { type: "string", default: "0" },
+          workers: { type: "string" },
           wait: {
             type: "string",
             default: process.env.NATIVIUM_WAIT ?? "1800",
@@ -438,6 +444,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
     checkout,
     ...staging,
     memory: Number(values.mem),
+    ...(values.workers != null && { workers: Number(values.workers) }),
     command: positionals,
     env: pairs(values.env),
     nice: Number(values.nice),
@@ -534,12 +541,20 @@ function jobLine(job: Status["jobs"][number]): string {
     job.grant == null || isPlanted("request-as-grant")
       ? ""
       : `granted ${job.grant} MB, `;
-  return `job ${job.id} ${job.state} ${job.class} ${job.label}${job.worker == null ? "" : ` on ${job.worker}`}, attempt ${job.attempt}, ${grant}requested ${job.declared} MB, estimated ${job.memory} MB${job.why == null ? "" : `: ${job.why}`}`;
+  const preempted =
+    job.preempted == null
+      ? ""
+      : `, preempted once by gate job ${job.preempted} after ${job.lost ?? 0} s`;
+  return `job ${job.id} ${job.state} ${job.class} ${job.label}${job.worker == null ? "" : ` on ${job.worker}`}, attempt ${job.attempt}, ${grant}requested ${job.declared} MB, estimated ${job.memory} MB${preempted}${job.why == null ? "" : `: ${job.why}`}`;
 }
 
 async function show(): Promise<void> {
-  const { heads, workers, jobs, recent } = await status();
+  const { heads, workers, jobs, recent, preemptions } = await status();
   showHeads(heads);
+  if (preemptions.count > 0)
+    line(
+      `preempted for the gate in the last 24 h: ${preemptions.count} agent job${preemptions.count === 1 ? "" : "s"}, losing ${preemptions.lost} s of their work`,
+    );
   for (const worker of workers) {
     const dims = Object.entries(worker.dims)
       .map(([key, value]) => `${key}=${value}`)

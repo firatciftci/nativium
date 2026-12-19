@@ -13,14 +13,18 @@ import type { Class, Job, Spec, Worker } from "./ledger.ts";
 import {
   admitted,
   BATCH,
+  blocker,
+  canRun,
   CLASSES,
   describe,
   explain,
+  grantOf,
   hasDims,
   isOnline,
   Ledger,
   pick,
   toolchainMismatch,
+  workersFor,
 } from "./ledger.ts";
 import {
   CLIENT_TTL,
@@ -238,6 +242,11 @@ function batchResults(id: number): Map<string, { exit: number; text: string }> {
 
 function finish(job: Job, exit: number, text?: string): void {
   if (text != null) note(job.id, text);
+  if (job.preempted != null)
+    note(
+      job.id,
+      `preempted once by gate job ${job.preempted}, losing ${job.lost ?? 0} s of work`,
+    );
   ledger.finish(job.id, exit, Date.now());
   if (job.label === BATCH) ledger.settleBatch(job.id, batchResults(job.id));
   lapsed.delete(job.id);
@@ -259,7 +268,10 @@ function lose(job: Job, reason: string): void {
     );
     return;
   }
-  if (job.attempt >= 2 || job.label === BATCH) {
+  if (
+    job.attempt - (job.preempted == null ? 0 : 1) >= 2 ||
+    job.label === BATCH
+  ) {
     finish(
       job,
       INFRASTRUCTURE,
@@ -421,9 +433,18 @@ function validSpec(body: Partial<Spec>): Spec {
       );
   if (!Array.isArray(devices))
     throw new TypeError("devices must be an array of device names");
+  const { workers = null } = body;
+  if (workers != null && (!Number.isSafeInteger(workers) || workers < 1))
+    throw new RangeError(
+      `workers is the number of workers a job plans to run, a positive integer, and this one asked for ${JSON.stringify(workers)}`,
+    );
+  const label = (body.label ?? command.join(" ")).slice(0, 80);
   return {
-    label: (body.label ?? command.join(" ")).slice(0, 80),
-    class: body.class!,
+    label,
+    class:
+      klass === "gate" && label.endsWith(" plan") && !isPlanted("plan-as-gate")
+        ? "fast"
+        : klass,
     dims: body.dims ?? {},
     devices: devices.map(String),
     checkout: body.checkout ?? null,
@@ -433,6 +454,7 @@ function validSpec(body: Partial<Spec>): Spec {
     toolchain: body.toolchain ?? {},
     limit,
     memory: Number(body.memory ?? 0),
+    workers,
     command: command.map(String),
     env: body.env ?? {},
     nice: Number(body.nice ?? 0),
@@ -454,28 +476,105 @@ function stale(worker: Worker, listed: Map<number, number>): Orders["stop"] {
   return stop;
 }
 
+const PREEMPT_BOUND = seconds(30);
+const releasing = new Map<
+  number,
+  { job: Job; worker: string; since: number }
+>();
+const preemptedFor = new Map<number, number>();
+
+function released(worker: Worker, listed: Map<number, number>): void {
+  const now = Date.now();
+  for (const [id, { job, worker: name, since }] of releasing)
+    if (
+      name === worker.name &&
+      (listed.get(id) !== job.attempt ||
+        (now - since > PREEMPT_BOUND && !isPlanted("unbounded-release")))
+    )
+      releasing.delete(id);
+}
+
+const CHEAPEST = ["background", "fast", "device"];
+
+function preemptFor(
+  gate: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): Array<Job> {
+  const room = worker.capacity - worker.reserve;
+  let agents = 0;
+  for (const job of running)
+    if (job.class !== "gate") agents += admitted(job, worker);
+  const borrowers = running
+    .filter((job) => job.class !== "gate" && job.state === "running")
+    .toSorted(
+      (left, right) =>
+        CHEAPEST.indexOf(left.class) - CHEAPEST.indexOf(right.class) ||
+        (right.started ?? 0) - (left.started ?? 0),
+    );
+  let left = running;
+  for (const job of borrowers) {
+    if (agents <= room || blocker(gate, worker, left, now) == null) break;
+    const lost = Math.round((now - (job.started ?? now)) / seconds(1));
+    ledger.preempt(job.id, gate.id, lost);
+    releasing.set(job.id, {
+      job: { ...job, state: "stopping" },
+      worker: worker.name,
+      since: now,
+    });
+    if (!preemptedFor.has(gate.id)) preemptedFor.set(gate.id, now);
+    note(
+      job.id,
+      `preempted by gate job ${gate.id} (${gate.label}) on ${worker.host} after ${lost} s: requeued, and it won't borrow the gate's reservation again`,
+    );
+    queuedAt.set(job.id, performance.now());
+    nextReport.delete(job.id);
+    agents -= admitted(job, worker);
+    left = left.filter((other) => other.id !== job.id);
+  }
+  return left;
+}
+
+function waitSplit(job: Job, now: number): string {
+  const since = preemptedFor.get(job.id);
+  if (since == null) return "";
+  preemptedFor.delete(job.id);
+  return `, after ${Math.round((since - job.submitted) / seconds(1))} s in the queue and ${Math.round((now - since) / seconds(1))} s for preempted jobs to release their memory`;
+}
+
 function dispatch(worker: Worker): Array<Job> {
   const now = Date.now();
   const live = ledger.live();
-  const running = live.filter(
+  const queued = live.filter(({ state }) => state === "queued");
+  const gate = queued.find(
+    (job) => job.class === "gate" && canRun(job, worker),
+  );
+  const lender = { ...worker, lends: gate == null };
+  let running = live.filter(
     (job) => job.worker === worker.name && job.state !== "queued",
   );
+  if (gate != null && !isPlanted("no-preempt") && !admission.isDraining)
+    running = preemptFor(gate, lender, running, now);
+  for (const { job, worker: name } of releasing.values())
+    if (name === worker.name) running.push(job);
   const job = pick(
-    live.filter(({ state }) => state === "queued"),
-    worker,
+    queued.filter(({ id }) => !releasing.has(id)),
+    lender,
     running,
     now,
   );
   if (job == null || admission.isDraining || !isReconciled()) return [];
-  ledger.assign(job.id, worker.name, now);
+  const memory = grantOf(job, lender, running);
+  const given = workersFor(job, lender, memory);
+  ledger.assign(job.id, worker.name, now, memory, given);
   workerSeen.set(job.id, performance.now());
   nextReport.delete(job.id);
   const assigned = ledger.job(job.id);
   if (assigned == null) return [];
-  const memory = admitted(job, worker);
   note(
     job.id,
-    `started on ${worker.host} (attempt ${assigned.attempt}, ${memory} MB)`,
+    `started on ${worker.host} (attempt ${assigned.attempt}, ${memory} MB${given == null ? "" : `, ${given} workers`}${waitSplit(job, now)})`,
   );
   return [{ ...assigned, memory }];
 }
@@ -515,6 +614,7 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     parts,
     floor,
     seen: Date.now(),
+    lends: true,
     ...ledger.reserve({ ...fields, parts, floor }),
   };
   ledger.saveWorker(worker);
@@ -523,13 +623,16 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
   const listed = new Map(running.map(({ id, attempt }) => [id, attempt]));
   for (const { id, peak = 0 } of running) ledger.recordPeak(id, peak);
   renew(worker, listed);
+  released(worker, listed);
   const deadline = worker.seen + HEARTBEAT;
   for (;;) {
     const stop = stale(worker, listed);
+    const isStopping = stop.some(
+      ({ id }) =>
+        isPlanted("unbounded-release") || ledger.job(id)?.preempted == null,
+    );
     const run =
-      accepting && !current.isSuperseded && stop.length === 0
-        ? dispatch(worker)
-        : [];
+      !isStopping && accepting && !current.isSuperseded ? dispatch(worker) : [];
     if (
       isFirst ||
       stop.length > 0 ||
@@ -590,6 +693,7 @@ function why(
 }
 
 const RECENT_LOAD = 3_600_000;
+const RECENT_PREEMPTIONS = 86_400_000;
 
 function status(response: ServerResponse): void {
   const now = Date.now();
@@ -612,6 +716,7 @@ function status(response: ServerResponse): void {
       };
     }),
     recent: ledger.recent(10),
+    preemptions: ledger.preemptions(now - RECENT_PREEMPTIONS),
   });
 }
 

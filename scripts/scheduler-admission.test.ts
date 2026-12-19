@@ -1,0 +1,245 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { describe, it } from "vitest";
+import type { Run } from "./scheduler-fixture.ts";
+import {
+  cluster,
+  didHappen,
+  measuredGates,
+  within,
+} from "./scheduler-fixture.ts";
+
+async function clampedEstimate(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 700, parts: "probe=500" });
+  for (let round = 0; round < 5; round++) {
+    const run = scheduler.run([
+      "--mem",
+      "100",
+      "--label",
+      "measured",
+      "--",
+      process.execPath,
+      "-e",
+      "const held = Buffer.alloc(300e6, 1); setTimeout(() => held.length, 1500)",
+    ]);
+    await within(run.done, 20_000);
+  }
+  const run = scheduler.run([
+    "--mem",
+    "100",
+    "--label",
+    "measured",
+    "--wait",
+    "8",
+    "--",
+    "sh",
+    "-c",
+    "echo budget=$NATIVIUM_JOB_MEMORY_MB",
+  ]);
+  await within(run.done, 20_000);
+  scheduler.stop();
+  return run.output();
+}
+
+async function backfilled(plant: string): Promise<Array<string>> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 8000, slots: 6 });
+  const order = path.join(scheduler.root, "order");
+  const release = path.join(scheduler.root, "release");
+  const held = `while [ ! -f ${release} ]; do sleep 0.1; done`;
+  const job = (
+    label: string,
+    memory: number,
+    command: string,
+    extra: Array<string> = [],
+  ): Run =>
+    scheduler.run([
+      ...extra,
+      "--mem",
+      String(memory),
+      "--label",
+      label,
+      "--",
+      "sh",
+      "-c",
+      `echo ${label} >> ${order}; ${command}`,
+    ]);
+  const lines = (): Array<string> =>
+    existsSync(order) ? readFileSync(order, "utf8").trim().split("\n") : [];
+  const holder = job("holder", 4000, held, [
+    "--class",
+    "device",
+    "--limit",
+    "600",
+  ]);
+  await didHappen(() => lines().includes("holder"), 10_000);
+  const head = job("head", 4500, "true", ["--class", "device"]);
+  await didHappen(() => head.output().includes("waiting"), 10_000);
+  const isSettled = async (label: string, run: Run): Promise<boolean> =>
+    didHappen(
+      () =>
+        lines().includes(label) ||
+        run.output().includes(plant === "" ? "would start later" : "waiting"),
+      10_000,
+    );
+  await isSettled(
+    "fits",
+    job("fits", 1000, `while ! grep -qx head ${order}; do sleep 0.1; done`, [
+      "--class",
+      "background",
+    ]),
+  );
+  const delays = job("delays", 3000, "true", ["--class", "background"]);
+  await isSettled("delays", delays);
+  const short = job("short", 3000, "true", [
+    "--class",
+    "background",
+    "--limit",
+    "20",
+  ]);
+  await isSettled("short", short);
+  writeFileSync(release, "");
+  await Promise.all(
+    [holder, head, delays, short].map(async ({ done }) => within(done, 20_000)),
+  );
+  scheduler.stop();
+  return lines();
+}
+
+async function oversized(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await measuredGates(plant);
+  const run = scheduler.run([
+    "--class",
+    "background",
+    "--mem",
+    "900",
+    "--alone",
+    "--wait",
+    "40",
+    "--",
+    "true",
+  ]);
+  const exit = await within(run.done, 6000);
+  const short = scheduler.run([
+    "--class",
+    "background",
+    "--mem",
+    "900",
+    "--alone",
+    "--limit",
+    "60",
+    "--",
+    "true",
+  ]);
+  const shortExit = await within(short.done, 6000);
+  run.child.kill("SIGKILL");
+  scheduler.stop();
+  return { exit: shortExit === 0 ? exit : -1, output: run.output() };
+}
+
+async function sizedFromPeaks(plant: string): Promise<number> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 1000 });
+  const small = (command: string): Run =>
+    scheduler.run([
+      "--label",
+      "small",
+      "--mem",
+      "800",
+      "--",
+      "sh",
+      "-c",
+      command,
+    ]);
+  for (let round = 0; round < 5; round++) await small("sleep 0.6").done;
+  const file = path.join(scheduler.root, "events");
+  const both = [1, 2].map(() =>
+    small(`echo start >> ${file}; sleep 1; echo end >> ${file}`),
+  );
+  await Promise.all(both.map(async (run) => within(run.done, 20_000)));
+  scheduler.stop();
+  const events = readFileSync(file, "utf8").split("\n");
+  return events.indexOf("end");
+}
+
+async function detachedPeak(plant: string): Promise<number> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { supervisor: "group" });
+  const held =
+    "const held = Buffer.alloc(200e6, 1); setTimeout(() => held.length, 2000)";
+  const run = scheduler.run([
+    "--",
+    process.execPath,
+    "-e",
+    `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(held)}], { detached: true, stdio: "inherit" }).on("exit", (code) => process.exit(code ?? 1))`,
+  ]);
+  await within(run.done, 10_000);
+  scheduler.stop();
+  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
+}
+
+describe("the scheduler", () => {
+  it("runs a job larger than the room outside the gate's reservation alone only with a short run limit, and the control lets a long one take the host", async ({
+    expect,
+  }) => {
+    const kept = await oversized("");
+    expect(kept.exit, kept.output).toBe(75);
+    expect(kept.output).toMatch(
+      /900 MB is more than the \d+ MB outside the gate's \d+ MB reservation, and a job that large may run alone only with a run limit of at most 300 s/,
+    );
+    const planted = await oversized("oversized");
+    expect(planted.exit, planted.output).toBe(0);
+  });
+
+  it("admits a job at the memory its last runs measured rather than the memory it declares, and the control that trusts declarations holds the second job", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      sizedFromPeaks(""),
+      sizedFromPeaks("declared"),
+    ]);
+    expect(kept).toBe(2);
+    expect(planted).toBe(1);
+  });
+
+  it("counts a job's descendants in their own process groups in its peak memory, and the control that counts only the job's group misses them", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      detachedPeak(""),
+      detachedPeak("group-peak"),
+    ]);
+    expect(kept).toBeGreaterThan(200);
+    expect(planted).toBeGreaterThanOrEqual(0);
+    expect(planted).toBeLessThan(150);
+  });
+
+  it("admits an agent job whose measured estimate is over the room outside the gate's reservation at the room, telling it that budget, and the control that keeps the estimate never starts it", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      clampedEstimate(""),
+      clampedEstimate("unclamped"),
+    ]);
+    expect(kept).toContain("budget=200\n");
+    expect(planted).not.toContain("budget=");
+    expect(planted).toContain("waited 8 s without starting");
+  });
+
+  it("starts a job past a higher-ranked job that can't start when it doesn't delay that job's start, because the head still fits beside it or it ends first, and holds one that would delay it, and the control without backfill holds them all while the greedy control starts the one that delays it", async ({
+    expect,
+  }) => {
+    const [kept, held, greedy] = await Promise.all([
+      backfilled(""),
+      backfilled("no-backfill"),
+      backfilled("greedy-backfill"),
+    ]);
+    expect(kept).toEqual(["holder", "fits", "short", "head", "delays"]);
+    expect(held.slice(0, 2)).toEqual(["holder", "head"]);
+    expect(greedy.indexOf("delays")).toBeLessThan(greedy.indexOf("head"));
+  });
+});

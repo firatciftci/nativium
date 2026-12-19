@@ -98,12 +98,14 @@ const writeFile = fs.writeSync;
 const realpath = fs.realpathSync;
 const canonical = fs.realpathSync.native;
 const hasFile = fs.existsSync;
+const readText = fs.readFileSync;
 const statOf = fs.statSync;
 const linkStatOf = fs.lstatSync;
 const outputs = (process.env.NATIVIUM_TEST_OUTPUTS ?? "")
   .split(path.delimiter)
   .filter(Boolean);
 const seen = new Set<string>();
+const declared = declaredPrograms();
 const state = { file: process.env.NATIVIUM_TEST_TRACE_FILE ?? "", fd: -1 };
 
 function emit(entry: Entry): void {
@@ -125,6 +127,33 @@ function emit(entry: Entry): void {
       "a",
     );
   writeFile(state.fd, `${JSON.stringify({ file: state.file, ...entry })}\n`);
+}
+
+function declaredPrograms(): Array<{ files: string; program: string }> {
+  const file = path.join(root, "tools", "test-programs.json");
+  if (directory == null || !hasFile(file)) return [];
+  const table = JSON.parse(readText(file, "utf8")) as Record<
+    string,
+    Record<string, string>
+  >;
+  const pairs: Array<{ files: string; program: string }> = [];
+  for (const [files, programs] of Object.entries(table))
+    for (const program of Object.keys(programs)) {
+      if (/[*?[\]{}/\\]/.test(program))
+        throw new Error(
+          `tools/test-programs.json declares "${program}" for ${files}: name one program by its file name, not a pattern or a path`,
+        );
+      pairs.push({ files, program });
+    }
+  return pairs;
+}
+
+function isDeclared(command: string): boolean {
+  const name = path.basename(command);
+  return declared.some(
+    ({ files, program }) =>
+      program === name && path.matchesGlob(state.file, files),
+  );
 }
 
 function isOutside(name: string): boolean {
@@ -441,6 +470,14 @@ function classify(
     };
   if (path.basename(command) === "git" && didTraceGitFiles(args, options))
     return options;
+  if (isDeclared(command)) {
+    const cwd = field(options, "cwd");
+    noteBinary(resolved, args, typeof cwd === "string" ? cwd : process.cwd());
+    return {
+      ...(typeof options === "object" && options),
+      env: withTrace(field(options, "env")),
+    };
+  }
   if (inside(resolved) != null) noteBinary(resolved, args);
   else if (resolved.startsWith(browsers)) refuseSandboxed(resolved, args);
   else if (!resolved.startsWith(hermes))
@@ -457,10 +494,32 @@ function refuseSandboxed(binary: string, args: Array<unknown>): void {
     });
 }
 
-function noteBinary(binary: string, args: Array<unknown>): void {
+function noteBinary(
+  binary: string,
+  args: Array<unknown>,
+  cwd = process.cwd(),
+): void {
   note("read", binary);
-  for (const arg of args)
-    if (typeof arg === "string" && hasFile(arg)) note("read", arg);
+  for (const arg of args) {
+    if (typeof arg !== "string" || arg === "") continue;
+    const file = path.resolve(cwd, arg);
+    const stat = statOfArgument(file);
+    if (stat != null) note(stat.isDirectory() ? "tree" : "read", file);
+  }
+}
+
+function statOfArgument(file: string): fs.Stats | undefined {
+  try {
+    return statOf(file, { throwIfNoEntry: false });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ENAMETOOLONG" || error.code === "ENOTDIR")
+    )
+      return undefined;
+    throw error;
+  }
 }
 
 function patchSpawn(name: string): void {

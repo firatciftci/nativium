@@ -1,0 +1,13 @@
+{
+  "scripts/scheduler-{admission,clients,lending,release,checkouts,coordinator-loss,cpu,deploy,devices,driver,estimates,gate,gate-parts,jobs,leases,leftovers,limits,mac,memory,queue,reserve,restarts}.test.ts": {
+    "sh": "runs the jobs, probes, and cleanup checks a worker starts, and the job launcher; every command is written in the test or the fixture and reads only files the test writes, and node processes it starts are traced",
+    "git": "builds the repositories the tests write and the worker's snapshot mirror, all in temporary folders",
+    "cp": "copies the index of a test's temporary repository when the client snapshots it",
+    "ps": "lists running processes to follow each job's process tree, and reads no file",
+    "sysctl": "reads the Mac's memory pressure level, and reads no file",
+    "nativium-footprint": "the worker's footprint tool, built from the source in scripts/scheduler/worker.ts, reads the memory of the processes it is given",
+    "xcrun": "compiles the worker's footprint tool and the TCC probe from sources the test keys",
+    "tcc-probe": "the TCC probe the test compiles from scripts/scheduler/tcc-probe.swift",
+    "echo": "prints the lines the test's fixture scripts write, and reads no file"
+  }
+}

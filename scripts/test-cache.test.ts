@@ -550,3 +550,50 @@ export default function setup({ provide }: TestProject): () => void {
     }
   },
 );
+
+it(
+  "reuses a file whose processes spawn only the programs tools/test-programs.json declares for it, reruns it when a file passed to one changes, and never reuses it once the declaration is gone",
+  { timeout: 240_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const declared = "test/declared.test.ts";
+    const declaration = path.join(root, "tools/test-programs.json");
+    writeFileSync(path.join(root, "fixtures/script.sh"), "echo one\n");
+    writeFileSync(
+      path.join(root, declared),
+      `import { spawnSync } from "node:child_process";
+import { expect, it } from "vitest";
+it("runs a script", () => { expect(spawnSync("sh", ["fixtures/script.sh"], { encoding: "utf8" }).stdout).not.toBe(""); });
+`,
+    );
+    writeFileSync(
+      declaration,
+      JSON.stringify({ [declared]: { sh: "runs the fixture's script" } }),
+    );
+    expect(run(root, store)).toContain(declared);
+    expect(run(root, store)).not.toContain(declared);
+    writeFileSync(path.join(root, "fixtures/script.sh"), "echo two\n");
+    expect(run(root, store)).toContain(declared);
+    expect(run(root, store)).not.toContain(declared);
+    rmSync(declaration);
+    expect(run(root, store)).toContain(declared);
+    expect(run(root, store)).toContain(declared);
+  },
+);
+
+it(
+  "refuses a declaration that names a pattern or a path instead of one program",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    writeFileSync(
+      path.join(root, "tools/test-programs.json"),
+      JSON.stringify({ "test/*.test.ts": { "s*": "any shell" } }),
+    );
+    const { status, output } = cache(root, store);
+    expect(status).not.toBe(0);
+    expect(output).toContain('declares "s*" for test/*.test.ts');
+  },
+);

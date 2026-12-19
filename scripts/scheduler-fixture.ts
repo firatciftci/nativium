@@ -1,9 +1,10 @@
 import type { ChildProcess, StdioNull, StdioPipe } from "node:child_process";
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   closeSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
@@ -16,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterAll } from "vitest";
+import { afterAll, onTestFinished, vi } from "vitest";
 
 export type Run = {
   child: ChildProcess;
@@ -32,10 +33,6 @@ export const CREDENTIAL = "gate-credential";
 export const here = path.join(import.meta.dirname, "scheduler");
 export const made: Array<string> = [];
 export const children: Array<ChildProcess> = [];
-export const hasSystemd =
-  process.platform === "linux" &&
-  spawnSync("systemd-run", ["--user", "--quiet", "--wait", "true"]).status ===
-    0;
 
 afterAll(() => {
   killGroups();
@@ -52,21 +49,19 @@ export const isUnguarded = (process.env.NATIVIUM_SCHEDULER_PLANT ?? "")
   .split(",")
   .includes("unguarded");
 export const STOPPED_SUITE = "holds a running job until the suite is stopped";
-const GUARD = `
-const { spawn } = require("node:child_process");
-const [command, ...args] = process.argv.slice(1);
-const child = spawn(command, args, { stdio: ["ignore", "inherit", "inherit"] });
-const signals = ["SIGTERM", "SIGINT", "SIGHUP"];
-for (const name of signals) process.on(name, () => {});
-process.stdin.on("close", () => process.kill(0, "SIGKILL"));
-process.stdin.resume();
-child.on("exit", (code, signal) => {
-  process.stdin.removeAllListeners("close");
-  process.stdin.destroy();
-  for (const name of signals) process.removeAllListeners(name);
-  if (signal == null) process.exit(code ?? 1);
-  process.kill(process.pid, signal);
-});
+const GUARD = `exec 3<&0
+trap : TERM INT HUP
+"$@" < /dev/null &
+child=$!
+{ while read -r _ <&3; do :; done; kill -KILL 0; } &
+watcher=$!
+while :; do
+  wait "$child"
+  status=$?
+  kill -0 "$child" 2> /dev/null || break
+done
+kill "$watcher" 2> /dev/null
+exit "$status"
 `;
 
 function killGroups(): void {
@@ -109,8 +104,8 @@ export function guarded(
     return child;
   }
   const child = spawn(
-    process.execPath,
-    ["-e", GUARD, "--", process.execPath, ...args],
+    "/bin/sh",
+    ["-c", GUARD, "guard", process.execPath, ...args],
     { ...options, stdio: ["pipe", stdout, stderr], detached: true },
   );
   const { pid } = child;
@@ -220,10 +215,32 @@ export async function within(
   ]);
 }
 
+vi.setConfig({ testTimeout: 120_000 });
+
+export const CLUSTERS = 3;
+const slots = { held: 0, waiting: [] as Array<() => void> };
+
+export async function clusterSlot(): Promise<() => void> {
+  if (slots.held >= CLUSTERS)
+    await new Promise<void>((resolve) => {
+      slots.waiting.push(resolve);
+    });
+  slots.held++;
+  let isHeld = true;
+  return () => {
+    if (!isHeld) return;
+    isHeld = false;
+    slots.held--;
+    slots.waiting.shift()?.();
+  };
+}
+
 export async function cluster(
   plant = "",
   options: { state?: string; scale?: number | undefined } = {},
 ) {
+  const release = await clusterSlot();
+  onTestFinished(release);
   const root = mkdtempSync(path.join(os.tmpdir(), "nativium-scheduler-"));
   made.push(root);
   writeFileSync(path.join(root, "gate"), CREDENTIAL);
@@ -421,8 +438,369 @@ export async function cluster(
     stop(): void {
       for (const child of workers.values()) child.kill("SIGKILL");
       state.coordinator?.kill("SIGKILL");
+      release();
     },
   };
 }
 
 export type Scheduler = Awaited<ReturnType<typeof cluster>>;
+
+export async function doesTreeOutliveStoppedClient(
+  plant: string,
+  supervisor: string,
+): Promise<boolean> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { supervisor });
+  const file = path.join(scheduler.root, "pids");
+  const run = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    `sleep 60 & echo $! $$ > ${file}; wait`,
+  ]);
+  await didHappen(() => pids(file).length === 2, 10_000);
+  run.child.kill("SIGTERM");
+  const isGone = await didHappen(
+    () => pids(file).every((pid) => !isAlive(pid)),
+    4000,
+  );
+  scheduler.stop();
+  killAll(file);
+  return !isGone;
+}
+
+export async function order(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { slots: 1 });
+  const file = path.join(scheduler.root, "order");
+  const blocker = scheduler.run(["--", "sh", "-c", "echo started; sleep 1"]);
+  await didHappen(() => blocker.output().includes("started\n"), 10_000);
+  const background = scheduler.run([
+    "--class",
+    "background",
+    "--",
+    "sh",
+    "-c",
+    `echo background >> ${file}`,
+  ]);
+  await delay(200);
+  const gate = scheduler.run(
+    ["--class", "gate", "--", "sh", "-c", `echo gate >> ${file}`],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await Promise.all([blocker.done, background.done, gate.done]);
+  scheduler.stop();
+  return readFileSync(file, "utf8");
+}
+
+export async function measuredGates(
+  plant: string,
+  existing?: Scheduler,
+): Promise<Scheduler> {
+  const scheduler = existing ?? (await cluster(plant));
+  if (existing == null) await scheduler.worker("w1", { memory: 1000 });
+  const gates = Array.from({ length: 5 }, () =>
+    scheduler.run(
+      [
+        "--class",
+        "gate",
+        "--mem",
+        "100",
+        "--label",
+        "probe",
+        "--",
+        process.execPath,
+        "-e",
+        "const held = Buffer.alloc(300e6, 1); setTimeout(() => held.length, 1500)",
+      ],
+      { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+    ),
+  );
+  await Promise.all(gates.map(async (gate) => gate.done));
+  return scheduler;
+}
+
+export async function cappedJob(
+  plant: string,
+  supervisor: string,
+  {
+    scale,
+    held = "const held = []; for (let i = 0; i < 12; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 8000)",
+  }: { scale?: number; held?: string } = {},
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant, { scale });
+  await scheduler.worker("w1", { supervisor, memory: 4000 });
+  const run = scheduler.run([
+    "--mem",
+    "200",
+    "--",
+    "timeout",
+    "20",
+    process.execPath,
+    "-e",
+    held,
+  ]);
+  const exit = await within(run.done, 30_000);
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
+export async function leakedEnvironment(
+  plant: string,
+  supervisor: string,
+): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { supervisor, env: { PLANTED_LEAK: "1" } });
+  const run = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    "echo leak=$PLANTED_LEAK runtime=$XDG_RUNTIME_DIR",
+  ]);
+  await within(run.done, 10_000);
+  scheduler.stop();
+  return /^leak=\S* runtime=\S*$/m.exec(run.output())?.[0] ?? "";
+}
+
+export const XCRUN = `#!/bin/sh
+state=STATE
+[ "$1" = simctl ] || exit 1
+shift
+case "$1" in
+  list)
+    printf '{"devices":{"fake":['
+    sep=""
+    for file in "$state"/sims/*; do
+      [ -e "$file" ] || continue
+      printf '%s{"udid":"%s","state":"%s"}' "$sep" "$(basename "$file")" "$(cat "$file")"
+      sep=","
+    done
+    printf ']}}
+' ;;
+  shutdown) [ ! -e "$state/stuck" ] && [ -e "$state/sims/$2" ] && echo Shutdown > "$state/sims/$2" ;;
+  delete) [ ! -e "$state/stuck" ] && rm -f "$state/sims/$2" ;;
+  get_app_container) [ -e "$state/sims/$2" ] && [ -e "$state/apps/$2/$3" ] ;;
+  uninstall) [ ! -e "$state/stuck" ] && rm -f "$state/apps/$2/$3" ;;
+  *) exit 1 ;;
+esac
+`;
+
+export const ADB = `#!/bin/sh
+state=STATE
+if [ "$1" = devices ]; then
+  echo "List of devices attached"
+  for dir in "$state"/adb/*; do [ -e "$dir" ] && printf '%s	device
+' "$(basename "$dir")"; done
+  exit 0
+fi
+[ "$1" = -s ] && [ -d "$state/adb/$2" ] || exit 1
+serial=$2
+shift 2
+case "$1 $2 $3" in
+  "shell pm list") for file in "$state/adb/$serial"/*; do [ -e "$file" ] && echo "package:$(basename "$file")"; done; exit 0 ;;
+  "uninstall "*) [ ! -e "$state/stuck" ] && rm -f "$state/adb/$serial/$2" ;;
+  *) exit 1 ;;
+esac
+`;
+
+export function fakeDevices(root: string): {
+  state: string;
+  env: { ANDROID_HOME: string; PATH: string };
+} {
+  const state = path.join(root, "devices");
+  const bin = path.join(root, "bin");
+  const sdk = path.join(root, "sdk");
+  const tools = path.join(sdk, "platform-tools");
+  for (const dir of [
+    bin,
+    tools,
+    path.join(state, "sims"),
+    path.join(state, "adb"),
+  ])
+    mkdirSync(dir, { recursive: true });
+  for (const [file, text] of [
+    [path.join(bin, "xcrun"), XCRUN],
+    [path.join(tools, "adb"), ADB],
+  ] as const)
+    writeFileSync(
+      file,
+      text.replace("STATE", () => state),
+      { mode: 0o755 },
+    );
+  return {
+    state,
+    env: { ANDROID_HOME: sdk, PATH: `${bin}:${process.env.PATH ?? ""}` },
+  };
+}
+
+export function cpuOf(output: string): number {
+  return Number(/(\d+) CPU seconds/.exec(output)?.[1] ?? -1);
+}
+
+export const BUSY = "while (process.cpuUsage().user < 2.5e6);";
+
+export const DEVICE_BUSY = String.raw`const { appendFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const [udid, group] = process.argv.slice(1);
+const used = () => {
+  let total = 0;
+  for (const line of execFileSync("ps", ["-A", "-o", "pgid=,time="], { encoding: "utf8" }).split("\n")) {
+    const [pgid, time = ""] = line.trim().split(/\s+/);
+    if (pgid !== group) continue;
+    let seconds = 0;
+    for (const part of time.split(":")) seconds = seconds * 60 + Number(part);
+    total += seconds;
+  }
+  return total;
+};
+appendFileSync(process.env.NATIVIUM_JOB_DEVICES, "ios " + udid + "\n");
+const start = used();
+while (used() - start < 3) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);`;
+
+export async function measuredCpu(
+  plant: string,
+  supervisor: string,
+  { hasDevice = true }: { hasDevice?: boolean } = {},
+): Promise<{ own: number; device: number; status: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", {
+    supervisor,
+    env: fakeDevices(scheduler.root).env,
+  });
+  const own = scheduler.run(["--", process.execPath, "-e", BUSY]);
+  await within(own.done, 20_000);
+  let registered: Run | null = null;
+  if (hasDevice) {
+    const udid = `TEST-DEVICE-${path.basename(scheduler.root)}`;
+    const device = guarded(
+      [
+        "-e",
+        "for (;;) { const end = Date.now() + 10; while (Date.now() < end); }",
+        udid,
+      ],
+      {
+        stdio: ["ignore", "ignore", "ignore"],
+        env: {
+          ...process.env,
+          NATIVIUM_SCHEDULER_TEST_RUN: marker(scheduler.root),
+        },
+      },
+    );
+    await delay(500);
+    registered = scheduler.run([
+      "--",
+      process.execPath,
+      "-e",
+      DEVICE_BUSY,
+      udid,
+      String(device.pid),
+    ]);
+    await within(registered.done, 20_000);
+    device.kill("SIGKILL");
+  }
+  const status = scheduler.status();
+  scheduler.stop();
+  return {
+    own: cpuOf(own.output()),
+    device: registered == null ? 0 : cpuOf(registered.output()),
+    status,
+  };
+}
+
+export function committedRepo(
+  root: string,
+  files?: Record<string, string>,
+): string {
+  const repo = path.join(root, "repo");
+  mkdirSync(repo);
+  const written = files ?? { file: "committed\n" };
+  for (const [file, text] of Object.entries(written))
+    writeFileSync(path.join(repo, file), text);
+  for (const args of [
+    ["init", "-q"],
+    ["add", "-A"],
+    ["commit", "-qm", "base"],
+  ])
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
+      { cwd: repo },
+    );
+  return repo;
+}
+
+export function batches(root: string): Array<string> {
+  const file = path.join(root, "batches");
+  return existsSync(file)
+    ? readFileSync(file, "utf8").split("\n").filter(Boolean)
+    : [];
+}
+
+export function gateDriver(
+  root: string,
+  {
+    seconds = 2,
+    hangsOnce = false,
+  }: { seconds?: number; hangsOnce?: boolean } = {},
+): string {
+  const driver = path.join(root, "driver.sh");
+  const hang = hangsOnce
+    ? `if [ ! -e ${root}/hung ]; then touch ${root}/hung; sleep 60; fi\n`
+    : "";
+  writeFileSync(
+    driver,
+    `#!/bin/sh\necho "$*" >> ${root}/batches\nmkdir ${root}/busy 2>/dev/null || echo overlap >> ${root}/overlaps\ntouch ${root}/started\n${hang}sleep ${seconds}\nrmdir ${root}/busy\nfor head in "$@"; do echo "gate result $head 0 landed $head"; done\n`,
+    { mode: 0o755 },
+  );
+  return driver;
+}
+
+export async function staged(
+  plant: string,
+  files: Record<string, string>,
+  command: Array<string>,
+  options: {
+    tree?: string;
+    hermes?: boolean;
+    isPrivate?: boolean;
+    spec?: Record<string, unknown>;
+  } = {},
+): Promise<{ exit: number | null; log: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", {
+    hermes: options.hermes === true,
+    isPrivate: options.isPrivate === true,
+  });
+  const repo = path.join(scheduler.root, "repo");
+  const git = (args: Array<string>): string =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
+      { cwd: repo, encoding: "utf8" },
+    ).trim();
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    writeFileSync(path.join(repo, file), text);
+  }
+  git(["init", "-q"]);
+  git(["add", "-A"]);
+  git(["commit", "-qm", "one"]);
+  const commit = git(["rev-parse", "HEAD"]);
+  git([
+    "push",
+    "-q",
+    path.join(scheduler.root, "w1", "mirror.git"),
+    `${commit}:refs/snapshots/${commit}`,
+  ]);
+  const result = await scheduler.submit({
+    class: "fast",
+    command,
+    checkout: "repo",
+    commit,
+    tree: options.tree ?? git(["show", "-s", "--format=%T", commit]),
+    staged: ["w1-host"],
+    ...options.spec,
+  });
+  scheduler.stop();
+  return result;
+}

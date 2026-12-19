@@ -1,3 +1,7 @@
+import { existsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
 import { isPlanted } from "./shared.ts";
 
 export type Tool = (command: Array<string>) => Promise<string>;
@@ -53,14 +57,32 @@ async function simulatorState(
   return null;
 }
 
+function adb(): string {
+  if (isPlanted("adb-on-path")) return "adb";
+  const home = process.env.ANDROID_HOME;
+  const candidates = [
+    ...(home == null ? [] : [path.join(home, "platform-tools", "adb")]),
+    path.join(
+      os.homedir(),
+      ".local",
+      "share",
+      "nativium",
+      "android-sdk",
+      "platform-tools",
+      "adb",
+    ),
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) ?? "adb";
+}
+
 async function isAttached(tool: Tool, serial: string): Promise<boolean> {
-  const listed = await tool(["adb", "devices"]);
+  const listed = await tool([adb(), "devices"]);
   return listed.split("\n").some((line) => line.trim() === `${serial}\tdevice`);
 }
 
 async function packages(tool: Tool, serial: string): Promise<Array<string>> {
   const listed = await tool([
-    "adb",
+    adb(),
     "-s",
     serial,
     "shell",
@@ -110,7 +132,7 @@ function emulatorCheck(tool: Tool, serial: string): Check {
     },
     async fix() {
       const left = await leftovers();
-      for (const id of left) await tool(["adb", "-s", serial, "uninstall", id]);
+      for (const id of left) await tool([adb(), "-s", serial, "uninstall", id]);
     },
   };
 }
@@ -141,7 +163,7 @@ function appCheck(
       await tool(
         platform === "ios"
           ? ["xcrun", "simctl", "uninstall", device, app]
-          : ["adb", "-s", device, "uninstall", app],
+          : [adb(), "-s", device, "uninstall", app],
       );
     },
   };

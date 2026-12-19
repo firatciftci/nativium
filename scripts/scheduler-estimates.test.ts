@@ -1,0 +1,196 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { describe, it } from "vitest";
+import {
+  cluster,
+  CREDENTIAL,
+  didHappen,
+  measuredGates,
+  within,
+} from "./scheduler-fixture.ts";
+
+async function refusedOversized(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 15_720, parts: "fast linux=7860" });
+  const agentFile = path.join(scheduler.root, "agent");
+  const agent = scheduler.run([
+    "--class",
+    "background",
+    "--mem",
+    "1000",
+    "--",
+    "sh",
+    "-c",
+    `touch ${agentFile}; sleep 12`,
+  ]);
+  await didHappen(() => existsSync(agentFile), 10_000);
+  const run = scheduler.run([
+    "--class",
+    "fast",
+    "--mem",
+    "12000",
+    "--wait",
+    "8",
+    "--",
+    "true",
+  ]);
+  const exit = await within(run.done, 15_000);
+  await within(agent.done, 15_000);
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
+async function changedRequest(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 1000, parts: "probe=500" });
+  await measuredGates(plant, scheduler);
+  const run = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "200",
+      "--label",
+      "probe",
+      "--",
+      process.execPath,
+      "-e",
+      "const held = Buffer.alloc(300e6, 1); setTimeout(() => held.length, 1500)",
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await within(run.done, 10_000);
+  await delay(1500);
+  const reserved =
+    /reserved for the gate \([^)]*\)/.exec(scheduler.status())?.[0] ?? "";
+  scheduler.stop();
+  return reserved;
+}
+
+async function flooredParts(
+  plant: string,
+  host: {
+    memory: number;
+    parts: string;
+    floor: number;
+    part: string;
+    agent: string;
+  },
+): Promise<{ status: string; budget: string; agent: number | null }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", {
+    memory: host.memory,
+    parts: host.parts,
+    floor: host.floor,
+  });
+  const file = path.join(scheduler.root, "budget");
+  const gate = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "14000",
+      "--label",
+      host.part,
+      "--",
+      "sh",
+      "-c",
+      `echo $NATIVIUM_JOB_MEMORY_MB > ${file}; sleep 4`,
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await didHappen(() => existsSync(file), 10_000);
+  const status = scheduler.status();
+  const agent = scheduler.run([
+    "--class",
+    "fast",
+    "--mem",
+    host.agent,
+    "--",
+    "true",
+  ]);
+  const agentExit = await within(agent.done, 15_000);
+  await within(gate.done, 15_000);
+  scheduler.stop();
+  return {
+    status: /reserved for the gate \([^)]*\)/.exec(status)?.[0] ?? "",
+    budget: readFileSync(file, "utf8").trim(),
+    agent: agentExit,
+  };
+}
+
+describe("the scheduler", () => {
+  it("refuses at submit, with exit 75 naming the request, the host, and the room, a job that can never fit beside the gate's reservation, and the control queues it until its wait runs out", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      refusedOversized(""),
+      refusedOversized("queue-oversized"),
+    ]);
+    expect(kept.exit, kept.output).toBe(75);
+    expect(kept.output).toContain(
+      "this fast job asks for 12000 MB, more than will ever fit outside the gate's reservation: w1-host has 7860 MB beside its 7860 MB reservation; ask for at most 7860 MB",
+    );
+    expect(planted.exit, planted.output).toBe(75);
+    expect(planted.output).toContain("waited 8 s without starting");
+    expect(kept.output).not.toContain("waiting");
+  });
+
+  it("measures a gate part only at its current request, so a changed request starts from the seed, and the control that pools every request keeps the old measurement", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      changedRequest(""),
+      changedRequest("any-request"),
+    ]);
+    expect(kept).toBe(
+      "reserved for the gate (probe 500 MB, seed, 1 of 5 measured at its 200 MB request)",
+    );
+    expect(planted).toMatch(
+      /^reserved for the gate \(probe \d+ MB, 1\.1 × \d+ MB from 6 gates at its 200 MB request\)$/,
+    );
+  });
+
+  it("never reserves past the agents' floor, warning in status and throttling the gate parts to what's left, so a 6000 MB agent still runs on a 15720 MB host and an 8000 MB agent beside a 15564 MB fast full estimate on a 20000 MB host, and the control without the floor refuses the agent", async ({
+    expect,
+  }) => {
+    const muktedir = {
+      memory: 15_720,
+      parts: "fast linux=14000",
+      floor: 6000,
+      part: "fast linux",
+      agent: "6000",
+    };
+    const karger = {
+      memory: 20_000,
+      parts: "fast mac=6000/fast full=15564,hosts=4000",
+      floor: 8000,
+      part: "fast full",
+      agent: "8000",
+    };
+    const [kept, planted, keptKarger, plantedKarger] = await Promise.all([
+      flooredParts("no-idle-borrow", muktedir),
+      flooredParts("no-idle-borrow,no-agent-floor", muktedir),
+      flooredParts("no-idle-borrow", karger),
+      flooredParts("no-idle-borrow,no-agent-floor", karger),
+    ]);
+    expect(kept.status).toContain(
+      "warning: the parts want 14000 MB, which would leave agents less than their 6000 MB floor, so each part runs throttled within fast linux 9720 MB",
+    );
+    expect(kept.budget).toBe("9720");
+    expect(kept.agent).toBe(0);
+    expect(planted.budget).toBe("14000");
+    expect(planted.agent).toBe(75);
+    expect(keptKarger.status).toContain(
+      "warning: the parts want 19564 MB, which would leave agents less than their 8000 MB floor, so each part runs throttled within fast full 9546 MB, hosts 2453 MB",
+    );
+    expect(keptKarger.budget).toBe("9546");
+    expect(keptKarger.agent).toBe(0);
+    expect(plantedKarger.budget).toBe("15564");
+    expect(plantedKarger.agent).toBe(75);
+  });
+});

@@ -280,6 +280,34 @@ function portBlock(): number | null {
   return null;
 }
 
+function jobEnvironment(
+  job: Job,
+  dir: string,
+  ports: number | null,
+): Record<string, string> {
+  return {
+    ...(isDirect
+      ? job.env
+      : Object.fromEntries(
+          Object.entries(job.env).filter(
+            ([key]) => !/^(?:SN_HEAVY_|NATIVIUM_SCHEDULER_)/.test(key),
+          ),
+        )),
+    NATIVIUM_SCHEDULER_JOB: String(job.id),
+    NATIVIUM_JOB_MEMORY_MB: String(job.memory),
+    ...(job.given != null && { NATIVIUM_JOB_WORKERS: String(job.given) }),
+    NATIVIUM_SCHEDULER_CLASS: isPlanted("class-env")
+      ? (job.env.NATIVIUM_SCHEDULER_CLASS ?? job.class)
+      : job.class,
+    ...(isDirect && { NATIVIUM_SCHEDULER_ADMITTED: "1" }),
+    NATIVIUM_JOB_CLEANUP: path.join(dir, "cleanup"),
+    NATIVIUM_JOB_DEVICES: path.join(dir, "devices"),
+    NATIVIUM_SCHEDULER_DEVICES: job.devices.join(" "),
+    NATIVIUM_SCHEDULER_PORTS:
+      ports == null ? "" : `${ports}-${ports + PORT_BLOCK - 1}`,
+  };
+}
+
 function script(job: Job, dir: string, ports: number | null): string {
   const base = Number(values["port-base"]);
   const lines = [
@@ -293,26 +321,7 @@ function script(job: Job, dir: string, ports: number | null): string {
   if (job.checkout != null && job.commit != null)
     lines.push(...checkoutLines(job, job.checkout, job.commit));
   lines.push(...treeLines(job));
-  const environment = {
-    ...(isDirect
-      ? job.env
-      : Object.fromEntries(
-          Object.entries(job.env).filter(
-            ([key]) => !/^(?:SN_HEAVY_|NATIVIUM_SCHEDULER_)/.test(key),
-          ),
-        )),
-    NATIVIUM_SCHEDULER_JOB: String(job.id),
-    NATIVIUM_JOB_MEMORY_MB: String(job.memory),
-    NATIVIUM_SCHEDULER_CLASS: isPlanted("class-env")
-      ? (job.env.NATIVIUM_SCHEDULER_CLASS ?? job.class)
-      : job.class,
-    ...(isDirect && { NATIVIUM_SCHEDULER_ADMITTED: "1" }),
-    NATIVIUM_JOB_CLEANUP: path.join(dir, "cleanup"),
-    NATIVIUM_JOB_DEVICES: path.join(dir, "devices"),
-    NATIVIUM_SCHEDULER_DEVICES: job.devices.join(" "),
-    NATIVIUM_SCHEDULER_PORTS:
-      ports == null ? "" : `${ports}-${ports + PORT_BLOCK - 1}`,
-  };
+  const environment = jobEnvironment(job, dir, ports);
   for (const [key, value] of Object.entries(environment))
     lines.push(`export ${key}=${quote(value)}`);
   const nice = job.nice > 0 ? `nice -n ${job.nice} ` : "";
@@ -584,25 +593,34 @@ function footprintTool(): string | null {
     .update(FOOTPRINT_SOURCE)
     .digest("hex")
     .slice(0, 16);
-  const tool = path.join(os.tmpdir(), `nativium-footprint-${digest}`);
+  const folder = path.join(os.tmpdir(), "nativium-footprint", digest);
+  const tool = path.join(folder, "nativium-footprint");
   if (existsSync(tool)) return tool;
-  const building = `${tool}-${process.pid}`;
+  const building = `${folder}-${process.pid}`;
   try {
-    writeFileSync(`${building}.swift`, FOOTPRINT_SOURCE);
+    mkdirSync(building, { recursive: true });
+    writeFileSync(path.join(building, "footprint.swift"), FOOTPRINT_SOURCE);
     execFileSync(
       "xcrun",
-      ["swiftc", "-O", `${building}.swift`, "-o", building],
+      [
+        "swiftc",
+        "-O",
+        path.join(building, "footprint.swift"),
+        "-o",
+        path.join(building, "nativium-footprint"),
+      ],
       { stdio: "ignore" },
     );
-    renameSync(building, tool);
+    renameSync(building, folder);
     return tool;
   } catch (error) {
+    if (existsSync(tool)) return tool;
     console.warn(
       `worker: can't build the footprint tool, so Mac jobs count resident memory: ${String(error)}`,
     );
     return null;
   } finally {
-    rmSync(`${building}.swift`, { force: true });
+    rmSync(building, { recursive: true, force: true });
   }
 }
 
@@ -837,7 +855,8 @@ function stop(local: Local): void {
     return;
   }
   didSignalTree(local, "SIGTERM");
-  setTimeout(didSignalTree, STOP_GRACE, local, "SIGKILL").unref();
+  if (!isPlanted("no-hard-stop"))
+    setTimeout(didSignalTree, STOP_GRACE, local, "SIGKILL").unref();
 }
 
 const COLD_LIMIT = 1800;
