@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import {
   cpSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -19,8 +20,11 @@ type Tree = {
   children?: Array<Tree>;
 };
 
+mkdirSync(fileURLToPath(new URL("fixtures/.scratch", import.meta.url)), {
+  recursive: true,
+});
 const root = mkdtempSync(
-  fileURLToPath(new URL("fixtures/.dev-", import.meta.url)),
+  fileURLToPath(new URL("fixtures/.scratch/dev-", import.meta.url)),
 );
 cpSync(fileURLToPath(new URL("fixtures/dev", import.meta.url)), root, {
   recursive: true,

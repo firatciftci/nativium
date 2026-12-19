@@ -3,6 +3,7 @@ import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
 import { execFile } from "node:child_process";
 import {
   cpSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -17,7 +18,10 @@ import { recordServer } from "nativium/internal/servers";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const fixtures = new URL("../../core/test/fixtures/", import.meta.url);
-const root = mkdtempSync(fileURLToPath(new URL(".dev-events-", fixtures)));
+mkdirSync(fileURLToPath(new URL(".scratch", fixtures)), { recursive: true });
+const root = mkdtempSync(
+  fileURLToPath(new URL(".scratch/dev-events-", fixtures)),
+);
 cpSync(fileURLToPath(new URL("errors", fixtures)), root, { recursive: true });
 
 const server = await createServer({

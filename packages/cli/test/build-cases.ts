@@ -481,7 +481,10 @@ it("exits after printing its output when the app's build wraps process.stdout", 
       errors: "",
     });
   } finally {
-    rmSync(path.join(updates, "dist"), { recursive: true, force: true });
+    const dist = path.join(updates, "dist");
+    const built = existsSync(dist) ? readdirSync(dist) : [];
+    for (const entry of built)
+      rmSync(path.join(dist, entry), { recursive: true, force: true });
     rmSync(keys, { recursive: true, force: true });
   }
 }, 180_000);

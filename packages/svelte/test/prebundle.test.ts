@@ -7,8 +7,11 @@ import { createServer } from "vite";
 import { expect, it } from "vitest";
 
 it("prebundles Svelte libraries for the native environment as for the browser, through a cold optimize of every Svelte runtime entry that takes 0.3 s alone and seconds on a loaded machine", async () => {
+  mkdirSync(fileURLToPath(new URL(".scratch", import.meta.url)), {
+    recursive: true,
+  });
   const root = mkdtempSync(
-    fileURLToPath(new URL("prebundle-", import.meta.url)),
+    fileURLToPath(new URL(".scratch/prebundle-", import.meta.url)),
   );
   const library = path.join(root, "node_modules", "sample-icons");
   mkdirSync(library, { recursive: true });

@@ -1,6 +1,7 @@
 import { mapStack } from "@nativium/vite/internal/stack";
 import {
   cpSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -12,8 +13,11 @@ import { afterAll, expect, it } from "vitest";
 import { Controller, HeadlessHost } from "#dev/index";
 import { MODULE_PREFIX } from "@nativium/core/internal/build";
 
+mkdirSync(fileURLToPath(new URL("fixtures/.scratch", import.meta.url)), {
+  recursive: true,
+});
 const root = mkdtempSync(
-  fileURLToPath(new URL("fixtures/.dev-errors-", import.meta.url)),
+  fileURLToPath(new URL("fixtures/.scratch/dev-errors-", import.meta.url)),
 );
 cpSync(fileURLToPath(new URL("fixtures/errors", import.meta.url)), root, {
   recursive: true,

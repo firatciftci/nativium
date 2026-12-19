@@ -388,16 +388,24 @@ control(
       /infrastructure failure: rustc \S+ runs this checkout from stable-\S+ \(overridden by environment variable RUSTUP_TOOLCHAIN\), but rust-toolchain\.toml pins /,
     );
     const folder = realpathSync(root);
-    execFileSync("rustup", ["override", "set", "stable", "--path", folder]);
-    try {
-      const overridden = step(root, steps.RUST);
-      expect(overridden.status, overridden.output).toBe(75);
-      expect(overridden.output).toContain(
-        `(directory override for '${folder}'), but rust-toolchain.toml pins ${channel}`,
-      );
-    } finally {
-      execFileSync("rustup", ["override", "unset", "--path", folder]);
-    }
+    const installed =
+      process.env.RUSTUP_HOME ?? path.join(os.homedir(), ".rustup");
+    const rustup = mkdtempSync(path.join(os.tmpdir(), "nativium-rustup-"));
+    for (const name of ["toolchains", "update-hashes"])
+      symlinkSync(path.join(installed, name), path.join(rustup, name));
+    copyFileSync(
+      path.join(installed, "settings.toml"),
+      path.join(rustup, "settings.toml"),
+    );
+    const env = { RUSTUP_HOME: rustup };
+    execFileSync("rustup", ["override", "set", "stable", "--path", folder], {
+      env: { ...process.env, ...env },
+    });
+    const overridden = step(root, steps.RUST, env);
+    expect(overridden.status, overridden.output).toBe(75);
+    expect(overridden.output).toContain(
+      `(directory override for '${folder}'), but rust-toolchain.toml pins ${channel}`,
+    );
   },
 );
 

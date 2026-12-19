@@ -15,14 +15,13 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { configDefaults } from "vitest/config";
+import { inspect } from "node:util";
 import { createVitest } from "vitest/node";
 import { releaseTooling } from "#cli-test/frameworks/release";
 import type { Entry } from "./test-trace.ts";
-import { dependencyGuard } from "./dependency-guard.ts";
 import { diskFullMessage, fullPathIn, isDiskFull } from "./disk-full.ts";
 import { restrictEnvironment } from "./test-environment.ts";
-import { SANDBOX, sandboxed } from "./test-sandbox.ts";
+import { outputsOf, SANDBOX, sandboxed } from "./test-sandbox.ts";
 import { fingerprints, openStore, pickAudits } from "./test-store.ts";
 
 type Recorded = {
@@ -45,7 +44,6 @@ const GLOBAL = [
   "read:pnpm-lock.yaml",
   "read:vitest.config.ts",
   "read:scripts/test-cache.ts",
-  "read:scripts/dependency-guard.ts",
   "read:scripts/disk-full.ts",
   "read:scripts/test-environment.ts",
   "read:scripts/test-sandbox.ts",
@@ -132,15 +130,18 @@ const traces = path.join(root, ".nativium", "test-cache", "trace");
 const storeRoot =
   process.env.NATIVIUM_TEST_STORE ??
   path.join(os.homedir(), ".cache", "nativium", "test-results");
-const wrapped =
-  process.env[SANDBOX] == null
-    ? sandboxed(process.execPath, [
-        ...process.execArgv,
-        ...process.argv.slice(1),
-      ])
-    : undefined;
-if (wrapped != null) {
-  const child = spawn(wrapped.command, wrapped.args, {
+const writable =
+  (process.env[SANDBOX] == null
+    ? undefined
+    : process.env.NATIVIUM_TEST_OUTPUTS?.split(path.delimiter)) ??
+  outputsOf(root, storeRoot);
+process.env.NATIVIUM_TEST_OUTPUTS = writable.join(path.delimiter);
+if (process.env[SANDBOX] == null) {
+  const { command, args } = sandboxed(writable, process.execPath, [
+    ...process.execArgv,
+    ...process.argv.slice(1),
+  ]);
+  const child = spawn(command, args, {
     stdio: "inherit",
     env: { ...process.env, [SANDBOX]: "1" },
   });
@@ -156,7 +157,7 @@ if (wrapped != null) {
     );
   } catch (error) {
     process.stdout.write(
-      `infrastructure failure: ${os.hostname()} can't start ${wrapped.command} to sandbox the tests (${String(error)})\n`,
+      `infrastructure failure: ${os.hostname()} can't start ${command} to sandbox the tests (${String(error)})\n`,
     );
     process.exit(75);
   }
@@ -260,10 +261,12 @@ function inputsOf(
   const keys = new Set(modules.filter((key) => !isOutput(key.slice(5))));
   for (const entry of entries) {
     if (entry.kind === "opaque") return undefined;
-    if (entry.kind === "begin") continue;
     if (entry.kind === "provide") {
       if (PROVIDED[entry.key] !== null) keys.add(`provide:${entry.key}`);
-    } else if (entry.kind !== "write" && !isOutput(entry.path))
+    } else if (
+      (entry.kind === "read" || entry.kind === "tree") &&
+      !isOutput(entry.path)
+    )
       keys.add(`${entry.kind}:${entry.path}`);
   }
   return [...keys].toSorted(byName);
@@ -292,21 +295,9 @@ process.env.NODE_OPTIONS =
 process.env.NATIVIUM_TEST_TRACE = traces;
 process.env.NATIVIUM_TEST_ROOT = root;
 
-const guard = dependencyGuard(root);
 const vitest = await createVitest({
   watch: false,
   experimental: { recordDependencies: true },
-  reporters: [
-    ...configDefaults.reporters,
-    {
-      onTestModuleQueued: (testModule) => {
-        guard.queued(relative(testModule.moduleId) ?? testModule.moduleId);
-      },
-      onTestModuleEnd: (testModule) => {
-        guard.ended(relative(testModule.moduleId) ?? testModule.moduleId);
-      },
-    },
-  ],
 });
 await vitest.standalone();
 const fileOf = (specification: TestSpecification) =>
@@ -362,7 +353,6 @@ const result =
   selected.length > 0
     ? await vitest.runTestSpecifications(selected)
     : { testModules: [], unhandledErrors: [] };
-guard.finished();
 const passed = new Map<string, number>();
 const failed = new Set<string>();
 const modules = new Map<string, TestModule>();
@@ -378,14 +368,40 @@ for (const testModule of result.testModules) {
 }
 const recorded = readModules(vitest.viteConfig.cacheDir);
 await vitest.close();
-await guard.settle(2000);
-const dependencies = guard.report();
-for (const file of dependencies.blamed) {
+
+const traced = readTraces();
+const denials: Array<string> = [];
+for (const [file, entries] of traced) {
+  const denied = new Set<string>();
+  for (const entry of entries)
+    if (entry.kind === "denied") denied.add(entry.path);
+  if (denied.size === 0) continue;
+  denials.push(
+    `${file} wrote ${[...denied].toSorted(byName).join(", ")}, outside the outputs declared in tools/test-outputs.json, so the sandbox denied it: write under a temporary folder, or declare the folder if the test must keep what it writes`,
+  );
   passed.delete(file);
   failed.add(file);
 }
-
-const traced = readTraces();
+for (const file of failed) {
+  const testModule = modules.get(file);
+  if (testModule == null) continue;
+  const errors = [
+    ...testModule.errors(),
+    ...[...testModule.children.allTests("failed")].flatMap(
+      (test) => test.result().errors ?? [],
+    ),
+  ];
+  if (
+    errors.some((error) =>
+      `${error.message}${error.stack ?? ""}`.includes(
+        "sandbox_apply: Operation not permitted",
+      ),
+    )
+  )
+    denials.push(
+      `${file} started a tool that sandboxes itself, which can't run nested inside the test sandbox: pass -IDEPackageSupportDisableManifestSandbox=YES to xcodebuild, or --disable-sandbox to swift package, build, or test`,
+    );
+}
 const writes = new Set<string>();
 for (const entries of traced.values())
   for (const entry of entries)
@@ -452,7 +468,7 @@ const slowest = [...passed]
   .map(([file, ms]) => `${file} ${seconds(ms)}`)
   .join(", ");
 process.stdout.write(
-  `test cache: reused ${hits.size - audited.size} of ${specifications.length} files, audited ${audited.size}${failures}, recorded ${count}, node_modules check ${seconds(dependencies.deepMs)}\n`,
+  `test cache: reused ${hits.size - audited.size} of ${specifications.length} files, audited ${audited.size}${failures}, recorded ${count}\n`,
 );
 if (slowest !== "") process.stdout.write(`slowest: ${slowest}\n`);
 const why = [...reasons]
@@ -473,14 +489,10 @@ for (const error of result.unhandledErrors)
   full.path ??= fullPathIn(
     error instanceof Error
       ? `${error.message}\n${error.stack ?? ""}`
-      : String(error),
+      : inspect(error),
   );
-for (const message of dependencies.messages)
-  process.stdout.write(`${message}\n`);
+for (const message of denials) process.stdout.write(`${message}\n`);
 const isRed =
-  failed.size > 0 ||
-  unrun.length > 0 ||
-  dependencies.messages.length > 0 ||
-  result.unhandledErrors.length > 0;
+  failed.size > 0 || unrun.length > 0 || result.unhandledErrors.length > 0;
 if (full.path != null) process.stdout.write(`${diskFullMessage(full.path)}\n`);
 process.exit(full.path != null ? 75 : isRed ? 1 : 0);

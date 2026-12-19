@@ -14,7 +14,10 @@ import process from "node:process";
 import { afterAll, expect, it } from "vitest";
 import { kotlinSpecs, link, swiftSpecs } from "#link";
 
-const root = mkdtempSync(path.join(import.meta.dirname, ".scaffold-"));
+mkdirSync(path.join(import.meta.dirname, ".scratch"), { recursive: true });
+const root = mkdtempSync(
+  path.join(import.meta.dirname, ".scratch", "scaffold-"),
+);
 const module = path.join(root, "my-greeter");
 createModule(module);
 

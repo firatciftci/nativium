@@ -22,7 +22,7 @@ apps/kit/.test/
 .next/
 .vinext/
 next-env.d.ts
-packages/cli/test/.scaffold-*/
+.scratch/
 *.xcodeproj/project.xcworkspace/
 hosts/ios/licenses.json
 hosts/android/licenses.json

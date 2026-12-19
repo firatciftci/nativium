@@ -8,9 +8,11 @@ import { host } from "./hosts.ts";
 import { hasNativeCode } from "./link.ts";
 import { hostSpecs } from "./specs.ts";
 
-export function sourceStamp(platform: NativePlatform): string {
-  const { checkout, version } = host(platform);
-  if (checkout == null) return version;
+export function sourceStamp(
+  platform: NativePlatform,
+  checkout = host(platform).checkout,
+): string {
+  if (checkout == null) return host(platform).version;
   const sources = [
     "Cargo.lock",
     "crates/core",

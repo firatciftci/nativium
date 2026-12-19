@@ -1,5 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -9,12 +15,20 @@ import { declarationOf } from "./test-environment.ts";
 
 export const repo = path.resolve(import.meta.dirname, "..");
 const declaration = declarationOf(repo);
+const outputs = JSON.parse(
+  readFileSync(path.join(repo, "tools", "test-outputs.json"), "utf8"),
+) as Record<string, Record<string, string>>;
 export const FILES: Record<string, string> = {
   "package.json": JSON.stringify({ name: "fixture", type: "module" }),
   "pnpm-lock.yaml": "lock",
   "tools/test-environment.json": JSON.stringify({
     ...declaration,
     declared: [...declaration.declared, "FIXTURE_FLAG"],
+  }),
+  "tools/test-outputs.json": JSON.stringify({
+    ...outputs,
+    checkout: { ".nativium": "the test cache's traces" },
+    checkoutFiles: {},
   }),
   "tsconfig.json": "{}",
   "vitest.config.ts": `import { defineConfig } from "vitest/config";

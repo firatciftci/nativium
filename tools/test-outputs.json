@@ -1,0 +1,56 @@
+{
+  "checkout": {
+    ".nativium": "the test cache's traces, release copies, and build outputs",
+    "apps/kit/.svelte-kit": "SvelteKit's generated types and manifests for the kit app",
+    "apps/kit/.test": "the kit app's test projects",
+    "frameworks/*/.nativium": "each framework app's dev server lock and build output",
+    "frameworks/astro-static/.astro": "Astro's generated types",
+    "frameworks/astro/.astro": "Astro's generated types",
+    "frameworks/next/.next": "vinext's generated route types",
+    "frameworks/next/.vinext": "vinext's dev server cache",
+    "frameworks/nuxt/.nuxt": "Nuxt's generated types",
+    "frameworks/react-router/.react-router": "React Router's generated types",
+    "frameworks/sveltekit/.svelte-kit": "SvelteKit's generated types and manifests",
+    "frameworks/tanstack-start/.tanstack": "TanStack Start's generated route tree",
+    "packages/*/.svelte-kit": "svelte-package's output for each package the pack tests build",
+    "packages/cli/test/.scratch": "temporary projects that resolve the CLI package's dependencies",
+    "packages/cli/test/fixtures/capabilities/updates/dist": "the update fixture's build output",
+    "packages/cli/test/fixtures/computed-worker/.nativium": "the computed worker fixture's build output",
+    "packages/cli/test/fixtures/computed-worker/node_modules": "the library the computed worker test installs into its fixture",
+    "packages/cli/test/fixtures/css-export/node_modules": "the library the CSS export test installs into its fixture",
+    "packages/cli/test/fixtures/head/node_modules/.vite": "Vite's dependency optimizer for the head fixture",
+    "packages/cli/test/fixtures/head/node_modules/.vite-temp": "Vite's bundled config for the head fixture",
+    "packages/cli/test/fixtures/imported-css/node_modules/.vite": "Vite's dependency optimizer for the imported CSS fixture",
+    "packages/cli/test/fixtures/platform-env/node_modules/.vite": "Vite's dependency optimizer for the platform environment fixture",
+    "packages/cli/test/fixtures/platform-env/node_modules/.vite-temp": "Vite's bundled config for the platform environment fixture",
+    "packages/cli/test/fixtures/reoptimize/node_modules": "the dependencies the reoptimize test installs and Vite's optimizer for its fixture",
+    "packages/core/test/fixtures/.scratch": "temporary apps that resolve the core package's dependencies",
+    "packages/svelte/test/.scratch": "temporary projects that resolve the Svelte package's dependencies",
+    "target": "Cargo's build output",
+    "tools/oracle/.nativium": "the oracle's built probe apps"
+  },
+  "checkoutFiles": {
+    "hosts/android/licenses.json": "the host build regenerates it from the dependency licenses",
+    "hosts/ios/licenses.json": "the host build regenerates it from the dependency licenses"
+  },
+  "workspace": {
+    ".cache": "tool caches under each workspace node_modules",
+    ".vite": "Vite's dependency optimizer and Vitest's results",
+    ".vite-temp": "Vite's bundled configs",
+    ".vitest-cache": "Vitest's cache"
+  },
+  "home": {
+    ".cache/nativium/test-outside": "the test cache's own tests of reads outside the checkout",
+    ".cache/nativium/test-results": "the shared test results store"
+  },
+  "darwin": {
+    "Library/Developer/Xcode/DerivedData": "Xcode's build products and logs",
+    "Library/pnpm/store": "pnpm's content-addressed store, which installs in test checkouts write",
+    "Library/Caches/ms-playwright/b": "the folder Playwright gives each browser it launches",
+    "Library/Caches/org.swift.swiftpm": "SwiftPM's manifest cache, which xcodebuild writes when it resolves a project's packages"
+  },
+  "linux": {
+    ".local/share/pnpm/store": "pnpm's content-addressed store, which installs in test checkouts write",
+    ".cache/ms-playwright/b": "the folder Playwright gives each browser it launches"
+  }
+}

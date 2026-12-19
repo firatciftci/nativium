@@ -12,6 +12,7 @@ import workerThreads from "node:worker_threads";
 export type Entry =
   | { kind: "read" | "tree" | "write"; path: string }
   | { kind: "opaque"; reason: string; at?: string }
+  | { kind: "denied"; path: string }
   | { kind: "begin" }
   | { kind: "provide"; key: string; value: string };
 
@@ -76,17 +77,7 @@ const READS = [
   "realpath",
   "opendir",
 ];
-const WRITES = [
-  "writeFile",
-  "appendFile",
-  "mkdir",
-  "rm",
-  "rmdir",
-  "unlink",
-  "truncate",
-  "utimes",
-  "chmod",
-];
+const WRITES = ["writeFile", "appendFile", "truncate", "utimes", "chmod"];
 const SPAWNS = ["spawn", "spawnSync", "execFile", "execFileSync"];
 
 const directory = process.env.NATIVIUM_TEST_TRACE;
@@ -106,6 +97,11 @@ const writeFile = fs.writeSync;
 const realpath = fs.realpathSync;
 const canonical = fs.realpathSync.native;
 const hasFile = fs.existsSync;
+const statOf = fs.statSync;
+const linkStatOf = fs.lstatSync;
+const outputs = (process.env.NATIVIUM_TEST_OUTPUTS ?? "")
+  .split(path.delimiter)
+  .filter(Boolean);
 const seen = new Set<string>();
 const state = { file: process.env.NATIVIUM_TEST_TRACE_FILE ?? "", fd: -1 };
 
@@ -143,6 +139,20 @@ function pathOf(target: unknown): string | undefined {
   if (target instanceof URL) return target.href;
   if (Buffer.isBuffer(target)) return target.toString("utf8");
   return undefined;
+}
+
+function isPresent(target: unknown): boolean {
+  const given = pathOf(target);
+  if (given == null) return false;
+  try {
+    return (
+      linkStatOf(given.startsWith("file:") ? fileURLToPath(given) : given, {
+        throwIfNoEntry: false,
+      }) != null
+    );
+  } catch {
+    return false;
+  }
 }
 
 function inside(target: unknown): string | undefined {
@@ -200,7 +210,39 @@ function outside(target: unknown): string | undefined {
     : file;
 }
 
-function note(kind: Access, target: unknown): void {
+function resolved(file: string): string {
+  const rest = [path.basename(file)];
+  for (
+    let folder = path.dirname(file);
+    folder !== path.dirname(folder);
+    folder = path.dirname(folder)
+  ) {
+    try {
+      return path.join(canonical(folder), ...rest.toReversed());
+    } catch {
+      rest.push(path.basename(folder));
+    }
+  }
+  return file;
+}
+
+function checkWrite(target: unknown): void {
+  const given = pathOf(target);
+  if (given == null || outputs.length === 0 || given.includes("\0")) return;
+  if (!given.startsWith("file:") && /^[a-z][\w+.-]*:/i.test(given)) return;
+  const file = resolved(
+    path.resolve(given.startsWith("file:") ? fileURLToPath(given) : given),
+  );
+  if (
+    [...outputs, "/dev"].every(
+      (output) => file !== output && !file.startsWith(`${output}${path.sep}`),
+    )
+  )
+    emit({ kind: "denied", path: file });
+}
+
+function note(kind: Access, target: unknown, canDeny = true): void {
+  if (kind === "write" && canDeny) checkWrite(target);
   const relative = inside(target) ?? outside(target);
   if (relative != null) emit({ kind, path: relative });
 }
@@ -267,9 +309,27 @@ function patchFileSystem(table: object, isSync: boolean): void {
     isSync ? bases.flatMap((base) => [base, `${base}Sync`]) : bases;
   watch(table, names(...READS), ["read"]);
   watch(table, names(...WRITES), ["write"]);
+  for (const name of names("rm", "rmdir", "unlink"))
+    wrap(table, name, (args) => {
+      note("write", args[0], isPresent(args[0]));
+    });
+  for (const name of names("mkdir", "mkdtemp"))
+    wrap(table, name, (args) => {
+      const given = pathOf(args[0]);
+      const isFolder =
+        name.startsWith("mkdir") &&
+        given != null &&
+        statOf(given, { throwIfNoEntry: false })?.isDirectory() === true;
+      note("write", args[0], !isFolder);
+    });
   watch(table, names("copyFile"), ["read", "write"]);
   watch(table, names("cp"), ["tree", "write"]);
-  watch(table, names("rename", "symlink", "link"), ["write", "write"]);
+  watch(table, names("rename"), ["write", "write"]);
+  watch(table, names("link"), ["read", "write"]);
+  for (const name of names("symlink"))
+    wrap(table, name, (args) => {
+      note("write", args[1]);
+    });
   for (const name of names("readdir"))
     wrap(table, name, (args) => {
       note(field(args[1], "recursive") === true ? "tree" : "read", args[0]);

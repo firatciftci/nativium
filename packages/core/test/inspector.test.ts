@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { afterAll, expect, it } from "vitest";
@@ -20,8 +20,11 @@ type Described = {
   children?: Array<Described>;
 };
 
+mkdirSync(fileURLToPath(new URL("fixtures/.scratch", import.meta.url)), {
+  recursive: true,
+});
 const root = mkdtempSync(
-  fileURLToPath(new URL("fixtures/.dev-inspector-", import.meta.url)),
+  fileURLToPath(new URL("fixtures/.scratch/dev-inspector-", import.meta.url)),
 );
 cpSync(fileURLToPath(new URL("fixtures/inspector", import.meta.url)), root, {
   recursive: true,

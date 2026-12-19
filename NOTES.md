@@ -4,6 +4,19 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: Tests run in an OS sandbox that allows writes only to the declared outputs, and the node_modules guard is deleted
+
+- Prior art checked: Bazel's sandboxing (`sandbox-exec` on macOS, Linux namespaces with bind mounts) makes inputs read-only and lets each action write only its declared outputs. Turborepo and Nx cache by declared outputs but don't enforce them. bubblewrap (`bwrap`), which Flatpak uses, gives the same mount layout on Linux without root.
+- `scripts/test-cache.ts` reruns itself under `scripts/test-sandbox.ts`: `sandbox-exec` on macOS and `bwrap` on Linux. Tests can write only to the system temp folders (on macOS, also the per-user temp and cache folders that `getconf` names), the shared results store, and the outputs that `tools/test-outputs.json` declares. Each declared output has a reason and is one of four kinds: checkout folders (a `*` segment expands over subfolders), checkout files, caches in each workspace `node_modules`, or per-platform folders under the home directory. On macOS the profile still denies the audio services and starts `/bin/ps` outside the sandbox.
+- The tracer checks each write a test makes against the same outputs, so a denied write fails its test file with every path named, instead of an `EPERM` error later in the run. Removing a path that doesn't exist and running `mkdir` on an existing folder don't count as writes.
+- `bwrap` can't remove a folder it mounted, so no output is declared inside another, and tests empty a mounted output instead of removing it (the reoptimize fixture's `node_modules` and the build test's `dist`). In-tree temporary projects moved under declared `.scratch` folders, and the toolchain control sets its rustup override in a private `RUSTUP_HOME`, since `~/.rustup` isn't an output.
+- `sandbox-exec` can't nest, so tools that sandbox themselves run inside the profile with their own sandbox turned off: `-IDEPackageSupportDisableManifestSandbox=YES` for `xcodebuild` and `--disable-sandbox` for `swift package`. Their writes are still checked. A test that fails with `sandbox_apply: Operation not permitted` fails its file with a line naming those flags.
+- A nested test cache, as in the cache's own tests, runs inside the outer sandbox and checks writes against its own outputs.
+- `scripts/dependency-guard.ts` is deleted. It was the interim until the sandbox denied writes to every `node_modules` except the declared caches.
+- The full Mac and Linux parts ran under the sandbox on Karger and muktedir until both were green: 8 rounds, starting from 42 of 162 Mac files red.
+- Cost, as the median of 5 warm runs: the Mac part on Karger takes 0.5 s longer with the sandbox (30.9 s against 30.4 s without it), and the Linux part on muktedir takes 0.7 s longer (102.4 s against 101.7 s).
+- Controls: a planted test that writes the checkout's `node_modules`, the checkout root, and a file through a child process goes red when the sandbox is off. A planted `xcodebuild` call without its flag goes red without the line naming the flags. Nested outputs, a detached child that outlives the run, and declared caches each have a test.
+
 ### 2026-12-19: Smooth scrolls run on the document timeline, and the scroll-behavior oracle compares only what Chromium decides deterministically
 
 - Prior art checked: Chromium's headless virtual time and `HeadlessExperimental.beginFrame` make Chromium's frames deterministic, but only in headless_shell on Linux and Windows, and the oracle runs in the Mac part. Playwright's `page.clock` fakes timers and `requestAnimationFrame` in the page, not the compositor's scroll animations.

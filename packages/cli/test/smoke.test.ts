@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -8,7 +8,10 @@ import { ENV } from "./frameworks/harness.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const fixtures = new URL("../../core/test/fixtures/", import.meta.url);
-const root = mkdtempSync(fileURLToPath(new URL(".dev-smoke-", fixtures)));
+mkdirSync(fileURLToPath(new URL(".scratch", fixtures)), { recursive: true });
+const root = mkdtempSync(
+  fileURLToPath(new URL(".scratch/dev-smoke-", fixtures)),
+);
 cpSync(fileURLToPath(new URL("errors", fixtures)), root, { recursive: true });
 
 afterAll(() => {
