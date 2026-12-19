@@ -15,6 +15,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { declaredPrint } from "./test-environment.ts";
 
 export type Stored = {
   file: string;
@@ -23,11 +24,9 @@ export type Stored = {
   ms: number;
 };
 
-export const VOLATILE =
-  /^(?:VITEST|NATIVIUM_TEST_|NATIVIUM_FAST_|SSH_|SN_HEAVY_HOLDER$|NATIVIUM_RUN$|TERM_SESSION_ID$|SHLVL$|_$|OLDPWD$)/;
-const VERSION = 3;
+const VERSION = 4;
 const KEPT = 16;
-const REQUIRED = ["env:platform", "read:pnpm-lock.yaml"];
+const REQUIRED = ["env:platform", "env:declared", "read:pnpm-lock.yaml"];
 const BUILT = /^crates\/node\/npm\/[^/]+\/[^/]+\.(?:node|dylib|so|dll)$/;
 const byName = (left: string, right: string) => left.localeCompare(right);
 
@@ -61,25 +60,6 @@ export function treeHash(root: string, paths: Array<string>): string {
     hash.update(file).update(readFileSync(full));
   }
   return hash.digest("hex");
-}
-
-function shown(root: string, value: string | undefined): string {
-  return value == null ? "unset" : `=${value.replaceAll(root, "<root>")}`;
-}
-
-function variable(root: string, name: string): string {
-  if (name !== "*")
-    return shown(
-      root,
-      Object.hasOwn(process.env, name) ? process.env[name] : undefined,
-    );
-  const names = Object.keys(process.env).filter((key) => !VOLATILE.test(key));
-  return digest(
-    names
-      .toSorted(byName)
-      .map((key) => `${key}${shown(root, process.env[key])}`)
-      .join("\n"),
-  );
 }
 
 function outsidePrint(kind: string, name: string): string {
@@ -162,10 +142,9 @@ export function fingerprints(
   const compute = (kind: string, name: string): string => {
     switch (kind) {
       case "env": {
-        return `${process.version} ${process.platform} ${process.arch} ${os.release()}`;
-      }
-      case "var": {
-        return variable(root, name);
+        return name === "declared"
+          ? digest(declaredPrint(root))
+          : `${process.version} ${process.platform} ${process.arch} ${os.release()}`;
       }
       case "built": {
         return built();

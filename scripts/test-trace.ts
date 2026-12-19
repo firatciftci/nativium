@@ -8,12 +8,11 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import workerThreads from "node:worker_threads";
-import { VOLATILE } from "./test-store.ts";
 
 export type Entry =
   | { kind: "read" | "tree" | "write"; path: string }
   | { kind: "opaque"; reason: string; at?: string }
-  | { kind: "var"; name: string }
+  | { kind: "hidden"; name: string }
   | { kind: "begin" }
   | { kind: "provide"; key: string; value: string };
 
@@ -92,6 +91,9 @@ const WRITES = [
 const SPAWNS = ["spawn", "spawnSync", "execFile", "execFileSync"];
 
 const directory = process.env.NATIVIUM_TEST_TRACE;
+const hidden = new Set(
+  (process.env.NATIVIUM_TEST_HIDDEN ?? "").split(",").filter(Boolean),
+);
 const root =
   process.env.NATIVIUM_TEST_ROOT ?? path.resolve(import.meta.dirname, "..");
 const home = process.env.HOME ?? "";
@@ -584,8 +586,12 @@ function patchAddons(): void {
 }
 
 function readVariable(key: string | symbol): void {
-  if (typeof key === "string" && !VOLATILE.test(key))
-    emit({ kind: "var", name: key });
+  if (
+    typeof key === "string" &&
+    hidden.has(key) &&
+    !Object.hasOwn(environment, key)
+  )
+    emit({ kind: "hidden", name: key });
 }
 
 function patchEnvironment(): void {
@@ -601,10 +607,6 @@ function patchEnvironment(): void {
     getOwnPropertyDescriptor(target, key) {
       readVariable(key);
       return Reflect.getOwnPropertyDescriptor(target, key);
-    },
-    ownKeys(target) {
-      emit({ kind: "var", name: "*" });
-      return Reflect.ownKeys(target);
     },
     set(target, key, value) {
       return Reflect.set(target, key, value);

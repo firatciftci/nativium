@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: Tests run with only the environment variables the repo declares
+
+- Prior art checked: Turborepo's strict environment mode runs a task with only the variables listed in its `env` (part of the hash) and `passThroughEnv` (passed, not hashed); Bazel's `--incompatible_strict_action_env` gives actions a fixed environment instead of the shell's.
+- The test cache used to key a file on each variable it read and, when the file listed the environment, on all variables except a hand-kept list of volatile names. Any variable missing from that list (an agent's session ID, a terminal's) made every file that listed the environment miss the cache, and a variable on that list could still change a result without the cache noticing.
+- `tools/test-environment.json` now declares three lists, and `scripts/test-cache.ts` removes every variable outside the first two before Vitest starts. The values of `declared` variables are part of every file's key; `passed` variables (the run's marker, SSH and terminal state, the temp folder) reach the tests and are not keyed; `removed` names pnpm's own script variables (`npm_*`, `pnpm_config_*`, `PNPM_*`), which tests never see but may look up.
+- A test that reads any other variable that was set but removed fails. The run names the file and the variable, and says where to declare it. The tracer no longer keys single variables, and the volatile list is gone. The cache store moved to `v4`.
+
 ### 2026-12-19: The WPT checkouts step holds a lock and writes nothing when the checkouts are current
 
 - Prior art checked: git takes `.git/info/sparse-checkout.lock` and fails at once, rather than waiting, when another git process holds it; `packages/cli/src/hosts.ts` already serializes shared host builds with `lockDirectory`, a lock folder that the next process takes over when its owner has died.

@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { digest, fingerprints, openStore, pickAudits } from "./test-store.ts";
 
 const FILE = "test/a.test.ts";
-const GLOBAL = ["env:platform", "read:pnpm-lock.yaml"];
+const GLOBAL = ["env:platform", "env:declared", "read:pnpm-lock.yaml"];
 
 function checkout(files: Record<string, string>): string {
   const root = mkdtempSync(path.join(os.tmpdir(), "nativium-store-"));
@@ -31,6 +31,11 @@ const BASE = {
   [FILE]: "test",
   "src/module.ts": "export const a = 1;",
   "fixtures/one.txt": "one",
+  "tools/test-environment.json": JSON.stringify({
+    declared: ["NATIVIUM_PLANTED"],
+    passed: ["NATIVIUM_RUN"],
+    removed: [],
+  }),
 };
 const KEYS = [
   ...GLOBAL,
@@ -48,7 +53,7 @@ function wholeEnvironment(extra: Record<string, string>): string {
   const saved = { ...process.env };
   Object.assign(process.env, extra);
   try {
-    return fingerprints(checkout(BASE), {})("var:*");
+    return fingerprints(checkout(BASE), {})("env:declared");
   } finally {
     for (const name of Object.keys(extra))
       if (saved[name] == null) Reflect.deleteProperty(process.env, name);
@@ -140,19 +145,12 @@ describe("the shared test result store", () => {
     expect(storeFor(checkout(BASE), store).find(FILE).hit).toBeUndefined();
   });
 
-  it("fingerprints an environment variable by its own value, never an inherited property", () => {
-    const fingerprint = fingerprints(checkout(BASE), {});
-    expect(fingerprint("var:constructor")).toBe(
-      fingerprint("var:NATIVIUM_UNSET_VARIABLE"),
-    );
-    expect(fingerprint("var:PATH")).not.toBe(
-      fingerprint("var:NATIVIUM_UNSET_VARIABLE"),
-    );
-  });
-
-  it("keys the whole environment without the runner's per-run marker, and on any other variable", () => {
+  it("keys on the declared variables, never on a passed or undeclared one", () => {
     expect(wholeEnvironment({ NATIVIUM_RUN: "gate-1" })).toBe(
       wholeEnvironment({ NATIVIUM_RUN: "gate-2" }),
+    );
+    expect(wholeEnvironment({ NATIVIUM_UNDECLARED: "1" })).toBe(
+      wholeEnvironment({ NATIVIUM_UNDECLARED: "2" }),
     );
     expect(wholeEnvironment({ NATIVIUM_PLANTED: "1" })).not.toBe(
       wholeEnvironment({ NATIVIUM_PLANTED: "2" }),
@@ -164,10 +162,10 @@ describe("the shared test result store", () => {
     const root = checkout(BASE);
     const opened = storeFor(root, store);
     expect(opened.record(FILE, ["read:src/module.ts"], 1)).toBe(false);
-    const folder = path.join(store, "v3", digest(FILE));
+    const folder = path.join(store, "v4", digest(FILE));
     mkdirSync(folder, { recursive: true });
     writeFileSync(
-      path.join(folder, `${digest(`3\n${FILE}`)}.json`),
+      path.join(folder, `${digest(`4\n${FILE}`)}.json`),
       JSON.stringify({ file: FILE, keys: [], ms: 1 }),
     );
     writeFileSync(path.join(folder, "broken.json"), "{");
@@ -182,7 +180,7 @@ describe("the shared test result store", () => {
         store,
       ).record(FILE, KEYS, 1);
     expect(
-      readdirSync(path.join(store, "v3", digest(FILE))).filter((name) =>
+      readdirSync(path.join(store, "v4", digest(FILE))).filter((name) =>
         name.endsWith(".json"),
       ),
     ).toHaveLength(16);

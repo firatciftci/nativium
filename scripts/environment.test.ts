@@ -4,16 +4,16 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { expect, it } from "vitest";
-import { VOLATILE } from "./test-store.ts";
+import { declarationOf } from "./test-environment.ts";
 
 const repo = path.resolve(import.meta.dirname, "..");
-const KEYED = new Set(["SN_HEAVY_LOCK", "NODE_OPTIONS"]);
+const { declared } = declarationOf(repo);
 
-function unkeyed(names: Array<string>): Array<string> {
-  return names.filter((name) => !VOLATILE.test(name) && !KEYED.has(name));
+function keyed(names: Array<string>): Array<string> {
+  return names.filter((name) => declared.includes(name));
 }
 
-it("heavy.ts gives its job no variable that is neither volatile nor keyed", () => {
+it("heavy.ts changes no variable the test cache keys on", () => {
   const home = mkdtempSync(path.join(os.tmpdir(), "nativium-environment-"));
   try {
     const passed: Record<string, string> = {};
@@ -35,7 +35,7 @@ it("heavy.ts gives its job no variable that is neither volatile nor keyed", () =
     expect(status, stderr).toBe(0);
     const seen = JSON.parse(stdout) as Record<string, string>;
     expect(
-      unkeyed(Object.keys(seen).filter((name) => seen[name] !== passed[name])),
+      keyed(Object.keys(seen).filter((name) => seen[name] !== passed[name])),
     ).toEqual([]);
   } finally {
     rmSync(home, { recursive: true, force: true });

@@ -5,11 +5,17 @@ import path from "node:path";
 import process from "node:process";
 import type { Step } from "./fast-steps.ts";
 import { VITEST } from "./fast-steps.ts";
+import { declarationOf } from "./test-environment.ts";
 
 export const repo = path.resolve(import.meta.dirname, "..");
+const declaration = declarationOf(repo);
 export const FILES: Record<string, string> = {
   "package.json": JSON.stringify({ name: "fixture", type: "module" }),
   "pnpm-lock.yaml": "lock",
+  "tools/test-environment.json": JSON.stringify({
+    ...declaration,
+    declared: [...declaration.declared, "FIXTURE_FLAG"],
+  }),
   "tsconfig.json": "{}",
   "vitest.config.ts": `import { defineConfig } from "vitest/config";
 export default defineConfig({

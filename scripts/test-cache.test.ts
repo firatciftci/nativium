@@ -108,10 +108,7 @@ it(
     }
     const elsewhere = project();
     expect(run(elsewhere, store)).not.toContain("test/plain.test.ts");
-    expect(run(root, store, "off")).toEqual([
-      "test/inject.test.ts",
-      "test/variable.test.ts",
-    ]);
+    expect(run(root, store, "off")).toEqual(all);
   },
 );
 
@@ -134,6 +131,30 @@ it.skipIf(true)("needs another platform", () => { expect(1).toBe(1); });
     );
     expect(cache(root, store).status).toBe(0);
     expect(run(root, store)).toContain("test/skipped.test.ts");
+  },
+);
+
+it(
+  "fails a file that reads a variable the environment sets but does not declare, and names it",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    writeFileSync(
+      path.join(root, "test/undeclared.test.ts"),
+      `import process from "node:process";
+import { expect, it } from "vitest";
+it("reads an undeclared variable", () => { expect(process.env.NATIVIUM_PLANTED_SECRET ?? "").toBe(""); });
+`,
+    );
+    const { status, output } = cache(root, store, {
+      NATIVIUM_PLANTED_SECRET: "1",
+    });
+    expect(status).toBe(1);
+    expect(output).toContain(
+      "test/undeclared.test.ts reads NATIVIUM_PLANTED_SECRET, set in this environment but not declared",
+    );
+    expect(run(root, store)).toContain("test/undeclared.test.ts");
   },
 );
 

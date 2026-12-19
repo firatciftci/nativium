@@ -20,6 +20,7 @@ import { releaseTooling } from "#cli-test/frameworks/release";
 import type { Entry } from "./test-trace.ts";
 import { dependencyGuard } from "./dependency-guard.ts";
 import { diskFullMessage, fullPathIn, isDiskFull } from "./disk-full.ts";
+import { restrictEnvironment } from "./test-environment.ts";
 import { fingerprints, openStore, pickAudits } from "./test-store.ts";
 
 type Recorded = {
@@ -37,6 +38,8 @@ const PROVIDED: Record<string, (() => string) | null> = {
 };
 const GLOBAL = [
   "env:platform",
+  "env:declared",
+  "read:tools/test-environment.json",
   "read:pnpm-lock.yaml",
   "read:vitest.config.ts",
   "read:scripts/test-cache.ts",
@@ -184,11 +187,10 @@ function inputsOf(
   const keys = new Set(modules.filter((key) => !isOutput(key.slice(5))));
   for (const entry of entries) {
     if (entry.kind === "opaque") return undefined;
-    if (entry.kind === "begin") continue;
+    if (entry.kind === "begin" || entry.kind === "hidden") continue;
     if (entry.kind === "provide") {
       if (PROVIDED[entry.key] !== null) keys.add(`provide:${entry.key}`);
-    } else if (entry.kind === "var") keys.add(`var:${entry.name}`);
-    else if (entry.kind !== "write" && !isOutput(entry.path))
+    } else if (entry.kind !== "write" && !isOutput(entry.path))
       keys.add(`${entry.kind}:${entry.path}`);
   }
   return [...keys].toSorted(byName);
@@ -202,11 +204,7 @@ const pnpmBin =
   process.env.npm_execpath == null
     ? undefined
     : path.dirname(process.env.npm_execpath);
-for (const key of Object.keys(process.env))
-  if (
-    /^(?:npm_|pnpm_config_|PNPM_PACKAGE_NAME$|PNPM_SCRIPT_SRC_DIR$)/i.test(key)
-  )
-    Reflect.deleteProperty(process.env, key);
+const hidden = restrictEnvironment(root);
 process.env.PATH = (process.env.PATH ?? "")
   .split(path.delimiter)
   .filter(
@@ -220,6 +218,7 @@ process.env.NODE_OPTIONS =
   `${process.env.NODE_OPTIONS ?? ""} ${preload}`.trim();
 process.env.NATIVIUM_TEST_TRACE = traces;
 process.env.NATIVIUM_TEST_ROOT = root;
+process.env.NATIVIUM_TEST_HIDDEN = hidden.join(",");
 
 const guard = dependencyGuard(root);
 const vitest = await createVitest({
@@ -313,6 +312,18 @@ for (const file of dependencies.blamed) {
 }
 
 const traced = readTraces();
+const undeclared: Array<string> = [];
+for (const [file, entries] of traced) {
+  const names = new Set<string>();
+  for (const entry of entries)
+    if (entry.kind === "hidden") names.add(entry.name);
+  if (names.size === 0) continue;
+  passed.delete(file);
+  failed.add(file);
+  undeclared.push(
+    `${file} reads ${[...names].toSorted(byName).join(", ")}, set in this environment but not declared, so the test cache hid it: add it to tools/test-environment.json, under declared if its value can change a result and under passed if it can't`,
+  );
+}
 const writes = new Set<string>();
 for (const entries of traced.values())
   for (const entry of entries)
@@ -392,6 +403,7 @@ for (const error of result.unhandledErrors)
   );
 for (const message of dependencies.messages)
   process.stdout.write(`${message}\n`);
+for (const message of undeclared) process.stdout.write(`${message}\n`);
 const isRed =
   failed.size > 0 ||
   unrun.length > 0 ||
