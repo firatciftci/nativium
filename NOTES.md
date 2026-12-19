@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: Smooth scrolls run on the document timeline, and the scroll-behavior oracle compares only what Chromium decides deterministically
+
+- Prior art checked: Chromium's headless virtual time and `HeadlessExperimental.beginFrame` make Chromium's frames deterministic, but only in headless_shell on Linux and Windows, and the oracle runs in the Mac part. Playwright's `page.clock` fakes timers and `requestAnimationFrame` in the page, not the compositor's scroll animations.
+- `tools/oracle/test/scroll-behavior.test.ts` failed 3 of 8 runs on Karger at fd9216f46, on both the Chromium and headless sides. Whether a 12 px smooth scroll, about 100 ms long, gets more than one scroll event depends on how long the host takes between frames: under load, Chromium and the headless host each jumped to the end in one event.
+- The headless host's smooth-scroll stepper read `performance.now()`, the wall clock, while CSS animations use the document timeline, which the headless host freezes and moves only through `app.advance()`. The stepper now reads the timeline too (`Animator.now` in `packages/core/src/renderer.ts`), so the frames a test drives decide a smooth scroll's progress. `settle()` still doesn't move time, because every animation test that checks state after `settle()` depends on that.
+- The oracle now compares, for each scroller, its position right after the call and at the end, its event order with repeated scroll events collapsed, whether its last scroll event lands at the end, and its `scrollend` count. That each smooth scroller animates over more than one frame is checked only on the engine's side. On Chromium's side, only the 400 px scroll, about 580 ms long, must give more than one scroll event, which holds even with 100 ms between frames.
+- Control: a second test runs the headless side with a 200 ms wall-clock stall before each frame and expects the same events as without the stall, with more than one scroll event for the 12 px scroller. With the stepper back on `performance.now()`, it goes red.
+
 ### 2026-12-19: Each gate part has its own reservation, and agents keep a floor
 
 - The first gate through the scheduler ran its two Karger parts in series: the mac part held the host's whole 10,000 MB reservation, so the hosts build waited 196 s behind an agent job. Each gate part (host, part, and requested budget) now has its own estimate: the worker's seed until five runs at that request are measured, then 1.1 times the largest of the last 20. A changed request starts from the seed again, so unbudgeted runs can't inflate the estimate of a budgeted one. "fast full" is a part of its own.
@@ -34,6 +42,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `sandbox-exec` can't nest, so tools that sandbox themselves fail inside it. The iOS package test runs `swift package --disable-sandbox dump-package`, and the Xcode project test passes `-IDEPackageSupportDisableManifestSandbox=YES` to `xcodebuild`.
 - `scripts/test-cache-audio.test.ts` plants a test that plays a sound with `afplay` and expects it to fail. Without the sandbox the sound plays, so the expected failure doesn't happen and the test goes red. On Karger, a scheduler job ran the media test files while streaming tccd's log: inside the sandbox they passed with 0 microphone and 0 camera requests; outside it they made 18 microphone and 6 camera requests, one of which prompted, and failed.
 - The media preflight in the mac part is deleted. Tests no longer depend on `coreaudiod`, and the preflight's own Chromium ran outside the sandbox, so it was one of the processes raising the prompt.
+- macOS won't start a setuid program inside a sandbox, so `ps` failed in every test that lists processes: `scripts/heavy.ts`, the CLI's server list, and the scheduler fixture. The profile lets `/bin/ps` start outside the sandbox. It only reads the process table. The cache key for every result now also includes `scripts/test-sandbox.ts` and the cache's other modules, so a change to the profile reruns the tests. Before this change, results recorded without the sandbox were reused when the tests ran under it.
 
 ### 2026-12-19: An audit failure keeps its output in the shared store
 

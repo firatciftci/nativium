@@ -2154,6 +2154,7 @@ const BODY_ID = 1;
 export type Animator = {
   animate: (element: SNElement, keyframes: unknown, options: unknown) => object;
   list: (scope: SNElement | null, isSubtree: boolean) => Array<object>;
+  now: () => number;
 };
 
 const animation: { animator: Animator | null } = { animator: null };
@@ -6423,7 +6424,7 @@ function moveScroller(
 }
 
 function stepSmoothScrolls(): void {
-  const now = performance.now();
+  const now = animation.animator?.now() ?? performance.now();
   for (const [scroller, smooth] of smoothScrolls) {
     smooth.start ??= now;
     const progress =

@@ -1383,7 +1383,12 @@ export function smilControl(id: number, op: string, value?: number): void {
 }
 
 export function installAnimations(): Record<string, unknown> {
-  setAnimator({ animate, list });
+  setAnimator({
+    animate,
+    list,
+    now: () =>
+      nativeHost()?.animations == null ? performance.now() : timelineTime(),
+  });
   Object.defineProperty(SNDocument.prototype, "timeline", {
     configurable: true,
     enumerable: true,

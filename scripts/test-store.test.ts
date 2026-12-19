@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -206,4 +207,23 @@ describe("the audit", () => {
   it("audits nothing when the run fills every worker", () => {
     expect(pickAudits(hits, [20_000, 20_000, 20_000], 3).size).toBe(0);
   });
+});
+
+it("keys every result on each module the test cache runs, so a change to how tests run reruns them", () => {
+  const source = readFileSync(
+    path.join(import.meta.dirname, "test-cache.ts"),
+    "utf8",
+  );
+  const keyed = new Set(
+    Array.from(
+      source.matchAll(/"read:(scripts\/[\w.-]+\.ts)"/g),
+      ([, name]) => name,
+    ),
+  );
+  const imported = Array.from(
+    source.matchAll(/^import [^;]*? from "\.\/([\w.-]+\.ts)";$/gm),
+    ([, name]) => `scripts/${name}`,
+  );
+  expect(imported.length).toBeGreaterThan(0);
+  expect(imported.filter((name) => !keyed.has(name))).toEqual([]);
 });
