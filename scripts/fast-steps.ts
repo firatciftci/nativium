@@ -4,7 +4,6 @@ export type Step = {
   args: Array<string>;
   limit?: number;
   summary?: (output: string) => string;
-  isSetup?: boolean;
 };
 
 export function cargoSummary(output: string): string {
@@ -156,7 +155,6 @@ export const KIT_SYNC: Step = {
   name: "kit sync",
   command: "pnpm",
   args: ["--filter", "kit", "exec", "svelte-kit", "sync"],
-  isSetup: true,
 };
 
 export const WPT_CHECKOUTS: Step = {
@@ -164,5 +162,4 @@ export const WPT_CHECKOUTS: Step = {
   command: "node",
   args: ["scripts/wpt.ts"],
   limit: 600,
-  isSetup: true,
 };

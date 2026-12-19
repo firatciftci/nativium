@@ -32,7 +32,7 @@ import {
   schema,
   VITEST,
 } from "./fast-steps.ts";
-import { uncontrolledSteps } from "./step-controls.ts";
+import { SETUP_STEPS, uncontrolledSteps } from "./step-controls.ts";
 import { cache, project as fixture } from "./test-cache-fixture.ts";
 
 const repo = path.resolve(import.meta.dirname, "..");
@@ -417,35 +417,50 @@ it("build:node fails on a binding that doesn't compile, and installs both addons
 it("every step fast.ts runs comes from fast-steps.ts and has a control here", () => {
   const sources = {
     fast: readFileSync(path.join(repo, "scripts/fast.ts"), "utf8"),
-    steps: readFileSync(path.join(repo, "scripts/fast-steps.ts"), "utf8"),
     controls: readFileSync(path.join(repo, "scripts/controls.test.ts"), "utf8"),
   };
   expect(uncontrolledSteps(sources)).toEqual([]);
-  const inline = uncontrolledSteps({
-    ...sources,
-    fast: sources.fast.replace(
-      "didPass(GL_GLUE),",
-      'didPass(GL_GLUE),\n          didPass({ name: "planted", command: "true", args: [] }),',
+  expect([...SETUP_STEPS]).toEqual(["KIT_SYNC", "WPT_CHECKOUTS"]);
+  const planted = (fast: string): Array<string> =>
+    uncontrolledSteps({ ...sources, fast });
+  expect(
+    planted(
+      sources.fast.replace(
+        "didPass(GL_GLUE),",
+        'didPass(GL_GLUE),\n          didPass({ name: "planted", command: "true", args: [] }),',
+      ),
     ),
-  });
-  expect(inline).toEqual([
+  ).toEqual([
     expect.stringMatching(
       /^scripts\/fast\.ts:\d+: runs a step that isn't from scripts\/fast-steps\.ts/,
     ),
   ]);
-  const spawned = uncontrolledSteps({
-    ...sources,
-    fast: `${sources.fast}\nspawnSync("cargo", ["planted"]);\n`,
-  });
-  expect(spawned).toEqual([
-    expect.stringMatching(/: starts a process outside didPass/),
-  ]);
-  const uncontrolled = uncontrolledSteps({
-    ...sources,
-    controls: sources.controls.replace("  GL_GLUE,\n", ""),
-  });
-  expect(uncontrolled).toEqual([
-    "GL_GLUE has no control: import it in scripts/controls.test.ts and plant a fault it must catch",
+  expect(
+    planted(
+      `import { execFileSync as quietly } from "node:child_process";\n${sources.fast}\nquietly("true");\n`,
+    ),
+  ).toEqual([expect.stringMatching(/: uses quietly outside didPass/)]);
+  expect(
+    planted(
+      `import * as processes from "node:child_process";\n${sources.fast}\nprocesses.spawnSync("true");\n`,
+    ),
+  ).toEqual([expect.stringMatching(/: uses processes outside didPass/)]);
+  expect(
+    planted(`${sources.fast}\nconst launch = spawn;\nlaunch("true");\n`),
+  ).toEqual([expect.stringMatching(/: uses spawn outside didPass/)]);
+  expect(
+    planted(`import { run } from "./planted.ts";\n${sources.fast}\nrun();\n`),
+  ).toEqual([expect.stringMatching(/: imports \.\/planted\.ts, which/)]);
+  expect(
+    planted(`${sources.fast}\nawait import("node:child_process");\n`),
+  ).toEqual([expect.stringMatching(/: loads a module at run time/)]);
+  expect(
+    uncontrolledSteps({
+      ...sources,
+      controls: sources.controls.replace("  CLIPPY,\n", ""),
+    }),
+  ).toEqual([
+    "CLIPPY has no control: import it in scripts/controls.test.ts and plant a fault it must catch",
   ]);
 });
 

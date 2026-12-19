@@ -1,45 +1,63 @@
 import ts from "typescript";
 
 const RUNNERS = new Set(["didPass", "didPassInOrder"]);
-const SPAWNERS = new Set([
-  "spawn",
-  "spawnSync",
-  "exec",
-  "execSync",
-  "execFile",
-  "execFileSync",
-  "fork",
+const PROCESS_MODULES = new Set([
+  "child_process",
+  "node:child_process",
+  "cross-spawn",
+  "execa",
+  "tinyexec",
 ]);
+const MODULES = new Set([
+  ...PROCESS_MODULES,
+  "node:buffer",
+  "node:fs",
+  "node:os",
+  "node:path",
+  "node:process",
+  "./disk-full.ts",
+  "./fast-steps.ts",
+]);
+export const SETUP_STEPS = new Set(["KIT_SYNC", "WPT_CHECKOUTS"]);
 
 function parse(name: string, text: string): ts.SourceFile {
   return ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
 }
 
+function imports(file: ts.SourceFile): Array<ts.ImportDeclaration> {
+  return file.statements.filter(
+    (statement): statement is ts.ImportDeclaration =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier),
+  );
+}
+
+function moduleOf(declaration: ts.ImportDeclaration): string {
+  return (declaration.moduleSpecifier as ts.StringLiteral).text;
+}
+
+function boundNames(declaration: ts.ImportDeclaration): Array<string> {
+  const clause = declaration.importClause;
+  if (clause == null) return [];
+  const names = clause.name == null ? [] : [clause.name.text];
+  const bindings = clause.namedBindings;
+  if (bindings == null) return names;
+  if (ts.isNamespaceImport(bindings)) return [...names, bindings.name.text];
+  for (const element of bindings.elements) names.push(element.name.text);
+  return names;
+}
+
 function stepImports(file: ts.SourceFile): Set<string> {
   const names = new Set<string>();
-  for (const statement of file.statements) {
-    if (
-      !ts.isImportDeclaration(statement) ||
-      !ts.isStringLiteral(statement.moduleSpecifier) ||
-      statement.moduleSpecifier.text !== "./fast-steps.ts"
-    )
-      continue;
-    const bindings = statement.importClause?.namedBindings;
-    if (bindings != null && ts.isNamedImports(bindings))
-      for (const element of bindings.elements) names.add(element.name.text);
-  }
+  for (const declaration of imports(file))
+    if (moduleOf(declaration) === "./fast-steps.ts")
+      for (const name of boundNames(declaration)) names.add(name);
   return names;
 }
 
 function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
   visit(node);
   ts.forEachChild(node, (child) => walk(child, visit));
-}
-
-function calleeName({ expression }: ts.CallExpression): string | null {
-  if (ts.isIdentifier(expression)) return expression.text;
-  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
-  return null;
 }
 
 function isInRunner(node: ts.Node): boolean {
@@ -53,31 +71,19 @@ function isInRunner(node: ts.Node): boolean {
   }
 }
 
-function isSetupStep(file: ts.SourceFile, value: ts.Expression): boolean {
-  return (
-    ts.isObjectLiteralExpression(value) &&
-    value.properties.some(
-      (property) =>
-        ts.isPropertyAssignment(property) &&
-        property.initializer.kind === ts.SyntaxKind.TrueKeyword &&
-        property.name.getText(file) === "isSetup",
-    )
-  );
+function isInImport(node: ts.Node): boolean {
+  for (let parent = node.parent; ; parent = parent.parent) {
+    if (ts.isSourceFile(parent)) return false;
+    if (ts.isImportDeclaration(parent)) return true;
+  }
 }
 
-function setupSteps(file: ts.SourceFile): Set<string> {
-  const names = new Set<string>();
-  for (const statement of file.statements)
-    if (ts.isVariableStatement(statement))
-      for (const { name, initializer } of statement.declarationList
-        .declarations)
-        if (
-          initializer != null &&
-          ts.isIdentifier(name) &&
-          isSetupStep(file, initializer)
-        )
-          names.add(name.text);
-  return names;
+function isPropertyName(node: ts.Identifier): boolean {
+  const { parent } = node;
+  return (
+    (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+    (ts.isPropertyAssignment(parent) && parent.name === node)
+  );
 }
 
 function stepName(node: ts.Expression): string | null {
@@ -93,31 +99,60 @@ function runnerSteps(call: ts.CallExpression): Array<ts.Expression> {
   return ts.isArrayLiteralExpression(first) ? [...first.elements] : [first];
 }
 
+function isModuleLoad(node: ts.Node): boolean {
+  if (!ts.isCallExpression(node)) return false;
+  const isLoader =
+    node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+    (ts.isIdentifier(node.expression) && node.expression.text === "require");
+  return isLoader && node.arguments.length > 0;
+}
+
 export function uncontrolledSteps({
   fast,
-  steps,
   controls,
 }: {
   fast: string;
-  steps: string;
   controls: string;
 }): Array<string> {
   const fastFile = parse("scripts/fast.ts", fast);
   const imported = stepImports(fastFile);
-  const setup = setupSteps(parse("scripts/fast-steps.ts", steps));
   const controlled = stepImports(parse("scripts/controls.test.ts", controls));
   const problems: Array<string> = [];
   const used = new Set<string>();
+  const spawners = new Set<string>();
   const where = (node: ts.Node): string =>
     `scripts/fast.ts:${fastFile.getLineAndCharacterOfPosition(node.getStart(fastFile)).line + 1}`;
-  walk(fastFile, (node) => {
-    if (!ts.isCallExpression(node) || isInRunner(node)) return;
-    const callee = calleeName(node) ?? "";
-    if (SPAWNERS.has(callee))
+  for (const declaration of imports(fastFile)) {
+    const name = moduleOf(declaration);
+    if (!MODULES.has(name))
       problems.push(
-        `${where(node)}: starts a process outside didPass; run it as a step from scripts/fast-steps.ts`,
+        `${where(declaration)}: imports ${name}, which step-controls can't see into; run its work as a step from scripts/fast-steps.ts`,
       );
-    if (!RUNNERS.has(callee)) return;
+    if (PROCESS_MODULES.has(name))
+      for (const bound of boundNames(declaration)) spawners.add(bound);
+  }
+  walk(fastFile, (node) => {
+    if (isModuleLoad(node))
+      problems.push(
+        `${where(node)}: loads a module at run time; import it statically so step-controls can check it`,
+      );
+    if (
+      ts.isIdentifier(node) &&
+      spawners.has(node.text) &&
+      !isPropertyName(node) &&
+      !isInImport(node) &&
+      !isInRunner(node)
+    )
+      problems.push(
+        `${where(node)}: uses ${node.text} outside didPass; run the process as a step from scripts/fast-steps.ts`,
+      );
+    if (
+      !ts.isCallExpression(node) ||
+      !ts.isIdentifier(node.expression) ||
+      !RUNNERS.has(node.expression.text) ||
+      isInRunner(node)
+    )
+      return;
     for (const element of runnerSteps(node)) {
       const name = stepName(element);
       if (name != null && imported.has(name)) used.add(name);
@@ -129,7 +164,7 @@ export function uncontrolledSteps({
   });
   const names = [...used].toSorted((left, right) => left.localeCompare(right));
   for (const name of names)
-    if (!setup.has(name) && !controlled.has(name))
+    if (!SETUP_STEPS.has(name) && !controlled.has(name))
       problems.push(
         `${name} has no control: import it in scripts/controls.test.ts and plant a fault it must catch`,
       );
