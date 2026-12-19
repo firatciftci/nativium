@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: Every fast step has a control, and a check keeps it that way
+
+- Prior art checked: mutation testing (Stryker, PIT) plants faults in code to show the tests notice them; here the planted faults target the checks themselves. LLVM's lit runs each check with `not` to assert that a broken input fails it.
+- Every step that `scripts/fast.ts` runs now lives in `scripts/fast-steps.ts`, as a constant or a function that builds one. `scripts/controls.test.ts` keeps a planted fault for each step: vitest (a failing test in the test-cache fixture); the header, crypto header, and schema matches (a committed file that differs from the generated one); gl glue (a stale generated file in a scratch copy); build:node (a binding that doesn't compile, in a scratch workspace with the real `build-node.ts`); rustc (the pinned channel); the Node.js pin; exclusions; entry points; clippy; cargo test; and check. The commit hook has its own control: the repository's lint-staged config refuses a staged conflict marker and a staged `debugger`.
+- `scripts/step-controls.ts` reads `fast.ts` and fails when it runs a step that isn't imported from `fast-steps.ts`, starts a process outside `didPass`, or runs a step that `controls.test.ts` doesn't import. Its test plants an inline step, a stray `spawnSync` call, and a missing control, and expects the check to name each one. Steps that only prepare inputs (kit sync and the WPT checkouts) are marked `isSetup` and need no control.
+- Seven weakenings each turned their control red: the vitest step ignoring failures, a match comparing the committed file with itself, gl glue without `--check`, `build-node.ts` skipping cargo, rustc printing something else, `conflicts.ts` exiting 0, and the hook without eslint.
+
 ### 2026-12-19: `pnpm fast` refuses a Node.js other than `.node-version`
 
 - Prior art checked: pnpm's `engine-strict` refuses an install when the running Node.js is outside `engines.node`, and rustup installs the Rust that `rust-toolchain.toml` pins. This repository keeps its Node.js pin only in `.node-version`, so `engines.node` and `devEngines` aren't options.

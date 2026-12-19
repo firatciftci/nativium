@@ -6,7 +6,24 @@ import path from "node:path";
 import process from "node:process";
 import type { Step } from "./fast-steps.ts";
 import { diskFullMessage, fullPathIn } from "./disk-full.ts";
-import { CARGO_TEST, CHECK, CLIPPY, NODE, RUST } from "./fast-steps.ts";
+import {
+  BUILD_NODE,
+  CARGO_TEST,
+  CHECK,
+  CLIPPY,
+  cryptoHeader,
+  ENTRY_POINTS,
+  EXCLUSIONS,
+  GL_GLUE,
+  header,
+  KIT_SYNC,
+  matches,
+  NODE,
+  RUST,
+  schema,
+  VITEST,
+  WPT_CHECKOUTS,
+} from "./fast-steps.ts";
 
 const RED = 3;
 const INFRA = 75;
@@ -98,19 +115,10 @@ async function didPassInOrder(steps: Array<Step>): Promise<boolean> {
   return true;
 }
 
-function vitestSummary(output: string): string {
-  return Array.from(
-    output.matchAll(
-      /^ *(?:(Test Files|Tests) +(\d.*)|(test cache:|slowest:|rerun because:|skipped file:) (\S.*))$/gm,
-    ),
-    ([, label, counts, other, rest]) => `${label ?? other} ${counts ?? rest}`,
-  ).join(", ");
-}
-
 const scratch = mkdtempSync(path.join(os.tmpdir(), "nativium-generated-"));
 const generated = path.join(scratch, "nativium.h");
 const generatedCrypto = path.join(scratch, "nativium_crypto.h");
-const schema = path.join(scratch, "schema.json");
+const generatedSchema = path.join(scratch, "schema.json");
 const started = performance.now();
 const isMacPart = process.env.NATIVIUM_FAST_PART === "mac";
 const hasToolchain = await didPassInOrder([NODE, RUST]);
@@ -120,123 +128,42 @@ const results = hasToolchain
         if (isMacPart) return true;
         const steps = await Promise.all([
           didPassInOrder([
-            {
-              name: "header",
-              command: "cbindgen",
-              args: [
-                "--config",
-                "crates/core/cbindgen.toml",
-                "--crate",
-                "nativium-core",
-                "--output",
-                generated,
-                "crates/core",
-              ],
-            },
-            {
-              name: "header matches",
-              command: "git",
-              args: [
-                "diff",
-                "--no-index",
-                "--exit-code",
-                "crates/core/include/nativium.h",
-                generated,
-              ],
-            },
-            {
-              name: "crypto header",
-              command: "cbindgen",
-              args: [
-                "--config",
-                "crates/crypto/cbindgen.toml",
-                "--crate",
-                "nativium-crypto",
-                "--output",
-                generatedCrypto,
-                "crates/crypto",
-              ],
-            },
-            {
-              name: "crypto header matches",
-              command: "git",
-              args: [
-                "diff",
-                "--no-index",
-                "--exit-code",
-                "crates/core/include/nativium_crypto.h",
-                generatedCrypto,
-              ],
-            },
+            header(generated),
+            matches(
+              "header matches",
+              "crates/core/include/nativium.h",
+              generated,
+            ),
+            cryptoHeader(generatedCrypto),
+            matches(
+              "crypto header matches",
+              "crates/core/include/nativium_crypto.h",
+              generatedCrypto,
+            ),
           ]),
           didPassInOrder([
-            {
-              name: "schema",
-              command: "node",
-              args: ["scripts/schema.ts", schema],
-            },
-            {
-              name: "schema matches",
-              command: "git",
-              args: [
-                "diff",
-                "--no-index",
-                "--exit-code",
-                "packages/vite/schema.json",
-                schema,
-              ],
-            },
+            schema(generatedSchema),
+            matches(
+              "schema matches",
+              "packages/vite/schema.json",
+              generatedSchema,
+            ),
           ]),
-          didPass({
-            name: "exclusions",
-            command: "node",
-            args: ["scripts/exclusions.ts"],
-            summary: (output) => output.trim(),
-          }),
-          didPass({
-            name: "entry points",
-            command: "node",
-            args: ["scripts/entry-points.ts"],
-          }),
-          didPass({
-            name: "gl glue",
-            command: "node",
-            args: ["scripts/gpu/generate-gl.ts", "--check"],
-            limit: 300,
-          }),
+          didPass(EXCLUSIONS),
+          didPass(ENTRY_POINTS),
+          didPass(GL_GLUE),
         ]);
         return steps.every(Boolean);
       })(),
       (async () => {
         const isReady = await didPassInOrder([
-          {
-            name: "build:node",
-            command: "node",
-            args: ["scripts/build-node.ts"],
-            limit: 900,
-          },
-          {
-            name: "kit sync",
-            command: "pnpm",
-            args: ["--filter", "kit", "exec", "svelte-kit", "sync"],
-          },
-          {
-            name: "wpt checkouts",
-            command: "node",
-            args: ["scripts/wpt.ts"],
-            limit: 600,
-          },
+          BUILD_NODE,
+          KIT_SYNC,
+          WPT_CHECKOUTS,
         ]);
         const done = await Promise.all([
           isReady && (isMacPart || didPass(CHECK)),
-          isReady &&
-            didPass({
-              name: "vitest",
-              command: "node",
-              args: ["scripts/test-cache.ts"],
-              limit: 900,
-              summary: vitestSummary,
-            }),
+          isReady && didPass(VITEST),
           isMacPart || didPassInOrder([CLIPPY, CARGO_TEST]),
         ]);
         return done.every(Boolean);

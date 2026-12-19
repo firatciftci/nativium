@@ -4,6 +4,7 @@ export type Step = {
   args: Array<string>;
   limit?: number;
   summary?: (output: string) => string;
+  isSetup?: boolean;
 };
 
 export function cargoSummary(output: string): string {
@@ -53,4 +54,115 @@ export const CARGO_TEST: Step = {
   args: ["test", "--workspace", "--all-targets"],
   limit: 900,
   summary: cargoSummary,
+};
+
+export function vitestSummary(output: string): string {
+  return Array.from(
+    output.matchAll(
+      /^ *(?:(Test Files|Tests) +(\d.*)|(test cache:|slowest:|rerun because:|skipped file:) (\S.*))$/gm,
+    ),
+    ([, label, counts, other, rest]) => `${label ?? other} ${counts ?? rest}`,
+  ).join(", ");
+}
+
+export const VITEST: Step = {
+  name: "vitest",
+  command: "node",
+  args: ["scripts/test-cache.ts"],
+  limit: 900,
+  summary: vitestSummary,
+};
+
+export function header(output: string): Step {
+  return {
+    name: "header",
+    command: "cbindgen",
+    args: [
+      "--config",
+      "crates/core/cbindgen.toml",
+      "--crate",
+      "nativium-core",
+      "--output",
+      output,
+      "crates/core",
+    ],
+  };
+}
+
+export function cryptoHeader(output: string): Step {
+  return {
+    name: "crypto header",
+    command: "cbindgen",
+    args: [
+      "--config",
+      "crates/crypto/cbindgen.toml",
+      "--crate",
+      "nativium-crypto",
+      "--output",
+      output,
+      "crates/crypto",
+    ],
+  };
+}
+
+export function schema(output: string): Step {
+  return {
+    name: "schema",
+    command: "node",
+    args: ["scripts/schema.ts", output],
+  };
+}
+
+export function matches(
+  name: string,
+  committed: string,
+  generated: string,
+): Step {
+  return {
+    name,
+    command: "git",
+    args: ["diff", "--no-index", "--exit-code", committed, generated],
+  };
+}
+
+export const EXCLUSIONS: Step = {
+  name: "exclusions",
+  command: "node",
+  args: ["scripts/exclusions.ts"],
+  summary: (output) => output.trim(),
+};
+
+export const ENTRY_POINTS: Step = {
+  name: "entry points",
+  command: "node",
+  args: ["scripts/entry-points.ts"],
+};
+
+export const GL_GLUE: Step = {
+  name: "gl glue",
+  command: "node",
+  args: ["scripts/gpu/generate-gl.ts", "--check"],
+  limit: 300,
+};
+
+export const BUILD_NODE: Step = {
+  name: "build:node",
+  command: "node",
+  args: ["scripts/build-node.ts"],
+  limit: 900,
+};
+
+export const KIT_SYNC: Step = {
+  name: "kit sync",
+  command: "pnpm",
+  args: ["--filter", "kit", "exec", "svelte-kit", "sync"],
+  isSetup: true,
+};
+
+export const WPT_CHECKOUTS: Step = {
+  name: "wpt checkouts",
+  command: "node",
+  args: ["scripts/wpt.ts"],
+  limit: 600,
+  isSetup: true,
 };

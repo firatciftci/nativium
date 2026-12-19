@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import type { Step } from "./fast-steps.ts";
+import { VITEST } from "./fast-steps.ts";
 
 export const repo = path.resolve(import.meta.dirname, "..");
 export const FILES: Record<string, string> = {
@@ -71,6 +73,7 @@ export function cache(
   root: string,
   store: string,
   extra: Record<string, string> = {},
+  { command, args }: Step = VITEST,
 ): { status: number | null; output: string } {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env))
@@ -80,8 +83,10 @@ export function cache(
     )
       env[name] = value;
   const { status, stdout, stderr } = spawnSync(
-    process.execPath,
-    [path.join(repo, "scripts/test-cache.ts")],
+    command,
+    args.map((arg) =>
+      arg.startsWith("scripts/") ? path.join(repo, arg) : arg,
+    ),
     {
       cwd: root,
       encoding: "utf8",
