@@ -34,9 +34,9 @@ const WORKERS = {
       "sn-android=android:1,sn-android-2=android:1,sn-android-28=android:1,sn-android-tablet=android:1",
   },
   karger: {
-    slots: 3,
+    slots: 4,
     dims: "",
-    parts: "fast mac=4000/fast full=8000,hosts=4000",
+    parts: "fast mac=4000/fast full=8000,hosts=8000",
     floor: 8000,
     devices:
       "sn-ios=ios:2,sn-ios-2=ios:2,sn-ios-26=ios:2,sn-ipad=ios:2,sn-iphone-duo=ios:2",

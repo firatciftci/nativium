@@ -154,6 +154,28 @@ async function restartedWorker(
   return { exit, output: run.output() };
 }
 
+async function selectedReserve(
+  plant: string,
+  { isSwitchedOn, hasLinux }: { isSwitchedOn: boolean; hasLinux: boolean },
+): Promise<string> {
+  const scheduler = await cluster(plant);
+  if (isSwitchedOn) writeFileSync(path.join(scheduler.root, "muktedir"), "");
+  if (hasLinux) await scheduler.worker("lin", { dims: "os=linux" });
+  await scheduler.worker("mac", {
+    dims: "os=darwin",
+    memory: 4000,
+    parts: "mac part=300/full part=700,hosts=1000",
+  });
+  await delay(500);
+  const line =
+    scheduler
+      .status()
+      .split("\n")
+      .find((text) => text.startsWith("worker mac ")) ?? "";
+  scheduler.stop();
+  return /with (\d+ MB) reserved/.exec(line)?.[1] ?? line;
+}
+
 function bundleLoads(plant: string): Array<string> {
   const root = path.join(here, "..", "..");
   const ref =
@@ -276,7 +298,9 @@ async function deployedWhileRunning(
     const db = new DatabaseSync(
       path.join(scheduler.root, "state", "ledger.db"),
     );
-    db.exec("ALTER TABLE jobs DROP COLUMN peak; PRAGMA user_version = 2;");
+    db.exec(
+      "ALTER TABLE jobs DROP COLUMN peak; ALTER TABLE jobs DROP COLUMN cpu; ALTER TABLE jobs DROP COLUMN load; PRAGMA user_version = 2;",
+    );
     db.close();
   });
   const [firstExit, secondExit] = await Promise.all([
@@ -1266,6 +1290,63 @@ async function coldRuns(plant: string): Promise<Array<string>> {
   return outputs;
 }
 
+function pickedOnKarger(plant: string): {
+  order: Array<number>;
+  picked: number | null;
+} {
+  const code = `
+    const { byRank, pick } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const now = Date.now();
+    const job = (id, cls, label, minutesAgo, state = "queued") => ({
+      id, class: cls, label, state, dims: { os: "darwin" }, devices: [], checkout: null, commit: null, tree: null, staged: null,
+      toolchain: {}, limit: 900, memory: 3000, declared: 3000, command: ["true"], env: {}, nice: 0, wait: 1800,
+      worker: state === "queued" ? null : "karger", attempt: state === "queued" ? 0 : 1,
+      submitted: now - minutesAgo * 60000, started: state === "queued" ? null : now - minutesAgo * 60000,
+      exit: null, uploaded: 0, size: 0, cpu: 0,
+    });
+    const worker = {
+      name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
+      slots: 3, capacity: 20000, level: 100, seen: now, parts: [], floor: 8000, estimates: { "fast mac": 4000 }, gateSlots: 2, reserve: 12000, reserveSource: "",
+    };
+    const queued = [job(155, "device", "ios", 15), job(156, "device", "ios", 14), job(171, "gate", "fast mac", 0)];
+    const running = [job(167, "fast", "speed", 7, "running")];
+    const picked = pick(queued, worker, running, now, new Map());
+    process.stdout.write(JSON.stringify({ order: queued.toSorted(byRank(now)).map(({ id }) => id), picked: picked?.job.id ?? null }));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    }),
+  ) as { order: Array<number>; picked: number | null };
+}
+
+async function gateCap(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 4000, parts: "fast linux=100" });
+  const run = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "300",
+      "--label",
+      "fast linux",
+      "--",
+      "timeout",
+      "20",
+      process.execPath,
+      "-e",
+      "const held = []; for (let i = 0; i < 6; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 7000)",
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  const exit = await within(run.done, 30_000);
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
 const JOB_142 = {
   shown: "MemoryPeak=6442450944\nResult=oom-kill\n",
   journal:
@@ -1544,6 +1625,56 @@ async function leased(plant: string): Promise<string> {
     ),
   ];
   return `${early.toSorted((a, b) => a.localeCompare(b)).join(" ")} | ${named.join(" ")}`;
+}
+
+function cpuOf(output: string): number {
+  return Number(/(\d+) CPU seconds/.exec(output)?.[1] ?? -1);
+}
+
+const BUSY = "const end = Date.now() + 2500; while (Date.now() < end);";
+
+async function measuredCpu(
+  plant: string,
+  supervisor: string,
+): Promise<{ own: number; device: number; status: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", {
+    supervisor,
+    env: fakeDevices(scheduler.root).env,
+  });
+  const udid = `TEST-DEVICE-${path.basename(scheduler.root)}`;
+  const device = guarded(
+    [
+      "-e",
+      "for (;;) { const end = Date.now() + 10; while (Date.now() < end); }",
+      udid,
+    ],
+    {
+      stdio: ["ignore", "ignore", "ignore"],
+      env: {
+        ...process.env,
+        NATIVIUM_SCHEDULER_TEST_RUN: marker(scheduler.root),
+      },
+    },
+  );
+  await delay(500);
+  const own = scheduler.run(["--", process.execPath, "-e", BUSY]);
+  await within(own.done, 20_000);
+  const registered = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    `echo "ios ${udid}" >> "$NATIVIUM_JOB_DEVICES"; sleep 4`,
+  ]);
+  await within(registered.done, 20_000);
+  device.kill("SIGKILL");
+  const status = scheduler.status();
+  scheduler.stop();
+  return {
+    own: cpuOf(own.output()),
+    device: cpuOf(registered.output()),
+    status,
+  };
 }
 
 async function devicePeak(plant: string): Promise<number> {
@@ -2081,6 +2212,22 @@ describe.concurrent("the scheduler", () => {
     expect(planted.exit, planted.output).toBe(75);
   });
 
+  it("reserves the alternative the muktedir switch selects: the mac part when it's on with a Linux worker online, and the full part when it's off or no Linux worker is online, and the control that reserves every alternative's largest reserves the full part when it's on", async ({
+    expect,
+  }) => {
+    const [on, off, offline, planted] = await Promise.all([
+      selectedReserve("", { isSwitchedOn: true, hasLinux: true }),
+      selectedReserve("", { isSwitchedOn: false, hasLinux: true }),
+      selectedReserve("", { isSwitchedOn: true, hasLinux: false }),
+      selectedReserve("reserve-every-alternative", {
+        isSwitchedOn: true,
+        hasLinux: true,
+      }),
+    ]);
+    expect([on, off, offline]).toEqual(["1300 MB", "1700 MB", "1700 MB"]);
+    expect(planted).toBe("1700 MB");
+  });
+
   it("loads every entry point of the deploy bundle install.ts builds, and the control whose bundle leaves out fast-plan.ts can't load cli.ts", ({
     expect,
   }) => {
@@ -2175,6 +2322,37 @@ describe.concurrent("the scheduler", () => {
     expect(planted).toBeGreaterThanOrEqual(0);
     expect(planted).toBeLessThan(100);
   });
+
+  it("records a job's CPU seconds from its own processes and from the device it registered, and the host's load at its end, which status shows for the last hour, and the controls that skip each miss it", async ({
+    expect,
+  }) => {
+    const [kept, noJob, noDevice, noLoad] = await Promise.all([
+      measuredCpu("", "group"),
+      measuredCpu("no-job-cpu", "group"),
+      measuredCpu("device-cpu", "group"),
+      measuredCpu("no-end-load", "group"),
+    ]);
+    expect(kept.own).toBeGreaterThanOrEqual(2);
+    expect(kept.device).toBeGreaterThanOrEqual(2);
+    expect(kept.status).toMatch(
+      /host load at the end of its last hour's 2 jobs: median \d+\.\d, max \d+\.\d/,
+    );
+    expect(noJob.own).toBeLessThan(1);
+    expect(noDevice.device).toBeLessThan(1);
+    expect(noLoad.status).not.toContain("host load");
+  });
+
+  it.runIf(hasSystemd)(
+    "records a systemd job's CPU seconds from its unit, and the control that skips it records none",
+    async ({ expect }) => {
+      const [kept, planted] = await Promise.all([
+        measuredCpu("", "systemd"),
+        measuredCpu("no-job-cpu", "systemd"),
+      ]);
+      expect(kept.own).toBeGreaterThanOrEqual(2);
+      expect(planted.own).toBeLessThan(1);
+    },
+  );
 
   it("keeps a reservation for the gate on each host, so a gate starts beside running device jobs, and the control without it makes the gate wait them out", async ({
     expect,
@@ -2501,6 +2679,31 @@ describe.concurrent("the scheduler", () => {
       expect(planted.exit, planted.output).toBe(0);
     },
   );
+
+  it("keeps a gate job above device jobs aged past ten minutes, so it starts at once on its reserved slot while they wait on the full agent slot, and lets a gate pass a job it can't wait on; the controls that age jobs above the gate and hold a gate behind a skipped job leave it queued", ({
+    expect,
+  }) => {
+    expect(pickedOnKarger("")).toEqual({ order: [171, 155, 156], picked: 171 });
+    expect(pickedOnKarger("aged-above-gate")).toEqual({
+      order: [155, 156, 171],
+      picked: 171,
+    });
+    expect(
+      pickedOnKarger("aged-above-gate,gate-behind-skipped").picked,
+    ).toBeNull();
+  });
+
+  it("caps a gate part at 1.5 times its request when the estimate it was granted is smaller, and the control that caps at the grant kills it", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      gateCap(""),
+      gateCap("granted-cap"),
+    ]);
+    expect(kept.exit, kept.output).toBe(0);
+    expect(planted.exit, planted.output).toBe(137);
+    expect(planted.output).toContain("cap 150 MB (1.5 × budget 100 MB)");
+  });
 
   it("classifies job 142's recorded systemd-oomd kill below its cap as host pressure with exit 75 and a kill at the cap as exceeding it with exit 137, and the control that swaps the two classes reports each as the other", ({
     expect,

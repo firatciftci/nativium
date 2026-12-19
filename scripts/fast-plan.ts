@@ -8,6 +8,8 @@ const PARTS = {
   full: { base: 1000, cargo: 900, check: 1500, worker: 1150, wanted: 11_400 },
 };
 
+export const HOSTS_REQUEST = 8000;
+
 export type Part = keyof typeof PARTS;
 
 export function partOf(name: string | undefined): Part {

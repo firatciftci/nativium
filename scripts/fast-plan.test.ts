@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { partBudget, partPlan } from "./fast-plan.ts";
+import { HOSTS_REQUEST, partBudget, partPlan } from "./fast-plan.ts";
+
+const MEASURED_PEAKS: Record<string, number> = {
+  mac: 3021,
+  linux: 6817,
+  hosts: 7270,
+};
+
+function lowRequests(requests: Record<string, number>): Array<string> {
+  const low: Array<string> = [];
+  for (const [part, peak] of Object.entries(MEASURED_PEAKS))
+    if ((requests[part] ?? 0) < Math.ceil(peak / 1000) * 1000) low.push(part);
+  return low;
+}
 
 describe("the fast suite's memory plan", () => {
   const muktedir = { capacity: 15_720, reserve: 9000 };
@@ -16,9 +29,21 @@ describe("the fast suite's memory plan", () => {
     expect(partBudget({ capacity: 16_384, reserve: 0 }, "mac", true)).toBe(
       5600,
     );
-    expect(partBudget({ capacity: 20_000, reserve: 12_000 }, "full", true)).toBe(
-      11_400,
-    );
+    expect(
+      partBudget({ capacity: 20_000, reserve: 12_000 }, "full", true),
+    ).toBe(11_400);
+  });
+
+  it("requests at least each gate part's largest peak measured at its request, rounded up to the next 1000 MB, and the control with the old 3000 MB hosts request is flagged", () => {
+    const gate = { capacity: 20_000, reserve: 12_000 };
+    const requests = {
+      mac: partBudget(gate, "mac", true),
+      linux: partBudget(gate, "linux", true),
+      full: partBudget(gate, "full", true),
+      hosts: HOSTS_REQUEST,
+    };
+    expect(lowRequests(requests)).toEqual([]);
+    expect(lowRequests({ ...requests, hosts: 3000 })).toEqual(["hosts"]);
   });
 
   it("sizes Vitest workers and Cargo jobs so the part's model fits the budget it was granted", () => {

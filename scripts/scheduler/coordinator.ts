@@ -4,6 +4,7 @@ import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { existsSync, readFileSync, statfsSync } from "node:fs";
 import { createServer } from "node:http";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
@@ -58,6 +59,10 @@ const { values } = parseArgs({
     port: { type: "string", default: "0" },
     host: { type: "string", default: "127.0.0.1" },
     "gate-credential": { type: "string", default: GATE_CREDENTIAL },
+    "split-flag": {
+      type: "string",
+      default: path.join(os.homedir(), ".config", "nativium", "muktedir"),
+    },
   },
 });
 const state = values.state ?? "";
@@ -123,6 +128,7 @@ function fail(error: unknown): string | null {
 
 function open(): Ledger {
   const opened = new Ledger(state);
+  opened.splitFlag = values["split-flag"];
   try {
     opened.prune(Date.now() - 7 * 86_400_000);
   } catch (error) {
@@ -547,6 +553,8 @@ function why(
     : explain(job, workers, live, now);
 }
 
+const RECENT_LOAD = 3_600_000;
+
 function status(response: ServerResponse): void {
   const now = Date.now();
   const workers = ledger.workers();
@@ -556,6 +564,7 @@ function status(response: ServerResponse): void {
     workers: workers.map((worker) => ({
       ...worker,
       online: isOnline(worker, now),
+      loads: ledger.loads(worker.name, now - RECENT_LOAD),
     })),
     jobs: live.map((job) => ({
       ...job,
@@ -584,7 +593,19 @@ function output(
 
 function exited(
   job: Job,
-  { exit, size, peak = 0 }: { exit: number; size: number; peak?: number },
+  {
+    exit,
+    size,
+    peak = 0,
+    cpu = 0,
+    load = null,
+  }: {
+    exit: number;
+    size: number;
+    peak?: number;
+    cpu?: number;
+    load?: number | null;
+  },
   response: ServerResponse,
 ): void {
   if (size !== job.uploaded) {
@@ -592,8 +613,13 @@ function exited(
     return;
   }
   ledger.recordPeak(job.id, peak);
+  ledger.recordEnd(job.id, cpu, load);
   const code = exit !== 0 && lapsed.has(job.id) ? INFRASTRUCTURE : exit;
-  finish(job, code, `peak memory ${Math.round(peak)} MB`);
+  finish(
+    job,
+    code,
+    `peak memory ${Math.round(peak)} MB, ${Math.round(cpu)} CPU seconds${load == null ? "" : `, host load ${load.toFixed(1)} at its end`}`,
+  );
   send(response, 200, { exit: code });
 }
 

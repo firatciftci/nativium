@@ -21,7 +21,7 @@ import {
 } from "./shared.ts";
 
 type Status = {
-  workers: Array<Worker & { online: boolean }>;
+  workers: Array<Worker & { online: boolean; loads: Array<number> }>;
   jobs: Array<Job & { why: string | null }>;
   recent: Array<Job>;
 };
@@ -374,6 +374,13 @@ function line(text: string): void {
   process.stdout.write(`${text}\n`);
 }
 
+function showLoads(loads: Array<number>): void {
+  if (loads.length === 0) return;
+  line(
+    `  host load at the end of its last hour's ${loads.length} jobs: median ${loads[Math.floor(loads.length / 2)]?.toFixed(1)}, max ${loads.at(-1)?.toFixed(1)}`,
+  );
+}
+
 async function show(): Promise<void> {
   const { workers, jobs, recent } = await status();
   for (const worker of workers) {
@@ -383,6 +390,7 @@ async function show(): Promise<void> {
     line(
       `worker ${worker.name} on ${worker.host}: ${worker.online ? "online" : "offline"}, ${dims}, ${worker.slots} slots, ${worker.capacity} MB with ${worker.reserve} MB reserved for the gate (${worker.reserveSource}), memory level ${worker.level}`,
     );
+    showLoads(worker.loads);
     for (const [device, { platform, count }] of Object.entries(worker.devices))
       line(
         `  device ${device} (${platform}, ${count} at once)${worker.quarantined[device] == null ? "" : `: held back, ${worker.quarantined[device]}`}`,
@@ -393,7 +401,9 @@ async function show(): Promise<void> {
       `job ${job.id} ${job.state} ${job.class} ${job.label}${job.worker == null ? "" : ` on ${job.worker}`}, attempt ${job.attempt}, ${job.memory} MB${job.why == null ? "" : `: ${job.why}`}`,
     );
   for (const job of recent)
-    line(`job ${job.id} done ${job.class} ${job.label}: exit ${job.exit}`);
+    line(
+      `job ${job.id} done ${job.class} ${job.label}: exit ${job.exit}, ${job.cpu} CPU seconds`,
+    );
 }
 
 const [command, ...rest] = process.argv.slice(2);

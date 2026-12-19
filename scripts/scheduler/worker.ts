@@ -54,6 +54,8 @@ type Local = {
   memory: number;
   overSince: number | null;
   capped: boolean;
+  cpu: number;
+  load: number | null;
 };
 
 const home = os.homedir();
@@ -285,7 +287,7 @@ function launcher(): string {
   const watch = isPlanted("unbound")
     ? ""
     : `  if kill -0 "$(cat ${quote(pidFile)} 2>/dev/null)" 2>/dev/null; then missed=0; else missed=$((missed + 1)); [ $missed -gt ${misses} ] && kill -KILL 0; fi\n`;
-  return `sh run.sh &\njob=$!\nmissed=0\nwhile kill -0 $job 2>/dev/null; do\n${watch}  sleep ${pause}\ndone\nwait $job\necho $? > exit.tmp && mv exit.tmp exit\n`;
+  return `sh -c 'sh run.sh; status=$?; times > times; exit $status' &\njob=$!\nmissed=0\nwhile kill -0 $job 2>/dev/null; do\n${watch}  sleep ${pause}\ndone\nwait $job\necho $? > exit.tmp && mv exit.tmp exit\n`;
 }
 
 function baseEnvironment(): Record<string, string> {
@@ -407,11 +409,14 @@ function start(job: Job): void {
   writeFileSync(path.join(dir, "launch.sh"), launcher());
   writeFileSync(path.join(dir, "log"), "");
   const unit = `nativium-job-${key}-${randomBytes(4).toString("hex")}`;
+  const budget = isPlanted("granted-cap")
+    ? job.memory
+    : Math.max(job.memory, job.declared);
   const local: Local = {
     id: job.id,
     attempt: job.attempt,
     dir,
-    pid: launch(dir, unit, job.memory),
+    pid: launch(dir, unit, budget),
     unit,
     offset: 0,
     isStopping: false,
@@ -425,9 +430,11 @@ function start(job: Job): void {
     peak: 0,
     devices: job.devices,
     checkout: job.checkout,
-    memory: job.memory,
+    memory: budget,
     overSince: null,
     capped: false,
+    cpu: 0,
+    load: null,
   };
   writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
   locals.set(key, local);
@@ -467,26 +474,39 @@ type Listed = {
   parent: number;
   group: number;
   rss: number;
+  cpu: number;
   command: string;
 };
+
+function cpuSeconds(time: string): number {
+  const [days = "0", clock = ""] = time.includes("-")
+    ? time.split("-")
+    : ["0", time];
+  const fields = clock.split(":");
+  let total = 0;
+  for (const field of fields) total = total * 60 + Number(field);
+  return Number(days) * 86_400 + total;
+}
 
 function listProcesses(): Array<Listed> {
   try {
     const listed = execFileSync(
       "ps",
-      ["-A", "-o", "pid=,ppid=,pgid=,rss=,command="],
+      ["-A", "-o", "pid=,ppid=,pgid=,rss=,time=,command="],
       { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
     );
     const processes: Array<Listed> = [];
     for (const line of listed.split("\n")) {
-      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s(.*)$/.exec(line);
+      const match =
+        /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([\d:.-]+)\s(.*)$/.exec(line);
       if (match != null)
         processes.push({
           pid: Number(match[1]),
           parent: Number(match[2]),
           group: Number(match[3]),
           rss: Number(match[4]) / 1024,
-          command: match[5] ?? "",
+          cpu: cpuSeconds(match[5] ?? "0"),
+          command: match[6] ?? "",
         });
     }
     return processes;
@@ -549,25 +569,55 @@ function groupMemory(processes: Array<Listed>): Map<number, number> {
   return groups;
 }
 
-function deviceMemory(
-  local: Local,
-  processes: Array<Listed>,
-  groups: Map<number, number>,
-): number {
+function deviceGroups(local: Local, processes: Array<Listed>): Set<number> {
+  const owned = new Set<number>();
   const file = path.join(local.dir, "devices");
-  if (isPlanted("device-memory") || !existsSync(file)) return 0;
+  if (!existsSync(file)) return owned;
   const markers = lines(file)
     .map((line) => deviceMarker(line))
     .filter((marker) => marker != null);
-  const owned = new Set<number>();
   for (const { group, command } of processes)
     if (
       group !== local.pid &&
       markers.some((marker) => command.includes(marker))
     )
       owned.add(group);
+  return owned;
+}
+
+function deviceMemory(owned: Set<number>, groups: Map<number, number>): number {
+  if (isPlanted("device-memory")) return 0;
   let total = 0;
   for (const group of owned) total += groups.get(group) ?? 0;
+  return total;
+}
+
+const deviceCpu = new Map<
+  Local,
+  Map<number, { first: number; last: number }>
+>();
+
+function trackDeviceCpu(
+  local: Local,
+  owned: Set<number>,
+  processes: Array<Listed>,
+): void {
+  if (isPlanted("device-cpu")) return;
+  const seen =
+    deviceCpu.get(local) ?? new Map<number, { first: number; last: number }>();
+  deviceCpu.set(local, seen);
+  for (const { pid, group, cpu } of processes) {
+    if (!owned.has(group)) continue;
+    const known = seen.get(pid);
+    if (known == null) seen.set(pid, { first: cpu, last: cpu });
+    else known.last = Math.max(known.last, cpu);
+  }
+}
+
+function usedDeviceCpu(local: Local): number {
+  const seen = [...(deviceCpu.get(local)?.values() ?? [])];
+  let total = 0;
+  for (const { first, last } of seen) total += last - first;
   return total;
 }
 
@@ -638,7 +688,9 @@ function sample(): void {
     const own = isSystemd
       ? unitMemory(local.unit)
       : treeMemory(local.pid, processes);
-    const device = deviceMemory(local, processes, groups);
+    const owned = deviceGroups(local, processes);
+    trackDeviceCpu(local, owned, processes);
+    const device = deviceMemory(owned, groups);
     deviceUse.set(local, device);
     local.peak = Math.max(local.peak, Math.round(own + device));
     if (!isSystemd) enforceCap(local, own + device);
@@ -658,11 +710,24 @@ function enforceCap(local: Local, used: number): void {
   stop(local);
 }
 
+const unitCpu = new Map<Local, number>();
+
 function sampleUnits(): void {
   for (const local of locals.values()) {
-    if (local.exit != null || !cgroups.has(local.unit)) continue;
+    const group = cgroups.get(local.unit);
+    if (group == null || local.exit != null) continue;
     const used = unitMemory(local.unit) + (deviceUse.get(local) ?? 0);
     local.peak = Math.max(local.peak, Math.round(used));
+    try {
+      const usage = /^usage_usec (\d+)$/m.exec(
+        readFileSync(path.join("/sys/fs/cgroup", group, "cpu.stat"), "utf8"),
+      )?.[1];
+      if (usage != null)
+        unitCpu.set(
+          local,
+          Math.max(unitCpu.get(local) ?? 0, Number(usage) / 1e6),
+        );
+    } catch {}
   }
 }
 
@@ -721,6 +786,8 @@ function hasEnded(local: Local): boolean {
   const exitFile = path.join(local.dir, "exit");
   if (!isSystemd && existsSync(exitFile)) didSignalTree(local, "SIGKILL");
   if (isTreeAlive(local)) return false;
+  local.cpu = ownCpu(local) + usedDeviceCpu(local);
+  local.load = isPlanted("no-end-load") ? null : (os.loadavg()[0] ?? null);
   if (local.isTimedOut) {
     local.exit = 124;
     return true;
@@ -758,6 +825,19 @@ function hasEnded(local: Local): boolean {
   return true;
 }
 
+function ownCpu(local: Local): number {
+  if (isPlanted("no-job-cpu")) return 0;
+  if (isSystemd) return unitCpu.get(local) ?? 0;
+  const file = path.join(local.dir, "times");
+  const children = existsSync(file)
+    ? (readFileSync(file, "utf8").trim().split("\n", 2)[1] ?? "")
+    : "";
+  let total = 0;
+  for (const [, minutes, rest] of children.matchAll(/(\d+)m([\d.]+)s/g))
+    total += Number(minutes) * 60 + Number(rest);
+  return total;
+}
+
 function oomKill(local: Local): { exit: number; report: string } | null {
   try {
     const shown = execFileSync(
@@ -790,6 +870,8 @@ function forget(local: Local): void {
     }).on("error", () => {});
   locals.delete(`${local.id}-${local.attempt}`);
   deviceUse.delete(local);
+  deviceCpu.delete(local);
+  unitCpu.delete(local);
   cgroups.delete(local.unit);
   rmSync(local.dir, { recursive: true, force: true });
 }
@@ -800,9 +882,11 @@ function restore(): void {
     try {
       const local = JSON.parse(
         readFileSync(path.join(jobs, key, "local.json"), "utf8"),
-      ) as Omit<Local, "devices" | "memory"> & {
+      ) as Omit<Local, "devices" | "memory" | "cpu" | "load"> & {
         devices?: Array<string>;
         memory?: number;
+        cpu?: number;
+        load?: number | null;
       };
       locals.set(key, {
         ...local,
@@ -810,6 +894,8 @@ function restore(): void {
         memory: local.memory ?? 0,
         overSince: null,
         capped: false,
+        cpu: local.cpu ?? 0,
+        load: local.load ?? null,
         offset: 0,
         isStopping: false,
       });
@@ -948,7 +1034,13 @@ async function upload(local: Local): Promise<void> {
           { body: chunk(log, local.offset, size), timeout: seconds(30) },
         )
       : await call(`/jobs/${local.id}/exit?${query(local)}`, {
-          body: { exit: local.exit, size, peak: local.peak },
+          body: {
+            exit: local.exit,
+            size,
+            peak: local.peak,
+            cpu: local.cpu,
+            load: local.load,
+          },
           timeout: seconds(30),
         });
   link.contact = Date.now();

@@ -262,6 +262,7 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
       `--state=${options.state ?? path.join(root, "state")}`,
       `--port=${port}`,
       `--gate-credential=${path.join(root, "gate")}`,
+      `--split-flag=${path.join(root, "muktedir")}`,
     ]);
     const hasStarted = await didHappen(
       () => logged("coordinator.log").slice(before).includes("listening"),

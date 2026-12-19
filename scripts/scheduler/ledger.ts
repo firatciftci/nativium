@@ -1,16 +1,17 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Offer } from "./devices.ts";
 import { AGING, isPlanted, scale, WORKER_TTL } from "./shared.ts";
 
-const SCHEMA = 7;
+const SCHEMA = 8;
 const MIGRATIONS: Record<number, string> = {
   2: "ALTER TABLE jobs ADD COLUMN peak INTEGER NOT NULL DEFAULT 0;",
   3: "",
   4: "",
   5: "",
   6: "",
+  7: "ALTER TABLE jobs ADD COLUMN cpu INTEGER NOT NULL DEFAULT 0; ALTER TABLE jobs ADD COLUMN load REAL;",
 };
 const OVERSIZED_LIMIT = 300;
 const MEASURED_RUNS = 5;
@@ -53,6 +54,7 @@ export type Job = Spec & {
   uploaded: number;
   size: number;
   declared: number;
+  cpu: number;
 };
 
 export type Worker = {
@@ -102,6 +104,7 @@ function toJob(row: Row): Job {
     uploaded: Number(row.uploaded),
     size: Number(row.size),
     declared: spec.memory,
+    cpu: Number(row.cpu ?? 0),
   };
 }
 
@@ -130,6 +133,7 @@ function toWorker(row: Row): Worker {
 
 export class Ledger {
   readonly db: DatabaseSync;
+  splitFlag: string | null = null;
 
   constructor(state: string) {
     mkdirSync(state, { recursive: true });
@@ -153,7 +157,9 @@ export class Ledger {
         exit INTEGER,
         uploaded INTEGER NOT NULL DEFAULT 0,
         size INTEGER NOT NULL DEFAULT 0,
-        peak INTEGER NOT NULL DEFAULT 0
+        peak INTEGER NOT NULL DEFAULT 0,
+        cpu INTEGER NOT NULL DEFAULT 0,
+        load REAL
       );
       CREATE TABLE IF NOT EXISTS chunks (
         job INTEGER NOT NULL,
@@ -344,6 +350,21 @@ export class Ledger {
       });
   }
 
+  recordEnd(id: number, cpu: number, load: number | null): void {
+    this.db
+      .prepare("UPDATE jobs SET cpu = ?, load = ? WHERE id = ?")
+      .run(Math.round(cpu), load, id);
+  }
+
+  loads(worker: string, since: number): Array<number> {
+    return this.db
+      .prepare(
+        "SELECT load FROM jobs WHERE worker = ? AND ended >= ? AND load IS NOT NULL ORDER BY load",
+      )
+      .all(worker, since)
+      .map((row) => Number((row as Row).load));
+  }
+
   recordPeak(id: number, peak: number): void {
     this.db
       .prepare("UPDATE jobs SET peak = MAX(peak, ?) WHERE id = ?")
@@ -404,32 +425,48 @@ export class Ledger {
     const seeds: Record<string, number> = {};
     for (const group of parts)
       for (const label in group) seeds[label] = group[label] ?? 0;
-    const groups = parts.map((group) => Object.keys(group));
+    const { groups, choices } = selected(parts, this.split());
     for (const [label, measured] of peaks)
       if (seeds[label] == null && measured.length >= MEASURED_RUNS)
         groups.push([label]);
-    for (const label of groups.flat()) {
-      const measured = peaks.get(label) ?? [];
-      const seed = seeds[label];
-      const request = requests.get(label);
-      const at = request == null ? "" : ` at its ${request} MB request`;
-      if (
-        measured.length >= MEASURED_RUNS &&
-        !isPlanted("unmeasured-reserve")
-      ) {
-        const peak = Math.max(...measured);
-        estimates[label] = Math.min(capacity, Math.ceil(peak * 1.1));
-        sources.push(
-          `${label} ${estimates[label]} MB, 1.1 × ${peak} MB from ${measured.length} gates${at}`,
-        );
-      } else if (seed != null) {
-        estimates[label] = seed;
-        sources.push(
-          `${label} ${seed} MB, seed, ${Math.min(measured.length, MEASURED_RUNS)} of ${MEASURED_RUNS} measured${at}`,
-        );
-      }
+    const labels = new Set([
+      ...parts.flatMap((group) => Object.keys(group)),
+      ...groups.flat(),
+    ]);
+    for (const label of labels) {
+      const found = estimateOf(
+        label,
+        peaks.get(label) ?? [],
+        seeds[label],
+        requests.get(label),
+        capacity,
+      );
+      if (found == null) continue;
+      estimates[label] = found.estimate;
+      sources.push(found.source);
     }
+    if (choices.length > 0) sources.push(`reserving ${choices.join("; ")}`);
     return floored(estimates, groups, sources, capacity, floor);
+  }
+
+  split(): { isSplit: boolean; why: string } {
+    if (this.splitFlag == null || !existsSync(this.splitFlag))
+      return { isSplit: false, why: "since muktedir is switched off" };
+    const now = Date.now();
+    const linux = this.db
+      .prepare("SELECT * FROM workers")
+      .all()
+      .map((row) => toWorker(row as Row))
+      .find((worker) => worker.dims.os === "linux" && isOnline(worker, now));
+    return linux == null
+      ? {
+          isSplit: false,
+          why: "since muktedir is switched on but no Linux worker is online",
+        }
+      : {
+          isSplit: true,
+          why: `since muktedir is switched on and ${linux.name} is online`,
+        };
   }
 
   saveWorker(worker: Worker): void {
@@ -486,8 +523,13 @@ export class Ledger {
 
 export function rank(job: Job, now: number): [number, number] {
   if (isPlanted("priority")) return [0, job.submitted];
+  const index = CLASSES.indexOf(job.class);
   const isAged = now - job.submitted > AGING;
-  return [isAged ? 0 : CLASSES.indexOf(job.class), job.submitted];
+  if (!isAged) return [index, job.submitted];
+  return [
+    isPlanted("aged-above-gate") ? 0 : Math.min(index, CLASSES.indexOf("fast")),
+    job.submitted,
+  ];
 }
 
 export function byRank(now: number): (left: Job, right: Job) => number {
@@ -598,6 +640,52 @@ export function describe(job: Job, now: number): string {
 function checkoutHolder(job: Job, running: Array<Job>): Job | undefined {
   if (job.checkout == null) return undefined;
   return running.find((other) => other.checkout === job.checkout);
+}
+
+function estimateOf(
+  label: string,
+  measured: Array<number>,
+  seed: number | undefined,
+  request: number | undefined,
+  capacity: number,
+): { estimate: number; source: string } | null {
+  const at = request == null ? "" : ` at its ${request} MB request`;
+  if (measured.length >= MEASURED_RUNS && !isPlanted("unmeasured-reserve")) {
+    const peak = Math.max(...measured);
+    const estimate = Math.min(capacity, Math.ceil(peak * 1.1));
+    return {
+      estimate,
+      source: `${label} ${estimate} MB, 1.1 × ${peak} MB from ${measured.length} gates${at}`,
+    };
+  }
+  if (seed == null) return null;
+  return {
+    estimate: seed,
+    source: `${label} ${seed} MB, seed, ${Math.min(measured.length, MEASURED_RUNS)} of ${MEASURED_RUNS} measured${at}`,
+  };
+}
+
+function selected(
+  parts: Array<Record<string, number>>,
+  { isSplit, why }: { isSplit: boolean; why: string },
+): { groups: Array<Array<string>>; choices: Array<string> } {
+  const groups: Array<Array<string>> = [];
+  const choices: Array<string> = [];
+  for (const group of parts) {
+    const labels = Object.keys(group);
+    const chosen = isSplit ? labels[0] : labels.at(-1);
+    if (
+      chosen == null ||
+      labels.length < 2 ||
+      isPlanted("reserve-every-alternative")
+    ) {
+      groups.push(labels);
+      continue;
+    }
+    groups.push([chosen]);
+    choices.push(`${chosen} of ${labels.join("/")}, ${why}`);
+  }
+  return { groups, choices };
 }
 
 function largest(
@@ -744,7 +832,10 @@ export function pick(
       deviceBlocker(job, worker, running, now) != null
     )
       continue;
-    if (skipped.some((other) => other.class !== job.class)) return null;
+    const isHeld =
+      (job.class !== "gate" || isPlanted("gate-behind-skipped")) &&
+      skipped.some((other) => other.class !== job.class);
+    if (isHeld) return null;
     if (blocker(job, worker, running, now) == null)
       return { job, skipped: skipped.map(({ id }) => id) };
     if (isPlanted("no-backfill") || (passed.get(job.id) ?? 0) >= BACKFILL)

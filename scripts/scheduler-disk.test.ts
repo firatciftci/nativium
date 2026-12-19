@@ -99,7 +99,9 @@ async function fullLedger(
       renameSync(path.join(mount, "state"), path.join(mount, "moved"));
     });
   } catch {}
-  const second = scheduler.run(["--", "true"]);
+  const second = scheduler.run(["--", "true"], {
+    NATIVIUM_SCHEDULER_SCALE: "1",
+  });
   const restarted = await within(second.done, 10_000);
   const log = readFileSync(
     path.join(scheduler.root, "coordinator.log"),
