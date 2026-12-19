@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { fastBudget } from "./budget.ts";
+import { describe, expect, it, vi } from "vitest";
+import { fastBudget, partBudget } from "./budget.ts";
 
 describe("the fast suite's memory budget", () => {
   it("gives the gate's Linux part every worker muktedir's measured memory allows", () => {
@@ -48,5 +48,21 @@ describe("the fast suite's memory budget", () => {
 
   it("runs one worker when even one does not fit", () => {
     expect(fastBudget(4096, 8, "linux", false).workers).toBe(1);
+  });
+
+  it("keeps a gate part's width and requests at most the host's gate reservation, and the control that ignores the reservation requests the whole part", () => {
+    const muktedir = { capacity: 15_720, reserve: 11_000, cpus: 24 };
+    expect(partBudget(muktedir, "linux", true)).toEqual({
+      workers: 14,
+      budget: 11_000,
+    });
+    expect(partBudget(muktedir, "linux", false).budget).toBeLessThanOrEqual(
+      muktedir.capacity - muktedir.reserve,
+    );
+    vi.stubEnv("NATIVIUM_SCHEDULER_PLANT", "gate-past-reserve");
+    expect(partBudget(muktedir, "linux", true).budget).toBeGreaterThan(
+      muktedir.reserve,
+    );
+    vi.unstubAllEnvs();
   });
 });

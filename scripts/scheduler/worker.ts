@@ -76,7 +76,10 @@ const { values } = parseArgs({
     },
     "toolchain-extra": { type: "string", default: "" },
     devices: { type: "string", default: "" },
+    reserve: { type: "string", default: "0" },
     hermes: { type: "boolean", default: false },
+    deployed: { type: "boolean", default: false },
+    harness: { type: "boolean", default: false },
     supervisor: {
       type: "string",
       default: process.platform === "linux" ? "systemd" : "group",
@@ -84,6 +87,12 @@ const { values } = parseArgs({
   },
 });
 const { name, host } = values;
+if (values.harness && process.env.NATIVIUM_SCHEDULER_TEST_RUN == null)
+  throw new Error(
+    "worker: --harness is for the scheduler's own tests, which mark the worker with NATIVIUM_SCHEDULER_TEST_RUN",
+  );
+const isPrivate = !values.deployed && !values.harness;
+const isDirect = !isPrivate || isPlanted("private-direct");
 const dims = Object.fromEntries(
   values.dims
     .split(",")
@@ -220,9 +229,21 @@ function script(job: Job, dir: string): string {
     lines.push(...checkoutLines(job, job.checkout, job.commit));
   lines.push(...treeLines(job));
   const environment = {
-    ...job.env,
+    ...(isDirect
+      ? job.env
+      : Object.fromEntries(
+          Object.entries(job.env).filter(
+            ([key]) =>
+              !/^(?:SN_HEAVY_|NATIVIUM_SCHEDULER_|NATIVIUM_FAST_GATE$)/.test(
+                key,
+              ),
+          ),
+        )),
     NATIVIUM_SCHEDULER_JOB: String(job.id),
-    NATIVIUM_SCHEDULER_CLASS: job.class,
+    NATIVIUM_SCHEDULER_CLASS: isPlanted("class-env")
+      ? (job.env.NATIVIUM_SCHEDULER_CLASS ?? job.class)
+      : job.class,
+    ...(isDirect && { NATIVIUM_SCHEDULER_ADMITTED: "1" }),
     NATIVIUM_JOB_CLEANUP: path.join(dir, "cleanup"),
     NATIVIUM_JOB_DEVICES: path.join(dir, "devices"),
     NATIVIUM_SCHEDULER_DEVICES: job.devices.join(" "),
@@ -231,7 +252,12 @@ function script(job: Job, dir: string): string {
     lines.push(`export ${key}=${quote(value)}`);
   const nice = job.nice > 0 ? `nice -n ${job.nice} ` : "";
   const command = job.command.map((part) => quote(part)).join(" ");
-  lines.push(`exec ${nice}${command}`);
+  if (isDirect) lines.push(`exec ${nice}${command}`);
+  else
+    lines.push(
+      `[ -f scripts/heavy.ts ] || { echo "refused: worker ${name} is private (not started by install.ts), so it runs each job under its checkout's scripts/heavy.ts at agent class, and ${job.checkout == null ? "this job has no checkout" : `checkout ${job.checkout} has no scripts/heavy.ts`}"; exit 2; }`,
+      `exec ${nice}node scripts/heavy.ts${job.memory > 0 ? ` --mem=${job.memory}` : ""} ${command}`,
+    );
   return `${lines.join("\n")}\n`;
 }
 
@@ -349,22 +375,31 @@ function isUnitActive(unit: string): boolean {
   }
 }
 
-type Listed = { group: number; rss: number; command: string };
+type Listed = {
+  pid: number;
+  parent: number;
+  group: number;
+  rss: number;
+  command: string;
+};
 
 function listProcesses(): Array<Listed> {
   try {
-    const listed = execFileSync("ps", ["-A", "-o", "pgid=,rss=,command="], {
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
+    const listed = execFileSync(
+      "ps",
+      ["-A", "-o", "pid=,ppid=,pgid=,rss=,command="],
+      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    );
     const processes: Array<Listed> = [];
     for (const line of listed.split("\n")) {
-      const match = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
+      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s(.*)$/.exec(line);
       if (match != null)
         processes.push({
-          group: Number(match[1]),
-          rss: Number(match[2]) / 1024,
-          command: match[3] ?? "",
+          pid: Number(match[1]),
+          parent: Number(match[2]),
+          group: Number(match[3]),
+          rss: Number(match[4]) / 1024,
+          command: match[5] ?? "",
         });
     }
     return processes;
@@ -404,15 +439,49 @@ function deviceMemory(
 
 function unitMemory(unit: string): number {
   try {
-    const bytes = execFileSync(
+    if (isPlanted("cache-peak")) {
+      const bytes = execFileSync(
+        "systemctl",
+        ["--user", "show", "--property=MemoryCurrent", "--value", unit],
+        { encoding: "utf8" },
+      ).trim();
+      return /^\d+$/.test(bytes) ? Number(bytes) / 1024 / 1024 : 0;
+    }
+    const group = execFileSync(
       "systemctl",
-      ["--user", "show", "--property=MemoryCurrent", "--value", unit],
+      ["--user", "show", "--property=ControlGroup", "--value", unit],
       { encoding: "utf8" },
     ).trim();
-    return /^\d+$/.test(bytes) ? Number(bytes) / 1024 / 1024 : 0;
+    const stat = readFileSync(
+      path.join("/sys/fs/cgroup", group, "memory.stat"),
+      "utf8",
+    );
+    let bytes = 0;
+    for (const entry of stat.split("\n")) {
+      const [key, value] = entry.split(" ", 2);
+      if (key === "anon" || key === "shmem") bytes += Number(value);
+    }
+    return bytes / 1024 / 1024;
   } catch {
     return 0;
   }
+}
+
+function treeMemory(root: number, processes: Array<Listed>): number {
+  if (isPlanted("group-peak")) return groupMemory(processes).get(root) ?? 0;
+  const children = Map.groupBy(processes, ({ parent }) => parent);
+  const counted = new Set<number>();
+  const pending = processes.filter(
+    ({ pid, group }) => pid === root || group === root,
+  );
+  let total = 0;
+  for (let next = pending.pop(); next != null; next = pending.pop()) {
+    if (counted.has(next.pid)) continue;
+    counted.add(next.pid);
+    total += next.rss;
+    pending.push(...(children.get(next.pid) ?? []));
+  }
+  return total;
 }
 
 function sample(): void {
@@ -422,7 +491,7 @@ function sample(): void {
     if (local.exit != null) continue;
     const own = isSystemd
       ? unitMemory(local.unit)
-      : (groups.get(local.pid) ?? 0);
+      : treeMemory(local.pid, processes);
     const used = own + deviceMemory(local, processes, groups);
     local.peak = Math.max(local.peak, Math.round(used));
   }
@@ -679,6 +748,7 @@ async function pollOnce(): Promise<void> {
       ),
       slots,
       capacity: heavyCapacity(),
+      estimate: Number(values.reserve),
       level: level(),
       running: active.map(({ id, attempt, peak }) => ({ id, attempt, peak })),
       accepting: active.length < slots,

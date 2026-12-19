@@ -28,12 +28,14 @@ const WORKERS = {
   muktedir: {
     slots: 3,
     dims: "",
+    reserve: 0,
     devices:
       "sn-android=android:1,sn-android-2=android:1,sn-android-28=android:1,sn-android-tablet=android:1",
   },
   karger: {
     slots: 3,
     dims: "",
+    reserve: 0,
     devices:
       "sn-ios=ios:2,sn-ios-2=ios:2,sn-ios-26=ios:2,sn-ipad=ios:2,sn-iphone-duo=ios:2",
   },
@@ -288,7 +290,8 @@ function worker(
     slots,
     dims: extraDims,
     devices,
-  }: { slots: number; dims: string; devices: string },
+    reserve,
+  }: { slots: number; dims: string; devices: string; reserve: number },
 ): void {
   const system = ssh(host, "uname -s").trim();
   const os_ = system === "Darwin" ? "darwin" : "linux";
@@ -301,7 +304,7 @@ function worker(
     token: (JSON.parse(readFileSync(SETTINGS, "utf8")) as { token: string })
       .token,
   };
-  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --slots=${slots} --devices=${devices}${os_ === "darwin" ? " --hermes" : ""}`;
+  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --slots=${slots} --devices=${devices} --reserve=${reserve} --deployed${os_ === "darwin" ? " --hermes" : ""}`;
   const service =
     os_ === "linux"
       ? systemdUnit(program.replaceAll("$HOME", "%h"))

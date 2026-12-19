@@ -43,6 +43,7 @@ type Poll = {
   quarantined?: Record<string, string>;
   slots: number;
   capacity: number;
+  estimate?: number;
   level: number;
   running: Array<{ id: number; attempt: number; peak?: number }>;
   accepting: boolean;
@@ -454,14 +455,16 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     accepting,
     devices = {},
     quarantined = {},
+    estimate = 0,
     ...fields
   } = body;
   const worker: Worker = {
     ...fields,
     devices,
     quarantined,
+    estimate,
     seen: Date.now(),
-    reserve: ledger.reserve(fields.name, fields.capacity),
+    reserve: ledger.reserve({ ...fields, estimate }),
   };
   ledger.saveWorker(worker);
   polled.add(worker.name);
@@ -632,8 +635,6 @@ function submit(
     !isPlanted("gate-identity") &&
     (gateCredential == null || credential !== gateCredential);
   if (isClaimed) spec.class = "fast";
-  if (spec.class !== "gate" && !isPlanted("gate-identity"))
-    delete spec.env.NATIVIUM_FAST_GATE;
   const id = ledger.submit(spec, Date.now());
   health.fault = null;
   clientSeen.set(id, performance.now());

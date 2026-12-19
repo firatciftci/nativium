@@ -27,12 +27,40 @@ export function fastBudget(
   return { workers, budget: beside + workers * worker };
 }
 
+export function partBudget(
+  worker: { capacity: number; reserve: number; cpus: number },
+  part: keyof typeof PARTS,
+  isGate: boolean,
+  requested?: number,
+): { workers: number; budget: number } {
+  const { capacity, reserve, cpus } = worker;
+  const fallback = part === "mac" ? 4 : 8;
+  const wanted = requested ?? (isGate ? cpus - 1 : fallback);
+  if (reserve === 0)
+    return fastBudget(
+      capacity,
+      wanted,
+      part,
+      isGate,
+      fastBudget(capacity, fallback, part, false).budget,
+    );
+  const isCapped = !(process.env.NATIVIUM_SCHEDULER_PLANT ?? "")
+    .split(",")
+    .includes("gate-past-reserve");
+  const share = isGate ? reserve : capacity - reserve;
+  const sized = fastBudget(isGate ? capacity : 2 * share, wanted, part, isGate);
+  return {
+    workers: sized.workers,
+    budget: isCapped ? Math.min(sized.budget, share) : sized.budget,
+  };
+}
+
 if (import.meta.main) {
   const { workers, budget } = fastBudget(
     heavyCapacity(),
     Number(process.env.NATIVIUM_TEST_WORKERS ?? os.availableParallelism() - 1),
     process.env.NATIVIUM_FAST_PART === "mac" ? "mac" : "linux",
-    process.env.NATIVIUM_FAST_GATE === "1",
+    process.env.NATIVIUM_SCHEDULER_CLASS === "gate",
   );
   const child = spawn(
     process.execPath,

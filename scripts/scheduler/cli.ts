@@ -6,7 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { fastBudget } from "#scripts/budget";
+import { partBudget } from "#scripts/budget";
 import type { Class, Job, Spec, Worker } from "./ledger.ts";
 import { isOffered } from "./ledger.ts";
 import {
@@ -279,6 +279,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
       dim: { type: "string", multiple: true },
       device: { type: "string", multiple: true },
       checkout: { type: "string" },
+      here: { type: "boolean", default: false },
       mem: { type: "string", default: "0" },
       wait: { type: "string", default: process.env.NATIVIUM_WAIT ?? "1800" },
       env: { type: "string", multiple: true },
@@ -290,8 +291,12 @@ async function runCommand(argv: Array<string>): Promise<never> {
   });
   const dims = pairs(values.dim);
   const devices = values.device ?? [];
+  const checkout =
+    values.here && !isPlanted("here")
+      ? `${path.basename(git(["rev-parse", "--show-toplevel"]))}-${values.class}`
+      : (values.checkout ?? null);
   const staging =
-    values.checkout == null
+    checkout == null
       ? { commit: null, tree: null, staged: null }
       : await stage(candidates(await status(), dims, devices));
   return run({
@@ -299,7 +304,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
     class: values.class as Class,
     dims,
     devices,
-    checkout: values.checkout ?? null,
+    checkout,
     ...staging,
     memory: Number(values.mem),
     command: positionals,
@@ -321,27 +326,22 @@ async function fast(argv: Array<string>): Promise<never> {
     },
   });
   const [part] = positionals;
-  if (part !== "mac" && part !== "linux")
-    throw new TypeError("usage: cli.ts fast mac|linux [--gate]");
+  if (part !== "mac" && part !== "linux" && part !== "full")
+    throw new TypeError("usage: cli.ts fast mac|linux|full [--gate]");
   const isGate = values.gate;
-  const dims = { os: part === "mac" ? "darwin" : "linux" };
+  const dims = { os: part === "linux" ? "linux" : "darwin" };
   const workers = candidates(await status(), dims);
   const [worker] = workers;
   if (worker == null)
     return infra(
       `no online scheduler worker has os=${dims.os}; check the workers with node scripts/scheduler/cli.ts status`,
     );
-  const fallback = part === "mac" ? 4 : 8;
-  const agent = fastBudget(worker.capacity, fallback, part, false);
-  const { workers: count, budget } = fastBudget(
-    worker.capacity,
-    Number(
-      process.env.NATIVIUM_TEST_WORKERS ??
-        (isGate ? worker.cpus - 1 : fallback),
-    ),
-    part,
+  const requested = process.env.NATIVIUM_TEST_WORKERS;
+  const { workers: count, budget } = partBudget(
+    worker,
+    part === "mac" ? "mac" : "linux",
     isGate,
-    agent.budget,
+    requested == null ? undefined : Number(requested),
   );
   const root = git(["rev-parse", "--show-toplevel"]);
   const checkout =
@@ -357,9 +357,13 @@ async function fast(argv: Array<string>): Promise<never> {
     memory: budget,
     command: ["pnpm", "fast"],
     env: {
-      NATIVIUM_FAST_PART: part,
+      ...((part !== "full" || isPlanted("full-partitioned")) && {
+        NATIVIUM_FAST_PART: part === "full" ? "mac" : part,
+      }),
       NATIVIUM_TEST_WORKERS: String(count),
-      ...(isGate && { NATIVIUM_FAST_GATE: "1" }),
+      ...(process.env.NATIVIUM_SCHEDULER_TEST_RUN != null && {
+        NATIVIUM_SCHEDULER_TEST_RUN: process.env.NATIVIUM_SCHEDULER_TEST_RUN,
+      }),
     },
     nice: isGate ? 0 : 10,
     wait: Number(process.env.NATIVIUM_WAIT ?? 1800),
@@ -409,7 +413,7 @@ switch (command) {
   }
   default: {
     process.stderr.write(
-      "usage: node scripts/scheduler/cli.ts run [--class gate|fast|device|background] [--dim k=v] [--device name] [--checkout name] [--mem MB] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux [--gate]\n       node scripts/scheduler/cli.ts status\n",
+      "usage: node scripts/scheduler/cli.ts run [--class gate|fast|device|background] [--dim k=v] [--device name] [--checkout name | --here] [--mem MB] [--limit s] [--label text] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux|full [--gate]\n       node scripts/scheduler/cli.ts status\n",
     );
     process.exitCode = 2;
   }

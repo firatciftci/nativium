@@ -356,17 +356,17 @@ async function claimedGate(
     "--class",
     wanted,
     "--env",
-    "NATIVIUM_FAST_GATE=1",
+    "NATIVIUM_SCHEDULER_CLASS=gate",
     "--",
     "sh",
     "-c",
-    "echo gate=$(printenv NATIVIUM_FAST_GATE || echo none)",
+    "echo class=$NATIVIUM_SCHEDULER_CLASS",
   ]);
   await within(run.done, 10_000);
   scheduler.stop();
   return {
     output: run.output(),
-    environment: /gate=\w+/.exec(run.output())?.[0] ?? "",
+    environment: /class=\w+/.exec(run.output())?.[0] ?? "",
   };
 }
 
@@ -537,10 +537,18 @@ async function staged(
   plant: string,
   files: Record<string, string>,
   command: Array<string>,
-  options: { tree?: string; hermes?: boolean } = {},
+  options: {
+    tree?: string;
+    hermes?: boolean;
+    isPrivate?: boolean;
+    spec?: Record<string, unknown>;
+  } = {},
 ): Promise<{ exit: number | null; log: string }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { hermes: options.hermes === true });
+  await scheduler.worker("w1", {
+    hermes: options.hermes === true,
+    isPrivate: options.isPrivate === true,
+  });
   const repo = path.join(scheduler.root, "repo");
   const git = (args: Array<string>): string =>
     execFileSync(
@@ -569,9 +577,43 @@ async function staged(
     commit,
     tree: options.tree ?? git(["show", "-s", "--format=%T", commit]),
     staged: ["w1-host"],
+    ...options.spec,
   });
   scheduler.stop();
   return result;
+}
+
+const HEAVY_STUB = `import { spawnSync } from "node:child_process";
+const [memory, command, ...rest] = process.argv.slice(2);
+console.log(\`heavy \${memory} admitted=\${process.env.NATIVIUM_SCHEDULER_ADMITTED ?? ""} lock=\${process.env.SN_HEAVY_LOCK ?? ""}\`);
+process.exit(spawnSync(command, rest, { stdio: "inherit" }).status ?? 1);
+`;
+
+async function privateJob(
+  plant: string,
+): Promise<{ checkout: string; bare: string }> {
+  const env = { SN_HEAVY_LOCK: "held", NATIVIUM_SCHEDULER_ADMITTED: "1" };
+  const [checkout, bare] = await Promise.all([
+    staged(plant, { "scripts/heavy.ts": HEAVY_STUB }, ["echo", "ran"], {
+      isPrivate: true,
+      spec: { class: "gate", memory: 500, env },
+    }),
+    (async () => {
+      const scheduler = await cluster(plant);
+      await scheduler.worker("w1", { isPrivate: true });
+      const result = await scheduler.submit({
+        class: "fast",
+        command: ["echo", "ran"],
+        env,
+      });
+      scheduler.stop();
+      return result;
+    })(),
+  ]);
+  return {
+    checkout: `exit ${checkout.exit}\n${checkout.log}`,
+    bare: `exit ${bare.exit}\n${bare.log}`,
+  };
 }
 
 async function wrongTree(
@@ -669,6 +711,34 @@ async function reservedForGate(plant: string): Promise<string> {
   await Promise.all([first.done, second.done]);
   scheduler.stop();
   return readFileSync(file, "utf8");
+}
+
+async function gateBesideFast(plant: string): Promise<number | null> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 15_720, reserve: 8000 });
+  const fastFile = path.join(scheduler.root, "fast");
+  const gateFile = path.join(scheduler.root, "gate-started");
+  const fast = scheduler.run([
+    "--class",
+    "fast",
+    "--mem",
+    "7200",
+    "--",
+    "sh",
+    "-c",
+    `touch ${fastFile}; sleep 8`,
+  ]);
+  await didHappen(() => existsSync(fastFile), 10_000);
+  const submitted = Date.now();
+  const gate = scheduler.run(
+    ["--class", "gate", "--mem", "15600", "--", "touch", gateFile],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  const hasStarted = await didHappen(() => existsSync(gateFile), 3000);
+  const started = hasStarted ? Date.now() - submitted : null;
+  await Promise.all([within(fast.done, 15_000), within(gate.done, 15_000)]);
+  scheduler.stop();
+  return started;
 }
 
 async function oversized(
@@ -923,6 +993,37 @@ async function devicePeak(plant: string): Promise<number> {
   return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
 }
 
+async function cachedPeak(plant: string): Promise<number> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { supervisor: "systemd" });
+  const file = path.join(scheduler.root, "cached");
+  const run = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    `head -c 400000000 /dev/zero > ${file}; cat ${file} > /dev/null; sleep 2; rm ${file}`,
+  ]);
+  await within(run.done, 20_000);
+  scheduler.stop();
+  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
+}
+
+async function detachedPeak(plant: string): Promise<number> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { supervisor: "group" });
+  const held =
+    "const held = Buffer.alloc(200e6, 1); setTimeout(() => held.length, 2000)";
+  const run = scheduler.run([
+    "--",
+    process.execPath,
+    "-e",
+    `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(held)}], { detached: true, stdio: "inherit" }).on("exit", (code) => process.exit(code ?? 1))`,
+  ]);
+  await within(run.done, 10_000);
+  scheduler.stop();
+  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
+}
+
 async function besideGate(plant: string): Promise<string> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { memory: 10_000 });
@@ -959,24 +1060,90 @@ async function besideGate(plant: string): Promise<string> {
   return early;
 }
 
+function committedRepo(root: string, files?: Record<string, string>): string {
+  const repo = path.join(root, "repo");
+  mkdirSync(repo);
+  const written = files ?? { file: "committed\n" };
+  for (const [file, text] of Object.entries(written))
+    writeFileSync(path.join(repo, file), text);
+  for (const args of [
+    ["init", "-q"],
+    ["add", "-A"],
+    ["commit", "-qm", "base"],
+  ])
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
+      { cwd: repo },
+    );
+  return repo;
+}
+
+async function fullFast(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await Promise.all([
+    scheduler.worker("mac", { dims: "os=darwin", memory: 20_000 }),
+    scheduler.worker("linux", { dims: "os=linux", memory: 20_000 }),
+  ]);
+  const repo = committedRepo(scheduler.root, {
+    ".gitignore": "node_modules\n",
+    "pnpm-lock.yaml":
+      "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n",
+    "package.json": JSON.stringify({
+      name: "full",
+      private: true,
+      scripts: { fast: 'echo "part=$NATIVIUM_FAST_PART os=$(uname -s)"' },
+    }),
+  });
+  const client = guarded(
+    [path.join(here, "cli.ts"), "fast", "full", "--checkout", "full"],
+    { cwd: repo, env: { ...scheduler.env }, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let output = "";
+  client.stdout?.on("data", (data: Buffer) => {
+    output += String(data);
+  });
+  client.stderr?.on("data", (data: Buffer) => {
+    output += String(data);
+  });
+  await within(
+    new Promise((resolve) => {
+      client.on("close", resolve);
+    }),
+    20_000,
+  );
+  scheduler.stop();
+  return output;
+}
+
+async function hereOutput(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const repo = committedRepo(scheduler.root);
+  const run = scheduler.run(
+    [
+      "--class",
+      "device",
+      "--here",
+      "--",
+      "sh",
+      "-c",
+      "basename $PWD; cat file",
+    ],
+    { CWD: repo },
+  );
+  await run.done;
+  scheduler.stop();
+  return run.output();
+}
+
 describe.concurrent("the scheduler", () => {
   it("runs a job on a snapshot of the client's worktree, uncommitted changes included, and passes its output and exit code through", async ({
     expect,
   }) => {
     const scheduler = await cluster();
     await scheduler.worker("w1");
-    const repo = path.join(scheduler.root, "repo");
-    mkdirSync(repo);
-    const git = (args: Array<string>): Buffer =>
-      execFileSync(
-        "git",
-        ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
-        { cwd: repo },
-      );
-    git(["init", "-q"]);
-    writeFileSync(path.join(repo, "file"), "committed\n");
-    git(["add", "file"]);
-    git(["commit", "-qm", "base"]);
+    const repo = committedRepo(scheduler.root);
     writeFileSync(path.join(repo, "file"), "uncommitted\n");
     const run = scheduler.run(
       [
@@ -994,6 +1161,29 @@ describe.concurrent("the scheduler", () => {
     expect(await run.done, run.output()).toBe(3);
     expect(run.output()).toContain("uncommitted");
     scheduler.stop();
+  });
+
+  it("runs an unpartitioned fast on a Mac worker for fast full, with no NATIVIUM_FAST_PART, and the control that partitions it runs only the Mac part", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      fullFast(""),
+      fullFast("full-partitioned"),
+    ]);
+    expect(kept, kept).toContain(`part= os=${os.type()}`);
+    expect(kept).toMatch(/started on mac-host/);
+    expect(planted).toContain("part=mac");
+  });
+
+  it("runs a job with --here on a snapshot of the client's worktree in a checkout named for the worktree and the class, and the control that drops --here runs it outside any checkout", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      hereOutput(""),
+      hereOutput("here"),
+    ]);
+    expect(kept).toMatch(/^repo-device\ncommitted$/m);
+    expect(planted).not.toContain("committed");
   });
 
   it("stops a job and its process tree once its killed client's lease lapses, and the control that never lapses client leases leaves them running", async ({
@@ -1166,19 +1356,19 @@ describe.concurrent("the scheduler", () => {
     expect(kept.output).toMatch(
       /job \d+ asked for the gate class without the gate's credential, so it runs in the fast class/,
     );
-    expect(kept.environment).toBe("gate=none");
+    expect(kept.environment).toBe("class=fast");
     const planted = await claimedGate("gate-identity");
     expect(planted.output).not.toContain("without the gate's credential");
-    expect(planted.environment).toBe("gate=1");
+    expect(planted.environment).toBe("class=gate");
   });
 
-  it("drops a stray NATIVIUM_FAST_GATE from a job outside the gate class, and the control without the check passes it through", async ({
+  it("gives a job its own class in NATIVIUM_SCHEDULER_CLASS over a stray one in its environment, and the control lets the stray one through", async ({
     expect,
   }) => {
     const kept = await claimedGate("", "fast");
-    expect(kept.environment).toBe("gate=none");
-    const planted = await claimedGate("gate-identity", "fast");
-    expect(planted.environment).toBe("gate=1");
+    expect(kept.environment).toBe("class=fast");
+    const planted = await claimedGate("class-env", "fast");
+    expect(planted.environment).toBe("class=gate");
   });
 
   it("ends a wait past its bound as an infrastructure failure that names what holds the host, and the control without the bound waits on", async ({
@@ -1325,6 +1515,47 @@ describe.concurrent("the scheduler", () => {
     expect(await sizedFromPeaks("declared")).toBe(1);
   });
 
+  it("runs a private worker's job under its checkout's heavy.ts in heavy.ts's own queue, with the job's own admission and heavy.ts lock dropped, refuses a job with no heavy.ts to run under, and the control that runs jobs directly takes capacity outside heavy.ts", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      privateJob(""),
+      privateJob("private-direct"),
+    ]);
+    expect(kept.checkout).toMatch(/^exit 0\n/);
+    expect(kept.checkout).toContain("heavy --mem=500 admitted= lock=\nran");
+    expect(kept.bare).toMatch(/^exit 2\n/);
+    expect(kept.bare).toContain("refused: worker w1 is private");
+    expect(kept.bare).not.toContain("ran\n");
+    expect(planted.checkout).not.toContain("heavy --mem");
+    expect(planted.bare).toMatch(/^exit 0\n/);
+  });
+
+  it.runIf(hasSystemd)(
+    "counts a systemd job's anonymous memory in its peak, not the page cache of files it writes, and the control that counts the unit's whole MemoryCurrent counts the cache",
+    async ({ expect }) => {
+      const [kept, planted] = await Promise.all([
+        cachedPeak(""),
+        cachedPeak("cache-peak"),
+      ]);
+      expect(kept).toBeGreaterThanOrEqual(0);
+      expect(kept).toBeLessThan(150);
+      expect(planted - kept).toBeGreaterThan(200);
+    },
+  );
+
+  it("counts a job's descendants in their own process groups in its peak memory, and the control that counts only the job's group misses them", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      detachedPeak(""),
+      detachedPeak("group-peak"),
+    ]);
+    expect(kept).toBeGreaterThan(200);
+    expect(planted).toBeGreaterThanOrEqual(0);
+    expect(planted).toBeLessThan(150);
+  });
+
   it("counts a device registered with a job's lease, outside its process tree, in the job's peak memory, and the control that skips devices misses it", async ({
     expect,
   }) => {
@@ -1441,6 +1672,18 @@ describe.concurrent("the scheduler", () => {
   }) => {
     expect(await leased("")).toBe("a1 b | true true");
     expect(await leased("device-lease")).toBe("a1 a2 adb b | false false");
+  });
+
+  it("starts a gate within seconds beside a 7200 MB fast job on a 15720 MB host, from the host's reservation estimate before any gate is measured, and the control without the estimate waits for the fast job", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      gateBesideFast(""),
+      gateBesideFast("no-reserve-estimate"),
+    ]);
+    expect(kept).not.toBeNull();
+    expect(kept).toBeLessThan(3000);
+    expect(planted).toBeNull();
   });
 
   it("names the missing dimension when no worker can run a job", async ({

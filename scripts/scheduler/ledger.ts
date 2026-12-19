@@ -4,10 +4,11 @@ import { DatabaseSync } from "node:sqlite";
 import type { Offer } from "./devices.ts";
 import { AGING, isPlanted, scale, WORKER_TTL } from "./shared.ts";
 
-const SCHEMA = 4;
+const SCHEMA = 5;
 const MIGRATIONS: Record<number, string> = {
   2: "ALTER TABLE jobs ADD COLUMN peak INTEGER NOT NULL DEFAULT 0;",
   3: "",
+  4: "",
 };
 const OVERSIZED_LIMIT = 300;
 const MEASURED_RUNS = 5;
@@ -58,6 +59,7 @@ export type Worker = {
   quarantined: Record<string, string>;
   slots: number;
   capacity: number;
+  estimate: number;
   level: number;
   seen: number;
   reserve: number;
@@ -103,6 +105,7 @@ function toWorker(row: Row): Worker {
     quarantined: JSON.parse(String(row.quarantined)) as Record<string, string>,
     slots: Number(row.slots),
     capacity: Number(row.capacity),
+    estimate: Number(row.estimate),
     level: Number(row.level),
     seen: Number(row.seen),
     reserve: 0,
@@ -154,6 +157,7 @@ export class Ledger {
         quarantined TEXT NOT NULL,
         slots INTEGER NOT NULL,
         capacity INTEGER NOT NULL,
+        estimate INTEGER NOT NULL DEFAULT 0,
         level INTEGER NOT NULL,
         seen INTEGER NOT NULL
       );
@@ -319,10 +323,7 @@ export class Ledger {
       .all()
       .map((row) => {
         const worker = toWorker(row as Row);
-        return {
-          ...worker,
-          reserve: this.reserve(worker.name, worker.capacity),
-        };
+        return { ...worker, reserve: this.reserve(worker) };
       });
   }
 
@@ -332,22 +333,32 @@ export class Ledger {
       .run(Math.round(peak), id);
   }
 
-  reserve(worker: string, capacity: number): number {
+  reserve({
+    name,
+    capacity,
+    estimate,
+  }: Pick<Worker, "name" | "capacity" | "estimate">): number {
     if (isPlanted("no-gate-reserve")) return 0;
-    const { peak, count } = this.db
+    const kinds = this.db
       .prepare(
-        "SELECT MAX(peak) AS peak, COUNT(*) AS count FROM (SELECT peak FROM jobs WHERE worker = ? AND state = 'done' AND peak > 0 AND json_extract(spec, '$.class') = 'gate' ORDER BY id DESC LIMIT 20)",
+        "SELECT MAX(peak) AS peak, COUNT(*) AS count FROM (SELECT peak, substr(json_extract(spec, '$.label'), 1, instr(json_extract(spec, '$.label') || ' ', ' ') - 1) AS kind FROM jobs WHERE worker = ? AND state = 'done' AND peak > 0 AND json_extract(spec, '$.class') = 'gate' ORDER BY id DESC LIMIT 20) WHERE kind != 'rerun' GROUP BY kind",
       )
-      .get(worker) as { peak: number | null; count: number };
-    return peak == null || count < MEASURED_RUNS
-      ? 0
-      : Math.min(capacity, Math.ceil(peak * 1.1));
+      .all(name) as Array<{ peak: number; count: number }>;
+    let peak = 0;
+    let count = 0;
+    for (const kind of kinds) {
+      peak += kind.peak;
+      count += kind.count;
+    }
+    if (count >= MEASURED_RUNS)
+      return Math.min(capacity, Math.ceil(peak * 1.1));
+    return isPlanted("no-reserve-estimate") ? 0 : Math.min(capacity, estimate);
   }
 
   saveWorker(worker: Worker): void {
     this.db
       .prepare(
-        "INSERT OR REPLACE INTO workers (name, host, remote, cpus, dims, toolchain, devices, quarantined, slots, capacity, level, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO workers (name, host, remote, cpus, dims, toolchain, devices, quarantined, slots, capacity, estimate, level, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         worker.name,
@@ -360,6 +371,7 @@ export class Ledger {
         JSON.stringify(worker.quarantined),
         worker.slots,
         worker.capacity,
+        worker.estimate,
         worker.level,
         worker.seen,
       );
@@ -515,8 +527,13 @@ function memoryBlocker(
   now: number,
 ): string | null {
   const name = worker.host;
+  const isShared = job.class === "gate" && worker.reserve > 0;
   let held = 0;
-  for (const other of running) held += other.memory;
+  for (const other of running)
+    held +=
+      isShared && other.class === "gate"
+        ? Math.min(other.memory, worker.reserve)
+        : other.memory;
   const isReserved = job.class !== "gate" && isGateFree;
   const limit = isReserved ? worker.capacity - worker.reserve : worker.capacity;
   const reservation =

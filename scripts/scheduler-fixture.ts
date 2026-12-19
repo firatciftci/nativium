@@ -44,8 +44,10 @@ afterAll(() => {
 });
 
 const groups = new Set<number>();
-export const { NATIVIUM_SCHEDULER_TEST_NESTED: nested, NATIVIUM_SCHEDULER_TEST_RUN } =
-  process.env;
+export const {
+  NATIVIUM_SCHEDULER_TEST_NESTED: nested,
+  NATIVIUM_SCHEDULER_TEST_RUN,
+} = process.env;
 export const isUnguarded = (process.env.NATIVIUM_SCHEDULER_PLANT ?? "")
   .split(",")
   .includes("unguarded");
@@ -323,6 +325,8 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
         toolchain?: string;
         hermes?: boolean;
         devices?: string;
+        reserve?: number;
+        isPrivate?: boolean;
         env?: Record<string, string>;
       } = {},
     ): Promise<ChildProcess> {
@@ -345,6 +349,8 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
           `--toolchain-extra=${options.toolchain ?? ""}`,
           ...(options.hermes === true ? ["--hermes"] : []),
           ...(options.devices == null ? [] : [`--devices=${options.devices}`]),
+          ...(options.reserve == null ? [] : [`--reserve=${options.reserve}`]),
+          ...(options.isPrivate === true ? [] : ["--harness"]),
         ],
         { SN_HEAVY_MEMORY: String(options.memory ?? 4000), ...options.env },
       );
