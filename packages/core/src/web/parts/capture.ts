@@ -22,7 +22,12 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
-import { MediaStream, trackFromHost, tracks } from "#web/mediastream";
+import {
+  grantMediaAccess,
+  MediaStream,
+  trackFromHost,
+  tracks,
+} from "#web/mediastream";
 
 type Dict = Record<string, unknown>;
 type Kind = "audio" | "video";
@@ -1083,13 +1088,17 @@ function permissions(found: TrackHost): void {
     if (found.isFakeCapture === true) return "granted";
     if (!hasCapture() || (name !== "camera" && name !== "microphone"))
       return "denied";
-    return Capture.permission(name, isAsking);
+    const state = await Capture.permission(name, isAsking);
+    if (state === "granted") grantMediaAccess();
+    return state;
   };
-  for (const name of ["camera", "microphone"])
+  for (const name of ["camera", "microphone"]) {
     registerPermission(name, {
       state: async () => ask(name, false),
       request: async () => ask(name, true),
     });
+    if (found.isFakeCapture !== true && hasCapture()) void ask(name, false);
+  }
 }
 
 export function getMediaDevices(): MediaDevices {

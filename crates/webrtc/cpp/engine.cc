@@ -892,9 +892,9 @@ class Engine {
     return found == certificates_.end() ? nullptr : found->second;
   }
 
-  std::unique_ptr<webrtc::PortAllocator> allocator() {
+  std::unique_ptr<webrtc::PortAllocator> allocator(bool isEnumerating) {
     auto allocator = std::make_unique<webrtc::BasicPortAllocator>(*env_, networkManager_.get(), socketFactory_.get());
-    allocator->set_flags(0);
+    allocator->set_flags(isEnumerating ? 0 : webrtc::PORTALLOCATOR_DISABLE_ADAPTER_ENUMERATION);
     allocator->set_allow_tcp_listen(false);
     return allocator;
   }
@@ -1577,10 +1577,10 @@ double bindTransform(Reader &reader) {
   return 1;
 }
 
-void detachTransform(Transceiver &entry, bool isSender) {
+std::vector<std::unique_ptr<webrtc::TransformableFrameInterface>> releaseTransforms(
+    Transceiver &entry, bool isSender, const std::shared_ptr<ScriptTransform> &kept) {
+  std::vector<std::unique_ptr<webrtc::TransformableFrameInterface>> held;
   webrtc::scoped_refptr<Relay> &relay = isSender ? entry.senderRelay : entry.receiverRelay;
-  if (relay == nullptr) return;
-  relay->attach(nullptr);
   std::vector<std::shared_ptr<ScriptTransform>> all;
   {
     std::lock_guard<std::mutex> guard(framesMutex);
@@ -1588,10 +1588,11 @@ void detachTransform(Transceiver &entry, bool isSender) {
   }
   bool wasAttached = false;
   for (auto &transform : all) {
+    if (transform == kept) continue;
     std::lock_guard<std::mutex> lock(transform->lock);
     if (transform->relay != relay) continue;
     wasAttached = true;
-    for (auto &frame : transform->early) relay->send(std::move(frame));
+    for (auto &frame : transform->early) held.push_back(std::move(frame));
     transform->early.clear();
     transform->relay = nullptr;
     transform->isVideoReceiver = false;
@@ -1599,16 +1600,21 @@ void detachTransform(Transceiver &entry, bool isSender) {
   }
   if (wasAttached && isSender && entry.transceiver->media_type() == webrtc::MediaType::VIDEO)
     entry.transceiver->sender()->GenerateKeyFrame({});
+  return held;
 }
 
 double attachTransform(Transceiver &entry, Reader &reader) {
   bool isSender = reader.flag();
   uint32_t id = static_cast<uint32_t>(reader.number());
-  detachTransform(entry, isSender);
   std::shared_ptr<ScriptTransform> transform = id == 0 ? nullptr : scriptTransform(id);
-  if (transform == nullptr) return 1;
-  bool isVideo = entry.transceiver->media_type() == webrtc::MediaType::VIDEO;
   webrtc::scoped_refptr<Relay> &relay = isSender ? entry.senderRelay : entry.receiverRelay;
+  if (transform == nullptr) {
+    if (relay == nullptr) return 1;
+    relay->attach(nullptr);
+    for (auto &frame : releaseTransforms(entry, isSender, nullptr)) relay->send(std::move(frame));
+    return 1;
+  }
+  bool isVideo = entry.transceiver->media_type() == webrtc::MediaType::VIDEO;
   bool isNew = relay == nullptr;
   if (isNew) relay = webrtc::make_ref_counted<Relay>(isVideo);
   {
@@ -1619,6 +1625,7 @@ double attachTransform(Transceiver &entry, Reader &reader) {
     transform->receiver = isSender ? nullptr : entry.transceiver->receiver();
   }
   relay->attach(transform);
+  for (auto &frame : releaseTransforms(entry, isSender, transform)) relay->Transform(std::move(frame));
   if (isNew) {
     if (isSender)
       entry.transceiver->sender()->SetFrameTransformer(relay);
@@ -1966,12 +1973,13 @@ double createPeer(Reader &reader, void *out, size_t size) {
   for (int i = 0; i < certificates; i++)
     if (webrtc::scoped_refptr<webrtc::RTCCertificate> found = engine().certificate(static_cast<uint32_t>(reader.number())))
       config.certificates.push_back(found);
+  bool isEnumerating = reader.flag();
   auto peer = std::make_shared<Peer>();
   peer->id = nextHandle++;
   peer->runtime = runtime;
   peer->observer = std::make_unique<PeerObserver>(peer->id, runtime);
   webrtc::PeerConnectionDependencies deps(peer->observer.get());
-  deps.allocator = engine().allocator();
+  deps.allocator = engine().allocator(isEnumerating);
   auto result = engine().factory()->CreatePeerConnectionOrError(config, std::move(deps));
   if (!result.ok()) {
     Writer writer;

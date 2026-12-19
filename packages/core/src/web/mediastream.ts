@@ -128,6 +128,16 @@ const released = new FinalizationRegistry<number>((id) => {
   tracks().release(id);
 });
 
+const mediaAccess = { isGranted: false };
+
+export function grantMediaAccess(): void {
+  mediaAccess.isGranted = true;
+}
+
+export function hasMediaAccess(): boolean {
+  return mediaAccess.isGranted;
+}
+
 export function tracks(): TrackHost {
   const found = nativeHost()?.tracks;
   if (found == null)

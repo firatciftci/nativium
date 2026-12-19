@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import type { TestSpecification } from "vitest/node";
 import { execFileSync } from "node:child_process";
 import {
@@ -16,6 +17,7 @@ import { pathToFileURL } from "node:url";
 import { createVitest } from "vitest/node";
 import { releaseTooling } from "#cli-test/frameworks/release";
 import type { Entry } from "./test-trace.ts";
+import { diskFullMessage, fullPathIn, isDiskFull } from "./disk-full.ts";
 import { fingerprints, openStore, pickAudits } from "./test-store.ts";
 
 type Recorded = {
@@ -58,6 +60,7 @@ const MAC = [
   "packages/cli/test/licenses.test.ts",
   "packages/cli/test/vm.test.ts",
   "packages/cli/test/symbolicate.test.ts",
+  "scripts/disk-full.test.ts",
   "packages/core/test/stack.test.ts",
   "packages/core/test/resource-management.test.ts",
   "packages/core/test/reference-error.test.ts",
@@ -77,11 +80,10 @@ const OPT_IN = new Map([
 ]);
 const root = process.cwd();
 const traces = path.join(root, ".nativium", "test-cache", "trace");
-const store = openStore(
+const storeRoot =
   process.env.NATIVIUM_TEST_STORE ??
-    path.join(os.homedir(), ".cache", "nativium", "test-results"),
-  fingerprints(root, PROVIDED),
-);
+  path.join(os.homedir(), ".cache", "nativium", "test-results");
+const store = openStore(storeRoot, fingerprints(root, PROVIDED));
 const workers = Number(
   process.env.NATIVIUM_TEST_WORKERS ??
     Math.max(1, os.availableParallelism() - 1),
@@ -308,26 +310,32 @@ const isOutput = (name: string) =>
   );
 
 let count = 0;
-if (result.unhandledErrors.length === 0 && recorded.global.length > 0) {
-  const global = [...GLOBAL, ...configFiles(), ...recorded.global];
-  for (const [file, ms] of passed) {
-    const modules = recorded.files.get(file);
-    const keys =
-      modules == null
-        ? undefined
-        : inputsOf(modules, traced.get(file) ?? [], isOutput);
-    if (keys != null && store.record(file, [...global, ...keys], ms)) count++;
-  }
-}
 const disagreements: Array<string> = [];
-for (const file of audited) {
-  if (failed.has(file)) disagreements.push(file);
-  else store.markAudited(file);
+const full: { path: string | null } = { path: null };
+try {
+  if (result.unhandledErrors.length === 0 && recorded.global.length > 0) {
+    const global = [...GLOBAL, ...configFiles(), ...recorded.global];
+    for (const [file, ms] of passed) {
+      const modules = recorded.files.get(file);
+      const keys =
+        modules == null
+          ? undefined
+          : inputsOf(modules, traced.get(file) ?? [], isOutput);
+      if (keys != null && store.record(file, [...global, ...keys], ms)) count++;
+    }
+  }
+  for (const file of audited) {
+    if (failed.has(file)) disagreements.push(file);
+    else store.markAudited(file);
+  }
+  appendFileSync(
+    path.join(root, ".nativium", "test-cache", "audit.jsonl"),
+    `${JSON.stringify({ at: new Date().toISOString(), reused: hits.size - audited.size, audited: audited.size, failed: disagreements })}\n`,
+  );
+} catch (error) {
+  if (!isDiskFull(error)) throw error;
+  full.path = error.path ?? storeRoot;
 }
-appendFileSync(
-  path.join(root, ".nativium", "test-cache", "audit.jsonl"),
-  `${JSON.stringify({ at: new Date().toISOString(), reused: hits.size - audited.size, audited: audited.size, failed: disagreements })}\n`,
-);
 const failures =
   disagreements.length > 0 ? ` (${disagreements.join(", ")} failed)` : "";
 const slowest = [...passed]
@@ -353,7 +361,13 @@ for (const file of unrun)
   process.stdout.write(
     `skipped file: ${file} skipped every test in the ${part} part, so no part runs it; move it to the part that can (MAC in scripts/test-cache.ts) or make the part able to run it\n`,
   );
-process.exitCode =
-  failed.size > 0 || unrun.length > 0 || result.unhandledErrors.length > 0
-    ? 1
-    : 0;
+for (const error of result.unhandledErrors)
+  full.path ??= fullPathIn(
+    error instanceof Error
+      ? `${error.message}\n${error.stack ?? ""}`
+      : String(error),
+  );
+const isRed =
+  failed.size > 0 || unrun.length > 0 || result.unhandledErrors.length > 0;
+if (full.path != null) process.stdout.write(`${diskFullMessage(full.path)}\n`);
+process.exit(full.path != null ? 75 : isRed ? 1 : 0);

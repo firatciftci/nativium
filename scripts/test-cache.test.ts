@@ -1,109 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { expect, it } from "vitest";
-
-const repo = path.resolve(import.meta.dirname, "..");
-const FILES: Record<string, string> = {
-  "package.json": JSON.stringify({ name: "fixture", type: "module" }),
-  "pnpm-lock.yaml": "lock",
-  "tsconfig.json": "{}",
-  "vitest.config.ts": `import { defineConfig } from "vitest/config";
-export default defineConfig({
-  cacheDir: ".vite",
-  test: {
-    include: ["test/*.test.ts"],
-    globalSetup: ["setup.ts"],
-    setupFiles: [${JSON.stringify(path.join(repo, "scripts/test-trace-setup.ts"))}],
-  },
-});
-`,
-  "setup.ts": `import type { TestProject } from "vitest/node";
-export default function setup({ provide }: TestProject): void {
-  provide("greeting" as never, "hello" as never);
-}
-`,
-  "src/value.ts": "export const value = 1;\n",
-  "fixtures/data.txt": "data",
-  "fixtures/list/one.txt": "one",
-  "test/module.test.ts": `import { expect, it } from "vitest";
-import { value } from "../src/value.ts";
-it("imports", () => { expect(value).toBeGreaterThan(0); });
-`,
-  "test/read.test.ts": `import { readFileSync } from "node:fs";
-import { expect, it } from "vitest";
-it("reads", () => { expect(readFileSync("fixtures/data.txt", "utf8")).not.toBe(""); });
-`,
-  "test/list.test.ts": `import { readdirSync } from "node:fs";
-import { expect, it } from "vitest";
-it("lists", () => { expect(readdirSync("fixtures/list").length).toBeGreaterThan(0); });
-`,
-  "test/variable.test.ts": `import process from "node:process";
-import { expect, it } from "vitest";
-it("reads a variable", () => { expect(process.env.FIXTURE_FLAG ?? "").not.toBe("broken"); });
-`,
-  "test/inject.test.ts": `import { expect, inject, it } from "vitest";
-it("injects", () => { expect(inject("greeting" as never)).toBe("hello"); });
-`,
-  "test/plain.test.ts": `import { expect, it } from "vitest";
-it("adds", () => { expect(1 + 1).toBe(2); });
-`,
-};
-
-function project(): string {
-  const root = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-fixture-"));
-  for (const [name, text] of Object.entries(FILES)) {
-    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-    writeFileSync(path.join(root, name), text);
-  }
-  symlinkSync(path.join(repo, "node_modules"), path.join(root, "node_modules"));
-  writeFileSync(
-    path.join(root, ".gitignore"),
-    "node_modules\n.vite\n.nativium\n",
-  );
-  execFileSync("git", ["init", "-q"], { cwd: root });
-  execFileSync("git", ["add", "-A"], { cwd: root });
-  return root;
-}
-
-function cache(
-  root: string,
-  store: string,
-  extra: Record<string, string> = {},
-): { status: number | null; output: string } {
-  const env: Record<string, string> = {};
-  for (const [name, value] of Object.entries(process.env))
-    if (
-      value != null &&
-      !/^(?:VITEST|NATIVIUM_TEST_|NATIVIUM_FAST_PART$|NODE_OPTIONS$)/.test(name)
-    )
-      env[name] = value;
-  const { status, stdout, stderr } = spawnSync(
-    process.execPath,
-    [path.join(repo, "scripts/test-cache.ts")],
-    {
-      cwd: root,
-      encoding: "utf8",
-      env: {
-        ...env,
-        NATIVIUM_TEST_STORE: store,
-        NATIVIUM_TEST_AUDIT: "0",
-        FIXTURE_FLAG: "on",
-        ...extra,
-      },
-    },
-  );
-  return { status, output: `${stdout}\n${stderr}` };
-}
+import { cache, FILES, project, repo } from "./test-cache-fixture.ts";
 
 function run(root: string, store: string, flag = "on"): Array<string> {
   const { status, output } = cache(root, store, { FIXTURE_FLAG: flag });
@@ -272,5 +172,25 @@ it("sees no pnpm script environment", () => {
     });
     expect(output).not.toContain("test/pnpm.test.ts >");
     expect(status).toBe(0);
+  },
+);
+
+it(
+  "exits promptly when the Chromium global setup fails",
+  { timeout: 150_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    writeFileSync(
+      path.join(root, "setup.ts"),
+      `export { default } from ${JSON.stringify(path.join(repo, "scripts/test-chromium.ts"))};\n`,
+    );
+    const started = performance.now();
+    const { status, output } = cache(root, store, {
+      PLAYWRIGHT_BROWSERS_PATH: "/nonexistent",
+    });
+    expect(status, output).toBe(1);
+    expect(output).toContain("a shared Chromium server exited");
+    expect(performance.now() - started).toBeLessThan(60_000);
   },
 );

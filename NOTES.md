@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-18: WebRTC gathers on the default route until the page has camera or microphone access
+
+- Prior art checked: Chromium's `FilteringNetworkManager` and its WebRTC IP handling policy, and libwebrtc's `PORTALLOCATOR_DISABLE_ADAPTER_ENUMERATION`. Chromium gathers host candidates only on the default route until the page has camera or microphone permission, and on every adapter after that.
+- The engine gathered on every adapter from the start: 4 host candidates on a Mac where Chromium gathers 1. A peer connection now gathers on the default route only, unless camera or microphone permission was granted when it was created. A granted permission counts once the engine has seen it, whether through a request, a query, or the check it makes when `navigator.mediaDevices` is first used. Chromium instead checks permission when gathering starts.
+- The extra candidates also made the end of gathering race the data channel's `open` event. Over 300 rounds beside the WebRTC test files, the end of gathering came at most 0.0 ms before `open` and once after it. With one candidate it came at least 1.1 ms before, and in Chromium at least 1.2 ms before. That race failed the `RTCDataChannel-GC` WPT case under load, when a late candidate event reached a peer the test had already closed or released.
+- `webrtc-candidates-chromium.test.ts` compares the engine's host candidate count before and after `getUserMedia()` with Chromium's count.
+
 ### 2026-12-18: Fast gate parts: side-by-side WPT runs, more shards, and workers sized by measured memory
 
 - Measured cold, with an empty result store. The Mac part on Karger took 286 s of vitest at 6 workers and 157 s at 11, with 1,240 and 1,304 s of file time, so its files wait more than they compute. Its process tree peaked at 7.8 GB and 13.5 GB, about 1.15 GB per worker, where `scripts/budget.ts` had reserved 600 MB. The Linux part on muktedir took 264 s at the gate's 3 workers and 106 s at 16, when available memory fell to 1.2 GB; it peaked at 7.8 GB and 16.5 GB, about 700 MB per worker on top of a 5.8 GB base. Per-file peaks vary tenfold: the median file stays under 460 MB, a tenth of the files pass 0.9 GB, and the build and VM files reach 2.7 to 4 GB.

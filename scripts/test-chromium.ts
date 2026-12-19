@@ -1,3 +1,4 @@
+import type { Buffer } from "node:buffer";
 import type { BrowserContextOptions, LaunchOptions } from "playwright-core";
 import type { TestProject } from "vitest/node";
 import { spawn } from "node:child_process";
@@ -26,8 +27,13 @@ function serve(options: LaunchOptions): Served {
   const server = spawn(
     process.execPath,
     [fileURLToPath(import.meta.url), JSON.stringify(options)],
-    { stdio: ["pipe", "pipe", "inherit"] },
+    { stdio: ["pipe", "pipe", "pipe"] },
   );
+  const said: Array<string> = [];
+  server.stderr.on("data", (chunk: Buffer) => {
+    process.stderr.write(chunk);
+    said.push(chunk.toString("utf8"));
+  });
   const exited = new Promise<number | null>((resolve) => {
     server.once("exit", resolve);
   });
@@ -36,7 +42,9 @@ function serve(options: LaunchOptions): Served {
       once(createInterface({ input: server.stdout }), "line"),
       (async () => {
         const code = await exited;
-        throw new Error(`a shared Chromium server exited with ${String(code)}`);
+        throw new Error(
+          `a shared Chromium server exited with ${String(code)}: ${said.join("").trim()}`,
+        );
       })(),
     ]);
     return String(lines[0]);
@@ -72,20 +80,26 @@ export default async function setup({
       }
     })();
   });
-  launcher.listen(0, "127.0.0.1");
-  await once(launcher, "listening");
-  const address = launcher.address();
-  if (address == null || typeof address === "string")
-    throw new Error("the Chromium launcher has no port");
-  provide("chromium", await endpoint({ args: PHONE_ARGS }));
-  provide("chromiumLauncher", `http://127.0.0.1:${address.port}`);
-  provide("phone", { args: PHONE_ARGS, meta: PHONE_META, context: phone() });
-  return async () => {
+  const teardown = async (): Promise<void> => {
     launcher.close();
     await Promise.all(
       [...servers.values()].map(async (served) => served.close()),
     );
   };
+  try {
+    launcher.listen(0, "127.0.0.1");
+    await once(launcher, "listening");
+    const address = launcher.address();
+    if (address == null || typeof address === "string")
+      throw new Error("the Chromium launcher has no port");
+    provide("chromium", await endpoint({ args: PHONE_ARGS }));
+    provide("chromiumLauncher", `http://127.0.0.1:${address.port}`);
+    provide("phone", { args: PHONE_ARGS, meta: PHONE_META, context: phone() });
+  } catch (error) {
+    await teardown();
+    throw error;
+  }
+  return teardown;
 }
 
 declare module "vitest" {

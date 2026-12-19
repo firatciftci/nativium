@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { diskFullMessage, fullPathIn } from "./disk-full.ts";
 
 type Step = {
   name: string;
@@ -13,7 +14,12 @@ type Step = {
   summary?: (output: string) => string;
 };
 
+const RED = 3;
+const INFRA = 75;
+
 const failures: Array<string> = [];
+const reds: Array<string> = [];
+const infrastructure: Array<string> = [];
 const running = new Set<number>();
 
 function stop(pid: number): void {
@@ -27,6 +33,20 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     for (const pid of running) stop(pid);
     process.exit(1);
   });
+
+function infrastructureOf(
+  name: string,
+  code: number,
+  output: string,
+): string | null {
+  if (code === INFRA)
+    return (
+      output.match(/infrastructure failure: .*/g)?.at(-1) ??
+      `infrastructure failure: ${name} exited ${INFRA}`
+    );
+  const full = name === "vitest" ? null : fullPathIn(output);
+  return full == null ? null : diskFullMessage(full);
+}
 
 async function didPass({
   name,
@@ -70,7 +90,12 @@ async function didPass({
   process.stdout.write(
     `${code === 0 ? "ok" : "FAIL"} ${name} ${seconds} s${details}\n`,
   );
-  if (code !== 0) failures.push(`--- ${name}\n${output}`);
+  if (code !== 0) {
+    failures.push(`--- ${name}\n${output}`);
+    const infra = infrastructureOf(name, code, output);
+    if (infra == null) reds.push(name);
+    else infrastructure.push(`${name}: ${infra}`);
+  }
   return code === 0;
 }
 
@@ -266,8 +291,14 @@ const results = hasToolchain
     ])
   : [];
 rmSync(scratch, { recursive: true, force: true });
-for (const failure of failures) process.stderr.write(`${failure}\n`);
+for (const failure of failures) process.stdout.write(`${failure}\n`);
+for (const line of infrastructure) process.stdout.write(`${line}\n`);
 process.stdout.write(
   `fast ${((performance.now() - started) / 1000).toFixed(1)} s\n`,
 );
-process.exitCode = hasToolchain && results.every(Boolean) ? 0 : 1;
+process.exitCode =
+  hasToolchain && results.every(Boolean)
+    ? 0
+    : reds.length === 0 && infrastructure.length > 0
+      ? INFRA
+      : RED;
