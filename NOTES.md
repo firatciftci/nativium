@@ -16,6 +16,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The full Mac and Linux parts ran under the sandbox on Karger and muktedir until both were green: 8 rounds, starting from 42 of 162 Mac files red.
 - Cost, as the median of 5 warm runs: the Mac part on Karger takes 0.5 s longer with the sandbox (30.9 s against 30.4 s without it), and the Linux part on muktedir takes 0.7 s longer (102.4 s against 101.7 s).
 - Controls: a planted test that writes the checkout's `node_modules`, the checkout root, and a file through a child process goes red when the sandbox is off. A planted `xcodebuild` call without its flag goes red without the line naming the flags. Nested outputs, a detached child that outlives the run, and declared caches each have a test.
+### 2026-12-19: A job is killed at 1.5 times its memory budget, and the report says so
+
+- Under systemd, a job's unit had `MemoryHigh` at its budget. Speed's cost runs on muktedir (jobs 142 and 143) outgrew their 6,000 MB budgets, `MemoryHigh` pushed their memory into swap (14.1 GB each, filling the host's 24 GB), `/user.slice` pressure passed systemd-oomd's 60% limit, and oomd killed both units. The worker found no exit file and reported "its worker stopped or restarted", which sent the investigation the wrong way.
+- A job's unit now has `MemoryMax` at 1.5 times its budget and `MemorySwapMax=0`, with no `MemoryHigh`. A runaway is killed at its own cgroup's limit, quickly and without touching swap.
+- Karger has no cgroups, and nothing enforced a job's budget there: admission was the only check. The worker now stops a job whose summed `phys_footprint` (its process tree plus its devices' processes) stays above 1.5 times its budget for 5 s.
+- Either way the job ends with exit 137 and "job N exceeded its memory cap: peak P MB, cap C MB (1.5 × budget B MB), killed by" the kernel at its unit's `MemoryMax` or the worker. When the unit's `Result` is `oom-kill` but the job's peak stayed below its cap, systemd-oomd killed it for host-wide pressure, and the job ends as an infrastructure failure that says so.
+- A job with no budget (`--mem` 0) has no cap.
+- Controls: a job that holds 600 MB on a 200 MB budget is killed with that message under systemd and under the process-group supervisor. The planted control, which has no cap, lets it finish.
 
 ### 2026-12-19: Smooth scrolls run on the document timeline, and the scroll-behavior oracle compares only what Chromium decides deterministically
 

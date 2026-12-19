@@ -1266,33 +1266,44 @@ async function coldRuns(plant: string): Promise<Array<string>> {
   return outputs;
 }
 
-async function throttledPart(plant: string): Promise<number> {
+const JOB_142 = {
+  shown: "MemoryPeak=6442450944\nResult=oom-kill\n",
+  journal:
+    "Dec 19 10:17:17 muktedir systemd[1616]: Started nativium-job-142-1-da9468df.service - [systemd-run] /usr/bin/env -i HOME=/home/firatciftci\nDec 19 10:18:26 muktedir systemd[1616]: nativium-job-142-1-da9468df.service: systemd-oomd killed some process(es) in this unit.\nDec 19 10:18:26 muktedir systemd[1616]: nativium-job-142-1-da9468df.service: Main process exited, code=killed, status=9/KILL\nDec 19 10:18:27 muktedir systemd[1616]: nativium-job-142-1-da9468df.service: Failed with result 'oom-kill'.\n",
+};
+
+function classified(
+  plant: string,
+  recorded: { shown: string; journal: string },
+): { exit: number; report: string } | null {
+  const code = `const { classifyKill } = await import(${JSON.stringify(path.join(here, "kills.ts"))}); process.stdout.write(JSON.stringify(classifyKill({ id: 142, host: "muktedir", peak: 5733, memory: 6000, ...${JSON.stringify(recorded)} })));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    }),
+  ) as { exit: number; report: string } | null;
+}
+
+async function cappedJob(
+  plant: string,
+  supervisor: string,
+): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", {
-    supervisor: "systemd",
-    memory: 4000,
-    parts: "fast linux=300",
-  });
-  const run = scheduler.run(
-    [
-      "--class",
-      "gate",
-      "--mem",
-      "3000",
-      "--label",
-      "fast linux",
-      "--",
-      "timeout",
-      "8",
-      process.execPath,
-      "-e",
-      "const held = []; for (let i = 0; i < 14; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 1000)",
-    ],
-    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
-  );
-  await within(run.done, 20_000);
+  await scheduler.worker("w1", { supervisor, memory: 4000 });
+  const run = scheduler.run([
+    "--mem",
+    "200",
+    "--",
+    "timeout",
+    "20",
+    process.execPath,
+    "-e",
+    "const held = []; for (let i = 0; i < 12; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 8000)",
+  ]);
+  const exit = await within(run.done, 30_000);
   scheduler.stop();
-  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
+  return { exit, output: run.output() };
 }
 
 async function leakedEnvironment(
@@ -2476,17 +2487,58 @@ describe.concurrent("the scheduler", () => {
   });
 
   it.runIf(hasSystemd)(
-    "throttles a gate part over its budget with the job's memory.high, so it stays within it, and the control without memory.high lets it grow",
+    "kills a systemd job at its unit's MemoryMax of 1.5 times its budget and reports it as exceeding its memory cap, not as a worker restart, and the control without the cap lets it finish",
     async ({ expect }) => {
       const [kept, planted] = await Promise.all([
-        throttledPart(""),
-        throttledPart("no-memory-high"),
+        cappedJob("", "systemd"),
+        cappedJob("no-memory-cap", "systemd"),
       ]);
-      expect(kept).toBeGreaterThan(0);
-      expect(kept).toBeLessThan(400);
-      expect(planted).toBeGreaterThan(550);
+      expect(kept.exit, kept.output).toBe(137);
+      expect(kept.output).toMatch(
+        /job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB \(1\.5 × budget 200 MB\), killed by the kernel at its unit's MemoryMax/,
+      );
+      expect(kept.output).not.toContain("worker stopped or restarted");
+      expect(planted.exit, planted.output).toBe(0);
     },
   );
+
+  it("classifies job 142's recorded systemd-oomd kill below its cap as host pressure with exit 75 and a kill at the cap as exceeding it with exit 137, and the control that swaps the two classes reports each as the other", ({
+    expect,
+  }) => {
+    const capped = {
+      shown: "MemoryPeak=9437184000\nResult=oom-kill\n",
+      journal: JOB_142.journal.replace(/\n[^\n]*systemd-oomd killed[^\n]*/, ""),
+    };
+    const pressure = classified("", JOB_142);
+    expect(pressure?.exit).toBe(75);
+    expect(pressure?.report).toContain(
+      "systemd-oomd killed job 142 on muktedir under host-wide memory pressure, below its cap: peak 6144 MB of its 6000 MB budget (cap 9000 MB)",
+    );
+    const atCap = classified("", capped);
+    expect(atCap?.exit).toBe(137);
+    expect(atCap?.report).toContain(
+      "job 142 exceeded its memory cap: peak 9000 MB, cap 9000 MB (1.5 × budget 6000 MB), killed by the kernel at its unit's MemoryMax",
+    );
+    expect(
+      classified("", { shown: "Result=success\n", journal: "" }),
+    ).toBeNull();
+    expect(classified("swapped-kills", JOB_142)?.exit).toBe(137);
+    expect(classified("swapped-kills", capped)?.exit).toBe(75);
+  });
+
+  it("kills a job whose summed memory stays above 1.5 times its budget for 5 s under the process-group supervisor and reports it as exceeding its memory cap, and the control without the cap lets it finish", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      cappedJob("", "group"),
+      cappedJob("no-memory-cap", "group"),
+    ]);
+    expect(kept.exit, kept.output).toBe(137);
+    expect(kept.output).toMatch(
+      /job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB \(1\.5 × budget 200 MB\), killed by the worker after it stayed above its cap for 5 s/,
+    );
+    expect(planted.exit, planted.output).toBe(0);
+  });
 
   it("runs a job with the environment the worker builds, not the worker's own, and the control that inherits it lets a planted variable through", async ({
     expect,

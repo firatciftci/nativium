@@ -20,6 +20,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import type { Job } from "./ledger.ts";
 import { deviceMarker, parseOffers, verify } from "./devices.ts";
+import { capOf, cappedReport, classifyKill } from "./kills.ts";
 import {
   call,
   CLIENT_TTL,
@@ -50,6 +51,9 @@ type Local = {
   peak: number;
   devices: Array<string>;
   checkout: string | null;
+  memory: number;
+  overSince: number | null;
+  capped: boolean;
 };
 
 const home = os.homedir();
@@ -305,13 +309,15 @@ function launch(dir: string, unit: string, memory: number): number {
             ([variable, value]) => `${variable}=${value}`,
           ),
         ];
-    const high =
-      memory > 0 && !isPlanted("no-memory-high")
-        ? [`--property=MemoryHigh=${memory}M`]
+    const cap =
+      memory > 0 && !isPlanted("no-memory-cap")
+        ? [
+            `--property=MemoryMax=${capOf(memory)}M`,
+            "--property=MemorySwapMax=0",
+          ]
         : [];
     execFileSync("systemd-run", [
       "--user",
-      "--collect",
       "--quiet",
       `--unit=${unit}`,
       `--property=KillMode=${isPlanted("process-tree") ? "process" : "control-group"}`,
@@ -319,7 +325,7 @@ function launch(dir: string, unit: string, memory: number): number {
       `--property=StandardOutput=append:${log}`,
       `--property=StandardError=append:${log}`,
       `--working-directory=${dir}`,
-      ...high,
+      ...cap,
       ...explicit,
       "/bin/sh",
       "launch.sh",
@@ -419,6 +425,9 @@ function start(job: Job): void {
     peak: 0,
     devices: job.devices,
     checkout: job.checkout,
+    memory: job.memory,
+    overSince: null,
+    capped: false,
   };
   writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
   locals.set(key, local);
@@ -614,6 +623,8 @@ function treeMemory(root: number, processes: Array<Listed>): number {
   return total;
 }
 
+const OVER_CAP = 5;
+
 const deviceUse = new Map<Local, number>();
 
 function sample(): void {
@@ -630,7 +641,21 @@ function sample(): void {
     const device = deviceMemory(local, processes, groups);
     deviceUse.set(local, device);
     local.peak = Math.max(local.peak, Math.round(own + device));
+    if (!isSystemd) enforceCap(local, own + device);
   }
+}
+
+function enforceCap(local: Local, used: number): void {
+  if (local.memory <= 0 || isPlanted("no-memory-cap")) return;
+  if (used <= capOf(local.memory)) {
+    local.overSince = null;
+    return;
+  }
+  const now = performance.now();
+  local.overSince ??= now;
+  if (local.capped || now - local.overSince < seconds(OVER_CAP)) return;
+  local.capped = true;
+  stop(local);
 }
 
 function sampleUnits(): void {
@@ -705,6 +730,25 @@ function hasEnded(local: Local): boolean {
     markWarm(local);
     return true;
   }
+  if (local.capped) {
+    local.exit = 137;
+    append(
+      local,
+      cappedReport(
+        local.id,
+        local.peak,
+        local.memory,
+        `the worker after it stayed above its cap for ${OVER_CAP} s`,
+      ),
+    );
+    return true;
+  }
+  const killed = isSystemd && !local.isStopping ? oomKill(local) : null;
+  if (killed != null) {
+    local.exit = killed.exit;
+    append(local, killed.report);
+    return true;
+  }
   local.exit = local.isStopping ? 143 : 75;
   if (!local.isStopping)
     append(
@@ -714,7 +758,36 @@ function hasEnded(local: Local): boolean {
   return true;
 }
 
+function oomKill(local: Local): { exit: number; report: string } | null {
+  try {
+    const shown = execFileSync(
+      "systemctl",
+      ["--user", "show", "--property=Result,MemoryPeak", local.unit],
+      { encoding: "utf8" },
+    );
+    const journal = execFileSync(
+      "journalctl",
+      ["--user", "--unit", local.unit, "--lines=50", "--no-pager", "--quiet"],
+      { encoding: "utf8" },
+    );
+    return classifyKill({
+      id: local.id,
+      host,
+      shown,
+      journal,
+      peak: local.peak,
+      memory: local.memory,
+    });
+  } catch {
+    return null;
+  }
+}
+
 function forget(local: Local): void {
+  if (isSystemd)
+    spawn("systemctl", ["--user", "reset-failed", local.unit], {
+      stdio: "ignore",
+    }).on("error", () => {});
   locals.delete(`${local.id}-${local.attempt}`);
   deviceUse.delete(local);
   cgroups.delete(local.unit);
@@ -727,10 +800,16 @@ function restore(): void {
     try {
       const local = JSON.parse(
         readFileSync(path.join(jobs, key, "local.json"), "utf8"),
-      ) as Omit<Local, "devices"> & { devices?: Array<string> };
+      ) as Omit<Local, "devices" | "memory"> & {
+        devices?: Array<string>;
+        memory?: number;
+      };
       locals.set(key, {
         ...local,
         devices: local.devices ?? [],
+        memory: local.memory ?? 0,
+        overSince: null,
+        capped: false,
         offset: 0,
         isStopping: false,
       });
