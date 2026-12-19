@@ -90,6 +90,7 @@ async function launch(
   const args = [
     "--headless=new",
     "--remote-debugging-port=0",
+    "--no-sandbox",
     `--user-data-dir=${profile}`,
     "--no-first-run",
     "--no-default-browser-check",

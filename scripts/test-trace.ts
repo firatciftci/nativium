@@ -13,6 +13,7 @@ export type Entry =
   | { kind: "read" | "tree" | "write"; path: string }
   | { kind: "opaque"; reason: string; at?: string }
   | { kind: "denied"; path: string }
+  | { kind: "refused"; reason: string }
   | { kind: "begin" }
   | { kind: "provide"; key: string; value: string };
 
@@ -441,9 +442,19 @@ function classify(
   if (path.basename(command) === "git" && didTraceGitFiles(args, options))
     return options;
   if (inside(resolved) != null) noteBinary(resolved, args);
-  else if (!resolved.startsWith(browsers) && !resolved.startsWith(hermes))
+  else if (resolved.startsWith(browsers)) refuseSandboxed(resolved, args);
+  else if (!resolved.startsWith(hermes))
     opaque(`spawn ${path.basename(command)}`);
   return options;
+}
+
+function refuseSandboxed(binary: string, args: Array<unknown>): void {
+  const name = path.basename(binary);
+  if (/chrom/i.test(name) && !args.includes("--no-sandbox"))
+    emit({
+      kind: "refused",
+      reason: `started ${name} without --no-sandbox, and Chromium can't start its own sandbox inside the test sandbox, so its renderers crash: pass --no-sandbox, as Playwright does`,
+    });
 }
 
 function noteBinary(binary: string, args: Array<unknown>): void {

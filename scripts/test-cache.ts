@@ -391,12 +391,16 @@ const traced = readTraces();
 const denials: Array<string> = [];
 for (const [file, entries] of traced) {
   const denied = new Set<string>();
+  const refused = new Set<string>();
   for (const entry of entries)
     if (entry.kind === "denied") denied.add(entry.path);
-  if (denied.size === 0) continue;
-  denials.push(
-    `${file} wrote ${[...denied].toSorted(byName).join(", ")}, outside the outputs declared in tools/test-outputs.json, so the sandbox denied it: write under a temporary folder, or declare the folder if the test must keep what it writes`,
-  );
+    else if (entry.kind === "refused") refused.add(entry.reason);
+  if (denied.size > 0)
+    denials.push(
+      `${file} wrote ${[...denied].toSorted(byName).join(", ")}, outside the outputs declared in tools/test-outputs.json, so the sandbox denied it: write under a temporary folder, or declare the folder if the test must keep what it writes`,
+    );
+  for (const reason of refused) denials.push(`${file} ${reason}`);
+  if (denied.size === 0 && refused.size === 0) continue;
   passed.delete(file);
   failed.add(file);
 }

@@ -134,6 +134,42 @@ it.skipIf(true)("needs another platform", () => { expect(1).toBe(1); });
   },
 );
 
+it(
+  "fails a test file that starts Chromium without --no-sandbox, naming it, and passes one that passes the flag",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const browsers = realpathSync(
+      mkdtempSync(path.join(os.tmpdir(), "nativium-cache-browsers-")),
+    );
+    const chromium = path.join(browsers, "chromium-1", "chrome-headless-shell");
+    mkdirSync(path.dirname(chromium));
+    writeFileSync(chromium, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const starts = (flags: Array<string>) =>
+      `import { spawnSync } from "node:child_process";
+import { expect, it } from "vitest";
+it("starts the browser", () => { expect(spawnSync(${JSON.stringify(chromium)}, ${JSON.stringify(flags)}).status).toBe(0); });
+`;
+    writeFileSync(
+      path.join(root, "test/browser.test.ts"),
+      starts(["--headless"]),
+    );
+    const env = { PLAYWRIGHT_BROWSERS_PATH: browsers };
+    const refused = cache(root, store, env);
+    expect(refused.status, refused.output).toBe(1);
+    expect(refused.output).toContain(
+      "test/browser.test.ts started chrome-headless-shell without --no-sandbox",
+    );
+    writeFileSync(
+      path.join(root, "test/browser.test.ts"),
+      starts(["--headless", "--no-sandbox"]),
+    );
+    const flagged = cache(root, store, env);
+    expect(flagged.status, flagged.output).toBe(0);
+  },
+);
+
 function named(...files: Array<string>): typeof VITEST {
   return { ...VITEST, args: [...VITEST.args, ...files] };
 }
