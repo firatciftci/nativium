@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   utimesSync,
   writeFileSync,
@@ -398,7 +399,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "raises the held budget when a nested run asks for more memory",
+  "raises the held budget when a nested run asks for more memory, names who holds the rest, and says how long it waited",
   async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
     const holders = path.join(home, ".cache", "nativium", "heavy");
@@ -447,9 +448,18 @@ it.skipIf(process.platform === "win32")(
         "the nested run to wait for its larger budget",
       );
       expect(stdout).toBe("");
+      expect(stderr).toMatch(
+        new RegExp(
+          String.raw`waiting to raise this job's budget to 900 MB of the 1500 MB budget, held by 1000 MB by pid ${holder.pid} in \S+: sleep 60`,
+        ),
+      );
+      expect(stderr).not.toMatch(/by pid \d+ in \S+: \S*node/);
       holder.kill("SIGKILL");
       await done;
       expect(stdout.trim()).toBe("900");
+      expect(stderr).toMatch(
+        /heavy: raised this job's budget to 900 MB after \d+ s/,
+      );
     } finally {
       outer.kill("SIGKILL");
       holder.kill("SIGKILL");
@@ -569,4 +579,181 @@ it.skipIf(process.platform === "win32")(
     expect(Date.now() - started).toBeLessThan(15_000);
     expect(code).not.toBe(0);
   },
+);
+
+function heavyHome(): { home: string; holders: string } {
+  const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+  const holders = path.join(home, ".cache", "nativium", "heavy");
+  mkdirSync(holders, { recursive: true });
+  return { home, holders };
+}
+
+function plantHolder(
+  holders: string,
+  budget: number,
+  isGate: boolean,
+): ReturnType<typeof spawn> {
+  const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+  const file = path.join(holders, String(holder.pid));
+  writeFileSync(`${file}.protocol`, "3");
+  if (isGate) writeFileSync(`${file}.gate`, "1");
+  writeFileSync(file, String(budget));
+  return holder;
+}
+
+function startHeavy(
+  home: string,
+  args: Array<string>,
+  isGate: boolean,
+  extra: NodeJS.ProcessEnv = {},
+): {
+  child: ReturnType<typeof spawn>;
+  stderr: () => string;
+  exited: Promise<number | null>;
+} {
+  const child = spawn(process.execPath, ["scripts/heavy.ts", ...args], {
+    cwd: root,
+    env: {
+      ...process.env,
+      HOME: home,
+      SN_HEAVY_LOCK: undefined,
+      SN_HEAVY_MEMORY: "1000",
+      NATIVIUM_FAST_GATE: isGate ? "1" : undefined,
+      ...extra,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let text = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    text += chunk.toString("utf8");
+  });
+  const exited = new Promise<number | null>((resolve) => {
+    child.on("exit", (code) => resolve(code));
+  });
+  return { child, stderr: () => text, exited };
+}
+
+function journalLines(holders: string): Array<string> {
+  const file = path.join(holders, "journal");
+  return existsSync(file)
+    ? readFileSync(file, "utf8")
+        .split("\n")
+        .filter((line) => line !== "")
+    : [];
+}
+
+it.skipIf(process.platform === "win32")(
+  "holds a new job back while a gate holds the budget, and admits it the moment the gate releases",
+  async () => {
+    const { home, holders } = heavyHome();
+    const gate = plantHolder(holders, 100, true);
+    const job = startHeavy(home, ["--mem=100", "true"], false);
+    try {
+      await delay(4000);
+      expect(job.child.exitCode, job.stderr()).toBeNull();
+      gate.kill("SIGKILL");
+      const started = Date.now();
+      expect(await job.exited, job.stderr()).toBe(0);
+      expect(Date.now() - started).toBeLessThan(5000);
+      const events = journalLines(holders).map((line) => line.split(" ", 2)[1]);
+      expect(events).toEqual(["wait", "grant", "release"]);
+    } finally {
+      job.child.kill("SIGKILL");
+      gate.kill("SIGKILL");
+    }
+  },
+  30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "admits a waiting gate before an older waiting job, and says what the gate waits behind",
+  async () => {
+    const { home, holders } = heavyHome();
+    const holder = plantHolder(holders, 1000, false);
+    const job = startHeavy(home, ["--mem=600", "true"], false);
+    await delay(1500);
+    const gate = startHeavy(home, ["--mem=600", "sleep", "2"], true);
+    try {
+      await delay(2500);
+      expect(gate.stderr()).toMatch(
+        new RegExp(
+          String.raw`heavy: waiting \d+ s behind 1000 MB by pid ${holder.pid}`,
+        ),
+      );
+      holder.kill("SIGKILL");
+      expect(await gate.exited, gate.stderr()).toBe(0);
+      expect(await job.exited, job.stderr()).toBe(0);
+      const grants = journalLines(holders)
+        .filter((line) => line.split(" ", 2)[1] === "grant")
+        .map((line) => / gate=(\d) /.exec(line)?.[1]);
+      expect(grants).toEqual(["1", "0"]);
+    } finally {
+      for (const child of [job.child, gate.child, holder])
+        child.kill("SIGKILL");
+    }
+  },
+  30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "lets a job that has waited past the fairness bound go ahead of a newer gate",
+  async () => {
+    const { home, holders } = heavyHome();
+    const holder = plantHolder(holders, 1000, false);
+    const fair = { SN_HEAVY_FAIR_SECONDS: "1" };
+    const job = startHeavy(home, ["--mem=600", "true"], false, fair);
+    await delay(1500);
+    const gate = startHeavy(home, ["--mem=600", "true"], true, fair);
+    try {
+      await delay(1500);
+      holder.kill("SIGKILL");
+      expect(await job.exited, job.stderr()).toBe(0);
+      expect(await gate.exited, gate.stderr()).toBe(0);
+      const grants = journalLines(holders)
+        .filter((line) => line.split(" ", 2)[1] === "grant")
+        .map((line) => / gate=(\d) /.exec(line)?.[1]);
+      expect(grants).toEqual(["0", "1"]);
+    } finally {
+      for (const child of [job.child, gate.child, holder])
+        child.kill("SIGKILL");
+    }
+  },
+  30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps a job's ticket in the format an older heavy.ts reads, and puts a gate ahead of an older heavy.ts's waiting job",
+  async () => {
+    const { home, holders } = heavyHome();
+    const queue = path.join(holders, "queue");
+    mkdirSync(queue, { recursive: true });
+    const waiter = spawn("sleep", ["60"], { stdio: "ignore" });
+    const older = `${String(Date.now() - 1000).padStart(15, "0")}-${waiter.pid}`;
+    writeFileSync(path.join(queue, older), "");
+    const job = startHeavy(home, ["--mem=100", "sleep", "3"], false);
+    try {
+      await delay(1500);
+      const tickets = readdirSync(queue).filter((name) => name !== older);
+      expect(tickets).toEqual([expect.stringMatching(/^\d{15}-\d+$/)]);
+      expect(job.child.exitCode, job.stderr()).toBeNull();
+      expect(job.stderr()).toContain("heavy: waiting for 100 MB");
+      const gate = startHeavy(home, ["--mem=100", "true"], true);
+      await delay(1500);
+      expect(readdirSync(queue).filter((name) => name !== older)).toEqual([
+        tickets[0],
+      ]);
+      expect(await gate.exited, gate.stderr()).toBe(0);
+      const hasGateGrant = journalLines(holders).some((line) =>
+        / grant .* gate=1 /.test(line),
+      );
+      expect(hasGateGrant).toBe(true);
+      expect(job.child.exitCode).toBeNull();
+      waiter.kill("SIGKILL");
+      expect(await job.exited, job.stderr()).toBe(0);
+    } finally {
+      job.child.kill("SIGKILL");
+      waiter.kill("SIGKILL");
+    }
+  },
+  30_000,
 );

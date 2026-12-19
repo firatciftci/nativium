@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: The merge gate goes first in `heavy.ts`, and every wait is journaled
+
+- Prior art checked: Slurm's multifactor priority and QOS give urgent jobs a higher place in the queue and add an age factor so low-priority jobs still start; Buildkite and Jenkins priority queues order pending jobs by priority, then arrival. Neither preempts a running job, and neither do we: a device run that already holds the budget finishes first.
+- A run started with `NATIVIUM_FAST_GATE=1`, which `bin/gate.sh` sets for each fast part, gets a ticket that sorts before every non-gate ticket. While a gate holds any budget, including while it waits to raise it, `heavy.ts` admits no new non-gate job, so a gate waits at most for the jobs already running.
+- A job that has waited more than ten minutes (`SN_HEAVY_FAIR_SECONDS`, default 600) sorts with the gate tickets, so a steady stream of gates can't starve it.
+- A job's queue ticket keeps the format the previous `heavy.ts` wrote (the time padded to 15 digits, a hyphen, and the PID), and only a gate's ticket gets a leading `0`, so checkouts that haven't rebased still read the shared ledger and agree on the order: a gate first, then jobs by arrival. When old and new `heavy.ts` were run against one ledger, a new gate was admitted before an old job in both arrival orders, and old and new jobs were admitted in arrival order. An old `heavy.ts` ignores the `.gate` marker, so until a checkout rebases, its jobs can still be admitted while a gate holds the budget, as before.
+- A job waiting to raise its budget names every other holder by its budget, PID, checkout, and command. The command names the suite. When the job gets the budget, it prints how long it waited. While it waits, the gate repeats the holder list every 30 seconds as `heavy: waiting N s behind`. Each wait, grant, raise, and release is written to `~/.cache/nativium/heavy/journal`, with the wait time, gate flag, device, and checkout. The journal rotates at 1 MB.
+- Measured on the gate for a790f4134: the mac part waited about 264 seconds to raise its budget to 13,650 MB while an iOS device run held Karger, and the fast part itself took 36 seconds of the 300.
+
 ### 2026-12-19: Every fast step has a control, and a check keeps it that way
 
 - Prior art checked: mutation testing (Stryker, PIT) plants faults in code to show the tests notice them; here the planted faults target the checks themselves. LLVM's lit runs each check with `not` to assert that a broken input fails it.

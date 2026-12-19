@@ -2,9 +2,11 @@ import type { ChildProcess, StdioOptions } from "node:child_process";
 import { spawn } from "cross-spawn";
 import { execFileSync } from "node:child_process";
 import {
+  appendFileSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -28,6 +30,7 @@ type Holder = {
   budget: number;
   protocol: number;
   platform: string;
+  isGate: boolean;
 };
 type Device = { platform: "android" | "ios"; env: Record<string, string> };
 
@@ -61,6 +64,11 @@ const holders = path.join(cache, "heavy");
 const leases = path.join(cache, "devices");
 const admission = path.join(holders, ".admit");
 const queue = path.join(holders, "queue");
+const journalFile = path.join(holders, "journal");
+const isGate = process.env.NATIVIUM_FAST_GATE === "1";
+const GATE_REPORT_SECONDS = 30;
+const FAIR_SECONDS = Number(process.env.SN_HEAVY_FAIR_SECONDS ?? 600);
+const JOURNAL_BYTES = 1024 * 1024;
 const remote = readRemote();
 const capacity = heavyCapacity();
 
@@ -106,11 +114,13 @@ function holderOf(name: string, isDirectory: boolean): Holder | null {
   const file = path.join(holders, name);
   if (isDirectory) {
     const pid = Number(readText(path.join(file, "pid")));
-    if (isAlive(pid)) return { pid, budget: 0, protocol: 1, platform: "" };
+    if (isAlive(pid))
+      return { pid, budget: 0, protocol: 1, platform: "", isGate: false };
     rmSync(file, { recursive: true, force: true });
     return null;
   }
-  const [, id, extension] = /^(\d+)(\.protocol|\.device)?$/.exec(name) ?? [];
+  const [, id, extension] =
+    /^(\d+)(\.protocol|\.device|\.gate)?$/.exec(name) ?? [];
   const pid = Number(id);
   if (!isAlive(pid)) {
     rmSync(file, { force: true });
@@ -119,14 +129,16 @@ function holderOf(name: string, isDirectory: boolean): Holder | null {
   if (extension != null) return null;
   const protocol = Number(readText(`${file}.protocol`) || 2);
   const platform = readText(`${file}.device`);
-  return { pid, budget: Number(readText(file)), protocol, platform };
+  const budget = Number(readText(file));
+  const isGateHolder = readText(`${file}.gate`) === "1";
+  return { pid, budget, protocol, platform, isGate: isGateHolder };
 }
 
 function liveHolders(): Array<Holder> {
   const found: Array<Holder> = [];
   const entries = readdirSync(holders, { withFileTypes: true });
   for (const entry of entries) {
-    if (!/^\d+(?:\.protocol|\.device)?$/.test(entry.name)) continue;
+    if (!/^\d+(?:\.protocol|\.device|\.gate)?$/.test(entry.name)) continue;
     const holder = holderOf(entry.name, entry.isDirectory());
     if (holder != null) found.push(holder);
   }
@@ -169,8 +181,16 @@ function didLock(): boolean {
   }
 }
 
+function order(ticket: string): string {
+  const [, gate = "", since = ""] = /^(0?)(\d{15})-/.exec(ticket) ?? [];
+  const isAged = Date.now() - Number(since) > FAIR_SECONDS * 1000;
+  return `${gate === "0" || isAged ? "0" : "1"}${since}${ticket}`;
+}
+
 function isFirst(ticket: string, full: Set<string>): boolean {
-  const tickets = readdirSync(queue).toSorted((a, b) => a.localeCompare(b));
+  const tickets = readdirSync(queue).toSorted((a, b) =>
+    order(a).localeCompare(order(b)),
+  );
   for (const name of tickets) {
     if (name === ticket) return true;
     if (!isAlive(Number(name.split("-", 2)[1])))
@@ -194,12 +214,14 @@ function didAdmit(budget: number, ticket: string, platform: string): boolean {
       ),
     );
     if (full.has(platform) || !isFirst(ticket, full)) return false;
+    if (!isGate && live.some((holder) => holder.isGate)) return false;
     let held = 0;
     for (const holder of live) held += holder.budget;
     if (held > 0 && held + budget > capacity) return false;
     const file = path.join(holders, String(process.pid));
     writeFileSync(`${file}.protocol`, String(PROTOCOL));
     if (platform !== "") writeFileSync(`${file}.device`, platform);
+    if (isGate) writeFileSync(`${file}.gate`, "1");
     writeFileSync(file, String(budget));
     rmSync(path.join(queue, ticket), { force: true });
     return true;
@@ -224,15 +246,63 @@ function didRaise(holder: string, budget: number): boolean {
 
 async function raise(holder: string, budget: number): Promise<void> {
   let isWaiting = false;
+  const waiting = { started: Date.now(), reported: 0 };
   while (Number(readText(holder)) < budget && !didRaise(holder, budget)) {
+    reportGateWait(waiting);
     if (!isWaiting) {
+      journal("wait-raise", budget);
       console.warn(
-        `heavy: waiting to raise this job's budget to ${budget} MB of the ${capacity} MB budget (${holders})`,
+        `heavy: waiting to raise this job's budget to ${budget} MB of the ${capacity} MB budget, held by ${heldBy(holder)}`,
       );
       isWaiting = true;
     }
     await delay(2000);
   }
+  journal("raise", budget, waited(waiting));
+  if (isWaiting)
+    console.warn(
+      `heavy: raised this job's budget to ${budget} MB after ${Math.round((Date.now() - waiting.started) / 1000)} s`,
+    );
+}
+
+function heldBy(own: string): string {
+  const held = liveHolders()
+    .filter(({ pid }) => path.join(holders, String(pid)) !== own)
+    .map(({ pid, budget }) => {
+      const command = output("ps", ["-o", "command=", "-p", String(pid)])
+        .trim()
+        .slice(0, 160);
+      return `${budget} MB by pid ${pid} in ${path.basename(where(pid)) || "?"}: ${command}`;
+    });
+  return held.length === 0 ? "no other job" : held.join("; ");
+}
+
+function journal(event: string, budget: number, detail = ""): void {
+  mkdirSync(holders, { recursive: true });
+  if (
+    (statSync(journalFile, { throwIfNoEntry: false })?.size ?? 0) >
+    JOURNAL_BYTES
+  )
+    try {
+      renameSync(journalFile, `${journalFile}.1`);
+    } catch {}
+  appendFileSync(
+    journalFile,
+    `${new Date().toISOString()} ${event} pid=${process.pid} mb=${budget} gate=${isGate ? 1 : 0} device=${deviceName ?? "-"} name=${path.basename(process.cwd())}${detail === "" ? "" : ` ${detail}`}\n`,
+  );
+}
+
+function waited({ started }: { started: number }): string {
+  return `waited=${Math.round((Date.now() - started) / 1000)}`;
+}
+
+function reportGateWait(waiting: { started: number; reported: number }): void {
+  if (!isGate || Date.now() - waiting.reported < GATE_REPORT_SECONDS * 1000)
+    return;
+  waiting.reported = Date.now();
+  console.warn(
+    `heavy: waiting ${Math.round((Date.now() - waiting.started) / 1000)} s behind ${heldBy(process.env.SN_HEAVY_HOLDER ?? "")}`,
+  );
 }
 
 function reportStale(reported: Set<number>): void {
@@ -253,13 +323,16 @@ function reportStale(reported: Set<number>): void {
 
 async function acquire(budget: number, platform: string): Promise<string> {
   mkdirSync(queue, { recursive: true });
-  const ticket = `${String(Date.now()).padStart(15, "0")}-${process.pid}`;
+  const ticket = `${isGate ? "0" : ""}${String(Date.now()).padStart(15, "0")}-${process.pid}`;
   writeFileSync(path.join(queue, ticket), platform);
   owned.push(path.join(queue, ticket));
   let isWaiting = false;
   const reported = new Set<number>();
+  const waiting = { started: Date.now(), reported: 0 };
   while (!didAdmit(budget, ticket, platform)) {
+    reportGateWait(waiting);
     if (!isWaiting) {
+      journal("wait", budget);
       const slot =
         platform === ""
           ? ""
@@ -272,6 +345,10 @@ async function acquire(budget: number, platform: string): Promise<string> {
     reportStale(reported);
     await delay(2000);
   }
+  journal("grant", budget, waited(waiting));
+  process.on("exit", () => {
+    journal("release", budget);
+  });
   return path.join(holders, String(process.pid));
 }
 
@@ -671,7 +748,12 @@ async function run(): Promise<void> {
   let holder = process.env.SN_HEAVY_HOLDER;
   if (process.env.SN_HEAVY_LOCK !== "held") {
     holder = await acquire(budget, device?.platform ?? "");
-    owned.push(holder, `${holder}.protocol`, `${holder}.device`);
+    owned.push(
+      holder,
+      `${holder}.protocol`,
+      `${holder}.device`,
+      `${holder}.gate`,
+    );
   } else if (holder != null && options.has("mem")) await raise(holder, budget);
   const { udid, serial, isBootedFirst } = await prepare(device);
   const child = spawn(command ?? "", args, {
