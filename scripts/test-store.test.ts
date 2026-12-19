@@ -86,6 +86,30 @@ describe("the shared test result store", () => {
     expect(storeFor(root, store).find(FILE).hit).toBeUndefined();
   });
 
+  it("reruns a test that loads the GPU addon or the WebRTC library when the WebRTC sources it dlopens change", () => {
+    const native = {
+      ...BASE,
+      "crates/node/npm/darwin-arm64/nativium-gpu.node": "addon",
+      "crates/node/npm/darwin-arm64/libnativium_webrtc.dylib": "library",
+      "crates/webrtc/cpp/engine.cpp": "int engine;",
+      "scripts/webrtc/unit.ts": "export {};",
+    };
+    for (const artifact of ["nativium-gpu.node", "libnativium_webrtc.dylib"]) {
+      const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+      const keys = [...KEYS, `read:crates/node/npm/darwin-arm64/${artifact}`];
+      storeFor(checkout(native), store).record(FILE, keys, 1);
+      expect(storeFor(checkout(native), store).find(FILE).hit).toBeDefined();
+      for (const [file, text] of [
+        ["crates/webrtc/cpp/engine.cpp", "int engine = 1;"],
+        ["scripts/webrtc/unit.ts", "export const unit = 1;"],
+      ] as const)
+        expect(
+          storeFor(checkout({ ...native, [file]: text }), store).find(FILE).hit,
+          `${artifact} after ${file} changed`,
+        ).toBeUndefined();
+    }
+  });
+
   it("reruns a test when a value it injected changes, and when nothing provides it", () => {
     const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
     const keys = [...KEYS, "provide:tooling"];

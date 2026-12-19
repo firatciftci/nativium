@@ -15,6 +15,7 @@ import process from "node:process";
 import { buildCodecs } from "./build-codecs.ts";
 import { dawnCache, fetchDawn, iosDawn } from "./gpu/dawn.ts";
 import { installHermes } from "./hermes.ts";
+import { didPackage } from "./packaged.ts";
 import {
   archives,
   compileFlags,
@@ -65,6 +66,29 @@ function stripped(target: string, scratch: string): string {
   return library;
 }
 
+const CORE_HEADERS = [
+  "nativium.h",
+  "nativium_crypto.h",
+  "nativium_subtle.hpp",
+  "nativium_tracks.hpp",
+  "nativium_units.hpp",
+  "nativium_workers.hpp",
+];
+
+function packagingInputs(): Array<string> {
+  return [
+    path.join(root, "scripts", "ios-frameworks.ts"),
+    path.join(root, "scripts", "packaged.ts"),
+    ...["strip", "lipo"].map((tool) =>
+      execFileSync("xcrun", ["--find", tool], { encoding: "utf8" }).trim(),
+    ),
+  ];
+}
+
+function packagingNotes(): Array<string> {
+  return [execFileSync("xcodebuild", ["-version"], { encoding: "utf8" })];
+}
+
 function buildCore(): void {
   const installed = new Set(
     execFileSync("rustup", ["target", "list", "--installed"], {
@@ -85,41 +109,49 @@ function buildCore(): void {
     ...RUST_TARGETS.flatMap((target) => ["--target", target]),
   ]);
 
-  const scratch = mkdtempSync(path.join(tmpdir(), "nativium-core-"));
-  const headers = path.join(scratch, "headers");
-  const module = path.join(headers, "NativiumCore");
-  mkdirSync(module, { recursive: true });
-  for (const header of [
-    "nativium.h",
-    "nativium_crypto.h",
-    "nativium_subtle.hpp",
-    "nativium_tracks.hpp",
-    "nativium_units.hpp",
-    "nativium_workers.hpp",
-  ])
-    cpSync(
-      path.join(root, "crates", "core", "include", header),
-      path.join(module, header),
-    );
-  writeFileSync(
-    path.join(module, "module.modulemap"),
-    'module NativiumCore {\n  header "nativium.h"\n  header "nativium_crypto.h"\n  textual header "nativium_subtle.hpp"\n  textual header "nativium_tracks.hpp"\n  textual header "nativium_units.hpp"\n  textual header "nativium_workers.hpp"\n  export *\n}\n',
-  );
-
   const output = path.join(frameworks, "NativiumCore.xcframework");
-  rmSync(output, { recursive: true, force: true });
-  run("xcodebuild", [
-    "-create-xcframework",
-    ...RUST_TARGETS.flatMap((target) => [
-      "-library",
-      stripped(target, scratch),
-      "-headers",
-      headers,
-    ]),
-    "-output",
+  didPackage(
     output,
-  ]);
-  rmSync(scratch, { recursive: true, force: true });
+    [
+      ...RUST_TARGETS.map((target) =>
+        path.join(root, "target", target, "mobile", "libnativium_core.a"),
+      ),
+      ...CORE_HEADERS.map((header) =>
+        path.join(root, "crates", "core", "include", header),
+      ),
+      ...packagingInputs(),
+    ],
+    packagingNotes(),
+    () => {
+      const scratch = mkdtempSync(path.join(tmpdir(), "nativium-core-"));
+      const headers = path.join(scratch, "headers");
+      const module = path.join(headers, "NativiumCore");
+      mkdirSync(module, { recursive: true });
+      for (const header of CORE_HEADERS)
+        cpSync(
+          path.join(root, "crates", "core", "include", header),
+          path.join(module, header),
+        );
+      writeFileSync(
+        path.join(module, "module.modulemap"),
+        'module NativiumCore {\n  header "nativium.h"\n  header "nativium_crypto.h"\n  textual header "nativium_subtle.hpp"\n  textual header "nativium_tracks.hpp"\n  textual header "nativium_units.hpp"\n  textual header "nativium_workers.hpp"\n  export *\n}\n',
+      );
+
+      rmSync(output, { recursive: true, force: true });
+      run("xcodebuild", [
+        "-create-xcframework",
+        ...RUST_TARGETS.flatMap((target) => [
+          "-library",
+          stripped(target, scratch),
+          "-headers",
+          headers,
+        ]),
+        "-output",
+        output,
+      ]);
+      rmSync(scratch, { recursive: true, force: true });
+    },
+  );
 }
 
 export function frameworkInfo(name: string, platform: string): string {
