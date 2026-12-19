@@ -13,7 +13,7 @@
     "pack": "node scripts/heavy.ts --mem=20000 node scripts/pack.ts",
     "dev-app:ios": "node scripts/binding.ts && node scripts/heavy.ts node scripts/build-dev-ios.ts",
     "dev-app:android": "node scripts/binding.ts && node scripts/heavy.ts node scripts/build-dev-android.ts",
-    "compile-hosts": "node scripts/binding.ts && node scripts/heavy.ts node scripts/compile-hosts.ts",
+    "compile-hosts": "node scripts/infra-exit.ts node scripts/binding.ts && node scripts/infra-exit.ts node scripts/heavy.ts node scripts/compile-hosts.ts",
     "push:check": "node tools/push-check/check.ts",
     "store:check": "node tools/store-check/check.ts",
     "dev:check": "node tools/dev-check/check.ts",

@@ -62,6 +62,8 @@ it.each(["compile-hosts", "dev-app:ios", "dev-app:android"])(
         "utf8",
       ),
     ) as { scripts: Record<string, string> };
-    expect(scripts[name]).toMatch(/^node scripts\/binding\.ts && /);
+    expect(scripts[name]).toMatch(
+      /^node (?:scripts\/infra-exit\.ts node )?scripts\/binding\.ts && /,
+    );
   },
 );

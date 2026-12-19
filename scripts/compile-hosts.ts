@@ -71,6 +71,7 @@ if (import.meta.main) {
         "-derivedDataPath",
         path.join(root, ".nativium", "hosts-ios"),
         "-quiet",
+        "-disableAutomaticPackageResolution",
         ...xcodeCache([repo]),
         "build",
       ],
