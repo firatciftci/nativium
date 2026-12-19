@@ -5,6 +5,7 @@ import { describe, it } from "vitest";
 import type { Run } from "./scheduler-fixture.ts";
 import {
   cluster,
+  CREDENTIAL,
   didHappen,
   measuredGates,
   within,
@@ -64,6 +65,31 @@ async function shrunkRoom(plant: string): Promise<string> {
   ]);
   await didHappen(() => /^scheduler: job \d+ /m.test(run.output()), 10_000);
   await scheduler.worker("w1", { memory: 4000, parts: "fast mac=2000" });
+  await within(run.done, 20_000);
+  scheduler.stop();
+  return run.output();
+}
+
+async function oversizedGate(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 4000, parts: "fast mac=1000" });
+  const run = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "9000",
+      "--label",
+      "fast unseeded",
+      "--wait",
+      "8",
+      "--",
+      "sh",
+      "-c",
+      "echo budget=$NATIVIUM_JOB_MEMORY_MB",
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
   await within(run.done, 20_000);
   scheduler.stop();
   return run.output();
@@ -266,6 +292,17 @@ describe("the scheduler", () => {
     expect(kept).toContain("budget=2000\n");
     expect(planted).not.toContain("budget=");
     expect(planted).toContain("waited 8 s without starting");
+  });
+
+  it("grants a gate part that asks for more than the worker's capacity at most that capacity, and the control grants a 4000 MB worker's gate part 9000 MB", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      oversizedGate(""),
+      oversizedGate("gate-over-capacity"),
+    ]);
+    expect(kept).toContain("budget=4000\n");
+    expect(planted).toContain("budget=9000\n");
   });
 
   it("starts a job past a higher-ranked job that can't start when it doesn't delay that job's start, because the head still fits beside it or it ends first, and holds one that would delay it, and the control without backfill holds them all while the greedy control starts the one that delays it", async ({

@@ -24,6 +24,7 @@ import { promisify } from "node:util";
 import type { Phone } from "./devices.ts";
 import type { Job } from "./ledger.ts";
 import {
+  adb,
   deviceMarker,
   parseOffers,
   parsePhones,
@@ -72,6 +73,7 @@ type Local = {
   ports: number | null;
   recovered: number;
   commit: string | null;
+  services?: Record<string, string | null>;
 };
 
 const home = os.homedir();
@@ -328,6 +330,16 @@ function jobEnvironment(
     NATIVIUM_SCHEDULER_DEVICES: job.devices.join(" "),
     NATIVIUM_SCHEDULER_PORTS:
       ports == null ? "" : `${ports}-${ports + PORT_BLOCK - 1}`,
+    ...(values.harness && !isPlanted("harness-env") && harnessEnvironment()),
+  };
+}
+
+function harnessEnvironment(): Record<string, string> {
+  const { url, token } = settings();
+  return {
+    NATIVIUM_SCHEDULER_TEST_RUN: process.env.NATIVIUM_SCHEDULER_TEST_RUN ?? "1",
+    NATIVIUM_SCHEDULER_URL: url,
+    NATIVIUM_SCHEDULER_TOKEN: token,
   };
 }
 
@@ -533,9 +545,84 @@ function start(job: Job): void {
     ports,
     recovered: 0,
     commit: job.commit,
+    services: serviceIds(),
   };
   writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
   locals.set(key, local);
+}
+
+const SERVICES: Record<string, { platform: string; pattern: Array<string> }> = {
+  adb: { platform: "android", pattern: ["-f", "fork-server server"] },
+  coresimulator: {
+    platform: "ios",
+    pattern: ["-x", "com.apple.CoreSimulator.CoreSimulatorService"],
+  },
+};
+
+const heldUntil = new Map<string, number>();
+
+function unknown(): string | null {
+  return isPlanted("probe-as-stopped") ? "" : null;
+}
+
+function serviceIds(): Record<string, string | null> {
+  const fake = process.env.NATIVIUM_SCHEDULER_TEST_SERVICES;
+  const isFake =
+    fake != null && process.env.NATIVIUM_SCHEDULER_TEST_RUN != null;
+  const ids: Record<string, string | null> = {};
+  for (const [service, { pattern }] of Object.entries(SERVICES)) {
+    const file = path.join(fake ?? "", service);
+    if (isFake) {
+      const found = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+      ids[service] = found === "error" ? unknown() : found;
+      continue;
+    }
+    try {
+      ids[service] = execFileSync(
+        "pgrep",
+        ["-u", os.userInfo().username, ...pattern],
+        { encoding: "utf8", timeout: 5000 },
+      )
+        .trim()
+        .split("\n")
+        .toSorted((a, b) => a.localeCompare(b))
+        .join(",");
+    } catch (error) {
+      ids[service] =
+        (error as { status?: number }).status === 1 ? "" : unknown();
+    }
+  }
+  return ids;
+}
+
+function isHeldDuring(service: string, local: Local): boolean {
+  if (local.devices.includes(service)) return true;
+  for (const other of locals.values())
+    if (other.devices.includes(service) && !other.isCleaned) return true;
+  return (heldUntil.get(service) ?? 0) >= local.started;
+}
+
+function doesUsePlatform(local: Local, platform: string): boolean {
+  return (
+    isPlanted("every-job") ||
+    local.devices.some((device) => offers[device]?.platform === platform)
+  );
+}
+
+function restartedServices(local: Local): Array<string> {
+  if (local.services == null || isPlanted("unheld-restart")) return [];
+  const now = serviceIds();
+  return Object.entries(local.services)
+    .filter(
+      ([service, before]) =>
+        doesUsePlatform(local, SERVICES[service]?.platform ?? "") &&
+        before != null &&
+        before !== "" &&
+        now[service] != null &&
+        now[service] !== before &&
+        !isHeldDuring(service, local),
+    )
+    .map(([service]) => service);
 }
 
 function didSignal(pid: number, signal: NodeJS.Signals | 0): boolean {
@@ -1138,7 +1225,44 @@ async function verifyDevices(local: Local): Promise<void> {
   );
 }
 
+const idleFailures = new Map<string, string>();
+
+function isLeased(name: string): boolean {
+  for (const local of locals.values())
+    if (local.devices.includes(name) && !local.isCleaned) return true;
+  return false;
+}
+
+function noteIdleFailure(name: string, phone: Phone, error: unknown): void {
+  const reason =
+    error instanceof Error
+      ? (error.message.split("\n", 1)[0] ?? "")
+      : String(error);
+  if (idleFailures.get(name) !== reason)
+    console.warn(
+      `worker: running adb -s ${phone.id} ${phone.idle.join(" ")} on idle phone ${name} failed (${reason}); it runs again in a minute`,
+    );
+  idleFailures.set(name, reason);
+}
+
+async function idlePhones(): Promise<void> {
+  if (isPlanted("phone-idle")) return;
+  for (const [name, phone] of Object.entries(phones)) {
+    if (phone.idle.length === 0 || isLeased(name)) continue;
+    try {
+      await run(adb(), ["-s", phone.id, ...phone.idle], {
+        timeout: seconds(20),
+        env: baseEnvironment(),
+      });
+      idleFailures.delete(name);
+    } catch (error) {
+      noteIdleFailure(name, phone, error);
+    }
+  }
+}
+
 async function recheck(): Promise<void> {
+  await idlePhones();
   for (const [device, { lines: registered }] of quarantine) {
     const { failed } = await verify(tool, registered, phoneIds);
     if (failed.length === 0) {
@@ -1150,7 +1274,20 @@ async function recheck(): Promise<void> {
   saveQuarantine();
 }
 
+function checkServices(local: Local): void {
+  for (const service of restartedServices(local)) {
+    append(
+      local,
+      `scheduler: the ${service} service on ${host} restarted or stopped during this job, which didn't hold the ${service} exclusive: a job that restarts it must lease it with --devices ${service}, so no other job is using it\n`,
+    );
+    if (local.exit === 0) local.exit = 1;
+  }
+  for (const device of local.devices)
+    if (SERVICES[device] != null) heldUntil.set(device, Date.now());
+}
+
 async function cleanUp(local: Local): Promise<void> {
+  checkServices(local);
   local.isCleaned = true;
   const commands = isPlanted("cleanup")
     ? []

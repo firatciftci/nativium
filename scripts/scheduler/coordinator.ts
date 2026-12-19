@@ -3,7 +3,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
-import { existsSync, readFileSync, statfsSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  rmSync,
+  statfsSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -94,7 +100,42 @@ const LOG_WAIT = seconds(20);
 const CHUNK = 1024 * 1024;
 
 const booted = performance.now();
-const admission = { isDraining: false };
+const drainFile = path.join(state, "draining");
+const admission: { deployer: number | null } = {
+  deployer:
+    existsSync(drainFile) && !isPlanted("drain-in-memory")
+      ? Number(
+          (JSON.parse(readFileSync(drainFile, "utf8")) as { pid?: number })
+            .pid ?? 0,
+        )
+      : null,
+};
+
+function isDraining(): boolean {
+  const { deployer } = admission;
+  if (deployer == null) return false;
+  if (isPlanted("stale-drain") || isAlive(deployer)) return true;
+  setDrain(null);
+  console.warn(
+    `scheduler: the deploy (pid ${deployer}) that drained the scheduler is gone, so it admits jobs again`,
+  );
+  return false;
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as { code?: string }).code === "EPERM";
+  }
+}
+
+function setDrain(deployer: number | null): void {
+  admission.deployer = deployer;
+  if (deployer == null) rmSync(drainFile, { force: true });
+  else writeFileSync(drainFile, JSON.stringify({ pid: deployer }));
+}
 const clientSeen = new Map<number, number>();
 const workerSeen = new Map<number, number>();
 const queuedAt = new Map<number, number>();
@@ -581,7 +622,7 @@ function dispatch(worker: Worker): Array<Job> {
   let running = live.filter(
     (job) => job.worker === worker.name && job.state !== "queued",
   );
-  if (gate != null && !isPlanted("no-preempt") && !admission.isDraining)
+  if (gate != null && !isPlanted("no-preempt") && !isDraining())
     running = preemptFor(gate, lender, running, now);
   for (const { job, worker: name } of releasing.values())
     if (name === worker.name) running.push(job);
@@ -591,7 +632,7 @@ function dispatch(worker: Worker): Array<Job> {
     running,
     now,
   );
-  if (job == null || admission.isDraining || !isReconciled()) return [];
+  if (job == null || isDraining() || !isReconciled()) return [];
   const memory = grantOf(job, lender, running);
   const given = workersFor(job, lender, memory);
   ledger.assign(job.id, worker.name, now, memory, given);
@@ -731,7 +772,7 @@ function why(
   live: Array<Job>,
   now: number,
 ): string {
-  return admission.isDraining
+  return isDraining()
     ? "the scheduler is draining for a deploy, which starts no job until the jobs running now end"
     : explain(job, workers, live, now);
 }
@@ -745,7 +786,7 @@ function status(response: ServerResponse): void {
   const live = ledger.live();
   send(response, 200, {
     heads: ledger.heads(),
-    isDraining: admission.isDraining,
+    isDraining: isDraining(),
     workers: workers.map((worker) => ({
       ...worker,
       online: isOnline(worker, now),
@@ -1010,11 +1051,19 @@ async function route(
       break;
     }
     case "POST /drain": {
-      admission.isDraining = (
-        JSON.parse(body.toString()) as { drain: boolean }
-      ).drain;
+      const { drain, pid } = JSON.parse(body.toString()) as {
+        drain: boolean;
+        pid?: number;
+      };
+      setDrain(
+        drain
+          ? Number.isSafeInteger(pid) && Number(pid) > 0
+            ? Number(pid)
+            : process.pid
+          : null,
+      );
       console.warn(
-        `scheduler: ${admission.isDraining ? "draining for a deploy: no job starts until it ends" : "admitting jobs again"}`,
+        `scheduler: ${drain ? `draining for a deploy (pid ${admission.deployer}): no job starts until it ends` : "admitting jobs again"}`,
       );
       status(response);
       break;

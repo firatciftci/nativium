@@ -378,7 +378,68 @@ async function phoneRun(
   };
 }
 
+async function idleRun(
+  plant: string,
+): Promise<{ exit: number | null; log: string; calls: Array<string> }> {
+  const scheduler = await cluster(plant);
+  const devices = fakeDevices(scheduler.root);
+  for (const serial of ["PHONE1", "PHONE2"])
+    mkdirSync(path.join(devices.state, "adb", serial));
+  writeFileSync(
+    path.join(scheduler.root, "w1-phones.json"),
+    JSON.stringify({
+      "sn-phone": {
+        platform: "android",
+        id: "PHONE1",
+        idle: ["shell", "cmd", "display", "power-off", "0"],
+      },
+      "sn-other": { platform: "android", id: "PHONE2" },
+    }),
+  );
+  await scheduler.worker("w1", { env: devices.env });
+  const log = path.join(devices.state, "adb.log");
+  const read = (): string => (existsSync(log) ? readFileSync(log, "utf8") : "");
+  await didHappen(() => read().includes("PHONE1 shell cmd"), 8000);
+  const result = await scheduler.submit({
+    class: "device",
+    devices: ["sn-phone"],
+    command: [
+      "sh",
+      "-c",
+      `echo leased >> ${log}; sleep 8; echo released >> ${log}`,
+    ],
+  });
+  await didHappen(
+    () =>
+      read().split("released\n", 2)[1]?.includes("PHONE1 shell cmd") === true,
+    10_000,
+  );
+  scheduler.stop();
+  const calls = read()
+    .split("\n")
+    .filter((line) => /^(?:PHONE\d shell cmd|leased|released)/.test(line))
+    .filter((line, index, all) => index === 0 || line !== all[index - 1]);
+  return { ...result, calls };
+}
+
 describe("phone leases", () => {
+  it("runs a phone's idle adb command while no job leases it and never during a lease, only for the phone that declares one, and the control never runs it", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      idleRun(""),
+      idleRun("phone-idle"),
+    ]);
+    expect(kept.exit, kept.log).toBe(0);
+    expect(kept.calls).toEqual([
+      "PHONE1 shell cmd display power-off 0",
+      "leased",
+      "released",
+      "PHONE1 shell cmd display power-off 0",
+    ]);
+    expect(planted.calls).toEqual(["leased", "released"]);
+  }, 60_000);
+
   it("names the phone in NATIVIUM_JOB_DEVICES before the command starts and uninstalls only the apps the job registered; the planted cleanup removes the owner's app too", async ({
     expect,
   }) => {

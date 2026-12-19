@@ -177,7 +177,7 @@ function plist(
 async function admit(isDraining: boolean): Promise<Array<Job> | null> {
   try {
     const response = await call("/drain", {
-      body: { drain: isDraining },
+      body: { drain: isDraining, pid: process.pid },
       timeout: seconds(10),
     });
     if (response.ok)
@@ -219,8 +219,13 @@ export async function drain(): Promise<void> {
       `the deploy keeps ${queued.length} queued job${queued.length === 1 ? "" : "s"} queued: ${queued.map(({ id, label }) => `job ${id} (${label})`).join(", ")}`,
     );
   const waited = new Set<number>();
+  const own = Number(process.env.NATIVIUM_SCHEDULER_JOB);
   for (;;) {
-    const running = jobs.filter(({ state }) => state !== "queued");
+    const running = jobs.filter(
+      ({ state, id, class: kind }) =>
+        state !== "queued" &&
+        (id !== own || kind !== "gate" || isPlanted("no-self-exempt")),
+    );
     if (running.length === 0) return;
     const now = Date.now();
     for (const job of running) awaited(job, now, waited);
@@ -229,13 +234,17 @@ export async function drain(): Promise<void> {
   }
 }
 
-async function coordinator({
-  dir,
-  digest,
-}: {
-  dir: string;
-  digest: string;
-}): Promise<void> {
+type Built = { dir: string; digest: string };
+
+export type Target = {
+  name: string;
+  wanted: string;
+  read: () => string;
+  stage: () => void;
+  apply: () => void;
+};
+
+function coordinatorTarget({ dir, digest }: Built): Target {
   const token = JSON.parse(
     existsSync(SETTINGS) ? readFileSync(SETTINGS, "utf8") : "{}",
   ) as { token?: string };
@@ -243,13 +252,7 @@ async function coordinator({
     url: `http://127.0.0.1:${PORT}`,
     token: token.token ?? randomBytes(24).toString("hex"),
   };
-  mkdirSync(path.dirname(SETTINGS), { recursive: true });
-  writeFileSync(SETTINGS, `${JSON.stringify(settings, null, 2)}\n`, {
-    mode: 0o600,
-  });
-  secret(GATE_CREDENTIAL);
   const logs = path.join(home, "Library", "Logs", "nativium-scheduler");
-  mkdirSync(logs, { recursive: true });
   const file = path.join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
   const text = plist(
     LABEL,
@@ -263,26 +266,39 @@ async function coordinator({
     `\n  <key>WorkingDirectory</key><string>${installed}</string>`,
   );
   const stamp = path.join(installed, "INSTALLED");
-  const isCurrent =
-    existsSync(stamp) &&
-    readFileSync(stamp, "utf8") === digest &&
-    existsSync(file) &&
-    readFileSync(file, "utf8") === text &&
-    isLoaded(LABEL);
-  if (!isCurrent) {
-    try {
-      await drain();
+  const next = `${installed}.next`;
+  return {
+    name: "coordinator",
+    wanted: digest,
+    read: () =>
+      existsSync(stamp) &&
+      existsSync(file) &&
+      readFileSync(file, "utf8") === text &&
+      isLoaded(LABEL)
+        ? readFileSync(stamp, "utf8")
+        : "",
+    stage: () => {
+      rmSync(next, { recursive: true, force: true });
+      mkdirSync(path.dirname(next), { recursive: true });
+      run("cp", ["-R", dir, next]);
+    },
+    apply: () => {
+      mkdirSync(path.dirname(SETTINGS), { recursive: true });
+      writeFileSync(SETTINGS, `${JSON.stringify(settings, null, 2)}\n`, {
+        mode: 0o600,
+      });
+      secret(GATE_CREDENTIAL);
+      mkdirSync(logs, { recursive: true });
       rmSync(installed, { recursive: true, force: true });
-      mkdirSync(path.dirname(installed), { recursive: true });
-      run("cp", ["-R", dir, installed]);
+      run("mv", [next, installed]);
       writeFileSync(stamp, digest);
       writeFileSync(file, text);
-    } catch (error) {
-      await admit(false);
-      throw error;
-    }
-    run("/bin/sh", ["-c", reload(LABEL, file)]);
-  }
+      run("/bin/sh", ["-c", reload(LABEL, file)]);
+    },
+  };
+}
+
+function serve(): void {
   const served = run("tailscale", ["serve", "status"]);
   if (!served.includes(`:${TAILNET_PORT}`))
     run("tailscale", [
@@ -291,12 +307,9 @@ async function coordinator({
       `--https=${TAILNET_PORT}`,
       `http://127.0.0.1:${PORT}`,
     ]);
-  console.warn(
-    `scheduler coordinator ${isCurrent ? "already current" : "installed"} (${digest}), on ${tailnetUrl()} for workers`,
-  );
 }
 
-function gateDriver(digest: string): void {
+function driverTarget(digest: string): Target {
   const logs = path.join(home, "Library", "Logs", "nativium-gate-driver");
   mkdirSync(logs, { recursive: true });
   const file = path.join(
@@ -333,20 +346,20 @@ function gateDriver(digest: string): void {
   );
   const stamp = path.join(home, ".cache", "nativium", "gate-driver.installed");
   const wanted = `${digest} ${createHash("sha256").update(text).digest("hex")}`;
-  if (
-    existsSync(stamp) &&
-    readFileSync(stamp, "utf8") === wanted &&
-    isLoaded(DRIVER_LABEL)
-  ) {
-    console.warn(`gate driver worker already current (${digest})`);
-    return;
-  }
-  writeFileSync(file, text);
-  run("/bin/sh", ["-c", reload(DRIVER_LABEL, file)]);
-  writeFileSync(stamp, wanted);
-  console.warn(
-    `gate driver worker installed (${digest}), ${host}-gate with role=gate`,
-  );
+  return {
+    name: `${host}-gate`,
+    wanted,
+    read: () =>
+      existsSync(stamp) && isLoaded(DRIVER_LABEL)
+        ? readFileSync(stamp, "utf8")
+        : "",
+    stage: () => {},
+    apply: () => {
+      writeFileSync(file, text);
+      run("/bin/sh", ["-c", reload(DRIVER_LABEL, file)]);
+      writeFileSync(stamp, wanted);
+    },
+  };
 }
 
 function ssh(host: string, command: string, input?: string): string {
@@ -367,8 +380,8 @@ WantedBy=default.target
 `;
 }
 
-function worker(
-  { dir, digest }: { dir: string; digest: string },
+function workerTarget(
+  { dir, digest }: Built,
   host: string,
   {
     slots,
@@ -383,7 +396,7 @@ function worker(
     parts: string;
     floor: number;
   },
-): void {
+): Target {
   const system = ssh(host, "uname -s").trim();
   const os_ = system === "Darwin" ? "darwin" : "linux";
   const dims = [`os=${os_}`, `host=${host}`, extraDims]
@@ -422,49 +435,84 @@ function worker(
     .update(JSON.stringify(settings))
     .digest("hex")
     .slice(0, 16);
-  const current = ssh(
-    host,
-    `${os_ === "linux" ? "systemctl --user is-active -q nativium-worker" : `launchctl print gui/$(id -u)/${WORKER_LABEL} > /dev/null 2>&1`} && cat ${remoteInstalled}/INSTALLED 2>/dev/null || true`,
-  ).trim();
-  if (current === stamp) {
-    console.warn(`scheduler worker on ${host} already current (${stamp})`);
+  const next = `${remoteInstalled}.next`;
+  return {
+    name: host,
+    wanted: stamp,
+    read: () =>
+      ssh(
+        host,
+        `${os_ === "linux" ? "systemctl --user is-active -q nativium-worker" : `launchctl print gui/$(id -u)/${WORKER_LABEL} > /dev/null 2>&1`} && cat ${remoteInstalled}/INSTALLED 2>/dev/null || true`,
+      ).trim(),
+    stage: () => {
+      ssh(host, `rm -rf ${next} && mkdir -p ${next}`);
+      run("rsync", [
+        "-a",
+        "-e",
+        `ssh ${SSH.join(" ")}`,
+        `${dir}/`,
+        `${host}:${next}/`,
+      ]);
+    },
+    apply: () => {
+      ssh(host, `rm -rf ${remoteInstalled} && mv ${next} ${remoteInstalled}`);
+      ssh(
+        host,
+        "mkdir -p .config/nativium && umask 077 && cat > .config/nativium/scheduler.json",
+        JSON.stringify(settings),
+      );
+      if (os_ === "linux") {
+        ssh(
+          host,
+          "mkdir -p .config/systemd/user && cat > .config/systemd/user/nativium-worker.service",
+          service,
+        );
+        ssh(
+          host,
+          "systemctl --user daemon-reload && systemctl --user enable -q nativium-worker && systemctl --user restart nativium-worker",
+        );
+      } else {
+        const file = `Library/LaunchAgents/${WORKER_LABEL}.plist`;
+        ssh(
+          host,
+          `mkdir -p Library/Logs/nativium-worker && cat > ${file}`,
+          service,
+        );
+        ssh(host, reload(WORKER_LABEL, file));
+      }
+      ssh(host, `echo ${stamp} > ${remoteInstalled}/INSTALLED`);
+    },
+  };
+}
+
+export async function converge(
+  targets: Array<Target>,
+  digest: string,
+): Promise<void> {
+  const stale = targets.filter((target) => target.read() !== target.wanted);
+  if (stale.length === 0) {
+    console.warn(
+      `scheduler already current (${digest}) on ${targets.map(({ name }) => name).join(", ")}`,
+    );
     return;
   }
-  ssh(host, `rm -rf ${remoteInstalled} && mkdir -p ${remoteInstalled}`);
-  run("rsync", [
-    "-a",
-    "-e",
-    `ssh ${SSH.join(" ")}`,
-    `${dir}/`,
-    `${host}:${remoteInstalled}/`,
-  ]);
-  ssh(
-    host,
-    "mkdir -p .config/nativium && umask 077 && cat > .config/nativium/scheduler.json",
-    JSON.stringify(settings),
-  );
-  if (os_ === "linux") {
-    ssh(
-      host,
-      "mkdir -p .config/systemd/user && cat > .config/systemd/user/nativium-worker.service",
-      service,
-    );
-    ssh(
-      host,
-      "systemctl --user daemon-reload && systemctl --user enable -q nativium-worker && systemctl --user restart nativium-worker",
-    );
-  } else {
-    const file = `Library/LaunchAgents/${WORKER_LABEL}.plist`;
-    ssh(
-      host,
-      `mkdir -p Library/Logs/nativium-worker && cat > ${file}`,
-      service,
-    );
-    ssh(host, reload(WORKER_LABEL, file));
+  for (const target of stale) target.stage();
+  await drain();
+  try {
+    for (const [index, target] of stale.entries()) {
+      target.apply();
+      if (index === 0 && isPlanted("admit-early")) await admit(false);
+    }
+    const wrong = targets.filter((target) => target.read() !== target.wanted);
+    if (wrong.length > 0)
+      throw new Error(
+        `deploy of ${digest} didn't verify: ${wrong.map((target) => `${target.name} reads ${target.read() || "nothing"}, not ${target.wanted}`).join("; ")}`,
+      );
+  } finally {
+    await admit(false);
   }
-  ssh(host, `echo ${stamp} > ${remoteInstalled}/INSTALLED`);
   console.warn(
-    `scheduler worker on ${host} installed (${stamp}), dims ${dims}`,
+    `scheduler deployed ${digest}, verified on ${targets.map((target) => `${target.name} (${target.wanted})`).join(", ")}`,
   );
 }
 
@@ -475,10 +523,17 @@ async function deploy(): Promise<void> {
   });
   const built = bundle(repo, "origin/main");
   try {
-    await coordinator(built);
-    gateDriver(built.digest);
-    for (const [host, options] of Object.entries(WORKERS))
-      worker(built, host, options);
+    await converge(
+      [
+        coordinatorTarget(built),
+        driverTarget(built.digest),
+        ...Object.entries(WORKERS).map(([host, options]) =>
+          workerTarget(built, host, options),
+        ),
+      ],
+      built.digest,
+    );
+    serve();
   } finally {
     rmSync(built.dir, { recursive: true, force: true });
   }

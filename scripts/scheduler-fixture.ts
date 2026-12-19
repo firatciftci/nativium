@@ -435,6 +435,7 @@ export async function cluster(
         {
           SN_HEAVY_MEMORY: String(options.memory ?? 4000),
           NATIVIUM_SCHEDULER_TEST_DISK: disk,
+          NATIVIUM_SCHEDULER_TEST_SERVICES: path.join(root, `${name}-services`),
           ...options.env,
         },
       );
@@ -628,9 +629,11 @@ fi
 [ "$1" = -s ] && [ -d "$state/adb/$2" ] || exit 1
 serial=$2
 shift 2
+echo "$serial $*" >> "$state/adb.log"
 case "$1 $2 $3" in
   "shell pm list") for file in "$state/adb/$serial"/*; do [ -e "$file" ] && echo "package:$(basename "$file")"; done; exit 0 ;;
   "uninstall "*) [ ! -e "$state/stuck" ] && rm -f "$state/adb/$serial/$2" ;;
+  "shell cmd display") exit 0 ;;
   *) exit 1 ;;
 esac
 `;

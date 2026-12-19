@@ -6,7 +6,11 @@ import { isPlanted, quote } from "./shared.ts";
 
 export type Tool = (command: Array<string>) => Promise<string>;
 export type Offer = { platform: string; count: number };
-export type Phone = { platform: "ios" | "android"; id: string };
+export type Phone = {
+  platform: "ios" | "android";
+  id: string;
+  idle: Array<string>;
+};
 export type Verdict = { fixed: Array<string>; failed: Array<string> };
 type Check = {
   problem: () => Promise<string | null>;
@@ -36,18 +40,26 @@ export function parseOffers(option: string): Record<string, Offer> {
 }
 
 export function parsePhones(text: string): Record<string, Phone> {
-  const parsed = JSON.parse(text) as Record<string, Partial<Phone>>;
+  const parsed = JSON.parse(text) as Record<
+    string,
+    Partial<Record<keyof Phone, unknown>>
+  >;
   const phones: Record<string, Phone> = {};
-  for (const [name, { platform, id }] of Object.entries(parsed)) {
+  for (const [name, { platform, id, idle = [] }] of Object.entries(parsed)) {
+    const isIdleValid =
+      Array.isArray(idle) &&
+      idle.every((part) => typeof part === "string") &&
+      (idle.length === 0 || platform === "android");
     if (
+      !isIdleValid ||
       typeof id !== "string" ||
       (platform !== "ios" && platform !== "android") ||
       !/^[\w-]+$/.test(id)
     )
       throw new TypeError(
-        `phones.json maps a device name to {"platform": "ios" or "android", "id": its UDID or serial}, and ${name} has ${JSON.stringify({ platform, id })}`,
+        `phones.json maps a device name to {"platform": "ios" or "android", "id": its UDID or serial, "idle": adb arguments the worker runs against an idle Android phone}, and ${name} has ${JSON.stringify({ platform, id, idle })}`,
       );
-    phones[name] = { platform, id };
+    phones[name] = { platform, id, idle };
   }
   return phones;
 }
@@ -86,7 +98,7 @@ async function simulatorState(
   return null;
 }
 
-function adb(): string {
+export function adb(): string {
   if (isPlanted("adb-on-path")) return "adb";
   const home = process.env.ANDROID_HOME;
   const candidates = [

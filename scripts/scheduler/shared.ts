@@ -59,6 +59,13 @@ export function settings(): { url: string; token: string } {
   const { NATIVIUM_SCHEDULER_URL: url, NATIVIUM_SCHEDULER_TOKEN: token } =
     process.env;
   if (url != null && token != null) return { url, token };
+  if (
+    process.env.NATIVIUM_SCHEDULER_TEST_RUN != null &&
+    !isPlanted("test-reads-settings")
+  )
+    throw new Error(
+      `a scheduler test run names its own coordinator in NATIVIUM_SCHEDULER_URL and NATIVIUM_SCHEDULER_TOKEN, and never reads ${SETTINGS}, which points at the deployed scheduler`,
+    );
   try {
     return JSON.parse(readFileSync(SETTINGS, "utf8")) as {
       url: string;

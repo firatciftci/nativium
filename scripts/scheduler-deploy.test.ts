@@ -2,6 +2,7 @@ import type { Buffer } from "node:buffer";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -16,10 +17,12 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
 import {
   cluster,
+  CREDENTIAL,
   didHappen,
   guarded,
   here,
   made,
+  placed,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -246,6 +249,145 @@ async function deployedWhileRunning(
   };
 }
 
+const CONVERGE = [
+  'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
+  'import path from "node:path";',
+  "const [install, dir] = process.argv.slice(1);",
+  "const { converge } = await import(install);",
+  "const pause = new Int32Array(new SharedArrayBuffer(4));",
+  "const file = (name) => path.join(dir, name);",
+  'const target = (name, apply) => ({ name, wanted: "new", read: () => readFileSync(file(name), "utf8"), stage: () => {}, apply: () => { apply(); writeFileSync(file(name), "new"); } });',
+  'const coordinator = target("coordinator", () => { writeFileSync(file("restart"), ""); while (!existsSync(file("restarted"))) Atomics.wait(pause, 0, 0, 50); });',
+  "const slow = (name) => target(name, () => Atomics.wait(pause, 0, 0, 600));",
+  'await converge([coordinator, slow("gate"), slow("karger"), slow("muktedir")], "new");',
+].join(" ");
+
+async function convergedBeforeAdmit(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const dir = path.join(scheduler.root, "hosts");
+  mkdirSync(dir);
+  const names = ["coordinator", "gate", "karger", "muktedir"];
+  for (const name of names) writeFileSync(path.join(dir, name), "old");
+  const deployer = guarded(
+    ["--input-type=module", "-e", CONVERGE, path.join(here, "install.ts"), dir],
+    { env: scheduler.env, stdio: ["ignore", "ignore", "pipe"] },
+  );
+  let said = "";
+  deployer.stderr?.on("data", (data: Buffer) => {
+    said += data.toString();
+  });
+  const done = new Promise<number>((resolve) => {
+    deployer.on("exit", (code) => resolve(code ?? 1));
+  });
+  await didHappen(() => existsSync(path.join(dir, "restart")), 10_000);
+  const seen = path.join(scheduler.root, "seen");
+  const job = scheduler.run([
+    "--wait",
+    "400",
+    "--",
+    "sh",
+    "-c",
+    `cd ${dir} && for host in ${names.join(" ")}; do printf "%s=%s " $host $(cat $host); done > ${seen}`,
+  ]);
+  await placed(scheduler, [job]);
+  await scheduler.restart(300, "SIGTERM");
+  writeFileSync(path.join(dir, "restarted"), "");
+  await within(done, 20_000);
+  await within(job.done, 20_000);
+  scheduler.stop();
+  return existsSync(seen)
+    ? readFileSync(seen, "utf8").trim()
+    : `${job.output()}${said}`;
+}
+
+async function isAdmittedAfterStaleDrain(plant: string): Promise<boolean> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const deployer = guarded(
+    [
+      "--input-type=module",
+      "-e",
+      `const { drain } = await import(${JSON.stringify(path.join(here, "install.ts"))}); await drain();`,
+    ],
+    { env: scheduler.env, stdio: ["ignore", "ignore", "ignore"] },
+  );
+  await new Promise((resolve) => deployer.on("exit", resolve));
+  const job = scheduler.run(["--wait", "6", "--", "echo", "ran"]);
+  await within(job.done, 20_000);
+  scheduler.stop();
+  return job.output().includes("ran\n");
+}
+
+async function harnessJobCoordinator(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const job = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    String.raw`printf "marker test=%s url=%s\n" "$NATIVIUM_SCHEDULER_TEST_RUN" "$NATIVIUM_SCHEDULER_URL"`,
+  ]);
+  await within(job.done, 20_000);
+  scheduler.stop();
+  const line = /^marker (.*)$/m.exec(job.output())?.[1] ?? job.output();
+  return line.replace(scheduler.env.NATIVIUM_SCHEDULER_URL, "fixture");
+}
+
+function testSettings(plant: string): string {
+  const home = mkdtempSync(path.join(os.tmpdir(), "scheduler-home-"));
+  mkdirSync(path.join(home, ".config", "nativium"), { recursive: true });
+  writeFileSync(
+    path.join(home, ".config", "nativium", "scheduler.json"),
+    JSON.stringify({ url: "http://deployed.invalid", token: "deployed" }),
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `const { settings } = await import(${JSON.stringify(path.join(here, "shared.ts"))}); try { console.log(settings().url); } catch { console.log("refused"); }`,
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: home,
+        NATIVIUM_SCHEDULER_TEST_RUN: "1",
+        NATIVIUM_SCHEDULER_PLANT: plant,
+      },
+    },
+  );
+  rmSync(home, { recursive: true, force: true });
+  return result.stdout.trim();
+}
+
+async function selfDeploy(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const gate = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "500",
+      "--limit",
+      "30",
+      "--",
+      "env",
+      `NATIVIUM_SCHEDULER_PLANT=${plant}`,
+      process.execPath,
+      "--input-type=module",
+      "-e",
+      `const { drain } = await import(${JSON.stringify(path.join(here, "install.ts"))}); const timer = setTimeout(() => { console.log("still waiting"); process.exit(1); }, 5000); await drain(); clearTimeout(timer); console.log("drained");`,
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await within(gate.done, 20_000);
+  scheduler.stop();
+  return gate.output().includes("drained\n") ? "drained" : "waited on itself";
+}
+
 describe("the scheduler", () => {
   it("refuses an unknown argument to fast-plan.ts, cli.ts, coordinator.ts, worker.ts, and install.ts with exit 2 and a usage line before starting anything, and the lenient control exits 0", ({
     expect,
@@ -284,6 +426,59 @@ describe("the scheduler", () => {
       "1 cannot rollback - no transaction is active",
     );
   });
+  it("keeps draining through a coordinator restart until every host reads the new bundle, so the next job sees it on all of them, and the controls that admit after the coordinator switch or forget the drain on restart start it on the old bundle", async ({
+    expect,
+  }) => {
+    const [kept, early, forgotten] = await Promise.all([
+      convergedBeforeAdmit(""),
+      convergedBeforeAdmit("admit-early"),
+      convergedBeforeAdmit("drain-in-memory"),
+    ]);
+    expect(kept).toBe("coordinator=new gate=new karger=new muktedir=new");
+    expect(early).toContain("=old");
+    expect(forgotten).toContain("=old");
+  });
+
+  it("admits jobs again once the deploy that drained the scheduler is gone, and the control stays drained", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      isAdmittedAfterStaleDrain(""),
+      isAdmittedAfterStaleDrain("stale-drain"),
+    ]);
+    expect(kept).toBe(true);
+    expect(planted).toBe(false);
+  });
+
+  it("gives a test worker's jobs the test's own coordinator, and the control leaves them without one", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      harnessJobCoordinator(""),
+      harnessJobCoordinator("harness-env"),
+    ]);
+    expect(kept).toMatch(/^test=\S+ url=fixture$/);
+    expect(planted).toMatch(/^test=\S+ url=$/);
+  });
+
+  it("refuses the deployed scheduler's settings in a test run, and the control reads them", ({
+    expect,
+  }) => {
+    expect(testSettings("")).toBe("refused");
+    expect(testSettings("test-reads-settings")).toBe("http://deployed.invalid");
+  });
+
+  it("lets a deploy run from inside a gate job without waiting on that job, and the control waits on itself", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      selfDeploy(""),
+      selfDeploy("no-self-exempt"),
+    ]);
+    expect(kept).toBe("drained");
+    expect(planted).toBe("waited on itself");
+  });
+
   it("drains a deploy until its running job ends, then migrates the ledger keeping the job queued meanwhile, and the controls deploy at once and drop the queued job", async ({
     expect,
   }) => {

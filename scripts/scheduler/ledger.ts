@@ -998,9 +998,17 @@ function need(fit: Fit, workers: number): number {
 
 export function wantOf(job: Job, worker: Worker): number {
   const fit = worker.fits[partOf(job.label)];
-  return fit == null || job.workers == null
-    ? Math.max(job.declared, job.memory)
-    : need(fit, job.workers);
+  const want =
+    fit == null || job.workers == null
+      ? Math.max(job.declared, job.memory)
+      : need(fit, job.workers);
+  return withinCapacity(want, worker);
+}
+
+function withinCapacity(memory: number, worker: Worker): number {
+  return isPlanted("gate-over-capacity")
+    ? memory
+    : Math.min(memory, worker.capacity);
 }
 
 export function workersFor(
@@ -1125,7 +1133,10 @@ export function admitted(job: Job, worker: Worker): number {
   }
   if (isPlanted("host-reserve") && worker.reserve > 0)
     return Math.min(job.memory, worker.reserve);
-  return worker.estimates[partOf(job.label)] ?? job.memory;
+  return withinCapacity(
+    worker.estimates[partOf(job.label)] ?? job.memory,
+    worker,
+  );
 }
 
 function borrowed(job: Job, worker: Worker): number {

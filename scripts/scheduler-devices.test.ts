@@ -20,6 +20,49 @@ import {
   within,
 } from "./scheduler-fixture.ts";
 
+async function restartedServices(
+  plant: string,
+): Promise<{ exits: Array<number>; named: Array<boolean> }> {
+  const scheduler = await cluster(plant);
+  const services = path.join(scheduler.root, "services");
+  mkdirSync(services);
+  writeFileSync(path.join(services, "adb"), "100");
+  await scheduler.worker("w1", {
+    devices: "sn-android=android:1",
+    env: { NATIVIUM_SCHEDULER_TEST_SERVICES: services },
+  });
+  const restart = (device: string, id: string): Run =>
+    scheduler.run([
+      ...(device === "" ? [] : ["--device", device]),
+      "--",
+      "sh",
+      "-c",
+      `echo ${id} > ${path.join(services, "adb")}`,
+    ]);
+  const runs: Array<Run> = [];
+  for (const [device, id] of [
+    ["sn-android", "101"],
+    ["adb", "102"],
+    ["", "103"],
+    ["sn-android", "error"],
+  ] as const) {
+    const run = restart(device, id);
+    await within(run.done, 20_000);
+    runs.push(run);
+  }
+  scheduler.stop();
+  return {
+    exits: await Promise.all(runs.map(async (run) => run.done)),
+    named: runs.map((run) =>
+      run
+        .output()
+        .includes(
+          "the adb service on w1-host restarted or stopped during this job, which didn't hold the adb exclusive",
+        ),
+    ),
+  };
+}
+
 async function cleanedDevices(
   plant: string,
 ): Promise<{ left: Array<string>; output: string }> {
@@ -240,6 +283,22 @@ describe("the scheduler", () => {
     expect(kept.third, kept.output).toBe(0);
     const planted = await heldBack("device-check");
     expect(planted.second, planted.output).toBe(0);
+  });
+
+  it("fails a job that restarts the adb server without holding the adb exclusive, naming it, passes the job that holds it, and passes a job that leased no android device and a job whose probe failed; the control that skips the check passes all four, the control that checks every job fails the third, and the control that reads a failed probe as stopped fails the fourth", async ({
+    expect,
+  }) => {
+    const [kept, unheld, stopped, every] = await Promise.all([
+      restartedServices(""),
+      restartedServices("unheld-restart"),
+      restartedServices("probe-as-stopped"),
+      restartedServices("every-job"),
+    ]);
+    expect(kept.exits).toEqual([1, 0, 0, 0]);
+    expect(kept.named).toEqual([true, false, false, false]);
+    expect(unheld.exits).toEqual([0, 0, 0, 0]);
+    expect(every.exits).toEqual([1, 0, 1, 0]);
+    expect(stopped.exits).toEqual([1, 0, 0, 1]);
   });
 
   it("leases each device to as many jobs as the worker offers, an exclusive resource to one job with no other device of its platform, and names the holder, and the control without leases runs them all at once", async ({
