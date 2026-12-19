@@ -21,6 +21,7 @@ import {
   compileFlags,
   ENGINE_SOURCES,
   hasWebRTC,
+  webrtcCache,
 } from "./webrtc/unit.ts";
 
 const RUST_TARGETS = ["aarch64-apple-ios", "aarch64-apple-ios-sim"];
@@ -82,6 +83,21 @@ function packagingInputs(): Array<string> {
     ...["strip", "lipo"].map((tool) =>
       execFileSync("xcrun", ["--find", tool], { encoding: "utf8" }).trim(),
     ),
+  ];
+}
+
+function frameworkInputs(): Array<string> {
+  return [
+    ...packagingInputs(),
+    path.join(root, "packages", "cli", "src", "ios.ts"),
+    path.join(root, "packages", "cli", "src", "hosts.ts"),
+  ];
+}
+
+function hermesInputs(): Array<string> {
+  return [
+    path.join(hermes, "include"),
+    path.join(frameworks, "hermesvm.xcframework"),
   ];
 }
 
@@ -209,14 +225,17 @@ function buildGL(): void {
     existsSync(path.join(ANGLE, slice.angle, "libGLESv2.framework")),
   );
   for (const name of ["libEGL", "libGLESv2"]) {
-    if (hasAngle)
-      xcframework(
-        name,
-        GL_SLICES.map((slice) =>
-          path.join(ANGLE, slice.angle, `${name}.framework`),
-        ),
+    if (hasAngle) {
+      const slices = GL_SLICES.map((slice) =>
+        path.join(ANGLE, slice.angle, `${name}.framework`),
       );
-    else
+      didPackage(
+        path.join(frameworks, `${name}.xcframework`),
+        [...slices, ...frameworkInputs()],
+        packagingNotes(),
+        () => xcframework(name, slices),
+      );
+    } else
       rmSync(path.join(frameworks, `${name}.xcframework`), {
         recursive: true,
         force: true,
@@ -226,8 +245,7 @@ function buildGL(): void {
     console.warn(
       "ANGLE isn't built, so WebGL contexts are null on iOS; run pnpm gpu:angle",
     );
-  const scratch = mkdtempSync(path.join(tmpdir(), "nativium-gl-"));
-  const built = GL_SLICES.map((slice) => {
+  for (const slice of GL_SLICES)
     run("cargo", [
       "build",
       "-p",
@@ -237,59 +255,82 @@ function buildGL(): void {
       "--target",
       slice.rust,
     ]);
-    const framework = path.join(scratch, slice.angle, "NativiumGL.framework");
-    mkdirSync(framework, { recursive: true });
-    const sdk = execFileSync("xcrun", ["--sdk", slice.sdk, "--show-sdk-path"], {
-      encoding: "utf8",
-    }).trim();
-    run("xcrun", [
-      "--sdk",
-      slice.sdk,
-      "clang++",
-      "-dynamiclib",
-      "-target",
-      slice.triple,
-      "-isysroot",
-      sdk,
-      "-std=c++20",
-      "-O2",
-      "-fvisibility=hidden",
-      "-I",
+  didPackage(
+    path.join(frameworks, "NativiumGL.xcframework"),
+    [
       path.join(root, "crates", "gl", "include"),
-      "-I",
-      path.join(hermes, "include"),
-      "-F",
-      path.join(frameworks, "hermesvm.xcframework", slice.hermes),
-      "-framework",
-      "hermesvm",
-      path.join(root, "crates", "gl", "cpp", "gl_glue_generated.cpp"),
-      path.join(root, "crates", "gl", "cpp", "nativium_gl_unit.cpp"),
-      path.join(root, "target", slice.rust, "mobile", "libnativium_gl.a"),
-      "-framework",
-      "IOSurface",
-      "-framework",
-      "CoreFoundation",
-      "-lobjc",
-      "-Wl,-dead_strip",
-      "-Wl,-exported_symbol,_sn_unit_install",
-      "-Wl,-exported_symbol,_sn_unit_set_window",
-      "-install_name",
-      "@rpath/NativiumGL.framework/NativiumGL",
-      "-o",
-      path.join(framework, "NativiumGL"),
-    ]);
-    run("strip", ["-x", path.join(framework, "NativiumGL")]);
-    writeFileSync(
-      path.join(framework, "Info.plist"),
-      frameworkInfo(
-        "NativiumGL",
-        slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
+      path.join(root, "crates", "gl", "cpp"),
+      ...GL_SLICES.map((slice) =>
+        path.join(root, "target", slice.rust, "mobile", "libnativium_gl.a"),
       ),
-    );
-    return framework;
-  });
-  xcframework("NativiumGL", built);
-  rmSync(scratch, { recursive: true, force: true });
+      ...hermesInputs(),
+      ...frameworkInputs(),
+    ],
+    packagingNotes(),
+    () => {
+      const scratch = mkdtempSync(path.join(tmpdir(), "nativium-gl-"));
+      const built = GL_SLICES.map((slice) => {
+        const framework = path.join(
+          scratch,
+          slice.angle,
+          "NativiumGL.framework",
+        );
+        mkdirSync(framework, { recursive: true });
+        const sdk = execFileSync(
+          "xcrun",
+          ["--sdk", slice.sdk, "--show-sdk-path"],
+          { encoding: "utf8" },
+        ).trim();
+        run("xcrun", [
+          "--sdk",
+          slice.sdk,
+          "clang++",
+          "-dynamiclib",
+          "-target",
+          slice.triple,
+          "-isysroot",
+          sdk,
+          "-std=c++20",
+          "-O2",
+          "-fvisibility=hidden",
+          "-I",
+          path.join(root, "crates", "gl", "include"),
+          "-I",
+          path.join(hermes, "include"),
+          "-F",
+          path.join(frameworks, "hermesvm.xcframework", slice.hermes),
+          "-framework",
+          "hermesvm",
+          path.join(root, "crates", "gl", "cpp", "gl_glue_generated.cpp"),
+          path.join(root, "crates", "gl", "cpp", "nativium_gl_unit.cpp"),
+          path.join(root, "target", slice.rust, "mobile", "libnativium_gl.a"),
+          "-framework",
+          "IOSurface",
+          "-framework",
+          "CoreFoundation",
+          "-lobjc",
+          "-Wl,-dead_strip",
+          "-Wl,-exported_symbol,_sn_unit_install",
+          "-Wl,-exported_symbol,_sn_unit_set_window",
+          "-install_name",
+          "@rpath/NativiumGL.framework/NativiumGL",
+          "-o",
+          path.join(framework, "NativiumGL"),
+        ]);
+        run("strip", ["-x", path.join(framework, "NativiumGL")]);
+        writeFileSync(
+          path.join(framework, "Info.plist"),
+          frameworkInfo(
+            "NativiumGL",
+            slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
+          ),
+        );
+        return framework;
+      });
+      xcframework("NativiumGL", built);
+      rmSync(scratch, { recursive: true, force: true });
+    },
+  );
 }
 
 async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
@@ -395,66 +436,83 @@ function buildWebRTC(units: ReadonlyArray<string>): void {
     );
     return;
   }
-  const scratch = mkdtempSync(path.join(tmpdir(), "nativium-webrtc-"));
-  const built = GL_SLICES.map((slice) => {
-    const framework = path.join(
-      scratch,
-      slice.angle,
-      "NativiumWebRTC.framework",
-    );
-    mkdirSync(framework, { recursive: true });
-    const sdk = execFileSync("xcrun", ["--sdk", slice.sdk, "--show-sdk-path"], {
-      encoding: "utf8",
-    }).trim();
-    run("xcrun", [
-      "--sdk",
-      slice.sdk,
-      "clang++",
-      "-dynamiclib",
-      "-target",
-      slice.triple,
-      "-isysroot",
-      sdk,
-      ...compileFlags(slice.angle, "ios"),
-      "-I",
+  didPackage(
+    path.join(frameworks, "NativiumWebRTC.xcframework"),
+    [
+      path.join(root, "crates", "webrtc", "cpp"),
+      path.join(root, "crates", "webrtc", "include"),
       path.join(root, "crates", "core", "include"),
-      "-I",
-      path.join(hermes, "include"),
-      "-F",
-      path.join(frameworks, "hermesvm.xcframework", slice.hermes),
-      "-framework",
-      "hermesvm",
-      ...ENGINE_SOURCES,
-      path.join(root, "crates", "webrtc", "cpp", "unit.cc"),
-      ...archives(slice.angle),
-      ...WEBRTC_FRAMEWORKS.flatMap((name) => ["-framework", name]),
-      "-Wl,-dead_strip",
-      "-Wl,-exported_symbol,_sn_unit_install",
-      "-Wl,-exported_symbol,_sn_unit_set_post",
-      "-Wl,-exported_symbol,_sn_unit_set_tracks",
-      "-install_name",
-      "@rpath/NativiumWebRTC.framework/NativiumWebRTC",
-      "-o",
-      path.join(framework, "NativiumWebRTC"),
-    ]);
-    run("strip", ["-x", path.join(framework, "NativiumWebRTC")]);
-    writeFileSync(
-      path.join(framework, "Info.plist"),
-      frameworkInfo(
-        "NativiumWebRTC",
-        slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
-      ),
-    );
-    return framework;
-  });
-  xcframework("NativiumWebRTC", built);
-  rmSync(scratch, { recursive: true, force: true });
+      path.join(root, "scripts", "webrtc", "unit.ts"),
+      path.join(root, "scripts", "webrtc", "build.ts"),
+      ...GL_SLICES.map((slice) => webrtcCache(slice.angle)),
+      ...hermesInputs(),
+      ...frameworkInputs(),
+    ],
+    packagingNotes(),
+    () => {
+      const scratch = mkdtempSync(path.join(tmpdir(), "nativium-webrtc-"));
+      const built = GL_SLICES.map((slice) => {
+        const framework = path.join(
+          scratch,
+          slice.angle,
+          "NativiumWebRTC.framework",
+        );
+        mkdirSync(framework, { recursive: true });
+        const sdk = execFileSync(
+          "xcrun",
+          ["--sdk", slice.sdk, "--show-sdk-path"],
+          { encoding: "utf8" },
+        ).trim();
+        run("xcrun", [
+          "--sdk",
+          slice.sdk,
+          "clang++",
+          "-dynamiclib",
+          "-target",
+          slice.triple,
+          "-isysroot",
+          sdk,
+          ...compileFlags(slice.angle, "ios"),
+          "-I",
+          path.join(root, "crates", "core", "include"),
+          "-I",
+          path.join(hermes, "include"),
+          "-F",
+          path.join(frameworks, "hermesvm.xcframework", slice.hermes),
+          "-framework",
+          "hermesvm",
+          ...ENGINE_SOURCES,
+          path.join(root, "crates", "webrtc", "cpp", "unit.cc"),
+          ...archives(slice.angle),
+          ...WEBRTC_FRAMEWORKS.flatMap((name) => ["-framework", name]),
+          "-Wl,-dead_strip",
+          "-Wl,-exported_symbol,_sn_unit_install",
+          "-Wl,-exported_symbol,_sn_unit_set_post",
+          "-Wl,-exported_symbol,_sn_unit_set_tracks",
+          "-install_name",
+          "@rpath/NativiumWebRTC.framework/NativiumWebRTC",
+          "-o",
+          path.join(framework, "NativiumWebRTC"),
+        ]);
+        run("strip", ["-x", path.join(framework, "NativiumWebRTC")]);
+        writeFileSync(
+          path.join(framework, "Info.plist"),
+          frameworkInfo(
+            "NativiumWebRTC",
+            slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
+          ),
+        );
+        return framework;
+      });
+      xcframework("NativiumWebRTC", built);
+      rmSync(scratch, { recursive: true, force: true });
+    },
+  );
 }
 
 function buildWasm(units: ReadonlyArray<string>): void {
   if (!units.includes("NativiumWasm")) return;
-  const scratch = mkdtempSync(path.join(tmpdir(), "nativium-wasm-"));
-  const built = GL_SLICES.map((slice) => {
+  for (const slice of GL_SLICES)
     run("cargo", [
       "build",
       "-p",
@@ -463,53 +521,82 @@ function buildWasm(units: ReadonlyArray<string>): void {
       "--target",
       slice.rust,
     ]);
-    const framework = path.join(scratch, slice.angle, "NativiumWasm.framework");
-    mkdirSync(framework, { recursive: true });
-    const sdk = execFileSync("xcrun", ["--sdk", slice.sdk, "--show-sdk-path"], {
-      encoding: "utf8",
-    }).trim();
-    run("xcrun", [
-      "--sdk",
-      slice.sdk,
-      "clang++",
-      "-dynamiclib",
-      "-target",
-      slice.triple,
-      "-isysroot",
-      sdk,
-      "-std=c++20",
-      "-O2",
-      "-fvisibility=hidden",
-      "-I",
+  didPackage(
+    path.join(frameworks, "NativiumWasm.xcframework"),
+    [
       path.join(root, "crates", "wasm", "include"),
-      "-I",
-      path.join(hermes, "include"),
-      "-F",
-      path.join(frameworks, "hermesvm.xcframework", slice.hermes),
-      "-framework",
-      "hermesvm",
-      path.join(root, "crates", "wasm", "cpp", "nativium_wasm_unit.cpp"),
-      path.join(root, "target", slice.rust, "release", "libnativium_wasm.a"),
-      "-Wl,-dead_strip",
-      "-Wl,-exported_symbol,_sn_unit_install",
-      "-Wl,-exported_symbol,_sn_unit_set_cache_directory",
-      "-install_name",
-      "@rpath/NativiumWasm.framework/NativiumWasm",
-      "-o",
-      path.join(framework, "NativiumWasm"),
-    ]);
-    run("strip", ["-x", path.join(framework, "NativiumWasm")]);
-    writeFileSync(
-      path.join(framework, "Info.plist"),
-      frameworkInfo(
-        "NativiumWasm",
-        slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
+      path.join(root, "crates", "wasm", "cpp"),
+      ...GL_SLICES.map((slice) =>
+        path.join(root, "target", slice.rust, "release", "libnativium_wasm.a"),
       ),
-    );
-    return framework;
-  });
-  xcframework("NativiumWasm", built);
-  rmSync(scratch, { recursive: true, force: true });
+      ...hermesInputs(),
+      ...frameworkInputs(),
+    ],
+    packagingNotes(),
+    () => {
+      const scratch = mkdtempSync(path.join(tmpdir(), "nativium-wasm-"));
+      const built = GL_SLICES.map((slice) => {
+        const framework = path.join(
+          scratch,
+          slice.angle,
+          "NativiumWasm.framework",
+        );
+        mkdirSync(framework, { recursive: true });
+        const sdk = execFileSync(
+          "xcrun",
+          ["--sdk", slice.sdk, "--show-sdk-path"],
+          { encoding: "utf8" },
+        ).trim();
+        run("xcrun", [
+          "--sdk",
+          slice.sdk,
+          "clang++",
+          "-dynamiclib",
+          "-target",
+          slice.triple,
+          "-isysroot",
+          sdk,
+          "-std=c++20",
+          "-O2",
+          "-fvisibility=hidden",
+          "-I",
+          path.join(root, "crates", "wasm", "include"),
+          "-I",
+          path.join(hermes, "include"),
+          "-F",
+          path.join(frameworks, "hermesvm.xcframework", slice.hermes),
+          "-framework",
+          "hermesvm",
+          path.join(root, "crates", "wasm", "cpp", "nativium_wasm_unit.cpp"),
+          path.join(
+            root,
+            "target",
+            slice.rust,
+            "release",
+            "libnativium_wasm.a",
+          ),
+          "-Wl,-dead_strip",
+          "-Wl,-exported_symbol,_sn_unit_install",
+          "-Wl,-exported_symbol,_sn_unit_set_cache_directory",
+          "-install_name",
+          "@rpath/NativiumWasm.framework/NativiumWasm",
+          "-o",
+          path.join(framework, "NativiumWasm"),
+        ]);
+        run("strip", ["-x", path.join(framework, "NativiumWasm")]);
+        writeFileSync(
+          path.join(framework, "Info.plist"),
+          frameworkInfo(
+            "NativiumWasm",
+            slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
+          ),
+        );
+        return framework;
+      });
+      xcframework("NativiumWasm", built);
+      rmSync(scratch, { recursive: true, force: true });
+    },
+  );
 }
 
 type Unit = {
@@ -591,8 +678,7 @@ async function buildUnits(units: ReadonlyArray<string>): Promise<void> {
     if (unit.crate === "nativium-recorder")
       await buildCodecs(GL_SLICES.map((slice) => slice.angle));
     const library = `lib${unit.crate.replaceAll("-", "_")}.a`;
-    const scratch = mkdtempSync(path.join(tmpdir(), `${unit.crate}-`));
-    const built = GL_SLICES.map((slice) => {
+    for (const slice of GL_SLICES)
       run("cargo", [
         "build",
         "-p",
@@ -602,71 +688,89 @@ async function buildUnits(units: ReadonlyArray<string>): Promise<void> {
         "--target",
         slice.rust,
       ]);
-      const framework = path.join(
-        scratch,
-        slice.angle,
-        `${unit.name}.framework`,
-      );
-      mkdirSync(framework, { recursive: true });
-      const sdk = execFileSync(
-        "xcrun",
-        ["--sdk", slice.sdk, "--show-sdk-path"],
-        { encoding: "utf8" },
-      ).trim();
-      const crate = path.join(root, "crates", unit.directory);
-      const source = path.join(
-        crate,
-        "cpp",
-        `nativium_${unit.directory}_unit.cpp`,
-      );
-      run("xcrun", [
-        "--sdk",
-        slice.sdk,
-        "clang++",
-        "-dynamiclib",
-        "-target",
-        slice.triple,
-        "-isysroot",
-        sdk,
-        "-std=c++20",
-        "-O2",
-        "-fvisibility=hidden",
-        ...(existsSync(source)
-          ? [
-              "-I",
-              path.join(crate, "include"),
-              "-I",
-              path.join(root, "crates", "core", "include"),
-              "-I",
-              path.join(hermes, "include"),
-              "-F",
-              path.join(frameworks, "hermesvm.xcframework", slice.hermes),
-              "-framework",
-              "hermesvm",
-              source,
-            ]
-          : []),
-        ...unit.frameworks.flatMap((name) => ["-framework", name]),
-        path.join(root, "target", slice.rust, "release", library),
-        "-Wl,-dead_strip",
-        ...unit.exports.map((name) => `-Wl,-exported_symbol,_${name}`),
-        "-install_name",
-        `@rpath/${unit.name}.framework/${unit.name}`,
-        "-o",
-        path.join(framework, unit.name),
-      ]);
-      run("strip", ["-x", path.join(framework, unit.name)]);
-      writeFileSync(
-        path.join(framework, "Info.plist"),
-        frameworkInfo(
-          unit.name,
-          slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
+    const crate = path.join(root, "crates", unit.directory);
+    didPackage(
+      path.join(frameworks, `${unit.name}.xcframework`),
+      [
+        path.join(crate, "include"),
+        path.join(crate, "cpp"),
+        path.join(root, "crates", "core", "include"),
+        ...GL_SLICES.map((slice) =>
+          path.join(root, "target", slice.rust, "release", library),
         ),
-      );
-      return framework;
-    });
-    xcframework(unit.name, built);
-    rmSync(scratch, { recursive: true, force: true });
+        ...hermesInputs(),
+        ...frameworkInputs(),
+      ],
+      packagingNotes(),
+      () => {
+        const scratch = mkdtempSync(path.join(tmpdir(), `${unit.crate}-`));
+        const built = GL_SLICES.map((slice) => {
+          const framework = path.join(
+            scratch,
+            slice.angle,
+            `${unit.name}.framework`,
+          );
+          mkdirSync(framework, { recursive: true });
+          const sdk = execFileSync(
+            "xcrun",
+            ["--sdk", slice.sdk, "--show-sdk-path"],
+            { encoding: "utf8" },
+          ).trim();
+          const source = path.join(
+            crate,
+            "cpp",
+            `nativium_${unit.directory}_unit.cpp`,
+          );
+          run("xcrun", [
+            "--sdk",
+            slice.sdk,
+            "clang++",
+            "-dynamiclib",
+            "-target",
+            slice.triple,
+            "-isysroot",
+            sdk,
+            "-std=c++20",
+            "-O2",
+            "-fvisibility=hidden",
+            ...(existsSync(source)
+              ? [
+                  "-I",
+                  path.join(crate, "include"),
+                  "-I",
+                  path.join(root, "crates", "core", "include"),
+                  "-I",
+                  path.join(hermes, "include"),
+                  "-F",
+                  path.join(frameworks, "hermesvm.xcframework", slice.hermes),
+                  "-framework",
+                  "hermesvm",
+                  source,
+                ]
+              : []),
+            ...unit.frameworks.flatMap((name) => ["-framework", name]),
+            path.join(root, "target", slice.rust, "release", library),
+            "-Wl,-dead_strip",
+            ...unit.exports.map((name) => `-Wl,-exported_symbol,_${name}`),
+            "-install_name",
+            `@rpath/${unit.name}.framework/${unit.name}`,
+            "-o",
+            path.join(framework, unit.name),
+          ]);
+          run("strip", ["-x", path.join(framework, unit.name)]);
+          writeFileSync(
+            path.join(framework, "Info.plist"),
+            frameworkInfo(
+              unit.name,
+              slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
+            ),
+          );
+          return framework;
+        });
+        xcframework(unit.name, built);
+        rmSync(scratch, { recursive: true, force: true });
+      },
+    );
   }
 }
 
