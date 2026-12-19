@@ -217,6 +217,11 @@ const results = hasToolchain
             summary: (output) => output.trim(),
           }),
           didPass({
+            name: "entry points",
+            command: "node",
+            args: ["scripts/entry-points.ts"],
+          }),
+          didPass({
             name: "gl glue",
             command: "node",
             args: ["scripts/gpu/generate-gl.ts", "--check"],
