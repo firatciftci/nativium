@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
+import type { Offer } from "./devices.ts";
 import type { Class, Job, Spec, Worker } from "./ledger.ts";
 import {
   CLASSES,
@@ -38,6 +39,8 @@ type Poll = {
   cpus: number;
   dims: Record<string, string>;
   toolchain: Record<string, string>;
+  devices?: Record<string, Offer>;
+  quarantined?: Record<string, string>;
   slots: number;
   capacity: number;
   level: number;
@@ -348,7 +351,7 @@ async function changeOrTimeout(ms: number): Promise<void> {
 }
 
 function validSpec(body: Partial<Spec>): Spec {
-  const { command } = body;
+  const { command, devices = [] } = body;
   if (!CLASSES.includes(body.class!))
     throw new TypeError(`class must be one of ${CLASSES.join(", ")}`);
   if (!Array.isArray(command) || command.length === 0)
@@ -367,10 +370,13 @@ function validSpec(body: Partial<Spec>): Spec {
       throw new RangeError(
         `a ${klass} job's ${name} is at most ${ceiling} s, and this one asked for ${value} s; ask for ${ceiling} s or less`,
       );
+  if (!Array.isArray(devices))
+    throw new TypeError("devices must be an array of device names");
   return {
     label: (body.label ?? command.join(" ")).slice(0, 80),
     class: body.class!,
     dims: body.dims ?? {},
+    devices: devices.map(String),
     checkout: body.checkout ?? null,
     commit: body.commit ?? null,
     tree: body.tree ?? null,
@@ -443,9 +449,17 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
   const current = { isSuperseded: false };
   polls.set(body.name, current);
   signal();
-  const { running, accepting, ...fields } = body;
+  const {
+    running,
+    accepting,
+    devices = {},
+    quarantined = {},
+    ...fields
+  } = body;
   const worker: Worker = {
     ...fields,
+    devices,
+    quarantined,
     seen: Date.now(),
     reserve: ledger.reserve(fields.name, fields.capacity),
   };
@@ -556,15 +570,16 @@ function output(
 
 function exited(
   job: Job,
-  { exit, size }: { exit: number; size: number },
+  { exit, size, peak = 0 }: { exit: number; size: number; peak?: number },
   response: ServerResponse,
 ): void {
   if (size !== job.uploaded) {
     send(response, 409, { uploaded: job.uploaded });
     return;
   }
+  ledger.recordPeak(job.id, peak);
   const code = exit !== 0 && lapsed.has(job.id) ? INFRASTRUCTURE : exit;
-  finish(job, code);
+  finish(job, code, `peak memory ${Math.round(peak)} MB`);
   send(response, 200, { exit: code });
 }
 

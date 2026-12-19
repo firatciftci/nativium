@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { fastBudget } from "#scripts/budget";
 import type { Class, Job, Spec, Worker } from "./ledger.ts";
+import { isOffered } from "./ledger.ts";
 import {
   call,
   CLIENT_HEARTBEAT,
@@ -65,11 +66,15 @@ async function status(): Promise<Status> {
 function candidates(
   { workers }: Status,
   dims: Record<string, string>,
+  devices: Array<string> = [],
 ): Array<Worker> {
   return workers.filter(
     (worker) =>
       worker.online &&
-      Object.entries(dims).every(([key, value]) => worker.dims[key] === value),
+      Object.entries(dims).every(
+        ([key, value]) => worker.dims[key] === value,
+      ) &&
+      devices.every((device) => isOffered(worker, device)),
   );
 }
 
@@ -272,6 +277,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
     options: {
       class: { type: "string", default: "fast" },
       dim: { type: "string", multiple: true },
+      device: { type: "string", multiple: true },
       checkout: { type: "string" },
       mem: { type: "string", default: "0" },
       wait: { type: "string", default: process.env.NATIVIUM_WAIT ?? "1800" },
@@ -283,14 +289,16 @@ async function runCommand(argv: Array<string>): Promise<never> {
     },
   });
   const dims = pairs(values.dim);
+  const devices = values.device ?? [];
   const staging =
     values.checkout == null
       ? { commit: null, tree: null, staged: null }
-      : await stage(candidates(await status(), dims));
+      : await stage(candidates(await status(), dims, devices));
   return run({
     label: values.label ?? positionals.join(" "),
     class: values.class as Class,
     dims,
+    devices,
     checkout: values.checkout ?? null,
     ...staging,
     memory: Number(values.mem),
@@ -343,6 +351,7 @@ async function fast(argv: Array<string>): Promise<never> {
     label: `fast ${part}`,
     class: isGate ? "gate" : "fast",
     dims,
+    devices: [],
     checkout,
     ...(await stage(workers)),
     memory: budget,
@@ -371,6 +380,10 @@ async function show(): Promise<void> {
     line(
       `worker ${worker.name} on ${worker.host}: ${worker.online ? "online" : "offline"}, ${dims}, ${worker.slots} slots, ${worker.capacity} MB with ${worker.reserve} MB reserved for the gate, memory level ${worker.level}`,
     );
+    for (const [device, { platform, count }] of Object.entries(worker.devices))
+      line(
+        `  device ${device} (${platform}, ${count} at once)${worker.quarantined[device] == null ? "" : `: held back, ${worker.quarantined[device]}`}`,
+      );
   }
   for (const job of jobs)
     line(
@@ -396,7 +409,7 @@ switch (command) {
   }
   default: {
     process.stderr.write(
-      "usage: node scripts/scheduler/cli.ts run [--class gate|fast|device|background] [--dim k=v] [--checkout name] [--mem MB] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux [--gate]\n       node scripts/scheduler/cli.ts status\n",
+      "usage: node scripts/scheduler/cli.ts run [--class gate|fast|device|background] [--dim k=v] [--device name] [--checkout name] [--mem MB] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux [--gate]\n       node scripts/scheduler/cli.ts status\n",
     );
     process.exitCode = 2;
   }

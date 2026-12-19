@@ -1542,3 +1542,13 @@
   kind: environment guard
   reason: The systemd supervisor test needs systemd-run --user, which only the Linux host that runs the linux fast part has; the group supervisor tests run everywhere.
   track: scheduler
+- file: scripts/scheduler.test.ts
+  match: it.skipIf(nested != null)(
+  kind: environment guard
+  reason: The stopped-suite control runs this file again in a nested vitest and stops it with SIGTERM; the nested run skips the control so it never recurses.
+  track: scheduler
+- file: scripts/scheduler.test.ts
+  match: it.runIf(nested != null)(STOPPED_SUITE, async () => {
+  kind: environment guard
+  reason: The job the stopped-suite control stops runs only inside that control's nested vitest, which it starts with NATIVIUM_SCHEDULER_TEST_NESTED set.
+  track: scheduler

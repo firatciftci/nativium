@@ -1,9 +1,11 @@
 import type { Buffer } from "node:buffer";
 import { execFileSync, spawn } from "node:child_process";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -21,13 +23,19 @@ import {
   cluster,
   CREDENTIAL,
   didHappen,
+  guarded,
   hasSystemd,
   here,
   isAlive,
   killAll,
   made,
+  marked,
+  marker,
+  nested,
   pids,
+  SCALE,
   STOP_GRACE,
+  STOPPED_SUITE,
   TTL,
   within,
 } from "./scheduler-fixture.ts";
@@ -105,13 +113,16 @@ async function budgetFreedEarly(plant: string): Promise<string> {
   return waiter.output();
 }
 
-async function doesTreeOutliveKilledWorker(plant: string): Promise<boolean> {
+async function doesTreeOutliveKilledWorker(
+  plant: string,
+  signal: NodeJS.Signals,
+): Promise<boolean> {
   const scheduler = await cluster(plant);
   const worker = await scheduler.worker("w1");
   const file = path.join(scheduler.root, "pids");
   scheduler.run(["--", "sh", "-c", `sleep 60 & echo $! $$ > ${file}; wait`]);
   await didHappen(() => pids(file).length === 2, 10_000);
-  worker.kill("SIGKILL");
+  worker.kill(signal);
   const isGone = await didHappen(
     () => pids(file).every((pid) => !isAlive(pid)),
     3000,
@@ -123,6 +134,7 @@ async function doesTreeOutliveKilledWorker(plant: string): Promise<boolean> {
 
 async function restartedWorker(
   plant: string,
+  signal: NodeJS.Signals,
 ): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
   const worker = await scheduler.worker("w1");
@@ -133,7 +145,7 @@ async function restartedWorker(
     "for i in 1 2 3 4 5 6 7 8 9 10; do echo line $i; sleep 0.2; done",
   ]);
   await didHappen(() => run.output().includes("line 1\n"), 10_000);
-  worker.kill("SIGKILL");
+  worker.kill(signal);
   await delay(500);
   await scheduler.worker("w1");
   const exit = await within(run.done, 10_000);
@@ -199,8 +211,7 @@ async function deployedWhileRunning(
     "echo started; sleep 2; echo finished",
   ]);
   await didHappen(() => first.output().includes("started\n"), 10_000);
-  const drainer = spawn(
-    process.execPath,
+  const drainer = guarded(
     [
       "--input-type=module",
       "-e",
@@ -208,9 +219,8 @@ async function deployedWhileRunning(
     ],
     { env: scheduler.env, stdio: ["ignore", "pipe", "pipe"] },
   );
-  children.push(drainer);
   let drained = "";
-  drainer.stderr.on("data", (data: Buffer) => {
+  drainer.stderr?.on("data", (data: Buffer) => {
     drained += data.toString();
   });
   let isExited = false;
@@ -411,6 +421,73 @@ async function boundedWait(
   await holder.done;
   scheduler.stop();
   return { exit, output: waiter.output() };
+}
+
+async function doesTreeOutliveLostCoordinator(plant: string): Promise<boolean> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const file = path.join(scheduler.root, "pids");
+  scheduler.run(["--", "sh", "-c", `sleep 60 & echo $! $$ > ${file}; wait`]);
+  await didHappen(() => pids(file).length === 2, 10_000);
+  scheduler.stopCoordinator();
+  const isGone = await didHappen(
+    () => pids(file).every((pid) => !isAlive(pid)),
+    (600_000 + 30_000) * SCALE + STOP_GRACE + 4000,
+  );
+  scheduler.stop();
+  killAll(file);
+  return !isGone;
+}
+
+async function leftAfterStop(plant: string): Promise<Array<string>> {
+  const run = `stopped-${process.pid}-${plant || "kept"}-${Date.now()}`;
+  const root = mkdtempSync(path.join(os.tmpdir(), "scheduler-stopped-"));
+  made.push(root);
+  const fd = openSync(path.join(root, "vitest.log"), "a");
+  const suite = spawn(
+    process.execPath,
+    [
+      path.join(here, "..", "..", "node_modules", "vitest", "vitest.mjs"),
+      "run",
+      path.join(here, "..", "scheduler.test.ts"),
+      "-t",
+      STOPPED_SUITE,
+    ],
+    {
+      cwd: path.join(here, "..", ".."),
+      env: {
+        ...process.env,
+        NATIVIUM_SCHEDULER_TEST_RUN: run,
+        NATIVIUM_SCHEDULER_TEST_NESTED: "1",
+        NATIVIUM_SCHEDULER_PLANT: plant,
+        TMPDIR: root,
+      },
+      stdio: ["ignore", fd, fd],
+    },
+  );
+  closeSync(fd);
+  children.push(suite);
+  const hasJob = await didHappen(
+    () => marked(run).some(({ command }) => command.includes("sleep 60")),
+    60_000,
+  );
+  suite.kill("SIGTERM");
+  await didHappen(
+    () => suite.exitCode != null || suite.signalCode != null,
+    20_000,
+  );
+  await didHappen(() => marked(run).length === 0, 8000);
+  const left = marked(run);
+  for (const { pid } of left) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
+  if (!hasJob)
+    throw new Error(
+      `the stopped suite never ran its job: ${readFileSync(path.join(root, "vitest.log"), "utf8").slice(-2000)}`,
+    );
+  return left.map(({ command }) => command);
 }
 
 async function survivesCoordinatorDowntime(
@@ -651,6 +728,201 @@ async function sizedFromPeaks(plant: string): Promise<number> {
   return started;
 }
 
+const XCRUN = `#!/bin/sh
+state=STATE
+[ "$1" = simctl ] || exit 1
+shift
+case "$1" in
+  list)
+    printf '{"devices":{"fake":['
+    sep=""
+    for file in "$state"/sims/*; do
+      [ -e "$file" ] || continue
+      printf '%s{"udid":"%s","state":"%s"}' "$sep" "$(basename "$file")" "$(cat "$file")"
+      sep=","
+    done
+    printf ']}}
+' ;;
+  shutdown) [ ! -e "$state/stuck" ] && [ -e "$state/sims/$2" ] && echo Shutdown > "$state/sims/$2" ;;
+  delete) [ ! -e "$state/stuck" ] && rm -f "$state/sims/$2" ;;
+  get_app_container) [ -e "$state/sims/$2" ] && [ -e "$state/apps/$2/$3" ] ;;
+  uninstall) [ ! -e "$state/stuck" ] && rm -f "$state/apps/$2/$3" ;;
+  *) exit 1 ;;
+esac
+`;
+
+const ADB = `#!/bin/sh
+state=STATE
+if [ "$1" = devices ]; then
+  echo "List of devices attached"
+  for dir in "$state"/adb/*; do [ -e "$dir" ] && printf '%s	device
+' "$(basename "$dir")"; done
+  exit 0
+fi
+[ "$1" = -s ] && [ -d "$state/adb/$2" ] || exit 1
+serial=$2
+shift 2
+case "$1 $2 $3" in
+  "shell pm list") for file in "$state/adb/$serial"/*; do [ -e "$file" ] && echo "package:$(basename "$file")"; done; exit 0 ;;
+  "uninstall "*) [ ! -e "$state/stuck" ] && rm -f "$state/adb/$serial/$2" ;;
+  *) exit 1 ;;
+esac
+`;
+
+function fakeDevices(root: string): {
+  state: string;
+  env: Record<string, string>;
+} {
+  const state = path.join(root, "devices");
+  const bin = path.join(root, "bin");
+  for (const dir of [bin, path.join(state, "sims"), path.join(state, "adb")])
+    mkdirSync(dir, { recursive: true });
+  for (const [name, text] of [
+    ["xcrun", XCRUN],
+    ["adb", ADB],
+  ] as const)
+    writeFileSync(
+      path.join(bin, name),
+      text.replace("STATE", () => state),
+      { mode: 0o755 },
+    );
+  return { state, env: { PATH: `${bin}:${process.env.PATH ?? ""}` } };
+}
+
+async function cleanedDevices(
+  plant: string,
+): Promise<{ left: Array<string>; output: string }> {
+  const scheduler = await cluster(plant);
+  const { state, env } = fakeDevices(scheduler.root);
+  await scheduler.worker("w1", {
+    devices: "sn-ios=ios:2,sn-android=android:1",
+    env,
+  });
+  const emulator = path.join(state, "adb", "emulator-5554");
+  mkdirSync(emulator);
+  writeFileSync(path.join(emulator, "com.android.chrome"), "");
+  const run = scheduler.run([
+    "--device",
+    "sn-ios",
+    "--device",
+    "sn-android",
+    "--",
+    "sh",
+    "-c",
+    `echo Booted > ${state}/sims/CLONE-1; touch ${emulator}/dev.nativium.left ${emulator}/org.test.app; printf 'ios CLONE-1\nandroid emulator-5554\napp android emulator-5554 org.test.app\n' >> "$NATIVIUM_JOB_DEVICES"; echo "leased $NATIVIUM_SCHEDULER_DEVICES"`,
+  ]);
+  await within(run.done, 10_000);
+  scheduler.stop();
+  const left = [
+    "sims/CLONE-1",
+    "adb/emulator-5554/dev.nativium.left",
+    "adb/emulator-5554/org.test.app",
+    "adb/emulator-5554/com.android.chrome",
+  ].filter((file) => existsSync(path.join(state, file)));
+  return { left, output: run.output() };
+}
+
+function leasing(wait: number): Array<string> {
+  return ["--device", "sn-ios", "--wait", String(wait), "--", "true"];
+}
+
+async function heldBack(
+  plant: string,
+): Promise<{ second: number | null; third: number | null; output: string }> {
+  const scheduler = await cluster(plant);
+  const { state, env } = fakeDevices(scheduler.root);
+  await scheduler.worker("w1", { devices: "sn-ios=ios:1", env });
+  writeFileSync(path.join(state, "stuck"), "");
+  const first = scheduler.run([
+    "--device",
+    "sn-ios",
+    "--",
+    "sh",
+    "-c",
+    `echo Booted > ${state}/sims/CLONE-2; echo "ios CLONE-2" >> "$NATIVIUM_JOB_DEVICES"`,
+  ]);
+  await within(first.done, 10_000);
+  const second = scheduler.run(leasing(40));
+  const secondExit = await within(second.done, 6000);
+  rmSync(path.join(state, "stuck"));
+  const third = scheduler.run(leasing(200));
+  const thirdExit = await within(third.done, 15_000);
+  scheduler.stop();
+  return {
+    second: secondExit,
+    third: thirdExit,
+    output: first.output() + second.output(),
+  };
+}
+
+async function leased(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", {
+    slots: 6,
+    devices: "sn-a=android:1,sn-b=android:1",
+  });
+  const file = path.join(scheduler.root, "order");
+  const job = (device: string, label: string, seconds = 0): Run =>
+    scheduler.run([
+      "--device",
+      device,
+      "--",
+      "sh",
+      "-c",
+      `echo ${label} >> ${file}; sleep ${seconds}`,
+    ]);
+  const first = job("sn-a", "a1", 3);
+  await didHappen(() => existsSync(file), 10_000);
+  const second = job("sn-a", "a2");
+  const other = job("sn-b", "b", 3);
+  await delay(1000);
+  const exclusive = job("adb", "adb");
+  await delay(1000);
+  const early = readFileSync(file, "utf8").split("\n").filter(Boolean);
+  await Promise.all(
+    [first, second, other, exclusive].map(async (run) => run.done),
+  );
+  scheduler.stop();
+  const named = [
+    /device sn-a is leased by job \d+/.test(second.output()),
+    /adb needs every android device on the host to itself, and job \d+/.test(
+      exclusive.output(),
+    ),
+  ];
+  return `${early.toSorted((a, b) => a.localeCompare(b)).join(" ")} | ${named.join(" ")}`;
+}
+
+async function devicePeak(plant: string): Promise<number> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { env: fakeDevices(scheduler.root).env });
+  const udid = `TEST-DEVICE-${path.basename(scheduler.root)}`;
+  const device = guarded(
+    [
+      "-e",
+      "const held = Buffer.alloc(200e6, 1); setInterval(() => held.length, 1000)",
+      udid,
+    ],
+    {
+      stdio: ["ignore", "ignore", "ignore"],
+      env: {
+        ...process.env,
+        NATIVIUM_SCHEDULER_TEST_RUN: marker(scheduler.root),
+      },
+    },
+  );
+  await delay(500);
+  const run = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    `echo "ios ${udid}" >> "$NATIVIUM_JOB_DEVICES"; sleep 2`,
+  ]);
+  await within(run.done, 10_000);
+  device.kill("SIGKILL");
+  scheduler.stop();
+  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
+}
+
 async function besideGate(plant: string): Promise<string> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { memory: 10_000 });
@@ -760,11 +1032,55 @@ describe.concurrent("the scheduler", () => {
     expect(planted).toMatch(/^alive \d+$/m);
   });
 
-  it("stops a job's process tree when its worker is killed, and the control whose jobs don't watch their worker leaves them running", async ({
+  it("stops a job's process tree when its worker is killed or stopped and doesn't come back, and the control whose jobs don't watch their worker leaves them running", async ({
     expect,
   }) => {
-    expect(await doesTreeOutliveKilledWorker("")).toBe(false);
-    expect(await doesTreeOutliveKilledWorker("unbound")).toBe(true);
+    expect(
+      await Promise.all([
+        doesTreeOutliveKilledWorker("", "SIGKILL"),
+        doesTreeOutliveKilledWorker("", "SIGTERM"),
+        doesTreeOutliveKilledWorker("unbound", "SIGTERM"),
+      ]),
+    ).toEqual([false, false, true]);
+  });
+
+  it("stops a job once its worker has lost the coordinator for longer than the job's client waits, and the control without that bound leaves it running", async ({
+    expect,
+  }) => {
+    expect(
+      await Promise.all([
+        doesTreeOutliveLostCoordinator(""),
+        doesTreeOutliveLostCoordinator("abandon"),
+      ]),
+    ).toEqual([false, true]);
+  }, 90_000);
+
+  it.skipIf(nested != null)(
+    "leaves no process of its run behind when the suite is stopped with SIGTERM mid-run, and the control without process groups leaves its coordinator, worker, and job",
+    async ({ expect }) => {
+      const [kept, planted] = await Promise.all([
+        leftAfterStop(""),
+        leftAfterStop("unguarded"),
+      ]);
+      expect(kept).toEqual([]);
+      expect(planted.length, planted.join("\n")).toBeGreaterThan(0);
+    },
+    120_000,
+  );
+
+  it.runIf(nested != null)(STOPPED_SUITE, async () => {
+    const scheduler = await cluster();
+    await scheduler.worker("w1");
+    const run = scheduler.run([
+      "--",
+      "sh",
+      "-c",
+      'sleep 60; : "$1"',
+      "sh",
+      `NATIVIUM_SCHEDULER_TEST_RUN=${marker(scheduler.root)}`,
+    ]);
+    await within(run.done, 25_000);
+    scheduler.stop();
   });
 
   it("follows a job's log across a coordinator restart without losing or repeating a line, and the control that reconnects at offset zero repeats lines", async ({
@@ -958,13 +1274,18 @@ describe.concurrent("the scheduler", () => {
   it("keeps a job running through a worker restart and streams its whole log once, and the control without the restart grace loses it", async ({
     expect,
   }) => {
-    const kept = await restartedWorker("");
-    expect(kept.exit, kept.output).toBe(0);
-    for (let line = 1; line <= 10; line++)
-      expect(
-        kept.output.split("\n").filter((text) => text === `line ${line}`),
-      ).toHaveLength(1);
-    const planted = await restartedWorker("no-restart-grace");
+    const [killed, stopped, planted] = await Promise.all([
+      restartedWorker("", "SIGKILL"),
+      restartedWorker("", "SIGTERM"),
+      restartedWorker("no-restart-grace", "SIGKILL"),
+    ]);
+    for (const kept of [killed, stopped]) {
+      expect(kept.exit, kept.output).toBe(0);
+      for (let line = 1; line <= 10; line++)
+        expect(
+          kept.output.split("\n").filter((text) => text === `line ${line}`),
+        ).toHaveLength(1);
+    }
     expect(planted.exit, planted.output).toBe(75);
   });
 
@@ -1002,6 +1323,15 @@ describe.concurrent("the scheduler", () => {
   }) => {
     expect(await sizedFromPeaks("")).toBe(2);
     expect(await sizedFromPeaks("declared")).toBe(1);
+  });
+
+  it("counts a device registered with a job's lease, outside its process tree, in the job's peak memory, and the control that skips devices misses it", async ({
+    expect,
+  }) => {
+    expect(await devicePeak("")).toBeGreaterThan(150);
+    const planted = await devicePeak("device-memory");
+    expect(planted).toBeGreaterThanOrEqual(0);
+    expect(planted).toBeLessThan(100);
   });
 
   it("keeps a reservation for the gate on each host, so a gate starts beside running device jobs, and the control without it makes the gate wait them out", async ({
@@ -1073,6 +1403,44 @@ describe.concurrent("the scheduler", () => {
     expect(fullAppend("rollback")).toBe(
       "1 cannot rollback - no transaction is active",
     );
+  });
+
+  it("verifies each registered device's cleanup by kind when its lease ends and cleans up what the job left, and the control without the check leaves the clone, the test apps, and the app", async ({
+    expect,
+  }) => {
+    const kept = await cleanedDevices("");
+    expect(kept.left, kept.output).toEqual([
+      "adb/emulator-5554/com.android.chrome",
+    ]);
+    expect(kept.output).toContain("leased sn-ios sn-android");
+    expect(kept.output).toMatch(
+      /recovered: on w1-host, simulator CLONE-1 is still there \(Booted\)/,
+    );
+    const planted = await cleanedDevices("device-check");
+    expect(planted.left, planted.output).toHaveLength(4);
+  });
+
+  it("holds a device back while its cleanup check fails and leases it again once the check passes, and the control without the check leases the dirty device", async ({
+    expect,
+  }) => {
+    const kept = await heldBack("");
+    expect(kept.second, kept.output).toBe(75);
+    expect(kept.output).toMatch(
+      /infrastructure failure: on w1-host, simulator CLONE-2 is still there \(Booted\), and a clone must be deleted when its job ends; sn-ios stays held back until it passes/,
+    );
+    expect(kept.output).toContain(
+      "device sn-ios is held back until its cleanup check passes",
+    );
+    expect(kept.third, kept.output).toBe(0);
+    const planted = await heldBack("device-check");
+    expect(planted.second, planted.output).toBe(0);
+  });
+
+  it("leases each device to as many jobs as the worker offers, an exclusive resource to one job with no other device of its platform, and names the holder, and the control without leases runs them all at once", async ({
+    expect,
+  }) => {
+    expect(await leased("")).toBe("a1 b | true true");
+    expect(await leased("device-lease")).toBe("a1 a2 adb b | false false");
   });
 
   it("names the missing dimension when no worker can run a job", async ({

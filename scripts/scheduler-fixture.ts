@@ -1,11 +1,12 @@
-import type { ChildProcess } from "node:child_process";
+import type { ChildProcess, StdioNull, StdioPipe } from "node:child_process";
 import { Buffer } from "node:buffer";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -37,9 +38,132 @@ export const hasSystemd =
     0;
 
 afterAll(() => {
+  killGroups();
   for (const child of children) child.kill("SIGKILL");
   for (const folder of made) rmSync(folder, { recursive: true, force: true });
 });
+
+const groups = new Set<number>();
+export const { NATIVIUM_SCHEDULER_TEST_NESTED: nested, NATIVIUM_SCHEDULER_TEST_RUN } =
+  process.env;
+export const isUnguarded = (process.env.NATIVIUM_SCHEDULER_PLANT ?? "")
+  .split(",")
+  .includes("unguarded");
+export const STOPPED_SUITE = "holds a running job until the suite is stopped";
+const GUARD = `
+const { spawn } = require("node:child_process");
+const [command, ...args] = process.argv.slice(1);
+const child = spawn(command, args, { stdio: ["ignore", "inherit", "inherit"] });
+const signals = ["SIGTERM", "SIGINT", "SIGHUP"];
+for (const name of signals) process.on(name, () => {});
+process.stdin.on("close", () => process.kill(0, "SIGKILL"));
+process.stdin.resume();
+child.on("exit", (code, signal) => {
+  process.stdin.removeAllListeners("close");
+  process.stdin.destroy();
+  for (const name of signals) process.removeAllListeners(name);
+  if (signal == null) process.exit(code ?? 1);
+  process.kill(process.pid, signal);
+});
+`;
+
+function killGroups(): void {
+  for (const group of groups) {
+    try {
+      process.kill(-group, "SIGKILL");
+    } catch {}
+  }
+}
+
+if (!isUnguarded) {
+  process.on("exit", killGroups);
+  for (const [name, number] of [
+    ["SIGTERM", 15],
+    ["SIGINT", 2],
+    ["SIGHUP", 1],
+  ] as const)
+    process.once(name, () => {
+      killGroups();
+      process.exit(128 + number);
+    });
+}
+
+export function guarded(
+  args: Array<string>,
+  options: {
+    env: NodeJS.ProcessEnv;
+    cwd?: string;
+    stdio: [
+      StdioNull,
+      StdioNull | StdioPipe | number,
+      StdioNull | StdioPipe | number,
+    ];
+  },
+): ChildProcess {
+  const [, stdout, stderr] = options.stdio;
+  if (isUnguarded) {
+    const child = spawn(process.execPath, args, options);
+    children.push(child);
+    return child;
+  }
+  const child = spawn(
+    process.execPath,
+    ["-e", GUARD, "--", process.execPath, ...args],
+    { ...options, stdio: ["pipe", stdout, stderr], detached: true },
+  );
+  const { pid } = child;
+  if (pid == null) return child;
+  groups.add(pid);
+  child.on("exit", () => groups.delete(pid));
+  child.kill = (signal: NodeJS.Signals | number = "SIGTERM"): boolean => {
+    try {
+      process.kill(-pid, signal);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return child;
+}
+
+export function marked(run: string): Array<{ pid: number; command: string }> {
+  const found: Array<{ pid: number; command: string }> = [];
+  const isMarked = (text: string): boolean =>
+    text === `NATIVIUM_SCHEDULER_TEST_RUN=${run}` ||
+    text.startsWith(`NATIVIUM_SCHEDULER_TEST_RUN=${run}.`);
+  if (process.platform === "linux") {
+    for (const name of readdirSync("/proc")) {
+      if (!/^\d+$/.test(name)) continue;
+      try {
+        const environment = readFileSync(`/proc/${name}/environ`, "utf8");
+        if (environment.split("\0").some((entry) => isMarked(entry)))
+          found.push({
+            pid: Number(name),
+            command: readFileSync(`/proc/${name}/cmdline`, "utf8")
+              .replaceAll("\0", " ")
+              .trim(),
+          });
+      } catch {}
+    }
+    return found;
+  }
+  const listed = execFileSync("ps", ["-A", "-wwE", "-o", "pid=,command="], {
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  for (const line of listed.split("\n")) {
+    const match = /^\s*(\d+)\s(.*)$/.exec(line);
+    if (match?.[2]?.split(" ").some((word) => isMarked(word)) === true)
+      found.push({ pid: Number(match[1]), command: match[2].slice(0, 120) });
+  }
+  return found;
+}
+
+export function marker(root: string): string {
+  return NATIVIUM_SCHEDULER_TEST_RUN == null
+    ? path.basename(root)
+    : `${NATIVIUM_SCHEDULER_TEST_RUN}.${path.basename(root)}`;
+}
 
 export async function freePort(): Promise<number> {
   const server = createServer();
@@ -103,7 +227,7 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
     ...process.env,
     NATIVIUM_SCHEDULER_URL: `http://127.0.0.1:${port}`,
     NATIVIUM_SCHEDULER_TOKEN: "test-token",
-    NATIVIUM_SCHEDULER_TEST_RUN: path.basename(root),
+    NATIVIUM_SCHEDULER_TEST_RUN: marker(root),
     NATIVIUM_SCHEDULER_SCALE: String(SCALE),
     NATIVIUM_SCHEDULER_PLANT: plant,
   };
@@ -116,12 +240,11 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
     extra: Record<string, string> = {},
   ): ChildProcess {
     const fd = openSync(path.join(root, log), "a");
-    const child = spawn(process.execPath, args, {
+    const child = guarded(args, {
       env: { ...env, ...extra },
       stdio: ["ignore", fd, fd],
     });
     closeSync(fd);
-    children.push(child);
     return child;
   }
 
@@ -152,6 +275,9 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
   return {
     root,
     env,
+    stopCoordinator(): void {
+      state.coordinator?.kill("SIGTERM");
+    },
     async restart(
       downtime = 300,
       signal: NodeJS.Signals = "SIGKILL",
@@ -196,6 +322,8 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
         supervisor?: string;
         toolchain?: string;
         hermes?: boolean;
+        devices?: string;
+        env?: Record<string, string>;
       } = {},
     ): Promise<ChildProcess> {
       const dir = path.join(root, name);
@@ -216,8 +344,9 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
           `--supervisor=${options.supervisor ?? "group"}`,
           `--toolchain-extra=${options.toolchain ?? ""}`,
           ...(options.hermes === true ? ["--hermes"] : []),
+          ...(options.devices == null ? [] : [`--devices=${options.devices}`]),
         ],
-        { SN_HEAVY_MEMORY: String(options.memory ?? 4000) },
+        { SN_HEAVY_MEMORY: String(options.memory ?? 4000), ...options.env },
       );
       workers.set(name, child);
       if (!(await didHappen(() => logged(log).includes("connected"), 10_000)))
@@ -225,13 +354,12 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
       return child;
     },
     run(args: Array<string>, extra: Record<string, string> = {}): Run {
-      const child = spawn(
-        process.execPath,
+      const child = guarded(
         [
           path.join(here, "cli.ts"),
           "run",
           "--env",
-          `NATIVIUM_SCHEDULER_TEST_RUN=${path.basename(root)}`,
+          `NATIVIUM_SCHEDULER_TEST_RUN=${marker(root)}`,
           ...args,
         ],
         {
@@ -240,13 +368,12 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
           stdio: ["ignore", "pipe", "pipe"],
         },
       );
-      children.push(child);
       const text = { value: "" };
       const append = (data: Buffer): void => {
         text.value += String(data);
       };
-      child.stdout.on("data", append);
-      child.stderr.on("data", append);
+      child.stdout?.on("data", append);
+      child.stderr?.on("data", append);
       const done = new Promise<number>((resolve) => {
         child.on("close", (code, signal) => {
           resolve(code ?? (signal == null ? 1 : 128));

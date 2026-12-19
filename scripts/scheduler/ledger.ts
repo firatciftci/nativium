@@ -1,11 +1,13 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { Offer } from "./devices.ts";
 import { AGING, isPlanted, scale, WORKER_TTL } from "./shared.ts";
 
-const SCHEMA = 3;
+const SCHEMA = 4;
 const MIGRATIONS: Record<number, string> = {
   2: "ALTER TABLE jobs ADD COLUMN peak INTEGER NOT NULL DEFAULT 0;",
+  3: "",
 };
 const OVERSIZED_LIMIT = 300;
 const MEASURED_RUNS = 5;
@@ -17,6 +19,7 @@ export type Spec = {
   label: string;
   class: Class;
   dims: Record<string, string>;
+  devices: Array<string>;
   checkout: string | null;
   commit: string | null;
   tree: string | null;
@@ -51,6 +54,8 @@ export type Worker = {
   cpus: number;
   dims: Record<string, string>;
   toolchain: Record<string, string>;
+  devices: Record<string, Offer>;
+  quarantined: Record<string, string>;
   slots: number;
   capacity: number;
   level: number;
@@ -58,13 +63,22 @@ export type Worker = {
   reserve: number;
 };
 
+export const EXCLUSIVE: Record<string, string> = {
+  coresimulator: "ios",
+  adb: "android",
+};
+
 export const MINIMUM_LEVEL = 40;
 
 type Row = Record<string, string | number | null>;
 
 function toJob(row: Row): Job {
+  const spec = JSON.parse(String(row.spec)) as Omit<Spec, "devices"> & {
+    devices?: Array<string>;
+  };
   return {
-    ...(JSON.parse(String(row.spec)) as Spec),
+    ...spec,
+    devices: spec.devices ?? [],
     id: Number(row.id),
     state: row.state as State,
     worker: row.worker == null ? null : String(row.worker),
@@ -85,6 +99,8 @@ function toWorker(row: Row): Worker {
     cpus: Number(row.cpus),
     dims: JSON.parse(String(row.dims)) as Record<string, string>,
     toolchain: JSON.parse(String(row.toolchain)) as Record<string, string>,
+    devices: JSON.parse(String(row.devices)) as Record<string, Offer>,
+    quarantined: JSON.parse(String(row.quarantined)) as Record<string, string>,
     slots: Number(row.slots),
     capacity: Number(row.capacity),
     level: Number(row.level),
@@ -134,6 +150,8 @@ export class Ledger {
         cpus INTEGER NOT NULL,
         dims TEXT NOT NULL,
         toolchain TEXT NOT NULL,
+        devices TEXT NOT NULL,
+        quarantined TEXT NOT NULL,
         slots INTEGER NOT NULL,
         capacity INTEGER NOT NULL,
         level INTEGER NOT NULL,
@@ -329,7 +347,7 @@ export class Ledger {
   saveWorker(worker: Worker): void {
     this.db
       .prepare(
-        "INSERT OR REPLACE INTO workers (name, host, remote, cpus, dims, toolchain, slots, capacity, level, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO workers (name, host, remote, cpus, dims, toolchain, devices, quarantined, slots, capacity, level, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         worker.name,
@@ -338,6 +356,8 @@ export class Ledger {
         worker.cpus,
         JSON.stringify(worker.dims),
         JSON.stringify(worker.toolchain),
+        JSON.stringify(worker.devices),
+        JSON.stringify(worker.quarantined),
         worker.slots,
         worker.capacity,
         worker.level,
@@ -391,11 +411,69 @@ export function isOnline(worker: Worker, now: number): boolean {
   return now - worker.seen <= WORKER_TTL;
 }
 
+function platformOf(worker: Worker, device: string): string | undefined {
+  return EXCLUSIVE[device] ?? worker.devices[device]?.platform;
+}
+
+export function isOffered(
+  worker: Pick<Worker, "devices">,
+  device: string,
+): boolean {
+  const exclusive = EXCLUSIVE[device];
+  if (exclusive == null) return worker.devices[device] != null;
+  return Object.values(worker.devices).some(
+    ({ platform }) => platform === exclusive,
+  );
+}
+
 export function hasDims(job: Job, worker: Worker): boolean {
   if (job.staged != null && !job.staged.includes(worker.host)) return false;
   for (const [key, value] of Object.entries(job.dims))
     if (worker.dims[key] !== value) return false;
-  return true;
+  return job.devices.every((device) => isOffered(worker, device));
+}
+
+function conflictOf(
+  worker: Worker,
+  running: Array<Job>,
+  device: string,
+): { job: Job; leased: string } | null {
+  const platform = platformOf(worker, device);
+  const isExclusive = EXCLUSIVE[device] != null;
+  for (const job of running)
+    for (const leased of job.devices)
+      if (
+        leased !== device &&
+        platformOf(worker, leased) === platform &&
+        (isExclusive || EXCLUSIVE[leased] != null)
+      )
+        return { job, leased };
+  return null;
+}
+
+function deviceBlocker(
+  job: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): string | null {
+  if (isPlanted("device-lease")) return null;
+  const name = worker.host;
+  for (const device of job.devices) {
+    const held = worker.quarantined[device];
+    if (held != null)
+      return `${name}: device ${device} is held back until its cleanup check passes: ${held}`;
+    const platform = platformOf(worker, device);
+    const isExclusive = EXCLUSIVE[device] != null;
+    const sharing = running.filter((other) => other.devices.includes(device));
+    const count = isExclusive ? 1 : (worker.devices[device]?.count ?? 0);
+    if (sharing.length >= count)
+      return `${name}: device ${device} is leased by ${sharing.map((other) => describe(other, now)).join(", ")}`;
+    const conflict = conflictOf(worker, running, device);
+    if (conflict != null)
+      return `${name}: ${isExclusive ? device : conflict.leased} needs every ${platform} device on the host to itself, and ${describe(conflict.job, now)} holds ${conflict.leased}`;
+  }
+  return null;
 }
 
 export function toolchainMismatch(job: Job, worker: Worker): string | null {
@@ -471,6 +549,8 @@ export function blocker(
   const name = worker.host;
   if (running.length >= worker.slots)
     return `${name}: all ${worker.slots} slots are taken by ${running.map((other) => describe(other, now)).join(", ")}`;
+  const device = deviceBlocker(job, worker, running, now);
+  if (device != null) return device;
   if (worker.level < MINIMUM_LEVEL)
     return `${name}: its memory level is ${worker.level}, below ${MINIMUM_LEVEL}`;
   const gate = running.find((other) => other.class === "gate");
@@ -490,7 +570,12 @@ export function pick(
 ): Job | null {
   const ordered = queued.toSorted(byRank(now));
   for (const job of ordered) {
-    if (!canRun(job, worker) || checkoutHolder(job, running) != null) continue;
+    if (
+      !canRun(job, worker) ||
+      checkoutHolder(job, running) != null ||
+      deviceBlocker(job, worker, running, now) != null
+    )
+      continue;
     return blocker(job, worker, running, now) == null ? job : null;
   }
   return null;
@@ -503,9 +588,10 @@ export function explain(
   now: number,
 ): string {
   const candidates = workers.filter((worker) => hasDims(job, worker));
-  const wanted = Object.entries(job.dims)
-    .map(([key, value]) => `${key}=${value}`)
-    .join(" ");
+  const wanted = [
+    ...Object.entries(job.dims).map(([key, value]) => `${key}=${value}`),
+    ...job.devices.map((device) => `device ${device}`),
+  ].join(" ");
   if (candidates.length === 0)
     return `no worker has ${wanted || "these dimensions"}${job.staged == null ? "" : ` on ${job.staged.join(" or ")}`}`;
   const reasons: Array<string> = [];
@@ -538,6 +624,7 @@ export function explain(
           other.id !== job.id &&
           canRun(other, worker) &&
           checkoutHolder(other, running) == null &&
+          deviceBlocker(other, worker, running, now) == null &&
           byRank(now)(other, job) < 0,
       )
       .toSorted(byRank(now))[0];

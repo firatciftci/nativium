@@ -19,10 +19,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { heavyCapacity } from "#scripts/budget";
 import type { Job } from "./ledger.ts";
+import { deviceMarker, parseOffers, verify } from "./devices.ts";
 import {
   call,
+  CLIENT_TTL,
   HEARTBEAT,
   isPlanted,
+  OUTAGE,
   scale,
   seconds,
   settings,
@@ -44,6 +47,7 @@ type Local = {
   limit: number;
   label: string;
   peak: number;
+  devices: Array<string>;
 };
 
 const home = os.homedir();
@@ -71,6 +75,7 @@ const { values } = parseArgs({
       default: path.join(home, ".local", "share", "nativium", "env.sh"),
     },
     "toolchain-extra": { type: "string", default: "" },
+    devices: { type: "string", default: "" },
     hermes: { type: "boolean", default: false },
     supervisor: {
       type: "string",
@@ -86,6 +91,15 @@ const dims = Object.fromEntries(
     .map((pair) => pair.split("=", 2) as [string, string]),
 );
 const slots = Number(values.slots);
+const offers = parseOffers(values.devices);
+const quarantined = path.join(values.root, "quarantined.json");
+const quarantine = new Map<string, { lines: Array<string>; reason: string }>(
+  existsSync(quarantined)
+    ? (JSON.parse(readFileSync(quarantined, "utf8")) as Array<
+        [string, { lines: Array<string>; reason: string }]
+      >)
+    : [],
+);
 const jobs = path.join(values.root, "jobs");
 const pidFile = path.join(values.root, "worker.pid");
 const RESTART_GRACE = seconds(30);
@@ -210,6 +224,8 @@ function script(job: Job, dir: string): string {
     NATIVIUM_SCHEDULER_JOB: String(job.id),
     NATIVIUM_SCHEDULER_CLASS: job.class,
     NATIVIUM_JOB_CLEANUP: path.join(dir, "cleanup"),
+    NATIVIUM_JOB_DEVICES: path.join(dir, "devices"),
+    NATIVIUM_SCHEDULER_DEVICES: job.devices.join(" "),
   };
   for (const [key, value] of Object.entries(environment))
     lines.push(`export ${key}=${quote(value)}`);
@@ -299,6 +315,7 @@ function start(job: Job): void {
     limit: job.limit,
     label: job.class,
     peak: 0,
+    devices: job.devices,
   };
   writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
   locals.set(key, local);
@@ -332,22 +349,57 @@ function isUnitActive(unit: string): boolean {
   }
 }
 
-function groupMemory(): Map<number, number> {
-  const groups = new Map<number, number>();
+type Listed = { group: number; rss: number; command: string };
+
+function listProcesses(): Array<Listed> {
   try {
-    const listed = execFileSync("ps", ["-A", "-o", "pgid=,rss="], {
+    const listed = execFileSync("ps", ["-A", "-o", "pgid=,rss=,command="], {
       encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
     });
+    const processes: Array<Listed> = [];
     for (const line of listed.split("\n")) {
-      const [group = "", rss = ""] = line.trim().split(/\s+/, 2);
-      if (group === "") continue;
-      groups.set(
-        Number(group),
-        (groups.get(Number(group)) ?? 0) + Number(rss) / 1024,
-      );
+      const match = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
+      if (match != null)
+        processes.push({
+          group: Number(match[1]),
+          rss: Number(match[2]) / 1024,
+          command: match[3] ?? "",
+        });
     }
-  } catch {}
+    return processes;
+  } catch {
+    return [];
+  }
+}
+
+function groupMemory(processes: Array<Listed>): Map<number, number> {
+  const groups = new Map<number, number>();
+  for (const { group, rss } of processes)
+    groups.set(group, (groups.get(group) ?? 0) + rss);
   return groups;
+}
+
+function deviceMemory(
+  local: Local,
+  processes: Array<Listed>,
+  groups: Map<number, number>,
+): number {
+  const file = path.join(local.dir, "devices");
+  if (isPlanted("device-memory") || !existsSync(file)) return 0;
+  const markers = lines(file)
+    .map((line) => deviceMarker(line))
+    .filter((marker) => marker != null);
+  const owned = new Set<number>();
+  for (const { group, command } of processes)
+    if (
+      group !== local.pid &&
+      markers.some((marker) => command.includes(marker))
+    )
+      owned.add(group);
+  let total = 0;
+  for (const group of owned) total += groups.get(group) ?? 0;
+  return total;
 }
 
 function unitMemory(unit: string): number {
@@ -364,11 +416,14 @@ function unitMemory(unit: string): number {
 }
 
 function sample(): void {
-  const groups = isSystemd ? new Map<number, number>() : groupMemory();
+  const processes = listProcesses();
+  const groups = groupMemory(processes);
   for (const local of locals.values()) {
-    const used = isSystemd
+    if (local.exit != null) continue;
+    const own = isSystemd
       ? unitMemory(local.unit)
       : (groups.get(local.pid) ?? 0);
+    const used = own + deviceMemory(local, processes, groups);
     local.peak = Math.max(local.peak, Math.round(used));
   }
 }
@@ -426,8 +481,13 @@ function restore(): void {
     try {
       const local = JSON.parse(
         readFileSync(path.join(jobs, key, "local.json"), "utf8"),
-      ) as Local;
-      locals.set(key, { ...local, offset: 0, isStopping: false });
+      ) as Omit<Local, "devices"> & { devices?: Array<string> };
+      locals.set(key, {
+        ...local,
+        devices: local.devices ?? [],
+        offset: 0,
+        isStopping: false,
+      });
     } catch {
       rmSync(path.join(jobs, key), { recursive: true, force: true });
     }
@@ -465,11 +525,69 @@ function enforceLimit(local: Local): void {
   stop(local);
 }
 
+async function tool(command: Array<string>): Promise<string> {
+  const { stdout } = await run(
+    "/bin/sh",
+    [
+      "-c",
+      `[ -f ${quote(values.profile)} ] && . ${quote(values.profile)}; exec ${command.map((part) => quote(part)).join(" ")}`,
+    ],
+    { timeout: seconds(60) },
+  );
+  return stdout;
+}
+
+function saveQuarantine(): void {
+  writeFileSync(quarantined, JSON.stringify([...quarantine]));
+}
+
+function lines(file: string): Array<string> {
+  return existsSync(file)
+    ? readFileSync(file, "utf8").split("\n").filter(Boolean)
+    : [];
+}
+
+async function verifyDevices(local: Local): Promise<void> {
+  const registered = lines(path.join(local.dir, "devices"));
+  if (registered.length === 0) return;
+  const { fixed, failed } = await verify(tool, registered);
+  for (const found of fixed)
+    append(
+      local,
+      `scheduler: recovered: on ${host}, ${found}; the job's cleanup missed it, and the worker cleaned it up\n`,
+    );
+  if (failed.length === 0) return;
+  const reason = failed.join("; ");
+  for (const device of local.devices)
+    quarantine.set(device, { lines: registered, reason });
+  saveQuarantine();
+  const held =
+    local.devices.length === 0
+      ? ""
+      : `; ${local.devices.join(", ")} stays held back until it passes`;
+  append(
+    local,
+    `scheduler: infrastructure failure: on ${host}, ${reason}${held}\n`,
+  );
+}
+
+async function recheck(): Promise<void> {
+  for (const [device, { lines: registered }] of quarantine) {
+    const { failed } = await verify(tool, registered);
+    if (failed.length === 0) {
+      quarantine.delete(device);
+      console.warn(`worker: ${device} passed its cleanup check again`);
+    } else
+      quarantine.set(device, { lines: registered, reason: failed.join("; ") });
+  }
+  saveQuarantine();
+}
+
 async function cleanUp(local: Local): Promise<void> {
   local.isCleaned = true;
-  const file = path.join(local.dir, "cleanup");
-  if (isPlanted("cleanup") || !existsSync(file)) return;
-  const commands = readFileSync(file, "utf8").split("\n").filter(Boolean);
+  const commands = isPlanted("cleanup")
+    ? []
+    : lines(path.join(local.dir, "cleanup"));
   for (const command of commands) {
     try {
       await run("/bin/sh", ["-c", command], {
@@ -484,6 +602,7 @@ async function cleanUp(local: Local): Promise<void> {
       );
     }
   }
+  await verifyDevices(local);
 }
 
 async function upload(local: Local): Promise<void> {
@@ -504,7 +623,7 @@ async function upload(local: Local): Promise<void> {
           { body: chunk(log, local.offset, size), timeout: seconds(30) },
         )
       : await call(`/jobs/${local.id}/exit?${query(local)}`, {
-          body: { exit: local.exit, size },
+          body: { exit: local.exit, size, peak: local.peak },
           timeout: seconds(30),
         });
   link.contact = Date.now();
@@ -518,8 +637,22 @@ async function upload(local: Local): Promise<void> {
   else if (response.ok) forget(local);
 }
 
+function abandon(): void {
+  const lost = Date.now() - link.contact;
+  if (isPlanted("abandon") || lost <= OUTAGE + CLIENT_TTL) return;
+  for (const local of locals.values()) {
+    if (local.isStopping || local.exit != null) continue;
+    append(
+      local,
+      `\nscheduler: infrastructure failure: ${host} lost the scheduler coordinator for ${Math.round(lost / 1000 / scale)} s, longer than job ${local.id}'s client waits for it; stopping the job\n`,
+    );
+    stop(local);
+  }
+}
+
 async function uploads(): Promise<void> {
   for (;;) {
+    abandon();
     for (const local of locals.values()) {
       try {
         await upload(local);
@@ -540,6 +673,10 @@ async function pollOnce(): Promise<void> {
       cpus: os.availableParallelism(),
       dims,
       toolchain: machine.toolchain,
+      devices: offers,
+      quarantined: Object.fromEntries(
+        [...quarantine].map(([device, { reason }]) => [device, reason]),
+      ),
       slots,
       capacity: heavyCapacity(),
       level: level(),
@@ -608,6 +745,7 @@ pruneSnapshots();
 await probe();
 setInterval(() => void probe(), 600_000).unref();
 setInterval(pruneSnapshots, 3_600_000).unref();
+setInterval(() => void recheck(), seconds(60)).unref();
 console.warn(
   `scheduler worker ${name} on ${host} (${values.dims}, ${slots} slots, ${values.supervisor})`,
 );
