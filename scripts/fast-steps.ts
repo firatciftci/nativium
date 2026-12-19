@@ -165,6 +165,13 @@ export const KIT_SYNC: Step = {
   ],
 };
 
+export const HERMES_INSTALL: Step = {
+  name: "hermes install",
+  command: "node",
+  args: ["scripts/hermes.ts", "install"],
+  limit: 300,
+};
+
 export const WPT_CHECKOUTS: Step = {
   name: "wpt checkouts",
   command: "node",

@@ -19,7 +19,11 @@ const MODULES = new Set([
   "./step-outcome.ts",
   "./fast-steps.ts",
 ]);
-export const SETUP_STEPS = new Set(["KIT_SYNC", "WPT_CHECKOUTS"]);
+export const SETUP_STEPS = new Set([
+  "KIT_SYNC",
+  "WPT_CHECKOUTS",
+  "HERMES_INSTALL",
+]);
 
 function parse(name: string, text: string): ts.SourceFile {
   return ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);

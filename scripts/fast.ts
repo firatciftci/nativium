@@ -15,6 +15,7 @@ import {
   EXCLUSIONS,
   GL_GLUE,
   header,
+  HERMES_INSTALL,
   KIT_SYNC,
   matches,
   NODE,
@@ -165,6 +166,7 @@ const results = hasToolchain
           BUILD_NODE,
           KIT_SYNC,
           WPT_CHECKOUTS,
+          HERMES_INSTALL,
         ]);
         const done = await Promise.all([
           isReady && (isMacPart || didPass(CHECK)),

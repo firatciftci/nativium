@@ -601,7 +601,11 @@ it("every step fast.ts runs comes from fast-steps.ts and has a control here", ()
     controls: readFileSync(path.join(repo, "scripts/controls.test.ts"), "utf8"),
   };
   expect(uncontrolledSteps(sources)).toEqual([]);
-  expect([...SETUP_STEPS]).toEqual(["KIT_SYNC", "WPT_CHECKOUTS"]);
+  expect([...SETUP_STEPS]).toEqual([
+    "KIT_SYNC",
+    "WPT_CHECKOUTS",
+    "HERMES_INSTALL",
+  ]);
   const planted = (fast: string): Array<string> =>
     uncontrolledSteps({ ...sources, fast });
   expect(
