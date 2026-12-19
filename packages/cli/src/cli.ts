@@ -35,7 +35,7 @@ import {
   targets,
 } from "./devices.ts";
 import { doctor, report, system } from "./doctor.ts";
-import { DEV_APP, host } from "./hosts.ts";
+import { DEV_ACTIVITY, host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
 import {
@@ -279,7 +279,7 @@ async function launchAndroid(
     "start",
     "-S",
     "-n",
-    `${shell.id}/${DEV_APP}.DevActivity`,
+    `${shell.id}/${DEV_ACTIVITY}`,
     "--es",
     "nativiumServer",
     url,

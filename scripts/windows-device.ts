@@ -1,4 +1,4 @@
-import { DEV_APP } from "nativium/internal/hosts";
+import { DEV_ACTIVITY } from "nativium/internal/hosts";
 import path from "node:path";
 import process from "node:process";
 import { devShell } from "#cli/build";
@@ -8,9 +8,7 @@ import { simctl } from "./simctl.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const app = path.join(root, "apps/counter");
-const PORT = 5391;
 const { platform, name: device, udid = "", serial = "" } = target();
-const url = `http://localhost:${PORT}/`;
 const first = `${device} 1`;
 const second = `${device} 2`;
 
@@ -18,7 +16,11 @@ function adb(...args: Array<string>): string {
   return runAdb(serial, args);
 }
 
-async function launchWindows(id: string): Promise<void> {
+async function launchWindows(
+  id: string,
+  url: string,
+  port: number,
+): Promise<void> {
   if (platform === "ios") {
     simctl([
       "launch",
@@ -32,7 +34,7 @@ async function launchWindows(id: string): Promise<void> {
     ]);
     return;
   }
-  adb("reverse", `tcp:${PORT}`, `tcp:${PORT}`);
+  adb("reverse", `tcp:${port}`, `tcp:${port}`);
   adb("shell", "wm", "size", "2560x1600");
   adb("shell", "wm", "density", "320");
   adb(
@@ -41,7 +43,7 @@ async function launchWindows(id: string): Promise<void> {
     "start",
     "-S",
     "-n",
-    `${id}/${DEV_APP}.DevActivity`,
+    `${id}/${DEV_ACTIVITY}`,
     "--es",
     "nativiumServer",
     url,
@@ -55,12 +57,17 @@ async function launchWindows(id: string): Promise<void> {
 }
 
 const results: Array<[string, boolean]> = [];
-const dev = await startDev(app, { launch: [platform], on: device, port: PORT });
+const dev = await startDev(app, { launch: [platform], on: device });
 const evaluate = async (on: string, code: string): Promise<unknown> =>
   dev.drive("eval", [code], on);
+const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "windows";
 const check = (name: string, isPassing: boolean): void => {
   results.push([name, isPassing]);
   process.stdout.write(`${isPassing ? "ok" : "FAILED"} ${name}\n`);
+  if (isControl && !isPassing && name === "taps reach only their window")
+    process.stdout.write(
+      `control detected: an extra tap in the second window failed "${name}"\n`,
+    );
 };
 const COUNT = 'document.querySelector(".count")?.textContent';
 const { id } = await devShell(app, platform);
@@ -69,7 +76,7 @@ try {
     async () => (await evaluate(device, COUNT)) === "0",
     600_000,
   );
-  await launchWindows(id);
+  await launchWindows(id, dev.url, dev.port);
   check(
     "both windows load",
     await isEventually(
@@ -134,6 +141,7 @@ try {
   await dev.drive("tap", [".plus"], first);
   await dev.drive("tap", [".plus"], first);
   await dev.drive("tap", [".plus"], second);
+  if (isControl) await dev.drive("tap", [".plus"], second);
   check(
     "taps reach only their window",
     await isEventually(

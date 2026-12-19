@@ -86,7 +86,8 @@ private func send(_ url: URL, _ body: Data?) throws -> Data {
   case "click":
     element.tap()
     if let until = action["until"] as? String, !until.isEmpty {
-      _ = scope.descendants(matching: .any).matching(NSPredicate(format: "label == %@", until)).firstMatch
+      let waiting: XCUIElement = action["anywhere"] as? Bool == true ? app : scope
+      _ = waiting.descendants(matching: .any).matching(NSPredicate(format: "label == %@", until)).firstMatch
         .waitForExistence(timeout: 8)
     }
   case "setText":

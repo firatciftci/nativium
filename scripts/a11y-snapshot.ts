@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { devAppId } from "#cli/build";
 import { runXcode, xcodeCache } from "#cli/hosts";
 import { a11yFlows, a11yPages, flowLogger } from "#oracle/a11y-pages";
 import { adb as run } from "./adb.ts";
@@ -82,6 +83,7 @@ export type IosAction = {
   until: string;
   text?: string;
   web: boolean;
+  anywhere?: boolean;
 };
 
 export class SnapshotServer {
@@ -285,8 +287,11 @@ export async function stopRunner(
       resolve();
     });
   });
-  await Promise.race([server.finish(), delay(10_000)]);
-  await Promise.race([exited, delay(60_000)]);
+  await Promise.race([
+    server.finish(),
+    delay(10_000, undefined, { ref: false }),
+  ]);
+  await Promise.race([exited, delay(60_000, undefined, { ref: false })]);
   if (runner.exitCode == null && runner.pid != null) process.kill(runner.pid);
 }
 
@@ -687,13 +692,18 @@ export function iosVersion(udid: string): string {
   return "unknown";
 }
 
-export function runningDevApp(udid: string): string {
-  const listed = simctl(["spawn", udid, "launchctl", "list"], 60);
-  const found = /UIKitApplication:(dev\.nativium\.devapp[\w.-]*)\[/.exec(
-    listed,
-  );
-  if (found?.[1] == null) throw new Error("the dev app isn't running");
-  return found[1];
+export function isAppRunning(listed: string, id: string): boolean {
+  return listed.split("\n").some((line) => {
+    const [pid = "", , label = ""] = line.split("\t", 3);
+    return /^\d+$/.test(pid) && label.startsWith(`UIKitApplication:${id}[`);
+  });
+}
+
+export function runningDevApp(udid: string, app: string): string {
+  const id = devAppId(app, "ios");
+  if (!isAppRunning(simctl(["spawn", udid, "launchctl", "list"], 60), id))
+    throw new Error(`the dev app ${id} for ${app} isn't running on ${udid}`);
+  return id;
 }
 
 export { emulator } from "./adb.ts";

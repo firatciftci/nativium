@@ -263,8 +263,18 @@ async function collect(
     `import { getCanonicalLocales as canonicalize } from ${JSON.stringify(normalizePath(createRequire(require.resolve("@formatjs/intl-locale/polyfill-force.js")).resolve("@formatjs/intl-getcanonicallocales")))};`,
   ];
   const checks: Array<string> = [];
+  for (const [index, spec] of INTL_APIS.entries()) {
+    if (spec.scope === "function") {
+      checks.push(`${JSON.stringify(spec.name)}: () => true`);
+      continue;
+    }
+    imports.push(
+      `import { shouldPolyfill as check${index} } from ${JSON.stringify(normalizePath(require.resolve(`@formatjs/${spec.pkg}/should-polyfill.js`)))};`,
+    );
+    checks.push(`${JSON.stringify(spec.name)}: () => needs(check${index})`);
+  }
   const runs = await Promise.all(
-    INTL_APIS.map(async (spec, index) => {
+    INTL_APIS.map(async (spec) => {
       const polyfill = require.resolve(
         `@formatjs/${spec.pkg}/polyfill-force.js`,
       );
@@ -285,14 +295,6 @@ async function collect(
         scripts.push(
           readFileSync(path.join(directory, "add-all-tz.js"), "utf8"),
         );
-      if (spec.scope === "function")
-        checks.push(`${JSON.stringify(spec.name)}: () => true`);
-      else {
-        imports.push(
-          `import { shouldPolyfill as check${index} } from ${JSON.stringify(normalizePath(require.resolve(`@formatjs/${spec.pkg}/should-polyfill.js`)))};`,
-        );
-        checks.push(`${JSON.stringify(spec.name)}: () => needs(check${index})`);
-      }
       return `${JSON.stringify(spec.name)}: [${scripts.map((script) => `() => {\n${script}\n}`).join(",\n")}]`;
     }),
   );

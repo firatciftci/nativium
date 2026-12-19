@@ -57,6 +57,7 @@ export const auditCases: Record<string, TwinCase> = {
   }),
   color: audit(`<input type="color" aria-label="Tint" value="#3366ff">`, {
     tap: "Tint",
+    until: "dismiss popup",
     androidTap: "#3366FF",
   }),
   file: audit(`<input type="file" aria-label="Photo">`, { tap: "Photo" }),

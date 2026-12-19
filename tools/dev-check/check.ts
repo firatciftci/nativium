@@ -7,10 +7,11 @@ import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { adb, devices as adbDevices, emulator } from "../../scripts/adb.ts";
+import { LOCAL_URL } from "../../scripts/device.ts";
+import { ownerStep } from "../../scripts/owner-steps.ts";
 import { simctl } from "../../scripts/simctl.ts";
 import { systemTaps } from "../../scripts/system-taps.ts";
 
@@ -37,8 +38,7 @@ const ID =
   platform === "ios" && isOwner
     ? `dev.nativium.devapp.${TEAM.toLowerCase()}`
     : "dev.nativium.devapp";
-const PORT = platform === "ios" ? 5397 : 5398;
-const LOCAL = `http://localhost:${PORT}/`;
+let local = "";
 
 const results: Array<boolean> = [];
 
@@ -47,15 +47,6 @@ function report(step: string, isOk: boolean, detail = ""): void {
   process.stdout.write(
     `${isOk ? "ok  " : "FAIL"} ${step}${detail === "" ? "" : `: ${detail}`}\n`,
   );
-}
-
-async function ask(question: string): Promise<void> {
-  const prompt = createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
-  await prompt.question(`${question} Press Enter when you have.\n`);
-  prompt.close();
 }
 
 let dev: ChildProcessByStdio<null, Readable, Readable> | null = null;
@@ -176,7 +167,7 @@ function startDev(
     "--on",
     device,
     "--port",
-    String(PORT),
+    "0",
     "--lan",
   ];
   if (platform === "ios" && isOwner) args.push("--team", TEAM);
@@ -248,10 +239,10 @@ async function openLink(device: string, link: string): Promise<void> {
     } catch {}
   }
   if (isOwner && !isUnattended) {
-    await ask(
+    await ownerStep(
       platform === "ios"
-        ? "Scan the QR code above with the iPhone's camera and tap the banner to open the dev app."
-        : "Unplug the phone, then scan the QR code above with its camera and open the link in the dev app.",
+        ? "dev-check open on iPhone"
+        : "dev-check open on Android phone",
     );
     return;
   }
@@ -285,9 +276,7 @@ async function reopen(device: string): Promise<void> {
     return;
   }
   if (isOwner && !isUnattended) {
-    await ask(
-      "Close the dev app from the app switcher, then open it again from its icon.",
-    );
+    await ownerStep("dev-check reopen");
     return;
   }
   if (platform === "ios") {
@@ -336,7 +325,7 @@ type Inspector = {
 };
 
 async function inspector(device: Device): Promise<Inspector | null> {
-  const response = await fetch(new URL("/json/list", LOCAL));
+  const response = await fetch(new URL("/json/list", local));
   const targets = (await response.json()) as Array<{
     id: string;
     webSocketDebuggerUrl: string;
@@ -506,7 +495,10 @@ try {
     stream.on("data", (chunk: Buffer) => {
       output += chunk.toString("utf8");
     });
-  controller = await until(async () => Controller.connect(LOCAL), 1200);
+  local =
+    (await until(async () => LOCAL_URL.exec(output)?.[1] ?? null, 1200)) ?? "";
+  if (local === "") throw new Error("the dev server didn't start");
+  controller = await until(async () => Controller.connect(local), 60);
   if (controller == null) throw new Error("the dev server didn't start");
   const hub = controller;
   const lan = await until(async () => lanOrigin(output), 600);
@@ -516,7 +508,7 @@ try {
       { op: "alert", button: "Allow", optional: true, wait: 20 },
     ]);
   const first = await until(
-    async () => connected(hub, platform === "ios" && isOwner ? lan : LOCAL),
+    async () => connected(hub, platform === "ios" && isOwner ? lan : local),
     600,
   );
   report(

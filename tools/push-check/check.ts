@@ -11,10 +11,10 @@ import {
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { createInterface } from "node:readline/promises";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import type { OwnerStep } from "../../scripts/owner-steps.ts";
 import type { Step } from "../../scripts/system-taps.ts";
 import { runXcode } from "../../packages/cli/src/hosts.ts";
 import {
@@ -23,6 +23,7 @@ import {
   emulator as guard,
   adb as guardedAdb,
 } from "../../scripts/adb.ts";
+import { ownerStep } from "../../scripts/owner-steps.ts";
 import { systemTaps } from "../../scripts/system-taps.ts";
 import { FOLDER, ID, ORIGIN, pushFile, TEAM } from "./kit.ts";
 
@@ -89,23 +90,13 @@ function run(
   return result.stdout;
 }
 
-async function ask(question: string): Promise<string> {
-  const lines = createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
-  const answer = await lines.question(`\n>>> ${question}\n`);
-  lines.close();
-  return answer;
-}
-
 async function act(
   udid: string,
-  question: string,
+  step: OwnerStep,
   steps: Array<Step>,
 ): Promise<void> {
   if (flags.unattended) systemTaps({ udid, team: TEAM }, steps);
-  else await ask(question);
+  else await ownerStep(step);
 }
 
 function skipPasskeys(reason: string): void {
@@ -336,14 +327,10 @@ async function ios(): Promise<void> {
     "--terminate-existing",
     ID,
   ]);
-  await act(
-    udid,
-    'On the iPhone, tap "Allow notifications" in Push Check, then tap Allow. Press Enter here when you have.',
-    [
-      { op: "tap", app: ID, label: "Allow notifications" },
-      { op: "alert", button: "Allow" },
-    ],
-  );
+  await act(udid, "push-check allow notifications", [
+    { op: "tap", app: ID, label: "Allow notifications" },
+    { op: "alert", button: "Allow" },
+  ]);
   const seen: { status: Status | null } = { status: null };
   const subscribed = await until(() => {
     seen.status = phoneStatus(udid);
@@ -361,21 +348,13 @@ async function ios(): Promise<void> {
   );
   if (subscribed == null) return;
 
-  await act(
-    udid,
-    "Go to the Home Screen, leaving Push Check in the background. Press Enter here when you have.",
-    [{ op: "home" }],
-  );
+  await act(udid, "push-check background", [{ op: "home" }]);
   report(
     "background push sent",
     true,
     await send(subscribed, MESSAGES.background, apns),
   );
-  await act(
-    udid,
-    "Swipe Push Check away in the app switcher so that it quits. Press Enter here when you have.",
-    [{ op: "quit", app: ID }],
-  );
+  await act(udid, "push-check quit", [{ op: "quit", app: ID }]);
   report(
     "push after quit sent",
     true,
@@ -394,11 +373,9 @@ async function ios(): Promise<void> {
       ? "the extension recorded nothing"
       : `${(peak / 1_048_576).toFixed(1)} MB, at most 20 MB allowed`,
   );
-  await act(
-    udid,
-    "Three notifications should be on the iPhone, the last one with an image. Open Push Check from its icon (leave the notifications there). Press Enter here when it's open.",
-    [{ op: "icon", name: "Push Check" }],
-  );
+  await act(udid, "push-check open from icon", [
+    { op: "icon", name: "Push Check" },
+  ]);
   const shown = await until(() => {
     const status = phoneStatus(udid);
     return status != null && status.notifications.length >= 3 ? status : null;
@@ -419,34 +396,27 @@ async function ios(): Promise<void> {
     );
   else await passkeys(udid);
 
-  await act(
-    udid,
-    'Tap "Start the sync check", then go to the Home Screen (don\'t quit the app). Press Enter here when you have.',
-    [{ op: "tap", app: ID, label: "Start the sync check" }, { op: "home" }],
-  );
+  await act(udid, "push-check start sync", [
+    { op: "tap", app: ID, label: "Start the sync check" },
+    { op: "home" },
+  ]);
   await syncCheck(udid, executable);
 }
 
 async function passkeys(udid: string): Promise<void> {
-  await ask(
-    'Tap "Create a passkey" and confirm with Face ID or your passcode. Press Enter here when you have.',
-  );
+  await ownerStep("push-check iPhone passkey create");
   const created = await until(() => {
     const passkey = phoneStatus(udid)?.passkey;
     return passkey?.created != null || passkey?.error != null ? passkey : null;
   }, 60);
   report("passkey created", created?.created != null, created?.error ?? "");
-  await ask(
-    'Tap "Sign in with the passkey" and confirm. Press Enter here when you have.',
-  );
+  await ownerStep("push-check iPhone passkey sign-in");
   const signed = await until(() => {
     const passkey = phoneStatus(udid)?.passkey;
     return passkey?.signedIn != null || passkey?.error != null ? passkey : null;
   }, 60);
   report("passkey sign-in", signed?.signedIn === true, signed?.error ?? "");
-  await ask(
-    "Tap the Username field, choose the passkey above the keyboard, and confirm. Press Enter here when you have.",
-  );
+  await ownerStep("push-check iPhone passkey autofill");
   const filled = await until(() => {
     const passkey = phoneStatus(udid)?.passkey;
     return passkey?.autofilled != null ? passkey : null;
@@ -737,10 +707,10 @@ async function android(): Promise<void> {
       field: "created" | "signedIn",
     ): Promise<Status["passkey"] | null> => {
       if (isPhone)
-        await ask(
+        await ownerStep(
           field === "created"
-            ? 'Tap "Create a passkey" and confirm with your fingerprint or screen lock. Press Enter here when you\'re done.'
-            : 'Tap "Sign in with the passkey" and confirm. Press Enter here when you\'re done.',
+            ? "push-check Android passkey create"
+            : "push-check Android passkey sign-in",
         );
       else tapText(serial, [button]);
       return until(() => {
@@ -769,9 +739,7 @@ async function android(): Promise<void> {
     const signed = await passkey("Sign in with the passkey", "signedIn");
     report("passkey sign-in", signed?.signedIn === true, signed?.error ?? "");
     if (!isPhone) return;
-    await ask(
-      "Tap the Username field, choose the passkey in the suggestions, and confirm. Press Enter here when you're done.",
-    );
+    await ownerStep("push-check Android passkey autofill");
     const filled = await until(() => {
       const state = androidPasskey(serial);
       return state?.autofilled != null ? state : null;

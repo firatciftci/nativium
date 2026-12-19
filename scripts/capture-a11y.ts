@@ -18,14 +18,12 @@ import type {
 import { installActions, runFlow } from "./a11y-actions.ts";
 import {
   appTitle,
-  appUrl,
   iosContent,
   masked,
   runIosAppFlow,
   safariRoot,
   serveApp,
   stopApp,
-  waitForApp,
   writeAppFlows,
 } from "./a11y-apps.ts";
 import {
@@ -47,7 +45,6 @@ import {
   startRunner,
   stopRunner,
 } from "./a11y-snapshot.ts";
-import { freePort } from "./device.ts";
 
 const CHROME = "com.android.chrome";
 const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
@@ -117,11 +114,8 @@ function document(top: Snapshot, name: string): Array<string> {
 async function safariApp(udid: string, name: string): Promise<void> {
   const flow = appFlows[name];
   if (flow == null) return;
-  const port = await freePort();
-  const dev = serveApp(flow, port);
+  const { server: dev, url } = await serveApp(flow);
   try {
-    const url = appUrl(flow, port);
-    await waitForApp(dev, url);
     const isRoot = safariRoot(await appTitle(url));
     const shown = async (key: string): Promise<string | null> => {
       const top = await server.snapshot("com.apple.mobilesafari", key);
@@ -241,15 +235,7 @@ async function chrome(): Promise<void> {
   const chromeApp = async (name: string): Promise<void> => {
     const flow = appFlows[name];
     if (flow == null) return;
-    const port = await freePort();
-    const dev = serveApp(flow, port);
-    const url = appUrl(flow, port);
-    try {
-      await waitForApp(dev, url);
-    } catch (error) {
-      stopApp(dev);
-      throw error;
-    }
+    const { server: dev, url, port } = await serveApp(flow);
     adb(serial, "reverse", `tcp:${port}`, `tcp:${port}`);
     try {
       shell("am", "force-stop", CHROME);
@@ -333,13 +319,19 @@ async function chrome(): Promise<void> {
     shell("am", "force-stop", CHROME);
     shell("am", "clear-debug-app");
     shell("rm", "-f", CHROME_FLAGS);
-    adb(serial, "reverse", "--remove", `tcp:${server.port}`);
+    unreverse(serial, server.port);
   }
   const os = androidOs();
   if (flowNames.length > 0) writeFlows("android", browser, os);
   if (names.length === 0) return;
   agree(browser);
   write("android", browser, os);
+}
+
+function unreverse(serial: string, port: number): void {
+  try {
+    adb(serial, "reverse", "--remove", `tcp:${port}`);
+  } catch {}
 }
 
 function align(merged: Array<string>, run: Array<string>): Array<string> {

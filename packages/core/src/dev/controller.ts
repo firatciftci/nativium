@@ -35,6 +35,13 @@ export class Controller {
 
   private constructor(socket: WebSocket) {
     this.socket = socket;
+    socket.addEventListener("close", () => {
+      for (const waiter of this.waiters.values())
+        waiter.reject(
+          new Error("the dev server closed the connection before answering"),
+        );
+      this.waiters.clear();
+    });
     socket.addEventListener("message", (event: MessageEvent<string>) => {
       const message = JSON.parse(event.data) as Message;
       switch (message.channel) {
@@ -88,19 +95,36 @@ export class Controller {
     op: Op,
     args: Array<string> = [],
     target?: string,
+    timeout = 120_000,
   ): Promise<unknown> {
+    if (this.socket.readyState !== WebSocket.OPEN)
+      throw new Error("the dev server closed the connection before answering");
     const id = ++this.nextId;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const result = new Promise<unknown>((resolve, reject) => {
       this.waiters.set(id, { resolve, reject });
+      timer = setTimeout(() => {
+        this.waiters.delete(id);
+        reject(
+          new Error(
+            `drive ${op} on ${target ?? "the device"} got no answer in ${timeout / 1000} s`,
+          ),
+        );
+      }, timeout);
     });
-    this.post({
-      channel: "drive",
-      id,
-      op,
-      args,
-      ...(target != null && { target }),
-    });
-    return result;
+    try {
+      this.post({
+        channel: "drive",
+        id,
+        op,
+        args,
+        ...(target != null && { target }),
+      });
+      return await result;
+    } finally {
+      clearTimeout(timer);
+      this.waiters.delete(id);
+    }
   }
 
   close(): void {

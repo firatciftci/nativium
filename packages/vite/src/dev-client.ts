@@ -22,6 +22,7 @@ import {
 } from "@nativium/core/internal/dev-client";
 import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner";
 import { Prefetcher } from "./dev-prefetch.ts";
+import { moduleURLs } from "./dev-urls.ts";
 
 type Payload = {
   type?: string;
@@ -150,13 +151,10 @@ async function didRunWithURL(
     native.platform === "headless"
   )
     return false;
-  const map = new URL(
-    `${SOURCE_MAP_PATH}?url=${encodeURIComponent(module.url)}`,
-    native.baseURL,
-  );
+  const { url, map } = moduleURLs(native.baseURL, module.url, SOURCE_MAP_PATH);
   const run: unknown = native.evaluate?.(
-    `${MODULE_PREFIX}${code}\n})\n//# sourceMappingURL=${map.href}`,
-    new URL(module.url, native.baseURL).href,
+    `${MODULE_PREFIX}${code}\n})\n//# sourceMappingURL=${map}`,
+    url,
   );
   if (typeof run !== "function") return false;
   await (Reflect.apply(

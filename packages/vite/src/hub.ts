@@ -527,9 +527,17 @@ export class Hub {
             ({ device }) =>
               device.name === name && device.isPrerendering !== true,
           );
-    const matching =
-      named.length > 0
+    const windows =
+      name == null || named.length > 0
         ? named
+        : devices.filter(
+            ({ device }) =>
+              device.isPrerendering !== true &&
+              device.name.startsWith(`${name} `),
+          );
+    const matching =
+      windows.length > 0
+        ? windows
         : devices.filter(
             ({ device }) =>
               (name == null || device.platform === name) &&

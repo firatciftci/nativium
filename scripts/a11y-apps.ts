@@ -13,6 +13,7 @@ import type {
 } from "./a11y-snapshot.ts";
 import { stepLabel } from "./a11y-actions.ts";
 import { cli, findNode, iosEntries, root, saveRaw } from "./a11y-snapshot.ts";
+import { LOCAL_URL } from "./device.ts";
 
 export function appFlowFile(platform: Platform): string {
   return path.join(root, "tools/oracle/platform", `a11y-apps-${platform}.json`);
@@ -53,41 +54,37 @@ export function safariRoot(title: string): (node: Snapshot) => boolean {
       : node.type === "other" && node.label === title;
 }
 
-export function appUrl(flow: AppFlow, port: number): string {
-  return `http://localhost:${port}${flow.path ?? "/"}`;
-}
-
-export function serveApp(
+export async function serveApp(
   flow: AppFlow,
-  port: number,
-  launch: Array<string> = [],
-): ChildProcess {
-  return spawn(
-    process.execPath,
-    [cli, "dev", ...launch, "--port", String(port)],
-    {
-      cwd: path.join(root, flow.app),
-      env: { ...process.env, ...flow.env },
-      stdio: ["ignore", "inherit", "inherit"],
-      detached: true,
-    },
-  );
-}
-
-export async function waitForApp(
-  server: ChildProcess,
-  url: string,
-): Promise<void> {
+): Promise<{ server: ChildProcess; url: string; port: number }> {
+  const server = spawn(process.execPath, [cli, "dev", "--port", "0"], {
+    cwd: path.join(root, flow.app),
+    env: { ...process.env, ...flow.env },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  let output = "";
+  for (const stream of [server.stdout, server.stderr])
+    stream.on("data", (chunk: Uint8Array) => {
+      output += String(chunk);
+      process.stderr.write(chunk);
+    });
   const deadline = Date.now() + 300_000;
   for (;;) {
     if (server.exitCode != null) throw new Error("the dev server exited");
-    try {
-      const response = await fetch(url, {
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (response.ok) return;
-    } catch {}
-    if (Date.now() > deadline) throw new Error(`${url} never answered`);
+    const port = Number(LOCAL_URL.exec(output)?.[2] ?? 0);
+    const url = `http://localhost:${port}${flow.path ?? "/"}`;
+    if (port !== 0)
+      try {
+        const response = await fetch(url, {
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (response.ok) return { server, url, port };
+      } catch {}
+    if (Date.now() > deadline) {
+      stopApp(server);
+      throw new Error(`${flow.app}'s dev server never answered`);
+    }
     await delay(1000);
   }
 }
@@ -184,4 +181,47 @@ export function iosContent(
     );
   if (found == null) return [];
   return (found.children ?? []).flatMap((child) => iosEntries(child));
+}
+
+function segments(lines: Array<string>): Array<Array<string>> {
+  const found: Array<Array<string>> = [];
+  for (const line of lines)
+    if (line.startsWith("  ") && found.length > 0) found.at(-1)?.push(line);
+    else found.push([line]);
+  return found;
+}
+
+function aligned(
+  reference: Array<string>,
+  actual: Array<string>,
+): [Array<string>, Array<string>] {
+  const limit = Number(/^read (\d+)/.exec(reference[0] ?? "")?.[1]);
+  const [header = "", ...wanted] = reference;
+  const [, ...got] = actual;
+  if (header !== actual[0] || wanted.length !== limit || got.length !== limit)
+    return [reference, actual];
+  const end = got.lastIndexOf(wanted.at(-1) ?? "");
+  if (end !== -1) return [reference, [header, ...got.slice(0, end + 1)]];
+  const start = wanted.lastIndexOf(got.at(-1) ?? "");
+  return [
+    start === -1 ? reference : [header, ...wanted.slice(0, start + 1)],
+    actual,
+  ];
+}
+
+export function alignReads(
+  reference: Array<string>,
+  actual: Array<string>,
+): [Array<string>, Array<string>] {
+  const wanted = segments(reference);
+  const got = segments(actual);
+  if (wanted.length !== got.length) return [reference, actual];
+  const left: Array<string> = [];
+  const right: Array<string> = [];
+  for (const [index, segment] of wanted.entries()) {
+    const [one, two] = aligned(segment, got[index] ?? []);
+    left.push(...one);
+    right.push(...two);
+  }
+  return [left, right];
 }

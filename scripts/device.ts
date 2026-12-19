@@ -1,8 +1,8 @@
 import type { Buffer } from "node:buffer";
 import type { ChildProcess } from "node:child_process";
+import type { Server } from "node:net";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -10,6 +10,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Op } from "#core/dev/protocol";
 import { Controller } from "#core/dev/controller";
 import { adbPath, emulator } from "./adb.ts";
+import { knownLoss, lossDuring } from "./device-health.ts";
+import { InfraError } from "./infra.ts";
 import { simctl } from "./simctl.ts";
 
 type Target = {
@@ -21,6 +23,9 @@ type Target = {
 
 const root = path.resolve(import.meta.dirname, "..");
 const cli = path.join(root, "packages/cli/src/cli.ts");
+
+const DEVICE_ERROR = /^\s*ERROR\s+\[[^\]]+\]/m;
+
 export const LAB_READY = 'document.querySelector(".status") != null';
 
 export function target(): Target {
@@ -53,24 +58,70 @@ export function screenshot(device: Target): Buffer {
   }
 }
 
-export async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const bound = probe.address();
-  probe.close();
-  return typeof bound === "object" && bound != null ? bound.port : 0;
+export const LOCAL_URL = /Local:\s+(http:\/\/[^\s:]+:(\d+)\/)/;
+
+export async function listen(server: Server, host?: string): Promise<number> {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen({ port: 0, host }, resolve);
+  });
+  const bound = server.address();
+  if (bound == null || typeof bound !== "object")
+    throw new Error("the server has no port");
+  return bound.port;
+}
+
+export function listeningPort(pid: number): number {
+  const ports = new Set<number>();
+  const pending = [pid];
+  for (let id = pending.pop(); id != null; id = pending.pop()) {
+    try {
+      const listed = execFileSync(
+        "lsof",
+        ["-nP", "-a", "-p", String(id), "-iTCP", "-sTCP:LISTEN", "-Fn"],
+        { encoding: "utf8" },
+      );
+      for (const [, port] of listed.matchAll(/^n.*:(\d+)$/gm))
+        ports.add(Number(port));
+    } catch {}
+    try {
+      const children = execFileSync("pgrep", ["-P", String(id)], {
+        encoding: "utf8",
+      });
+      for (const child of children.split("\n"))
+        if (child !== "") pending.push(Number(child));
+    } catch {}
+  }
+  if (ports.size !== 1)
+    throw new Error(
+      `process ${pid} listens on ${ports.size === 0 ? "no port" : [...ports].join(", ")}, not one port`,
+    );
+  return [...ports][0] ?? 0;
 }
 
 export async function isEventually(
   isDone: () => Promise<boolean> | boolean,
   timeout = 120_000,
+  {
+    hasFailed = () => false,
+    grace = 30_000,
+  }: { hasFailed?: () => boolean; grace?: number } = {},
 ): Promise<boolean> {
-  const started = Date.now();
-  while (Date.now() - started < timeout) {
+  let deadline = Date.now() + timeout;
+  let hasCut = false;
+  while (Date.now() < deadline) {
     try {
       if (await isDone()) return true;
     } catch (error) {
-      if (String(error).includes("the dev server exited")) throw error;
+      if (
+        error instanceof InfraError ||
+        String(error).includes("the dev server exited")
+      )
+        throw error;
+    }
+    if (!hasCut && hasFailed()) {
+      hasCut = true;
+      deadline = Math.min(deadline, Date.now() + grace);
     }
     await delay(250);
   }
@@ -92,7 +143,6 @@ export async function startDev(
   {
     launch = [],
     on,
-    port,
     env = {},
     command = cli,
     timeout = 900_000,
@@ -100,7 +150,6 @@ export async function startDev(
   }: {
     launch?: Array<string>;
     on?: string;
-    port?: number;
     env?: Record<string, string>;
     command?: string;
     timeout?: number;
@@ -108,6 +157,7 @@ export async function startDev(
   } = {},
 ): Promise<Dev> {
   const [platform] = launch;
+  const marks = [Date.now()];
   if (command === cli && (platform === "ios" || platform === "android"))
     execFileSync(
       process.execPath,
@@ -117,7 +167,7 @@ export async function startDev(
       ],
       { cwd: root, stdio: ["ignore", "inherit", "inherit"] },
     );
-  const chosen = port ?? (await freePort());
+  marks.push(Date.now());
   const child = spawn(
     process.execPath,
     [
@@ -126,7 +176,7 @@ export async function startDev(
       ...launch,
       ...(on == null ? [] : ["--on", on]),
       "--port",
-      String(chosen),
+      "0",
     ],
     {
       cwd: path.resolve(root, app),
@@ -136,8 +186,7 @@ export async function startDev(
   );
   const chunks: Array<string> = [];
   const output = () => chunks.join("");
-  const url = `http://localhost:${chosen}/`;
-  await new Promise<void>((resolve, reject) => {
+  const local = await new Promise<RegExpExecArray>((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error(`the dev server didn't start:\n${output()}`));
     }, timeout);
@@ -150,18 +199,15 @@ export async function startDev(
       stream.on("data", (chunk: Uint8Array) => {
         chunks.push(String(chunk));
         process.stderr.write(chunk);
-        if (!/Local:\s+http:\/\/[^\s:]+:\d+\//.test(output())) return;
+        const found = LOCAL_URL.exec(output());
+        if (found == null) return;
         clearTimeout(timer);
         child.off("exit", exited);
-        if (output().includes(`:${chosen}/`)) resolve();
-        else
-          reject(
-            new Error(
-              `the dev server didn't take port ${chosen}:\n${output()}`,
-            ),
-          );
+        resolve(found);
       });
   });
+  const [, url = "", port = "0"] = local;
+  marks.push(Date.now());
   const controller = await Controller.connect(url);
   const drive = async (
     op: Op,
@@ -172,24 +218,38 @@ export async function startDev(
       throw new Error(
         `the dev server exited with ${child.exitCode}:\n${output().slice(-2000)}`,
       );
-    return controller.drive(op, args, device);
+    const known = knownLoss();
+    if (known != null) throw known;
+    try {
+      return await controller.drive(op, args, device);
+    } catch (error) {
+      throw lossDuring(`drive ${op}`) ?? error;
+    }
   };
+  const logged = output().length;
   if (
     ready != null &&
     !(await isEventually(
       async () => (await drive("eval", [ready])) === true,
       300_000,
+      { hasFailed: () => DEVICE_ERROR.test(output().slice(logged)) },
     ))
   ) {
     controller.close();
     child.kill("SIGKILL");
-    throw new Error(
-      `the app never got ready (${ready}):\n${output().slice(-2000)}`,
+    throw (
+      lossDuring("startup") ??
+      new Error(`the app never got ready (${ready}):\n${output().slice(-2000)}`)
     );
   }
+  marks.push(Date.now());
+  const [begin = 0, installed = 0, served = 0, readied = 0] = marks;
+  process.stderr.write(
+    `startDev ${path.basename(app)}: install ${Math.round((installed - begin) / 1000)} s, server ${Math.round((served - installed) / 1000)} s, app ready ${Math.round((readied - served) / 1000)} s\n`,
+  );
   return {
     url,
-    port: chosen,
+    port: Number(port),
     child,
     output,
     drive,
@@ -202,7 +262,12 @@ export async function startDev(
         child.once("exit", () => resolve());
       });
       child.kill("SIGINT");
-      if ((await Promise.race([exited, delay(10_000, "late")])) === "late")
+      if (
+        (await Promise.race([
+          exited,
+          delay(10_000, "late", { ref: false }),
+        ])) === "late"
+      )
         child.kill("SIGKILL");
     },
   };

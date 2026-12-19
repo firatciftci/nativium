@@ -16,8 +16,8 @@ import {
   medians,
   runOnDevice,
 } from "./device-perf.ts";
+import { listen } from "./device.ts";
 
-const PORT = 5891;
 const WINDOW = 2500;
 const PERF = "/data/local/tmp/nativium-perf.data";
 
@@ -60,7 +60,7 @@ function threadTime(serial: string, pid: string): number {
   return (Number(fields[11]) + Number(fields[12])) * 10;
 }
 
-async function relay(): Promise<() => Promise<void>> {
+async function relay(): Promise<{ port: number; close: () => Promise<void> }> {
   const logger = createLogger("silent");
   const hub = new Hub(
     () => ({ channel: "start", entry: "", root: "", driver: "", globals: "" }),
@@ -73,19 +73,21 @@ async function relay(): Promise<() => Promise<void>> {
     response.end();
   });
   hub.attach(server);
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(PORT, "127.0.0.1", resolve);
-  });
-  return async () => {
-    await hub.channel.close?.();
-    await new Promise((resolve) => server.close(resolve));
+  const port = await listen(server, "127.0.0.1");
+  return {
+    port,
+    close: async () => {
+      await hub.channel.close?.();
+      await new Promise((resolve) => server.close(resolve));
+    },
   };
 }
 
-async function connect(): Promise<{ controller: Controller; target: string }> {
+async function connect(
+  port: number,
+): Promise<{ controller: Controller; target: string }> {
   const { Controller: Client } = await import("#core/dev/index");
-  const controller = await Client.connect(`http://localhost:${PORT}/`);
+  const controller = await Client.connect(`http://localhost:${port}/`);
   for (let attempt = 0; attempt < 240; attempt++) {
     const devices = await controller.devices();
     const device = devices.find(
@@ -188,7 +190,7 @@ async function run(
   return row;
 }
 
-function launch(serial: string, name: string): void {
+function launch(serial: string, name: string, port: number): void {
   const component =
     adb(serial, [
       "shell",
@@ -210,19 +212,19 @@ function launch(serial: string, name: string): void {
     component,
     "--es",
     "nativiumServer",
-    `http://localhost:${PORT}/`,
+    `http://localhost:${port}/`,
   ]);
 }
 
 async function measure(serial: string, apk: string): Promise<void> {
   const name = applicationId();
-  const close = await relay();
-  adb(serial, ["reverse", `tcp:${PORT}`, `tcp:${PORT}`]);
+  const { port, close } = await relay();
+  adb(serial, ["reverse", `tcp:${port}`, `tcp:${port}`]);
   const rows = new Map<string, Array<Map<string, number>>>();
   try {
     await install(serial, apk);
-    launch(serial, name);
-    const { controller, target } = await connect();
+    launch(serial, name, port);
+    const { controller, target } = await connect(port);
     const session: Session = {
       serial,
       name,
@@ -242,7 +244,7 @@ async function measure(serial: string, apk: string): Promise<void> {
   } finally {
     adb(serial, ["shell", "am", "force-stop", name]);
     uninstall(serial, name);
-    adb(serial, ["reverse", "--remove", `tcp:${PORT}`]);
+    adb(serial, ["reverse", "--remove", `tcp:${port}`]);
     await close();
   }
   for (const [action, each] of rows)

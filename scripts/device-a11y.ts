@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import type { AppFlow } from "#oracle/a11y-pages";
 import {
   a11yFlows,
   a11yPages,
@@ -12,7 +13,12 @@ import {
 import type { FlowReference, Reference, Snapshot } from "./a11y-snapshot.ts";
 import type { Dev } from "./device.ts";
 import { installActions, runFlow } from "./a11y-actions.ts";
-import { masked, readAppFlows, runIosAppFlow } from "./a11y-apps.ts";
+import {
+  alignReads,
+  masked,
+  readAppFlows,
+  runIosAppFlow,
+} from "./a11y-apps.ts";
 import {
   adb,
   androidEntries,
@@ -33,25 +39,32 @@ import {
   stopRunner,
 } from "./a11y-snapshot.ts";
 import { startDev } from "./device.ts";
+import { allExpectations, judge, unstableEntries } from "./expectations.ts";
+import { InfraError } from "./infra.ts";
 
 const app = path.join(root, "frameworks/lit");
 const platform = process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
 const device = platform === "ios" ? simulator() : emulator();
-const only = process.argv.slice(2);
+const isApps = process.argv.includes("--apps");
+const control = process.env.NATIVIUM_DEVICE_CONTROL;
+const isControl = control === "a11y" || control === "a11y-apps";
+const only = isControl
+  ? [isApps ? "feed" : (Object.keys(a11yPages)[0] ?? "")]
+  : process.argv.slice(2).filter((arg) => arg !== "--apps");
 const names = Object.keys(a11yPages).filter(
-  (name) => only.length === 0 || only.includes(name),
+  (name) => !isApps && (only.length === 0 || only.includes(name)),
 );
 const appNames = Object.keys(appFlows).filter(
-  (name) => only.length === 0 || only.includes(name),
+  (name) => isApps && (only.length === 0 || only.includes(name)),
 );
 const tableNames =
-  platform === "ios"
+  platform === "ios" && !isApps
     ? Object.keys(a11yTables).filter(
         (name) => only.length === 0 || only.includes(name),
       )
     : [];
 const flowNames =
-  platform === "android"
+  platform === "android" && !isApps
     ? Object.keys(a11yFlows).filter(
         (name) => only.length === 0 || only.includes(name),
       )
@@ -239,6 +252,16 @@ const accepted = new Set<string>(
     : [...CHROME_KNOWN, ...CHROME_TOLERATED],
 );
 
+const HIDDEN_TOOLBAR = /^\+[\s>]*toolbar "Toolbar"$/;
+const hidden = { toolbars: 0 };
+
+function known(lines: Array<string>): Array<string> {
+  if (platform !== "ios") return lines;
+  const rest = lines.filter((line) => !HIDDEN_TOOLBAR.test(line.trim()));
+  hidden.toolbars += lines.length - rest.length;
+  return rest;
+}
+
 let lab: Dev | undefined;
 
 async function drive(script: string, dev = lab): Promise<void> {
@@ -302,6 +325,7 @@ function show(name: string, logger = ""): string {
   document.title = ${JSON.stringify(name)};
   history.replaceState(null, "", ${JSON.stringify(`/page/${name}`)});
   document.body.innerHTML = ${JSON.stringify(page.html)};
+  ${isControl ? 'document.body.append(Object.assign(document.createElement("button"), { textContent: "planted fault" }));' : ""}
   ${logger}
   ${page.setup ?? ""}
   return "shown";
@@ -352,7 +376,10 @@ async function capture(name: string, previous: string): Promise<Array<string>> {
     await delay(1500);
     top =
       platform === "ios"
-        ? await server.snapshot(runningDevApp(device), `${name}-${attempt}`)
+        ? await server.snapshot(
+            runningDevApp(device, app),
+            `${name}-${attempt}`,
+          )
         : await dump(device, content);
     const found = content(top) ?? top;
     actual = platform === "ios" ? iosEntries(found) : androidEntries(found);
@@ -360,6 +387,52 @@ async function capture(name: string, previous: string): Promise<Array<string>> {
   if (top != null) saveRaw(`nativium-${platform}`, name, top);
   return actual;
 }
+const appReference = readAppFlows(platform);
+const expectations = allExpectations().suites["a11y-apps"]?.[platform] ?? {};
+const noted: Array<string> = [];
+
+async function settle(expression: string, dev: Dev): Promise<void> {
+  const until = Date.now() + 90_000;
+  while ((await dev.drive("eval", [expression])) !== true) {
+    if (Date.now() > until)
+      throw new Error(`the app never settled (${expression})`);
+    await delay(250);
+  }
+}
+
+async function appLines(
+  name: string,
+  flow: AppFlow,
+  folder: string,
+  dev: Dev,
+): Promise<Array<string>> {
+  const { hash } = new URL(flow.path ?? "/", "http://localhost");
+  if (hash !== "") await drive(`location.hash = ${JSON.stringify(hash)}`, dev);
+  if (flow.settled != null) await settle(flow.settled, dev);
+  if (isControl)
+    await drive(
+      'document.body.prepend(Object.assign(document.createElement("button"), { textContent: "planted fault" }))',
+      dev,
+    );
+  const actual =
+    platform === "ios"
+      ? await runIosAppFlow(
+          server,
+          runningDevApp(device, folder),
+          name,
+          flow,
+          (node) => node.type === "window",
+        )
+      : masked(flow, await runFlow(device, server, name, flow.steps));
+  const [wanted, got] = alignReads(
+    editorText(appReference?.flows[name] ?? []),
+    editorText(actual),
+  );
+  return known(
+    diff(wanted, got).filter((line) => !accepted.has(`app ${name}: ${line}`)),
+  );
+}
+
 try {
   if (isLabUsed)
     lab = await startDev(app, {
@@ -382,6 +455,7 @@ try {
     try {
       actual = await capture(name, previous);
     } catch (error) {
+      if (error instanceof InfraError) throw error;
       differences += 1;
       process.stdout.write(
         `${name}: no snapshot (${error instanceof Error ? error.message : String(error)})\n`,
@@ -392,9 +466,14 @@ try {
         process.stdout.write(`${name}: ${idleEvents(device, 4)}\n`);
     }
     previous = actual.join("\n");
-    const lines = diff(reference.pages[name] ?? [], actual).filter(
-      (line) => !accepted.has(`${name}: ${line}`),
+    const lines = known(
+      diff(reference.pages[name] ?? [], actual).filter(
+        (line) => !accepted.has(`${name}: ${line}`),
+      ),
     );
+    const planted = lines.find((line) => line.includes("planted fault"));
+    if (isControl && planted != null)
+      process.stdout.write(`control detected: ${name}: ${planted.trim()}\n`);
     differences += lines.length;
     process.stdout.write(
       `${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
@@ -425,53 +504,71 @@ try {
   for (const name of tableNames) {
     await drive(show(name));
     await delay(1500);
-    const lines = diff(tableReference[name] ?? [], tableLines(await reader()));
+    const lines = known(
+      diff(tableReference[name] ?? [], tableLines(await reader())),
+    );
     differences += lines.length;
     process.stdout.write(
       `tables ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
   }
   if (appNames.length > 0) await lab?.close();
-  const appReference = readAppFlows(platform);
-  const running: { key: string; dev?: Dev } = { key: "" };
+
+  const running: { key: string; dev: Dev | null; failure: string | null } = {
+    key: "",
+    dev: null,
+    failure: null,
+  };
   try {
     for (const name of appNames) {
       const flow = appFlows[name];
       if (flow == null) continue;
       const folder = path.join(root, flow.app);
       const key = `${flow.app} ${JSON.stringify(flow.env ?? {})}`;
+      const started = Date.now();
       if (running.key !== key) {
         await running.dev?.close();
         running.key = key;
-        running.dev = await startDev(folder, {
-          launch: [platform],
-          on: device,
-          env: flow.env ?? {},
-          ready: "true",
-          timeout: 600_000,
-        });
-        await delay(3000);
+        running.dev = null;
+        running.failure = null;
+        try {
+          running.dev = await startDev(folder, {
+            launch: [platform],
+            on: device,
+            env: flow.env ?? {},
+            ready: "true",
+            timeout: 600_000,
+          });
+          await delay(3000);
+        } catch (error) {
+          if (error instanceof InfraError) throw error;
+          running.failure = String(error).split("\n", 1)[0] ?? "";
+        }
       }
-      const { hash } = new URL(flow.path ?? "/", "http://localhost");
-      if (hash !== "")
-        await drive(`location.hash = ${JSON.stringify(hash)}`, running.dev);
-      const actual =
-        platform === "ios"
-          ? await runIosAppFlow(
-              server,
-              runningDevApp(device),
-              name,
-              flow,
-              (node) => node.type === "window",
-            )
-          : masked(flow, await runFlow(device, server, name, flow.steps));
-      const lines = diff(
-        editorText(appReference?.flows[name] ?? []),
-        editorText(actual),
-      ).filter((line) => !accepted.has(`app ${name}: ${line}`));
-      differences += lines.length;
+      const { dev } = running;
+      const ready = Date.now();
+      let lines = ["didn't start"];
+      if (dev != null)
+        try {
+          lines = await appLines(name, flow, folder, dev);
+        } catch (error) {
+          lines = [`didn't finish: ${String(error).split("\n", 1)[0] ?? ""}`];
+        }
+      const { counted, note } = judge(
+        lines,
+        expectations[name] ?? expectations["*"],
+      );
+      differences += counted.length;
+      if (note !== "") noted.push(`app ${name}: ${note}`);
+      const planted = lines.find((line) => line.includes("planted fault"));
+      if (isControl && planted != null)
+        process.stdout.write(
+          `control detected: app ${name}: ${planted.trim()}\n`,
+        );
+      const verdict =
+        lines.length === 0 ? "matches" : `${lines.length} differences`;
       process.stdout.write(
-        `app ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
+        `app ${name}: ${verdict}${note === "" ? "" : `, ${note}`}${dev == null ? ` (${running.failure ?? "no dev server"})` : ""} (start ${Math.round((ready - started) / 1000)} s, flow ${Math.round((Date.now() - ready) / 1000)} s)\n${[...lines, ...counted.filter((line) => !lines.includes(line))].map((line) => `  ${line}\n`).join("")}`,
       );
     }
   } finally {
@@ -482,6 +579,17 @@ try {
   server.close();
   await lab?.close();
 }
+if (platform === "ios")
+  process.stdout.write(
+    hidden.toolbars > 0
+      ? `known: ${hidden.toolbars} extra toolbar "Toolbar" lines from the hidden UIToolbar (ui/hidden-toolbar-a11y)\n`
+      : `the known hidden toolbar difference (ui/hidden-toolbar-a11y) no longer appears: remove HIDDEN_TOOLBAR from scripts/device-a11y.ts\n`,
+  );
+for (const line of noted) process.stdout.write(`${line}\n`);
+if (isApps)
+  for (const line of unstableEntries(allExpectations()))
+    if (line.startsWith(`a11y-apps unstable on ${platform}: `))
+      process.stdout.write(`${line}\n`);
 process.stdout.write(
   `${names.length} pages against ${reference.browser} on ${reference.os}, ${differences} differences\n`,
 );

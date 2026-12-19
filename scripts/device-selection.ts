@@ -19,6 +19,7 @@ import {
   startDev,
   target,
 } from "./device.ts";
+import { expectations } from "./expectations.ts";
 import { simctl } from "./simctl.ts";
 import { compareStructure, measureStructure } from "./text-structure.ts";
 
@@ -47,6 +48,7 @@ if (serial == null && udid == null)
     "run this under heavy.ts with --device so that ANDROID_SERIAL or SN_SIMULATOR_UDID names the device",
   );
 const platform = serial == null ? "ios" : "android";
+const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "selection";
 const CHROME = "com.android.chrome";
 const AREA: [number, number] = [340, 330];
 const STEPS: Array<Step> = [
@@ -384,7 +386,11 @@ async function native(): Promise<Array<Capture>> {
     )
       throw new Error("the lab never ran the selection setup");
     await delay(2000);
-    await drive(dev, "eval", SELECT);
+    await drive(
+      dev,
+      "eval",
+      isControl ? SELECT.replace("firstChild, 7)", "firstChild, 1)") : SELECT,
+    );
     const out: Array<Capture> = [];
     let at = { page: [0, 0], box: [0, 0] };
     for (const step of STEPS) {
@@ -463,7 +469,8 @@ try {
 }
 
 const browser = await chromium.launch();
-let isFailed = false;
+const known = expectations("selection", platform);
+let failures = 0;
 try {
   const page = await browser.newPage();
   for (const [index, step] of STEPS.entries()) {
@@ -482,16 +489,31 @@ try {
     const { expected: theirGlyphs, actual: myGlyphs } = result.glyphs;
     const ratio = theirGlyphs === 0 ? 1 : myGlyphs / theirGlyphs;
     const text = compareStructure(got.structure, want.structure);
-    const isOk =
-      moved <= 1 && result.wrong <= result.total * 0.01 && text.length === 0;
-    if (!isOk) isFailed = true;
+    const lines = [
+      ...(moved > 1 ? ["drift over 1px"] : []),
+      ...(result.wrong > result.total * 0.01
+        ? ["highlight differs in over 1% of pixels"]
+        : []),
+      ...text,
+    ];
+    const counted = known.judge(step.name, lines);
+    failures += counted.length;
+    if (isControl && counted.length > 0)
+      process.stdout.write(
+        `control detected: ${step.name}: ${counted[0] ?? ""}\n`,
+      );
     process.stdout.write(
-      `${step.name}: ${isOk ? "ok" : "DIFFERS"}; ${mine.length}/${theirs.length} rects, drift ${moved.toFixed(2)}px; ${result.wrong} wrong of ${result.total} highlight pixels; selected glyph ink ${ratio.toFixed(2)}x; ${text.length} text structure differences (${saved}-*.png)\n`,
+      `${step.name}: ${lines.length === 0 ? "ok" : "DIFFERS"}; ${mine.length}/${theirs.length} rects, drift ${moved.toFixed(2)}px; ${result.wrong} wrong of ${result.total} highlight pixels; selected glyph ink ${ratio.toFixed(2)}x; ${text.length} text structure differences (${saved}-*.png)\n`,
     );
-    for (const line of text.slice(0, 8)) process.stdout.write(`  ${line}\n`);
+    for (const line of [
+      ...lines.slice(0, 8),
+      ...counted.filter((line) => !lines.includes(line)),
+    ])
+      process.stdout.write(`  ${line}\n`);
   }
+  for (const line of known.noted) process.stdout.write(`${line}\n`);
   process.stdout.write(`native against ${reference} at ${actual[0]?.dpr}x\n`);
 } finally {
   await browser.close();
 }
-if (isFailed) process.exitCode = 1;
+process.exitCode = failures > 0 ? 1 : 0;

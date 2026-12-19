@@ -15,8 +15,9 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { adb, adbPath, avdSerial, devices } from "./adb.ts";
+import { adb, adbPath, announceEmulator, avdSerial, devices } from "./adb.ts";
 import { heavyCapacity } from "./scheduler/shared.ts";
+import { InfraError } from "./infra.ts";
 import {
   cloneSimulator,
   discardSimulator,
@@ -24,6 +25,7 @@ import {
   simctl,
   sweepClones,
 } from "./simctl.ts";
+import { differences, toolchain } from "./toolchain.ts";
 
 type Holder = {
   pid: number;
@@ -53,10 +55,20 @@ if (
 
 const isRemote = process.env.SN_HEAVY_REMOTE === "1";
 const PROTOCOL = 3;
+const SSH = [
+  "-o",
+  "ServerAliveInterval=15",
+  "-o",
+  "ServerAliveCountMax=4",
+  "-o",
+  "ConnectTimeout=10",
+];
 const DEVICE_BUDGETS = { android: 4000, ios: 2500 };
 const DEVICES_AT_ONCE = 2;
 const MINIMUM_LEVEL = 40;
 const STALE_MINUTES = 30;
+const WAIT_SECONDS = Number(process.env.SN_HEAVY_WAIT_SECONDS ?? 1800);
+const RUN_SECONDS = Number(process.env.SN_HEAVY_RUN_SECONDS ?? 7200);
 const BOOT_SECONDS = 300;
 const cache = path.join(os.homedir(), ".cache", "nativium");
 const holders = path.join(cache, "heavy");
@@ -244,7 +256,9 @@ function didRaise(holder: string, budget: number): boolean {
 async function raise(holder: string, budget: number): Promise<void> {
   let isWaiting = false;
   const waiting = { started: Date.now() };
+  const until = Date.now() + WAIT_SECONDS * 1000;
   while (Number(readText(holder)) < budget && !didRaise(holder, budget)) {
+    if (Date.now() > until) throw waitedTooLong(`a budget of ${budget} MB`);
     if (!isWaiting) {
       journal("wait-raise", budget);
       console.warn(
@@ -292,6 +306,28 @@ function waited({ started }: { started: number }): string {
   return `waited=${Math.round((Date.now() - started) / 1000)}`;
 }
 
+function describe(pid: number, since: number | undefined): string {
+  const minutes =
+    since == null ? "?" : String(Math.floor((Date.now() - since) / 60_000));
+  const command = output("ps", ["-o", "command=", "-p", String(pid)]).trim();
+  return `pid ${pid}${where(pid)}, ${minutes} min: ${command}`;
+}
+
+function holdersNow(): string {
+  return liveHolders()
+    .map(
+      ({ pid, budget }) =>
+        `${budget} MB by ${describe(pid, statSync(path.join(holders, String(pid)), { throwIfNoEntry: false })?.mtimeMs)}`,
+    )
+    .join("; ");
+}
+
+function waitedTooLong(what: string): InfraError {
+  return new InfraError(
+    `heavy: waited ${Math.round(WAIT_SECONDS / 60)} minutes for ${what}; held now: ${holdersNow()}. A device run stops itself after ${Math.round(RUN_SECONDS / 60)} minutes; stop a hung holder only if it is yours`,
+  );
+}
+
 function reportStale(reported: Set<number>): void {
   for (const { pid, budget } of liveHolders()) {
     const since = statSync(path.join(holders, String(pid)), {
@@ -316,7 +352,12 @@ async function acquire(budget: number, platform: string): Promise<string> {
   let isWaiting = false;
   const reported = new Set<number>();
   const waiting = { started: Date.now() };
+  const until = Date.now() + WAIT_SECONDS * 1000;
   while (!didAdmit(budget, ticket, platform)) {
+    if (Date.now() > until)
+      throw waitedTooLong(
+        `${budget} MB${platform === "" ? "" : ` and a ${platform} device slot`}`,
+      );
     if (!isWaiting) {
       journal("wait", budget);
       const slot =
@@ -356,7 +397,14 @@ async function lease(name: string): Promise<string> {
   mkdirSync(leases, { recursive: true });
   const file = path.join(leases, name);
   let isWaiting = false;
+  const until = Date.now() + WAIT_SECONDS * 1000;
   while (!didLease(file)) {
+    if (Date.now() > until) {
+      const [, owner = "0", at] = readText(file).split(/\s+/, 3);
+      throw new InfraError(
+        `heavy: ${name} is still leased after ${Math.round(WAIT_SECONDS / 60)} minutes by ${describe(Number(owner), at == null ? undefined : Date.parse(at))}. A device run stops itself after ${Math.round(RUN_SECONDS / 60)} minutes; stop it only if it is yours`,
+      );
+    }
     if (!isWaiting) {
       console.warn(
         `heavy: waiting for the lease on ${name}, which "${readText(file)}" holds (${file})`,
@@ -406,7 +454,7 @@ function bootSimulator(udid: string): void {
     simctl(["bootstatus", udid, "-b"], BOOT_SECONDS);
   } catch {}
   if (!isSimulatorBooted(udid))
-    throw new Error(
+    throw new InfraError(
       `heavy: simulator ${udid} did not boot in ${BOOT_SECONDS} s`,
     );
 }
@@ -524,33 +572,50 @@ function tunnelHost(port: number): string | undefined {
   return words[0]?.endsWith("/ssh") === true ? words.at(-1) : undefined;
 }
 
+function checkTunnel(
+  name: string,
+  host: string,
+  port: number | undefined,
+): void {
+  if (port == null) return;
+  const via = tunnelHost(port);
+  if (via == null)
+    throw new InfraError(
+      `heavy: nothing forwards ${name}'s port ${port} from ${host}; the adb tunnel (launchd job dev.nativium.karger-tunnel) is down`,
+    );
+  if (via !== host)
+    throw new Error(
+      `heavy: ${name}'s port ${port} is forwarded to ${via}, but emulators.json names ${host}`,
+    );
+}
+
 async function bootRemote(name: string, serial: string): Promise<void> {
   if (remote == null) return;
   const { host, start, stop, wait } = remote;
   const port = remote.ports[name];
-  const via = port == null ? undefined : tunnelHost(port);
-  if (via != null && via !== host)
-    throw new Error(
-      `heavy: ${name}'s port ${port} is forwarded to ${via}, but emulators.json names ${host}`,
-    );
+  checkTunnel(name, host, port);
   if (wait != null) {
-    let isSaid = false;
+    const until = Date.now() + 1_800_000;
+    if (isBusy(wait))
+      console.warn(`heavy: ${host} is busy, waiting to boot ${name}`);
     while (isBusy(wait)) {
-      if (!isSaid)
-        console.warn(`heavy: ${host} is busy, waiting to boot ${name}`);
-      isSaid = true;
+      if (Date.now() > until)
+        throw new InfraError(
+          `heavy: ${host} stayed busy for 30 minutes, so ${name} was not booted`,
+        );
       await delay(10_000);
     }
   }
   if (isBooted(serial)) return;
   process.on("exit", () => {
-    output("ssh", [host, stop.split("{name}").join(name)]);
+    output("ssh", [...SSH, host, stop.split("{name}").join(name)]);
   });
-  output("ssh", [host, start.split("{name}").join(name)]);
+  output("ssh", [...SSH, host, start.split("{name}").join(name)]);
   const deadline = Date.now() + 300_000;
   while (!isBooted(serial)) {
+    if (port != null) await announceEmulator(port);
     if (Date.now() > deadline)
-      throw new Error(`heavy: ${name} did not boot on ${remote.host}`);
+      throw new InfraError(`heavy: ${name} did not boot on ${remote.host}`);
     await delay(2000);
   }
 }
@@ -640,6 +705,7 @@ function readSimulatorHost(): {
 async function runOn(simulatorHost: {
   host: string;
   run: Array<string>;
+  devices: Array<string>;
 }): Promise<void> {
   const results = path.join(
     cache,
@@ -656,7 +722,9 @@ async function runOn(simulatorHost: {
         .filter(
           ([name]) =>
             /^(?:SN|NATIVIUM)_/.test(name) &&
-            !name.startsWith("SN_HEAVY_") &&
+            (!name.startsWith("SN_HEAVY_") ||
+              name === "SN_HEAVY_RUN_SECONDS" ||
+              name === "SN_HEAVY_WAIT_SECONDS") &&
             !name.startsWith("NATIVIUM_TEST_") &&
             name !== "NATIVIUM_IOS_HERE",
         )
@@ -667,7 +735,17 @@ async function runOn(simulatorHost: {
       "scripts/heavy.ts",
       ...process.argv.slice(2),
     ],
-    { stdio: ["ignore", "inherit", "inherit"], detached: true },
+    {
+      stdio: ["ignore", "inherit", "inherit"],
+      detached: true,
+      env: {
+        ...process.env,
+        ...((deviceName !== simulatorHost.devices[0] ||
+          (process.env.SN_SLOT ?? "0") !== "0") && {
+          KARGER_NAME: `${path.basename(process.cwd())}-${deviceName}-${process.env.SN_SLOT ?? "0"}`,
+        }),
+      },
+    },
   );
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => {
@@ -685,10 +763,16 @@ async function runOn(simulatorHost: {
   try {
     execFileSync(
       "rsync",
-      ["-a", `${simulatorHost.host}:${results}/`, `${results}/`],
+      [
+        "-a",
+        "-e",
+        `ssh ${SSH.join(" ")}`,
+        `${simulatorHost.host}:${results}/`,
+        `${results}/`,
+      ],
       { stdio: "ignore", timeout: 300_000 },
     );
-    execFileSync("ssh", [simulatorHost.host, "rm", "-rf", results], {
+    execFileSync("ssh", [...SSH, simulatorHost.host, "rm", "-rf", results], {
       stdio: "ignore",
       timeout: 60_000,
     });
@@ -700,12 +784,65 @@ async function runOn(simulatorHost: {
       `heavy: ran on ${simulatorHost.host}; nothing came back from ${results}`,
     );
   }
+  if (code === 255)
+    throw new InfraError(
+      `heavy: the connection to ${simulatorHost.host} failed (ssh exited 255)`,
+    );
   process.exitCode = code;
 }
 
 const childStdio: StdioOptions = isRemote
   ? ["ignore", "inherit", "inherit"]
   : "inherit";
+
+function stopWhenOverdue(child: ChildProcess): () => boolean {
+  let isOverdue = false;
+  if (deviceName == null) return () => isOverdue;
+  const kill = (signal: NodeJS.Signals): void => {
+    try {
+      process.kill(-(child.pid ?? 0), signal);
+    } catch {}
+  };
+  const overdue = setTimeout(() => {
+    isOverdue = true;
+    console.warn(
+      `InfraError: heavy: the run on ${deviceName} went over ${Math.round(RUN_SECONDS / 60)} minutes and was stopped`,
+    );
+    kill("SIGTERM");
+    setTimeout(kill, 30_000, "SIGKILL").unref();
+  }, RUN_SECONDS * 1000);
+  child.on("exit", () => clearTimeout(overdue));
+  return () => isOverdue;
+}
+
+async function admit(device: Device | undefined): Promise<string | undefined> {
+  const budget = Number(options.get("mem") ?? defaultBudget(device));
+  if (!Number.isSafeInteger(budget))
+    throw new TypeError("heavy: --mem takes a whole number of megabytes");
+  if (process.env.SN_HEAVY_LOCK !== "held") {
+    const admitted = await acquire(budget, device?.platform ?? "");
+    owned.push(admitted, `${admitted}.protocol`, `${admitted}.device`);
+    return admitted;
+  }
+  const holder = process.env.SN_HEAVY_HOLDER;
+  if (holder != null && options.has("mem")) await raise(holder, budget);
+  return holder;
+}
+
+async function checkToolchain(
+  device: Device | undefined,
+  udid: string | undefined,
+): Promise<Record<string, string> | undefined> {
+  if (deviceName == null || device == null) return undefined;
+  const found = await toolchain({
+    ...process.env,
+    ...device.env,
+    ...(udid != null && { SN_SIMULATOR_UDID: udid }),
+  });
+  for (const line of differences(deviceName, found))
+    console.warn(`heavy: ${deviceName}: ${line}`);
+  return found;
+}
 
 async function run(): Promise<void> {
   const device = deviceName == null ? undefined : resolveDevice(deviceName);
@@ -714,15 +851,9 @@ async function run(): Promise<void> {
       ? undefined
       : await lease(deviceName);
   if (leased != null) owned.push(leased);
-  const budget = Number(options.get("mem") ?? defaultBudget(device));
-  if (!Number.isSafeInteger(budget))
-    throw new TypeError("heavy: --mem takes a whole number of megabytes");
-  let holder = process.env.SN_HEAVY_HOLDER;
-  if (process.env.SN_HEAVY_LOCK !== "held") {
-    holder = await acquire(budget, device?.platform ?? "");
-    owned.push(holder, `${holder}.protocol`, `${holder}.device`);
-  } else if (holder != null && options.has("mem")) await raise(holder, budget);
+  const holder = await admit(device);
   const { udid, serial, isBootedFirst } = await prepare(device);
+  const found = await checkToolchain(device, udid);
   const child = spawn(command ?? "", args, {
     stdio: childStdio,
     detached: true,
@@ -735,6 +866,7 @@ async function run(): Promise<void> {
       }),
       SN_HEAVY_LOCK: "held",
       SN_HEAVY_REMOTE: undefined,
+      ...(found != null && { SN_TOOLCHAIN: JSON.stringify(found) }),
       ...(holder != null && { SN_HEAVY_HOLDER: holder }),
       NODE_OPTIONS:
         `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
@@ -743,9 +875,10 @@ async function run(): Promise<void> {
   hold(child, leased);
   if (udid != null && child.pid != null) holdClone(udid, child.pid);
   let isRunning = true;
+  const isOverdue = stopWhenOverdue(child);
   child.on("exit", (code, signal) => {
     isRunning = false;
-    process.exitCode = code ?? (signal == null ? 1 : 128);
+    process.exitCode = isOverdue() ? 2 : (code ?? (signal == null ? 1 : 128));
   });
   if (serial != null && !isBootedFirst)
     await prepareAndroidOnBoot(serial, () => isRunning);
@@ -762,6 +895,13 @@ try {
     await runOn(simulatorHost);
   else await run();
 } catch (error) {
-  console.warn(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
+  const isInfra = error instanceof InfraError;
+  console.warn(
+    isInfra
+      ? `InfraError: ${error.message}`
+      : error instanceof Error
+        ? error.message
+        : String(error),
+  );
+  process.exitCode = isInfra ? 2 : 1;
 }

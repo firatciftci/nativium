@@ -1,5 +1,4 @@
 import type { ChildProcess } from "node:child_process";
-import { DEV_APP } from "nativium/internal/hosts";
 import { sourceStamp } from "nativium/internal/stamp";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -9,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import type { Controller, Device } from "#core/dev/index";
 import type { Result } from "#corpus/probe";
+import { devAppId } from "#cli/build";
 import { phone, PHONE_ARGS } from "#oracle/phone";
 import { adb, emulator } from "./adb.ts";
 import { simctl } from "./simctl.ts";
@@ -69,7 +69,10 @@ async function stop(child: ChildProcess): Promise<void> {
   if (child.exitCode != null) return;
   const exited = new Promise((resolve) => child.once("exit", resolve));
   child.kill("SIGINT");
-  const outcome = await Promise.race([exited, delay(10_000, "timeout")]);
+  const outcome = await Promise.race([
+    exited,
+    delay(10_000, "timeout", { ref: false }),
+  ]);
   if (outcome === "timeout") child.kill("SIGKILL");
 }
 
@@ -85,7 +88,7 @@ function timedOut(name: string, ms: number): Result {
 
 async function inChromium(names: Array<string>): Promise<Array<Result>> {
   const server = await start(
-    [VITE, "--port", "5390", "--strictPort"],
+    [VITE, "--port", "0"],
     /Local:\s+(http:\/\/\S+)/,
     "chromium-server.log",
   );
@@ -270,7 +273,7 @@ function deviceStamp(
       const container = simctl([
         "get_app_container",
         udid,
-        DEV_APP,
+        devAppId(app, "ios"),
         "app",
       ]).trim();
       return execFileSync(
@@ -284,7 +287,12 @@ function deviceStamp(
         { encoding: "utf8" },
       ).trim();
     }
-    const dump = adb(serial, ["shell", "dumpsys", "package", DEV_APP]);
+    const dump = adb(serial, [
+      "shell",
+      "dumpsys",
+      "package",
+      devAppId(app, "android"),
+    ]);
     return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
   } catch {
     return "";
@@ -316,7 +324,7 @@ async function onDevice(
       { stdio: "inherit" },
     );
   const server = await start(
-    [CLI, "dev", platform, "--on", device, "--port", "5391"],
+    [CLI, "dev", platform, "--on", device, "--port", "0"],
     /Local:\s+(http:\/\/\S+)/,
     `${platform}-server.log`,
   );
@@ -324,14 +332,14 @@ async function onDevice(
     return await inNative(server.url, platform, names);
   } finally {
     await stop(server.child);
-    if (platform === "ios") simctl(["terminate", udid, DEV_APP]);
-    else adb(serial, ["shell", "am", "force-stop", DEV_APP]);
+    if (platform === "ios") simctl(["terminate", udid, devAppId(app, "ios")]);
+    else adb(serial, ["shell", "am", "force-stop", devAppId(app, "android")]);
   }
 }
 
 async function inHeadless(names: Array<string>): Promise<Array<Result>> {
   const server = await start(
-    [CLI, "dev", "headless", "--port", "5392"],
+    [CLI, "dev", "headless", "--port", "0"],
     /Local:\s+(http:\/\/\S+)/,
     "headless-server.log",
   );

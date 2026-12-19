@@ -434,6 +434,24 @@ it("waits for a named device that connects after the request", async () => {
   expect(await answer).toBe(2);
 });
 
+it("drives a device's only window by the device name, and asks for one when it has several", async () => {
+  const only = new HeadlessHost(url, { name: "lab 12" });
+  onTestFinished(() => {
+    only.close();
+  });
+  await only.start();
+  expect(await drive("eval", ["1 + 1"], "lab")).toBe(2);
+  const other = new HeadlessHost(url, { name: "lab 13" });
+  onTestFinished(() => {
+    other.close();
+  });
+  await other.start();
+  await expect(drive("eval", ["1 + 1"], "lab")).rejects.toThrow(
+    "more than one device",
+  );
+  expect(await drive("eval", ["2 + 2"], "lab 13")).toBe(4);
+});
+
 it("fails the requests of a device that disconnects", async () => {
   const pending = expect(
     drive(

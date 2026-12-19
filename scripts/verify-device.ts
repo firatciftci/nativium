@@ -59,7 +59,6 @@ const platform: Platform = platformArgument;
 const repo = path.resolve(import.meta.dirname, "..");
 const TEAM = process.env.NATIVIUM_TEAM ?? "55PN4MC8Q6";
 const APPS = ["counter", "todo", "feed", "corpus"];
-const PORT = platform === "ios" ? 5395 : 5396;
 const simulator = process.env.SN_SIMULATOR_UDID;
 const sdk =
   process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk");
@@ -260,14 +259,14 @@ function hostAddress(): string {
   throw new Error("this Mac has no network address the iPhone can reach");
 }
 
-async function build(root: string): Promise<string> {
+async function build(root: string, origin: string | null): Promise<string> {
   process.chdir(root);
   try {
     const bundled = await catchingRejections(async () =>
       bundleApp(root, {
         hasDriver: true,
         platform: platform === "android" ? "android" : "ios",
-        ...(options.origin != null && { origin: options.origin }),
+        ...(origin != null && { origin }),
       }),
     );
     const app = isPhone ? { ...bundled, id: "dev.nativium.verify" } : bundled;
@@ -646,17 +645,13 @@ async function routeChange(session: Session): Promise<Route | null> {
 async function startHub(
   root: string,
   name: string,
-): Promise<{ server: ViteDevServer; port: number }> {
+): Promise<{ server: ViteDevServer; port: number; origin: string | null }> {
   process.chdir(root);
   try {
     const server = await createServer({
       root,
       mode: "development",
-      server: {
-        host: isPhone ? true : "localhost",
-        port: PORT,
-        strictPort: true,
-      },
+      server: { host: isPhone ? true : "localhost", port: 0 },
     });
     const origin =
       options.origin ?? nativeApi(server.config.plugins)?.app.origin;
@@ -669,9 +664,17 @@ async function startHub(
       say(
         `  ${name}'s origin is ${origin}, which the iPhone can't reach; its requests to the origin will fail`,
       );
-    const port = isLocal ? Number(url.port) : PORT;
-    await server.listen(port);
-    return { server, port };
+    await server.listen();
+    const bound = server.httpServer?.address();
+    if (bound == null || typeof bound !== "object")
+      throw new Error("the dev server has no port");
+    return {
+      server,
+      port: bound.port,
+      origin: isLocal
+        ? `${url.protocol}//${url.hostname}:${bound.port}`
+        : (options.origin ?? null),
+    };
   } finally {
     process.chdir(repo);
   }
@@ -858,9 +861,17 @@ async function verify(app: string): Promise<Report> {
   pin.seen.clear();
   failures.push(...peerSkew(root));
   if (failures.length > 0) return report;
+  let hubServer: { server: ViteDevServer; port: number; origin: string | null };
+  try {
+    hubServer = await startHub(root, name);
+  } catch (error) {
+    failures.push(`the dev server didn't start: ${messageOf(error)}`);
+    return report;
+  }
+  const { server, port, origin } = hubServer;
   let id: string;
   try {
-    id = install(await build(root));
+    id = install(await build(root, origin));
   } catch (error) {
     failures.push(
       `build or install failed: ${messageOf(error)
@@ -870,17 +881,9 @@ async function verify(app: string): Promise<Report> {
         .join("\n       ")}`,
       ...foreignPackages(),
     );
+    await server.close();
     return report;
   }
-  let hubServer: { server: ViteDevServer; port: number };
-  try {
-    hubServer = await startHub(root, name);
-  } catch (error) {
-    stopApp(id);
-    failures.push(`the dev server didn't start: ${messageOf(error)}`);
-    return report;
-  }
-  const { server, port } = hubServer;
   failures.push(...foreignPackages());
   if (failures.length > 0) {
     stopApp(id);

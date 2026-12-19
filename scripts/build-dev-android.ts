@@ -1,5 +1,8 @@
 import { buildAndroidDevApp } from "nativium/internal/android";
 import { devShell } from "nativium/internal/build";
+import { DEV_ENGINE, devEngine } from "nativium/internal/engine";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
@@ -40,5 +43,44 @@ if (serial == null)
     "name the emulator with --device, or run this under heavy.ts --device",
   );
 const abi = adb(serial, ["shell", "getprop", "ro.product.cpu.abi"]).trim();
-const apk = await buildAndroidDevApp(await devShell(root, "android"), [abi]);
-adb(serial, ["install", "-r", apk], { stdio: "inherit" });
+const shell = await devShell(root, "android");
+const engines = path.join(
+  root,
+  ".nativium",
+  "dev-android",
+  "app",
+  "src",
+  "engine",
+);
+await devEngine(engines);
+const engine = path.join(engines, DEV_ENGINE);
+const sum = createHash("sha256")
+  .update(JSON.stringify({ ...shell, root: null, abi }))
+  .update(readFileSync(engine))
+  .digest("hex");
+const shared = path.join(
+  import.meta.dirname,
+  "..",
+  ".nativium",
+  "dev-android-shared",
+  `${sum.slice(0, 16)}.apk`,
+);
+let apk = shared;
+if (shell.stamp == null || !existsSync(shared)) {
+  apk = await buildAndroidDevApp(shell, [abi]);
+  mkdirSync(path.dirname(shared), { recursive: true });
+  copyFileSync(apk, shared);
+}
+const marker = `/data/local/tmp/nativium-dev-apk-${shell.id}`;
+const isInstalled = adb(serial, [
+  "shell",
+  `cat ${marker} 2>/dev/null; pm path ${shell.id} 2>/dev/null; true`,
+])
+  .split("\n")
+  .map((line) => line.trim())
+  .join(" ")
+  .startsWith(`${sum} package:`);
+if (!isInstalled) {
+  adb(serial, ["install", "-r", apk], { stdio: "inherit" });
+  adb(serial, ["shell", `echo ${sum} > ${marker}`]);
+}

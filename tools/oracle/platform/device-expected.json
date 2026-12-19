@@ -1,0 +1,391 @@
+{
+  "items": [
+    "css/ios-line-height-rounding",
+    "threads/ios-typing-loss",
+    "ui/android-color-input-a11y",
+    "ui/android-dialog-twin-a11y",
+    "ui/android-file-input-a11y",
+    "ui/android-menu-twin-a11y",
+    "ui/android-navigation-bar-twin-a11y",
+    "ui/android-picker-confirm-label",
+    "ui/hidden-toolbar-a11y",
+    "ui/ios-details-summary-a11y",
+    "ui/ios-dialog-twin-a11y",
+    "ui/ios-file-input-a11y",
+    "ui/ios-navigation-bar-main",
+    "ui/ios-picker-accessory-toolbar",
+    "ui/ios-selection-highlight",
+    "ui/ios-switch-label-a11y",
+    "ui/lab-a11y-nondeterministic"
+  ],
+  "suites": {
+    "a11y-apps": {
+      "android": {
+        "lab": {
+          "item": "ui/lab-a11y-nondeterministic",
+          "bug": "the Sort by select's selected option is an unnamed View where Chrome names it Newest",
+          "differences": ["+   > View \"\"", "-   > View \"Newest\" [selected]"]
+        }
+      },
+      "ios": {
+        "*": {
+          "item": "threads/ios-typing-loss",
+          "bug": "typed characters are lost under load, a different set each time",
+          "unstable": {
+            "rate": "3 of 16 typing flows in one run",
+            "seen": "2026-12-18",
+            "typed": ["Ada", "Ferry times"],
+            "elements": [
+              "textField \"\" value=\"{typed}\"",
+              "textField \"Name\" value=\"{typed}\"",
+              "textView \"Edit note\" value=\"{typed}\"",
+              "staticText \"Hello, {typed}\"",
+              "staticText \"{typed}\""
+            ]
+          }
+        }
+      }
+    },
+    "selection": {
+      "ios": {
+        "selected": {
+          "item": "ui/ios-selection-highlight",
+          "bug": "the selection highlight on iOS differs from Chromium's in about 40% of its pixels",
+          "differences": ["highlight differs in over 1% of pixels"]
+        },
+        "page down": {
+          "item": "ui/ios-selection-highlight",
+          "bug": "the selection highlight on iOS differs from Chromium's in about 40% of its pixels",
+          "differences": ["highlight differs in over 1% of pixels"]
+        },
+        "page right": {
+          "item": "ui/ios-selection-highlight",
+          "bug": "the selection highlight on iOS differs from Chromium's in about 40% of its pixels",
+          "differences": ["highlight differs in over 1% of pixels"]
+        },
+        "box down": {
+          "item": "ui/ios-selection-highlight",
+          "bug": "the selection highlight on iOS differs from Chromium's in about 40% of its pixels",
+          "differences": ["highlight differs in over 1% of pixels"]
+        },
+        "box right": {
+          "item": "ui/ios-selection-highlight",
+          "bug": "the selection highlight on iOS differs from Chromium's in about 40% of its pixels",
+          "differences": ["highlight differs in over 1% of pixels"]
+        }
+      }
+    },
+    "text": {
+      "ios": {
+        "structures": {
+          "item": "css/ios-line-height-rounding",
+          "bug": "line boxes on iOS round a fractional line height (17px at 1.4 is 23.8px) down to whole points, so baselines and line tops drift from Safari's",
+          "differences": [
+            "font: 17px/1.4 sans-serif; width: 230px: block 0: baseline 63.34, Chromium (vertical metrics: Safari) 65.58",
+            "font: 17px/1.4 sans-serif; width: 230px: block 0 line 4: [0.00, 24.34, 224.38, 20.00], Chromium (vertical metrics: Safari) [0.00, 25.70, 224.39, 20.00]",
+            "font: 17px/1.4 sans-serif; width: 230px: block 0 line 5: [0.00, 47.34, 42.52, 20.00], Chromium (vertical metrics: Safari) [0.00, 49.49, 42.53, 20.00]",
+            "font: 17px/1.4 sans-serif; width: 230px: block 0 line 6: [42.52, 47.34, 19.84, 20.00], Chromium (vertical metrics: Safari) [42.53, 49.49, 19.84, 20.00]",
+            "font: 17px/1.4 sans-serif; width: 230px: block 0 line 7: [42.52, 47.34, 19.84, 20.00], Chromium (vertical metrics: Safari) [42.53, 49.49, 19.84, 20.00]",
+            "font: 17px/1.4 sans-serif; width: 230px: block 0 line 8: [62.36, 47.34, 47.88, 20.00], Chromium (vertical metrics: Safari) [62.38, 49.49, 47.89, 20.00]",
+            "font: 17px/1.4 \"Times New Roman\", serif; width: 230px: block 0: baseline 63.00, Chromium (vertical metrics: Safari) 65.22",
+            "font: 17px/1.4 \"Times New Roman\", serif; width: 230px: block 0 line 4: [0.00, 25.00, 217.91, 19.00], Chromium (vertical metrics: Safari) [0.00, 26.28, 217.91, 18.83]",
+            "font: 17px/1.4 \"Times New Roman\", serif; width: 230px: block 0 line 5: [0.00, 48.00, 25.96, 19.00], Chromium (vertical metrics: Safari) [0.00, 50.08, 25.97, 18.83]",
+            "font: 17px/1.4 \"Times New Roman\", serif; width: 230px: block 0 line 6: [25.96, 48.00, 19.84, 19.00], Chromium (vertical metrics: Safari) [25.97, 50.08, 19.84, 18.83]",
+            "font: 17px/1.4 \"Times New Roman\", serif; width: 230px: block 0 line 7: [25.96, 48.00, 19.84, 19.00], Chromium (vertical metrics: Safari) [25.97, 50.08, 19.84, 18.83]",
+            "font: 17px/1.4 \"Times New Roman\", serif; width: 230px: block 0 line 8: [45.80, 48.00, 43.27, 19.00], Chromium (vertical metrics: Safari) [45.81, 50.08, 43.27, 18.83]",
+            "font: 17px/1.4 monospace; width: 230px: block 0: baseline 86.34, Chromium (vertical metrics: Safari) 89.09",
+            "font: 17px/1.4 monospace; width: 230px: block 0 line 4: [0.00, 24.34, 204.04, 20.00], Chromium (vertical metrics: Safari) [0.00, 25.70, 204.05, 20.00]",
+            "font: 17px/1.4 monospace; width: 230px: block 0 line 5: [0.00, 47.34, 214.24, 20.00], Chromium (vertical metrics: Safari) [0.00, 49.49, 214.25, 20.00]",
+            "font: 17px/1.4 monospace; width: 230px: block 0 line 6: [0.00, 70.34, 40.81, 20.00], Chromium (vertical metrics: Safari) [0.00, 73.29, 40.81, 20.00]",
+            "font: 17px/1.4 monospace; width: 230px: block 0 line 7: [40.81, 70.34, 30.61, 20.00], Chromium (vertical metrics: Safari) [40.81, 73.29, 30.61, 20.00]",
+            "font: 17px/1.4 monospace; width: 230px: block 0 line 8: [40.81, 70.34, 30.61, 20.00], Chromium (vertical metrics: Safari) [40.81, 73.29, 30.61, 20.00]",
+            "font: 17px/1.4 monospace; width: 230px: block 0 line 9: [71.42, 70.34, 61.21, 20.00], Chromium (vertical metrics: Safari) [71.42, 73.29, 61.22, 20.00]",
+            "font: 17px/1.4 system-ui; width: 230px: block 0: baseline 63.34, Chromium (vertical metrics: Safari) 65.53",
+            "font: 17px/1.4 system-ui; width: 230px: block 0 line 4: [0.00, 24.34, 226.88, 20.00], Chromium (vertical metrics: Safari) [0.00, 25.55, 226.89, 20.29]",
+            "font: 17px/1.4 system-ui; width: 230px: block 0 line 5: [0.00, 47.34, 42.69, 20.00], Chromium (vertical metrics: Safari) [0.00, 49.35, 42.70, 20.29]",
+            "font: 17px/1.4 system-ui; width: 230px: block 0 line 6: [42.69, 47.34, 20.52, 20.00], Chromium (vertical metrics: Safari) [42.70, 49.35, 20.53, 20.29]",
+            "font: 17px/1.4 system-ui; width: 230px: block 0 line 7: [42.69, 47.34, 20.52, 20.00], Chromium (vertical metrics: Safari) [42.70, 49.35, 20.53, 20.29]",
+            "font: 17px/1.4 system-ui; width: 230px: block 0 line 8: [63.21, 47.34, 46.16, 20.00], Chromium (vertical metrics: Safari) [63.23, 49.35, 46.16, 20.29]"
+          ]
+        },
+        "blocks": {
+          "item": "css/ios-line-height-rounding",
+          "bug": "block and inline-block heights on iOS sum whole-point line heights where Safari keeps 23.8px per line",
+          "differences": [
+            "font: 17px/1.4 sans-serif, 1 lines, block height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 sans-serif, 1 lines, block offsetHeight: native 23.00, Safari 24.00",
+            "font: 17px/1.4 sans-serif, 1 lines, inline-block line height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 sans-serif, 1 lines, inline-block height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 sans-serif, 1 lines, inline-block line top: native 23.00, Safari 23.80",
+            "font: 17px/1.4 sans-serif, 2 lines, block height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 sans-serif, 2 lines, block offsetHeight: native 46.00, Safari 47.00",
+            "font: 17px/1.4 sans-serif, 2 lines, inline-block line height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 sans-serif, 2 lines, inline-block height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 sans-serif, 2 lines, inline-block line top: native 46.00, Safari 47.59",
+            "font: 17px/1.4 sans-serif, 3 lines, block height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 sans-serif, 3 lines, block offsetHeight: native 69.00, Safari 72.00",
+            "font: 17px/1.4 sans-serif, 3 lines, inline-block line height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 sans-serif, 3 lines, inline-block height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 sans-serif, 3 lines, inline-block line top: native 69.00, Safari 71.39",
+            "font: 17px/1.4 \"Times New Roman\", serif, 1 lines, block height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 \"Times New Roman\", serif, 1 lines, block offsetHeight: native 23.00, Safari 24.00",
+            "font: 17px/1.4 \"Times New Roman\", serif, 1 lines, inline-block line height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 \"Times New Roman\", serif, 1 lines, inline-block height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 \"Times New Roman\", serif, 1 lines, inline-block line top: native 23.00, Safari 23.80",
+            "font: 17px/1.4 \"Times New Roman\", serif, 2 lines, block height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 \"Times New Roman\", serif, 2 lines, block offsetHeight: native 46.00, Safari 47.00",
+            "font: 17px/1.4 \"Times New Roman\", serif, 2 lines, inline-block line height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 \"Times New Roman\", serif, 2 lines, inline-block height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 \"Times New Roman\", serif, 2 lines, inline-block line top: native 46.00, Safari 47.59",
+            "font: 17px/1.4 \"Times New Roman\", serif, 3 lines, block height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 \"Times New Roman\", serif, 3 lines, block offsetHeight: native 69.00, Safari 72.00",
+            "font: 17px/1.4 \"Times New Roman\", serif, 3 lines, inline-block line height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 \"Times New Roman\", serif, 3 lines, inline-block height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 \"Times New Roman\", serif, 3 lines, inline-block line top: native 69.00, Safari 71.39",
+            "font: 17px/1.4 monospace, 1 lines, block height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 monospace, 1 lines, block offsetHeight: native 23.00, Safari 24.00",
+            "font: 17px/1.4 monospace, 1 lines, inline-block line height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 monospace, 1 lines, inline-block height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 monospace, 1 lines, inline-block line top: native 23.00, Safari 23.80",
+            "font: 17px/1.4 monospace, 2 lines, block height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 monospace, 2 lines, block offsetHeight: native 46.00, Safari 47.00",
+            "font: 17px/1.4 monospace, 2 lines, inline-block line height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 monospace, 2 lines, inline-block height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 monospace, 2 lines, inline-block line top: native 46.00, Safari 47.59",
+            "font: 17px/1.4 monospace, 3 lines, block height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 monospace, 3 lines, block offsetHeight: native 69.00, Safari 72.00",
+            "font: 17px/1.4 monospace, 3 lines, inline-block line height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 monospace, 3 lines, inline-block height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 monospace, 3 lines, inline-block line top: native 69.00, Safari 71.39",
+            "font: 17px/1.4 system-ui, 1 lines, block height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 system-ui, 1 lines, block offsetHeight: native 23.00, Safari 24.00",
+            "font: 17px/1.4 system-ui, 1 lines, inline-block line height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 system-ui, 1 lines, inline-block height: native 23.00, Safari 23.80",
+            "font: 17px/1.4 system-ui, 1 lines, inline-block line top: native 23.00, Safari 23.80",
+            "font: 17px/1.4 system-ui, 2 lines, block height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 system-ui, 2 lines, block offsetHeight: native 46.00, Safari 47.00",
+            "font: 17px/1.4 system-ui, 2 lines, inline-block line height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 system-ui, 2 lines, inline-block height: native 46.00, Safari 47.59",
+            "font: 17px/1.4 system-ui, 2 lines, inline-block line top: native 46.00, Safari 47.59",
+            "font: 17px/1.4 system-ui, 3 lines, block height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 system-ui, 3 lines, block offsetHeight: native 69.00, Safari 72.00",
+            "font: 17px/1.4 system-ui, 3 lines, inline-block line height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 system-ui, 3 lines, inline-block height: native 69.00, Safari 71.39",
+            "font: 17px/1.4 system-ui, 3 lines, inline-block line top: native 69.00, Safari 71.39"
+          ]
+        }
+      }
+    },
+    "twins": {
+      "ios": {
+        "dialog": {
+          "item": "ui/ios-dialog-twin-a11y",
+          "bug": "the Tier 2 dialog exposes a dismiss popup, a web dialog wrapper, and its title as a header value, and its text field reports its placeholder as its value, where the SwiftUI twin exposes a static header and an empty field",
+          "differences": [
+            "+ other \"dismiss popup\"",
+            "+ other \"Edit profile, web dialog\"",
+            "+ other \"Edit profile\" value=\"2\" [header]",
+            "+ textField \"\" value=\"Name\" placeholder=\"Name\" [bit18]",
+            "- staticText \"Edit profile\" [staticText header]",
+            "- textField \"\" placeholder=\"Name\" [bit18]"
+          ]
+        },
+        "navigation-bar": {
+          "item": "ui/ios-navigation-bar-main",
+          "bug": "the navigation bar case exposes an extra main landmark the SwiftUI twin doesn't have",
+          "differences": ["+ other \"main\""]
+        },
+        "switch": {
+          "item": "ui/ios-switch-label-a11y",
+          "bug": "switch labels Wi-Fi and Remember me aren't exposed as static text as Safari does, and the hidden UIToolbar shows up",
+          "differences": [
+            "- staticText \"Wi-Fi\" [staticText]",
+            "+ toolbar \"Toolbar\"",
+            "- staticText \"Remember me\" [staticText]"
+          ]
+        },
+        "date": {
+          "item": "ui/ios-picker-accessory-toolbar",
+          "bug": "date and time inputs don't expose Safari's input accessory toolbar with Reset and Done",
+          "differences": [
+            "- toolbar \"Toolbar\"",
+            "- button \"Reset\" [button]",
+            "- button \"Done\" [button]"
+          ]
+        },
+        "time": {
+          "item": "ui/ios-picker-accessory-toolbar",
+          "bug": "date and time inputs don't expose Safari's input accessory toolbar with Reset and Done",
+          "differences": [
+            "- toolbar \"Toolbar\"",
+            "- button \"Reset\" [button]",
+            "- button \"Done\" [button]"
+          ]
+        },
+        "file": {
+          "item": "ui/ios-file-input-a11y",
+          "bug": "the file input shows a button where Safari opens its source sheet (Photo Library, Take Photo or Video, Choose File)",
+          "differences": [
+            "+ other \"main\"",
+            "+ button \"Photo\" value=\"no file selected\" [button]",
+            "+ toolbar \"Toolbar\"",
+            "- collectionView \"\"",
+            "- cell \"\"",
+            "- button \"Photo Library\" [button]",
+            "- image \"Photo on a rectangle\" [image]",
+            "- cell \"\"",
+            "- button \"Take Photo or Video\" [button]",
+            "- image \"camera\" [image]",
+            "- cell \"\"",
+            "- button \"Choose File\" [button]",
+            "- image \"move\" [image]",
+            "- other \"Vertical scroll bar, 1 page\" value=\"0%\" [adjustable]",
+            "- other \"Horizontal scroll bar, 1 page\" value=\"0%\" [adjustable]",
+            "- other \"Vertical scroll bar, 1 page\" value=\"0%\" [adjustable]",
+            "- other \"Horizontal scroll bar, 1 page\" value=\"0%\" [adjustable]"
+          ]
+        },
+        "progress": {
+          "item": "ui/hidden-toolbar-a11y",
+          "bug": "the hidden UIToolbar is exposed as an extra toolbar",
+          "differences": ["+ toolbar \"Toolbar\""]
+        },
+        "select-removed": {
+          "item": "ui/hidden-toolbar-a11y",
+          "bug": "the hidden UIToolbar is exposed as an extra toolbar",
+          "differences": ["+ toolbar \"Toolbar\""]
+        },
+        "details": {
+          "item": "ui/ios-details-summary-a11y",
+          "bug": "the details summary is one button named More where Safari names it \"More, More\" with a ▼ More value, and the hidden UIToolbar shows up",
+          "differences": [
+            "+ button \"More\" [button]",
+            "- button \"More, More\" [button]",
+            "- button \"More\" value=\"▼ More\" [button staticText]",
+            "+ toolbar \"Toolbar\""
+          ]
+        },
+        "html-dialog": {
+          "item": "ui/hidden-toolbar-a11y",
+          "bug": "the hidden UIToolbar is exposed as an extra toolbar",
+          "differences": ["+ toolbar \"Toolbar\""]
+        },
+        "html-popover": {
+          "item": "ui/hidden-toolbar-a11y",
+          "bug": "the hidden UIToolbar is exposed as an extra toolbar",
+          "differences": ["+ toolbar \"Toolbar\""]
+        }
+      },
+      "android": {
+        "dialog": {
+          "item": "ui/android-dialog-twin-a11y",
+          "bug": "the Tier 2 dialog exposes a ScrollView, a hinted EditText, and a Save Button where the Compose twin exposes a labeled EditText and a clickable View with its Save text",
+          "differences": [
+            "+ ScrollView \"\" [focusable]",
+            "+ EditText \"\" hint=\"Name\" [clickable focusable]",
+            "+ Button \"\" text=\"Save\" [clickable focusable]",
+            "- EditText \"\" [clickable longClickable focusable]",
+            "- TextView \"\" text=\"Name\"",
+            "- View \"\" [clickable focusable]",
+            "- TextView \"\" text=\"Save\"",
+            "- Button \"\""
+          ]
+        },
+        "menu": {
+          "item": "ui/android-menu-twin-a11y",
+          "bug": "the Tier 2 menu exposes a ListView of RelativeLayout rows where the Compose twin exposes a ScrollView of clickable Views",
+          "differences": [
+            "+ ListView \"\" [focusable]",
+            "+ RelativeLayout \"\"",
+            "- ScrollView \"\"",
+            "- View \"\" [clickable focusable]",
+            "+ RelativeLayout \"\"",
+            "- View \"\" [clickable focusable]"
+          ]
+        },
+        "navigation-bar": {
+          "item": "ui/android-navigation-bar-twin-a11y",
+          "bug": "the Tier 2 navigation bar exposes a LinearLayoutCompat with Edit and Compose Buttons and a Mail View where the Compose twin exposes a ComposeView with a Mail TextView and clickable Views",
+          "differences": [
+            "- androidx.compose.ui.platform.ComposeView \"\"",
+            "- TextView \"\" text=\"Mail\"",
+            "+ androidx.appcompat.widget.LinearLayoutCompat \"\"",
+            "+ Button \"\" text=\"Edit\" [clickable focusable]",
+            "+ Button \"\" text=\"Compose\" [clickable focusable]",
+            "+ View \"\" text=\"Mail\"",
+            "- View \"\" [clickable focusable]",
+            "- TextView \"\" text=\"Edit\"",
+            "- Button \"\"",
+            "- View \"\" [clickable focusable]",
+            "- TextView \"\" text=\"Compose\"",
+            "- Button \"\""
+          ]
+        },
+        "date": {
+          "item": "ui/android-picker-confirm-label",
+          "bug": "date, time, and color pickers confirm with OK where Chrome's say Set",
+          "differences": [
+            "+ Button \"\" text=\"OK\" [clickable focusable]",
+            "- Button \"\" text=\"Set\" [clickable focusable]"
+          ]
+        },
+        "time": {
+          "item": "ui/android-picker-confirm-label",
+          "bug": "date, time, and color pickers confirm with OK where Chrome's say Set",
+          "differences": [
+            "+ Button \"\" text=\"OK\" [clickable focusable]",
+            "- Button \"\" text=\"Set\" [clickable focusable]"
+          ]
+        },
+        "color": {
+          "item": "ui/android-color-input-a11y",
+          "bug": "the color input opens a grid of unnamed swatches with a More button where Chrome opens Select color with named suggestions, Custom, and a chosen color preview, and its picker confirms with OK where Chrome's says Set",
+          "differences": [
+            "+ GridLayout \"\"",
+            "+ View \"\" [clickable focusable]",
+            "+ View \"\" [clickable focusable]",
+            "+ View \"\" [clickable focusable]",
+            "+ View \"\" [clickable focusable]",
+            "+ View \"\" [clickable focusable]",
+            "+ View \"\" [clickable focusable]",
+            "+ View \"\" [clickable focusable]",
+            "+ View \"\" [clickable focusable]",
+            "- TextView \"\" text=\"Select color\"",
+            "+ Button \"\" text=\"More\" [clickable focusable]",
+            "- ListView \"\" text=\"Suggestions\" [focusable]",
+            "- FrameLayout \"Red\" [clickable focusable]",
+            "- FrameLayout \"Cyan\" [clickable focusable]",
+            "- FrameLayout \"Blue\" [clickable focusable]",
+            "- FrameLayout \"Green\" [clickable focusable]",
+            "- FrameLayout \"Magenta\" [clickable focusable]",
+            "- FrameLayout \"Yellow\" [clickable focusable]",
+            "- FrameLayout \"Black\" [clickable focusable]",
+            "- FrameLayout \"White\" [clickable focusable]",
+            "- RelativeLayout \"\"",
+            "- Button \"\" text=\"Custom\" [clickable focusable]",
+            "- LinearLayout \"Chosen color#3366FF\"",
+            "- TextView \"\" text=\"Chosen color\"",
+            "- ScrollView \"\" [focusable]",
+            "+ Button \"\" text=\"OK\" [clickable focusable]",
+            "- Button \"\" text=\"Set\" [clickable focusable]"
+          ]
+        },
+        "file": {
+          "item": "ui/android-file-input-a11y",
+          "bug": "tapping the file input leaves a No file chosen button where Chrome asks for camera permission before its chooser",
+          "differences": [
+            "+ Button \"\" text=\"No file chosen\" [clickable focusable]",
+            "- ScrollView \"\" [focusable]",
+            "- LinearLayout \"\" [clickable]",
+            "- LinearLayout \"\" [clickable]",
+            "- ImageView \"\"",
+            "- TextView \"\" text=\"Allow Chrome to take pictures and record video?\"",
+            "- Button \"\" text=\"While using the app\" [clickable focusable]",
+            "- Button \"\" text=\"Only this time\" [clickable focusable]",
+            "- Button \"\" text=\"Don’t allow\" [clickable focusable]"
+          ]
+        }
+      }
+    }
+  }
+}

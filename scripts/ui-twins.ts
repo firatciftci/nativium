@@ -29,7 +29,8 @@ import {
   stopRunner,
 } from "./a11y-snapshot.ts";
 import { adbPath } from "./adb.ts";
-import { isEventually, LAB_READY, startDev } from "./device.ts";
+import { isEventually, LAB_READY, listen, startDev } from "./device.ts";
+import { expectations } from "./expectations.ts";
 import { simctl } from "./simctl.ts";
 
 type Side = "twin" | "browser" | "ours";
@@ -42,14 +43,13 @@ type Screen = {
 const TWIN = "dev.nativium.twins";
 const LAB = path.join(root, "apps/lab");
 const twinCases = { ...twinOnly, ...auditCases };
-const PORT = 5390;
-const PAGES = 5391;
 const SAFARI = "com.apple.mobilesafari";
 const CHROME = "com.android.chrome";
 const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
 const platform = process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
 const device = platform === "ios" ? simulator() : emulator();
-const only = process.argv.slice(2);
+const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "twins";
+const only = isControl ? ["navigation-bar"] : process.argv.slice(2);
 const names = Object.keys(twinCases).filter(
   (name) => only.length === 0 || only.includes(name),
 );
@@ -245,7 +245,7 @@ function content(side: Side, name: string, top: Snapshot): Snapshot | null {
 function bundleOf(side: Side): string {
   if (side === "twin") return TWIN;
   if (side === "browser") return SAFARI;
-  return runningDevApp(device);
+  return runningDevApp(device, LAB);
 }
 
 async function tapAndroid(label: string): Promise<void> {
@@ -285,7 +285,13 @@ async function capture(
       bundleOf(side),
       key,
       isTaps
-        ? { op: "click", find: tap, until, web: side === "browser" }
+        ? {
+            op: "click",
+            find: tap,
+            until,
+            web: side === "browser",
+            anywhere: true,
+          }
         : undefined,
     );
   } else {
@@ -319,17 +325,15 @@ function page(name: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${name}</title></head><body>${found.html}<script>setTimeout(() => { ${found.setup ?? ""}; ${found.open ?? ""} }, 300)</script></body></html>`;
 }
 
-async function servePages(): Promise<Server> {
+async function servePages(): Promise<{ pages: Server; port: number }> {
   const pages = createServer((request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     response.setHeader("Cache-Control", "no-store");
     response.end(page(decodeURIComponent((request.url ?? "/").slice(1))));
   });
-  await new Promise<void>((resolve) => {
-    pages.listen(PAGES, "127.0.0.1", resolve);
-  });
+  const port = await listen(pages, "127.0.0.1");
   if (platform === "android") {
-    adb(device, "reverse", `tcp:${PAGES}`, `tcp:${PAGES}`);
+    adb(device, "reverse", `tcp:${port}`, `tcp:${port}`);
     adb(
       device,
       "shell",
@@ -337,11 +341,11 @@ async function servePages(): Promise<Server> {
     );
     adb(device, "shell", "am", "set-debug-app", "--persistent", CHROME);
   }
-  return pages;
+  return { pages, port };
 }
 
-function openBrowser(name: string): void {
-  const url = `http://127.0.0.1:${PAGES}/${name}`;
+function openBrowser(name: string, port: number): void {
+  const url = `http://127.0.0.1:${port}/${name}`;
   if (platform === "ios") openSafari(device, url);
   else
     adb(
@@ -380,9 +384,34 @@ function show(name: string): string {
   for (const sheet of document.querySelectorAll('style, link[rel="stylesheet"]')) sheet.remove();
   document.title = ${JSON.stringify(name)};
   document.body.innerHTML = ${JSON.stringify(found.html)};
+  ${isControl ? 'document.body.append(Object.assign(document.createElement("button"), { textContent: "planted fault" }));' : ""}
   setTimeout(() => { ${found.setup ?? ""}; ${found.open ?? ""}; }, 300);
   return "shown";
 })()`;
+}
+
+async function leftOpen(
+  name: string,
+  blank: Array<string> | undefined,
+): Promise<{ entries: Array<string>; lines: Array<string> }> {
+  const top =
+    platform === "ios"
+      ? await server.snapshot(bundleOf("ours"), `blank-${name}`)
+      : await dump(device, (node) => content("ours", name, node));
+  const entries = (
+    platform === "ios"
+      ? iosEntries(top)
+      : androidEntries(content("ours", name, top) ?? top)
+  ).map((entry) => entry.replaceAll(/\d+/g, "#"));
+  return {
+    entries,
+    lines:
+      blank == null
+        ? []
+        : diff(blank, entries).map(
+            (line) => `left open before this case: ${line}`,
+          ),
+  };
 }
 
 async function reload(): Promise<void> {
@@ -400,8 +429,8 @@ async function reload(): Promise<void> {
   await delay(5000);
 }
 
-async function dismissSafariIntro(): Promise<void> {
-  openSafari(device, `http://127.0.0.1:${PAGES}/`);
+async function dismissSafariIntro(port: number): Promise<void> {
+  openSafari(device, `http://127.0.0.1:${port}/`);
   await delay(4000);
   await server.snapshot(SAFARI, "safari-intro", {
     op: "click",
@@ -417,19 +446,26 @@ const sides = new Map(
 const hasTwins = [...sides.values()].includes("twin");
 if (hasTwins) buildTwin();
 await server.start();
-const pages = await servePages();
+const { pages, port: pagesPort } = await servePages();
 const runner = platform === "ios" ? startRunner(device, server) : null;
 let differences = 0;
+const known = expectations("twins", platform);
 try {
   const references = new Map<
     string,
     { entries: Array<string>; screen: Screen }
   >();
   if (platform === "ios" && [...sides.values()].includes("browser"))
-    await dismissSafariIntro();
+    await dismissSafariIntro(pagesPort);
   for (const [name, side] of sides) {
     if (side === "twin") launchTwin(name);
-    else openBrowser(name);
+    else {
+      if (platform === "ios")
+        try {
+          simctl(["terminate", device, SAFARI]);
+        } catch {}
+      openBrowser(name, pagesPort);
+    }
     try {
       references.set(name, await capture(side, name));
     } catch (error) {
@@ -441,22 +477,30 @@ try {
   lab = await startDev(LAB, {
     launch: [platform],
     on: process.env.SN_DEVICE ?? device,
-    port: PORT,
     ready: LAB_READY,
   });
+  let blank: Array<string> | undefined;
   for (const [name, side] of sides) {
     await reload();
+    const left = await leftOpen(name, blank);
+    blank ??= left.entries;
     await drive(show(name));
     const reference = references.get(name);
     if (reference == null) continue;
     const ours = await capture("ours", name);
     const insets = await drive(INSETS);
+    differences += left.lines.length;
+    for (const line of left.lines) say(`${name}: ${line}`);
     const lines = diff(reference.entries, ours.entries);
-    differences += lines.length;
+    const counted = known.judge(name, lines);
+    differences += counted.length;
+    const planted = lines.find((line) => line.includes("planted fault"));
+    if (isControl && planted != null)
+      say(`control detected: ${name}: ${planted.trim()}`);
     const share = differing(reference.screen, ours.screen);
     sideBySide(reference.screen, ours.screen, path.join(logs, name));
     say(
-      `${name} against the ${side}: ${lines.length === 0 ? "accessibility matches" : `${lines.length} accessibility differences`}, ${(share * 100).toFixed(1)}% of pixels differ, safe area ${insets.trim()}\n${lines.map((line) => `  ${line}\n`).join("")}`,
+      `${name} against the ${side}: ${lines.length === 0 ? "accessibility matches" : `${lines.length} accessibility differences`}, ${(share * 100).toFixed(1)}% of pixels differ, safe area ${insets.trim()}\n${[...lines, ...counted.filter((line) => !lines.includes(line))].map((line) => `  ${line}\n`).join("")}`,
     );
   }
 } finally {
@@ -470,8 +514,9 @@ try {
     else adb(device, "uninstall", TWIN);
   }
   if (platform === "android")
-    adb(device, "reverse", "--remove", `tcp:${PAGES}`);
+    adb(device, "reverse", "--remove", `tcp:${pagesPort}`);
 }
+for (const line of known.noted) say(line);
 say(
   `${names.length} cases on ${platform}, ${differences} accessibility differences; side-by-side screenshots (reference left) and trees in ${logs}`,
 );

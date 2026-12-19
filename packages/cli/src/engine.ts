@@ -60,7 +60,10 @@ async function compileDevEngine(directory: string): Promise<string> {
   const scratch = realpathSync(mkdtempSync(path.join(tmpdir(), "sn-engine-")));
   try {
     const table = await engineTable(scratch);
+    const source = "nativium-engine.js";
+    const flags = [...HERMESC_FLAGS, `-source-map=${source}.map`];
     const stamp = createHash("sha256")
+      .update(JSON.stringify(flags))
       .update(table.code)
       .digest("hex")
       .slice(0, 16);
@@ -73,19 +76,14 @@ async function compileDevEngine(directory: string): Promise<string> {
     )
       return stamp;
     mkdirSync(directory, { recursive: true });
-    const source = path.join(scratch, "nativium-engine.js");
-    writeFileSync(source, table.code);
+    writeFileSync(path.join(scratch, source), table.code);
     writeFileSync(
-      `${source}.map`,
+      path.join(scratch, `${source}.map`),
       remapping(table.map, (file, { depth }) =>
         depth === 1 ? (table.maps.get(file) ?? null) : null,
       ).toString(),
     );
-    run(
-      hermesc(),
-      [...HERMESC_FLAGS, `-source-map=${source}.map`, `-out=${output}`, source],
-      scratch,
-    );
+    run(hermesc(), [...flags, `-out=${output}`, source], scratch);
     writeFileSync(stampFile, stamp);
     return stamp;
   } finally {

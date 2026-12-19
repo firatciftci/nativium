@@ -1,11 +1,13 @@
 import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { connect } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { InfraError } from "./infra.ts";
 
 type Options = Omit<ExecFileSyncOptionsWithStringEncoding, "encoding">;
 
@@ -75,9 +77,41 @@ export function adb(
     return run(["-s", target, ...args], options);
   } catch (error) {
     const { stderr } = error as { stderr?: unknown };
-    if (!DISCONNECTED.test(String(stderr ?? error))) throw error;
-    run(["-s", target, "wait-for-device"], { timeout: 120_000 });
-    return run(["-s", target, ...args], options);
+    if (
+      !DISCONNECTED.test(String(stderr ?? error)) &&
+      state(target) === "device"
+    )
+      throw error;
+    const started = Date.now();
+    try {
+      run(["-s", target, "wait-for-device"], { timeout: 120_000 });
+      process.stderr.write(
+        `recovered: ${target} dropped its adb connection during adb ${args[0] ?? ""} (${
+          String(stderr ?? error)
+            .trim()
+            .split("\n", 1)[0]
+        }) and came back in ${Math.round((Date.now() - started) / 1000)} s\n`,
+      );
+      return run(["-s", target, ...args], options);
+    } catch {
+      const message = `${process.env.SN_DEVICE ?? target} (${target}) went away during adb ${args[0] ?? ""} and did not come back in 120 s (adb get-state says ${state(target)})`;
+      process.stderr.write(`InfraError: ${message}\n`);
+      throw new InfraError(message);
+    }
+  }
+}
+
+function state(target: string): string {
+  try {
+    return run(["-s", target, "get-state"], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 20_000,
+    }).trim();
+  } catch (error) {
+    const said = String((error as { stderr?: unknown }).stderr ?? "")
+      .trim()
+      .split("\n", 1)[0];
+    return said == null || said === "" ? "nothing" : said;
   }
 }
 
@@ -201,4 +235,19 @@ export function prepareChrome(
 export function releaseChrome(serial: string | undefined): void {
   adb(serial, ["shell", "am", "clear-debug-app"]);
   adb(serial, ["shell", "rm", "-f", CHROME_FLAGS]);
+}
+
+export async function announceEmulator(port: number): Promise<void> {
+  const request = `host:emulator:${port + 1}`;
+  await new Promise<void>((resolve) => {
+    const socket = connect(
+      Number(process.env.ANDROID_ADB_SERVER_PORT ?? 5037),
+      "127.0.0.1",
+      () => {
+        socket.end(`${request.length.toString(16).padStart(4, "0")}${request}`);
+      },
+    );
+    socket.on("close", () => resolve());
+    socket.on("error", () => resolve());
+  });
 }

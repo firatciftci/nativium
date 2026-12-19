@@ -23,7 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import process from "node:process";
+import process, { env } from "node:process";
 import { fileURLToPath } from "node:url";
 import { createBuilder, loadConfigFromFile } from "vite";
 import type { NativePlatform } from "./hosts.ts";
@@ -274,7 +274,29 @@ function removeUnlinked(bundle: string, linked: Array<string>): void {
       rmSync(path.join(bundle, file), { force: true });
 }
 
+type BundleOptions = {
+  hasDriver?: boolean;
+  hasBytecode?: boolean;
+  outDir?: string;
+  origin?: string;
+  platform?: NativePlatform;
+  mode?: string | undefined;
+};
+
 export async function bundleApp(
+  root: string,
+  options: BundleOptions = {},
+): Promise<App> {
+  const nodeEnv = env.NODE_ENV;
+  try {
+    return await bundle(root, options);
+  } finally {
+    if (nodeEnv == null) delete env.NODE_ENV;
+    else env.NODE_ENV = nodeEnv;
+  }
+}
+
+async function bundle(
   root: string,
   {
     hasDriver = false,
@@ -283,14 +305,7 @@ export async function bundleApp(
     origin: originOverride,
     platform,
     mode,
-  }: {
-    hasDriver?: boolean;
-    hasBytecode?: boolean;
-    outDir?: string;
-    origin?: string;
-    platform?: NativePlatform;
-    mode?: string | undefined;
-  } = {},
+  }: BundleOptions,
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
   Reflect.set(globalThis, RELEASE_PLATFORM, platform);

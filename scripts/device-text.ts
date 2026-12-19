@@ -13,6 +13,8 @@ import {
   releaseChrome,
 } from "./adb.ts";
 import { isEventually, LAB_READY, startDev } from "./device.ts";
+import { expectations } from "./expectations.ts";
+import { InfraError } from "./infra.ts";
 import { compareStructure, measureStructure } from "./text-structure.ts";
 
 type Result = {
@@ -434,7 +436,7 @@ function chromiumVersion(): string {
   if (installed != null) return installed;
   const apk = process.env.SN_CHROMIUM_APK;
   if (apk == null)
-    throw new Error(
+    throw new InfraError(
       `${CHROMIUM} isn't installed: set SN_CHROMIUM_APK to a ChromePublic.apk built for this emulator's ABI (${shell("getprop", "ro.product.cpu.abi").trim()}); the Android_Arm64 Chromium snapshots fit arm64-v8a only`,
     );
   output(adb, ["-s", serial ?? "", "install", "-r", apk]);
@@ -462,6 +464,8 @@ async function oracle(dpr: number): Promise<Result> {
   }
 }
 
+const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "text";
+
 async function native(): Promise<Result> {
   const dev = await startDev(lab, {
     launch: [platform],
@@ -481,6 +485,10 @@ async function native(): Promise<Result> {
         (await dev.drive("eval", ["document.fonts.status"])) === "loaded",
       60_000,
     );
+    if (isControl)
+      await dev.drive("eval", [
+        'document.querySelector("#sn-text span").style.fontSize = "41px"',
+      ]);
     await delay(3000);
     return JSON.parse((await dev.drive("eval", [MEASURE])) as string) as Result;
   } finally {
@@ -565,14 +573,20 @@ const browser = platform === "ios" ? "Safari" : "Chrome";
 const unit = (value: number, dpr: number): number =>
   Math.round(value * dpr * 64);
 const tolerance = platform === "ios" ? Math.ceil(expected.dpr) : 0;
-const differences: Array<string> = [];
+const differences = {
+  widths: new Array<string>(),
+  trims: new Array<string>(),
+  fits: new Array<string>(),
+  structures: new Array<string>(),
+  blocks: new Array<string>(),
+};
 let index = 0;
 for (const [family, text] of FACES) {
   for (const size of sizes) {
     const browserWidth = unit(expected.widths[index] ?? 0, expected.dpr);
     const nativeWidth = unit(actual.widths[index] ?? 0, actual.dpr);
     if (Math.abs(browserWidth - nativeWidth) > tolerance)
-      differences.push(
+      differences.widths.push(
         `${family} ${size}px "${text}": ${browser} ${browserWidth}, native ${nativeWidth} (1/64 device px)`,
       );
     for (const inset of [0, 1]) {
@@ -580,7 +594,7 @@ for (const [family, text] of FACES) {
       const browserLines =
         platform === "ios" ? expected.lines[index * 2] : expected.lines[at];
       if (browserLines !== actual.lines[at])
-        differences.push(
+        differences.widths.push(
           `${family} ${size}px "${text}" in a box ${inset} layout unit narrower: ${browser} ${browserLines} lines, native ${actual.lines[at]}`,
         );
     }
@@ -601,7 +615,7 @@ for (const [at, [style, html]] of trims.entries()) {
       (value, part) => Math.abs(value - (nativeBox[part] ?? 0)) > 1,
     )
   )
-    differences.push(
+    differences.trims.push(
       `${family} ${style} ${html}: ${browser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (width, height, and end of the last line in 1/64 device px)`,
     );
 }
@@ -621,7 +635,7 @@ for (const [at, [style, text]] of FITS.entries()) {
         (style.includes("text-fit") ? 63 : tolerance + 2),
     )
   )
-    (platform === "ios" ? approximate : differences).push(
+    (platform === "ios" ? approximate : differences.fits).push(
       `${style} "${text}": ${fitBrowser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (box height, then each line's left, top, width, and height in 1/64 device px)`,
     );
 }
@@ -644,7 +658,7 @@ for (const [at, [style]] of STRUCTURES.entries()) {
       : measured;
   if (mine == null || reference == null) continue;
   const found = compareStructure([mine], [reference], 1, structureBrowser);
-  for (const line of found) differences.push(`${style}: ${line}`);
+  for (const line of found) differences.structures.push(`${style}: ${line}`);
 }
 const blockBrowser = platform === "ios" ? "Safari" : browser;
 for (const [at, [style, html]] of BLOCKS.entries()) {
@@ -655,7 +669,7 @@ for (const [at, [style, html]] of BLOCKS.entries()) {
     const got = mine[part] ?? NaN;
     const want = theirs[part] ?? NaN;
     if (Number.isNaN(got - want) || Math.abs(got - want) > 0.5)
-      differences.push(
+      differences.blocks.push(
         `${style}, ${lineCount} lines, ${name}: native ${got.toFixed(2)}, ${blockBrowser} ${want.toFixed(2)}`,
       );
   }
@@ -664,7 +678,23 @@ if (approximate.length > 0)
   process.stdout.write(
     `${approximate.join("\n")}\n${approximate.length} text-fit boxes differ from ${fitBrowser}, which only approximates the device\n`,
   );
+const known = expectations("text", platform);
+let counted = 0;
+for (const [section, lines] of Object.entries(differences)) {
+  const unexpected = known.judge(section, lines);
+  counted += unexpected.length;
+  if (isControl && unexpected.length > 0)
+    process.stdout.write(
+      `control detected: ${section}: ${unexpected[0] ?? ""}\n`,
+    );
+  for (const line of [
+    ...lines,
+    ...unexpected.filter((line) => !lines.includes(line)),
+  ])
+    process.stdout.write(`${line}\n`);
+}
+for (const line of known.noted) process.stdout.write(`${line}\n`);
 process.stdout.write(
-  `${differences.join("\n")}\n${index} widths, ${index * 2} wraps, ${trims.length} trim boxes, ${FITS.length} text-fit boxes, and ${STRUCTURES.length} paragraph structures, ${BLOCKS.length} blocks at ${expected.dpr}x against ${browser} (text-fit against ${fitBrowser}), ${differences.length} differences\n`,
+  `${index} widths, ${index * 2} wraps, ${trims.length} trim boxes, ${FITS.length} text-fit boxes, and ${STRUCTURES.length} paragraph structures, ${BLOCKS.length} blocks at ${expected.dpr}x against ${browser} (text-fit against ${fitBrowser}), ${counted} differences\n`,
 );
-process.exitCode = differences.length > 0 ? 1 : 0;
+process.exitCode = counted > 0 ? 1 : 0;

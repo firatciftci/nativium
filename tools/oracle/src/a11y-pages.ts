@@ -573,6 +573,7 @@ export type AppFlow = {
   path?: string;
   env?: Record<string, string>;
   mask?: RegExp;
+  settled?: string;
   steps: Array<A11yStep>;
 };
 
@@ -681,7 +682,7 @@ export const appFlows: Record<string, AppFlow> = {
     app: "apps/kit",
     steps: [
       { action: "read" },
-      { action: "click", find: "About" },
+      { action: "click", find: "About", until: "untitled page" },
       { action: "read" },
     ],
   },
@@ -739,6 +740,7 @@ export const appFlows: Record<string, AppFlow> = {
       {
         app: "apps/corpus",
         path: `/#${name}`,
+        settled: `corpus.result(${JSON.stringify(name)}) != null`,
         steps: [
           { action: "wait", arg: 5000 },
           { action: "read", find: "zod" },

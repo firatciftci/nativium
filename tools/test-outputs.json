@@ -1,6 +1,8 @@
 {
   "checkout": {
     ".nativium": "the test cache's traces, release copies, and build outputs",
+    "apps/*/.nativium": "each ladder app's dev server lock and build output",
+    "apps/*/dist": "each ladder app's release build, which the apps suite serves",
     "apps/kit/.svelte-kit": "SvelteKit's generated types and manifests for the kit app",
     "apps/kit/.test": "the kit app's test projects",
     "frameworks/*/.nativium": "each framework app's dev server lock and build output",

@@ -1,5 +1,4 @@
 import type { Page } from "playwright-core";
-import { DEV_APP } from "nativium/internal/hosts";
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import {
@@ -17,6 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright-core";
 import type { WptResult } from "#core-test/wasm-wpt";
+import { devAppId } from "#cli/build";
 import {
   TYPES,
   webFiles,
@@ -31,14 +31,14 @@ import {
 } from "#core-test/wasm-wpt";
 import type { Dev } from "./device.ts";
 import { adb as runAdb } from "./adb.ts";
-import { isEventually, startDev, target } from "./device.ts";
+import { isEventually, listen, startDev, target } from "./device.ts";
 import { simctl } from "./simctl.ts";
 
 const { platform, name: device, udid = "", serial = "" } = target();
 const root = path.resolve(import.meta.dirname, "..");
 const CLI = path.join(root, "packages/cli/src/cli.ts");
-const PORT = 5397;
 const KNOWN_IOS_RUNTIME = new Set(["atomics", "threads"]);
+const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "wasm";
 const FIXTURE = path.join(root, "packages/core/test/fixtures/wasm-packages");
 const modules = await assemble();
 const HEADERS = {
@@ -90,7 +90,6 @@ async function drive(dev: Dev, code: string): Promise<unknown> {
 
 async function start(app: string, isLaunched = true): Promise<Dev> {
   return startDev(app, {
-    port: PORT,
     ...(isLaunched && { launch: [platform], on: device }),
   });
 }
@@ -164,7 +163,7 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
 
 async function wpt(dev: Dev, page: Page): Promise<number> {
   if (!hasWpt()) {
-    say("wpt skipped: set SN_WPT after pnpm wasm:wpt");
+    say("wpt skipped: run node scripts/wpt.ts first to fetch the test suite");
     return 0;
   }
   const cases = wptCases();
@@ -197,6 +196,12 @@ async function packages(label: string, dev: Dev): Promise<number> {
     const names = await page.evaluate(
       () => Reflect.get(globalThis, "wasmPackageNames") as Array<string>,
     );
+    const [planted] = names;
+    if (isControl && label === "" && planted != null)
+      await drive(
+        dev,
+        `(() => { const real = globalThis.wasmPackages; globalThis.wasmPackages = async (name) => name === ${JSON.stringify(planted)} ? { planted: await real(name) } : real(name); return true; })()`,
+      );
     for (const name of names) {
       const code = settled(`globalThis.wasmPackages(${JSON.stringify(name)})`);
       const expected: unknown = await page.evaluate(code);
@@ -217,6 +222,8 @@ async function packages(label: string, dev: Dev): Promise<number> {
         continue;
       }
       failures += 1;
+      if (isControl && label === "" && name === planted)
+        say(`control detected: ${name}'s export returned a wrong value`);
       say(`${label}${name} FAILED (${took})`);
       say(`  expected ${JSON.stringify(expected)}`);
       say(`  actual   ${JSON.stringify(actual)}`);
@@ -253,7 +260,7 @@ async function release(): Promise<number> {
     { encoding: "utf8" },
   ).trim();
   try {
-    simctl(["terminate", udid, DEV_APP]);
+    simctl(["terminate", udid, devAppId(FIXTURE, "ios")]);
   } catch {}
   simctl(["install", udid, bundle]);
   const dev = await start(FIXTURE, false);
@@ -263,7 +270,7 @@ async function release(): Promise<number> {
     udid,
     id,
     "-nativiumServer",
-    `http://localhost:${PORT}/`,
+    dev.url,
   ]);
   try {
     return await packages("release ", dev);
@@ -292,12 +299,12 @@ async function releaseAndroid(): Promise<number> {
   );
   const id = /applicationId = "([^"]+)"/.exec(gradle)?.[1];
   if (id == null) throw new Error("no applicationId in the generated project");
-  adb("shell", "am", "force-stop", DEV_APP);
+  adb("shell", "am", "force-stop", devAppId(FIXTURE, "android"));
   adb("install", "-r", path.join(dist, apk));
   const dev = await start(FIXTURE, false);
-  adb("reverse", `tcp:${PORT}`, `tcp:${PORT}`);
-  const launch = (): string =>
-    adb(
+  const launch = (server: Dev): string => {
+    adb("reverse", `tcp:${server.port}`, `tcp:${server.port}`);
+    return adb(
       "shell",
       "am",
       "start",
@@ -306,16 +313,17 @@ async function releaseAndroid(): Promise<number> {
       `${id}/dev.nativium.NativiumActivity`,
       "--es",
       "nativiumServer",
-      `http://localhost:${PORT}/`,
+      server.url,
       "--es",
       "nativiumDevice",
       device,
     );
-  launch();
+  };
+  launch(dev);
   try {
     const failures = await packages("release ", dev);
     const again = await start(FIXTURE, false);
-    launch();
+    launch(again);
     return failures + (await packages("release cached ", again));
   } finally {
     adb("shell", "am", "force-stop", id);
@@ -323,7 +331,9 @@ async function releaseAndroid(): Promise<number> {
   }
 }
 
-async function webBench(open: (url: string) => void): Promise<string> {
+async function webBench(
+  open: (url: string, port: number) => void,
+): Promise<string> {
   const files = await webFiles();
   const { promise: result, resolve: report } = Promise.withResolvers<string>();
   const server = createServer((request, response) => {
@@ -346,11 +356,11 @@ async function webBench(open: (url: string) => void): Promise<string> {
     });
     response.end(body);
   });
-  await new Promise<void>((resolve) => server.listen(PORT + 2, resolve));
+  const port = await listen(server);
   try {
-    open(`http://localhost:${PORT + 2}/?bench`);
+    open(`http://localhost:${port}/?bench`, port);
     const timeout = async (): Promise<string> => {
-      await delay(300_000);
+      await delay(300_000, undefined, { ref: false });
       return "timed out";
     };
     return await Promise.race([result, timeout()]);
@@ -379,9 +389,11 @@ async function chrome(): Promise<void> {
     `echo '_ --disable-fre --no-default-browser-check --no-first-run' > ${flags}`,
   );
   adb("shell", "am", "set-debug-app", "--persistent", chrome);
-  adb("reverse", `tcp:${PORT + 2}`, `tcp:${PORT + 2}`);
+  const reversed = new Set<number>();
   try {
-    const open = (url: string): void => {
+    const open = (url: string, port: number): void => {
+      adb("reverse", `tcp:${port}`, `tcp:${port}`);
+      reversed.add(port);
       adb("shell", "am", "force-stop", chrome);
       adb(
         "shell",
@@ -399,16 +411,28 @@ async function chrome(): Promise<void> {
     adb("shell", "am", "force-stop", chrome);
     adb("shell", "am", "clear-debug-app");
     adb("shell", "rm", "-f", flags);
-    adb("reverse", "--remove", `tcp:${PORT + 2}`);
+    for (const port of reversed) adb("reverse", "--remove", `tcp:${port}`);
   }
 }
 
 function clearCodeCache(): void {
   if (platform === "android") {
-    adb("shell", "run-as", DEV_APP, "rm", "-rf", "cache/nativium-units/wasm");
+    adb(
+      "shell",
+      "run-as",
+      devAppId(FIXTURE, "android"),
+      "rm",
+      "-rf",
+      "cache/nativium-units/wasm",
+    );
     return;
   }
-  const data = simctl(["get_app_container", udid, DEV_APP, "data"]).trim();
+  const data = simctl([
+    "get_app_container",
+    udid,
+    devAppId(FIXTURE, "ios"),
+    "data",
+  ]).trim();
   rmSync(path.join(data, "Library/Caches/nativium-units"), {
     recursive: true,
     force: true,

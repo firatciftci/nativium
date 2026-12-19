@@ -26,6 +26,7 @@ export function isShipped(bundle: string, relative: string): boolean {
 }
 
 export const DEV_APP = "dev.nativium.devapp";
+export const DEV_ACTIVITY = `${DEV_APP}.DevActivity`;
 
 export type NativePlatform = "ios" | "android";
 

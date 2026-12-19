@@ -712,6 +712,8 @@ function screen(): Buffer {
   return screenshot(target());
 }
 
+const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "paint";
+
 async function native(): Promise<Shot> {
   const dev = await startDev(lab, {
     launch: [platform],
@@ -727,6 +729,11 @@ async function native(): Promise<Shot> {
     )
       throw new Error("the lab never ran the paint setup");
     await delay(3000);
+    if (isControl)
+      await drive(
+        dev,
+        'document.getElementById("sn-color").style.backgroundColor = "rgb(200 30 60)"',
+      );
     const measured = JSON.parse(
       JSON.parse(await drive(dev, MEASURE)) as string,
     ) as Omit<Shot, "png">;
@@ -1053,6 +1060,9 @@ try {
   process.stdout.write(
     `::cue: ${cued[0]} text pixels in rgb(255 0 128) on ${cued[1]} background pixels in rgb(0 128 128), ${cued[2]} shadow pixels in rgb(20 90 40), and ${cued[3]} outline pixels in rgb(90 40 10)\n`,
   );
+  const planted = lines.find((line) => !/^probe \d+: 0 wrong/.test(line));
+  if (isControl && planted != null)
+    process.stdout.write(`control detected: ${planted}\n`);
   const isCued =
     cued[0] > 100 && cued[1] > 1000 && cued[2] > 100 && cued[3] > 300;
   if (

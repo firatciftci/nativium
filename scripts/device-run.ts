@@ -1,79 +1,553 @@
-import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
+import { staleSources } from "./binding.ts";
+import { ownFilesOf, sharedInputsOf, SUITES } from "./device-suites.ts";
+import {
+  allExpectations,
+  EXPECTATIONS,
+  unstableEntries,
+} from "./expectations.ts";
+
+type Result = "pass" | "fail" | "infra";
+type Platform = "ios" | "android";
+type Outcome = {
+  suite: string;
+  device: string;
+  platform: Platform;
+  result: Result;
+  control: boolean;
+  args: Array<string>;
+  seconds: number;
+  toolchain: Record<string, string>;
+  tree: string | null;
+  reason?: string;
+};
+const START_COST = 3;
+type Run = { outcomes: Array<Outcome>; code: number | null; failure: string };
+type Entry = Outcome & { head: string; at: string };
 
 const root = path.resolve(import.meta.dirname, "..");
-const SUITES: Record<string, string> = {
-  a11y: "scripts/device-a11y.ts",
-  apps: "scripts/apps-device.ts",
-  paint: "scripts/device-paint.ts",
-  selection: "scripts/device-selection.ts",
-  text: "scripts/device-text.ts",
-  twins: "scripts/ui-twins.ts",
-  wasm: "scripts/wasm-device.ts",
-  webrtc: "scripts/webrtc/device.ts",
-  windows: "scripts/windows-device.ts",
+const results = path.join(os.homedir(), ".cache/nativium/device-results.jsonl");
+const MARK = "device-result ";
+export const EXIT: Record<Result, number> = { pass: 0, fail: 1, infra: 75 };
+
+function git(args: Array<string>, env: NodeJS.ProcessEnv = process.env) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8", env }).trim();
+}
+
+export function worktreeTree(): string {
+  const folder = mkdtempSync(path.join(os.tmpdir(), "nativium-tree-"));
+  const env = {
+    ...process.env,
+    GIT_INDEX_FILE: path.join(folder, "index"),
+    GIT_OBJECT_DIRECTORY: folder,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: path.resolve(
+      root,
+      git(["rev-parse", "--git-path", "objects"]),
+    ),
+  };
+  try {
+    git(["read-tree", "HEAD"], env);
+    git(["add", "-A"], env);
+    return git(["write-tree"], env);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+export function worst(outcomes: Array<Result>): Result {
+  if (outcomes.includes("fail")) return "fail";
+  return outcomes.includes("infra") ? "infra" : "pass";
+}
+
+export function classify(
+  status: number | null,
+  output: string,
+  isControl: boolean,
+): { result: Result; reason?: string } {
+  const infra = [...output.matchAll(/InfraError: (.*)/g)].at(-1)?.[1];
+  if (status !== 0 && infra != null) return { result: "infra", reason: infra };
+  if (status == null)
+    return { result: "infra", reason: "the suite was stopped by a signal" };
+  if (!isControl) return { result: status === 0 ? "pass" : "fail" };
+  const detected = /^control detected: (.*)$/m.exec(output)?.[1];
+  return detected == null
+    ? { result: "fail", reason: "the planted fault went unnoticed" }
+    : { result: "pass", reason: detected };
+}
+
+export async function runSuite(
+  name: string,
+  extra: Array<string>,
+  isControl: boolean,
+  script = path.join(root, SUITES[name]?.script ?? ""),
+): Promise<Outcome> {
+  const platform: Platform =
+    process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
+  const started = Date.now();
+  const tree = worktreeTree();
+  const child = spawn(
+    process.execPath,
+    [script, ...(SUITES[name]?.args ?? []), ...extra],
+    {
+      cwd: root,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        ...(isControl && { NATIVIUM_DEVICE_CONTROL: name }),
+      },
+    },
+  );
+  let output = "";
+  for (const [stream, sink] of [
+    [child.stdout, process.stdout],
+    [child.stderr, process.stderr],
+  ] as const)
+    stream.on("data", (chunk: Uint8Array) => {
+      sink.write(chunk);
+      output = (output + String(chunk)).slice(-262_144);
+    });
+  const minutes = SUITES[name]?.minutes ?? 0;
+  const overdue = setTimeout(() => {
+    output += `\nInfraError: ${name} ran over ${minutes} minutes and was stopped\n`;
+    for (const signal of ["SIGTERM", "SIGKILL"] as const)
+      setTimeout(
+        () => {
+          try {
+            process.kill(-(child.pid ?? 0), signal);
+          } catch {}
+        },
+        signal === "SIGTERM" ? 0 : 30_000,
+      ).unref();
+  }, minutes * 60_000);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    process.once(signal, () => {
+      try {
+        process.kill(-(child.pid ?? 0), signal);
+      } catch {}
+    });
+  const status = await new Promise<number | null>((resolve) => {
+    child.on("close", (code) => resolve(code));
+  });
+  clearTimeout(overdue);
+  return {
+    suite: name,
+    device: process.env.SN_DEVICE ?? "",
+    platform,
+    control: isControl,
+    args: extra,
+    seconds: Math.round((Date.now() - started) / 1000),
+    toolchain: JSON.parse(process.env.SN_TOOLCHAIN ?? "{}") as Record<
+      string,
+      string
+    >,
+    tree: worktreeTree() === tree ? tree : null,
+    ...classify(status, output, isControl),
+  };
+}
+
+function isAnyMatch(file: string, globs: Array<string>): boolean {
+  return globs.some((glob) => path.matchesGlob(file, glob));
+}
+
+function readRecords(): Array<Entry> {
+  if (!existsSync(results)) return [];
+  return readFileSync(results, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => {
+      const entry = JSON.parse(line) as Omit<Entry, "args"> & {
+        args?: Array<string>;
+      };
+      return { ...entry, args: entry.args ?? [] };
+    });
+}
+
+type Need = {
+  suite: string;
+  platform: Platform;
+  control: boolean;
+  missing: Array<string>;
+  met: boolean;
 };
 
-const argv = process.argv.slice(2);
-const separator = argv.indexOf("--");
-const own = separator === -1 ? argv : argv.slice(0, separator);
-const extra = separator === -1 ? [] : argv.slice(separator);
-const { values, positionals: names } = parseArgs({
-  args: own,
-  allowPositionals: true,
-  options: {
-    on: { type: "string", default: "sn-ios,sn-android" },
-    leased: { type: "boolean", default: false },
-  },
-});
-const unknown = names.filter((name) => SUITES[name] == null);
-if (names.length === 0 || unknown.length > 0)
-  throw new Error(
-    `name suites to run (${unknown.length > 0 ? `unknown: ${unknown.join(", ")}; ` : ""}known: ${Object.keys(SUITES).join(", ")})`,
-  );
+function missingUnits(
+  passes: Array<Entry>,
+  required: Array<string>,
+  isWhole: boolean,
+): Array<string> | null {
+  if (passes.some((record) => record.args.length === 0)) return [];
+  if (isWhole) return null;
+  const seen = new Set(passes.flatMap((record) => record.args));
+  return required.filter((unit) => !seen.has(unit));
+}
 
-if (values.leased) {
-  const device = process.env.SN_DEVICE ?? "";
-  const failed: Array<string> = [];
-  for (const name of names) {
-    const started = Date.now();
-    const { status } = spawnSync(
-      process.execPath,
-      [path.join(root, SUITES[name] ?? ""), ...extra.slice(1)],
-      { cwd: root, stdio: "inherit" },
+export function needs(
+  changed: Array<string>,
+  tree: string,
+  records: Array<Entry>,
+): Array<Need> {
+  const rows: Array<Need> = [];
+  for (const [name, suite] of Object.entries(SUITES)) {
+    const isShared = changed.some((file) =>
+      isAnyMatch(file, sharedInputsOf(name)),
     );
-    const seconds = Math.round((Date.now() - started) / 1000);
-    if (status !== 0) failed.push(name);
+    const touched = Object.entries(suite.units ?? {})
+      .filter(([, globs]) => changed.some((file) => isAnyMatch(file, globs)))
+      .map(([unit]) => unit);
+    if (!isShared && touched.length === 0) continue;
+    const required = isShared ? Object.keys(suite.units ?? {}) : touched;
+    const isOwn = changed.some((file) => isAnyMatch(file, ownFilesOf(name)));
+    const controls = isOwn ? [false, true] : [false];
+    for (const platform of suite.platforms)
+      for (const isControl of controls) {
+        const passes = records.filter(
+          (record) =>
+            record.tree === tree &&
+            record.suite === name &&
+            record.platform === platform &&
+            record.control === isControl &&
+            record.result === "pass",
+        );
+        const missing = missingUnits(
+          passes,
+          required,
+          isControl || suite.units == null,
+        );
+        rows.push({
+          suite: name,
+          platform,
+          control: isControl,
+          missing: missing ?? [],
+          met: missing?.length === 0,
+        });
+      }
+  }
+  return rows;
+}
+
+export function median(values: Array<number>): number | undefined {
+  const sorted = values.toSorted((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)];
+}
+
+const SHARDS: Record<Platform, string> = {
+  ios: "sn-ios,sn-ios",
+  android: "sn-android,sn-android-2",
+};
+
+function command(
+  { suite, platform, control, missing }: Need,
+  records: Array<Entry>,
+): string {
+  const took = median(
+    records
+      .filter(
+        (record) =>
+          record.suite === suite &&
+          record.platform === platform &&
+          record.control === control &&
+          record.args.length === 0 &&
+          record.result === "pass",
+      )
+      .map((record) => record.seconds),
+  );
+  const all = Object.keys(SUITES[suite]?.units ?? {}).length;
+  const isPart = missing.length > 0 && missing.length < all;
+  const on = !isPart && all > 0 ? SHARDS[platform] : `sn-${platform}`;
+  const only = isPart ? ` -- ${missing.join(" ")}` : "";
+  const about =
+    took == null || isPart ? "" : `, about ${Math.ceil(took / 60)} min`;
+  return `pnpm device ${suite}${control ? " --control" : ""} --on ${on}${only}${about}`;
+}
+
+function printNeeds(revision: string): number {
+  const base = git(["merge-base", "origin/main", revision]);
+  const changed = git(["diff", "--name-only", base, revision])
+    .split("\n")
+    .filter((file) => file !== "");
+  const tree = git(["show", "-s", "--format=%T", revision]);
+  const records = readRecords();
+  const rows = needs(changed, tree, records);
+  process.stdout.write(
+    `device suites for ${git(["rev-parse", "--short", revision])} (tree ${tree.slice(0, 12)}), ${changed.length} files changed since ${base.slice(0, 9)}\n`,
+  );
+  if (rows.length === 0) process.stdout.write("no suite's inputs changed\n");
+  for (const row of rows)
     process.stdout.write(
-      `suite ${name} on ${device}: ${status === 0 ? "ok" : "FAILED"} in ${seconds} s\n`,
+      `${row.met ? "ok" : "MISSING"} ${row.suite}${row.control ? " --control" : ""} on ${row.platform}${row.met ? "" : `: ${command(row, records)}`}\n`,
+    );
+  const expected = allExpectations(
+    git(["show", `${revision}:${EXPECTATIONS}`]),
+  );
+  for (const line of unstableEntries(expected))
+    process.stdout.write(`${line}\n`);
+  return rows.every((row) => row.met) ? 0 : 1;
+}
+
+type Step = { suite: string; args: Array<string> };
+
+export function shard(
+  units: Array<string>,
+  inputs: Record<string, Array<string>>,
+  count: number,
+): Array<Array<string>> {
+  const groups = new Map<string, Array<string>>();
+  for (const unit of units) {
+    const globs = inputs[unit] ?? [];
+    const key = globs.length === 0 ? unit : JSON.stringify(globs);
+    groups.set(key, [...(groups.get(key) ?? []), unit]);
+  }
+  const shards = Array.from({ length: count }, () => ({
+    load: 0,
+    units: [] as Array<string>,
+  }));
+  const sorted = [...groups.values()].toSorted((a, b) => b.length - a.length);
+  for (const group of sorted) {
+    const lightest = shards.toSorted((a, b) => a.load - b.load)[0];
+    if (lightest == null) continue;
+    lightest.load += START_COST + group.length;
+    lightest.units.push(...group);
+  }
+  return shards.map((each) =>
+    units.filter((unit) => each.units.includes(unit)),
+  );
+}
+
+function shardsFor(
+  name: string,
+  count: number,
+  extra: Array<string>,
+  isControl: boolean,
+): Array<Array<string>> | null {
+  const units = SUITES[name]?.units;
+  if (isControl || units == null || count < 2) return null;
+  return shard(extra.length > 0 ? extra : Object.keys(units), units, count);
+}
+
+function place(
+  name: string,
+  slots: Array<[string, Array<Step>]>,
+  extra: Array<string>,
+  isControl: boolean,
+): void {
+  const platforms = SUITES[name]?.platforms ?? [];
+  for (const platform of platforms) {
+    const group = slots.filter(([device]) =>
+      device.startsWith(`sn-${platform}`),
+    );
+    const shards = shardsFor(name, group.length, extra, isControl);
+    if (shards == null) {
+      group[0]?.[1].push({ suite: name, args: extra });
+      continue;
+    }
+    for (const [index, [, list]] of group.entries()) {
+      const args = shards[index] ?? [];
+      if (args.length > 0) list.push({ suite: name, args });
+    }
+  }
+}
+
+export function plan(
+  names: Array<string>,
+  devices: Array<string>,
+  extra: Array<string>,
+  isControl: boolean,
+): Array<[string, Array<Step>]> {
+  const slots = devices.map((device): [string, Array<Step>] => [device, []]);
+  for (const name of names) place(name, slots, extra, isControl);
+  return slots;
+}
+
+async function runLeased(isControl: boolean): Promise<number> {
+  if (staleSources().length > 0)
+    execFileSync(process.execPath, ["scripts/build-node.ts"], {
+      cwd: root,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+  const outcomes: Array<Result> = [];
+  const steps = JSON.parse(process.env.SN_DEVICE_PLAN ?? "[]") as Array<Step>;
+  for (const { suite: name, args } of steps) {
+    const outcome = await runSuite(name, args, isControl);
+    outcomes.push(outcome.result);
+    process.stdout.write(
+      `suite ${name}${isControl ? " --control" : ""}${args.length > 0 ? ` -- ${args.join(" ")}` : ""} on ${outcome.device}: ${outcome.result === "pass" ? "ok" : outcome.result === "fail" ? "FAILED" : "INFRASTRUCTURE"} in ${outcome.seconds} s${outcome.reason == null ? "" : ` (${outcome.reason})`}\n${MARK}${JSON.stringify(outcome)}\n`,
     );
   }
-  process.exitCode = failed.length > 0 ? 1 : 0;
-} else {
-  const devices = values.on.split(",").filter((device) => device !== "");
-  const runs = devices.map(
-    async (device) =>
-      new Promise<[string, number | null]>((resolve) => {
-        const child = spawn(
-          process.execPath,
-          [
-            path.join(root, "scripts/heavy.ts"),
-            `--device=${device}`,
-            "node",
-            "scripts/device-run.ts",
-            "--leased",
-            ...names,
-            ...extra,
-          ],
-          { cwd: root, stdio: "inherit" },
-        );
-        child.on("exit", (code) => resolve([device, code]));
-      }),
+  return EXIT[worst(outcomes)];
+}
+
+export function forwardSignals(children: Array<ChildProcess>): void {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    process.once(signal, () => {
+      for (const child of children) child.kill(signal);
+    });
+}
+
+async function runDevice(
+  device: string,
+  steps: Array<Step>,
+  slot: number,
+  isControl: boolean,
+): Promise<Run> {
+  let minutes = 15;
+  for (const { suite } of steps) minutes += SUITES[suite]?.minutes ?? 0;
+  const child = spawn(
+    process.execPath,
+    [
+      path.join(root, "scripts/heavy.ts"),
+      `--device=${device}`,
+      "node",
+      "scripts/device-run.ts",
+      "--leased",
+      ...(isControl ? ["--control"] : []),
+    ],
+    {
+      cwd: root,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        SN_HEAVY_RUN_SECONDS: String(minutes * 60),
+        SN_DEVICE_PLAN: JSON.stringify(steps),
+        SN_SLOT: String(slot),
+      },
+    },
   );
-  const results = await Promise.all(runs);
-  for (const [device, code] of results)
-    process.stdout.write(`${device}: ${code === 0 ? "ok" : "FAILED"}\n`);
-  process.exitCode = results.every(([, code]) => code === 0) ? 0 : 1;
+  forwardSignals([child]);
+  let failure = "";
+  child.stderr.on("data", (chunk: Uint8Array) => {
+    process.stderr.write(chunk);
+    failure = (failure + String(chunk)).slice(-16_384);
+  });
+  const outcomes: Array<Outcome> = [];
+  let pending = "";
+  child.stdout.on("data", (chunk: Uint8Array) => {
+    pending += String(chunk);
+    const lines = pending.split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines)
+      if (line.startsWith(MARK))
+        outcomes.push(JSON.parse(line.slice(MARK.length)) as Outcome);
+      else process.stdout.write(`${line}\n`);
+  });
+  const code = await new Promise<number | null>((resolve) => {
+    child.on("close", resolve);
+  });
+  return { outcomes, code, failure };
+}
+
+function record(
+  device: string,
+  names: Array<string>,
+  { outcomes, code, failure }: Run,
+  head: string,
+): Result {
+  const missing = names.filter((name) =>
+    outcomes.every((outcome) => outcome.suite !== name),
+  );
+  const result = worst([
+    ...outcomes.map((outcome) => outcome.result),
+    ...(missing.length > 0 ? ["infra" as const] : []),
+  ]);
+  const at = new Date().toISOString();
+  for (const outcome of outcomes)
+    if (outcome.tree != null)
+      appendFileSync(
+        results,
+        `${JSON.stringify({ ...outcome, device, head, at })}\n`,
+      );
+  const trees = new Set(outcomes.map((outcome) => outcome.tree));
+  const label = { pass: "ok", fail: "FAILED", infra: "INFRASTRUCTURE" }[result];
+  const lost =
+    missing.length > 0
+      ? ` (no result from ${missing.join(", ")}: ${/InfraError: (.*)/.exec(failure)?.[1] ?? `heavy.ts exited ${code}`})`
+      : "";
+  const where =
+    outcomes.length === 0
+      ? ""
+      : trees.has(null)
+        ? "; the worktree changed during a suite, so that suite's result was not recorded"
+        : ` on tree ${[...trees].map((tree) => String(tree).slice(0, 12)).join(", ")}`;
+  process.stdout.write(`${device}: ${label}${lost}${where}\n`);
+  return result;
+}
+
+async function runDevices(
+  names: Array<string>,
+  devices: Array<string>,
+  extra: Array<string>,
+  isControl: boolean,
+): Promise<number> {
+  const head = git(["rev-parse", "HEAD"]);
+  const slots = plan(names, devices, extra, isControl);
+  const steps = slots
+    .map(([device, list], index): [string, Array<Step>, number] => [
+      device,
+      list,
+      slots.slice(0, index).filter(([other]) => other === device).length,
+    ])
+    .filter(([, list]) => list.length > 0);
+  const finished = await Promise.all(
+    steps.map(async ([device, list, slot]) =>
+      runDevice(device, list, slot, isControl),
+    ),
+  );
+  mkdirSync(path.dirname(results), { recursive: true });
+  const summary = finished.map((run, index) => {
+    const [device = "", list = []] = steps[index] ?? [];
+    return record(
+      device,
+      list.map((step) => step.suite),
+      run,
+      head,
+    );
+  });
+  return EXIT[worst(summary)];
+}
+
+if (import.meta.main) {
+  const argv = process.argv.slice(2);
+  const separator = argv.indexOf("--");
+  const own = separator === -1 ? argv : argv.slice(0, separator);
+  const extra = separator === -1 ? [] : argv.slice(separator + 1);
+  const { values, positionals } = parseArgs({
+    args: own,
+    allowPositionals: true,
+    options: {
+      on: { type: "string", default: "sn-ios,sn-android" },
+      leased: { type: "boolean", default: false },
+      control: { type: "boolean", default: false },
+    },
+  });
+  if (values.leased) process.exitCode = await runLeased(values.control);
+  else if (positionals[0] === "needs")
+    process.exitCode = printNeeds(positionals[1] ?? "HEAD");
+  else {
+    const unknown = positionals.filter((name) => SUITES[name] == null);
+    if (positionals.length === 0 || unknown.length > 0) {
+      process.stderr.write(
+        `name suites to run (${unknown.length > 0 ? `unknown: ${unknown.join(", ")}; ` : ""}known: ${Object.keys(SUITES).join(", ")}), or needs [<revision>]\n`,
+      );
+      process.exitCode = 2;
+    } else
+      process.exitCode = await runDevices(
+        positionals,
+        values.on.split(",").filter((device) => device !== ""),
+        extra,
+        values.control,
+      );
+  }
 }

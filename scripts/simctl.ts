@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { InfraError } from "./infra.ts";
 
 const QUIET = new Set(["bootstatus", "shutdown", "delete", "erase"]);
 
@@ -17,18 +18,38 @@ export function simctl(args: Array<string>, seconds = 300): string {
         maxBuffer: 64 * 1024 * 1024,
       });
     } catch (error) {
-      const { signal, stderr } = error as { signal?: string; stderr?: string };
-      if (signal === "SIGKILL")
-        throw new Error(
-          `xcrun simctl ${args.join(" ")} ran over ${seconds} s and was stopped`,
-        );
-      if (attempt === 3 || !isRecoverable(String(stderr))) throw error;
+      failure(error, args, seconds, attempt);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
       const clone = process.env.SN_SIMULATOR_UDID;
-      if (clone != null && args.includes(clone) && !QUIET.has(args[0] ?? ""))
-        simctl(["bootstatus", clone, "-b"], 300);
+      const isBooted =
+        clone != null && args.includes(clone) && !QUIET.has(args[0] ?? "");
+      if (isBooted) simctl(["bootstatus", clone, "-b"], 300);
+      process.stderr.write(
+        `recovered: xcrun simctl ${args[0] ?? ""} lost ${process.env.SN_DEVICE ?? "the simulator"} (${
+          String((error as { stderr?: unknown }).stderr ?? "")
+            .trim()
+            .split("\n", 1)[0]
+        }); ${isBooted ? "booted it again and " : ""}retrying, attempt ${attempt + 1} of 3\n`,
+      );
     }
   }
+}
+
+function failure(
+  error: unknown,
+  args: Array<string>,
+  seconds: number,
+  attempt: number,
+): void {
+  const { signal, stderr = "" } = error as { signal?: string; stderr?: string };
+  const command = `xcrun simctl ${args.join(" ")}`;
+  if (signal === "SIGKILL")
+    throw new InfraError(`${command} ran over ${seconds} s and was stopped`);
+  if (!isRecoverable(stderr)) throw error;
+  if (attempt === 3)
+    throw new InfraError(
+      `${command} lost the simulator three times: ${stderr.trim()}`,
+    );
 }
 
 function isRecoverable(stderr: string): boolean {

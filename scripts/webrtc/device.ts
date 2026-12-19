@@ -4,10 +4,10 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright-core";
+import { devAppId } from "#cli/build";
 import { phone, PHONE_ARGS } from "#oracle/phone";
 import type { WptResult } from "../../packages/core/test/wasm-wpt.ts";
 import type { Dev } from "../device.ts";
-import { DEV_APP } from "../../packages/cli/src/hosts.ts";
 import {
   acceptCanvas,
   acceptVideo,
@@ -42,11 +42,11 @@ import {
 } from "../../packages/core/test/webrtc-wpt.ts";
 import { adb } from "../adb.ts";
 import { startDev, target } from "../device.ts";
+import { expectations } from "../expectations.ts";
 
 const { platform, name: device, serial = "" } = target();
 const root = path.resolve(import.meta.dirname, "..", "..");
 const lab = path.join(root, "apps/lab");
-const PORT = platform === "ios" ? 5390 : 5391;
 const CHROME = "com.android.chrome";
 const MEDIA = [
   "--use-fake-ui-for-media-stream",
@@ -69,7 +69,7 @@ async function drive(
   const run = dev.drive(op, op === "eval" ? [code] : []);
   if (timeout === 0) return run;
   const timer = async (): Promise<never> => {
-    await delay(timeout);
+    await delay(timeout, undefined, { ref: false });
     throw new Error(`the drive took longer than ${timeout} ms`);
   };
   return Promise.race([run, timer()]);
@@ -98,7 +98,7 @@ async function androidChrome(): Promise<{
     "localabstract:chrome_devtools_remote",
   ]).trim();
   shell("am", "force-stop", CHROME);
-  const url = `http://localhost:${PORT}/@vite/client?peer=${Date.now()}`;
+  const url = `${dev?.url ?? ""}@vite/client?peer=${Date.now()}`;
   shell(
     "am",
     "start",
@@ -158,12 +158,17 @@ async function desktopChromium(): Promise<{
 dev = await startDev(lab, {
   launch: [platform],
   on: device,
-  port: PORT,
   ready: 'typeof RTCPeerConnection === "function"',
   timeout: 600_000,
 });
 const results: Array<[string, boolean]> = [];
 const expected = { replies: ["ping:echo", [2, 4, 6]], state: "connected" };
+const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "webrtc";
+const units = process.argv.slice(2);
+const isUnit = (unit: string): boolean =>
+  units.length === 0 || units.includes(unit);
+const known = expectations("webrtc", platform);
+let stopped = "";
 try {
   const reference = await desktopChromium();
   let peer = reference;
@@ -173,131 +178,183 @@ try {
     await drive("__nativium.tracks.isFakeCapture = true");
     await drive("", 0, "autoplay");
     await drive("globalThis.__open = window.open; window.open = () => null");
-    const files = [...WEBRTC_SUBSET, ...WEBRTC_ENCODED].filter((file) =>
-      file.includes(process.env.SN_WPT_ONLY ?? ""),
+    const files = [...WEBRTC_SUBSET, ...WEBRTC_ENCODED].filter(
+      (file, index) =>
+        !isControl &&
+        isUnit(`wpt-${(index % 2) + 1}`) &&
+        file.includes(process.env.SN_WPT_ONLY ?? ""),
     );
-    for (const name of files) {
+    const stop = Date.now() + 12 * 60_000;
+    for (const [index, name] of files.entries()) {
+      if (Date.now() > stop) {
+        process.stdout.write(
+          `wpt stopped after 12 minutes with ${files.length - index} files not run, from ${name}\n`,
+        );
+        break;
+      }
       const bundle = webrtcBundle(name, undefined, 50_000);
-      const page = await webrtcPage(wpt, phone());
-      const theirs = await page.evaluate<WptResult>(bundle);
-      await page.close();
-      let ours: WptResult = { status: "timeout", tests: [] };
-      try {
-        ours = (await drive(bundle, 90_000)) as WptResult;
-      } catch {}
+      const reference = async (): Promise<WptResult> => {
+        const page = await webrtcPage(wpt, phone());
+        try {
+          return await page.evaluate<WptResult>(bundle);
+        } finally {
+          await page.close();
+        }
+      };
+      const device = async (): Promise<WptResult> => {
+        try {
+          return (await drive(bundle, 90_000)) as WptResult;
+        } catch {
+          return { status: "timeout", tests: [] };
+        }
+      };
+      const [theirs, ours] = await Promise.all([reference(), device()]);
       const differences = wptDifferences(ours, theirs).filter(
         (line) => !isKnownDifference(line),
       );
-      if (differences.length === 0) matched += 1;
-      else process.stdout.write(`${name}\n  ${differences.join("\n  ")}\n`);
+      const counted = known.judge(name, differences);
+      if (counted.length === 0) matched += 1;
+      const shown = [
+        ...differences,
+        ...counted.filter((line) => !differences.includes(line)),
+      ];
+      if (shown.length > 0)
+        process.stdout.write(`${name}\n  ${shown.join("\n  ")}\n`);
     }
     await wpt.close();
+    if (files.length > 0)
+      results.push([
+        `wpt ${matched}/${files.length}`,
+        matched === files.length,
+      ]);
     await drive("__nativium.tracks.isFakeCapture = false");
     await drive("window.open = globalThis.__open");
-    if (platform === "android")
-      for (const permission of ["CAMERA", "RECORD_AUDIO"])
-        shell("pm", "grant", DEV_APP, `android.permission.${permission}`);
-    const camera = (await call(
-      captureCamera,
-      platform === "android" ? "ask" : "query",
-    )) as {
-      kinds: Array<string>;
-      state: string;
-      size?: Array<number>;
-      shades?: number;
-      labels?: Array<string>;
-    };
-    process.stdout.write(`camera capture\n  ours ${JSON.stringify(camera)}\n`);
-    const isCamera =
-      platform === "android"
-        ? camera.state === "granted" &&
-          (camera.size?.[0] ?? 0) > 0 &&
-          (camera.shades ?? 0) > 1 &&
-          (camera.labels ?? []).every((label) => label !== "")
-        : camera.state === "prompt";
-    results.push(["camera capture", isCamera]);
-    if (platform === "android") {
-      const crop = await call(cropCamera);
-      process.stdout.write(`camera crop\n  ours ${JSON.stringify(crop)}\n`);
-      results.push([
-        "camera crop",
-        isDeepStrictEqual(crop, {
-          cropped: [300, 300, "crop-and-scale", 300, 300],
-          applied: [200, 200, "crop-and-scale", 200, 200],
-        }),
-      ]);
-    }
-    if (platform === "android") peer = await androidChrome();
-    results.push([`wpt ${matched}/${files.length}`, matched === files.length]);
-    const browsers = new Set([reference, peer]);
-    for (const { page } of browsers)
-      await page.evaluate(async () => {
-        await navigator.mediaDevices.getUserMedia({ video: true });
-      });
-    for (const [name, probe] of [
-      ["loopback", loopback],
-      ["validation", validation],
-      ["transceivers", transceivers],
-      ["stats", stats],
-      ["dtmf", dtmf],
-      ["certificates", certificates],
-      ["transports", transports],
-    ] as Array<[string, () => Promise<unknown>]>) {
-      const ours = await call(probe);
-      const theirs = await reference.page.evaluate(probe);
-      const isSame = JSON.stringify(ours) === JSON.stringify(theirs);
-      if (!isSame)
+    if (isUnit("calls"))
+      try {
+        if (platform === "android")
+          for (const permission of ["CAMERA", "RECORD_AUDIO"])
+            shell(
+              "pm",
+              "grant",
+              devAppId(lab, platform),
+              `android.permission.${permission}`,
+            );
+        const camera = (await call(
+          captureCamera,
+          platform === "android" ? "ask" : "query",
+        )) as {
+          kinds: Array<string>;
+          state: string;
+          size?: Array<number>;
+          shades?: number;
+          labels?: Array<string>;
+        };
         process.stdout.write(
-          `${name}\n  ours ${JSON.stringify(ours)}\n  chromium ${JSON.stringify(theirs)}\n`,
+          `camera capture\n  ours ${JSON.stringify(camera)}\n`,
         );
-      results.push([name, isSame]);
-    }
-    const remote = await peer.page.evaluate(
-      answer,
-      (await call(offer)) as string,
-    );
-    const echoed = await call(exchange, remote);
-    const isEchoed = isDeepStrictEqual(echoed, expected);
-    if (!isEchoed)
-      process.stdout.write(
-        `chromium peer\n  ours ${JSON.stringify(echoed)}\n  chromium ${JSON.stringify(await peer.page.evaluate(pairs))}\n`,
-      );
-    results.push(["chromium peer", isEchoed]);
-    const sent = await peer.page.evaluate(sendVideo);
-    await peer.page.evaluate(
-      acceptVideo,
-      (await call(receiveVideo, sent)) as string,
-    );
-    const played = await call(playVideo);
-    await peer.page.evaluate(stopVideo);
-    const isPlayed = isDeepStrictEqual(played, {
-      events: ["loadedmetadata", "playing"],
-      size: [80, 60],
-      state: [4, false, null],
-      isRed: true,
-      isBlue: false,
-    });
-    if (!isPlayed)
-      process.stdout.write(
-        `video playback\n  ours ${JSON.stringify(played)}\n`,
-      );
-    results.push(["video playback", isPlayed]);
-    const captured = (await call(sendCanvas)) as string;
-    await call(acceptCanvas, await peer.page.evaluate(receiveVideo, captured));
-    const shown = await peer.page.evaluate(playVideo);
-    await call(stopCanvas);
-    const isCaptured = isDeepStrictEqual(shown, {
-      events: ["loadedmetadata", "playing"],
-      size: [80, 60],
-      state: [4, false, Infinity],
-      isRed: false,
-      isBlue: true,
-    });
-    if (!isCaptured)
-      process.stdout.write(
-        `canvas capture\n  chromium ${JSON.stringify(shown)}\n`,
-      );
-    results.push(["canvas capture", isCaptured]);
+        const isCamera =
+          platform === "android"
+            ? camera.state === "granted" &&
+              (camera.size?.[0] ?? 0) > 0 &&
+              (camera.shades ?? 0) > 1 &&
+              (camera.labels ?? []).every((label) => label !== "")
+            : camera.state === "prompt";
+        results.push(["camera capture", isCamera]);
+        if (platform === "android") {
+          const crop = await call(cropCamera);
+          process.stdout.write(`camera crop\n  ours ${JSON.stringify(crop)}\n`);
+          results.push([
+            "camera crop",
+            isDeepStrictEqual(crop, {
+              cropped: [300, 300, "crop-and-scale", 300, 300],
+              applied: [200, 200, "crop-and-scale", 200, 200],
+            }),
+          ]);
+        }
+        if (platform === "android") peer = await androidChrome();
+        const browsers = new Set([reference, peer]);
+        for (const { page } of browsers)
+          await page.evaluate(async () => {
+            await navigator.mediaDevices.getUserMedia({ video: true });
+          });
+        for (const [name, probe] of [
+          ["loopback", loopback],
+          ["validation", validation],
+          ["transceivers", transceivers],
+          ["stats", stats],
+          ["dtmf", dtmf],
+          ["certificates", certificates],
+          ["transports", transports],
+        ] as Array<[string, () => Promise<unknown>]>) {
+          const ours = await call(probe);
+          const theirs = await reference.page.evaluate(probe);
+          const isSame = JSON.stringify(ours) === JSON.stringify(theirs);
+          if (!isSame)
+            process.stdout.write(
+              `${name}\n  ours ${JSON.stringify(ours)}\n  chromium ${JSON.stringify(theirs)}\n`,
+            );
+          results.push([name, isSame]);
+        }
+        if (isControl)
+          await drive(
+            'const send = RTCDataChannel.prototype.send; RTCDataChannel.prototype.send = function (data) { return send.call(this, typeof data === "string" ? data + ":planted" : data); }',
+          );
+        const remote = await peer.page.evaluate(
+          answer,
+          (await call(offer)) as string,
+        );
+        const echoed = await call(exchange, remote);
+        const isEchoed = isDeepStrictEqual(echoed, expected);
+        if (isControl && !isEchoed)
+          process.stdout.write(
+            `control detected: the data channel's messages changed on the way: ${JSON.stringify(echoed)}\n`,
+          );
+        if (!isEchoed)
+          process.stdout.write(
+            `chromium peer\n  ours ${JSON.stringify(echoed)}\n  chromium ${JSON.stringify(await peer.page.evaluate(pairs))}\n`,
+          );
+        results.push(["chromium peer", isEchoed]);
+        const sent = await peer.page.evaluate(sendVideo);
+        await peer.page.evaluate(
+          acceptVideo,
+          (await call(receiveVideo, sent)) as string,
+        );
+        const played = await call(playVideo);
+        await peer.page.evaluate(stopVideo);
+        const isPlayed = isDeepStrictEqual(played, {
+          events: ["loadedmetadata", "playing"],
+          size: [80, 60],
+          state: [4, false, null],
+          isRed: true,
+          isBlue: false,
+        });
+        if (!isPlayed)
+          process.stdout.write(
+            `video playback\n  ours ${JSON.stringify(played)}\n`,
+          );
+        results.push(["video playback", isPlayed]);
+        const captured = (await call(sendCanvas)) as string;
+        await call(
+          acceptCanvas,
+          await peer.page.evaluate(receiveVideo, captured),
+        );
+        const shown = await peer.page.evaluate(playVideo);
+        await call(stopCanvas);
+        const isCaptured = isDeepStrictEqual(shown, {
+          events: ["loadedmetadata", "playing"],
+          size: [80, 60],
+          state: [4, false, Infinity],
+          isRed: false,
+          isBlue: true,
+        });
+        if (!isCaptured)
+          process.stdout.write(
+            `canvas capture\n  chromium ${JSON.stringify(shown)}\n`,
+          );
+        results.push(["canvas capture", isCaptured]);
+      } catch (error) {
+        stopped = error instanceof Error ? error.message : String(error);
+      }
   } finally {
     await reference.close();
     if (peer !== reference) await peer.close();
@@ -305,6 +362,25 @@ try {
 } finally {
   await dev.close();
 }
+if (isUnit("calls")) {
+  const lines = [
+    ...results
+      .filter(([name, isPassing]) => !isPassing && !name.startsWith("wpt "))
+      .map(([name]) => `${name} differs`),
+    ...(stopped === "" ? [] : [`stopped: ${stopped}`]),
+  ];
+  const counted = known.judge("calls", lines);
+  for (const line of counted)
+    if (!lines.includes(line)) process.stdout.write(`calls: ${line}\n`);
+  if (stopped !== "") process.stdout.write(`calls stopped: ${stopped}\n`);
+  results.push(["calls", counted.length === 0]);
+}
+for (const line of known.noted) process.stdout.write(`${line}\n`);
 for (const [name, isPassing] of results)
   process.stdout.write(`${isPassing ? "pass" : "FAIL"} ${device} ${name}\n`);
-process.exitCode = results.every(([, isPassing]) => isPassing) ? 0 : 1;
+process.exitCode = results.every(
+  ([name, isPassing]) =>
+    isPassing || (name !== "calls" && !name.startsWith("wpt ")),
+)
+  ? 0
+  : 1;

@@ -209,7 +209,8 @@ it.runIf(process.platform === "darwin")(
     expect(await onFakeSimulator("Shutdown")).toEqual({
       seen: "SN-CLONE Booted Shutdown sn-run",
       calls: "clone\nboot\nbootstatus\nshutdown\ndelete\n",
-      stderr: "",
+      stderr:
+        "heavy: sn-fake: no proven toolchain is recorded for it in scripts/toolchain.ts\n",
     });
   },
   30_000,
@@ -285,6 +286,22 @@ async function exitOf(
   return code ?? null;
 }
 
+async function exited(
+  list: Array<string>,
+  env: NodeJS.ProcessEnv,
+): Promise<{ code: number; stderr: string }> {
+  try {
+    const { stderr } = await promisify(execFile)(
+      process.execPath,
+      ["scripts/heavy.ts", ...list],
+      { cwd: root, env, timeout: 25_000 },
+    );
+    return { code: 0, stderr };
+  } catch (error) {
+    return error as { code: number; stderr: string };
+  }
+}
+
 async function until(isDone: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + 20_000;
   while (!isDone()) {
@@ -338,6 +355,54 @@ it.skipIf(process.platform === "win32")(
     } finally {
       holder.kill("SIGKILL");
     }
+  },
+  30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "gives up on a held lease after its wait and names the holder",
+  async () => {
+    const { env, lease } = fakeDevice();
+    const holder = spawn(
+      process.execPath,
+      ["scripts/heavy.ts", "--device=sn-fake", "sleep", "20"],
+      { cwd: root, env, stdio: "ignore" },
+    );
+    try {
+      await until(
+        () => leaseFields(lease).length === 4,
+        "the lease to name the child",
+      );
+      const waiter = await exited(["--device=sn-fake", "true"], {
+        ...env,
+        SN_HEAVY_WAIT_SECONDS: "1",
+      });
+      expect(waiter.code).toBe(2);
+      expect(waiter.stderr).toContain(
+        `InfraError: heavy: sn-fake is still leased after`,
+      );
+      expect(waiter.stderr).toContain(`pid ${holder.pid}`);
+    } finally {
+      holder.kill("SIGKILL");
+    }
+  },
+  30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "stops a device run that goes over its limit and reports it as infrastructure",
+  async () => {
+    const { env, home } = fakeDevice();
+    const marks = path.join(home, "marks");
+    const run = await exited(
+      ["--device=sn-fake", "sh", "-c", `echo $$ > ${marks}; sleep 30`],
+      { ...env, SN_HEAVY_RUN_SECONDS: "2" },
+    );
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("went over");
+    expect(() =>
+      process.kill(Number(readFileSync(marks, "utf8")), 0),
+    ).toThrow();
   },
   30_000,
 );
@@ -565,8 +630,12 @@ it.skipIf(process.platform === "win32")(
       ),
     );
     const folder = /TMPDIR=(\S+)/.exec(runner)?.[1] ?? "";
-    expect(rsync).toBe(`rsync -a far:${folder}/ ${folder}/`);
-    expect(ssh).toBe(`ssh far rm -rf ${folder}`);
+    expect(rsync).toBe(
+      `rsync -a -e ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o ConnectTimeout=10 far:${folder}/ ${folder}/`,
+    );
+    expect(ssh).toBe(
+      `ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o ConnectTimeout=10 far rm -rf ${folder}`,
+    );
     expect(existsSync(folder)).toBe(true);
     expect(far.code).toBe(3);
     const here = await heavy({ NATIVIUM_IOS_HERE: "1" });

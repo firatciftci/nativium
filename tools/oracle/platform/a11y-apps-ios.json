@@ -294,6 +294,7 @@
       "  > textField \"\" value=\"Search countries\" placeholder=\"Search countries\" [bit18]",
       "  > staticText \"Search countries\" [staticText]",
       "  > staticText \"Search countries\" [staticText]",
+      "  > other \"Sort by\" value=\"Newest\" [bit40]",
       "  > staticText \"City: none, country: none\" [staticText]",
       "  > other \"Animations while busy\" value=\"2\" [header]",
       "  > staticText \"Transform and opacity animations run on the host's render pipeline, so they keep moving while JavaScript is blocked. The color animation pauses, because it runs on the main thread.\" [staticText]",
@@ -305,8 +306,7 @@
       "  > other \"Scroll-driven\" value=\"3\" [header]",
       "  > staticText \"This square's scroll-driven animation cancels out the scroll, so it holds still while the stripes move. If it shakes, the animation is a frame behind the scroll.\" [staticText]",
       "  > other \"Worker\" value=\"2\" [header]",
-      "  > staticText \"Search 100,000 items in a Web Worker while the page keeps scrolling.\" [staticText]",
-      "  > textField \"\" value=\"Search items\" placeholder=\"Search items\" [bit18]"
+      "  > staticText \"Search 100,000 items in a Web Worker while the page keeps scrolling.\" [staticText]"
     ],
     "example-counter": [
       "read:",

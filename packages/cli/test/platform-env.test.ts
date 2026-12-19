@@ -11,6 +11,7 @@ import {
 import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { env } from "node:process";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { createServer } from "vite";
@@ -104,6 +105,21 @@ it("reads the platform from the host in a release built for no one platform", as
   expect(native).toContain("only on Android");
   expect(await shown(app.bundle)).toBe("android true rgb(0, 128, 0)");
 }, 120_000);
+
+it("leaves NODE_ENV as it found it, so a dev server started after a release bundles its dependencies for development", async () => {
+  const nodeEnv = env.NODE_ENV;
+  delete env.NODE_ENV;
+  try {
+    await bundleApp(root, {
+      outDir: path.join(out, "unset"),
+      hasBytecode: false,
+      platform: "android",
+    });
+    expect(env.NODE_ENV).toBeUndefined();
+  } finally {
+    env.NODE_ENV = nodeEnv;
+  }
+});
 
 it("reads the platform from the connected host in dev, and serves the web its own", async () => {
   const server = await createServer({
