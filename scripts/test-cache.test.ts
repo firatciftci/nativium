@@ -191,26 +191,33 @@ it("passes until the run is red", () => { expect(process.env.NATIVIUM_RUN ?? "")
 );
 
 it(
-  "fails a file that reads a variable the environment sets but does not declare, and names it",
+  "removes every variable the environment sets but does not declare before Vitest starts, for the test and its children, so an ambient one leaves the result unchanged",
   { timeout: 120_000 },
   () => {
     const root = project();
     const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const names = ["NODE_COMPILE_CACHE", "NATIVIUM_SCHEDULER_ADMITTED"];
     writeFileSync(
-      path.join(root, "test/undeclared.test.ts"),
-      `import process from "node:process";
+      path.join(root, "test/ambient.test.ts"),
+      `import { execFileSync } from "node:child_process";
+import process from "node:process";
 import { expect, it } from "vitest";
-it("reads an undeclared variable", () => { expect(process.env.NATIVIUM_PLANTED_SECRET ?? "").toBe(""); });
+const names = ${JSON.stringify(names)};
+it("sees no ambient variable", () => {
+  expect(names.filter((name) => process.env[name] != null)).toEqual([]);
+  expect(execFileSync(process.execPath, ["-p", "JSON.stringify(Object.keys(process.env).filter((name) => " + JSON.stringify(names) + ".includes(name)))"], { encoding: "utf8" }).trim()).toBe("[]");
+});
 `,
     );
-    const { status, output } = cache(root, store, {
-      NATIVIUM_PLANTED_SECRET: "1",
+    const ambient = cache(root, store, {
+      FIXTURE_FLAG: "on",
+      NODE_COMPILE_CACHE: mkdtempSync(
+        path.join(os.tmpdir(), "nativium-compile-cache-"),
+      ),
+      NATIVIUM_SCHEDULER_ADMITTED: "1",
     });
-    expect(status).toBe(1);
-    expect(output).toContain(
-      "test/undeclared.test.ts reads NATIVIUM_PLANTED_SECRET, set in this environment but not declared",
-    );
-    expect(run(root, store)).toContain("test/undeclared.test.ts");
+    expect(ambient.status, ambient.output).toBe(0);
+    expect(run(root, store)).not.toContain("test/ambient.test.ts");
   },
 );
 

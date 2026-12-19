@@ -32,6 +32,7 @@
     "LOGNAME",
     "NATIVIUM_FAST_*",
     "NATIVIUM_RUN",
+    "NATIVIUM_SANDBOX",
     "NATIVIUM_TEST_*",
     "NODE_OPTIONS",
     "NO_COLOR",
@@ -49,6 +50,5 @@
     "XPC_*",
     "_",
     "__CF_USER_TEXT_ENCODING"
-  ],
-  "removed": ["npm_*", "pnpm_config_*", "PNPM_*"]
+  ]
 }

@@ -43,10 +43,11 @@ type Manifest = {
 
 function manifest(folder: string): Manifest {
   return JSON.parse(
-    execFileSync("xcrun", ["swift", "package", "dump-package"], {
-      cwd: folder,
-      encoding: "utf8",
-    }),
+    execFileSync(
+      "xcrun",
+      ["swift", "package", "--disable-sandbox", "dump-package"],
+      { cwd: folder, encoding: "utf8" },
+    ),
   ) as Manifest;
 }
 

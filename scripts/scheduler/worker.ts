@@ -239,6 +239,7 @@ function script(job: Job, dir: string): string {
           ),
         )),
     NATIVIUM_SCHEDULER_JOB: String(job.id),
+    NATIVIUM_JOB_MEMORY_MB: String(job.memory),
     NATIVIUM_SCHEDULER_CLASS: isPlanted("class-env")
       ? (job.env.NATIVIUM_SCHEDULER_CLASS ?? job.class)
       : job.class,

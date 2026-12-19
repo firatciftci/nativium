@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import type { TestModule, TestSpecification } from "vitest/node";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   appendFileSync,
   existsSync,
@@ -21,6 +22,7 @@ import type { Entry } from "./test-trace.ts";
 import { dependencyGuard } from "./dependency-guard.ts";
 import { diskFullMessage, fullPathIn, isDiskFull } from "./disk-full.ts";
 import { restrictEnvironment } from "./test-environment.ts";
+import { SANDBOX, sandboxed } from "./test-sandbox.ts";
 import { fingerprints, openStore, pickAudits } from "./test-store.ts";
 
 type Recorded = {
@@ -66,6 +68,7 @@ const MAC = [
   "packages/cli/test/vm.test.ts",
   "packages/cli/test/symbolicate.test.ts",
   "scripts/disk-full.test.ts",
+  "scripts/test-cache-audio.test.ts",
   "scripts/scheduler-disk.test.ts",
   "packages/core/test/stack.test.ts",
   "packages/core/test/resource-management.test.ts",
@@ -125,6 +128,35 @@ const traces = path.join(root, ".nativium", "test-cache", "trace");
 const storeRoot =
   process.env.NATIVIUM_TEST_STORE ??
   path.join(os.homedir(), ".cache", "nativium", "test-results");
+const wrapped =
+  process.env[SANDBOX] == null
+    ? sandboxed(process.execPath, [
+        ...process.execArgv,
+        ...process.argv.slice(1),
+      ])
+    : undefined;
+if (wrapped != null) {
+  const child = spawn(wrapped.command, wrapped.args, {
+    stdio: "inherit",
+    env: { ...process.env, [SANDBOX]: "1" },
+  });
+  for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const)
+    process.on(signal, () => child.kill(signal));
+  try {
+    const [code, signal] = (await once(child, "exit")) as [
+      number | null,
+      NodeJS.Signals | null,
+    ];
+    process.exit(
+      code ?? 128 + (signal == null ? 0 : os.constants.signals[signal]),
+    );
+  } catch (error) {
+    process.stdout.write(
+      `infrastructure failure: ${os.hostname()} can't start ${wrapped.command} to sandbox the tests (${String(error)})\n`,
+    );
+    process.exit(75);
+  }
+}
 const store = openStore(storeRoot, fingerprints(root, PROVIDED));
 const workers = Number(
   process.env.NATIVIUM_TEST_WORKERS ??
@@ -224,7 +256,7 @@ function inputsOf(
   const keys = new Set(modules.filter((key) => !isOutput(key.slice(5))));
   for (const entry of entries) {
     if (entry.kind === "opaque") return undefined;
-    if (entry.kind === "begin" || entry.kind === "hidden") continue;
+    if (entry.kind === "begin") continue;
     if (entry.kind === "provide") {
       if (PROVIDED[entry.key] !== null) keys.add(`provide:${entry.key}`);
     } else if (entry.kind !== "write" && !isOutput(entry.path))
@@ -241,7 +273,7 @@ const pnpmBin =
   process.env.npm_execpath == null
     ? undefined
     : path.dirname(process.env.npm_execpath);
-const hidden = restrictEnvironment(root);
+restrictEnvironment(root);
 process.env.PATH = (process.env.PATH ?? "")
   .split(path.delimiter)
   .filter(
@@ -255,7 +287,6 @@ process.env.NODE_OPTIONS =
   `${process.env.NODE_OPTIONS ?? ""} ${preload}`.trim();
 process.env.NATIVIUM_TEST_TRACE = traces;
 process.env.NATIVIUM_TEST_ROOT = root;
-process.env.NATIVIUM_TEST_HIDDEN = hidden.join(",");
 
 const guard = dependencyGuard(root);
 const vitest = await createVitest({
@@ -351,18 +382,6 @@ for (const file of dependencies.blamed) {
 }
 
 const traced = readTraces();
-const undeclared: Array<string> = [];
-for (const [file, entries] of traced) {
-  const names = new Set<string>();
-  for (const entry of entries)
-    if (entry.kind === "hidden") names.add(entry.name);
-  if (names.size === 0) continue;
-  passed.delete(file);
-  failed.add(file);
-  undeclared.push(
-    `${file} reads ${[...names].toSorted(byName).join(", ")}, set in this environment but not declared, so the test cache hid it: add it to tools/test-environment.json, under declared if its value can change a result and under passed if it can't`,
-  );
-}
 const writes = new Set<string>();
 for (const entries of traced.values())
   for (const entry of entries)
@@ -454,7 +473,6 @@ for (const error of result.unhandledErrors)
   );
 for (const message of dependencies.messages)
   process.stdout.write(`${message}\n`);
-for (const message of undeclared) process.stdout.write(`${message}\n`);
 const isRed =
   failed.size > 0 ||
   unrun.length > 0 ||

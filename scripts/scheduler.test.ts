@@ -1405,6 +1405,24 @@ describe.concurrent("the scheduler", () => {
     expect(planted.environment).toBe("class=gate");
   });
 
+  it("tells a job the memory it was granted in NATIVIUM_JOB_MEMORY_MB, so a fast part can size its parallelism to it", async ({
+    expect,
+  }) => {
+    const scheduler = await cluster("");
+    await scheduler.worker("w1", { memory: 2000 });
+    const run = scheduler.run([
+      "--mem",
+      "700",
+      "--",
+      "sh",
+      "-c",
+      "echo memory=$NATIVIUM_JOB_MEMORY_MB",
+    ]);
+    await within(run.done, 10_000);
+    scheduler.stop();
+    expect(run.output()).toContain("memory=700\n");
+  });
+
   it("ends a wait past its bound as an infrastructure failure that names what holds the host, and the control without the bound waits on", async ({
     expect,
   }) => {

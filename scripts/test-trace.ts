@@ -12,7 +12,6 @@ import workerThreads from "node:worker_threads";
 export type Entry =
   | { kind: "read" | "tree" | "write"; path: string }
   | { kind: "opaque"; reason: string; at?: string }
-  | { kind: "hidden"; name: string }
   | { kind: "begin" }
   | { kind: "provide"; key: string; value: string };
 
@@ -91,9 +90,6 @@ const WRITES = [
 const SPAWNS = ["spawn", "spawnSync", "execFile", "execFileSync"];
 
 const directory = process.env.NATIVIUM_TEST_TRACE;
-const hidden = new Set(
-  (process.env.NATIVIUM_TEST_HIDDEN ?? "").split(",").filter(Boolean),
-);
 const root =
   process.env.NATIVIUM_TEST_ROOT ?? path.resolve(import.meta.dirname, "..");
 const home = process.env.HOME ?? "";
@@ -311,11 +307,9 @@ function resolveCommand(command: string): string {
   return command;
 }
 
-const environment = process.env;
-
 function withTrace(env: unknown): Record<string, unknown> {
   const base: Record<string, unknown> =
-    typeof env === "object" && env != null ? { ...env } : { ...environment };
+    typeof env === "object" && env != null ? { ...env } : { ...process.env };
   const preload = `--import=${import.meta.url}`;
   const options =
     typeof base.NODE_OPTIONS === "string" ? base.NODE_OPTIONS : "";
@@ -585,37 +579,7 @@ function patchAddons(): void {
   };
 }
 
-function readVariable(key: string | symbol): void {
-  if (
-    typeof key === "string" &&
-    hidden.has(key) &&
-    !Object.hasOwn(environment, key)
-  )
-    emit({ kind: "hidden", name: key });
-}
-
-function patchEnvironment(): void {
-  process.env = new Proxy(environment, {
-    get(target, key) {
-      readVariable(key);
-      return Reflect.get(target, key) as unknown;
-    },
-    has(target, key) {
-      readVariable(key);
-      return Reflect.has(target, key);
-    },
-    getOwnPropertyDescriptor(target, key) {
-      readVariable(key);
-      return Reflect.getOwnPropertyDescriptor(target, key);
-    },
-    set(target, key, value) {
-      return Reflect.set(target, key, value);
-    },
-  });
-}
-
 if (directory != null) {
-  patchEnvironment();
   patchFileSystem(fs, true);
   patchFileSystem(fs.promises, false);
   for (const name of SPAWNS) patchSpawn(name);

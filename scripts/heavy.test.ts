@@ -17,6 +17,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
+const unscheduled = {
+  NATIVIUM_SCHEDULER_CLASS: undefined,
+  NATIVIUM_SCHEDULER_ADMITTED: undefined,
+  NATIVIUM_SCHEDULER_PLANT: undefined,
+};
+
 const root = path.resolve(import.meta.dirname, "..");
 const XCRUN = String.raw`#!/bin/sh
 clone="$SN_FAKE_STATE.clone"
@@ -69,6 +75,7 @@ async function onFakeSimulator(
         timeout: 20_000,
         env: {
           ...process.env,
+          ...unscheduled,
           HOME: home,
           PATH: `${bin}:${process.env.PATH ?? ""}`,
           SN_HEAVY_LOCK: "held",
@@ -106,6 +113,7 @@ it.skipIf(process.platform === "win32")(
         cwd: root,
         env: {
           ...process.env,
+          ...unscheduled,
           HOME: home,
           SN_HEAVY_LOCK: undefined,
           SN_HEAVY_MEMORY: "1000",
@@ -152,6 +160,7 @@ it.skipIf(process.platform === "win32")(
           cwd: root,
           env: {
             ...process.env,
+            ...unscheduled,
             HOME: home,
             SN_HEAVY_LOCK: undefined,
             SN_HEAVY_MEMORY: "2000",
@@ -243,6 +252,7 @@ function fakeDevice(): { home: string; env: NodeJS.ProcessEnv; lease: string } {
     lease: path.join(home, ".cache", "nativium", "devices", "sn-fake"),
     env: {
       ...process.env,
+      ...unscheduled,
       HOME: home,
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       SN_HEAVY_LOCK: "held",
@@ -444,6 +454,7 @@ it.skipIf(process.platform === "win32")(
         cwd: root,
         env: {
           ...process.env,
+          ...unscheduled,
           HOME: home,
           SN_HEAVY_LOCK: undefined,
           SN_HEAVY_HOLDER: undefined,
@@ -566,39 +577,35 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "stops a remote run's command when the caller's connection closes",
+  "runs a remote run's command to the end when its stdin is empty, as under a scheduler worker",
   async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
-    const marker = path.join(home, "started");
+    const marker = path.join(home, "finished");
     const heavy = spawn(
       process.execPath,
-      [
-        "scripts/heavy.ts",
-        "sh",
-        "-c",
-        `node scripts/heavy.ts sh -c 'sleep 1; touch ${marker}'; sleep 30`,
-      ],
+      ["scripts/heavy.ts", "sh", "-c", `sleep 2; touch ${marker}`],
       {
         cwd: root,
-        stdio: ["pipe", "ignore", "ignore"],
+        stdio: ["ignore", "ignore", "pipe"],
         env: {
           ...process.env,
+          ...unscheduled,
           HOME: home,
           SN_HEAVY_LOCK: "held",
           SN_HEAVY_REMOTE: "1",
         },
       },
     );
-    const started = Date.now();
-    while (!existsSync(marker) && Date.now() - started < 10_000)
-      await delay(100);
-    expect(existsSync(marker)).toBe(true);
-    heavy.stdin.end();
+    let stderr = "";
+    heavy.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     const code = await new Promise<number | null>((resolve) =>
       heavy.on("exit", resolve),
     );
-    expect(Date.now() - started).toBeLessThan(15_000);
-    expect(code).not.toBe(0);
+    expect(stderr).not.toContain("Assertion failed");
+    expect(code).toBe(0);
+    expect(existsSync(marker)).toBe(true);
   },
 );
 
@@ -633,12 +640,10 @@ function startHeavy(
     cwd: root,
     env: {
       ...process.env,
+      ...unscheduled,
       HOME: home,
       SN_HEAVY_LOCK: undefined,
       SN_HEAVY_MEMORY: "1000",
-      NATIVIUM_SCHEDULER_CLASS: undefined,
-      NATIVIUM_SCHEDULER_ADMITTED: undefined,
-      NATIVIUM_SCHEDULER_PLANT: undefined,
       ...extra,
     },
     stdio: ["ignore", "ignore", "pipe"],

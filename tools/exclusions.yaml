@@ -152,6 +152,12 @@
   reason: Needs the libwebrtc build and the WebRTC WPT checkout (pnpm webrtc:wpt).
   track: webrtc
 - file: packages/core/test/webrtc-wpt.ts
+  match: measure raising and lowering video jitterBufferTarget
+  kind: oracle unstable
+  reason: Chromium's own result varies from run to run, so the comparison doesn't require it. The engine still runs the test and must pass it.
+  evidence: "On Karger on 2026-12-19, Chromium failed it in 3 of 6 runs without the test sandbox and 4 of 6 with it. A stats probe over 4 rounds at the test's 10 fps canvas source: Chromium reached the 1000 ms target within one poll, but after the target dropped to 0, 2 of the 4 rounds stayed at 140 to 250 ms per frame for the whole 10 s window, against a limit under 100 ms; the other 2 dropped to about 8 ms at once."
+  track: speed
+- file: packages/core/test/webrtc-wpt.ts
   match: video passes through untransformed once the sender transform is cleared
   kind: known difference
   reason: Flaky in about one run in three after the file's earlier tests, when the video encoder stops after its first frame while the transform drops every frame (NOTES deferred bug).

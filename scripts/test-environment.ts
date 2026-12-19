@@ -2,11 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-export type Declaration = {
-  declared: Array<string>;
-  passed: Array<string>;
-  removed: Array<string>;
-};
+export type Declaration = { declared: Array<string>; passed: Array<string> };
 
 export function declarationOf(root: string): Declaration {
   return JSON.parse(
@@ -22,15 +18,11 @@ function isMatched(patterns: Array<string>, name: string): boolean {
   );
 }
 
-export function restrictEnvironment(root: string): Array<string> {
-  const { declared, passed, removed } = declarationOf(root);
-  const hidden: Array<string> = [];
-  for (const name of Object.keys(process.env)) {
-    if (declared.includes(name) || isMatched(passed, name)) continue;
-    if (!isMatched(removed, name)) hidden.push(name);
-    Reflect.deleteProperty(process.env, name);
-  }
-  return hidden.toSorted((left, right) => left.localeCompare(right));
+export function restrictEnvironment(root: string): void {
+  const { declared, passed } = declarationOf(root);
+  for (const name of Object.keys(process.env))
+    if (!declared.includes(name) && !isMatched(passed, name))
+      Reflect.deleteProperty(process.env, name);
 }
 
 export function declaredPrint(root: string): string {

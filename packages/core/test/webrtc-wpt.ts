@@ -34,6 +34,18 @@ const DIFFERENT = new Set([
   "RTCEncodedAudioFrame copy c'tor works with buffer from a different window",
 ]);
 
+const ORACLE_UNSTABLE = new Set([
+  "measure raising and lowering video jitterBufferTarget",
+]);
+
+export function isOracleUnstable(test: string): boolean {
+  return ORACLE_UNSTABLE.has(test);
+}
+
+export function isOracleUnstableDifference(line: string): boolean {
+  return [...ORACLE_UNSTABLE].some((test) => line.startsWith(`${test}: `));
+}
+
 export function isKnownDifference(line: string): boolean {
   return [...DIFFERENT].some((known) => line.startsWith(`${known}: `));
 }

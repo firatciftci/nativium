@@ -34,7 +34,6 @@ const BASE = {
   "tools/test-environment.json": JSON.stringify({
     declared: ["NATIVIUM_PLANTED"],
     passed: ["NATIVIUM_RUN"],
-    removed: [],
   }),
 };
 const KEYS = [

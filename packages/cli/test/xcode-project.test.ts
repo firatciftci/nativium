@@ -76,11 +76,17 @@ it.runIf(process.platform === "darwin")(
       stdio: "pipe",
     });
     const listed = JSON.parse(
-      execFileSync("xcodebuild", ["-list", "-json", "-project", xcodeproj], {
-        cwd: project,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      }),
+      execFileSync(
+        "xcodebuild",
+        [
+          "-list",
+          "-json",
+          "-project",
+          xcodeproj,
+          "-IDEPackageSupportDisableManifestSandbox=YES",
+        ],
+        { cwd: project, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      ),
     ) as { project: { targets: Array<string>; configurations: Array<string> } };
     expect(listed.project.targets).toEqual([
       app.product,

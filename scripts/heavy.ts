@@ -574,24 +574,11 @@ function defaultBudget(device: Device | undefined): number {
   return DEVICE_BUDGETS[device.platform];
 }
 
-function stopWithCaller(child: ChildProcess): void {
-  const { pid } = child;
-  if (pid == null) return;
-  process.stdin.on("end", () => {
-    try {
-      process.kill(-pid, "SIGTERM");
-    } catch {}
-  });
-  process.stdin.resume();
-  child.on("exit", () => process.stdin.destroy());
-}
-
 function hold(child: ChildProcess, leased: string | undefined): void {
   const { pid } = child;
   if (pid == null) return;
   if (leased != null)
     writeFileSync(leased, `${readText(leased).trim()} ${pid}\n`);
-  if (isRemote) stopWithCaller(child);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => {
       try {
@@ -680,7 +667,7 @@ async function runOn(simulatorHost: {
       "scripts/heavy.ts",
       ...process.argv.slice(2),
     ],
-    { stdio: ["pipe", "inherit", "inherit"], detached: true },
+    { stdio: ["ignore", "inherit", "inherit"], detached: true },
   );
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => {
@@ -694,7 +681,6 @@ async function runOn(simulatorHost: {
       resolve(exitCode ?? (signal == null ? 1 : 128)),
     );
   });
-  child.stdin.destroy();
   mkdirSync(results, { recursive: true });
   try {
     execFileSync(

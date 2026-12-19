@@ -6,7 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { partBudget } from "#scripts/budget";
+import { partBudget } from "#scripts/fast-plan";
 import type { Class, Job, Spec, Worker } from "./ledger.ts";
 import { isOffered } from "./ledger.ts";
 import {
@@ -336,12 +336,10 @@ async function fast(argv: Array<string>): Promise<never> {
     return infra(
       `no online scheduler worker has os=${dims.os}; check the workers with node scripts/scheduler/cli.ts status`,
     );
-  const requested = process.env.NATIVIUM_TEST_WORKERS;
-  const { workers: count, budget } = partBudget(
+  const budget = partBudget(
     worker,
-    part === "mac" ? "mac" : "linux",
+    part === "full" && isPlanted("full-partitioned") ? "mac" : part,
     isGate,
-    requested == null ? undefined : Number(requested),
   );
   const root = git(["rev-parse", "--show-toplevel"]);
   const checkout =
@@ -360,7 +358,6 @@ async function fast(argv: Array<string>): Promise<never> {
       ...((part !== "full" || isPlanted("full-partitioned")) && {
         NATIVIUM_FAST_PART: part === "full" ? "mac" : part,
       }),
-      NATIVIUM_TEST_WORKERS: String(count),
       ...(process.env.NATIVIUM_SCHEDULER_TEST_RUN != null && {
         NATIVIUM_SCHEDULER_TEST_RUN: process.env.NATIVIUM_SCHEDULER_TEST_RUN,
       }),

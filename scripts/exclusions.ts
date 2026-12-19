@@ -15,6 +15,7 @@ const KINDS = [
   "fixture filter",
   "tolerance",
   "upstream",
+  "oracle unstable",
 ] as const;
 
 type Kind = (typeof KINDS)[number];
@@ -24,6 +25,7 @@ type Entry = {
   kind: Kind;
   reason: string;
   track: string;
+  evidence?: string;
 };
 type Found = { file: string; line: number; context: string; kind: Kind };
 
@@ -45,6 +47,7 @@ const TRACKS = new Set([
   "platform",
   "release",
   "scheduler",
+  "speed",
   "ui",
   "wasm",
   "webapi",
@@ -56,7 +59,7 @@ const RUST_FILE = /^crates\/.*\.rs$/;
 const MARKER =
   /\b(?:it|test|describe)(?:\.concurrent)?\.(skip|todo|fails|skipIf|runIf)\b|(?<![.\w])fails\(/g;
 const LISTED =
-  /\bconst ((?:[A-Z][A-Z\d_]*_)?(?:SKIPPED|DIFFERENT|KNOWN|DROPPED|OMITTED|IGNORED|EXCLUDED|TOLERATED)[A-Z\d_]*)\b[^=\n]*=/g;
+  /\bconst ((?:[A-Z][A-Z\d_]*_)?(?:SKIPPED|DIFFERENT|KNOWN|DROPPED|OMITTED|IGNORED|EXCLUDED|TOLERATED|UNSTABLE)[A-Z\d_]*)\b[^=\n]*=/g;
 const STRING = /(["'`])(.*?)\1/g;
 const OBJECT_KEY = /(?:^|[{,])\s*(["'`])(.+?)\1\s*:/gm;
 const UNTESTED = new Set(["scripts/exclusions.ts", "scripts/pack.ts"]);
@@ -73,6 +76,7 @@ function listKind(name: string): Kind {
     return "dropped WPT file";
   if (name.includes("TOLERATED")) return "tolerance";
   if (name.includes("UPSTREAM")) return "upstream";
+  if (name.includes("UNSTABLE")) return "oracle unstable";
   return "known difference";
 }
 
@@ -145,6 +149,7 @@ const EXACT = new Set<Kind>([
   "dropped WPT file",
   "tolerance",
   "upstream",
+  "oracle unstable",
 ]);
 
 function isCovering(entry: Entry, found: Found): boolean {
@@ -170,6 +175,11 @@ function problemsOf(entry: Entry, index: number): Array<string> {
     problems.push(`${where}: track ${entry.track} isn't a track`);
   if (typeof entry.reason !== "string" || entry.reason.trim() === "")
     problems.push(`${where}: needs a reason`);
+  if (
+    entry.kind === "oracle unstable" &&
+    (typeof entry.evidence !== "string" || entry.evidence.trim() === "")
+  )
+    problems.push(`${where}: needs the measured evidence`);
   if (typeof entry.match !== "string" || entry.match === "")
     problems.push(`${where}: needs a match`);
   if (entry.file != null && !existsSync(path.join(root, entry.file)))
@@ -224,7 +234,10 @@ if (problems.length > 0) {
   const counts = new Map<string, number>();
   for (const entry of entries)
     counts.set(entry.kind, (counts.get(entry.kind) ?? 0) + 1);
+  const unstable = entries
+    .filter((entry) => entry.kind === "oracle unstable")
+    .map((entry) => `; oracle unstable: ${entry.match}`);
   process.stdout.write(
-    `${entries.length} exclusions: ${[...counts].map(([kind, count]) => `${count} ${kind}`).join(", ")}\n`,
+    `${entries.length} exclusions: ${[...counts].map(([kind, count]) => `${count} ${kind}`).join(", ")}${unstable.join("")}\n`,
   );
 }
