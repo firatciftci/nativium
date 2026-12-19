@@ -1,4 +1,4 @@
-(async () => {
+async (canWait) => {
   const out = [];
   const name = `w-${String(Math.random()).slice(2)}.bin`;
   const body = `onmessage = async (event) => {
@@ -35,15 +35,28 @@
       ),
   ]);
   first.terminate();
-  try {
-    const stream = await (
-      await root.getFileHandle(name)
-    ).createWritable({ keepExistingData: true });
-    await stream.close();
-    out.push(["window", "ok"]);
-  } catch (error) {
-    out.push(["window", error.name]);
+  const reopen = async () => {
+    try {
+      const stream = await (
+        await root.getFileHandle(name)
+      ).createWritable({ keepExistingData: true });
+      await stream.close();
+      return "ok";
+    } catch (error) {
+      return error.name;
+    }
+  };
+  const released = Date.now();
+  let window = await reopen();
+  while (
+    canWait &&
+    window === "NoModificationAllowedError" &&
+    Date.now() - released < 5000
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    window = await reopen();
   }
+  out.push(["window", window]);
   const second = new Worker(url);
   out.push(["second", await ask(second, "")]);
   second.terminate();
@@ -53,4 +66,4 @@
   out.push(["size", (await (await root.getFileHandle(name)).getFile()).size]);
   await root.removeEntry(name);
   return out;
-})();
+};

@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: The mac part checks that Chromium can open fake media before its tests run
+
+- Prior art checked: Chromium's own test bots run with `--use-fake-device-for-media-stream` and `--use-fake-ui-for-media-stream`, so their media tests depend on the host's audio service; Chromium's `--utility-cmd-prefix` switch wraps each utility process launch, which lets a test wedge only the audio service.
+- When `coreaudiod` on a Mac wedges, audio `getUserMedia()` and `AudioContext` in Chromium never settle while video still works. Every media test on the mac part then fails, and the merge gate reported that as a failing change.
+- `scripts/media-preflight.ts` is a mac-part step that runs before Vitest. It opens fake audio and fake video in Chromium, each on its own page with a 2 s limit. If either fails or gives no answer, it exits 75 with an infrastructure line naming the host and what didn't answer, followed by the remedy: restart `coreaudiod` by its PID with sudo.
+- To prove the check, a control run wedges Chromium's audio service through `--utility-cmd-prefix` and expects exit 75 naming audio and not video. A working host passes in about half a second.
+
 ### 2026-12-19: An audit failure keeps its output in the shared store
 
 - Prior art checked: Bazel writes every test run's log to `bazel-testlogs` whether or not it passed; flaky-test trackers such as Buildkite Test Engine keep each failure's message and stack beside the run that produced it.

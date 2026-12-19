@@ -44,8 +44,8 @@ afterAll(async () => {
   await browser.close();
 });
 
-async function compare(source: string): Promise<void> {
-  const expected: unknown = await page.evaluate(source);
+async function compare(source: string, oracle = source): Promise<void> {
+  const expected: unknown = await page.evaluate(oracle);
   expect(String(expected)).not.toMatch(/"fail"|"THROWN"/u);
   const app = launch(Counter, { url: ORIGIN });
   try {
@@ -83,9 +83,9 @@ for (const name of ["shape", "behavior"]) {
 }
 
 it("releases a terminated worker's sync access handle at once, as Chromium does", async () => {
-  await compare(
-    `${fixture("terminate.js")}.then((value) => JSON.stringify(value))`,
-  );
+  const probe = (canWait: boolean): string =>
+    `(${fixture("terminate.js")})(${String(canWait)}).then((value) => JSON.stringify(value))`;
+  await compare(probe(false), probe(true));
 }, 30_000);
 
 const LEAK = `(async (name) => {

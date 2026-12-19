@@ -17,6 +17,7 @@ import {
   header,
   KIT_SYNC,
   matches,
+  MEDIA,
   NODE,
   RUST,
   schema,
@@ -161,11 +162,9 @@ const results = hasToolchain
         return steps.every(Boolean);
       })(),
       (async () => {
-        const isReady = await didPassInOrder([
-          BUILD_NODE,
-          KIT_SYNC,
-          WPT_CHECKOUTS,
-        ]);
+        const isReady =
+          (await didPassInOrder([BUILD_NODE, KIT_SYNC, WPT_CHECKOUTS])) &&
+          (!isMacPart || (await didPass(MEDIA)));
         const done = await Promise.all([
           isReady && (isMacPart || didPass(CHECK)),
           isReady && didPass(VITEST),

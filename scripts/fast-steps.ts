@@ -171,3 +171,11 @@ export const WPT_CHECKOUTS: Step = {
   args: ["scripts/wpt.ts"],
   limit: 600,
 };
+
+export const MEDIA: Step = {
+  name: "media",
+  command: "node",
+  args: ["scripts/media-preflight.ts"],
+  limit: 60,
+  summary: (output) => output.trim(),
+};

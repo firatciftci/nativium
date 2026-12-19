@@ -1,6 +1,7 @@
 import type { Buffer } from "node:buffer";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -29,6 +30,7 @@ import {
   GL_GLUE,
   header,
   matches,
+  MEDIA,
   NODE,
   RUST,
   schema,
@@ -60,6 +62,7 @@ const steps = {
   ENTRY_POINTS: weakened("ENTRY_POINTS", ENTRY_POINTS),
   EXCLUSIONS: weakened("EXCLUSIONS", EXCLUSIONS),
   GL_GLUE: weakened("GL_GLUE", GL_GLUE),
+  MEDIA: weakened("MEDIA", MEDIA),
   NODE: weakened("NODE", NODE),
   RUST: weakened("RUST", RUST),
   VITEST: weakened("VITEST", VITEST),
@@ -319,6 +322,41 @@ function pinned(version: string): string {
     ),
   });
 }
+
+control(
+  ["MEDIA"],
+  "the media step names the host and its audio service when getUserMedia never answers, and passes when media works",
+  () => {
+    const wedge = scratch({
+      "prefix.sh": `#!/bin/sh\ncase "$*" in\n  *AudioService*) exec sleep 600 ;;\nesac\nexec "$@"\n`,
+    });
+    chmodSync(path.join(wedge, "prefix.sh"), 0o755);
+    const started = performance.now();
+    const planted = step(repo, {
+      ...steps.MEDIA,
+      args: [
+        ...steps.MEDIA.args,
+        `--utility-cmd-prefix=${path.join(wedge, "prefix.sh")}`,
+      ],
+    });
+    expect(planted.status, planted.output).toBe(75);
+    expect(planted.output).toContain(
+      `infrastructure failure: ${os.hostname()} can't open fake media in Chromium: audio gave no answer in 2 s`,
+    );
+    expect(planted.output).not.toContain("video gave");
+    expect(planted.output).toMatch(
+      process.platform === "darwin"
+        ? /^remedy: restart coreaudiod by its PID with sudo: sudo kill \d+$/m
+        : /^remedy: restart the host's audio service$/m,
+    );
+    expect(performance.now() - started).toBeLessThan(30_000);
+    const working = step(repo, steps.MEDIA);
+    expect(working.status, working.output).toBe(0);
+    expect(steps.MEDIA.summary?.(working.output)).toMatch(
+      /^audio \d+ ms, video \d+ ms$/,
+    );
+  },
+);
 
 control(
   ["NODE"],
