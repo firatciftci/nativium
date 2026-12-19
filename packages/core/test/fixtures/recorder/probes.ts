@@ -257,7 +257,7 @@ export async function controls(): Promise<unknown> {
     await wait(100);
     recorder.resume();
     recorder.resume();
-    await wait(200);
+    await wait(1000);
     recorder.requestData();
     await wait(200);
     recorder.stop();
@@ -278,8 +278,11 @@ export async function controls(): Promise<unknown> {
   for (const track of stream.getTracks()) track.stop();
   stream = await make(true, true);
   result = await record(stream, undefined, async (recorder) => {
+    const started = new Promise((resolve) => {
+      recorder.addEventListener("start", resolve, { once: true });
+    });
     recorder.start();
-    await wait(200);
+    await Promise.all([started, wait(200)]);
     for (const track of stream.getTracks()) track.stop();
   });
   log.push(result.events);

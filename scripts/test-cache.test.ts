@@ -52,6 +52,33 @@ it(
         all,
       ],
       [
+        "a package script",
+        () =>
+          writeFileSync(
+            path.join(root, "package.json"),
+            JSON.stringify({
+              name: "fixture",
+              type: "module",
+              scripts: { check: "true" },
+            }),
+          ),
+        [],
+      ],
+      [
+        "a package field that resolution reads",
+        () =>
+          writeFileSync(
+            path.join(root, "package.json"),
+            JSON.stringify({
+              name: "fixture",
+              type: "module",
+              imports: { "#src/*": "./src/*.ts" },
+              scripts: { check: "true" },
+            }),
+          ),
+        all,
+      ],
+      [
         "the vitest config",
         () =>
           writeFileSync(

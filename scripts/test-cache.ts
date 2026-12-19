@@ -168,7 +168,9 @@ function configFiles(): Array<string> {
   )
     .split("\n")
     .filter((line) => line !== "")
-    .map((line) => `read:${line}`);
+    .map((line) =>
+      line.endsWith("package.json") ? `manifest:${line}` : `read:${line}`,
+    );
 }
 
 function inputsOf(

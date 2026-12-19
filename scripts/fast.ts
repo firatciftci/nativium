@@ -4,15 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import type { Step } from "./fast-steps.ts";
 import { diskFullMessage, fullPathIn } from "./disk-full.ts";
-
-type Step = {
-  name: string;
-  command: string;
-  args: Array<string>;
-  limit?: number;
-  summary?: (output: string) => string;
-};
+import { CARGO_TEST, CHECK, CLIPPY } from "./fast-steps.ts";
 
 const RED = 3;
 const INFRA = 75;
@@ -111,17 +105,6 @@ function vitestSummary(output: string): string {
     ),
     ([, label, counts, other, rest]) => `${label ?? other} ${counts ?? rest}`,
   ).join(", ");
-}
-
-function cargoSummary(output: string): string {
-  const totals = [0, 0, 0];
-  for (const match of output.matchAll(
-    /test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored/g,
-  ))
-    for (const index of [0, 1, 2])
-      totals[index] = (totals[index] ?? 0) + Number(match[index + 1]);
-  const [passed, failed, ignored] = totals;
-  return `${passed} passed, ${failed} failed, ${ignored} ignored`;
 }
 
 const scratch = mkdtempSync(path.join(os.tmpdir(), "nativium-generated-"));
@@ -251,14 +234,7 @@ const results = hasToolchain
           },
         ]);
         const done = await Promise.all([
-          isReady &&
-            (isMacPart ||
-              didPass({
-                name: "check",
-                command: "pnpm",
-                args: ["run", "check"],
-                limit: 600,
-              })),
+          isReady && (isMacPart || didPass(CHECK)),
           isReady &&
             didPass({
               name: "vitest",
@@ -267,29 +243,7 @@ const results = hasToolchain
               limit: 900,
               summary: vitestSummary,
             }),
-          isMacPart ||
-            didPassInOrder([
-              {
-                name: "clippy",
-                command: "cargo",
-                args: [
-                  "clippy",
-                  "--workspace",
-                  "--all-targets",
-                  "--",
-                  "-D",
-                  "warnings",
-                ],
-                limit: 900,
-              },
-              {
-                name: "cargo test",
-                command: "cargo",
-                args: ["test", "--workspace", "--all-targets"],
-                limit: 900,
-                summary: cargoSummary,
-              },
-            ]),
+          isMacPart || didPassInOrder([CLIPPY, CARGO_TEST]),
         ]);
         return done.every(Boolean);
       })(),

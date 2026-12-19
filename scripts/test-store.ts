@@ -92,6 +92,17 @@ function outsidePrint(kind: string, name: string): string {
     : "dir";
 }
 
+function manifestPrint(file: string): string {
+  if (!existsSync(file)) return "absent";
+  const text = readFileSync(file, "utf8");
+  try {
+    const { scripts: _, ...rest } = JSON.parse(text) as Record<string, unknown>;
+    return digest(JSON.stringify(rest));
+  } catch {
+    return digest(text);
+  }
+}
+
 function ignoredOf(root: string, names: Array<string>): Set<string> {
   try {
     return new Set(
@@ -158,6 +169,9 @@ export function fingerprints(
       }
       case "built": {
         return built();
+      }
+      case "manifest": {
+        return manifestPrint(path.join(root, name));
       }
       case "provide": {
         return provided[name]?.() ?? `unknown ${randomUUID()}`;

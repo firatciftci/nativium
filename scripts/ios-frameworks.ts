@@ -73,17 +73,17 @@ function buildCore(): void {
   );
   const missing = RUST_TARGETS.filter((target) => !installed.has(target));
   if (missing.length > 0) run("rustup", ["target", "add", ...missing]);
-  for (const target of RUST_TARGETS) {
-    run("cargo", [
-      "build",
-      "-p",
-      "nativium-core",
-      "--profile",
-      "mobile",
-      "--target",
-      target,
-    ]);
-  }
+  run("node", [
+    "scripts/heavy.ts",
+    "--mem=5000",
+    "cargo",
+    "build",
+    "-p",
+    "nativium-core",
+    "--profile",
+    "mobile",
+    ...RUST_TARGETS.flatMap((target) => ["--target", target]),
+  ]);
 
   const scratch = mkdtempSync(path.join(tmpdir(), "nativium-core-"));
   const headers = path.join(scratch, "headers");
