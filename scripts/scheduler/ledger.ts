@@ -4,11 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 import type { Offer } from "./devices.ts";
 import { AGING, isPlanted, scale, WORKER_TTL } from "./shared.ts";
 
-const SCHEMA = 5;
+const SCHEMA = 6;
 const MIGRATIONS: Record<number, string> = {
   2: "ALTER TABLE jobs ADD COLUMN peak INTEGER NOT NULL DEFAULT 0;",
   3: "",
   4: "",
+  5: "",
 };
 const OVERSIZED_LIMIT = 300;
 const MEASURED_RUNS = 5;
@@ -59,10 +60,10 @@ export type Worker = {
   quarantined: Record<string, string>;
   slots: number;
   capacity: number;
-  estimate: number;
   level: number;
   seen: number;
   reserve: number;
+  reserveSource: string;
 };
 
 export const EXCLUSIVE: Record<string, string> = {
@@ -105,10 +106,10 @@ function toWorker(row: Row): Worker {
     quarantined: JSON.parse(String(row.quarantined)) as Record<string, string>,
     slots: Number(row.slots),
     capacity: Number(row.capacity),
-    estimate: Number(row.estimate),
     level: Number(row.level),
     seen: Number(row.seen),
     reserve: 0,
+    reserveSource: "",
   };
 }
 
@@ -157,7 +158,6 @@ export class Ledger {
         quarantined TEXT NOT NULL,
         slots INTEGER NOT NULL,
         capacity INTEGER NOT NULL,
-        estimate INTEGER NOT NULL DEFAULT 0,
         level INTEGER NOT NULL,
         seen INTEGER NOT NULL
       );
@@ -323,7 +323,7 @@ export class Ledger {
       .all()
       .map((row) => {
         const worker = toWorker(row as Row);
-        return { ...worker, reserve: this.reserve(worker) };
+        return { ...worker, ...this.reserve(worker) };
       });
   }
 
@@ -336,29 +336,36 @@ export class Ledger {
   reserve({
     name,
     capacity,
-    estimate,
-  }: Pick<Worker, "name" | "capacity" | "estimate">): number {
-    if (isPlanted("no-gate-reserve")) return 0;
-    const kinds = this.db
+  }: Pick<Worker, "name" | "capacity">): Pick<
+    Worker,
+    "reserve" | "reserveSource"
+  > {
+    if (isPlanted("no-gate-reserve"))
+      return { reserve: 0, reserveSource: "planted off" };
+    const { peak, count } = this.db
       .prepare(
-        "SELECT MAX(peak) AS peak, COUNT(*) AS count FROM (SELECT peak, substr(json_extract(spec, '$.label'), 1, instr(json_extract(spec, '$.label') || ' ', ' ') - 1) AS kind FROM jobs WHERE worker = ? AND state = 'done' AND peak > 0 AND json_extract(spec, '$.class') = 'gate' ORDER BY id DESC LIMIT 20) WHERE kind != 'rerun' GROUP BY kind",
+        "SELECT MAX(peak) AS peak, COUNT(*) AS count FROM (SELECT peak FROM jobs WHERE worker = ? AND state = 'done' AND peak > 0 AND json_extract(spec, '$.class') = 'gate' AND json_extract(spec, '$.label') NOT LIKE 'rerun%' ORDER BY id DESC LIMIT 20)",
       )
-      .all(name) as Array<{ peak: number; count: number }>;
-    let peak = 0;
-    let count = 0;
-    for (const kind of kinds) {
-      peak += kind.peak;
-      count += kind.count;
-    }
-    if (count >= MEASURED_RUNS)
-      return Math.min(capacity, Math.ceil(peak * 1.1));
-    return isPlanted("no-reserve-estimate") ? 0 : Math.min(capacity, estimate);
+      .get(name) as { peak: number | null; count: number };
+    if (
+      peak != null &&
+      count >= MEASURED_RUNS &&
+      !isPlanted("unmeasured-reserve")
+    )
+      return {
+        reserve: Math.min(capacity, Math.ceil(peak * 1.1)),
+        reserveSource: `1.1 × ${peak} MB from ${count} gates`,
+      };
+    return {
+      reserve: isPlanted("no-half-reserve") ? 0 : Math.floor(capacity / 2),
+      reserveSource: `half capacity, ${Math.min(count, MEASURED_RUNS)} of ${MEASURED_RUNS} gates measured`,
+    };
   }
 
   saveWorker(worker: Worker): void {
     this.db
       .prepare(
-        "INSERT OR REPLACE INTO workers (name, host, remote, cpus, dims, toolchain, devices, quarantined, slots, capacity, estimate, level, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO workers (name, host, remote, cpus, dims, toolchain, devices, quarantined, slots, capacity, level, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         worker.name,
@@ -371,7 +378,6 @@ export class Ledger {
         JSON.stringify(worker.quarantined),
         worker.slots,
         worker.capacity,
-        worker.estimate,
         worker.level,
         worker.seen,
       );

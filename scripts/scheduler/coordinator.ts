@@ -43,7 +43,6 @@ type Poll = {
   quarantined?: Record<string, string>;
   slots: number;
   capacity: number;
-  estimate?: number;
   level: number;
   running: Array<{ id: number; attempt: number; peak?: number }>;
   accepting: boolean;
@@ -455,16 +454,14 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     accepting,
     devices = {},
     quarantined = {},
-    estimate = 0,
     ...fields
   } = body;
   const worker: Worker = {
     ...fields,
     devices,
     quarantined,
-    estimate,
     seen: Date.now(),
-    reserve: ledger.reserve({ ...fields, estimate }),
+    ...ledger.reserve(fields),
   };
   ledger.saveWorker(worker);
   polled.add(worker.name);

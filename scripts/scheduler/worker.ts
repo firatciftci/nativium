@@ -76,7 +76,6 @@ const { values } = parseArgs({
     },
     "toolchain-extra": { type: "string", default: "" },
     devices: { type: "string", default: "" },
-    reserve: { type: "string", default: "0" },
     hermes: { type: "boolean", default: false },
     deployed: { type: "boolean", default: false },
     harness: { type: "boolean", default: false },
@@ -408,6 +407,53 @@ function listProcesses(): Array<Listed> {
   }
 }
 
+const UNITS: Record<string, number> = {
+  B: 1 / 1_048_576,
+  K: 1 / 1024,
+  M: 1,
+  G: 1024,
+};
+const footprint = {
+  at: 0,
+  isRefreshing: false,
+  values: new Map<number, number>(),
+};
+
+function refreshFootprints(): void {
+  if (footprint.isRefreshing || Date.now() - footprint.at < 1000) return;
+  footprint.isRefreshing = true;
+  execFile(
+    "top",
+    ["-l", "1", "-stats", "pid,mem"],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    (error, listed) => {
+      footprint.isRefreshing = false;
+      footprint.at = Date.now();
+      if (error != null) return;
+      const values = new Map<number, number>();
+      for (const line of listed.split("\n")) {
+        const match = /^(\d+)\s+([\d.]+)([BKMG])/.exec(line.trim());
+        if (match != null)
+          values.set(
+            Number(match[1]),
+            Number(match[2]) * (UNITS[match[3] ?? "M"] ?? 1),
+          );
+      }
+      footprint.values = values;
+    },
+  );
+}
+
+function physical(processes: Array<Listed>): Array<Listed> {
+  if (isSystemd || process.platform !== "darwin" || isPlanted("rss-peak"))
+    return processes;
+  refreshFootprints();
+  return processes.map((listed) => ({
+    ...listed,
+    rss: footprint.values.get(listed.pid) ?? listed.rss,
+  }));
+}
+
 function groupMemory(processes: Array<Listed>): Map<number, number> {
   const groups = new Map<number, number>();
   for (const { group, rss } of processes)
@@ -485,10 +531,13 @@ function treeMemory(root: number, processes: Array<Listed>): number {
 }
 
 function sample(): void {
-  const processes = listProcesses();
+  const running: Array<Local> = [];
+  for (const local of locals.values())
+    if (local.exit == null) running.push(local);
+  if (running.length === 0) return;
+  const processes = physical(listProcesses());
   const groups = groupMemory(processes);
-  for (const local of locals.values()) {
-    if (local.exit != null) continue;
+  for (const local of running) {
     const own = isSystemd
       ? unitMemory(local.unit)
       : treeMemory(local.pid, processes);
@@ -748,7 +797,6 @@ async function pollOnce(): Promise<void> {
       ),
       slots,
       capacity: heavyCapacity(),
-      estimate: Number(values.reserve),
       level: level(),
       running: active.map(({ id, attempt, peak }) => ({ id, attempt, peak })),
       accepting: active.length < slots,

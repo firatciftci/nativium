@@ -382,7 +382,7 @@ async function show(): Promise<void> {
       .map(([key, value]) => `${key}=${value}`)
       .join(" ");
     line(
-      `worker ${worker.name} on ${worker.host}: ${worker.online ? "online" : "offline"}, ${dims}, ${worker.slots} slots, ${worker.capacity} MB with ${worker.reserve} MB reserved for the gate, memory level ${worker.level}`,
+      `worker ${worker.name} on ${worker.host}: ${worker.online ? "online" : "offline"}, ${dims}, ${worker.slots} slots, ${worker.capacity} MB with ${worker.reserve} MB reserved for the gate (${worker.reserveSource}), memory level ${worker.level}`,
     );
     for (const [device, { platform, count }] of Object.entries(worker.devices))
       line(

@@ -325,7 +325,6 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
         toolchain?: string;
         hermes?: boolean;
         devices?: string;
-        reserve?: number;
         isPrivate?: boolean;
         env?: Record<string, string>;
       } = {},
@@ -349,7 +348,6 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
           `--toolchain-extra=${options.toolchain ?? ""}`,
           ...(options.hermes === true ? ["--hermes"] : []),
           ...(options.devices == null ? [] : [`--devices=${options.devices}`]),
-          ...(options.reserve == null ? [] : [`--reserve=${options.reserve}`]),
           ...(options.isPrivate === true ? [] : ["--harness"]),
         ],
         { SN_HEAVY_MEMORY: String(options.memory ?? 4000), ...options.env },
@@ -386,6 +384,13 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
         });
       });
       return { child, output: () => text.value, done };
+    },
+    status(): string {
+      return execFileSync(
+        process.execPath,
+        [path.join(here, "cli.ts"), "status"],
+        { cwd: root, env, encoding: "utf8" },
+      );
     },
     stop(): void {
       for (const child of workers.values()) child.kill("SIGKILL");

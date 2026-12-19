@@ -1,4 +1,4 @@
-import type { Buffer } from "node:buffer";
+import { Buffer } from "node:buffer";
 import { execFileSync, spawn } from "node:child_process";
 import {
   closeSync,
@@ -87,7 +87,7 @@ async function doesTreeOutliveStoppedClient(
 
 async function budgetFreedEarly(plant: string): Promise<string> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 1000 });
+  await scheduler.worker("w1", { memory: 2000 });
   const file = path.join(scheduler.root, "pids");
   const holder = scheduler.run([
     "--mem",
@@ -402,7 +402,7 @@ async function boundedWait(
   plant: string,
 ): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 1000 });
+  await scheduler.worker("w1", { memory: 2000 });
   const holder = scheduler.run([
     "--mem",
     "800",
@@ -656,9 +656,12 @@ async function isCleanedUp(plant: string): Promise<boolean> {
   return isGone;
 }
 
-async function measuredGates(plant: string): Promise<Scheduler> {
-  const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 1000 });
+async function measuredGates(
+  plant: string,
+  existing?: Scheduler,
+): Promise<Scheduler> {
+  const scheduler = existing ?? (await cluster(plant));
+  if (existing == null) await scheduler.worker("w1", { memory: 1000 });
   const gates = Array.from({ length: 5 }, () =>
     scheduler.run(
       [
@@ -676,6 +679,37 @@ async function measuredGates(plant: string): Promise<Scheduler> {
   );
   await Promise.all(gates.map(async (gate) => gate.done));
   return scheduler;
+}
+
+async function reserveSwitch(
+  plant: string,
+): Promise<{ before: string; after: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 1000 });
+  const reserved = (): string =>
+    /reserved for the gate \([^)]*\)/.exec(scheduler.status())?.[0] ?? "";
+  const before = reserved();
+  await measuredGates(plant, scheduler);
+  const after = reserved();
+  scheduler.stop();
+  return { before, after };
+}
+
+async function footprintPeak(plant: string): Promise<number> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 2000 });
+  const file = path.join(scheduler.root, "mapped");
+  writeFileSync(file, Buffer.alloc(300e6, 1));
+  const run = scheduler.run([
+    "--",
+    "/usr/bin/python3",
+    "-I",
+    "-c",
+    `import mmap, time\ntime.sleep(2.5)\nf = open(${JSON.stringify(file)}, "rb")\nm = mmap.mmap(f.fileno(), 0, prot=mmap.PROT_READ)\ns = sum(m[i] for i in range(0, len(m), 16384))\ntime.sleep(4)`,
+  ]);
+  await within(run.done, 20_000);
+  scheduler.stop();
+  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
 }
 
 async function reservedForGate(plant: string): Promise<string> {
@@ -715,7 +749,7 @@ async function reservedForGate(plant: string): Promise<string> {
 
 async function gateBesideFast(plant: string): Promise<number | null> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 15_720, reserve: 8000 });
+  await scheduler.worker("w1", { memory: 15_720 });
   const fastFile = path.join(scheduler.root, "fast");
   const gateFile = path.join(scheduler.root, "gate-started");
   const fast = scheduler.run([
@@ -774,7 +808,7 @@ async function oversized(
 
 async function sizedFromPeaks(plant: string): Promise<number> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 1000 });
+  await scheduler.worker("w1", { memory: 2000 });
   const small = (command: string): Run =>
     scheduler.run([
       "--label",
@@ -1377,7 +1411,7 @@ describe.concurrent("the scheduler", () => {
     const kept = await boundedWait("");
     expect(kept.exit, kept.output).toBe(75);
     expect(kept.output).toMatch(
-      /waited 60 s without starting: w1-host: 500 MB doesn't fit beside 800 of 1000 MB held by job \d+ \(fast holder, running/,
+      /waited 60 s without starting: w1-host: 500 MB doesn't fit beside 800 of 1000 MB, outside the gate's 1000 MB reservation, held by job \d+ \(fast holder, running/,
     );
     expect(kept.output).toMatch(
       /scheduler: waiting \d+ s: w1-host: 500 MB doesn't fit/,
@@ -1674,17 +1708,50 @@ describe.concurrent("the scheduler", () => {
     expect(await leased("device-lease")).toBe("a1 a2 adb b | false false");
   });
 
-  it("starts a gate within seconds beside a 7200 MB fast job on a 15720 MB host, from the host's reservation estimate before any gate is measured, and the control without the estimate waits for the fast job", async ({
+  it("starts a gate within seconds beside a 7200 MB fast job on a 15720 MB host, from a reservation of half the host before any gate is measured, and the control without that reservation waits for the fast job", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
       gateBesideFast(""),
-      gateBesideFast("no-reserve-estimate"),
+      gateBesideFast("no-half-reserve"),
     ]);
     expect(kept).not.toBeNull();
     expect(kept).toBeLessThan(3000);
     expect(planted).toBeNull();
   });
+
+  it("reserves half a host for the gate until five gate parts are measured, then 1.1 times their largest peak, shown in status, and the control that never switches keeps half", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      reserveSwitch(""),
+      reserveSwitch("unmeasured-reserve"),
+    ]);
+    expect(kept.before).toBe(
+      "reserved for the gate (half capacity, 0 of 5 gates measured)",
+    );
+    const measured =
+      /^reserved for the gate \(1\.1 × (\d+) MB from 5 gates\)$/.exec(
+        kept.after,
+      );
+    expect(Number(measured?.[1])).toBeGreaterThan(250);
+    expect(planted.after).toBe(
+      "reserved for the gate (half capacity, 5 of 5 gates measured)",
+    );
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "measures a Mac job by its physical footprint, not the file pages it maps, and the control that sums resident memory counts the mapped file",
+    async ({ expect }) => {
+      const [kept, planted] = await Promise.all([
+        footprintPeak(""),
+        footprintPeak("rss-peak"),
+      ]);
+      expect(kept).toBeGreaterThanOrEqual(0);
+      expect(kept).toBeLessThan(100);
+      expect(planted - kept).toBeGreaterThan(200);
+    },
+  );
 
   it("names the missing dimension when no worker can run a job", async ({
     expect,
