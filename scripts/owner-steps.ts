@@ -46,3 +46,11 @@ export async function ownerStep(
   await prompt.question(`\n>>> ${OWNER_STEPS[step]}\n`);
   prompt.close();
 }
+
+export function skipOwnerSteps(
+  steps: Array<OwnerStep>,
+  reason: string,
+  write: (line: string) => void = (line) => process.stdout.write(line),
+): void {
+  for (const step of steps) write(`skip ${step}: ${reason}\n`);
+}

@@ -23,7 +23,7 @@ import {
   emulator as guard,
   adb as guardedAdb,
 } from "../../scripts/adb.ts";
-import { ownerStep } from "../../scripts/owner-steps.ts";
+import { ownerStep, skipOwnerSteps } from "../../scripts/owner-steps.ts";
 import { systemTaps } from "../../scripts/system-taps.ts";
 import { FOLDER, ID, ORIGIN, pushFile, TEAM } from "./kit.ts";
 
@@ -97,10 +97,6 @@ async function act(
 ): Promise<void> {
   if (flags.unattended) systemTaps({ udid, team: TEAM }, steps);
   else await ownerStep(step);
-}
-
-function skipPasskeys(reason: string): void {
-  process.stdout.write(`skip passkeys: ${reason}\n`);
 }
 
 async function until<T>(
@@ -391,8 +387,13 @@ async function ios(): Promise<void> {
   );
 
   if (flags.unattended)
-    skipPasskeys(
-      "creating, signing in with, and autofilling a passkey need the owner's Apple account and Face ID",
+    skipOwnerSteps(
+      [
+        "push-check iPhone passkey create",
+        "push-check iPhone passkey sign-in",
+        "push-check iPhone passkey autofill",
+      ],
+      "needs the owner's Apple account and Face ID",
     );
   else await passkeys(udid);
 
@@ -673,8 +674,13 @@ async function android(): Promise<void> {
     }, 45);
     report("image push shown with its picture", hasPicture != null);
     if (isPhone && flags.unattended) {
-      skipPasskeys(
-        "creating, signing in with, and autofilling a passkey need the owner's Google account and screen lock",
+      skipOwnerSteps(
+        [
+          "push-check Android passkey create",
+          "push-check Android passkey sign-in",
+          "push-check Android passkey autofill",
+        ],
+        "needs the owner's Google account and screen lock",
       );
       return;
     }

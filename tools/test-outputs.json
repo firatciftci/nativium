@@ -32,6 +32,7 @@
     "tools/oracle/.nativium": "the oracle's built probe apps"
   },
   "checkoutFiles": {
+    "frameworks/next/next-env.d.ts": "vinext writes Next.js's type references when the Next.js app builds",
     "hosts/android/licenses.json": "the host build regenerates it from the dependency licenses",
     "hosts/ios/licenses.json": "the host build regenerates it from the dependency licenses"
   },
