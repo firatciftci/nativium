@@ -13,7 +13,7 @@ import path from "node:path";
 import process from "node:process";
 import { afterEach, expect, it } from "vitest";
 import type { Step } from "./fast-steps.ts";
-import { CARGO_TEST, CLIPPY } from "./fast-steps.ts";
+import { CARGO_TEST, CLIPPY, NODE } from "./fast-steps.ts";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const made: Array<string> = [];
@@ -218,4 +218,28 @@ it("check's svelte-check fails on a planted type error and a planted Svelte warn
     "src/Image.svelte": '<img src="planted.png" alt="Planted" />\n',
   });
   expect(clean.status, clean.output).toBe(0);
+});
+
+function pinned(version: string): string {
+  return scratch({
+    ".node-version": `${version}\n`,
+    "scripts/node-version.ts": readFileSync(
+      path.join(repo, "scripts", "node-version.ts"),
+      "utf8",
+    ),
+  });
+}
+
+it("the node step refuses a Node.js other than .node-version, and names both", () => {
+  const running = execFileSync(NODE.command, ["-p", "process.versions.node"], {
+    encoding: "utf8",
+  }).trim();
+  const planted = step(pinned("1.0.0"), NODE);
+  expect(planted.status, planted.output).toBe(75);
+  expect(planted.output).toContain(
+    `infrastructure failure: Node.js ${running} runs this checkout, but .node-version pins 1.0.0`,
+  );
+  const matching = step(pinned(running), NODE);
+  expect(matching.status, matching.output).toBe(0);
+  expect(NODE.summary?.(matching.output)).toBe(`Node.js ${running}`);
 });

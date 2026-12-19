@@ -17,6 +17,22 @@ export function cargoSummary(output: string): string {
   return `${passed} passed, ${failed} failed, ${ignored} ignored`;
 }
 
+export const NODE: Step = {
+  name: "node",
+  command: "node",
+  args: ["scripts/node-version.ts"],
+  limit: 60,
+  summary: (output) => output.trim(),
+};
+
+export const RUST: Step = {
+  name: "toolchain",
+  command: "rustc",
+  args: ["-V"],
+  limit: 900,
+  summary: (output) => output.trim(),
+};
+
 export const CHECK: Step = {
   name: "check",
   command: "pnpm",

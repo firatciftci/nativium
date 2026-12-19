@@ -6,7 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import type { Step } from "./fast-steps.ts";
 import { diskFullMessage, fullPathIn } from "./disk-full.ts";
-import { CARGO_TEST, CHECK, CLIPPY } from "./fast-steps.ts";
+import { CARGO_TEST, CHECK, CLIPPY, NODE, RUST } from "./fast-steps.ts";
 
 const RED = 3;
 const INFRA = 75;
@@ -113,13 +113,7 @@ const generatedCrypto = path.join(scratch, "nativium_crypto.h");
 const schema = path.join(scratch, "schema.json");
 const started = performance.now();
 const isMacPart = process.env.NATIVIUM_FAST_PART === "mac";
-const hasToolchain = await didPass({
-  name: "toolchain",
-  command: "rustc",
-  args: ["-V"],
-  limit: 900,
-  summary: (output) => output.trim(),
-});
+const hasToolchain = await didPassInOrder([NODE, RUST]);
 const results = hasToolchain
   ? await Promise.all([
       (async () => {

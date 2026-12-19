@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: `pnpm fast` refuses a Node.js other than `.node-version`
+
+- Prior art checked: pnpm's `engine-strict` refuses an install when the running Node.js is outside `engines.node`, and rustup installs the Rust that `rust-toolchain.toml` pins. This repository keeps its Node.js pin only in `.node-version`, so `engines.node` and `devEngines` aren't options.
+- Rust was already pinned by `rust-toolchain.toml`, but nothing checked Node.js: a stale checkout on muktedir ran Node.js 24.21.0. Fast's first step, `node` (`scripts/node-version.ts`, a shared step in `scripts/fast-steps.ts`), prints the version when it matches the pin. On a mismatch it exits 75 with an infrastructure failure line that names both versions. The gate counts exit 75 as infrastructure, so a machine on another Node.js lands no change and blames no merge.
+- `scripts/controls.test.ts` runs the step with a planted pin of 1.0.0 and expects the infrastructure failure line. If the step exits 0 on a mismatch, this control fails.
+
 ### 2026-12-19: Host video frames move to libwebrtc's clock through `TimestampAligner`
 
 - Prior art checked: libwebrtc's `ObjCVideoTrackSource` and `AndroidVideoTrackSource`, and Chromium's `WebRtcVideoTrackSource`, translate every capture timestamp to `rtc::TimeMicros()` with `TimestampAligner`.
