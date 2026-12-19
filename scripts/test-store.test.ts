@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { describe, expect, it } from "vitest";
 import { digest, fingerprints, openStore, pickAudits } from "./test-store.ts";
 
@@ -41,6 +42,18 @@ const KEYS = [
 
 function storeFor(root: string, store: string, provided = {}) {
   return openStore(store, fingerprints(root, provided));
+}
+
+function wholeEnvironment(extra: Record<string, string>): string {
+  const saved = { ...process.env };
+  Object.assign(process.env, extra);
+  try {
+    return fingerprints(checkout(BASE), {})("var:*");
+  } finally {
+    for (const name of Object.keys(extra))
+      if (saved[name] == null) Reflect.deleteProperty(process.env, name);
+      else process.env[name] = saved[name];
+  }
 }
 
 describe("the shared test result store", () => {
@@ -134,6 +147,15 @@ describe("the shared test result store", () => {
     );
     expect(fingerprint("var:PATH")).not.toBe(
       fingerprint("var:NATIVIUM_UNSET_VARIABLE"),
+    );
+  });
+
+  it("keys the whole environment without the runner's per-run marker, and on any other variable", () => {
+    expect(wholeEnvironment({ NATIVIUM_RUN: "gate-1" })).toBe(
+      wholeEnvironment({ NATIVIUM_RUN: "gate-2" }),
+    );
+    expect(wholeEnvironment({ NATIVIUM_PLANTED: "1" })).not.toBe(
+      wholeEnvironment({ NATIVIUM_PLANTED: "2" }),
     );
   });
 
