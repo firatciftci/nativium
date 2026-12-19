@@ -50,7 +50,8 @@ class IdleDeadline {
   }
 
   timeRemaining(): number {
-    return Math.max(0, deadlineOf(this).at - performance.now());
+    const remaining = deadlineOf(this).at - performance.now();
+    return Math.max(0, Math.floor(remaining * 10 + 1e-6) / 10);
   }
 }
 

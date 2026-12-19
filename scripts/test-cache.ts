@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import type { TestSpecification } from "vitest/node";
-import { execFileSync } from "node:child_process";
+import type { TestModule, TestSpecification } from "vitest/node";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -85,6 +85,42 @@ const OPT_IN = new Map([
   ],
 ]);
 const root = process.cwd();
+
+function auditFailure(
+  file: string,
+  at: string,
+  testModule: TestModule | undefined,
+): string {
+  const lines = [
+    `${file} failed an audit rerun at ${at} in ${root}`,
+    `head: ${spawnSync("git", ["rev-parse", "-q", "--verify", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim() || "none"}`,
+    `part: ${process.env.NATIVIUM_FAST_PART ?? "whole"}`,
+    `load average: ${os
+      .loadavg()
+      .map((load) => load.toFixed(2))
+      .join(" ")}`,
+  ];
+  const errors = (
+    title: string,
+    list: ReadonlyArray<{ message?: string; stack?: string; diff?: unknown }>,
+  ) => {
+    for (const error of list)
+      lines.push(
+        "",
+        title,
+        error.stack ?? error.message ?? "",
+        ...(typeof error.diff === "string" ? [error.diff] : []),
+      );
+  };
+  if (testModule == null)
+    lines.push("", "no module result: the file never reported");
+  else {
+    errors("module", testModule.errors());
+    for (const test of testModule.children.allTests("failed"))
+      errors(test.fullName, test.result().errors ?? []);
+  }
+  return `${lines.join("\n")}\n`;
+}
 const traces = path.join(root, ".nativium", "test-cache", "trace");
 const storeRoot =
   process.env.NATIVIUM_TEST_STORE ??
@@ -294,10 +330,12 @@ const result =
 guard.finished();
 const passed = new Map<string, number>();
 const failed = new Set<string>();
+const modules = new Map<string, TestModule>();
 const skipped: Array<string> = [];
 for (const testModule of result.testModules) {
   const file = relative(testModule.moduleId) ?? testModule.moduleId;
   const state = testModule.state();
+  modules.set(file, testModule);
   if (state === "passed")
     passed.set(file, Math.round(testModule.diagnostic().duration));
   else if (state === "skipped") skipped.push(file);
@@ -363,9 +401,21 @@ try {
     if (failed.has(file)) disagreements.push(file);
     else store.markAudited(file);
   }
+  const at = new Date().toISOString();
+  const kept: Record<string, string> = {};
+  const folder = path.join(storeRoot, "audits");
+  mkdirSync(folder, { recursive: true });
+  for (const [index, file] of disagreements.entries()) {
+    const name = path.join(
+      folder,
+      `${at.replaceAll(":", "-")}-${process.pid}-${index}.txt`,
+    );
+    writeFileSync(name, auditFailure(file, at, modules.get(file)));
+    kept[file] = name;
+  }
   appendFileSync(
-    path.join(root, ".nativium", "test-cache", "audit.jsonl"),
-    `${JSON.stringify({ at: new Date().toISOString(), reused: hits.size - audited.size, audited: audited.size, failed: disagreements })}\n`,
+    path.join(storeRoot, "audits.jsonl"),
+    `${JSON.stringify({ at, checkout: root, reused: hits.size - audited.size, audited: audited.size, failed: disagreements, outputs: kept })}\n`,
   );
 } catch (error) {
   if (!isDiskFull(error)) throw error;
@@ -379,7 +429,7 @@ const slowest = [...passed]
   .map(([file, ms]) => `${file} ${seconds(ms)}`)
   .join(", ");
 process.stdout.write(
-  `test cache: reused ${hits.size - audited.size} of ${specifications.length} files, audited ${audited.size}${failures}, recorded ${count}\n`,
+  `test cache: reused ${hits.size - audited.size} of ${specifications.length} files, audited ${audited.size}${failures}, recorded ${count}, node_modules check ${seconds(dependencies.deepMs)}\n`,
 );
 if (slowest !== "") process.stdout.write(`slowest: ${slowest}\n`);
 const why = [...reasons]

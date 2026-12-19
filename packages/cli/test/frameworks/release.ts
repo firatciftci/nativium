@@ -125,6 +125,21 @@ const GENERATED = new Set([
   ".nativium",
 ]);
 
+const CACHES = new Set([".astro", ".cache", ".vite", ".vite-temp"]);
+
+export function copyApp(app: string, copy: string): void {
+  cpSync(app, copy, {
+    recursive: true,
+    filter: (source) => source === app || !GENERATED.has(path.basename(source)),
+  });
+  const source = path.join(app, "node_modules");
+  const modules = path.join(copy, "node_modules");
+  mkdirSync(modules);
+  const entries = readdirSync(source).filter((entry) => !CACHES.has(entry));
+  for (const entry of entries)
+    symlinkSync(path.join(source, entry), path.join(modules, entry));
+}
+
 export function holdWatchdog(timeout: number): void {
   (
     globalThis as { holdTestWatchdog?: (timeout: number) => void }
@@ -140,15 +155,7 @@ export async function releaseBuild(app: string): Promise<string> {
     if (existsSync(done)) return entry;
     rmSync(entry, { recursive: true, force: true });
     const copy = path.join(entry, "app");
-    cpSync(app, copy, {
-      recursive: true,
-      filter: (source) =>
-        source === app || !GENERATED.has(path.basename(source)),
-    });
-    symlinkSync(
-      path.join(app, "node_modules"),
-      path.join(copy, "node_modules"),
-    );
+    copyApp(app, copy);
     if (
       path.basename(path.dirname(app)) === "apps" &&
       !existsSync(path.join(copy, "tsconfig.json"))

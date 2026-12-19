@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -13,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { expect, it } from "vitest";
+import { VITEST } from "./fast-steps.ts";
 import { cache, FILES, project, repo } from "./test-cache-fixture.ts";
 
 function run(root: string, store: string, flag = "on"): Array<string> {
@@ -131,6 +133,60 @@ it.skipIf(true)("needs another platform", () => { expect(1).toBe(1); });
     );
     expect(cache(root, store).status).toBe(0);
     expect(run(root, store)).toContain("test/skipped.test.ts");
+  },
+);
+
+it(
+  "keeps an audited file's failure output in the store beside its audit entry",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    writeFileSync(
+      path.join(root, "test/audited.test.ts"),
+      `import process from "node:process";
+import { expect, it } from "vitest";
+it("passes until the run is red", () => { expect(process.env.NATIVIUM_RUN ?? "").not.toBe("red"); });
+`,
+    );
+    const unborn = path.join(store, "unborn");
+    const alone = cache(
+      root,
+      unborn,
+      { NATIVIUM_RUN: "red" },
+      { ...VITEST, args: [...VITEST.args, "test/audited.test.ts"] },
+    );
+    expect(alone.status).toBe(1);
+    expect(alone.output).not.toContain("ENOENT");
+    expect(readFileSync(path.join(unborn, "audits.jsonl"), "utf8")).toContain(
+      '"failed":[]',
+    );
+    expect(cache(root, store).status).toBe(0);
+    const { status, output } = cache(root, store, {
+      NATIVIUM_RUN: "red",
+      NATIVIUM_TEST_AUDIT: "1",
+    });
+    expect(status, output).toBe(1);
+    const entries = readFileSync(path.join(store, "audits.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            checkout: string;
+            failed: Array<string>;
+            outputs: Record<string, string>;
+          },
+      );
+    const last = entries.at(-1);
+    expect(last?.checkout).toBe(realpathSync(root));
+    expect(last?.failed, output).toEqual(["test/audited.test.ts"]);
+    const kept = last?.outputs["test/audited.test.ts"] ?? "";
+    expect(path.dirname(kept)).toBe(path.join(store, "audits"));
+    const text = readFileSync(kept, "utf8");
+    expect(text).toContain("passes until the run is red");
+    expect(text).toContain("expected 'red' not to be 'red'");
+    expect(text).toMatch(/^load average: /m);
   },
 );
 
@@ -383,7 +439,7 @@ it(
       `import { mkdirSync } from "node:fs";
 import { expect, it } from "vitest";
 it("fills caches", () => {
-  for (const name of [".cache", ".vite", ".vitest-cache"]) mkdirSync(${JSON.stringify(modules)} + "/" + name + "/planted", { recursive: true });
+  for (const name of [".cache", ".pnpm-task-run-state-v1", ".vite", ".vitest-cache"]) mkdirSync(${JSON.stringify(modules)} + "/" + name + "/planted", { recursive: true });
   expect(1).toBe(1);
 });
 `,
@@ -437,5 +493,50 @@ it("prunes a workspace package", () => {
     expect(pruned.output).toContain(
       "node_modules changed (packages/nested/node_modules -kept) while test/prune.test.ts ran",
     );
+  },
+);
+
+it(
+  "fails a file that changes a package deep inside node_modules, and names the path",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const nested = path.join(root, "packages", "nested");
+    const kept = path.join(nested, "node_modules", "kept");
+    mkdirSync(path.join(kept, "lib"), { recursive: true });
+    writeFileSync(path.join(kept, "package.json"), "{}");
+    writeFileSync(
+      path.join(nested, "package.json"),
+      JSON.stringify({ name: "nested" }),
+    );
+    execFileSync("git", ["add", "packages/nested/package.json"], { cwd: root });
+    sequential(root);
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const plant = (body: string) =>
+      writeFileSync(
+        path.join(root, "test/deep.test.ts"),
+        `import { rmSync, writeFileSync } from "node:fs";
+import { expect, it } from "vitest";
+it("changes a package", () => {
+  ${body};
+  expect(1).toBe(1);
+});
+`,
+      );
+    plant(`rmSync(${JSON.stringify(path.join(kept, "package.json"))})`);
+    const removed = cache(root, store);
+    expect(removed.status, removed.output).toBe(1);
+    expect(removed.output).toContain(
+      "node_modules changed deep inside (packages/nested/node_modules/kept) while test/deep.test.ts ran",
+    );
+    plant(
+      `writeFileSync(${JSON.stringify(path.join(kept, "lib", "added.js"))}, "")`,
+    );
+    const written = cache(root, store);
+    expect(written.status, written.output).toBe(1);
+    expect(written.output).toContain(
+      "node_modules changed deep inside (packages/nested/node_modules/kept/lib, packages/nested/node_modules/kept/lib/added.js) while test/deep.test.ts ran",
+    );
+    expect(written.output).toMatch(/node_modules check \d+\.\d s/);
   },
 );

@@ -154,7 +154,15 @@ export const BUILD_NODE: Step = {
 export const KIT_SYNC: Step = {
   name: "kit sync",
   command: "pnpm",
-  args: ["--filter", "kit", "exec", "svelte-kit", "sync"],
+  args: [
+    "--filter",
+    "kit",
+    "--filter",
+    "framework-sveltekit",
+    "exec",
+    "svelte-kit",
+    "sync",
+  ],
 };
 
 export const WPT_CHECKOUTS: Step = {

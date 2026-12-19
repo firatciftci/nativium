@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: An audit failure keeps its output in the shared store
+
+- Prior art checked: Bazel writes every test run's log to `bazel-testlogs` whether or not it passed; flaky-test trackers such as Buildkite Test Engine keep each failure's message and stack beside the run that produced it.
+- An audit rerun that failed used to leave only a file name in the checkout's own `audit.jsonl`, and the part's output was gone once its log was. A failure that shows up once in dozens of runs couldn't be diagnosed.
+- `scripts/test-cache.ts` now appends each audit to `audits.jsonl` in the shared store, with the checkout. For each audited file that failed, it writes the file's errors and assertion diffs to `audits/` in the store, headed by the commit, the fast part, and the load average, and names that file in the entry.
+
 ### 2026-12-19: Tests run with only the environment variables the repo declares
 
 - Prior art checked: Turborepo's strict environment mode runs a task with only the variables listed in its `env` (part of the hash) and `passThroughEnv` (passed, not hashed); Bazel's `--incompatible_strict_action_env` gives actions a fixed environment instead of the shell's.

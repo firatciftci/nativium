@@ -1,5 +1,11 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -20,6 +26,7 @@ function byName(left: string, right: string): number {
 
 const EXPECTED_WRITES = new Set([
   ".cache",
+  ".pnpm-task-run-state-v1",
   ".vite",
   ".vite-temp",
   ".vitest-cache",
@@ -76,8 +83,107 @@ function workspaceModules(root: string): Array<string> {
   return [...folders];
 }
 
+function deepChanges(
+  folders: Array<string>,
+  marker: string,
+): Array<{ name: string; time: number }> {
+  const skipped = folders
+    .flatMap((folder) =>
+      [...EXPECTED_WRITES].flatMap((name) => [
+        "-o",
+        "-path",
+        path.join(folder, name),
+      ]),
+    )
+    .slice(1);
+  const { stdout } = spawnSync(
+    "find",
+    [
+      ...folders,
+      "-mindepth",
+      "1",
+      "(",
+      ...skipped,
+      ")",
+      "-prune",
+      "-o",
+      "-newer",
+      marker,
+      "-print",
+    ],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  const stamped = new Set(
+    folders.flatMap((folder) => [
+      path.join(folder, ".modules.yaml"),
+      path.join(folder, ".pnpm"),
+      path.join(folder, ".pnpm", "lock.yaml"),
+    ]),
+  );
+  const bins = folders.map((folder) => path.join(folder, ".bin"));
+  const changes: Array<{ name: string; time: number }> = [];
+  for (const name of stdout.split("\n")) {
+    if (
+      name === "" ||
+      stamped.has(name) ||
+      bins.some((bin) => name === bin || name.startsWith(`${bin}${path.sep}`))
+    )
+      continue;
+    const time = timeOf(name);
+    if (time != null) changes.push({ name, time });
+  }
+  return changes;
+}
+
+function timeOf(name: string): number | null {
+  try {
+    return lstatSync(name).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
 function at(time: number): string {
   return new Date(time).toISOString().slice(11, 23);
+}
+
+function deepMessages(
+  deep: Array<{ name: string; time: number }>,
+  spans: Map<string, { start: number; end?: number }>,
+  now: number,
+  root: string,
+  messages: Array<string>,
+): Array<string> {
+  const groups = new Map<
+    string,
+    { files: Array<string>; names: Array<string>; time: number }
+  >();
+  for (const { name, time } of deep) {
+    const files: Array<string> = [];
+    for (const [file, { start, end = now }] of spans)
+      if (start <= time && end >= time) files.push(file);
+    files.sort(byName);
+    const key = files.join("\n");
+    const group = groups.get(key) ?? { files, names: [], time };
+    group.names.push(path.relative(root, name));
+    groups.set(key, group);
+  }
+  const blamed: Array<string> = [];
+  for (const { files, names, time } of groups.values()) {
+    blamed.push(...files);
+    const what = `node_modules changed deep inside (${names.toSorted(byName).slice(0, 8).join(", ")})`;
+    if (files.length === 1)
+      messages.push(`${what} while ${files.join("")} ran: ${ADVICE}`);
+    else if (files.length === 0)
+      messages.push(
+        `${what} at ${at(time)}, while no test file ran: ${ADVICE}`,
+      );
+    else
+      messages.push(
+        `${what} at ${at(time)}, while these files ran: ${files.join(", ")}; ${ADVICE}`,
+      );
+  }
+  return blamed;
 }
 
 export function dependencyGuard(root: string): {
@@ -85,9 +191,15 @@ export function dependencyGuard(root: string): {
   ended: (file: string) => void;
   finished: () => void;
   settle: (ms: number) => Promise<void>;
-  report: () => { blamed: Set<string>; messages: Array<string> };
+  report: () => {
+    blamed: Set<string>;
+    messages: Array<string>;
+    deepMs: number;
+  };
 } {
   const folders = workspaceModules(root);
+  const marker = path.join(root, ".nativium", "test-cache", "guard-start");
+  writeFileSync(marker, "");
   const store = path.join(root, "node_modules");
   const print = () => {
     const entries = new Map<string, Array<string>>();
@@ -169,7 +281,12 @@ export function dependencyGuard(root: string): {
             `${window}, while these files ran: ${files.join(", ")}; ${ADVICE}`,
           );
       }
-      return { blamed, messages };
+      const started = Date.now();
+      const deep = deepChanges(folders, marker);
+      const deepMs = Date.now() - started;
+      for (const file of deepMessages(deep, spans, started, root, messages))
+        blamed.add(file);
+      return { blamed, messages, deepMs };
     },
   };
 }
