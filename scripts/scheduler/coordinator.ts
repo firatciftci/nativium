@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
@@ -7,7 +8,6 @@ import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { parseArgs } from "node:util";
 import type { Offer } from "./devices.ts";
 import type { Class, Job, Spec, Worker } from "./ledger.ts";
 import {
@@ -32,6 +32,8 @@ import {
   scale,
   seconds,
   settings,
+  strictArgs,
+  usageExit,
   WORKER_TTL,
 } from "./shared.ts";
 
@@ -54,18 +56,22 @@ type Poll = {
 };
 type Orders = { stop: Array<{ id: number; attempt: number }>; run: Array<Job> };
 
-const { values } = parseArgs({
-  options: {
-    state: { type: "string" },
-    port: { type: "string", default: "0" },
-    host: { type: "string", default: "127.0.0.1" },
-    "gate-credential": { type: "string", default: GATE_CREDENTIAL },
-    "split-flag": {
-      type: "string",
-      default: path.join(os.homedir(), ".config", "nativium", "muktedir"),
+const { values } =
+  strictArgs(
+    {
+      options: {
+        state: { type: "string" },
+        port: { type: "string", default: "0" },
+        host: { type: "string", default: "127.0.0.1" },
+        "gate-credential": { type: "string", default: GATE_CREDENTIAL },
+        "split-flag": {
+          type: "string",
+          default: path.join(os.homedir(), ".config", "nativium", "muktedir"),
+        },
+      },
     },
-  },
-});
+    "node scripts/scheduler/coordinator.ts",
+  ) ?? process.exit(usageExit());
 const state = values.state ?? "";
 if (state === "") throw new Error("coordinator: --state is required");
 const { token } = settings();
@@ -448,25 +454,19 @@ function stale(worker: Worker, listed: Map<number, number>): Orders["stop"] {
   return stop;
 }
 
-const passed = new Map<number, number>();
-
 function dispatch(worker: Worker): Array<Job> {
   const now = Date.now();
   const live = ledger.live();
   const running = live.filter(
     (job) => job.worker === worker.name && job.state !== "queued",
   );
-  const picked = pick(
+  const job = pick(
     live.filter(({ state }) => state === "queued"),
     worker,
     running,
     now,
-    passed,
   );
-  if (picked == null || admission.isDraining || !isReconciled()) return [];
-  const { job, skipped } = picked;
-  for (const id of skipped) passed.set(id, (passed.get(id) ?? 0) + 1);
-  passed.delete(job.id);
+  if (job == null || admission.isDraining || !isReconciled()) return [];
   ledger.assign(job.id, worker.name, now);
   workerSeen.set(job.id, performance.now());
   nextReport.delete(job.id);
@@ -518,6 +518,7 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     ...ledger.reserve({ ...fields, parts, floor }),
   };
   ledger.saveWorker(worker);
+  const isFirst = !polled.has(worker.name);
   polled.add(worker.name);
   const listed = new Map(running.map(({ id, attempt }) => [id, attempt]));
   for (const { id, peak = 0 } of running) ledger.recordPeak(id, peak);
@@ -530,6 +531,7 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
         ? dispatch(worker)
         : [];
     if (
+      isFirst ||
       stop.length > 0 ||
       run.length > 0 ||
       current.isSuperseded ||
@@ -601,10 +603,14 @@ function status(response: ServerResponse): void {
       online: isOnline(worker, now),
       loads: ledger.loads(worker.name, now - RECENT_LOAD),
     })),
-    jobs: live.map((job) => ({
-      ...job,
-      why: job.state === "queued" ? why(job, workers, live, now) : null,
-    })),
+    jobs: live.map((job) => {
+      const worker = workers.find(({ name }) => name === job.worker);
+      return {
+        ...job,
+        grant: worker == null ? null : admitted(job, worker),
+        why: job.state === "queued" ? why(job, workers, live, now) : null,
+      };
+    }),
     recent: ledger.recent(10),
   });
 }
@@ -634,12 +640,14 @@ function exited(
     peak = 0,
     cpu = 0,
     load = null,
+    recovered = 0,
   }: {
     exit: number;
     size: number;
     peak?: number;
     cpu?: number;
     load?: number | null;
+    recovered?: number;
   },
   response: ServerResponse,
 ): void {
@@ -650,10 +658,11 @@ function exited(
   ledger.recordPeak(job.id, peak);
   ledger.recordEnd(job.id, cpu, load);
   const code = exit !== 0 && lapsed.has(job.id) ? INFRASTRUCTURE : exit;
+  const recoveries = recovered + job.attempt - 1;
   finish(
     job,
     code,
-    `peak memory ${Math.round(peak)} MB, ${Math.round(cpu)} CPU seconds${load == null ? "" : `, host load ${load.toFixed(1)} at its end`}`,
+    `peak memory ${Math.round(peak)} MB, ${Math.round(cpu)} CPU seconds${load == null ? "" : `, host load ${load.toFixed(1)} at its end`}, ${recoveries} ${recoveries === 1 ? "recovery" : "recoveries"}`,
   );
   send(response, 200, { exit: code });
 }

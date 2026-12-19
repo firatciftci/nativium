@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Offer } from "./devices.ts";
-import { AGING, isPlanted, scale, WORKER_TTL } from "./shared.ts";
+import { AGING, isPlanted, scale, seconds, WORKER_TTL } from "./shared.ts";
 
 const SCHEMA = 8;
 const MIGRATIONS: Record<number, string> = {
@@ -952,35 +952,124 @@ export function blocker(
   return memoryBlocker(job, worker, running, now);
 }
 
-const BACKFILL = 3;
+function endOf(job: Job, now: number): number {
+  return (job.started ?? now) + seconds(job.limit);
+}
+
+function headStart(
+  head: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): { at: number; left: Array<Job> } | null {
+  const ending = running.toSorted(
+    (left, right) => endOf(left, now) - endOf(right, now),
+  );
+  for (const [index, job] of ending.entries()) {
+    const left = ending.slice(index + 1);
+    if (blocker(head, worker, left, now) == null)
+      return { at: endOf(job, now), left };
+  }
+  return null;
+}
+
+export function doesDelayHead(
+  job: Job,
+  head: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): boolean {
+  if (isPlanted("greedy-backfill")) return false;
+  const start = headStart(head, worker, running, now);
+  if (start == null || now + seconds(job.limit) <= start.at) return false;
+  const passer: Job = {
+    ...job,
+    state: "running",
+    worker: worker.name,
+    started: now,
+  };
+  return blocker(head, worker, [...start.left, passer], now) != null;
+}
+
+function isEligible(
+  job: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): boolean {
+  return (
+    canRun(job, worker) &&
+    checkoutHolder(job, running) == null &&
+    deviceBlocker(job, worker, running, now) == null
+  );
+}
+
+function isPassable(
+  job: Job,
+  head: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): boolean | null {
+  if (job.class === "gate")
+    return isPlanted("gate-behind-skipped") ? null : true;
+  if (isPlanted("no-backfill")) return null;
+  return !doesDelayHead(job, head, worker, running, now);
+}
 
 export function pick(
   queued: Array<Job>,
   worker: Worker,
   running: Array<Job>,
   now: number,
-  passed: Map<number, number>,
-): { job: Job; skipped: Array<number> } | null {
-  const ordered = queued.toSorted(byRank(now));
-  const skipped: Array<Job> = [];
+): Job | null {
+  const ordered = queued
+    .filter((job) => isEligible(job, worker, running, now))
+    .toSorted(byRank(now));
+  let head: Job | null = null;
   for (const job of ordered) {
-    if (
-      !canRun(job, worker) ||
-      checkoutHolder(job, running) != null ||
-      deviceBlocker(job, worker, running, now) != null
-    )
-      continue;
-    const isHeld =
-      (job.class !== "gate" || isPlanted("gate-behind-skipped")) &&
-      skipped.some((other) => other.class !== job.class);
-    if (isHeld) return null;
-    if (blocker(job, worker, running, now) == null)
-      return { job, skipped: skipped.map(({ id }) => id) };
-    if (isPlanted("no-backfill") || (passed.get(job.id) ?? 0) >= BACKFILL)
-      return null;
-    skipped.push(job);
+    const passable =
+      head == null ? true : isPassable(job, head, worker, running, now);
+    if (passable == null) return null;
+    if (!passable) continue;
+    if (blocker(job, worker, running, now) == null) return job;
+    head ??= job;
   }
   return null;
+}
+
+function queuedReason(
+  job: Job,
+  worker: Worker,
+  live: Array<Job>,
+  running: Array<Job>,
+  now: number,
+): string {
+  const ahead = live
+    .filter(
+      (other) =>
+        other.state === "queued" &&
+        other.id !== job.id &&
+        isEligible(other, worker, running, now) &&
+        byRank(now)(other, job) < 0,
+    )
+    .toSorted(byRank(now));
+  const head = ahead.find(
+    (other) => blocker(other, worker, running, now) != null,
+  );
+  if (
+    head != null &&
+    job.class !== "gate" &&
+    doesDelayHead(job, head, worker, running, now)
+  )
+    return `${worker.host}: queued behind ${describe(head, now)}, which can't start yet and would start later if this job started now`;
+  const next = ahead.find(
+    (other) => blocker(other, worker, running, now) == null,
+  );
+  return next == null
+    ? `${worker.host}: about to start`
+    : `${worker.host}: queued behind ${describe(next, now)}`;
 }
 
 export function explain(
@@ -1019,22 +1108,9 @@ export function explain(
       );
       continue;
     }
-    const ahead = live
-      .filter(
-        (other) =>
-          other.state === "queued" &&
-          other.id !== job.id &&
-          canRun(other, worker) &&
-          checkoutHolder(other, running) == null &&
-          deviceBlocker(other, worker, running, now) == null &&
-          byRank(now)(other, job) < 0,
-      )
-      .toSorted(byRank(now))[0];
     reasons.push(
       blocker(job, worker, running, now) ??
-        (ahead == null
-          ? `${worker.host}: about to start`
-          : `${worker.host}: queued behind ${describe(ahead, now)}`),
+        queuedReason(job, worker, live, running, now),
     );
   }
   return reasons.join("; ");

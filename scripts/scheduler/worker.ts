@@ -1,6 +1,7 @@
+#!/usr/bin/env node
 import { Buffer } from "node:buffer";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -9,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -17,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseArgs, promisify } from "node:util";
+import { promisify } from "node:util";
 import type { Job } from "./ledger.ts";
 import { deviceMarker, parseOffers, verify } from "./devices.ts";
 import { capOf, cappedReport, classifyKill } from "./kills.ts";
@@ -31,6 +33,8 @@ import {
   scale,
   seconds,
   settings,
+  strictArgs,
+  usageExit,
 } from "./shared.ts";
 
 type Local = {
@@ -56,46 +60,53 @@ type Local = {
   capped: boolean;
   cpu: number;
   load: number | null;
+  ports: number | null;
+  recovered: number;
 };
 
 const home = os.homedir();
-const { values } = parseArgs({
-  options: {
-    name: { type: "string", default: os.hostname() },
-    host: { type: "string", default: os.hostname() },
-    dims: { type: "string", default: `os=${process.platform}` },
-    slots: { type: "string", default: "3" },
-    root: {
-      type: "string",
-      default: path.join(home, ".cache", "nativium", "scheduler-worker"),
+const { values } =
+  strictArgs(
+    {
+      options: {
+        name: { type: "string", default: os.hostname() },
+        host: { type: "string", default: os.hostname() },
+        dims: { type: "string", default: `os=${process.platform}` },
+        slots: { type: "string", default: "3" },
+        "port-base": { type: "string", default: "20000" },
+        root: {
+          type: "string",
+          default: path.join(home, ".cache", "nativium", "scheduler-worker"),
+        },
+        checkouts: {
+          type: "string",
+          default: path.join(home, "nativium", "checkouts"),
+        },
+        mirror: {
+          type: "string",
+          default: path.join(home, "nativium", "mirror.git"),
+        },
+        remote: { type: "string" },
+        profile: {
+          type: "string",
+          default: path.join(home, ".local", "share", "nativium", "env.sh"),
+        },
+        "toolchain-extra": { type: "string", default: "" },
+        devices: { type: "string", default: "" },
+        "gate-parts": { type: "string", default: "" },
+        "agent-floor": { type: "string", default: "0" },
+        "job-ssh": { type: "string", default: "" },
+        hermes: { type: "boolean", default: false },
+        deployed: { type: "boolean", default: false },
+        harness: { type: "boolean", default: false },
+        supervisor: {
+          type: "string",
+          default: process.platform === "linux" ? "systemd" : "group",
+        },
+      },
     },
-    checkouts: {
-      type: "string",
-      default: path.join(home, "nativium", "checkouts"),
-    },
-    mirror: {
-      type: "string",
-      default: path.join(home, "nativium", "mirror.git"),
-    },
-    remote: { type: "string" },
-    profile: {
-      type: "string",
-      default: path.join(home, ".local", "share", "nativium", "env.sh"),
-    },
-    "toolchain-extra": { type: "string", default: "" },
-    devices: { type: "string", default: "" },
-    "gate-parts": { type: "string", default: "" },
-    "agent-floor": { type: "string", default: "0" },
-    "job-ssh": { type: "string", default: "" },
-    hermes: { type: "boolean", default: false },
-    deployed: { type: "boolean", default: false },
-    harness: { type: "boolean", default: false },
-    supervisor: {
-      type: "string",
-      default: process.platform === "linux" ? "systemd" : "group",
-    },
-  },
-});
+    "node scripts/scheduler/worker.ts",
+  ) ?? process.exit(usageExit());
 const { name, host } = values;
 if (values.harness && process.env.NATIVIUM_SCHEDULER_TEST_RUN == null)
   throw new Error(
@@ -240,11 +251,45 @@ function treeLines(job: Job): Array<string> {
   ];
 }
 
-function script(job: Job, dir: string): string {
+const PORT_BLOCK = 20;
+const PORT_BLOCKS = 100;
+
+function arePortsFree(first: number): boolean {
+  const code = `const net = require("node:net"); const first = Number(process.argv[1]); let left = ${PORT_BLOCK}; const servers = []; for (let port = first; port < first + ${PORT_BLOCK}; port += 1) { const server = net.createServer(); servers.push(server); server.once("error", () => process.exit(1)); server.listen(port, () => { left -= 1; if (left === 0) { for (const each of servers) each.close(); process.exit(0); } }); }`;
+  try {
+    execFileSync(process.execPath, ["-e", code, String(first)], {
+      stdio: "ignore",
+      timeout: 10_000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function portBlock(): number | null {
+  const base = Number(values["port-base"]);
+  if (isPlanted("fixed-ports")) return base;
+  const taken = new Set<number>();
+  for (const local of locals.values())
+    if (local.ports != null) taken.add(local.ports);
+  for (let index = 0; index < PORT_BLOCKS; index += 1) {
+    const first = base + index * PORT_BLOCK;
+    if (!taken.has(first) && arePortsFree(first)) return first;
+  }
+  return null;
+}
+
+function script(job: Job, dir: string, ports: number | null): string {
+  const base = Number(values["port-base"]);
   const lines = [
     `[ -f ${quote(values.profile)} ] && . ${quote(values.profile)}`,
     `infra() { echo "infrastructure failure: $1"; exit 75; }`,
   ];
+  if (ports == null)
+    lines.push(
+      `infra ${quote(`no block of ${PORT_BLOCK} free ports is left from ${base} to ${base + PORT_BLOCKS * PORT_BLOCK - 1} on ${host} for job ${job.id}`)}`,
+    );
   if (job.checkout != null && job.commit != null)
     lines.push(...checkoutLines(job, job.checkout, job.commit));
   lines.push(...treeLines(job));
@@ -265,6 +310,8 @@ function script(job: Job, dir: string): string {
     NATIVIUM_JOB_CLEANUP: path.join(dir, "cleanup"),
     NATIVIUM_JOB_DEVICES: path.join(dir, "devices"),
     NATIVIUM_SCHEDULER_DEVICES: job.devices.join(" "),
+    NATIVIUM_SCHEDULER_PORTS:
+      ports == null ? "" : `${ports}-${ports + PORT_BLOCK - 1}`,
   };
   for (const [key, value] of Object.entries(environment))
     lines.push(`export ${key}=${quote(value)}`);
@@ -405,7 +452,8 @@ function start(job: Job): void {
   const key = `${job.id}-${job.attempt}`;
   const dir = path.join(jobs, key);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, "run.sh"), script(job, dir));
+  const ports = portBlock();
+  writeFileSync(path.join(dir, "run.sh"), script(job, dir, ports));
   writeFileSync(path.join(dir, "launch.sh"), launcher());
   writeFileSync(path.join(dir, "log"), "");
   const unit = `nativium-job-${key}-${randomBytes(4).toString("hex")}`;
@@ -435,6 +483,8 @@ function start(job: Job): void {
     capped: false,
     cpu: 0,
     load: null,
+    ports,
+    recovered: 0,
   };
   writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
   locals.set(key, local);
@@ -515,50 +565,68 @@ function listProcesses(): Array<Listed> {
   }
 }
 
-const UNITS: Record<string, number> = {
-  B: 1 / 1_048_576,
-  K: 1 / 1024,
-  M: 1,
-  G: 1024,
-};
-const footprint = {
-  at: 0,
-  isRefreshing: false,
-  values: new Map<number, number>(),
-};
+const FOOTPRINT_SOURCE = `import Darwin
+while let line = readLine() {
+  guard let pid = Int32(line) else { continue }
+  var info = rusage_info_v4()
+  let result = withUnsafeMutablePointer(to: &info) {
+    $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+      proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
+    }
+  }
+  if result == 0 { print(pid, info.ri_phys_footprint) }
+}
+`;
 
-function refreshFootprints(): void {
-  if (footprint.isRefreshing || Date.now() - footprint.at < 1000) return;
-  footprint.isRefreshing = true;
-  execFile(
-    "top",
-    ["-l", "1", "-stats", "pid,mem"],
-    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-    (error, listed) => {
-      footprint.isRefreshing = false;
-      footprint.at = Date.now();
-      if (error != null) return;
-      const values = new Map<number, number>();
-      for (const line of listed.split("\n")) {
-        const match = /^(\d+)\s+([\d.]+)([BKMG])/.exec(line.trim());
-        if (match != null)
-          values.set(
-            Number(match[1]),
-            Number(match[2]) * (UNITS[match[3] ?? "M"] ?? 1),
-          );
-      }
-      footprint.values = values;
-    },
-  );
+function footprintTool(): string | null {
+  if (isSystemd || process.platform !== "darwin") return null;
+  const digest = createHash("sha256")
+    .update(FOOTPRINT_SOURCE)
+    .digest("hex")
+    .slice(0, 16);
+  const tool = path.join(os.tmpdir(), `nativium-footprint-${digest}`);
+  if (existsSync(tool)) return tool;
+  const building = `${tool}-${process.pid}`;
+  try {
+    writeFileSync(`${building}.swift`, FOOTPRINT_SOURCE);
+    execFileSync(
+      "xcrun",
+      ["swiftc", "-O", `${building}.swift`, "-o", building],
+      { stdio: "ignore" },
+    );
+    renameSync(building, tool);
+    return tool;
+  } catch (error) {
+    console.warn(
+      `worker: can't build the footprint tool, so Mac jobs count resident memory: ${String(error)}`,
+    );
+    return null;
+  } finally {
+    rmSync(`${building}.swift`, { force: true });
+  }
 }
 
+const footprints = footprintTool();
+
 function physical(processes: Array<Listed>): Array<Listed> {
-  if (isSystemd || process.platform !== "darwin" || isPlanted("rss-peak"))
+  if (footprints == null || isPlanted("rss-peak")) return processes;
+  const values = new Map<number, number>();
+  try {
+    const listed = execFileSync(footprints, {
+      input: processes.map(({ pid }) => pid).join("\n"),
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    for (const line of listed.split("\n")) {
+      const [pid, bytes] = line.split(" ", 2);
+      if (bytes != null) values.set(Number(pid), Number(bytes) / 1_048_576);
+    }
+  } catch {
     return processes;
-  refreshFootprints();
+  }
   return processes.map((listed) => ({
     ...listed,
-    rss: footprint.values.get(listed.pid) ?? listed.rss,
+    rss: values.get(listed.pid) ?? 0,
   }));
 }
 
@@ -592,32 +660,33 @@ function deviceMemory(owned: Set<number>, groups: Map<number, number>): number {
   return total;
 }
 
-const deviceCpu = new Map<
-  Local,
-  Map<number, { first: number; last: number }>
->();
+type CpuSeen = Map<number, { first: number; last: number }>;
 
-function trackDeviceCpu(
+const deviceCpu = new Map<Local, CpuSeen>();
+
+const treeCpu = new Map<Local, CpuSeen>();
+
+function trackCpu(
+  usage: Map<Local, CpuSeen>,
   local: Local,
-  owned: Set<number>,
   processes: Array<Listed>,
+  isOwnedFromStart: boolean,
 ): void {
-  if (isPlanted("device-cpu")) return;
   const seen =
-    deviceCpu.get(local) ?? new Map<number, { first: number; last: number }>();
-  deviceCpu.set(local, seen);
-  for (const { pid, group, cpu } of processes) {
-    if (!owned.has(group)) continue;
+    usage.get(local) ?? new Map<number, { first: number; last: number }>();
+  usage.set(local, seen);
+  for (const { pid, cpu } of processes) {
     const known = seen.get(pid);
-    if (known == null) seen.set(pid, { first: cpu, last: cpu });
+    if (known == null)
+      seen.set(pid, { first: isOwnedFromStart ? 0 : cpu, last: cpu });
     else known.last = Math.max(known.last, cpu);
   }
 }
 
-function usedDeviceCpu(local: Local): number {
-  const seen = [...(deviceCpu.get(local)?.values() ?? [])];
+function usedCpu(seen: CpuSeen | undefined): number {
+  const entries = [...(seen?.values() ?? [])];
   let total = 0;
-  for (const { first, last } of seen) total += last - first;
+  for (const { first, last } of entries) total += last - first;
   return total;
 }
 
@@ -656,20 +725,28 @@ function unitMemory(unit: string): number {
   }
 }
 
-function treeMemory(root: number, processes: Array<Listed>): number {
-  if (isPlanted("group-peak")) return groupMemory(processes).get(root) ?? 0;
+function treeOf(root: number, processes: Array<Listed>): Array<Listed> {
   const children = Map.groupBy(processes, ({ parent }) => parent);
-  const counted = new Set<number>();
+  const counted = new Map<number, Listed>();
   const pending = processes.filter(
     ({ pid, group }) => pid === root || group === root,
   );
-  let total = 0;
   for (let next = pending.pop(); next != null; next = pending.pop()) {
     if (counted.has(next.pid)) continue;
-    counted.add(next.pid);
-    total += next.rss;
+    counted.set(next.pid, next);
     pending.push(...(children.get(next.pid) ?? []));
   }
+  return [...counted.values()];
+}
+
+function treeMemory(
+  tree: Array<Listed>,
+  root: number,
+  processes: Array<Listed>,
+): number {
+  if (isPlanted("group-peak")) return groupMemory(processes).get(root) ?? 0;
+  let total = 0;
+  for (const { rss } of tree) total += rss;
   return total;
 }
 
@@ -685,11 +762,19 @@ function sample(): void {
   const processes = physical(listProcesses());
   const groups = groupMemory(processes);
   for (const local of running) {
+    const tree = isSystemd ? [] : treeOf(local.pid, processes);
+    if (!isPlanted("no-tree-cpu")) trackCpu(treeCpu, local, tree, true);
     const own = isSystemd
       ? unitMemory(local.unit)
-      : treeMemory(local.pid, processes);
+      : treeMemory(tree, local.pid, processes);
     const owned = deviceGroups(local, processes);
-    trackDeviceCpu(local, owned, processes);
+    if (!isPlanted("device-cpu"))
+      trackCpu(
+        deviceCpu,
+        local,
+        processes.filter(({ group }) => owned.has(group)),
+        false,
+      );
     const device = deviceMemory(owned, groups);
     deviceUse.set(local, device);
     local.peak = Math.max(local.peak, Math.round(own + device));
@@ -732,6 +817,8 @@ function sampleUnits(): void {
 }
 
 if (isSystemd && !isPlanted("slow-peak")) setInterval(sampleUnits, 50).unref();
+if (!isPlanted("poll-sample"))
+  setInterval(sample, Math.max(200, seconds(1))).unref();
 
 function isTreeAlive(local: Local): boolean {
   if (!isSystemd && local.isStopping && isPlanted("early-release"))
@@ -786,7 +873,7 @@ function hasEnded(local: Local): boolean {
   const exitFile = path.join(local.dir, "exit");
   if (!isSystemd && existsSync(exitFile)) didSignalTree(local, "SIGKILL");
   if (isTreeAlive(local)) return false;
-  local.cpu = ownCpu(local) + usedDeviceCpu(local);
+  local.cpu = ownCpu(local) + usedCpu(deviceCpu.get(local));
   local.load = isPlanted("no-end-load") ? null : (os.loadavg()[0] ?? null);
   if (local.isTimedOut) {
     local.exit = 124;
@@ -832,10 +919,10 @@ function ownCpu(local: Local): number {
   const children = existsSync(file)
     ? (readFileSync(file, "utf8").trim().split("\n", 2)[1] ?? "")
     : "";
-  let total = 0;
+  let waited = 0;
   for (const [, minutes, rest] of children.matchAll(/(\d+)m([\d.]+)s/g))
-    total += Number(minutes) * 60 + Number(rest);
-  return total;
+    waited += Number(minutes) * 60 + Number(rest);
+  return Math.max(waited, usedCpu(treeCpu.get(local)));
 }
 
 function oomKill(local: Local): { exit: number; report: string } | null {
@@ -871,6 +958,7 @@ function forget(local: Local): void {
   locals.delete(`${local.id}-${local.attempt}`);
   deviceUse.delete(local);
   deviceCpu.delete(local);
+  treeCpu.delete(local);
   unitCpu.delete(local);
   cgroups.delete(local.unit);
   rmSync(local.dir, { recursive: true, force: true });
@@ -882,11 +970,16 @@ function restore(): void {
     try {
       const local = JSON.parse(
         readFileSync(path.join(jobs, key, "local.json"), "utf8"),
-      ) as Omit<Local, "devices" | "memory" | "cpu" | "load"> & {
+      ) as Omit<
+        Local,
+        "devices" | "memory" | "cpu" | "load" | "ports" | "recovered"
+      > & {
         devices?: Array<string>;
         memory?: number;
         cpu?: number;
         load?: number | null;
+        ports?: number | null;
+        recovered?: number;
       };
       locals.set(key, {
         ...local,
@@ -896,6 +989,8 @@ function restore(): void {
         capped: false,
         cpu: local.cpu ?? 0,
         load: local.load ?? null,
+        ports: local.ports ?? null,
+        recovered: local.recovered ?? 0,
         offset: 0,
         isStopping: false,
       });
@@ -962,6 +1057,7 @@ async function verifyDevices(local: Local): Promise<void> {
   const registered = lines(path.join(local.dir, "devices"));
   if (registered.length === 0) return;
   const { fixed, failed } = await verify(tool, registered);
+  if (!isPlanted("uncounted-recovery")) local.recovered += fixed.length;
   for (const found of fixed)
     append(
       local,
@@ -1040,6 +1136,7 @@ async function upload(local: Local): Promise<void> {
             peak: local.peak,
             cpu: local.cpu,
             load: local.load,
+            recovered: local.recovered,
           },
           timeout: seconds(30),
         });
@@ -1080,7 +1177,7 @@ async function uploads(): Promise<void> {
 }
 
 async function pollOnce(): Promise<void> {
-  sample();
+  if (isPlanted("poll-sample")) sample();
   const active = [...locals.values()].filter((local) => !local.isFenced);
   const response = await call("/poll", {
     body: {

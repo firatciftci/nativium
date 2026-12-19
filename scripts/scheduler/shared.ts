@@ -1,9 +1,34 @@
+import type { ParseArgsConfig } from "node:util";
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { parseArgs } from "node:util";
 
 export const INFRASTRUCTURE = 75;
+
+export function strictArgs<T extends ParseArgsConfig>(
+  config: T,
+  command: string,
+  rest = "",
+): ReturnType<typeof parseArgs<T>> | null {
+  try {
+    return parseArgs(config);
+  } catch (error) {
+    if (!(error instanceof TypeError) || !("code" in error)) throw error;
+    const options = Object.entries(config.options ?? {}).map(
+      ([name, { type }]) =>
+        type === "boolean" ? `[--${name}]` : `[--${name} <value>]`,
+    );
+    const usage = [command, ...options, rest].filter(Boolean).join(" ");
+    process.stderr.write(`${error.message}\nusage: ${usage}\n`);
+    return null;
+  }
+}
+
+export function usageExit(): number {
+  return isPlanted("lenient-args") ? 0 : 2;
+}
 export const scale = Number(process.env.NATIVIUM_SCHEDULER_SCALE ?? 1);
 export const seconds = (count: number): number => count * 1000 * scale;
 export const HEARTBEAT = seconds(10);
@@ -71,4 +96,3 @@ export function heavyCapacity(): number {
     process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
   );
 }
-

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import os from "node:os";
 import process from "node:process";
+import { parseArgs } from "node:util";
 
 const PARTS = {
   mac: { base: 1000, cargo: 0, check: 0, worker: 1150, wanted: 5600 },
@@ -41,7 +42,16 @@ export function partPlan(
   return { workers, cargoJobs };
 }
 
-if (import.meta.main) {
+function refusal(): string | null {
+  try {
+    parseArgs({});
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+async function plan(): Promise<void> {
   const part = partOf(process.env.NATIVIUM_FAST_PART);
   const capacity = Number(
     process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
@@ -79,4 +89,19 @@ if (import.meta.main) {
   process.exitCode = await new Promise<number>((resolve) => {
     child.on("close", (code) => resolve(code ?? 1));
   });
+}
+
+if (import.meta.main) {
+  const refused = refusal();
+  if (refused == null) await plan();
+  else {
+    process.stderr.write(
+      `${refused}\nusage: node scripts/fast-plan.ts, with the part in NATIVIUM_FAST_PART (mac, linux, or full) and the budget in NATIVIUM_JOB_MEMORY_MB\n`,
+    );
+    process.exitCode = (process.env.NATIVIUM_SCHEDULER_PLANT ?? "")
+      .split(",")
+      .includes("lenient-args")
+      ? 0
+      : 2;
+  }
 }

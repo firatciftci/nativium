@@ -10,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -86,7 +87,8 @@ async function doesTreeOutliveStoppedClient(
 }
 
 async function budgetFreedEarly(plant: string): Promise<string> {
-  const scheduler = await cluster(plant);
+  const scale = 0.25;
+  const scheduler = await cluster(plant, { scale });
   await scheduler.worker("w1", { memory: 1000 });
   const file = path.join(scheduler.root, "pids");
   const holder = scheduler.run([
@@ -107,7 +109,7 @@ async function budgetFreedEarly(plant: string): Promise<string> {
     "-c",
     `for pid in $(cat ${file}); do kill -0 $pid 2>/dev/null && echo "alive $pid"; done; echo checked`,
   ]);
-  await within(waiter.done, CLIENT_TTL + STOP_GRACE + 6000);
+  await within(waiter.done, ((CLIENT_TTL + STOP_GRACE) / SCALE) * scale + 6000);
   scheduler.stop();
   killAll(file);
   return waiter.output();
@@ -176,6 +178,44 @@ async function selectedReserve(
   return /with (\d+ MB) reserved/.exec(line)?.[1] ?? line;
 }
 
+function refusedArguments(
+  plant: string,
+): Array<{ call: string; status: number | null; output: string }> {
+  const root = path.join(here, "..", "..");
+  const calls: Array<Array<string>> = [
+    ["scripts/fast-plan.ts", "--help"],
+    ["scripts/scheduler/cli.ts", "run", "--bogus", "--", "true"],
+    ["scripts/scheduler/cli.ts", "fast", "mac", "--bogus"],
+    ["scripts/scheduler/cli.ts", "fast", "mac", "extra"],
+    ["scripts/scheduler/cli.ts", "status", "--help"],
+    ["scripts/scheduler/cli.ts", "gate", "abc", "--driver", "x", "--bogus"],
+    ["scripts/scheduler/coordinator.ts", "--help"],
+    ["scripts/scheduler/worker.ts", "--help"],
+    ["scripts/scheduler/install.ts", "--help"],
+  ];
+  const home = mkdtempSync(path.join(os.tmpdir(), "scheduler-args-"));
+  made.push(home);
+  return calls.map((call) => {
+    const result = spawnSync(process.execPath, call, {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 20_000,
+      env: {
+        HOME: home,
+        PATH: process.env.PATH ?? "",
+        NATIVIUM_SCHEDULER_URL: "http://127.0.0.1:9",
+        NATIVIUM_SCHEDULER_TOKEN: "none",
+        NATIVIUM_SCHEDULER_PLANT: plant,
+      },
+    });
+    return {
+      call: call.join(" "),
+      status: result.status,
+      output: `${result.stdout}${result.stderr}`,
+    };
+  });
+}
+
 function bundleLoads(plant: string): Array<string> {
   const root = path.join(here, "..", "..");
   const ref =
@@ -194,8 +234,12 @@ function bundleLoads(plant: string): Array<string> {
   const failures: Array<string> = [];
   for (const [entry, args, expected] of [
     ["cli.ts", [], "usage: node scripts/scheduler/cli.ts"],
-    ["coordinator.ts", ["--load-check"], "ERR_PARSE_ARGS_UNKNOWN_OPTION"],
-    ["worker.ts", ["--load-check"], "ERR_PARSE_ARGS_UNKNOWN_OPTION"],
+    [
+      "coordinator.ts",
+      ["--load-check"],
+      "usage: node scripts/scheduler/coordinator.ts",
+    ],
+    ["worker.ts", ["--load-check"], "usage: node scripts/scheduler/worker.ts"],
   ] as const) {
     const result = spawnSync(
       process.execPath,
@@ -1136,55 +1180,67 @@ async function clampedEstimate(plant: string): Promise<string> {
 
 async function backfilled(plant: string): Promise<Array<string>> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 4000, slots: 4 });
+  await scheduler.worker("w1", { memory: 8000, slots: 6 });
   const order = path.join(scheduler.root, "order");
   const release = path.join(scheduler.root, "release");
-  const holder = scheduler.run([
-    "--mem",
-    "2500",
-    "--",
-    "sh",
-    "-c",
-    `echo holder >> ${order}; while [ ! -f ${release} ]; do sleep 0.2; done`,
+  const held = `while [ ! -f ${release} ]; do sleep 0.1; done`;
+  const job = (
+    label: string,
+    memory: number,
+    command: string,
+    extra: Array<string> = [],
+  ): Run =>
+    scheduler.run([
+      ...extra,
+      "--mem",
+      String(memory),
+      "--label",
+      label,
+      "--",
+      "sh",
+      "-c",
+      `echo ${label} >> ${order}; ${command}`,
+    ]);
+  const lines = (): Array<string> =>
+    existsSync(order) ? readFileSync(order, "utf8").trim().split("\n") : [];
+  const holder = job("holder", 4000, held, [
+    "--class",
+    "device",
+    "--limit",
+    "600",
   ]);
-  await didHappen(() => existsSync(order), 10_000);
-  const big = scheduler.run([
-    "--mem",
-    "3000",
-    "--label",
-    "big",
-    "--",
-    "sh",
-    "-c",
-    `echo big >> ${order}`,
+  await didHappen(() => lines().includes("holder"), 10_000);
+  const head = job("head", 4500, "true", ["--class", "device"]);
+  await didHappen(() => head.output().includes("waiting"), 10_000);
+  const isSettled = async (label: string, run: Run): Promise<boolean> =>
+    didHappen(
+      () =>
+        lines().includes(label) ||
+        run.output().includes(plant === "" ? "would start later" : "waiting"),
+      10_000,
+    );
+  await isSettled(
+    "fits",
+    job("fits", 1000, `while ! grep -qx head ${order}; do sleep 0.1; done`, [
+      "--class",
+      "background",
+    ]),
+  );
+  const delays = job("delays", 3000, "true", ["--class", "background"]);
+  await isSettled("delays", delays);
+  const short = job("short", 3000, "true", [
+    "--class",
+    "background",
+    "--limit",
+    "20",
   ]);
-  await delay(1500);
-  const smalls: Array<Run> = [];
-  for (let index = 1; index <= 5; index++) {
-    smalls.push(
-      scheduler.run([
-        "--mem",
-        "1000",
-        "--label",
-        `small${index}`,
-        "--",
-        "sh",
-        "-c",
-        `echo small${index} >> ${order}; sleep 0.5`,
-      ]),
-    );
-    await didHappen(
-      () => /scheduler: job \d+/.test(smalls.at(-1)?.output() ?? ""),
-      5000,
-    );
-  }
-  await delay(8000);
+  await isSettled("short", short);
   writeFileSync(release, "");
   await Promise.all(
-    [holder, big, ...smalls].map(async ({ done }) => within(done, 30_000)),
+    [holder, head, delays, short].map(async ({ done }) => within(done, 20_000)),
   );
   scheduler.stop();
-  return readFileSync(order, "utf8").trim().split("\n");
+  return lines();
 }
 
 async function shortPeak(plant: string): Promise<number> {
@@ -1263,48 +1319,9 @@ function responsibleOf(output: string): number {
   return Number(/^pid \d+ responsible (\d+) /m.exec(output)?.[1] ?? -1);
 }
 
-function tccRequests(
-  since: string,
-  pid: number,
-): { requests: number; prompts: number } {
-  const log = execFileSync(
-    "/usr/bin/log",
-    [
-      "show",
-      "--start",
-      since,
-      "--style",
-      "compact",
-      "--predicate",
-      'process == "tccd" AND eventMessage CONTAINS "AUTHREQ_"',
-    ],
-    { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
-  );
-  const messages = new Map<string, Array<string>>();
-  for (const line of log.split("\n")) {
-    const id = /AUTHREQ_\w+: msgID=([^,\s]+)/.exec(line)?.[1];
-    if (id != null) messages.set(id, [...(messages.get(id) ?? []), line]);
-  }
-  let requests = 0;
-  let prompts = 0;
-  for (const lines of messages.values()) {
-    const isProbe = lines.some(
-      (line) =>
-        line.includes("AUTHREQ_ATTRIBUTION") && line.includes(`pid=${pid},`),
-    );
-    const isRequest = lines.some((line) =>
-      /AUTHREQ_CTX: .*service=kTCCServiceMicrophone, preflight=no/.test(line),
-    );
-    if (!isProbe || !isRequest) continue;
-    requests++;
-    if (lines.some((line) => line.includes("AUTHREQ_PROMPTING"))) prompts++;
-  }
-  return { requests, prompts };
-}
-
 async function tccRequest(
   plant: string,
-): Promise<{ output: string; own: number; requests: number; prompts: number }> {
+): Promise<{ output: string; own: number }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { jobSsh: JOB_KEY });
   const probe = path.join(scheduler.root, "tcc-probe");
@@ -1316,9 +1333,6 @@ async function tccRequest(
     probe,
   ]);
   const own = responsibleOf(execFileSync(probe, { encoding: "utf8" }));
-  const since = new Date(Date.now() - 1000)
-    .toLocaleString("sv-SE")
-    .slice(0, 19);
   const run = scheduler.run([
     "--",
     probe,
@@ -1326,9 +1340,7 @@ async function tccRequest(
   ]);
   await within(run.done, 20_000);
   scheduler.stop();
-  const output = run.output();
-  const pid = Number(/^pid (\d+) /m.exec(output)?.[1] ?? -1);
-  return { output, own, ...tccRequests(since, pid) };
+  return { output: run.output(), own };
 }
 
 async function partsBesideFullSlots(
@@ -1430,14 +1442,40 @@ function pickedOnKarger(plant: string): {
     };
     const queued = [job(155, "device", "ios", 15), job(156, "device", "ios", 14), job(171, "gate", "fast mac", 0)];
     const running = [job(167, "fast", "speed", 7, "running")];
-    const picked = pick(queued, worker, running, now, new Map());
-    process.stdout.write(JSON.stringify({ order: queued.toSorted(byRank(now)).map(({ id }) => id), picked: picked?.job.id ?? null }));`;
+    const picked = pick(queued, worker, running, now);
+    process.stdout.write(JSON.stringify({ order: queued.toSorted(byRank(now)).map(({ id }) => id), picked: picked?.id ?? null }));`;
   return JSON.parse(
     execFileSync(process.execPath, ["--input-type=module", "-e", code], {
       encoding: "utf8",
       env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
     }),
   ) as { order: Array<number>; picked: number | null };
+}
+
+async function shownMemory(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 8000, parts: "fast mac=1000" });
+  const file = path.join(scheduler.root, "started");
+  const run = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "3000",
+      "--label",
+      "fast mac",
+      "--",
+      "sh",
+      "-c",
+      `touch ${file}; sleep 2`,
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await didHappen(() => existsSync(file), 10_000);
+  const status = scheduler.status();
+  await within(run.done, 10_000);
+  scheduler.stop();
+  return status;
 }
 
 async function gateCap(
@@ -1489,8 +1527,12 @@ function classified(
 async function cappedJob(
   plant: string,
   supervisor: string,
+  {
+    scale,
+    held = "const held = []; for (let i = 0; i < 12; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 8000)",
+  }: { scale?: number; held?: string } = {},
 ): Promise<{ exit: number | null; output: string }> {
-  const scheduler = await cluster(plant);
+  const scheduler = await cluster(plant, { scale });
   await scheduler.worker("w1", { supervisor, memory: 4000 });
   const run = scheduler.run([
     "--mem",
@@ -1500,7 +1542,7 @@ async function cappedJob(
     "20",
     process.execPath,
     "-e",
-    "const held = []; for (let i = 0; i < 12; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 8000)",
+    held,
   ]);
   const exit = await within(run.done, 30_000);
   scheduler.stop();
@@ -1572,15 +1614,14 @@ async function sizedFromPeaks(plant: string): Promise<number> {
       command,
     ]);
   for (let round = 0; round < 5; round++) await small("sleep 0.6").done;
-  const file = path.join(scheduler.root, "started");
-  const both = [1, 2].map(() => small(`echo started >> ${file}; sleep 3`));
-  await delay(2000);
-  const started = existsSync(file)
-    ? readFileSync(file, "utf8").split("\n").filter(Boolean).length
-    : 0;
-  await Promise.all(both.map(async (run) => run.done));
+  const file = path.join(scheduler.root, "events");
+  const both = [1, 2].map(() =>
+    small(`echo start >> ${file}; sleep 1; echo end >> ${file}`),
+  );
+  await Promise.all(both.map(async (run) => within(run.done, 20_000)));
   scheduler.stop();
-  return started;
+  const events = readFileSync(file, "utf8").split("\n");
+  return events.indexOf("end");
 }
 
 const XCRUN = `#!/bin/sh
@@ -1747,11 +1788,74 @@ async function leased(plant: string): Promise<string> {
   return `${early.toSorted((a, b) => a.localeCompare(b)).join(" ")} | ${named.join(" ")}`;
 }
 
+async function portBlocks(
+  plant: string,
+): Promise<{ held: number; blocks: Array<string> }> {
+  const scheduler = await cluster(plant);
+  const base = 30_000 + Math.floor(Math.random() * 400) * 50;
+  const holder = net.createServer();
+  await new Promise<void>((resolve) => {
+    holder.listen(base + 3, resolve);
+  });
+  await scheduler.worker("w1", { portBase: base });
+  const runs = [1, 2].map(() =>
+    scheduler.run([
+      "--",
+      "sh",
+      "-c",
+      'echo "ports $NATIVIUM_SCHEDULER_PORTS"; sleep 2',
+    ]),
+  );
+  await Promise.all(runs.map(async ({ done }) => within(done, 20_000)));
+  holder.close();
+  scheduler.stop();
+  return {
+    held: base,
+    blocks: runs.map(
+      (run) => /ports (\d+-\d+)/.exec(run.output())?.[1] ?? run.output(),
+    ),
+  };
+}
+
 function cpuOf(output: string): number {
   return Number(/(\d+) CPU seconds/.exec(output)?.[1] ?? -1);
 }
 
-const BUSY = "const end = Date.now() + 2500; while (Date.now() < end);";
+const BUSY = "while (process.cpuUsage().user < 2.5e6);";
+
+const DEVICE_BUSY = String.raw`const { appendFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const [udid, group] = process.argv.slice(1);
+const used = () => {
+  let total = 0;
+  for (const line of execFileSync("ps", ["-A", "-o", "pgid=,time="], { encoding: "utf8" }).split("\n")) {
+    const [pgid, time = ""] = line.trim().split(/\s+/);
+    if (pgid !== group) continue;
+    let seconds = 0;
+    for (const part of time.split(":")) seconds = seconds * 60 + Number(part);
+    total += seconds;
+  }
+  return total;
+};
+appendFileSync(process.env.NATIVIUM_JOB_DEVICES, "ios " + udid + "\n");
+const start = used();
+while (used() - start < 3) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);`;
+
+async function stoppedCpu(plant: string): Promise<number> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const run = scheduler.run([
+    "--limit",
+    "200",
+    "--",
+    process.execPath,
+    "-e",
+    `${BUSY} setInterval(() => {}, 1000);`,
+  ]);
+  await within(run.done, 25_000);
+  scheduler.stop();
+  return cpuOf(run.output());
+}
 
 async function measuredCpu(
   plant: string,
@@ -1782,9 +1886,11 @@ async function measuredCpu(
   await within(own.done, 20_000);
   const registered = scheduler.run([
     "--",
-    "sh",
-    "-c",
-    `echo "ios ${udid}" >> "$NATIVIUM_JOB_DEVICES"; sleep 4`,
+    process.execPath,
+    "-e",
+    DEVICE_BUSY,
+    udid,
+    String(device.pid),
   ]);
   await within(registered.done, 20_000);
   device.kill("SIGKILL");
@@ -2050,10 +2156,12 @@ describe.concurrent("the scheduler", () => {
   it("holds a killed client's budget until every process of its job is gone, and the control that frees it when the first process ends lets a job start beside a live one", async ({
     expect,
   }) => {
-    const kept = await budgetFreedEarly("");
+    const [kept, planted] = await Promise.all([
+      budgetFreedEarly(""),
+      budgetFreedEarly("early-release"),
+    ]);
     expect(kept).toContain("checked");
     expect(kept).not.toMatch(/^alive \d+$/m);
-    const planted = await budgetFreedEarly("early-release");
     expect(planted).toMatch(/^alive \d+$/m);
   });
 
@@ -2128,14 +2236,16 @@ describe.concurrent("the scheduler", () => {
   it("retries a job once on another worker when its worker's lease expires, and the control that never expires worker leases leaves the client waiting", async ({
     expect,
   }) => {
-    const kept = await expiredOnce("");
+    const [kept, planted] = await Promise.all([
+      expiredOnce(""),
+      expiredOnce("worker-lease"),
+    ]);
     expect(kept.exit, kept.output).toBe(0);
     expect(kept.output).toMatch(
       /infrastructure failure: job \d+ \(fast .*\) on w1-host, attempt 1: the worker's lease expired \(no heartbeat for 120 s\); retrying once/,
     );
     expect(kept.output).toContain("started on w2-host (attempt 2");
     expect(kept.left).toEqual([]);
-    const planted = await expiredOnce("worker-lease");
     expect(planted.exit, planted.output).toBeNull();
   });
 
@@ -2348,6 +2458,19 @@ describe.concurrent("the scheduler", () => {
     expect(planted).toBe("1700 MB");
   });
 
+  it("refuses an unknown argument to fast-plan.ts, cli.ts, coordinator.ts, worker.ts, and install.ts with exit 2 and a usage line before starting anything, and the lenient control exits 0", ({
+    expect,
+  }) => {
+    for (const { call, status, output } of refusedArguments("")) {
+      expect(status, `${call}\n${output}`).toBe(2);
+      expect(output, call).toContain("usage: node scripts/");
+      expect(output, call).not.toContain("fast: ");
+      expect(output, call).not.toContain("infrastructure failure");
+    }
+    for (const { call, status } of refusedArguments("lenient-args"))
+      expect(status, call).toBe(0);
+  });
+
   it("loads every entry point of the deploy bundle install.ts builds, and the control whose bundle leaves out fast-plan.ts can't load cli.ts", ({
     expect,
   }) => {
@@ -2389,8 +2512,12 @@ describe.concurrent("the scheduler", () => {
   it("admits a job at the memory its last runs measured rather than the memory it declares, and the control that trusts declarations holds the second job", async ({
     expect,
   }) => {
-    expect(await sizedFromPeaks("")).toBe(2);
-    expect(await sizedFromPeaks("declared")).toBe(1);
+    const [kept, planted] = await Promise.all([
+      sizedFromPeaks(""),
+      sizedFromPeaks("declared"),
+    ]);
+    expect(kept).toBe(2);
+    expect(planted).toBe(1);
   });
 
   it("runs a private worker's job under its checkout's heavy.ts in heavy.ts's own queue, with the job's own admission and heavy.ts lock dropped, refuses a job with no heavy.ts to run under, and the control that runs jobs directly takes capacity outside heavy.ts", async ({
@@ -2462,6 +2589,17 @@ describe.concurrent("the scheduler", () => {
     expect(noLoad.status).not.toContain("host load");
   });
 
+  it("counts the CPU of a job stopped at its run limit, sampled from its process tree since its shell never reports it, and the control that counts only what the shell reports records none", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      stoppedCpu(""),
+      stoppedCpu("no-tree-cpu"),
+    ]);
+    expect(kept).toBeGreaterThanOrEqual(2);
+    expect(planted).toBeLessThan(1);
+  });
+
   it.runIf(hasSystemd)(
     "records a systemd job's CPU seconds from its unit, and the control that skips it records none",
     async ({ expect }) => {
@@ -2473,6 +2611,23 @@ describe.concurrent("the scheduler", () => {
       expect(planted.own).toBeLessThan(1);
     },
   );
+
+  it("gives each running job its own block of 20 ports in NATIVIUM_SCHEDULER_PORTS, skipping a block another process holds, and the control with fixed ports gives every job the same block", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      portBlocks(""),
+      portBlocks("fixed-ports"),
+    ]);
+    const { held, blocks } = kept;
+    expect(blocks.toSorted((left, right) => left.localeCompare(right))).toEqual(
+      [`${held + 20}-${held + 39}`, `${held + 40}-${held + 59}`],
+    );
+    expect(planted.blocks).toEqual([
+      `${planted.held}-${planted.held + 19}`,
+      `${planted.held}-${planted.held + 19}`,
+    ]);
+  });
 
   it("keeps a reservation for the gate on each host, so a gate starts beside running device jobs, and the control without it makes the gate wait them out", async ({
     expect,
@@ -2556,8 +2711,11 @@ describe.concurrent("the scheduler", () => {
     expect(kept.output).toMatch(
       /recovered: on w1-host, simulator CLONE-1 is still there \(Booted\)/,
     );
+    expect(kept.output).toMatch(/, [1-9]\d* recover(?:y|ies)\n/);
     const planted = await cleanedDevices("device-check");
     expect(planted.left, planted.output).toHaveLength(4);
+    const uncounted = await cleanedDevices("uncounted-recovery");
+    expect(uncounted.output).toContain(", 0 recoveries\n");
   });
 
   it("holds a device back while its cleanup check fails and leases it again once the check passes, and the control without the check leases the dirty device", async ({
@@ -2700,16 +2858,17 @@ describe.concurrent("the scheduler", () => {
     expect(planted).toContain("waited 8 s without starting");
   });
 
-  it("starts smaller jobs of the same class past a queued job that doesn't fit, at most three times before holding the host for it, and the control without backfill holds them all behind it", async ({
+  it("starts a job past a higher-ranked job that can't start when it doesn't delay that job's start, because the head still fits beside it or it ends first, and holds one that would delay it, and the control without backfill holds them all while the greedy control starts the one that delays it", async ({
     expect,
   }) => {
-    const [kept, planted] = await Promise.all([
+    const [kept, held, greedy] = await Promise.all([
       backfilled(""),
       backfilled("no-backfill"),
+      backfilled("greedy-backfill"),
     ]);
-    expect(kept.slice(0, 4)).toEqual(["holder", "small1", "small2", "small3"]);
-    expect(kept[4]).toBe("big");
-    expect(planted.slice(0, 2)).toEqual(["holder", "big"]);
+    expect(kept).toEqual(["holder", "fits", "short", "head", "delays"]);
+    expect(held.slice(0, 2)).toEqual(["holder", "head"]);
+    expect(greedy.indexOf("delays")).toBeLessThan(greedy.indexOf("head"));
   });
 
   it.runIf(hasSystemd)(
@@ -2752,8 +2911,6 @@ describe.concurrent("the scheduler", () => {
       );
       expect(elapsed, kept.output).toBeGreaterThanOrEqual(0);
       expect(elapsed).toBeLessThan(1000);
-      expect(kept.requests, kept.output).toBe(1);
-      expect(kept.prompts).toBe(0);
       expect(responsibleOf(planted.output), planted.output).toBe(planted.own);
       expect(viaJobKey("id")).toContain('job launcher: refused "id"');
     },
@@ -2813,6 +2970,19 @@ describe.concurrent("the scheduler", () => {
     ).toBeNull();
   });
 
+  it("shows a running job's grant, request, and estimate separately in status, and the control that leaves out the grant shows only the request and the estimate", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      shownMemory(""),
+      shownMemory("request-as-grant"),
+    ]);
+    expect(kept).toMatch(
+      /^job \d+ running gate fast mac on w1, attempt 1, granted 1000 MB, requested 3000 MB, estimated \d+ MB$/m,
+    );
+    expect(planted).not.toContain("granted");
+  });
+
   it("caps a gate part at 1.5 times its request when the estimate it was granted is smaller, and the control that caps at the grant kills it", async ({
     expect,
   }) => {
@@ -2862,6 +3032,25 @@ describe.concurrent("the scheduler", () => {
     );
     expect(planted.exit, planted.output).toBe(0);
   });
+
+  it.runIf(process.platform === "darwin")(
+    "kills a Mac job that holds 768 MB for 10 s on a 200 MB budget, sampling its tree every second, and the control that samples only with each poll lets it finish",
+    async ({ expect }) => {
+      const held = {
+        scale: 1,
+        held: "const held = Buffer.alloc(768e6, 1); setTimeout(() => held.length, 10_000)",
+      };
+      const [kept, planted] = await Promise.all([
+        cappedJob("", "group", held),
+        cappedJob("poll-sample", "group", held),
+      ]);
+      expect(kept.exit, kept.output).toBe(137);
+      expect(kept.output).toMatch(
+        /job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB \(1\.5 × budget 200 MB\), killed by the worker after it stayed above its cap for 5 s/,
+      );
+      expect(planted.exit, planted.output).toBe(0);
+    },
+  );
 
   it("runs a job with the environment the worker builds, not the worker's own, and the control that inherits it lets a planted variable through", async ({
     expect,

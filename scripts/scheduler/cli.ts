@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseArgs } from "node:util";
 import { partBudget } from "#scripts/fast-plan";
 import type { Class, Head, Job, Spec, Worker } from "./ledger.ts";
 import { isOffered } from "./ledger.ts";
@@ -18,12 +17,14 @@ import {
   scale,
   seconds,
   settings,
+  strictArgs,
+  usageExit,
 } from "./shared.ts";
 
 type Status = {
   heads: Array<Head>;
   workers: Array<Worker & { online: boolean; loads: Array<number> }>;
-  jobs: Array<Job & { why: string | null }>;
+  jobs: Array<Job & { grant: number | null; why: string | null }>;
   recent: Array<Job>;
 };
 
@@ -328,20 +329,24 @@ async function settle(queued: Queued): Promise<never> {
 }
 
 async function gate(argv: Array<string>): Promise<never> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: {
-      driver: { type: "string" },
-      wait: { type: "string", default: "7200" },
-    },
-  });
-  const [head] = positionals;
-  if (head == null || values.driver == null) {
+  const { values, positionals } =
+    strictArgs(
+      {
+        args: argv,
+        allowPositionals: true,
+        options: {
+          driver: { type: "string" },
+          wait: { type: "string", default: "7200" },
+        },
+      },
+      "node scripts/scheduler/cli.ts gate <head>",
+    ) ?? process.exit(usageExit());
+  const [head, ...extra] = positionals;
+  if (head == null || values.driver == null || extra.length > 0) {
     process.stderr.write(
       "usage: node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n",
     );
-    process.exit(2);
+    process.exit(usageExit());
   }
   const id = await enqueue(head, values.driver);
   for (const [signal, number] of [
@@ -388,25 +393,33 @@ function pairs(list: Array<string> | undefined): Record<string, string> {
 }
 
 async function runCommand(argv: Array<string>): Promise<never> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: {
-      class: { type: "string", default: "fast" },
-      dim: { type: "string", multiple: true },
-      device: { type: "string", multiple: true },
-      checkout: { type: "string" },
-      here: { type: "boolean", default: false },
-      mem: { type: "string", default: "0" },
-      wait: { type: "string", default: process.env.NATIVIUM_WAIT ?? "1800" },
-      env: { type: "string", multiple: true },
-      nice: { type: "string", default: "0" },
-      label: { type: "string" },
-      toolchain: { type: "string", multiple: true },
-      limit: { type: "string" },
-      alone: { type: "boolean", default: false },
-    },
-  });
+  const { values, positionals } =
+    strictArgs(
+      {
+        args: argv,
+        allowPositionals: true,
+        options: {
+          class: { type: "string", default: "fast" },
+          dim: { type: "string", multiple: true },
+          device: { type: "string", multiple: true },
+          checkout: { type: "string" },
+          here: { type: "boolean", default: false },
+          mem: { type: "string", default: "0" },
+          wait: {
+            type: "string",
+            default: process.env.NATIVIUM_WAIT ?? "1800",
+          },
+          env: { type: "string", multiple: true },
+          nice: { type: "string", default: "0" },
+          label: { type: "string" },
+          toolchain: { type: "string", multiple: true },
+          limit: { type: "string" },
+          alone: { type: "boolean", default: false },
+        },
+      },
+      "node scripts/scheduler/cli.ts run",
+      "-- command...",
+    ) ?? process.exit(usageExit());
   const dims = pairs(values.dim);
   const devices = values.device ?? [];
   const checkout =
@@ -436,17 +449,28 @@ async function runCommand(argv: Array<string>): Promise<never> {
 }
 
 async function fast(argv: Array<string>): Promise<never> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: {
-      gate: { type: "boolean", default: false },
-      checkout: { type: "string" },
-    },
-  });
-  const [part] = positionals;
-  if (part !== "mac" && part !== "linux" && part !== "full")
-    throw new TypeError("usage: cli.ts fast mac|linux|full [--gate]");
+  const { values, positionals } =
+    strictArgs(
+      {
+        args: argv,
+        allowPositionals: true,
+        options: {
+          gate: { type: "boolean", default: false },
+          checkout: { type: "string" },
+        },
+      },
+      "node scripts/scheduler/cli.ts fast mac|linux|full",
+    ) ?? process.exit(usageExit());
+  const [part, ...extra] = positionals;
+  if (
+    (part !== "mac" && part !== "linux" && part !== "full") ||
+    extra.length > 0
+  ) {
+    process.stderr.write(
+      "usage: node scripts/scheduler/cli.ts fast mac|linux|full [--gate] [--checkout <value>]\n",
+    );
+    process.exit(usageExit());
+  }
   const isGate = values.gate;
   const dims = { os: part === "linux" ? "linux" : "darwin" };
   const workers = candidates(await status(), dims);
@@ -505,6 +529,14 @@ function showHeads(heads: Array<Head>): void {
     );
 }
 
+function jobLine(job: Status["jobs"][number]): string {
+  const grant =
+    job.grant == null || isPlanted("request-as-grant")
+      ? ""
+      : `granted ${job.grant} MB, `;
+  return `job ${job.id} ${job.state} ${job.class} ${job.label}${job.worker == null ? "" : ` on ${job.worker}`}, attempt ${job.attempt}, ${grant}requested ${job.declared} MB, estimated ${job.memory} MB${job.why == null ? "" : `: ${job.why}`}`;
+}
+
 async function show(): Promise<void> {
   const { heads, workers, jobs, recent } = await status();
   showHeads(heads);
@@ -521,10 +553,7 @@ async function show(): Promise<void> {
         `  device ${device} (${platform}, ${count} at once)${worker.quarantined[device] == null ? "" : `: held back, ${worker.quarantined[device]}`}`,
       );
   }
-  for (const job of jobs)
-    line(
-      `job ${job.id} ${job.state} ${job.class} ${job.label}${job.worker == null ? "" : ` on ${job.worker}`}, attempt ${job.attempt}, ${job.memory} MB${job.why == null ? "" : `: ${job.why}`}`,
-    );
+  for (const job of jobs) line(jobLine(job));
   for (const job of recent)
     line(
       `job ${job.id} done ${job.class} ${job.label}: exit ${job.exit}, ${job.cpu} CPU seconds`,
@@ -542,6 +571,8 @@ switch (command) {
     break;
   }
   case "status": {
+    strictArgs({ args: rest }, "node scripts/scheduler/cli.ts status") ??
+      process.exit(usageExit());
     await show();
     break;
   }

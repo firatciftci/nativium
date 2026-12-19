@@ -220,7 +220,10 @@ export async function within(
   ]);
 }
 
-export async function cluster(plant = "", options: { state?: string } = {}) {
+export async function cluster(
+  plant = "",
+  options: { state?: string; scale?: number | undefined } = {},
+) {
   const root = mkdtempSync(path.join(os.tmpdir(), "nativium-scheduler-"));
   made.push(root);
   writeFileSync(path.join(root, "gate"), CREDENTIAL);
@@ -230,7 +233,7 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
     NATIVIUM_SCHEDULER_URL: `http://127.0.0.1:${port}`,
     NATIVIUM_SCHEDULER_TOKEN: "test-token",
     NATIVIUM_SCHEDULER_TEST_RUN: marker(root),
-    NATIVIUM_SCHEDULER_SCALE: String(SCALE),
+    NATIVIUM_SCHEDULER_SCALE: String(options.scale ?? SCALE),
     NATIVIUM_SCHEDULER_PLANT: plant,
   };
   const workers = new Map<string, ChildProcess>();
@@ -353,6 +356,7 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
         floor?: number;
         jobSsh?: string;
         isPrivate?: boolean;
+        portBase?: number;
         env?: Record<string, string>;
       } = {},
     ): Promise<ChildProcess> {
@@ -378,6 +382,9 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
           ...(options.parts == null ? [] : [`--gate-parts=${options.parts}`]),
           ...(options.floor == null ? [] : [`--agent-floor=${options.floor}`]),
           ...(options.jobSsh == null ? [] : [`--job-ssh=${options.jobSsh}`]),
+          ...(options.portBase == null
+            ? []
+            : [`--port-base=${options.portBase}`]),
           ...(options.isPrivate === true ? [] : ["--harness"]),
         ],
         { SN_HEAVY_MEMORY: String(options.memory ?? 4000), ...options.env },

@@ -19,6 +19,8 @@ import {
   isPlanted,
   seconds,
   SETTINGS,
+  strictArgs,
+  usageExit,
 } from "./shared.ts";
 
 const PORT = 5299;
@@ -466,7 +468,7 @@ function worker(
   );
 }
 
-if (import.meta.main) {
+async function deploy(): Promise<void> {
   const repo = path.join(here, "..", "..");
   execFileSync("git", ["-C", repo, "fetch", "-q", "origin", "main"], {
     stdio: "inherit",
@@ -480,4 +482,10 @@ if (import.meta.main) {
   } finally {
     rmSync(built.dir, { recursive: true, force: true });
   }
+}
+
+if (import.meta.main) {
+  if (strictArgs({}, "node scripts/scheduler/install.ts") == null)
+    process.exitCode = usageExit();
+  else await deploy();
 }
