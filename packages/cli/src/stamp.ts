@@ -8,12 +8,8 @@ import { host } from "./hosts.ts";
 import { hasNativeCode } from "./link.ts";
 import { hostSpecs } from "./specs.ts";
 
-export function sourceStamp(
-  platform: NativePlatform,
-  checkout = host(platform).checkout,
-): string {
-  if (checkout == null) return host(platform).version;
-  const sources = [
+export function nativeSources(platform: NativePlatform): Array<string> {
+  return [
     "Cargo.lock",
     "crates/core",
     "crates/crypto",
@@ -30,6 +26,14 @@ export function sourceStamp(
       ? "scripts/ios-frameworks.ts"
       : "scripts/build-android-core.ts",
   ];
+}
+
+export function sourceStamp(
+  platform: NativePlatform,
+  checkout = host(platform).checkout,
+): string {
+  if (checkout == null) return host(platform).version;
+  const sources = nativeSources(platform);
   const files = execFileSync(
     "git",
     [

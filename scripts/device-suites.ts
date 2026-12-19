@@ -1,5 +1,6 @@
 import { a11yFlows, a11yPages, a11yTables, appFlows } from "#oracle/a11y-pages";
 import { APP_FOLDERS } from "./app-folders.ts";
+import { AREAS, globsOf } from "./areas.ts";
 type Suite = {
   script: string;
   args?: Array<string>;
@@ -7,24 +8,11 @@ type Suite = {
   minutes: number;
   guards: string;
   platforms: Array<"ios" | "android">;
-  inputs: Array<string>;
+  reads: { areas: Array<string>; files: Array<string> };
+  env: Array<string>;
   covers: Array<string>;
   control: string;
 };
-
-export const CANARY = "a11y";
-
-const A11Y = [
-  "hosts/ios/Sources/Nativium/Accessibility.swift",
-  "hosts/android/src/main/kotlin/dev/nativium/Accessibility.kt",
-  "packages/core/src/a11y.ts",
-  "packages/core/src/dom/**",
-  "crates/core/src/a11y/**",
-  "tools/oracle/src/a11y-pages.ts",
-  "tools/oracle/ax-snapshot/**",
-  "scripts/a11y-*.ts",
-  "scripts/device-a11y.ts",
-];
 
 const A11Y_COVERS = [
   "hosts/ios/Sources/Nativium/Accessibility.swift",
@@ -37,6 +25,9 @@ const LAYER = [
   "scripts/device.ts",
   "scripts/device-run.ts",
   "scripts/device-health.ts",
+  "scripts/device-keys.ts",
+  "scripts/areas.ts",
+  "scripts/test-trace.ts",
   "scripts/device-suites.ts",
   "scripts/heavy.ts",
   "scripts/infra.ts",
@@ -48,15 +39,35 @@ const LAYER = [
 ];
 
 const ENGINE = [
-  "crates/core/src/**",
-  "packages/core/src/**",
-  "packages/cli/src/**",
-  "packages/vite/src/**",
-  "hosts/ios/Sources/Nativium/**",
-  "hosts/ios/DevApp/**",
-  "hosts/android/src/main/**",
-  "hosts/android/devapp/**",
+  "hermes",
+  "crates/core",
+  "crates/crypto",
+  "crates/gl",
+  "crates/gpu",
+  "crates/node",
+  "vendor/resvg",
+  "vendor/taffy",
+  "hosts/ios",
+  "hosts/android",
+  "packages/core",
+  "packages/cli",
+  "packages/vite",
+  "tools/oracle",
 ];
+
+const ENGINE_FILES = [
+  "scripts/gpu/**",
+  "scripts/hermes.ts",
+  "scripts/ios-frameworks.ts",
+  "scripts/build-android-core.ts",
+  "scripts/binding.ts",
+  "scripts/build-node.ts",
+  "scripts/expectations.ts",
+];
+
+function under(folder: string): Array<string> {
+  return Object.keys(AREAS).filter((area) => area.startsWith(`${folder}/`));
+}
 
 export const SUITES: Record<string, Suite> = {
   apps: {
@@ -65,15 +76,20 @@ export const SUITES: Record<string, Suite> = {
     guards:
       "the ladder, framework, and corpus apps start and run their flows on the device",
     platforms: ["ios", "android"],
-    inputs: [
-      ...ENGINE,
-      "apps/**",
-      "frameworks/**",
-      "pnpm-lock.yaml",
-      "scripts/app-folders.ts",
-      "scripts/apps-device.ts",
-      "scripts/packed-app.ts",
-    ],
+    reads: {
+      areas: [
+        ...ENGINE,
+        ...under("apps"),
+        ...under("frameworks"),
+        ...under("packages"),
+      ],
+      files: [
+        "scripts/app-folders.ts",
+        "scripts/apps-device.ts",
+        "scripts/packed-app.ts",
+      ],
+    },
+    env: [],
     units: Object.fromEntries(
       Object.entries(APP_FOLDERS).map(([name, folder]) => [
         name,
@@ -98,14 +114,11 @@ export const SUITES: Record<string, Suite> = {
     guards:
       "the accessibility tree of the a11y pages, tables, and flows matches Safari on iOS and Chrome on Android",
     platforms: ["ios", "android"],
-    inputs: [
-      ...A11Y,
-      "tools/oracle/platform/a11y-android.json",
-      "tools/oracle/platform/a11y-ios.json",
-      "tools/oracle/platform/a11y-flows-android.json",
-      "tools/oracle/platform/a11y-tables-ios.json",
-      "frameworks/lit/**",
-    ],
+    reads: {
+      areas: [...ENGINE, "frameworks/lit", "apps/lab"],
+      files: ["scripts/a11y-*.ts", "scripts/device-a11y.ts"],
+    },
+    env: [],
     units: Object.fromEntries(
       [
         ...Object.keys(a11yPages),
@@ -123,7 +136,11 @@ export const SUITES: Record<string, Suite> = {
     guards:
       "the accessibility tree of every ladder app, framework app, and corpus app through its flow matches Safari on iOS and Chrome on Android",
     platforms: ["ios", "android"],
-    inputs: [...A11Y, "tools/oracle/platform/a11y-apps-*.json"],
+    reads: {
+      areas: [...ENGINE],
+      files: ["scripts/a11y-*.ts", "scripts/device-a11y.ts"],
+    },
+    env: [],
     units: Object.fromEntries(
       Object.entries(appFlows).map(([name, flow]) => [
         name,
@@ -138,13 +155,11 @@ export const SUITES: Record<string, Suite> = {
     minutes: 30,
     guards: "the lab's paint pages draw the same pixels as the reference",
     platforms: ["ios", "android"],
-    inputs: [
-      "hosts/ios/Sources/Nativium/{Paint,Compositor,NodeView,Renderer,Images,SvgView,CanvasView,Transitions}.swift",
-      "hosts/android/src/main/kotlin/dev/nativium/{Paint,Compositor,NodeView,Images,SvgView,CanvasView,Transitions}.kt",
-      "crates/core/src/**",
-      "apps/lab/**",
-      "scripts/device-paint.ts",
-    ],
+    reads: {
+      areas: [...ENGINE, "apps/lab"],
+      files: ["scripts/device-paint.ts"],
+    },
+    env: [],
     covers: [
       "hosts/ios/Sources/Nativium/{Paint,Compositor,NodeView,Renderer,Images,SvgView,CanvasView,Transitions}.swift",
       "hosts/android/src/main/kotlin/dev/nativium/{Paint,Compositor,NodeView,Images,SvgView,CanvasView,Transitions}.kt",
@@ -157,13 +172,11 @@ export const SUITES: Record<string, Suite> = {
     guards:
       "text selection highlights and handles match Chromium on the lab's selection pages",
     platforms: ["ios", "android"],
-    inputs: [
-      "hosts/ios/Sources/Nativium/{TextSelection,TextEngine,ContentEditor}.swift",
-      "hosts/android/src/main/kotlin/dev/nativium/{TextSelection,TextField,ContentEditor}.kt",
-      "packages/core/src/dom/**",
-      "apps/lab/**",
-      "scripts/device-selection.ts",
-    ],
+    reads: {
+      areas: [...ENGINE, "apps/lab"],
+      files: ["scripts/device-selection.ts"],
+    },
+    env: [],
     covers: [
       "hosts/ios/Sources/Nativium/{TextSelection,ContentEditor}.swift",
       "hosts/android/src/main/kotlin/dev/nativium/{TextSelection,ContentEditor}.kt",
@@ -176,13 +189,11 @@ export const SUITES: Record<string, Suite> = {
     guards:
       "line breaks, baselines, and boxes of the lab's text blocks match Safari and Chrome",
     platforms: ["ios", "android"],
-    inputs: [
-      "hosts/ios/Sources/Nativium/{TextEngine,Fonts}.swift",
-      "hosts/android/src/main/kotlin/dev/nativium/{TextDecor,TextField,Fonts,Typesetter,FontTables}.kt",
-      "crates/core/src/**",
-      "apps/lab/**",
-      "scripts/device-text.ts",
-    ],
+    reads: {
+      areas: [...ENGINE, "apps/lab"],
+      files: ["scripts/device-text.ts"],
+    },
+    env: ["SN_CHROMIUM_APK"],
     covers: [
       "hosts/ios/Sources/Nativium/{TextEngine,Fonts}.swift",
       "hosts/android/src/main/kotlin/dev/nativium/{TextDecor,TextField,Fonts,Typesetter,FontTables}.kt",
@@ -195,12 +206,11 @@ export const SUITES: Record<string, Suite> = {
     guards:
       "@nativium/ui controls match hand-written native twins in tree and pixels",
     platforms: ["ios", "android"],
-    inputs: [
-      "packages/ui/**",
-      "tools/twins/**",
-      "apps/lab/**",
-      "scripts/ui-twins.ts",
-    ],
+    reads: {
+      areas: [...ENGINE, "packages/ui", "tools/twins", "apps/lab"],
+      files: ["scripts/ui-twins.ts"],
+    },
+    env: ["NATIVIUM_DISPLAY"],
     covers: ["packages/ui/**"],
     control: 'an extra button named "planted fault" in the navigation bar case',
   },
@@ -210,14 +220,11 @@ export const SUITES: Record<string, Suite> = {
     guards:
       "WebAssembly packages run in the dev app and a release build, isolated and not",
     platforms: ["ios", "android"],
-    inputs: [
-      "crates/wasm/**",
-      "hosts/android/wasm/**",
-      "packages/core/src/web/parts/wasm.ts",
-      "packages/core/src/web/parts/wasm/**",
-      "packages/core/test/fixtures/wasm-packages/**",
-      "scripts/wasm-device.ts",
-    ],
+    reads: {
+      areas: [...ENGINE, "crates/wasm", "vendor/wasmtime", "apps/counter"],
+      files: ["scripts/wasm-device.ts"],
+    },
+    env: [],
     covers: [
       "crates/wasm/**",
       "hosts/android/wasm/**",
@@ -232,13 +239,11 @@ export const SUITES: Record<string, Suite> = {
     guards:
       "a data channel and a media track connect between the device and Chromium",
     platforms: ["ios", "android"],
-    inputs: [
-      "crates/webrtc/**",
-      "hosts/android/webrtc/**",
-      "packages/core/src/web/parts/webrtc.ts",
-      "packages/core/src/web/parts/webrtc/**",
-      "scripts/webrtc/**",
-    ],
+    reads: {
+      areas: [...ENGINE, "crates/webrtc", "apps/lab"],
+      files: ["scripts/webrtc/**"],
+    },
+    env: ["SN_WPT_ONLY"],
     covers: [
       "crates/webrtc/**",
       "hosts/android/webrtc/**",
@@ -254,14 +259,11 @@ export const SUITES: Record<string, Suite> = {
     guards:
       "two windows of one app keep their own state and both connect by name",
     platforms: ["ios", "android"],
-    inputs: [
-      "hosts/ios/Sources/Nativium/{App,Restoration}.swift",
-      "hosts/android/src/main/kotlin/dev/nativium/{Restoration,DeviceName,NativiumActivity}.kt",
-      "hosts/ios/DevApp/**",
-      "hosts/android/devapp/**",
-      "apps/counter/**",
-      "scripts/windows-device.ts",
-    ],
+    reads: {
+      areas: [...ENGINE, "apps/counter"],
+      files: ["scripts/windows-device.ts"],
+    },
+    env: [],
     covers: [
       "hosts/ios/Sources/Nativium/{App,Restoration}.swift",
       "hosts/android/src/main/kotlin/dev/nativium/{Restoration,DeviceName,NativiumActivity}.kt",
@@ -270,24 +272,20 @@ export const SUITES: Record<string, Suite> = {
   },
 };
 
-export function inputsOf(name: string): Array<string> {
+export function readsOf(name: string, unit?: string): Array<string> {
   const suite = SUITES[name];
   if (suite == null) throw new Error(`unknown suite ${name}`);
   return [
-    ...(name === CANARY ? LAYER : []),
-    ...suite.inputs,
-    ...Object.values(suite.units ?? {}).flat(),
+    ...globsOf(suite.reads.areas),
+    ...LAYER,
+    ...ENGINE_FILES,
+    ...suite.reads.files,
+    ...(unit == null ? [] : (suite.units?.[unit] ?? [])),
   ];
 }
 
-export function sharedInputsOf(name: string): Array<string> {
+export function ownFilesOf(name: string): Array<string> {
   const suite = SUITES[name];
   if (suite == null) throw new Error(`unknown suite ${name}`);
-  return [...(name === CANARY ? LAYER : []), ...suite.inputs];
-}
-
-export function ownFilesOf(name: string): Array<string> {
-  return sharedInputsOf(name).filter(
-    (glob) => glob.startsWith("scripts/") || glob.startsWith("tools/"),
-  );
+  return [...LAYER, ...suite.reads.files];
 }

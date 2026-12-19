@@ -3,8 +3,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
+import { appFlows } from "#oracle/a11y-pages";
+import type { Keyed, Listing } from "./device-keys.ts";
+import { isCovered } from "./areas.ts";
+import { keyOf } from "./device-keys.ts";
 import { classify, needs, plan, shard, worst } from "./device-run.ts";
-import { CANARY, inputsOf, SUITES } from "./device-suites.ts";
+import { ownFilesOf, readsOf, SUITES } from "./device-suites.ts";
 import { isEventually } from "./device.ts";
 import { differences } from "./toolchain.ts";
 
@@ -33,101 +37,149 @@ it("tells a code failure from an infrastructure fault and a missed control", () 
   expect(worst(["infra", "fail"])).toBe("fail");
 });
 
-it("declares inputs and covered files that each match a tracked file, and covers only what triggers it", () => {
+it("declares reads and covered files that each match a tracked file, and covers only what it reads", () => {
   const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], {
     cwd: root,
     encoding: "utf8",
   }).split("\n");
-  for (const [name, suite] of Object.entries(SUITES))
-    for (const glob of [...inputsOf(name), ...suite.covers])
+  for (const [name, suite] of Object.entries(SUITES)) {
+    for (const glob of [...readsOf(name), ...suite.covers])
       expect(
-        files.some((file) => path.matchesGlob(file, glob)),
+        files.some((file) => isCovered(file, [glob])),
         `${name}: ${glob}`,
       ).toBe(true);
-  for (const [name, suite] of Object.entries(SUITES))
     for (const file of files)
-      if (suite.covers.some((glob) => path.matchesGlob(file, glob)))
+      if (isCovered(file, suite.covers))
         expect(
-          inputsOf(name).some((glob) => path.matchesGlob(file, glob)),
-          `${name} covers ${file} without rerunning when it changes`,
+          isCovered(file, readsOf(name)),
+          `${name} covers ${file} without reading it`,
         ).toBe(true);
-  for (const [name, suite] of Object.entries(SUITES))
     expect(
-      inputsOf(name).some((glob) => path.matchesGlob(suite.script, glob)),
-      `${name} lists its own script as an input`,
+      isCovered(suite.script, ownFilesOf(name)),
+      `${name} lists its own script among its files`,
     ).toBe(true);
+  }
 });
 
-it("asks for a pass on the head's tree for every platform of a suite whose inputs changed", () => {
-  const changed = ["hosts/ios/Sources/Nativium/Accessibility.swift"];
-  const pass = {
+const listing: Listing = [
+  ["documentation/guide.md", "b1"],
+  ["packages/core/src/dom/node.ts", "b2"],
+  ["scripts/device-a11y.ts", "b3"],
+  ["pnpm-lock.yaml", "b4"],
+];
+const ios = { node: "v26", xcode: "27.3", runtime: "iOS-27-3" };
+
+function passing(
+  unit: string,
+  keyed: Partial<Omit<Keyed, "platform">> & {
+    platform?: "ios" | "android";
+  } = {},
+  files = listing,
+) {
+  const fields = {
     suite: "a11y",
-    device: "sn-run-1",
     platform: "ios" as const,
-    result: "pass" as const,
     control: false,
+    toolchain: ios,
+    env: {},
+    ...keyed,
+  };
+  return {
+    ...fields,
+    device: "sn-run-1",
+    result: "pass" as const,
     args: [],
     seconds: 1,
-    toolchain: {},
+    tree: "t",
     head: "h",
     at: "",
+    keys: { [unit]: keyOf({ ...fields, unit }, files) },
   };
-  const a11y = (rows: ReturnType<typeof needs>) =>
-    rows.filter((row) => row.suite === "a11y");
-  expect(new Set(needs(changed, "t", []).map((row) => row.suite))).toEqual(
-    new Set(["a11y", "a11y-apps", "apps"]),
-  );
+}
+
+function a11y(rows: ReturnType<typeof needs>) {
+  return rows
+    .filter((row) => row.suite === "a11y" && !row.control)
+    .map((row) => [row.platform, row.met]);
+}
+
+it("keeps a pass for a commit that leaves the suite's declared reads alone, and asks again when they change", () => {
   const units = Object.keys(SUITES.a11y?.units ?? {});
-  expect(a11y(needs(changed, "t", []))).toEqual([
-    {
-      suite: "a11y",
-      platform: "ios",
-      control: false,
-      missing: units,
-      met: false,
-    },
-    {
-      suite: "a11y",
-      platform: "android",
-      control: false,
-      missing: units,
-      met: false,
-    },
+  const records = units.map((unit) => passing(unit));
+  expect(a11y(needs(listing, records, {}))).toEqual([
+    ["ios", true],
+    ["android", false],
   ]);
-  expect(
-    a11y(
-      needs(changed, "t", [
-        { ...pass, tree: "t" },
-        { ...pass, platform: "android", tree: "older" },
-      ]),
-    ).map((row) => row.met),
-  ).toEqual([true, false]);
-  expect(
-    a11y(needs(changed, "t", [{ ...pass, tree: "t", args: ["text"] }])).map(
-      (row) => row.met,
-    ),
-  ).toEqual([false, false]);
-  expect(needs(["README.md"], "t", [])).toEqual([]);
+  const unrelated: Listing = [
+    ...listing.slice(1),
+    ["documentation/guide.md", "b9"],
+  ];
+  expect(a11y(needs(unrelated, records, {}))).toEqual([
+    ["ios", true],
+    ["android", false],
+  ]);
+  const engine: Listing = [
+    listing[0] ?? ["", ""],
+    ["packages/core/src/dom/node.ts", "b9"],
+    ...listing.slice(2),
+  ];
+  expect(a11y(needs(engine, records, {}))).toEqual([
+    ["ios", false],
+    ["android", false],
+  ]);
+  const lock: Listing = [...listing.slice(0, 3), ["pnpm-lock.yaml", "b9"]];
+  expect(a11y(needs(lock, records, {}))[0]).toEqual(["ios", false]);
 });
 
-it("asks for a control run when a head changes the suite itself", () => {
-  const rows = needs(["scripts/device-a11y.ts"], "t", []);
-  expect(rows.filter((row) => row.control).map((row) => row.suite)).toEqual([
-    "a11y",
-    "a11y",
-    "a11y-apps",
-    "a11y-apps",
+it("asks again after a toolchain change, and after a change to a variable the suite declares", () => {
+  const units = Object.keys(SUITES.a11y?.units ?? {});
+  const records = units.map((unit) => passing(unit));
+  const newer = {
+    ...passing("other", {
+      suite: "windows",
+      toolchain: { ...ios, xcode: "27.4" },
+    }),
+    result: "fail" as const,
+  };
+  expect(a11y(needs(listing, [...records, newer], {}))[0]).toEqual([
+    "ios",
+    false,
   ]);
+  const suite = SUITES.webrtc;
+  expect(suite?.env).toContain("SN_WPT_ONLY");
+  const webrtc = Object.keys(suite?.units ?? {}).map((unit) =>
+    passing(unit, { suite: "webrtc", env: { SN_WPT_ONLY: "" } }),
+  );
+  const met = (env: NodeJS.ProcessEnv) =>
+    needs(listing, webrtc, env).find(
+      (row) => row.suite === "webrtc" && row.platform === "ios" && !row.control,
+    )?.met;
+  expect(met({})).toBe(true);
+  expect(met({ SN_WPT_ONLY: "RTCDataChannel-close" })).toBe(false);
+});
+
+it("asks for a control only when the suite's own files change", () => {
+  const control = passing("*", { control: true });
+  const row = (files: Listing) =>
+    needs(files, [control], {}).find(
+      (each) =>
+        each.suite === "a11y" && each.platform === "ios" && each.control,
+    )?.met;
+  expect(row(listing)).toBe(true);
   expect(
-    needs(["scripts/device.ts"], "t", []).map(
-      (row) => `${row.suite}${row.control ? " control" : ""} ${row.platform}`,
-    ),
-  ).toEqual([
-    `${CANARY} ios`,
-    `${CANARY} control ios`,
-    `${CANARY} android`,
-    `${CANARY} control android`,
-  ]);
+    row([
+      listing[0] ?? ["", ""],
+      ["packages/core/src/dom/node.ts", "b9"],
+      ...listing.slice(2),
+    ]),
+  ).toBe(true);
+  expect(
+    row([
+      ...listing.slice(0, 2),
+      ["scripts/device-a11y.ts", "b9"],
+      ...listing.slice(3),
+    ]),
+  ).toBe(false);
 });
 
 it("names each toolchain difference from the proven set", () => {
@@ -151,30 +203,23 @@ it("names each toolchain difference from the proven set", () => {
 });
 
 it("asks only for the flows of the app a head changes, and counts shards together", () => {
-  const record = {
-    suite: "a11y-apps",
-    device: "sn-android",
-    platform: "android" as const,
-    result: "pass" as const,
-    control: false,
-    seconds: 1,
-    toolchain: {},
-    head: "h",
-    at: "",
-    tree: "t",
-  };
-  const android = (rows: ReturnType<typeof needs>) =>
-    rows.find((row) => row.suite === "a11y-apps" && row.platform === "android");
-  expect(android(needs(["apps/feed/main.ts"], "t", []))?.missing).toEqual([
+  const all = Object.keys(SUITES["a11y-apps"]?.units ?? {});
+  const feed = `${appFlows.feed?.app ?? ""}/main.ts`;
+  const files: Listing = [...listing, [feed, "f1"]];
+  const keyed = { suite: "a11y-apps", platform: "android" as const };
+  const android = (
+    changed: Listing,
+    records: Array<ReturnType<typeof passing>>,
+  ) =>
+    needs(changed, records, {}).find(
+      (row) =>
+        row.suite === "a11y-apps" && row.platform === "android" && !row.control,
+    );
+  const everything = all.map((unit) => passing(unit, keyed, files));
+  expect(android(files, everything)?.met).toBe(true);
+  expect(android([...listing, [feed, "f2"]], everything)?.missing).toEqual([
     "feed",
   ]);
-  expect(
-    android(needs(["apps/feed/main.ts"], "t", [{ ...record, args: ["feed"] }]))
-      ?.met,
-  ).toBe(true);
-  const all = Object.keys(SUITES["a11y-apps"]?.units ?? {});
-  const changed = ["tools/oracle/platform/a11y-apps-android.json"];
-  expect(android(needs(changed, "t", []))?.missing).toEqual(all);
   const [first = [], second = []] = plan(
     ["a11y-apps"],
     ["sn-ios", "sn-ios"],
@@ -188,17 +233,10 @@ it("asks only for the flows of the app a head changes, and counts shards togethe
     corpus.every((unit) => first.includes(unit)) ||
       corpus.every((unit) => second.includes(unit)),
   ).toBe(true);
-  expect(
-    android(
-      needs(changed, "t", [
-        { ...record, args: first },
-        { ...record, args: second },
-      ]),
-    )?.met,
-  ).toBe(true);
-  expect(
-    android(needs(changed, "t", [{ ...record, args: first }]))?.missing,
-  ).toEqual(second);
+  const halves = (units: Array<string>) =>
+    units.map((unit) => passing(unit, keyed, files));
+  expect(android(files, [...halves(first), ...halves(second)])?.met).toBe(true);
+  expect(android(files, halves(first))?.missing).toEqual(second);
   expect(
     plan(["a11y-apps"], ["sn-android", "sn-android-2"], [], true).map(
       ([device, steps]) => [device, steps.map((step) => step.args)],

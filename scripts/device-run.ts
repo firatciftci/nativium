@@ -11,9 +11,19 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import type { Listing } from "./device-keys.ts";
 import { staleSources } from "./binding.ts";
-import { ownFilesOf, sharedInputsOf, SUITES } from "./device-suites.ts";
+import {
+  envOf,
+  keyOf,
+  listTree,
+  suiteEnvironment,
+  undeclared,
+  unitsOf,
+} from "./device-keys.ts";
+import { SUITES } from "./device-suites.ts";
 import {
   allExpectations,
   EXPECTATIONS,
@@ -31,12 +41,17 @@ type Outcome = {
   args: Array<string>;
   seconds: number;
   toolchain: Record<string, string>;
+  env: Record<string, string>;
   tree: string | null;
   reason?: string;
 };
 const START_COST = 3;
 type Run = { outcomes: Array<Outcome>; code: number | null; failure: string };
-type Entry = Outcome & { head: string; at: string };
+type Entry = Outcome & {
+  head: string;
+  at: string;
+  keys?: Record<string, string>;
+};
 
 const root = path.resolve(import.meta.dirname, "..");
 const results = path.join(os.homedir(), ".cache/nativium/device-results.jsonl");
@@ -98,6 +113,8 @@ export async function runSuite(
     process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
   const started = Date.now();
   const tree = worktreeTree();
+  const traces = mkdtempSync(path.join(os.tmpdir(), "device-reads-"));
+  const tracer = `--import=${pathToFileURL(path.join(root, "scripts/test-trace.ts")).href}`;
   const child = spawn(
     process.execPath,
     [script, ...(SUITES[name]?.args ?? []), ...extra],
@@ -106,7 +123,10 @@ export async function runSuite(
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
       env: {
-        ...process.env,
+        ...suiteEnvironment(name, process.env),
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} ${tracer}`.trim(),
+        NATIVIUM_TEST_TRACE: traces,
+        NATIVIUM_TEST_TRACE_FILE: name,
         ...(isControl && { NATIVIUM_DEVICE_CONTROL: name }),
       },
     },
@@ -143,6 +163,14 @@ export async function runSuite(
     child.on("close", (code) => resolve(code));
   });
   clearTimeout(overdue);
+  const outside = undeclared(name, unitsOf(name, extra, isControl), traces);
+  rmSync(traces, { recursive: true, force: true });
+  if (outside.length > 0) {
+    const line = `undeclared reads: ${outside.join(", ")}`;
+    process.stdout.write(`${line}\n`);
+    output += `\n${line}\n`;
+  }
+  const judged = classify(status, output, isControl);
   return {
     suite: name,
     device: process.env.SN_DEVICE ?? "",
@@ -154,13 +182,15 @@ export async function runSuite(
       string,
       string
     >,
+    env: envOf(name, process.env),
     tree: worktreeTree() === tree ? tree : null,
-    ...classify(status, output, isControl),
+    ...(outside.length > 0 && judged.result === "pass"
+      ? {
+          result: "fail" as const,
+          reason: `read ${outside[0]}${outside.length > 1 ? ` and ${outside.length - 1} more` : ""} outside its declared reads`,
+        }
+      : judged),
   };
-}
-
-function isAnyMatch(file: string, globs: Array<string>): boolean {
-  return globs.some((glob) => path.matchesGlob(file, glob));
 }
 
 function readRecords(): Array<Entry> {
@@ -184,58 +214,52 @@ type Need = {
   met: boolean;
 };
 
-function missingUnits(
-  passes: Array<Entry>,
-  required: Array<string>,
-  isWhole: boolean,
-): Array<string> | null {
-  if (passes.some((record) => record.args.length === 0)) return [];
-  if (isWhole) return null;
-  const seen = new Set(passes.flatMap((record) => record.args));
-  return required.filter((unit) => !seen.has(unit));
+function latestToolchain(
+  records: Array<Entry>,
+  platform: Platform,
+): Record<string, string> | undefined {
+  return records.findLast((record) => record.platform === platform)?.toolchain;
 }
 
 export function needs(
-  changed: Array<string>,
-  tree: string,
+  listing: Listing,
   records: Array<Entry>,
+  env: NodeJS.ProcessEnv,
 ): Array<Need> {
   const rows: Array<Need> = [];
-  for (const [name, suite] of Object.entries(SUITES)) {
-    const isShared = changed.some((file) =>
-      isAnyMatch(file, sharedInputsOf(name)),
-    );
-    const touched = Object.entries(suite.units ?? {})
-      .filter(([, globs]) => changed.some((file) => isAnyMatch(file, globs)))
-      .map(([unit]) => unit);
-    if (!isShared && touched.length === 0) continue;
-    const required = isShared ? Object.keys(suite.units ?? {}) : touched;
-    const isOwn = changed.some((file) => isAnyMatch(file, ownFilesOf(name)));
-    const controls = isOwn ? [false, true] : [false];
+  for (const [name, suite] of Object.entries(SUITES))
     for (const platform of suite.platforms)
-      for (const isControl of controls) {
-        const passes = records.filter(
-          (record) =>
-            record.tree === tree &&
-            record.suite === name &&
-            record.platform === platform &&
-            record.control === isControl &&
-            record.result === "pass",
-        );
-        const missing = missingUnits(
-          passes,
-          required,
-          isControl || suite.units == null,
-        );
+      for (const isControl of [false, true]) {
+        const toolchain = latestToolchain(records, platform);
+        const units = unitsOf(name, [], isControl);
+        const missing =
+          toolchain == null
+            ? units
+            : units.filter((unit) => {
+                const key = keyOf(
+                  {
+                    suite: name,
+                    unit,
+                    platform,
+                    control: isControl,
+                    toolchain,
+                    env: envOf(name, env),
+                  },
+                  listing,
+                );
+                return records.every(
+                  (record) =>
+                    !(record.result === "pass" && record.keys?.[unit] === key),
+                );
+              });
         rows.push({
           suite: name,
           platform,
           control: isControl,
-          missing: missing ?? [],
-          met: missing?.length === 0,
+          missing: missing.filter((unit) => unit !== "*"),
+          met: missing.length === 0,
         });
       }
-  }
   return rows;
 }
 
@@ -275,17 +299,12 @@ function command(
 }
 
 function printNeeds(revision: string): number {
-  const base = git(["merge-base", "origin/main", revision]);
-  const changed = git(["diff", "--name-only", base, revision])
-    .split("\n")
-    .filter((file) => file !== "");
   const tree = git(["show", "-s", "--format=%T", revision]);
   const records = readRecords();
-  const rows = needs(changed, tree, records);
+  const rows = needs(listTree(tree), records, process.env);
   process.stdout.write(
-    `device suites for ${git(["rev-parse", "--short", revision])} (tree ${tree.slice(0, 12)}), ${changed.length} files changed since ${base.slice(0, 9)}\n`,
+    `device suites for ${git(["rev-parse", "--short", revision])} (tree ${tree.slice(0, 12)}): ${rows.filter((row) => row.met).length} of ${rows.length} have a pass at their key\n`,
   );
-  if (rows.length === 0) process.stdout.write("no suite's inputs changed\n");
   for (const row of rows)
     process.stdout.write(
       `${row.met ? "ok" : "MISSING"} ${row.suite}${row.control ? " --control" : ""} on ${row.platform}${row.met ? "" : `: ${command(row, records)}`}\n`,
@@ -449,6 +468,14 @@ async function runDevice(
   return { outcomes, code, failure };
 }
 
+function keysOf(outcome: Outcome, tree: string): Record<string, string> {
+  const listing = listTree(tree);
+  const keys: Record<string, string> = {};
+  for (const unit of unitsOf(outcome.suite, outcome.args, outcome.control))
+    keys[unit] = keyOf({ ...outcome, unit }, listing);
+  return keys;
+}
+
 function record(
   device: string,
   names: Array<string>,
@@ -467,7 +494,7 @@ function record(
     if (outcome.tree != null)
       appendFileSync(
         results,
-        `${JSON.stringify({ ...outcome, device, head, at })}\n`,
+        `${JSON.stringify({ ...outcome, device, head, at, keys: keysOf(outcome, outcome.tree) })}\n`,
       );
   const trees = new Set(outcomes.map((outcome) => outcome.tree));
   const label = { pass: "ok", fail: "FAILED", infra: "INFRASTRUCTURE" }[result];
