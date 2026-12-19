@@ -303,13 +303,31 @@ await vitest.standalone();
 const fileOf = (specification: TestSpecification) =>
   relative(specification.moduleId) ?? specification.moduleId;
 const part = process.env.NATIVIUM_FAST_PART;
-const globbed = await vitest.globTestSpecifications(process.argv.slice(2));
-const specifications = globbed.filter(
-  (specification) =>
-    part == null ||
-    MAC.some((pattern) => path.matchesGlob(fileOf(specification), pattern)) ===
-      (part === "mac"),
+const isInPart = (specification: TestSpecification) =>
+  part == null ||
+  MAC.some((pattern) => path.matchesGlob(fileOf(specification), pattern)) ===
+    (part === "mac");
+const named = process.argv.slice(2);
+const globbed = await vitest.globTestSpecifications(named);
+const specifications = globbed.filter((specification) =>
+  isInPart(specification),
 );
+const unselected: Array<string> = [];
+for (const filter of named) {
+  const matched = await vitest.globTestSpecifications([filter]);
+  if (matched.length === 0) unselected.push(`${filter}: selects no test file`);
+  else if (matched.every((specification) => !isInPart(specification)))
+    unselected.push(
+      `${filter}: selects only ${matched.map((specification) => fileOf(specification)).join(", ")}, which the ${part} part leaves to the ${part === "mac" ? "linux" : "mac"} part`,
+    );
+}
+if (unselected.length > 0) {
+  for (const line of unselected) process.stdout.write(`${line}\n`);
+  process.stdout.write(
+    "test cache: a named file that selects nothing would pass without running a test, so this run fails\n",
+  );
+  process.exit(1);
+}
 const hits = new Map<string, number>();
 const expected = new Map<string, number>();
 const reasons = new Map<string, number>();

@@ -134,6 +134,53 @@ it.skipIf(true)("needs another platform", () => { expect(1).toBe(1); });
   },
 );
 
+function named(...files: Array<string>): typeof VITEST {
+  return { ...VITEST, args: [...VITEST.args, ...files] };
+}
+
+it(
+  "fails a run whose named files select nothing, naming each file and why, and runs a named file its part holds",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    writeFileSync(
+      path.join(root, "test/page-chromium.test.ts"),
+      `import { expect, it } from "vitest";
+it("runs", () => { expect(1).toBe(1); });
+`,
+    );
+    const linux = { NATIVIUM_FAST_PART: "linux" };
+    const held = cache(root, store, linux, named("test/plain.test.ts"));
+    expect(held.status, held.output).toBe(0);
+    expect(held.output).toContain("reused 0 of 1 files");
+    const elsewhere = cache(
+      root,
+      store,
+      linux,
+      named("test/page-chromium.test.ts", "test/missing.test.ts"),
+    );
+    expect(elsewhere.status, elsewhere.output).toBe(1);
+    expect(elsewhere.output).toContain(
+      "test/page-chromium.test.ts: selects only test/page-chromium.test.ts, which the linux part leaves to the mac part",
+    );
+    expect(elsewhere.output).toContain(
+      "test/missing.test.ts: selects no test file",
+    );
+    expect(elsewhere.output).not.toContain("reused");
+    const partly = cache(
+      root,
+      store,
+      linux,
+      named("test/plain.test.ts", "test/missing.test.ts"),
+    );
+    expect(partly.status, partly.output).toBe(1);
+    expect(partly.output).toContain(
+      "test/missing.test.ts: selects no test file",
+    );
+  },
+);
+
 it(
   "keeps an audited file's failure output in the store beside its audit entry",
   { timeout: 120_000 },
