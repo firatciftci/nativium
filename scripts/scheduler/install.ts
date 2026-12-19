@@ -43,6 +43,29 @@ const WORKERS = {
   },
 };
 const WORKER_LABEL = "dev.nativium.worker";
+const JOB_KEY = ".ssh/nativium-jobs";
+const JOB_LAUNCHER = ".local/share/nativium/job-launcher.sh";
+const JOB_KEY_SETUP = String.raw`set -e
+cd ~/.ssh
+[ -f nativium-jobs ] || ssh-keygen -q -t ed25519 -N "" -C nativium-jobs -f nativium-jobs
+key=$(cut -d" " -f2 nativium-jobs.pub)
+entry="restrict,from=\"127.0.0.1,::1\",command=\"/bin/sh $HOME/${JOB_LAUNCHER}\" $(cat nativium-jobs.pub)"
+touch authorized_keys
+if ! grep -qxF "$entry" authorized_keys; then
+  cp authorized_keys authorized_keys.before-nativium
+  status=0
+  grep -vF "$key" authorized_keys > authorized_keys.nativium || status=$?
+  [ "$status" -le 1 ]
+  printf '%s\n' "$entry" >> authorized_keys.nativium
+  chmod 600 authorized_keys.nativium
+  mv authorized_keys.nativium authorized_keys
+fi
+[ -s nativium-jobs.known_hosts ] || ssh-keyscan -t ed25519 localhost > nativium-jobs.known_hosts 2>/dev/null
+refusal=$(ssh -T -i nativium-jobs -o BatchMode=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=nativium-jobs.known_hosts localhost id 2>&1 || true)
+case "$refusal" in
+*"job launcher: refused"*) ;;
+*) echo "the job key ran id instead of being refused: $refusal" >&2; exit 1 ;;
+esac`;
 const SSH = [
   "-o",
   "ConnectTimeout=10",
@@ -313,7 +336,15 @@ function worker(
     token: (JSON.parse(readFileSync(SETTINGS, "utf8")) as { token: string })
       .token,
   };
-  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --slots=${slots} --devices=${devices} --gate-parts=${JSON.stringify(parts)} --agent-floor=${floor} --deployed${os_ === "darwin" ? " --hermes" : ""}`;
+  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --slots=${slots} --devices=${devices} --gate-parts=${JSON.stringify(parts)} --agent-floor=${floor} --deployed${os_ === "darwin" ? ` --hermes --job-ssh=$HOME/${JOB_KEY}` : ""}`;
+  if (os_ === "darwin") {
+    ssh(
+      host,
+      `mkdir -p $(dirname ${JOB_LAUNCHER}) && cat > ${JOB_LAUNCHER}`,
+      readFileSync(path.join(here, "job-launcher.sh"), "utf8"),
+    );
+    ssh(host, JOB_KEY_SETUP);
+  }
   const service =
     os_ === "linux"
       ? systemdUnit(program.replaceAll("$HOME", "%h"))

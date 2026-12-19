@@ -1019,6 +1019,136 @@ async function shortPeak(plant: string): Promise<number> {
   return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
 }
 
+const JOB_KEY = path.join(os.homedir(), ".ssh", "nativium-jobs");
+
+function hasJobKey(): boolean {
+  return process.platform === "darwin" && existsSync(JOB_KEY);
+}
+
+function viaJobKey(command: string): string {
+  try {
+    return execFileSync(
+      "/usr/bin/ssh",
+      [
+        "-T",
+        "-i",
+        JOB_KEY,
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        `UserKnownHostsFile=${JOB_KEY}.known_hosts`,
+        "localhost",
+        command,
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 },
+    );
+  } catch (error) {
+    const { stdout = "", stderr = "" } = error as {
+      stdout?: string;
+      stderr?: string;
+    };
+    return `${stdout}${stderr}`;
+  }
+}
+
+function launched(plant: string, command: string): string {
+  try {
+    return execFileSync(
+      "/bin/sh",
+      [path.join(import.meta.dirname, "scheduler", "job-launcher.sh")],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          SSH_ORIGINAL_COMMAND: command,
+          NATIVIUM_SCHEDULER_PLANT: plant,
+        },
+      },
+    );
+  } catch (error) {
+    const { stdout = "", stderr = "" } = error as {
+      stdout?: string;
+      stderr?: string;
+    };
+    return `${stdout}${stderr}`;
+  }
+}
+
+function responsibleOf(output: string): number {
+  return Number(/^pid \d+ responsible (\d+) /m.exec(output)?.[1] ?? -1);
+}
+
+function tccRequests(
+  since: string,
+  pid: number,
+): { requests: number; prompts: number } {
+  const log = execFileSync(
+    "/usr/bin/log",
+    [
+      "show",
+      "--start",
+      since,
+      "--style",
+      "compact",
+      "--predicate",
+      'process == "tccd" AND eventMessage CONTAINS "AUTHREQ_"',
+    ],
+    { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+  );
+  const messages = new Map<string, Array<string>>();
+  for (const line of log.split("\n")) {
+    const id = /AUTHREQ_\w+: msgID=([^,\s]+)/.exec(line)?.[1];
+    if (id != null) messages.set(id, [...(messages.get(id) ?? []), line]);
+  }
+  let requests = 0;
+  let prompts = 0;
+  for (const lines of messages.values()) {
+    const isProbe = lines.some(
+      (line) =>
+        line.includes("AUTHREQ_ATTRIBUTION") && line.includes(`pid=${pid},`),
+    );
+    const isRequest = lines.some((line) =>
+      /AUTHREQ_CTX: .*service=kTCCServiceMicrophone, preflight=no/.test(line),
+    );
+    if (!isProbe || !isRequest) continue;
+    requests++;
+    if (lines.some((line) => line.includes("AUTHREQ_PROMPTING"))) prompts++;
+  }
+  return { requests, prompts };
+}
+
+async function tccRequest(
+  plant: string,
+): Promise<{ output: string; own: number; requests: number; prompts: number }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { jobSsh: JOB_KEY });
+  const probe = path.join(scheduler.root, "tcc-probe");
+  execFileSync("xcrun", [
+    "swiftc",
+    "-O",
+    path.join(import.meta.dirname, "scheduler", "tcc-probe.swift"),
+    "-o",
+    probe,
+  ]);
+  const own = responsibleOf(execFileSync(probe, { encoding: "utf8" }));
+  const since = new Date(Date.now() - 1000)
+    .toLocaleString("sv-SE")
+    .slice(0, 19);
+  const run = scheduler.run([
+    "--",
+    probe,
+    ...(plant === "" ? ["request"] : []),
+  ]);
+  await within(run.done, 20_000);
+  scheduler.stop();
+  const output = run.output();
+  const pid = Number(/^pid (\d+) /m.exec(output)?.[1] ?? -1);
+  return { output, own, ...tccRequests(since, pid) };
+}
+
 async function partsBesideFullSlots(
   plant: string,
 ): Promise<Array<number | null>> {
@@ -2233,6 +2363,43 @@ describe.concurrent("the scheduler", () => {
       const planted = await shortPeak("slow-peak");
       expect(kept).toBeGreaterThanOrEqual(3800);
       expect(planted).toBeLessThan(3800);
+    },
+  );
+
+  it("starts only a job folder's start.sh through the job key's forced command, refusing any other command, and the control without the check runs it", ({
+    expect,
+  }) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "nativium-launcher-"));
+    writeFileSync(path.join(dir, "start.sh"), "echo started\n");
+    expect(launched("", `start ${dir}`)).toBe("started\n");
+    expect(launched("", "id")).toContain('job launcher: refused "id"');
+    expect(launched("", `start ${dir}/../..`)).toContain(
+      "job launcher: refused",
+    );
+    expect(launched("open-launcher", "id")).toMatch(/^uid=/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.runIf(hasJobKey())(
+    "runs a Mac job over ssh to localhost, so an Apple platform binary is responsible for it and a microphone request is denied within a second with no TCC prompt, and the control that spawns it directly leaves it the worker's responsibility",
+    async ({ expect }) => {
+      const [kept, planted] = await Promise.all([
+        tccRequest(""),
+        tccRequest("no-job-ssh"),
+      ]);
+      expect(kept.output).toMatch(
+        /^pid \d+ responsible \d+ \/usr\/libexec\/sshd-session$/m,
+      );
+      expect(responsibleOf(kept.output)).not.toBe(kept.own);
+      const elapsed = Number(
+        /^microphone denied in (\d+) ms$/m.exec(kept.output)?.[1] ?? -1,
+      );
+      expect(elapsed, kept.output).toBeGreaterThanOrEqual(0);
+      expect(elapsed).toBeLessThan(1000);
+      expect(kept.requests, kept.output).toBe(1);
+      expect(kept.prompts).toBe(0);
+      expect(responsibleOf(planted.output), planted.output).toBe(planted.own);
+      expect(viaJobKey("id")).toContain('job launcher: refused "id"');
     },
   );
 

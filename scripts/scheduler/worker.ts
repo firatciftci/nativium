@@ -80,6 +80,7 @@ const { values } = parseArgs({
     devices: { type: "string", default: "" },
     "gate-parts": { type: "string", default: "" },
     "agent-floor": { type: "string", default: "0" },
+    "job-ssh": { type: "string", default: "" },
     hermes: { type: "boolean", default: false },
     deployed: { type: "boolean", default: false },
     harness: { type: "boolean", default: false },
@@ -326,6 +327,8 @@ function launch(dir: string, unit: string, memory: number): number {
     ]);
     return 0;
   }
+  if (values["job-ssh"] !== "" && !isPlanted("no-job-ssh"))
+    return launchOverSsh(dir, unit);
   const fd = openSync(log, "a");
   const child = spawn("/bin/sh", ["launch.sh", unit], {
     cwd: dir,
@@ -337,6 +340,57 @@ function launch(dir: string, unit: string, memory: number): number {
   child.on("error", () => {});
   child.unref();
   return child.pid ?? 0;
+}
+
+function launchOverSsh(dir: string, unit: string): number {
+  const key = values["job-ssh"];
+  const pidFile = path.join(dir, "launch.pid");
+  const environment = Object.entries(baseEnvironment()).map(
+    ([variable, value]) => quote(`${variable}=${value}`),
+  );
+  writeFileSync(
+    path.join(dir, "start.sh"),
+    `echo $$ > launch.pid\nexec /usr/bin/env -i ${environment.join(" ")} /bin/sh launch.sh ${quote(unit)} >> log 2>&1 < /dev/null\n`,
+  );
+  const remote = `start ${dir}`;
+  const child = spawn(
+    "/usr/bin/ssh",
+    [
+      "-T",
+      "-i",
+      key,
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "IdentitiesOnly=yes",
+      "-o",
+      `UserKnownHostsFile=${key}.known_hosts`,
+      "localhost",
+      remote,
+    ],
+    {
+      cwd: dir,
+      detached: true,
+      stdio: ["ignore", "ignore", openSync(path.join(dir, "ssh.log"), "a")],
+      env: baseEnvironment(),
+    },
+  );
+  child.on("error", () => {});
+  child.unref();
+  const deadline = Date.now() + seconds(10);
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  while (!existsSync(pidFile) && Date.now() < deadline)
+    Atomics.wait(pause, 0, 0, 20);
+  const pid = existsSync(pidFile)
+    ? Number(readFileSync(pidFile, "utf8").trim())
+    : 0;
+  if (pid === 0)
+    writeFileSync(
+      path.join(dir, "log"),
+      `infrastructure failure: ssh to localhost with ${key} didn't start the job on ${host}: ${existsSync(path.join(dir, "ssh.log")) ? readFileSync(path.join(dir, "ssh.log"), "utf8").trim() : "no output"}; check ssh -i ${key} localhost true there\n`,
+      { flag: "a" },
+    );
+  return pid;
 }
 
 function start(job: Job): void {
@@ -371,6 +425,7 @@ function start(job: Job): void {
 }
 
 function didSignal(pid: number, signal: NodeJS.Signals | 0): boolean {
+  if (pid === 0) return false;
   try {
     process.kill(pid, signal);
     return true;

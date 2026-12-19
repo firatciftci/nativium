@@ -1549,6 +1549,11 @@
   reason: The systemd supervisor test needs systemd-run --user, which only the Linux host that runs the linux fast part has; the group supervisor tests run everywhere.
   track: scheduler
 - file: scripts/scheduler.test.ts
+  match: it.runIf(hasJobKey())(
+  kind: environment guard
+  reason: The TCC test starts a job over ssh to localhost with the worker's job key and reads tccd's log, which only a Mac with that key installed by install.ts has; the job launcher's own test runs everywhere.
+  track: scheduler
+- file: scripts/scheduler.test.ts
   match: it.skipIf(nested != null)(
   kind: environment guard
   reason: The stopped-suite control runs this file again in a nested vitest and stops it with SIGTERM; the nested run skips the control so it never recurses.

@@ -327,6 +327,7 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
         devices?: string;
         parts?: string;
         floor?: number;
+        jobSsh?: string;
         isPrivate?: boolean;
         env?: Record<string, string>;
       } = {},
@@ -352,6 +353,7 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
           ...(options.devices == null ? [] : [`--devices=${options.devices}`]),
           ...(options.parts == null ? [] : [`--gate-parts=${options.parts}`]),
           ...(options.floor == null ? [] : [`--agent-floor=${options.floor}`]),
+          ...(options.jobSsh == null ? [] : [`--job-ssh=${options.jobSsh}`]),
           ...(options.isPrivate === true ? [] : ["--harness"]),
         ],
         { SN_HEAVY_MEMORY: String(options.memory ?? 4000), ...options.env },
