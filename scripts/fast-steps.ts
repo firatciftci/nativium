@@ -27,8 +27,8 @@ export const NODE: Step = {
 
 export const RUST: Step = {
   name: "toolchain",
-  command: "rustc",
-  args: ["-V"],
+  command: "node",
+  args: ["scripts/rust-toolchain.ts"],
   limit: 900,
   summary: (output) => output.trim(),
 };

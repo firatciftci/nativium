@@ -4,6 +4,43 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: The WPT checkouts step holds a lock and writes nothing when the checkouts are current
+
+- Prior art checked: git takes `.git/info/sparse-checkout.lock` and fails at once, rather than waiting, when another git process holds it; `packages/cli/src/hosts.ts` already serializes shared host builds with `lockDirectory`, a lock folder that the next process takes over when its owner has died.
+- Every checkout on a machine shares `~/.cache/nativium/wpt-src`, and `scripts/wpt.ts` ran `git sparse-checkout set` on every run. Two fast runs on Karger at once made one fail with `sparse-checkout.lock: File exists`, a red `wpt checkouts` step blamed on the merge.
+- `scripts/wpt.ts` now holds `lockDirectory` on the shared folder for the whole step, and skips `sparse-checkout set` when `git sparse-checkout list` already matches. Eight runs started at once all pass, and a run on current checkouts leaves the sparse-checkout files untouched.
+
+### 2026-12-19: A control counts only when weakening its step turns it red
+
+- Prior art checked: mutation testing (Stryker, PIT, cargo-mutants) counts a test as covering code only when a mutant of that code makes the test fail. A mutant that survives is a gap. Here the steps are the code under test, and weakening a step is the mutant.
+- `step-controls.ts` counted any import of a step in `scripts/controls.test.ts` as its control, so a test that only imported `CLIPPY` and checked its name passed.
+- Controls now register with `control([steps], title, body)`. Each step a control names is looked up in a `steps` table. Setting `NATIVIUM_WEAKEN=<step>` swaps that step for one that exits 0 without running. `registeredControls` lists the registrations. `uncontrolledSteps` checks that each step `fast.ts` runs, except setup steps, has a control. A test runs each registered control once for each step it names, with that step weakened, in its own Vitest process, and fails if the control stays green. The 16 control-step pairs take about 6 s, four at a time.
+- The `check` control runs `svelte-check` in a scratch app rather than the whole `check` step, so it depends on the step only through its assertion that the step is `pnpm run check`; that assertion is what turns it red when the step is weakened.
+- The planted proof pairs `CLIPPY` with the exclusions control, which never runs clippy; the check reports it as staying green.
+
+### 2026-12-19: The toolchain step refuses any override of rust-toolchain.toml
+
+- Prior art checked: rustup resolves the toolchain in this order: a `+toolchain` argument, `RUSTUP_TOOLCHAIN`, a directory override set with `rustup override set`, then `rust-toolchain.toml`, so a toolchain file alone doesn't decide what runs. `rustup show active-toolchain` names the toolchain and the reason it was picked.
+- With `RUSTUP_TOOLCHAIN=1.96.0`, `pnpm fast` built with 1.96 and still printed `ok toolchain`, because the step only ran `rustc -V`.
+- The step now runs `scripts/rust-toolchain.ts`, which passes only when `rustc -V` reports the pinned version and rustup says it picked the toolchain because of this checkout's `rust-toolchain.toml`. Otherwise it exits 75 as an infrastructure failure that names the running rustc, rustup's reason, and the pinned version.
+- The control in `scripts/controls.test.ts` sets both overrides in a scratch crate, `RUSTUP_TOOLCHAIN=stable` and `rustup override set stable` for that folder, and removes the folder override afterward. The old step passed both.
+- The upcoming environment allowlist will strip `RUSTUP_TOOLCHAIN` from test runs.
+
+### 2026-12-19: A fast step killed by a signal is an infrastructure failure unless its runner reported a test failure first
+
+- Prior art checked: Bazel reports a test killed by a signal as a crash rather than a failure. sysexits defines exit 75 (`EX_TEMPFAIL`) as a temporary failure worth retrying, which the merge gate already reads as infrastructure. A shell or proxy that dies by a signal exits 128 plus the signal number.
+- `pnpm fast` read a step killed by `SIGKILL` as exit 1, printed `FAIL vitest`, and exited 3, so the gate blamed a kill (the memory watchdog, the OOM killer, or a stray `kill`) on the merge under test.
+- `scripts/step-outcome.ts` now names the signal. It reads the signal from the child process's close event, or from an exit of 128 plus a signal number. The step prints `killed by SIGKILL`, and fast exits 75 with `infrastructure failure: vitest was killed by SIGKILL before its runner reported a test failure`. If the step's output already holds a test failure (Vitest's `FAIL` or `×` lines, or cargo's `... FAILED` and `test result: FAILED`), the step stays red, because the failure was reported before the kill. If fast itself stops a step at its time limit, the step stays red as before.
+- `scripts/step-outcome.test.ts` kills a real child with `SIGKILL` after it prints passing output, and again after each kind of failure report.
+
+### 2026-12-19: The node_modules guard covers the whole workspace and names a culprit only when it ran alone
+
+- Prior art checked: Bazel and Turborepo keep the dependency tree out of a test's writable set with a sandbox, so the culprit is the action whose write was denied; until our sandbox verifier lands, this guard is the interim, and it is deleted once the sandbox denies writes to every `node_modules`.
+- `scripts/dependency-guard.ts` fingerprints every `node_modules` in the workspace (each tracked `package.json` folder's entries and `.bin`, skipping Vite's own caches) plus the size and modification time of the store's `.pnpm` folder, `.modules.yaml`, and `.pnpm/lock.yaml`. A check costs about 1.3 ms. It runs when each file is queued and when it ends, when the run returns, and once more after a 2 s settle.
+- Writes to the caches tools keep in `node_modules` (`.cache`, `.vite`, `.vite-temp`, and `.vitest-cache`) are declared and expected, so a fresh checkout's first run doesn't trip the guard; a new package, a removed entry, or a `.bin` change still does. Each message names the entries that appeared or disappeared, such as `node_modules/.bin -vitest`. A change names one file only when that file was the only one in flight for the whole window between two checks. Otherwise the message gives the window and every file that ran in it, or says the change came after the last file ended. Every named file fails, so none is recorded as a pass.
+- Vitest doesn't always report the last file's end before the run returns, so the guard closes every open file when the run returns; without that, a change made by a global teardown was blamed on the last file.
+- Planted tests cover a file running alone, files in parallel, a change after the run, and a workspace package's `node_modules`. Weakening the guard (a root-only folder list, no settle, or blaming any overlapping file) turns them red.
+
 ### 2026-12-19: A test can't change the checkout's `node_modules`, and the commit-hook control no longer installs
 
 - Prior art checked: Vitest's file system module cache keys the shared `node_modules/.vitest-cache` on a hash of `node_modules/.pnpm/lock.yaml` and removes the whole directory when a run sees a different hash; Turborepo and Bazel treat the dependency tree as a read-only input of a test, never as an output.

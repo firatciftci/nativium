@@ -1,10 +1,12 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import type { Buffer } from "node:buffer";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -32,11 +34,52 @@ import {
   schema,
   VITEST,
 } from "./fast-steps.ts";
-import { SETUP_STEPS, uncontrolledSteps } from "./step-controls.ts";
+import {
+  registeredControls,
+  SETUP_STEPS,
+  uncontrolledSteps,
+} from "./step-controls.ts";
 import { cache, project as fixture } from "./test-cache-fixture.ts";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const made: Array<string> = [];
+
+const WEAKENED = process.env.NATIVIUM_WEAKEN;
+
+function weakened(name: string, real: Step): Step {
+  return name === WEAKENED
+    ? { ...real, command: process.execPath, args: ["-e", ""] }
+    : real;
+}
+
+const steps = {
+  BUILD_NODE: weakened("BUILD_NODE", BUILD_NODE),
+  CARGO_TEST: weakened("CARGO_TEST", CARGO_TEST),
+  CHECK: weakened("CHECK", CHECK),
+  CLIPPY: weakened("CLIPPY", CLIPPY),
+  ENTRY_POINTS: weakened("ENTRY_POINTS", ENTRY_POINTS),
+  EXCLUSIONS: weakened("EXCLUSIONS", EXCLUSIONS),
+  GL_GLUE: weakened("GL_GLUE", GL_GLUE),
+  NODE: weakened("NODE", NODE),
+  RUST: weakened("RUST", RUST),
+  VITEST: weakened("VITEST", VITEST),
+  cryptoHeader: (output: string) =>
+    weakened("cryptoHeader", cryptoHeader(output)),
+  header: (output: string) => weakened("header", header(output)),
+  matches: (name: string, committed: string, generated: string) =>
+    weakened("matches", matches(name, committed, generated)),
+  schema: (output: string) => weakened("schema", schema(output)),
+};
+
+function control(
+  names: Array<keyof typeof steps>,
+  title: string,
+  body: () => void,
+): void {
+  it(title, () => {
+    if (WEAKENED == null || new Set<string>(names).has(WEAKENED)) body();
+  });
+}
 
 afterEach(() => {
   for (const folder of made.splice(0))
@@ -56,11 +99,13 @@ function scratch(files: Record<string, string>): string {
 function step(
   root: string,
   { command, args }: Step,
+  env: Record<string, string> = {},
 ): { status: number | null; output: string } {
   const { status, stdout, stderr } = spawnSync(command, args, {
     cwd: root,
     encoding: "utf8",
     timeout: 300_000,
+    env: { ...process.env, ...env },
   });
   return { status, output: `${stdout}${stderr}` };
 }
@@ -99,45 +144,56 @@ function project(files: Record<string, string>): string {
 const MARKER = ["it", "skip"].join(".");
 const SKIPPED = `import { it } from "vitest";\n\n${MARKER}("is planted", () => {});\n`;
 
-it("exclusions fails on a skipped test without an entry, and passes once it has one", () => {
-  const planted = step(project({ "scripts/a.test.ts": SKIPPED }), EXCLUSIONS);
-  expect(planted.status, planted.output).toBe(1);
-  expect(planted.output).toContain(
-    "scripts/a.test.ts:3: skip without an entry in tools/exclusions.yaml",
-  );
-  const listed = step(
-    project({
-      "scripts/a.test.ts": SKIPPED,
-      "tools/exclusions.yaml": `- file: scripts/a.test.ts\n  match: ${MARKER}(\n  kind: skip\n  reason: Planted.\n  track: devx\n`,
-    }),
-    EXCLUSIONS,
-  );
-  expect(listed.status, listed.output).toBe(0);
-});
-
-it("entry points fails on a script nothing names, and passes once a package script names it", () => {
-  const planted = step(
-    project({ "scripts/orphan.ts": "export {};\n" }),
-    ENTRY_POINTS,
-  );
-  expect(planted.status, planted.output).toBe(1);
-  expect(planted.output).toContain("scripts/orphan.ts: no package script");
-  const named = step(
-    project({
-      "scripts/orphan.ts": "export {};\n",
-      "tools/run.json": '{ "run": "#scripts/orphan" }\n',
-      "package.json": JSON.stringify({
-        imports: { "#scripts/*": "./scripts/*.ts" },
-        scripts: {
-          exclusions: "node scripts/exclusions.ts",
-          "entry-points": "node scripts/entry-points.ts",
-        },
+control(
+  ["EXCLUSIONS"],
+  "exclusions fails on a skipped test without an entry, and passes once it has one",
+  () => {
+    const planted = step(
+      project({ "scripts/a.test.ts": SKIPPED }),
+      steps.EXCLUSIONS,
+    );
+    expect(planted.status, planted.output).toBe(1);
+    expect(planted.output).toContain(
+      "scripts/a.test.ts:3: skip without an entry in tools/exclusions.yaml",
+    );
+    const listed = step(
+      project({
+        "scripts/a.test.ts": SKIPPED,
+        "tools/exclusions.yaml": `- file: scripts/a.test.ts\n  match: ${MARKER}(\n  kind: skip\n  reason: Planted.\n  track: devx\n`,
       }),
-    }),
-    ENTRY_POINTS,
-  );
-  expect(named.status, named.output).toBe(0);
-});
+      steps.EXCLUSIONS,
+    );
+    expect(listed.status, listed.output).toBe(0);
+  },
+);
+
+control(
+  ["ENTRY_POINTS"],
+  "entry points fails on a script nothing names, and passes once a package script names it",
+  () => {
+    const planted = step(
+      project({ "scripts/orphan.ts": "export {};\n" }),
+      steps.ENTRY_POINTS,
+    );
+    expect(planted.status, planted.output).toBe(1);
+    expect(planted.output).toContain("scripts/orphan.ts: no package script");
+    const named = step(
+      project({
+        "scripts/orphan.ts": "export {};\n",
+        "tools/run.json": '{ "run": "#scripts/orphan" }\n',
+        "package.json": JSON.stringify({
+          imports: { "#scripts/*": "./scripts/*.ts" },
+          scripts: {
+            exclusions: "node scripts/exclusions.ts",
+            "entry-points": "node scripts/entry-points.ts",
+          },
+        }),
+      }),
+      steps.ENTRY_POINTS,
+    );
+    expect(named.status, named.output).toBe(0);
+  },
+);
 
 function crate(lib: string): string {
   return scratch({
@@ -148,83 +204,111 @@ function crate(lib: string): string {
       "utf8",
     ),
     "src/lib.rs": lib,
+    "scripts/rust-toolchain.ts": readFileSync(
+      path.join(repo, "scripts", "rust-toolchain.ts"),
+      "utf8",
+    ),
   });
 }
 
-it("clippy fails on a planted warning, and passes without it", () => {
-  const planted = step(
-    crate("pub fn one() -> i32 {\n    return 1;\n}\n"),
-    CLIPPY,
-  );
-  expect(planted.status, planted.output).not.toBe(0);
-  expect(planted.output).toContain("needless_return");
-  const clean = step(crate("pub fn one() -> i32 {\n    1\n}\n"), CLIPPY);
-  expect(clean.status, clean.output).toBe(0);
-});
+control(
+  ["CLIPPY"],
+  "clippy fails on a planted warning, and passes without it",
+  () => {
+    const planted = step(
+      crate("pub fn one() -> i32 {\n    return 1;\n}\n"),
+      steps.CLIPPY,
+    );
+    expect(planted.status, planted.output).not.toBe(0);
+    expect(planted.output).toContain("needless_return");
+    const clean = step(
+      crate("pub fn one() -> i32 {\n    1\n}\n"),
+      steps.CLIPPY,
+    );
+    expect(clean.status, clean.output).toBe(0);
+  },
+);
 
 function tested(expected: number): string {
   return `pub fn one() -> i32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn planted() {\n        assert_eq!(super::one(), ${expected});\n    }\n}\n`;
 }
 
-it("cargo test fails on a planted failing test, and passes and counts it once fixed", () => {
-  const planted = step(crate(tested(2)), CARGO_TEST);
-  expect(planted.status, planted.output).not.toBe(0);
-  expect(planted.output).toContain("test tests::planted ... FAILED");
-  const fixed = step(crate(tested(1)), CARGO_TEST);
-  expect(fixed.status, fixed.output).toBe(0);
-  expect(CARGO_TEST.summary?.(fixed.output)).toBe(
-    "1 passed, 0 failed, 0 ignored",
-  );
-});
+control(
+  ["CARGO_TEST"],
+  "cargo test fails on a planted failing test, and passes and counts it once fixed",
+  () => {
+    const planted = step(crate(tested(2)), steps.CARGO_TEST);
+    expect(planted.status, planted.output).not.toBe(0);
+    expect(planted.output).toContain("test tests::planted ... FAILED");
+    const fixed = step(crate(tested(1)), steps.CARGO_TEST);
+    expect(fixed.status, fixed.output).toBe(0);
+    expect(steps.CARGO_TEST.summary?.(fixed.output)).toBe(
+      "1 passed, 0 failed, 0 ignored",
+    );
+  },
+);
 
-it("check's svelte-check fails on a planted type error and a planted Svelte warning, and passes without them", () => {
-  const manifest = JSON.parse(
-    readFileSync(path.join(repo, "package.json"), "utf8"),
-  ) as { scripts: Record<string, string> };
-  const [command, ...args] = (
-    manifest.scripts.check?.split(" && ", 1)[0] ?? ""
-  ).split(" ");
-  expect(CHECK).toMatchObject({ command: "pnpm", args: ["run", "check"] });
-  expect(command).toBe("svelte-check");
-  expect(args).toContain("--fail-on-warnings");
-  const { compilerOptions } = JSON.parse(
-    readFileSync(path.join(repo, "tsconfig.json"), "utf8"),
-  ) as { compilerOptions: unknown };
-  const app = (files: Record<string, string>) => {
-    mkdirSync(path.join(repo, ".nativium"), { recursive: true });
-    const root = mkdtempSync(path.join(repo, ".nativium", "control-"));
-    made.push(root);
-    const all = {
-      "tsconfig.json": JSON.stringify({ compilerOptions, include: ["src"] }),
-      ...files,
-    };
-    for (const [file, text] of Object.entries(all)) {
-      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-      writeFileSync(path.join(root, file), text);
-    }
-    return step(root, {
-      name: "check",
-      command: process.execPath,
-      args: [
-        path.join(repo, "node_modules", "svelte-check", "bin", "svelte-check"),
-        ...args,
-      ],
+control(
+  ["CHECK"],
+  "check's svelte-check fails on a planted type error and a planted Svelte warning, and passes without them",
+  () => {
+    const manifest = JSON.parse(
+      readFileSync(path.join(repo, "package.json"), "utf8"),
+    ) as { scripts: Record<string, string> };
+    const [command, ...args] = (
+      manifest.scripts.check?.split(" && ", 1)[0] ?? ""
+    ).split(" ");
+    expect(steps.CHECK).toMatchObject({
+      command: "pnpm",
+      args: ["run", "check"],
     });
-  };
-  const typed = app({
-    "src/value.ts": 'export const value: number = "one";\n',
-  });
-  expect(typed.status, typed.output).toBe(1);
-  expect(typed.output).toContain("not assignable to type 'number'");
-  const warned = app({ "src/Image.svelte": '<img src="planted.png" />\n' });
-  expect(warned.status, warned.output).toBe(1);
-  expect(warned.output).toContain("a11y_missing_attribute");
-  const clean = app({
-    "src/value.ts": "export const value: number = 1;\n",
-    "src/Image.svelte": '<img src="planted.png" alt="Planted" />\n',
-  });
-  expect(clean.status, clean.output).toBe(0);
-});
+    expect(command).toBe("svelte-check");
+    expect(args).toContain("--fail-on-warnings");
+    const { compilerOptions } = JSON.parse(
+      readFileSync(path.join(repo, "tsconfig.json"), "utf8"),
+    ) as { compilerOptions: unknown };
+    const app = (files: Record<string, string>) => {
+      mkdirSync(path.join(repo, ".nativium"), { recursive: true });
+      const root = mkdtempSync(path.join(repo, ".nativium", "control-"));
+      made.push(root);
+      const all = {
+        "tsconfig.json": JSON.stringify({ compilerOptions, include: ["src"] }),
+        ...files,
+      };
+      for (const [file, text] of Object.entries(all)) {
+        mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+        writeFileSync(path.join(root, file), text);
+      }
+      return step(root, {
+        name: "check",
+        command: process.execPath,
+        args: [
+          path.join(
+            repo,
+            "node_modules",
+            "svelte-check",
+            "bin",
+            "svelte-check",
+          ),
+          ...args,
+        ],
+      });
+    };
+    const typed = app({
+      "src/value.ts": 'export const value: number = "one";\n',
+    });
+    expect(typed.status, typed.output).toBe(1);
+    expect(typed.output).toContain("not assignable to type 'number'");
+    const warned = app({ "src/Image.svelte": '<img src="planted.png" />\n' });
+    expect(warned.status, warned.output).toBe(1);
+    expect(warned.output).toContain("a11y_missing_attribute");
+    const clean = app({
+      "src/value.ts": "export const value: number = 1;\n",
+      "src/Image.svelte": '<img src="planted.png" alt="Planted" />\n',
+    });
+    expect(clean.status, clean.output).toBe(0);
+  },
+);
 
 function pinned(version: string): string {
   return scratch({
@@ -236,51 +320,82 @@ function pinned(version: string): string {
   });
 }
 
-it("the node step refuses a Node.js other than .node-version, and names both", () => {
-  const running = execFileSync(NODE.command, ["-p", "process.versions.node"], {
-    encoding: "utf8",
-  }).trim();
-  const planted = step(pinned("1.0.0"), NODE);
-  expect(planted.status, planted.output).toBe(75);
-  expect(planted.output).toContain(
-    `infrastructure failure: Node.js ${running} runs this checkout, but .node-version pins 1.0.0`,
-  );
-  const matching = step(pinned(running), NODE);
-  expect(matching.status, matching.output).toBe(0);
-  expect(NODE.summary?.(matching.output)).toBe(`Node.js ${running}`);
-});
+control(
+  ["NODE"],
+  "the node step refuses a Node.js other than .node-version, and names both",
+  () => {
+    const running = execFileSync("node", ["-p", "process.versions.node"], {
+      encoding: "utf8",
+    }).trim();
+    const planted = step(pinned("1.0.0"), steps.NODE);
+    expect(planted.status, planted.output).toBe(75);
+    expect(planted.output).toContain(
+      `infrastructure failure: Node.js ${running} runs this checkout, but .node-version pins 1.0.0`,
+    );
+    const matching = step(pinned(running), steps.NODE);
+    expect(matching.status, matching.output).toBe(0);
+    expect(steps.NODE.summary?.(matching.output)).toBe(`Node.js ${running}`);
+  },
+);
 
-it("rustc reports the toolchain rust-toolchain.toml pins", () => {
-  const channel = /^channel = "([^"]+)"/m.exec(
-    readFileSync(path.join(repo, "rust-toolchain.toml"), "utf8"),
-  )?.[1];
-  expect(channel).toMatch(/^\d+\.\d+\.\d+$/);
-  const reported = step(crate("pub fn one() -> i32 {\n    1\n}\n"), RUST);
-  expect(reported.status, reported.output).toBe(0);
-  expect(RUST.summary?.(reported.output)).toMatch(
-    new RegExp(`^rustc ${channel?.replaceAll(".", String.raw`\.`)} `),
-  );
-});
+control(
+  ["RUST"],
+  "the toolchain step reports the rustc rust-toolchain.toml pins, and refuses an environment or folder override",
+  () => {
+    const channel = /^channel = "([^"]+)"/m.exec(
+      readFileSync(path.join(repo, "rust-toolchain.toml"), "utf8"),
+    )?.[1];
+    expect(channel).toMatch(/^\d+\.\d+\.\d+$/);
+    const root = crate("pub fn one() -> i32 {\n    1\n}\n");
+    const reported = step(root, steps.RUST);
+    expect(reported.status, reported.output).toBe(0);
+    expect(steps.RUST.summary?.(reported.output)).toMatch(
+      new RegExp(`^rustc ${channel?.replaceAll(".", String.raw`\.`)} `),
+    );
+    const variable = step(root, steps.RUST, { RUSTUP_TOOLCHAIN: "stable" });
+    expect(variable.status, variable.output).toBe(75);
+    expect(variable.output).toMatch(
+      /infrastructure failure: rustc \S+ runs this checkout from stable-\S+ \(overridden by environment variable RUSTUP_TOOLCHAIN\), but rust-toolchain\.toml pins /,
+    );
+    const folder = realpathSync(root);
+    execFileSync("rustup", ["override", "set", "stable", "--path", folder]);
+    try {
+      const overridden = step(root, steps.RUST);
+      expect(overridden.status, overridden.output).toBe(75);
+      expect(overridden.output).toContain(
+        `(directory override for '${folder}'), but rust-toolchain.toml pins ${channel}`,
+      );
+    } finally {
+      execFileSync("rustup", ["override", "unset", "--path", folder]);
+    }
+  },
+);
 
-it("vitest fails on a planted failing test, and passes and counts the files once it's fixed", () => {
-  const root = fixture();
-  const store = mkdtempSync(path.join(os.tmpdir(), "nativium-control-store-"));
-  made.push(root, store);
-  const failing = `import { expect, it } from "vitest";\nit("is planted", () => { expect(1 + 1).toBe(3); });\n`;
-  writeFileSync(path.join(root, "test/planted.test.ts"), failing);
-  const planted = cache(root, store, {}, VITEST);
-  expect(planted.status, planted.output).not.toBe(0);
-  expect(planted.output).toContain("test/planted.test.ts");
-  writeFileSync(
-    path.join(root, "test/planted.test.ts"),
-    failing.replace("toBe(3)", "toBe(2)"),
-  );
-  const fixed = cache(root, store, {}, VITEST);
-  expect(fixed.status, fixed.output).toBe(0);
-  expect(VITEST.summary?.(stripVTControlCharacters(fixed.output))).toMatch(
-    /Test Files \d+ passed/,
-  );
-});
+control(
+  ["VITEST"],
+  "vitest fails on a planted failing test, and passes and counts the files once it's fixed",
+  () => {
+    const root = fixture();
+    const store = mkdtempSync(
+      path.join(os.tmpdir(), "nativium-control-store-"),
+    );
+    made.push(root, store);
+    const failing = `import { expect, it } from "vitest";\nit("is planted", () => { expect(1 + 1).toBe(3); });\n`;
+    writeFileSync(path.join(root, "test/planted.test.ts"), failing);
+    const planted = cache(root, store, {}, steps.VITEST);
+    expect(planted.status, planted.output).not.toBe(0);
+    expect(planted.output).toContain("test/planted.test.ts");
+    writeFileSync(
+      path.join(root, "test/planted.test.ts"),
+      failing.replace("toBe(3)", "toBe(2)"),
+    );
+    const fixed = cache(root, store, {}, steps.VITEST);
+    expect(fixed.status, fixed.output).toBe(0);
+    expect(
+      steps.VITEST.summary?.(stripVTControlCharacters(fixed.output)),
+    ).toMatch(/Test Files \d+ passed/);
+  },
+);
 
 function generatedMatches(
   generate: (output: string) => Step,
@@ -291,33 +406,53 @@ function generatedMatches(
   const output = path.join(folder, path.basename(committed));
   const made = step(repo, generate(output));
   expect(made.status, made.output).toBe(0);
-  const same = step(repo, matches(name, committed, output));
+  const same = step(repo, steps.matches(name, committed, output));
   expect(same.status, same.output).toBe(0);
   const stale = path.join(folder, `stale-${path.basename(committed)}`);
   writeFileSync(
     stale,
     `${readFileSync(path.join(repo, committed), "utf8")}\nplanted\n`,
   );
-  const planted = step(repo, matches(name, stale, output));
+  const planted = step(repo, steps.matches(name, stale, output));
   expect(planted.status, planted.output).toBe(1);
   expect(planted.output).toContain("-planted");
 }
 
-it("header matches fails on a committed header that differs from cbindgen's", () => {
-  generatedMatches(header, "header matches", "crates/core/include/nativium.h");
-});
+control(
+  ["header", "matches"],
+  "header matches fails on a committed header that differs from cbindgen's",
+  () => {
+    generatedMatches(
+      steps.header,
+      "header matches",
+      "crates/core/include/nativium.h",
+    );
+  },
+);
 
-it("crypto header matches fails on a committed header that differs from cbindgen's", () => {
-  generatedMatches(
-    cryptoHeader,
-    "crypto header matches",
-    "crates/core/include/nativium_crypto.h",
-  );
-});
+control(
+  ["cryptoHeader", "matches"],
+  "crypto header matches fails on a committed header that differs from cbindgen's",
+  () => {
+    generatedMatches(
+      steps.cryptoHeader,
+      "crypto header matches",
+      "crates/core/include/nativium_crypto.h",
+    );
+  },
+);
 
-it("schema matches fails on a committed schema that differs from the generated one", () => {
-  generatedMatches(schema, "schema matches", "packages/vite/schema.json");
-});
+control(
+  ["schema", "matches"],
+  "schema matches fails on a committed schema that differs from the generated one",
+  () => {
+    generatedMatches(
+      steps.schema,
+      "schema matches",
+      "packages/vite/schema.json",
+    );
+  },
+);
 
 const GL_OUTPUTS = [
   "crates/gl/src/api.rs",
@@ -336,30 +471,34 @@ function glTree(files: Record<string, string>): string {
   return root;
 }
 
-it("gl glue fails on stale generated GL files, and passes on the committed ones", () => {
-  const copied = Object.fromEntries(
-    [
-      ...GL_OUTPUTS,
-      "scripts/gpu/generate-gl.ts",
-      "scripts/gpu/gl-functions.txt",
-      ".oxfmtrc.json",
-      ".editorconfig",
-      "rust-toolchain.toml",
-    ].map((file) => [file, readFileSync(path.join(repo, file), "utf8")]),
-  );
-  const clean = step(glTree(copied), GL_GLUE);
-  expect(clean.status, clean.output).toBe(0);
-  const planted = step(
-    glTree({
-      ...copied,
-      "crates/gl/src/api.rs": `${copied["crates/gl/src/api.rs"]}\n// planted\n`,
-    }),
-    GL_GLUE,
-  );
-  expect(planted.status, planted.output).toBe(1);
-  expect(planted.output).toContain("stale GL glue");
-  expect(planted.output).toContain("crates/gl/src/api.rs");
-});
+control(
+  ["GL_GLUE"],
+  "gl glue fails on stale generated GL files, and passes on the committed ones",
+  () => {
+    const copied = Object.fromEntries(
+      [
+        ...GL_OUTPUTS,
+        "scripts/gpu/generate-gl.ts",
+        "scripts/gpu/gl-functions.txt",
+        ".oxfmtrc.json",
+        ".editorconfig",
+        "rust-toolchain.toml",
+      ].map((file) => [file, readFileSync(path.join(repo, file), "utf8")]),
+    );
+    const clean = step(glTree(copied), steps.GL_GLUE);
+    expect(clean.status, clean.output).toBe(0);
+    const planted = step(
+      glTree({
+        ...copied,
+        "crates/gl/src/api.rs": `${copied["crates/gl/src/api.rs"]}\n// planted\n`,
+      }),
+      steps.GL_GLUE,
+    );
+    expect(planted.status, planted.output).toBe(1);
+    expect(planted.output).toContain("stale GL glue");
+    expect(planted.output).toContain("crates/gl/src/api.rs");
+  },
+);
 
 function addon(name: string, body: string): Record<string, string> {
   return {
@@ -398,21 +537,25 @@ function binding(lib: string): string {
   return root;
 }
 
-it("build:node fails on a binding that doesn't compile, and installs both addons once it does", () => {
-  const planted = step(
-    binding('pub fn one() -> i32 {\n    "one"\n}\n'),
-    BUILD_NODE,
-  );
-  expect(planted.status, planted.output).not.toBe(0);
-  expect(planted.output).toContain("mismatched types");
-  const root = binding("pub fn one() -> i32 {\n    1\n}\n");
-  const built = step(root, BUILD_NODE);
-  expect(built.status, built.output).toBe(0);
-  for (const file of ["nativium.node", "nativium-gpu.node"])
-    expect(existsSync(path.join(root, "crates/node/npm", platform, file))).toBe(
-      true,
+control(
+  ["BUILD_NODE"],
+  "build:node fails on a binding that doesn't compile, and installs both addons once it does",
+  () => {
+    const planted = step(
+      binding('pub fn one() -> i32 {\n    "one"\n}\n'),
+      steps.BUILD_NODE,
     );
-});
+    expect(planted.status, planted.output).not.toBe(0);
+    expect(planted.output).toContain("mismatched types");
+    const root = binding("pub fn one() -> i32 {\n    1\n}\n");
+    const built = step(root, steps.BUILD_NODE);
+    expect(built.status, built.output).toBe(0);
+    for (const file of ["nativium.node", "nativium-gpu.node"])
+      expect(
+        existsSync(path.join(root, "crates/node/npm", platform, file)),
+      ).toBe(true);
+  },
+);
 
 it("every step fast.ts runs comes from fast-steps.ts and has a control here", () => {
   const sources = {
@@ -457,12 +600,87 @@ it("every step fast.ts runs comes from fast-steps.ts and has a control here", ()
   expect(
     uncontrolledSteps({
       ...sources,
-      controls: sources.controls.replace("  CLIPPY,\n", ""),
+      controls: sources.controls.replace(/control\(\s*\["CLIPPY"\],\s*/, "it("),
     }),
   ).toEqual([
-    "CLIPPY has no control: import it in scripts/controls.test.ts and plant a fault it must catch",
+    'CLIPPY has no control: register one with control(["CLIPPY"], ...) in scripts/controls.test.ts that plants a fault the step must catch',
   ]);
 });
+
+async function runWeakened(
+  name: string,
+  title: string,
+): Promise<{ isRed: boolean; output: string }> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env))
+    if (value != null && !/^(?:VITEST|NATIVIUM_TEST_|NODE_OPTIONS$)/.test(key))
+      env[key] = value;
+  const child = spawn(
+    process.execPath,
+    [
+      path.join(repo, "node_modules", "vitest", "vitest.mjs"),
+      "run",
+      "scripts/controls.test.ts",
+      "-t",
+      `^${title.replaceAll(/[$()*+.?[\\\]^{|}]/g, String.raw`\$&`)}$`,
+    ],
+    { cwd: repo, env: { ...env, NATIVIUM_WEAKEN: name } },
+  );
+  const chunks: Array<string> = [];
+  for (const stream of [child.stdout, child.stderr])
+    stream.on("data", (chunk: Buffer) => {
+      chunks.push(chunk.toString("utf8"));
+    });
+  await new Promise((resolve) => child.on("close", resolve));
+  const output = stripVTControlCharacters(chunks.join(""));
+  return { isRed: /Tests\s+1 failed/.test(output), output };
+}
+
+async function unproven(
+  pairs: Array<{ name: string; title: string }>,
+): Promise<Array<string>> {
+  const found: Array<string> = [];
+  const queue = [...pairs];
+  const worker = async (): Promise<void> => {
+    for (let next = queue.shift(); next != null; next = queue.shift()) {
+      const { isRed, output } = await runWeakened(next.name, next.title);
+      if (!isRed)
+        found.push(
+          `${next.name}: "${next.title}" stays green with the step weakened to pass without running\n${output.slice(-600)}`,
+        );
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return found.toSorted((left, right) => left.localeCompare(right));
+}
+
+it(
+  "every control turns red when a step it names is weakened to pass without running",
+  { timeout: 600_000 },
+  async () => {
+    const registered = registeredControls(
+      readFileSync(path.join(repo, "scripts/controls.test.ts"), "utf8"),
+    );
+    const pairs = registered.flatMap(({ steps: names, title }) =>
+      names.map((name) => ({ name, title })),
+    );
+    expect(pairs.length).toBeGreaterThanOrEqual(16);
+    const exclusions = registered.find(({ steps: names }) =>
+      names.includes("EXCLUSIONS"),
+    );
+    expect(exclusions).toBeDefined();
+    expect(
+      await unproven([
+        ...pairs,
+        { name: "CLIPPY", title: exclusions?.title ?? "" },
+      ]),
+    ).toEqual([
+      expect.stringMatching(
+        /^CLIPPY: "exclusions fails on a skipped test without an entry, and passes once it has one" stays green/,
+      ),
+    ]);
+  },
+);
 
 function hooked(): string {
   const manifest = JSON.parse(

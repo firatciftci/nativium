@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import type { Step } from "./fast-steps.ts";
-import { diskFullMessage, fullPathIn } from "./disk-full.ts";
 import {
   BUILD_NODE,
   CARGO_TEST,
@@ -24,9 +23,9 @@ import {
   VITEST,
   WPT_CHECKOUTS,
 } from "./fast-steps.ts";
+import { INFRA, infrastructureOf, killedBy } from "./step-outcome.ts";
 
 const RED = 3;
-const INFRA = 75;
 
 const failures: Array<string> = [];
 const reds: Array<string> = [];
@@ -45,18 +44,18 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     process.exit(1);
   });
 
-function infrastructureOf(
-  name: string,
-  code: number,
-  output: string,
-): string | null {
-  if (code === INFRA)
-    return (
-      output.match(/infrastructure failure: .*/g)?.at(-1) ??
-      `infrastructure failure: ${name} exited ${INFRA}`
-    );
-  const full = name === "vitest" ? null : fullPathIn(output);
-  return full == null ? null : diskFullMessage(full);
+function detailsOf({
+  limit,
+  killer,
+  summary,
+}: {
+  limit: number | null;
+  killer: string | null;
+  summary: string | undefined;
+}): string {
+  if (limit != null) return `: stopped at its ${limit} s limit`;
+  if (killer != null) return `: killed by ${killer}`;
+  return summary == null ? "" : `: ${summary}`;
 }
 
 async function didPass({
@@ -83,8 +82,13 @@ async function didPass({
     timing.isOverdue = true;
     if (pid != null) stop(pid);
   }, limit * 1000);
-  const code = await new Promise<number>((resolve) => {
-    child.on("close", (exit) => resolve(exit ?? 1));
+  const { code, signal } = await new Promise<{
+    code: number;
+    signal: string | null;
+  }>((resolve) => {
+    child.on("close", (exit, killer) =>
+      resolve({ code: exit ?? 1, signal: killer }),
+    );
   });
   clearTimeout(timer);
   if (pid != null) {
@@ -93,17 +97,18 @@ async function didPass({
   }
   const output = Buffer.concat(chunks).toString("utf8");
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
-  const details = timing.isOverdue
-    ? `: stopped at its ${limit} s limit`
-    : code === 0 && summary != null
-      ? `: ${summary(output)}`
-      : "";
+  const killer = timing.isOverdue ? null : killedBy(code, signal);
+  const details = detailsOf({
+    limit: timing.isOverdue ? limit : null,
+    killer,
+    summary: code === 0 ? summary?.(output) : undefined,
+  });
   process.stdout.write(
     `${code === 0 ? "ok" : "FAIL"} ${name} ${seconds} s${details}\n`,
   );
   if (code !== 0) {
     failures.push(`--- ${name}\n${output}`);
-    const infra = infrastructureOf(name, code, output);
+    const infra = infrastructureOf({ name, code, signal: killer, output });
     if (infra == null) reds.push(name);
     else infrastructure.push(`${name}: ${infra}`);
   }

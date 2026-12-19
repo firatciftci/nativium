@@ -16,6 +16,7 @@ const MODULES = new Set([
   "node:path",
   "node:process",
   "./disk-full.ts",
+  "./step-outcome.ts",
   "./fast-steps.ts",
 ]);
 export const SETUP_STEPS = new Set(["KIT_SYNC", "WPT_CHECKOUTS"]);
@@ -107,6 +108,36 @@ function isModuleLoad(node: ts.Node): boolean {
   return isLoader && node.arguments.length > 0;
 }
 
+export function registeredControls(
+  controls: string,
+): Array<{ steps: Array<string>; title: string }> {
+  const file = parse("scripts/controls.test.ts", controls);
+  const registered: Array<{ steps: Array<string>; title: string }> = [];
+  walk(file, (node) => {
+    if (
+      !ts.isCallExpression(node) ||
+      !ts.isIdentifier(node.expression) ||
+      node.expression.text !== "control"
+    )
+      return;
+    const [names, title] = node.arguments;
+    if (
+      names == null ||
+      title == null ||
+      !ts.isArrayLiteralExpression(names) ||
+      !ts.isStringLiteralLike(title)
+    )
+      return;
+    registered.push({
+      steps: names.elements.flatMap((element) =>
+        ts.isStringLiteralLike(element) ? [element.text] : [],
+      ),
+      title: title.text,
+    });
+  });
+  return registered;
+}
+
 export function uncontrolledSteps({
   fast,
   controls,
@@ -116,7 +147,9 @@ export function uncontrolledSteps({
 }): Array<string> {
   const fastFile = parse("scripts/fast.ts", fast);
   const imported = stepImports(fastFile);
-  const controlled = stepImports(parse("scripts/controls.test.ts", controls));
+  const controlled = new Set(
+    registeredControls(controls).flatMap(({ steps }) => steps),
+  );
   const problems: Array<string> = [];
   const used = new Set<string>();
   const spawners = new Set<string>();
@@ -166,7 +199,7 @@ export function uncontrolledSteps({
   for (const name of names)
     if (!SETUP_STEPS.has(name) && !controlled.has(name))
       problems.push(
-        `${name} has no control: import it in scripts/controls.test.ts and plant a fault it must catch`,
+        `${name} has no control: register one with control(["${name}"], ...) in scripts/controls.test.ts that plants a fault the step must catch`,
       );
   return problems;
 }

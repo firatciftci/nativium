@@ -363,7 +363,7 @@ async function buildApp(root: string): Promise<void> {
 }
 
 async function headlessResult(plan: ApiPlan): Promise<ApiResult> {
-  const root = path.join(oracle, "node_modules", `.web-gaps-${process.pid}`);
+  const root = path.join(oracle, ".nativium", `web-gaps-${process.pid}`);
   const host = new HeadlessHost("https://app.test/", {
     script: path.join(root, "dist", "native", "main.js"),
   });

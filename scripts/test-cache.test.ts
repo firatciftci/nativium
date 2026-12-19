@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
   mkdirSync,
@@ -252,21 +253,160 @@ function ownModules(root: string): string {
   return modules;
 }
 
+function plantPrune(root: string, modules: string): void {
+  writeFileSync(
+    path.join(root, "test/prune.test.ts"),
+    `import { rmSync } from "node:fs";
+import { expect, it } from "vitest";
+it("prunes like an install in a linked project", () => {
+  rmSync(${JSON.stringify(path.join(modules, ".bin", "vitest"))});
+  expect(1).toBe(1);
+});
+`,
+  );
+}
+
+function sequential(root: string): void {
+  const config = path.join(root, "vitest.config.ts");
+  writeFileSync(
+    config,
+    readFileSync(config, "utf8").replace(
+      "test: {",
+      "test: {\n    fileParallelism: false,",
+    ),
+  );
+}
+
 it(
-  "fails a test file that changes the checkout's node_modules, and names it",
+  "fails a test file that changes the checkout's node_modules, and names it when it ran alone",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const modules = ownModules(root);
+    sequential(root);
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const clean = cache(root, store);
+    expect(clean.status, clean.output).toBe(0);
+    plantPrune(root, modules);
+    const pruned = cache(root, store);
+    expect(pruned.status, pruned.output).toBe(1);
+    expect(pruned.output).toContain(
+      "node_modules changed (node_modules/.bin -vitest) while test/prune.test.ts ran",
+    );
+    symlinkSync(
+      path.join(repo, "node_modules", ".bin", "vitest"),
+      path.join(modules, ".bin", "vitest"),
+    );
+    expect(cache(root, store).output).toContain(
+      "node_modules changed (node_modules/.bin -vitest) while test/prune.test.ts ran",
+    );
+  },
+);
+
+it(
+  "names the window and every file in it when files ran in parallel, and fails them all",
   { timeout: 120_000 },
   () => {
     const root = project();
     const modules = ownModules(root);
     const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
-    const clean = cache(root, store);
-    expect(clean.status, clean.output).toBe(0);
+    plantPrune(root, modules);
+    const pruned = cache(root, store);
+    expect(pruned.status, pruned.output).toBe(1);
+    expect(pruned.output).toMatch(
+      /node_modules changed \(node_modules\/\.bin -vitest\) between \S+ and \S+, while these files ran: [^;]*test\/prune\.test\.ts/,
+    );
+    expect(pruned.output).not.toMatch(/node_modules changed \([^)]*\) while/);
+  },
+);
+
+it(
+  "fails a run whose node_modules changed after the last test file ended",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const modules = ownModules(root);
+    sequential(root);
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    writeFileSync(
+      path.join(root, "setup.ts"),
+      `import { spawn } from "node:child_process";
+import process from "node:process";
+import type { TestProject } from "vitest/node";
+export default function setup({ provide }: TestProject): () => void {
+  provide("greeting" as never, "hello" as never);
+  return () => {
+    spawn(process.execPath, ["-e", ${JSON.stringify(`setTimeout(() => require("node:fs").rmSync(${JSON.stringify(path.join(modules, ".bin", "vitest"))}), 800)`)}], { detached: true, stdio: "ignore" }).unref();
+  };
+}
+`,
+    );
+    const late = cache(root, store);
+    expect(late.status, late.output).toBe(1);
+    expect(late.output).toMatch(
+      /node_modules changed \(node_modules\/\.bin -vitest\) between \S+ and \S+, after the last test file ended/,
+    );
+  },
+);
+
+it(
+  "lets a test write the caches node_modules declares, and still fails a package it adds",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const modules = ownModules(root);
+    sequential(root);
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    writeFileSync(
+      path.join(root, "test/caches.test.ts"),
+      `import { mkdirSync } from "node:fs";
+import { expect, it } from "vitest";
+it("fills caches", () => {
+  for (const name of [".cache", ".vite", ".vitest-cache"]) mkdirSync(${JSON.stringify(modules)} + "/" + name + "/planted", { recursive: true });
+  expect(1).toBe(1);
+});
+`,
+    );
+    const cached = cache(root, store);
+    expect(cached.status, cached.output).toBe(0);
+    writeFileSync(
+      path.join(root, "test/caches.test.ts"),
+      `import { mkdirSync } from "node:fs";
+import { expect, it } from "vitest";
+it("installs a package", () => {
+  mkdirSync(${JSON.stringify(path.join(modules, "planted-package"))});
+  expect(1).toBe(1);
+});
+`,
+    );
+    const installed = cache(root, store);
+    expect(installed.status, installed.output).toBe(1);
+    expect(installed.output).toContain(
+      "node_modules changed (node_modules +planted-package) while test/caches.test.ts ran",
+    );
+  },
+);
+
+it(
+  "fails a file that changes a workspace package's node_modules",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const nested = path.join(root, "packages", "nested");
+    mkdirSync(path.join(nested, "node_modules", "kept"), { recursive: true });
+    writeFileSync(
+      path.join(nested, "package.json"),
+      JSON.stringify({ name: "nested" }),
+    );
+    execFileSync("git", ["add", "packages/nested/package.json"], { cwd: root });
+    sequential(root);
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
     writeFileSync(
       path.join(root, "test/prune.test.ts"),
       `import { rmSync } from "node:fs";
 import { expect, it } from "vitest";
-it("prunes like an install in a linked project", () => {
-  rmSync(${JSON.stringify(path.join(modules, ".bin", "vitest"))});
+it("prunes a workspace package", () => {
+  rmSync(${JSON.stringify(path.join(nested, "node_modules", "kept"))}, { recursive: true });
   expect(1).toBe(1);
 });
 `,
@@ -274,14 +414,7 @@ it("prunes like an install in a linked project", () => {
     const pruned = cache(root, store);
     expect(pruned.status, pruned.output).toBe(1);
     expect(pruned.output).toContain(
-      "node_modules changed while test/prune.test.ts ran",
-    );
-    symlinkSync(
-      path.join(repo, "node_modules", ".bin", "vitest"),
-      path.join(modules, ".bin", "vitest"),
-    );
-    expect(cache(root, store).output).toContain(
-      "node_modules changed while test/prune.test.ts ran",
+      "node_modules changed (packages/nested/node_modules -kept) while test/prune.test.ts ran",
     );
   },
 );

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { lockDirectory } from "#cli/hosts";
 import { WPT_COMMIT, WPT_ROOT } from "#core-test/wasm-wpt";
 import {
   WEBAUDIO_WPT_FOLDERS,
@@ -14,7 +15,20 @@ const CHECKOUTS: Array<[root: string, folders: Array<string>]> = [
   [WEBRTC_WPT_ROOT, WEBRTC_WPT_FOLDERS],
 ];
 
-for (const [root, folders] of CHECKOUTS) {
+const shared = path.dirname(WPT_ROOT);
+mkdirSync(shared, { recursive: true });
+const release = lockDirectory(shared);
+try {
+  for (const [root, folders] of CHECKOUTS) checkout(root, folders);
+} finally {
+  release();
+}
+
+function byName(left: string, right: string): number {
+  return left < right ? -1 : Number(left > right);
+}
+
+function checkout(root: string, folders: Array<string>): void {
   const git = (args: Array<string>, cwd = root): string =>
     execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   if (!existsSync(path.join(root, ".git"))) {
@@ -31,10 +45,9 @@ for (const [root, folders] of CHECKOUTS) {
       path.dirname(root),
     );
   }
-  git(["sparse-checkout", "set", ...folders]);
-  if (git(["rev-parse", "HEAD"]) === WPT_COMMIT) {
-    continue;
-  }
+  if (git(["sparse-checkout", "list"]) !== folders.toSorted(byName).join("\n"))
+    git(["sparse-checkout", "set", ...folders]);
+  if (git(["rev-parse", "HEAD"]) === WPT_COMMIT) return;
 
   git(["fetch", "--depth", "1", "origin", WPT_COMMIT]);
   git(["checkout", "--detach", WPT_COMMIT]);
