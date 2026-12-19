@@ -276,6 +276,26 @@ export function openStore(
         })?.mtimeMs ?? 0
       );
     },
+    wall(file: string): number | undefined {
+      try {
+        const ms = Number(
+          readFileSync(path.join(folderOf(file), "wall"), "utf8"),
+        );
+        return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    recordWall(file: string, ms: number): void {
+      const folder = folderOf(file);
+      mkdirSync(folder, { recursive: true });
+      const temporary = path.join(
+        folder,
+        `.${process.pid}-${randomUUID()}.tmp`,
+      );
+      writeFileSync(temporary, String(Math.round(ms)));
+      renameSync(temporary, path.join(folder, "wall"));
+    },
     markAudited(file: string): void {
       const folder = folderOf(file);
       mkdirSync(folder, { recursive: true });

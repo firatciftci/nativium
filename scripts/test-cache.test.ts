@@ -630,3 +630,35 @@ it(
     expect(output).toContain('declares "s*" for test/*.test.ts');
   },
 );
+
+it(
+  "plans an empty store as every file at the default, and a warm one as only the files it reruns, each at its measured wall time, a file the tracer can't see included",
+  { timeout: 240_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    writeFileSync(
+      path.join(root, "test/opaque.test.ts"),
+      `import { spawnSync } from "node:child_process";
+import { expect, it } from "vitest";
+it("waits on a tool the tracer can't see into", () => { expect(spawnSync("sleep", ["1.5"]).status).toBe(0); });
+`,
+    );
+    const plan = () => {
+      const { status, output } = cache(root, store, {
+        NATIVIUM_TEST_PLAN: "1",
+      });
+      expect(status, output).toBe(0);
+      return JSON.parse(
+        /^test cache plan: (.*)$/m.exec(output)?.[1] ?? "null",
+      ) as Array<number>;
+    };
+    const files = Object.keys(FILES).filter((name) => name.startsWith("test/"));
+    expect(plan()).toEqual([...files, "test/opaque.test.ts"].map(() => 5000));
+    run(root, store);
+    const warm = plan();
+    expect(warm).toHaveLength(2);
+    expect(Math.max(...warm)).toBeGreaterThanOrEqual(1500);
+    expect(Math.max(...warm)).toBeLessThan(5000);
+  },
+);

@@ -6,6 +6,7 @@ import { describe, it } from "vitest";
 import {
   cluster,
   committedRepo,
+  CREDENTIAL,
   guarded,
   here,
   staged,
@@ -56,7 +57,7 @@ async function wrongTree(
   });
 }
 
-async function fullFast(plant: string): Promise<string> {
+async function fullFast(plant: string, isGate = false): Promise<string> {
   const scheduler = await cluster(plant);
   await Promise.all([
     scheduler.worker("mac", { dims: "os=darwin", memory: 20_000 }),
@@ -69,12 +70,28 @@ async function fullFast(plant: string): Promise<string> {
     "package.json": JSON.stringify({
       name: "full",
       private: true,
-      scripts: { fast: 'echo "part=$NATIVIUM_FAST_PART os=$(uname -s)"' },
+      scripts: { fast: "sh fast.sh" },
     }),
+    "fast.sh":
+      'echo "part=$NATIVIUM_FAST_PART os=$(uname -s) workers=$NATIVIUM_JOB_WORKERS memory=$NATIVIUM_JOB_MEMORY_MB"\n',
   });
   const client = guarded(
-    [path.join(here, "cli.ts"), "fast", "full", "--checkout", "full"],
-    { cwd: repo, env: { ...scheduler.env }, stdio: ["ignore", "pipe", "pipe"] },
+    [
+      path.join(here, "cli.ts"),
+      "fast",
+      "full",
+      "--checkout",
+      "full",
+      ...(isGate ? ["--gate"] : []),
+    ],
+    {
+      cwd: repo,
+      env: {
+        ...scheduler.env,
+        ...(isGate && { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL }),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
   );
   let output = "";
   client.stdout?.on("data", (data: Buffer) => {
@@ -147,9 +164,26 @@ describe("the scheduler", () => {
       fullFast(""),
       fullFast("full-partitioned"),
     ]);
-    expect(kept, kept).toContain(`part= os=${os.type()}`);
+    expect(kept, kept).toMatch(
+      new RegExp(String.raw`part= os=${os.type()} workers=\d+ memory=\d+\n`),
+    );
     expect(kept).toMatch(/started on mac-host/);
     expect(planted).toContain("part=mac");
+  });
+
+  it("submits a fast part, gate or agent, as one job that asks for up to its ceiling of workers and their memory, at most the host has, and plans inside the part", async ({
+    expect,
+  }) => {
+    const outputs = await Promise.all([fullFast(""), fullFast("", true)]);
+    for (const output of outputs) {
+      expect(output.match(/^scheduler: job /gm), output).toHaveLength(1);
+      const given = Number(/workers=(\d+) /.exec(output)?.[1]);
+      expect(Number(/memory=(\d+)/.exec(output)?.[1])).toBe(20_000);
+      expect(given).toBeGreaterThanOrEqual(1);
+      expect(given).toBeLessThanOrEqual(
+        Math.max(2, os.availableParallelism() - 1),
+      );
+    }
   });
 
   it("runs a job with --here on a snapshot of the client's worktree in a checkout named for the worktree and the class, and the control that drops --here runs it outside any checkout", async ({

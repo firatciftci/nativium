@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { partBudget } from "#scripts/fast-plan";
+import { ceiling, need, partOf } from "#scripts/fast-plan";
 import type { Class, Head, Job, Spec, Worker } from "./ledger.ts";
 import { isOffered } from "./ledger.ts";
 import {
@@ -492,11 +492,11 @@ async function fast(argv: Array<string>): Promise<never> {
     return infra(
       `no online scheduler worker has os=${dims.os}; check the workers with node scripts/scheduler/cli.ts status`,
     );
-  const budget = partBudget(
-    worker,
+  const sized = partOf(
     part === "full" && isPlanted("full-partitioned") ? "mac" : part,
-    isGate,
   );
+  const cap = ceiling(sized, worker.cpus);
+  const wanted = need(sized, cap);
   const root = git(["rev-parse", "--show-toplevel"]);
   const checkout =
     values.checkout ??
@@ -508,7 +508,11 @@ async function fast(argv: Array<string>): Promise<never> {
     devices: [],
     checkout,
     ...(await stage(workers)),
-    memory: budget,
+    memory: Math.min(
+      wanted,
+      isGate ? worker.capacity : worker.capacity - worker.reserve,
+    ),
+    workers: cap,
     command: ["pnpm", "fast"],
     env: {
       ...((part !== "full" || isPlanted("full-partitioned")) && {

@@ -1,15 +1,20 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import os from "node:os";
 import process from "node:process";
 import { parseArgs } from "node:util";
 
+const STEP_LIMIT =
+  "a cold part on 1 worker runs past vitest's 900 s step limit (V2's full part stopped there after 187 files)";
+
 const PARTS = {
-  mac: { base: 1000, cargo: 0, check: 0, worker: 1150, wanted: 5600 },
-  linux: { base: 600, cargo: 900, check: 1500, worker: 950, wanted: 9000 },
-  full: { base: 1000, cargo: 900, check: 1500, worker: 1150, wanted: 11_400 },
+  mac: { base: 7650, worker: 245, floor: 2, why: STEP_LIMIT },
+  linux: { base: 4360, worker: 1060, floor: 2, why: STEP_LIMIT },
+  full: { base: 5200, worker: 1800, floor: 2, why: STEP_LIMIT },
 };
 
 export const HOSTS_REQUEST = 8000;
+export const TARGET = 120_000;
 
 export type Part = keyof typeof PARTS;
 
@@ -17,29 +22,94 @@ export function partOf(name: string | undefined): Part {
   return name === "mac" || name === "linux" ? name : "full";
 }
 
-export function partBudget(
-  { capacity, reserve }: { capacity: number; reserve: number },
-  part: Part,
-  isGate: boolean,
-): number {
-  if (isGate) return PARTS[part].wanted;
-  const share = reserve === 0 ? capacity / 2 : capacity - reserve;
-  return Math.floor(Math.min(PARTS[part].wanted, share));
+export function makespan(durations: Array<number>, workers: number): number {
+  const longestFirst = durations.toSorted((left, right) => right - left);
+  const loads = longestFirst.slice(0, workers);
+  for (const ms of longestFirst.slice(workers)) {
+    const least = loads.indexOf(Math.min(...loads));
+    loads[least] = (loads[least] ?? 0) + ms;
+  }
+  return Math.max(0, ...loads);
 }
 
-export function partPlan(
-  budget: number,
+export function workersFor(
   part: Part,
-  cpus: number,
-): { workers: number; cargoJobs: number } {
-  const { base, cargo, check, worker } = PARTS[part];
-  const cargoJobs = Math.max(1, Math.min(cpus, Math.floor(budget / 3000)));
-  const beside = base + check + (cargo === 0 ? 0 : cargoJobs * cargo);
-  const workers = Math.max(
-    1,
-    Math.min(cpus - 1, Math.floor((budget - beside) / worker)),
+  durations: Array<number>,
+  cores: number,
+): number {
+  const fewest = PARTS[part].floor;
+  const most = ceiling(part, cores);
+  const goal = Math.max(TARGET, ...durations);
+  const counts = Array.from(
+    { length: most - fewest },
+    (_, index) => fewest + index,
   );
-  return { workers, cargoJobs };
+  for (const workers of counts)
+    if (makespan(durations, workers) <= goal) return workers;
+  return most;
+}
+
+export function ceiling(part: Part, cores: number): number {
+  return Math.max(PARTS[part].floor, cores - 1);
+}
+
+export function need(part: Part, workers: number): number {
+  return PARTS[part].base + workers * PARTS[part].worker;
+}
+
+export function fitted(part: Part, workers: number, budget: number): number {
+  const { base, worker } = PARTS[part];
+  return Math.max(1, Math.min(workers, Math.floor((budget - base) / worker)));
+}
+
+export function granted(
+  part: Part,
+  workers: number,
+  budget: number,
+): { workers: number; note: string } {
+  const { floor, why } = PARTS[part];
+  if (workers >= floor) return { workers, note: `${workers} Vitest workers` };
+  return {
+    workers: floor,
+    note: `${floor} workers (floor) need ~${need(part, floor)} MB against a grant of ${budget} MB, since ${why}`,
+  };
+}
+
+export function cargoJobsFor(budget: number, cpus: number): number {
+  return Math.max(1, Math.min(cpus, Math.floor(budget / 3000)));
+}
+
+function plan(part: Part): { workers: number; line: string } {
+  const started = performance.now();
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    ["scripts/test-cache.ts"],
+    {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, NATIVIUM_TEST_PLAN: "1" },
+    },
+  );
+  const found = /^test cache plan: (.*)$/m.exec(stdout)?.[1];
+  if (status !== 0 || found == null) {
+    const workers = ceiling(part, os.availableParallelism());
+    const reason =
+      `${stdout}${stderr}`
+        .trim()
+        .split("\n")
+        .find((text) => /error/i.test(text)) ?? `exit ${status}`;
+    return {
+      workers,
+      line: `fast plan: ${workers} workers, ${need(part, workers)} MB, as for a cold part, since the test cache couldn't plan: ${reason.trim().slice(0, 200)}`,
+    };
+  }
+  const durations = JSON.parse(found) as Array<number>;
+  const workers = workersFor(part, durations, os.availableParallelism());
+  let work = 0;
+  for (const ms of durations) work += ms;
+  const longest = Math.max(0, ...durations);
+  const line = `fast plan: ${workers} workers, ${need(part, workers)} MB for ${durations.length} files, ${Math.round(work / 1000)} s of work, the longest ${Math.round(longest / 1000)} s, ${Math.round(makespan(durations, workers) / 1000)} s planned, planned in ${((performance.now() - started) / 1000).toFixed(1)} s`;
+  return { workers, line };
 }
 
 function refusal(): string | null {
@@ -51,22 +121,31 @@ function refusal(): string | null {
   }
 }
 
-async function plan(): Promise<void> {
-  const part = partOf(process.env.NATIVIUM_FAST_PART);
+async function runPart(part: Part): Promise<void> {
   const capacity = Number(
     process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
   );
+  const scheduled = process.env.NATIVIUM_JOB_WORKERS;
+  const local = plan(part);
+  process.stdout.write(`${local.line}\n`);
+  const planned = Math.min(
+    local.workers,
+    scheduled == null ? Infinity : Number(scheduled),
+  );
   const budget = Number(
     process.env.NATIVIUM_JOB_MEMORY_MB ??
-      partBudget({ capacity, reserve: 0 }, part, false),
+      Math.min(need(part, planned), capacity),
   );
-  const { workers, cargoJobs } = partPlan(
-    budget,
+  const { workers, note } = granted(
     part,
-    os.availableParallelism(),
+    fitted(part, planned, budget),
+    budget,
   );
+  const report = process.env.NATIVIUM_JOB_REPORT;
+  if (report != null) appendFileSync(report, `workers=${workers}\n`);
+  const cargoJobs = cargoJobsFor(budget, os.availableParallelism());
   process.stdout.write(
-    `fast: ${budget} MB for the ${part} part: ${workers} Vitest workers, ${cargoJobs} Cargo jobs\n`,
+    `fast: ${budget} MB for the ${part} part: ${note}, ${cargoJobs} Cargo jobs\n`,
   );
   const child = spawn(
     process.execPath,
@@ -80,8 +159,7 @@ async function plan(): Promise<void> {
       stdio: "inherit",
       env: {
         ...process.env,
-        NATIVIUM_TEST_WORKERS:
-          process.env.NATIVIUM_TEST_WORKERS ?? String(workers),
+        NATIVIUM_TEST_WORKERS: String(workers),
         CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? String(cargoJobs),
       },
     },
@@ -93,7 +171,7 @@ async function plan(): Promise<void> {
 
 if (import.meta.main) {
   const refused = refusal();
-  if (refused == null) await plan();
+  if (refused == null) await runPart(partOf(process.env.NATIVIUM_FAST_PART));
   else {
     process.stderr.write(
       `${refused}\nusage: node scripts/fast-plan.ts, with the part in NATIVIUM_FAST_PART (mac, linux, or full) and the budget in NATIVIUM_JOB_MEMORY_MB\n`,

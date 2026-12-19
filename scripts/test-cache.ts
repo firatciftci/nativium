@@ -138,7 +138,8 @@ const writable =
     : process.env.NATIVIUM_TEST_OUTPUTS?.split(path.delimiter)) ??
   outputsOf(root, storeRoot);
 process.env.NATIVIUM_TEST_OUTPUTS = writable.join(path.delimiter);
-if (process.env[SANDBOX] == null) {
+const isPlan = process.env.NATIVIUM_TEST_PLAN != null;
+if (!isPlan && process.env[SANDBOX] == null) {
   const { command, args } = sandboxed(writable, process.execPath, [
     ...process.execArgv,
     ...process.argv.slice(1),
@@ -340,10 +341,16 @@ for (const specification of specifications) {
     hits.set(file, hit.ms);
     continue;
   }
-  expected.set(file, ms ?? 5000);
+  expected.set(file, store.wall(file) ?? ms ?? 5000);
   const reason =
     why ?? (ms == null ? "no result yet" : "no recorded fingerprints");
   reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+}
+if (isPlan) {
+  process.stdout.write(
+    `test cache plan: ${JSON.stringify([...expected.values()])}\n`,
+  );
+  process.exit(0);
 }
 const share = process.env.NATIVIUM_TEST_AUDIT;
 const audited =
@@ -374,6 +381,7 @@ const result =
     ? await vitest.runTestSpecifications(selected)
     : { testModules: [], unhandledErrors: [] };
 const passed = new Map<string, number>();
+const walls = new Map<string, number>();
 const failed = new Set<string>();
 const modules = new Map<string, TestModule>();
 const skipped: Array<string> = [];
@@ -381,6 +389,15 @@ for (const testModule of result.testModules) {
   const file = relative(testModule.moduleId) ?? testModule.moduleId;
   const state = testModule.state();
   modules.set(file, testModule);
+  const diagnostic = testModule.diagnostic();
+  walls.set(
+    file,
+    diagnostic.environmentSetupDuration +
+      diagnostic.prepareDuration +
+      diagnostic.collectDuration +
+      diagnostic.setupDuration +
+      diagnostic.duration,
+  );
   if (state === "passed")
     passed.set(file, Math.round(testModule.diagnostic().duration));
   else if (state === "skipped") skipped.push(file);
@@ -460,6 +477,7 @@ try {
       if (keys != null && store.record(file, [...global, ...keys], ms)) count++;
     }
   }
+  for (const [file, ms] of walls) store.recordWall(file, ms);
   for (const file of audited) {
     if (failed.has(file)) disagreements.push(file);
     else store.markAudited(file);
