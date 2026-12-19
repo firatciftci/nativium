@@ -18,9 +18,10 @@ export function fastBudget(
   requested: number,
   part: keyof typeof PARTS,
   isGate: boolean,
+  reserve = 0,
 ): { workers: number; budget: number } {
   const { beside, worker } = PARTS[part];
-  const share = isGate ? capacity : capacity / 2;
+  const share = isGate ? capacity - reserve : capacity / 2;
   const fitting = Math.floor((share - beside) / worker);
   const workers = Math.max(1, Math.min(requested, fitting));
   return { workers, budget: beside + workers * worker };

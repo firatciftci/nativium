@@ -1,0 +1,366 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { fastBudget } from "#scripts/budget";
+import type { Class, Job, Spec, Worker } from "./ledger.ts";
+import {
+  call,
+  CLIENT_HEARTBEAT,
+  INFRASTRUCTURE,
+  isPlanted,
+  OUTAGE,
+  scale,
+  seconds,
+  settings,
+} from "./shared.ts";
+
+type Status = {
+  workers: Array<Worker & { online: boolean }>;
+  jobs: Array<Job & { why: string | null }>;
+  recent: Array<Job>;
+};
+
+const SSH =
+  "ssh -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4";
+const COORDINATOR_CHECK =
+  "check launchctl print gui/$(id -u)/dev.nativium.scheduler";
+
+function infra(text: string): never {
+  process.stderr.write(`infrastructure failure: ${text}\n`);
+  process.exit(INFRASTRUCTURE);
+}
+
+function reason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function status(): Promise<Status> {
+  try {
+    const response = await call("/status", { timeout: seconds(20) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return (await response.json()) as Status;
+  } catch (error) {
+    return infra(
+      `the scheduler coordinator at ${settings().url} doesn't answer (${reason(error)}); ${COORDINATOR_CHECK}`,
+    );
+  }
+}
+
+function candidates(
+  { workers }: Status,
+  dims: Record<string, string>,
+): Array<Worker> {
+  return workers.filter(
+    (worker) =>
+      worker.online &&
+      Object.entries(dims).every(([key, value]) => worker.dims[key] === value),
+  );
+}
+
+function git(args: Array<string>, env: Record<string, string> = {}): string {
+  return execFileSync("git", args, {
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+function snapshot(): string {
+  const index = path.join(
+    os.tmpdir(),
+    `scheduler-index-${process.pid}-${Date.now()}`,
+  );
+  try {
+    execFileSync("cp", [git(["rev-parse", "--git-path", "index"]), index]);
+    git(["add", "-A"], { GIT_INDEX_FILE: index });
+    const tree = git(["write-tree"], { GIT_INDEX_FILE: index });
+    return git(["commit-tree", tree, "-p", "HEAD", "-m", "scheduler snapshot"]);
+  } finally {
+    rmSync(index, { force: true });
+  }
+}
+
+async function push(worker: Worker, commit: string): Promise<string | null> {
+  let failure = "";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      git(
+        [
+          "push",
+          "-q",
+          "-f",
+          worker.remote,
+          `${commit}:refs/snapshots/${commit}`,
+        ],
+        { GIT_SSH_COMMAND: SSH },
+      );
+      return null;
+    } catch (error) {
+      failure = reason(error).split("\n").slice(-2).join(" ");
+      await delay(seconds(2));
+    }
+  }
+  return `${worker.host}: ${failure}`;
+}
+
+async function stage(
+  workers: Array<Worker>,
+): Promise<{ commit: string; tree: string; staged: Array<string> }> {
+  const commit = snapshot();
+  const tree = git(["show", "-s", "--format=%T", commit]);
+  const staged: Array<string> = [];
+  const failures: Array<string> = [];
+  for (const worker of workers) {
+    const failure = await push(worker, commit);
+    if (failure == null) staged.push(worker.host);
+    else failures.push(failure);
+  }
+  if (staged.length === 0)
+    infra(
+      `pushing the snapshot ${commit.slice(0, 12)} failed on every matching host (${failures.join("; ") || "no online worker matches"}); check ssh to them and their disks`,
+    );
+  return { commit, tree, staged };
+}
+
+type Request = Omit<Spec, "limit"> & { limit?: number };
+
+async function submit(spec: Request): Promise<number> {
+  try {
+    const response = await call("/jobs", {
+      body: {
+        ...spec,
+        credential: process.env.NATIVIUM_SCHEDULER_GATE_CREDENTIAL,
+      },
+      timeout: seconds(20),
+    });
+    const body = (await response.json()) as { id?: number; error?: string };
+    if (body.error?.startsWith("infrastructure failure: ") === true)
+      return infra(body.error.slice("infrastructure failure: ".length));
+    if (body.id == null)
+      throw new Error(body.error ?? `HTTP ${response.status}`);
+    return body.id;
+  } catch (error) {
+    return infra(
+      `submitting to the scheduler coordinator at ${settings().url} failed (${reason(error)}); ${COORDINATOR_CHECK}`,
+    );
+  }
+}
+
+async function heartbeat(id: number, isRelease = false): Promise<void> {
+  try {
+    await call(`/jobs/${id}/client${isRelease ? "?release=1" : ""}`, {
+      method: "POST",
+      timeout: seconds(isRelease ? 5 : 20),
+    });
+  } catch {}
+}
+
+async function chunk(
+  id: number,
+  offset: number,
+): Promise<{ bytes: Uint8Array; exit: number | null }> {
+  const response = await call(`/jobs/${id}/log?offset=${offset}`, {
+    timeout: seconds(40),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const exit = response.headers.get("x-exit");
+  return {
+    bytes: new Uint8Array(await response.arrayBuffer()),
+    exit: exit == null ? null : Number(exit),
+  };
+}
+
+async function follow(id: number): Promise<number> {
+  let offset = 0;
+  let contact = Date.now();
+  for (;;) {
+    try {
+      const { bytes, exit } = await chunk(id, offset);
+      contact = Date.now();
+      process.stdout.write(bytes);
+      offset += bytes.length;
+      if (exit != null) return exit;
+    } catch (error) {
+      if (Date.now() - contact > OUTAGE)
+        return infra(
+          `lost the scheduler coordinator at ${settings().url} for ${Math.round(OUTAGE / 1000 / scale)} s while following job ${id} (${reason(error)}); the job stops once its client lease lapses; ${COORDINATOR_CHECK}`,
+        );
+      if (isPlanted("follow-offset")) offset = 0;
+      await delay(Math.max(10, seconds(1)));
+    }
+  }
+}
+
+async function run(spec: Request): Promise<never> {
+  const id = await submit(spec);
+  process.stderr.write(`scheduler: job ${id} (${spec.class} ${spec.label})\n`);
+  const timer = setInterval(() => void heartbeat(id), CLIENT_HEARTBEAT);
+  for (const [signal, number] of [
+    ["SIGINT", 2],
+    ["SIGTERM", 15],
+    ["SIGHUP", 1],
+  ] as const)
+    process.on(signal, () => {
+      clearInterval(timer);
+      void heartbeat(id, true).finally(() => process.exit(128 + number));
+    });
+  const exit = await follow(id);
+  clearInterval(timer);
+  process.exit(exit);
+}
+
+function pairs(list: Array<string> | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  const items = list ?? [];
+  for (const pair of items) {
+    const at = pair.indexOf("=");
+    if (at <= 0) throw new TypeError(`expected KEY=VALUE, got ${pair}`);
+    result[pair.slice(0, at)] = pair.slice(at + 1);
+  }
+  return result;
+}
+
+async function runCommand(argv: Array<string>): Promise<never> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      class: { type: "string", default: "fast" },
+      dim: { type: "string", multiple: true },
+      checkout: { type: "string" },
+      mem: { type: "string", default: "0" },
+      wait: { type: "string", default: process.env.NATIVIUM_WAIT ?? "1800" },
+      env: { type: "string", multiple: true },
+      nice: { type: "string", default: "0" },
+      label: { type: "string" },
+      toolchain: { type: "string", multiple: true },
+      limit: { type: "string" },
+    },
+  });
+  const dims = pairs(values.dim);
+  const staging =
+    values.checkout == null
+      ? { commit: null, tree: null, staged: null }
+      : await stage(candidates(await status(), dims));
+  return run({
+    label: values.label ?? positionals.join(" "),
+    class: values.class as Class,
+    dims,
+    checkout: values.checkout ?? null,
+    ...staging,
+    memory: Number(values.mem),
+    command: positionals,
+    env: pairs(values.env),
+    nice: Number(values.nice),
+    wait: Number(values.wait),
+    toolchain: pairs(values.toolchain),
+    ...(values.limit != null && { limit: Number(values.limit) }),
+  });
+}
+
+async function fast(argv: Array<string>): Promise<never> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      gate: {
+        type: "boolean",
+        default: process.env.NATIVIUM_FAST_GATE === "1",
+      },
+      checkout: { type: "string" },
+    },
+  });
+  const [part] = positionals;
+  if (part !== "mac" && part !== "linux")
+    throw new TypeError("usage: cli.ts fast mac|linux [--gate]");
+  const isGate = values.gate;
+  const dims = { os: part === "mac" ? "darwin" : "linux" };
+  const workers = candidates(await status(), dims);
+  const [worker] = workers;
+  if (worker == null)
+    return infra(
+      `no online scheduler worker has os=${dims.os}; check the workers with node scripts/scheduler/cli.ts status`,
+    );
+  const fallback = part === "mac" ? 4 : 8;
+  const agent = fastBudget(worker.capacity, fallback, part, false);
+  const { workers: count, budget } = fastBudget(
+    worker.capacity,
+    Number(
+      process.env.NATIVIUM_TEST_WORKERS ??
+        (isGate ? worker.cpus - 1 : fallback),
+    ),
+    part,
+    isGate,
+    agent.budget,
+  );
+  const root = git(["rev-parse", "--show-toplevel"]);
+  const checkout =
+    values.checkout ??
+    (isGate ? `gate${process.env.GATE_ID ?? ""}` : path.basename(root));
+  return run({
+    label: `fast ${part} ${checkout}`,
+    class: isGate ? "gate" : "fast",
+    dims,
+    checkout,
+    ...(await stage(workers)),
+    memory: budget,
+    command: ["pnpm", "fast"],
+    env: {
+      NATIVIUM_FAST_PART: part,
+      NATIVIUM_TEST_WORKERS: String(count),
+      ...(isGate && { NATIVIUM_FAST_GATE: "1" }),
+    },
+    nice: isGate ? 0 : 10,
+    wait: Number(process.env.NATIVIUM_WAIT ?? 1800),
+    toolchain: {},
+  });
+}
+
+function line(text: string): void {
+  process.stdout.write(`${text}\n`);
+}
+
+async function show(): Promise<void> {
+  const { workers, jobs, recent } = await status();
+  for (const worker of workers) {
+    const dims = Object.entries(worker.dims)
+      .map(([key, value]) => `${key}=${value}`)
+      .join(" ");
+    line(
+      `worker ${worker.name} on ${worker.host}: ${worker.online ? "online" : "offline"}, ${dims}, ${worker.slots} slots, ${worker.capacity} MB, memory level ${worker.level}`,
+    );
+  }
+  for (const job of jobs)
+    line(
+      `job ${job.id} ${job.state} ${job.class} ${job.label}${job.worker == null ? "" : ` on ${job.worker}`}, attempt ${job.attempt}, ${job.memory} MB${job.why == null ? "" : `: ${job.why}`}`,
+    );
+  for (const job of recent)
+    line(`job ${job.id} done ${job.class} ${job.label}: exit ${job.exit}`);
+}
+
+const [command, ...rest] = process.argv.slice(2);
+switch (command) {
+  case "run": {
+    await runCommand(rest);
+    break;
+  }
+  case "fast": {
+    await fast(rest);
+    break;
+  }
+  case "status": {
+    await show();
+    break;
+  }
+  default: {
+    process.stderr.write(
+      "usage: node scripts/scheduler/cli.ts run [--class gate|fast|device|background] [--dim k=v] [--checkout name] [--mem MB] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux [--gate]\n       node scripts/scheduler/cli.ts status\n",
+    );
+    process.exitCode = 2;
+  }
+}

@@ -1,0 +1,562 @@
+import { Buffer } from "node:buffer";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs, promisify } from "node:util";
+import { heavyCapacity } from "#scripts/budget";
+import type { Job } from "./ledger.ts";
+import {
+  call,
+  HEARTBEAT,
+  isPlanted,
+  scale,
+  seconds,
+  settings,
+} from "./shared.ts";
+
+type Local = {
+  id: number;
+  attempt: number;
+  dir: string;
+  pid: number;
+  unit: string;
+  offset: number;
+  isStopping: boolean;
+  isFenced: boolean;
+  isTimedOut: boolean;
+  isCleaned: boolean;
+  exit: number | null;
+  started: number;
+  limit: number;
+  label: string;
+};
+
+const home = os.homedir();
+const { values } = parseArgs({
+  options: {
+    name: { type: "string", default: os.hostname() },
+    host: { type: "string", default: os.hostname() },
+    dims: { type: "string", default: `os=${process.platform}` },
+    slots: { type: "string", default: "3" },
+    root: {
+      type: "string",
+      default: path.join(home, ".cache", "nativium", "scheduler-worker"),
+    },
+    checkouts: {
+      type: "string",
+      default: path.join(home, "nativium", "checkouts"),
+    },
+    mirror: {
+      type: "string",
+      default: path.join(home, "nativium", "mirror.git"),
+    },
+    remote: { type: "string" },
+    profile: {
+      type: "string",
+      default: path.join(home, ".local", "share", "nativium", "env.sh"),
+    },
+    "toolchain-extra": { type: "string", default: "" },
+    supervisor: {
+      type: "string",
+      default: process.platform === "linux" ? "systemd" : "group",
+    },
+  },
+});
+const { name, host } = values;
+const dims = Object.fromEntries(
+  values.dims
+    .split(",")
+    .filter(Boolean)
+    .map((pair) => pair.split("=", 2) as [string, string]),
+);
+const slots = Number(values.slots);
+const jobs = path.join(values.root, "jobs");
+const pidFile = path.join(values.root, "worker.pid");
+const RESTART_GRACE = seconds(30);
+const isSystemd = values.supervisor === "systemd";
+const UPLOAD = 256 * 1024;
+const STOP_GRACE = seconds(20);
+const locals = new Map<string, Local>();
+const link = { contact: Date.now(), isConnected: false };
+const machine: { toolchain: Record<string, string> } = { toolchain: {} };
+const run = promisify(execFile);
+const PROBES = {
+  node: "node --version",
+  rust: "rustc --version",
+  xcode: String.raw`xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' '`,
+  runtimes: String.raw`xcrun simctl list runtimes 2>/dev/null | awk '/^iOS/ { print $2 }' | tr '\n' ' '`,
+};
+
+function listing(dir: string, depth: number): Array<string> {
+  if (!existsSync(dir)) return [];
+  const names = readdirSync(dir).toSorted((a, b) => a.localeCompare(b));
+  if (depth === 1) return names;
+  return names.flatMap((name) =>
+    listing(path.join(dir, name), depth - 1).map((rest) => `${name}/${rest}`),
+  );
+}
+
+async function probe(): Promise<void> {
+  const sdk = [
+    process.env.ANDROID_HOME,
+    path.join(home, "Library", "Android", "sdk"),
+    path.join(home, ".local", "share", "nativium", "android-sdk"),
+  ].find((dir) => dir != null && existsSync(dir));
+  const found: Record<string, string> = {};
+  if (sdk != null) {
+    found.ndk = listing(path.join(sdk, "ndk"), 1).join(" ");
+    found.images = listing(path.join(sdk, "system-images"), 3).join(" ");
+  }
+  for (const [key, command] of Object.entries(PROBES)) {
+    try {
+      const { stdout } = await run(
+        "/bin/sh",
+        [
+          "-c",
+          `[ -f ${quote(values.profile)} ] && . ${quote(values.profile)}; ${command}`,
+        ],
+        { timeout: 30_000 },
+      );
+      found[key] = stdout.trim();
+    } catch {}
+  }
+  const extra = values["toolchain-extra"].split(",");
+  for (const pair of extra) {
+    const [key = "", value = ""] = pair.split("=", 2);
+    if (key !== "") found[key] = value;
+  }
+  machine.toolchain = Object.fromEntries(
+    Object.entries(found).filter(([, value]) => value !== ""),
+  );
+}
+
+function quote(text: string): string {
+  return `'${text.replaceAll("'", String.raw`'\''`)}'`;
+}
+
+function level(): number {
+  if (process.platform !== "darwin") return 100;
+  try {
+    return Number(
+      execFileSync("sysctl", ["-n", "kern.memorystatus_level"], {
+        encoding: "utf8",
+      }),
+    );
+  } catch {
+    return 100;
+  }
+}
+
+function checkoutLines(
+  job: Job,
+  checkout: string,
+  commit: string,
+): Array<string> {
+  const dir = path.join(values.checkouts, checkout);
+  return [
+    `mkdir -p ${quote(values.checkouts)}`,
+    `[ -d ${quote(path.join(dir, ".git"))} ] || git init -q ${quote(dir)} || infra "creating the checkout ${dir} on ${host} failed; check the disk there (df -h)"`,
+    `cd ${quote(dir)} || infra "no checkout at ${dir} on ${host}"`,
+    `git fetch -q ${quote(values.mirror)} refs/snapshots/${commit} && git checkout -qf ${commit} && git clean -fdq || infra "checking out ${commit} in ${dir} on ${host} failed for job ${job.id}; check the disk there (df -h) and that the client pushed the snapshot"`,
+    `[ ! -f package.json ] || pnpm install --frozen-lockfile > /dev/null || exit $?`,
+  ];
+}
+
+function treeLines(job: Job): Array<string> {
+  if (job.tree == null) return [];
+  const check = isPlanted("tree-check")
+    ? []
+    : [
+        `[ "$tree" = ${job.tree} ] || infra "the checkout on ${host} has tree $tree, not the requested ${job.tree}"`,
+      ];
+  return [
+    'index=$(mktemp) && cp "$(git rev-parse --git-path index)" "$index" && tree=$(GIT_INDEX_FILE=$index git add -A && GIT_INDEX_FILE=$index git write-tree) && rm -f "$index"',
+    ...check,
+    `echo "scheduler: tested tree $tree on ${host}"`,
+  ];
+}
+
+function script(job: Job, dir: string): string {
+  const lines = [
+    `[ -f ${quote(values.profile)} ] && . ${quote(values.profile)}`,
+    `infra() { echo "infrastructure failure: $1"; exit 75; }`,
+  ];
+  if (job.checkout != null && job.commit != null)
+    lines.push(...checkoutLines(job, job.checkout, job.commit));
+  lines.push(...treeLines(job));
+  const environment = {
+    ...job.env,
+    NATIVIUM_RUN: `job-${job.id}`,
+    NATIVIUM_JOB_CLEANUP: path.join(dir, "cleanup"),
+  };
+  for (const [key, value] of Object.entries(environment))
+    lines.push(`export ${key}=${quote(value)}`);
+  const nice = job.nice > 0 ? `nice -n ${job.nice} ` : "";
+  const command = job.command.map((part) => quote(part)).join(" ");
+  lines.push(`exec ${nice}${command}`);
+  return `${lines.join("\n")}\n`;
+}
+
+function launcher(): string {
+  const pause = Math.max(0.05, scale);
+  const misses = isPlanted("no-restart-grace")
+    ? 0
+    : Math.ceil(RESTART_GRACE / 1000 / pause);
+  const watch = isPlanted("unbound")
+    ? ""
+    : `  if kill -0 "$(cat ${quote(pidFile)} 2>/dev/null)" 2>/dev/null; then missed=0; else missed=$((missed + 1)); [ $missed -gt ${misses} ] && kill -KILL 0; fi\n`;
+  return `sh run.sh &\njob=$!\nmissed=0\nwhile kill -0 $job 2>/dev/null; do\n${watch}  sleep ${pause}\ndone\nwait $job\necho $? > exit.tmp && mv exit.tmp exit\n`;
+}
+
+function baseEnvironment(): Record<string, string> {
+  const kept: Record<string, string> = {};
+  for (const key of ["HOME", "USER", "LOGNAME", "SHELL", "LANG", "PATH"]) {
+    const value = process.env[key];
+    if (value != null) kept[key] = value;
+  }
+  return kept;
+}
+
+function launch(dir: string, unit: string): number {
+  const log = path.join(dir, "log");
+  if (isSystemd) {
+    const setenv = Object.entries(baseEnvironment()).map(
+      ([variable, value]) => `--setenv=${variable}=${value}`,
+    );
+    execFileSync("systemd-run", [
+      "--user",
+      "--collect",
+      "--quiet",
+      `--unit=${unit}`,
+      `--property=KillMode=${isPlanted("process-tree") ? "process" : "control-group"}`,
+      `--property=TimeoutStopSec=${STOP_GRACE}ms`,
+      `--property=StandardOutput=append:${log}`,
+      `--property=StandardError=append:${log}`,
+      `--working-directory=${dir}`,
+      ...setenv,
+      "/bin/sh",
+      "launch.sh",
+    ]);
+    return 0;
+  }
+  const fd = openSync(log, "a");
+  const child = spawn("/bin/sh", ["launch.sh"], {
+    cwd: dir,
+    detached: true,
+    stdio: ["ignore", fd, fd],
+    env: baseEnvironment(),
+  });
+  closeSync(fd);
+  child.on("error", () => {});
+  child.unref();
+  return child.pid ?? 0;
+}
+
+function start(job: Job): void {
+  const key = `${job.id}-${job.attempt}`;
+  const dir = path.join(jobs, key);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "run.sh"), script(job, dir));
+  writeFileSync(path.join(dir, "launch.sh"), launcher());
+  writeFileSync(path.join(dir, "log"), "");
+  const unit = `nativium-job-${key}`;
+  const local: Local = {
+    id: job.id,
+    attempt: job.attempt,
+    dir,
+    pid: launch(dir, unit),
+    unit,
+    offset: 0,
+    isStopping: false,
+    isFenced: false,
+    isTimedOut: false,
+    isCleaned: false,
+    exit: null,
+    started: Date.now(),
+    limit: job.limit,
+    label: job.class,
+  };
+  writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
+  locals.set(key, local);
+}
+
+function didSignal(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function didSignalTree(local: Local, signal: NodeJS.Signals | 0): boolean {
+  return didSignal(isPlanted("process-tree") ? local.pid : -local.pid, signal);
+}
+
+function isUnitActive(unit: string): boolean {
+  try {
+    const state = execFileSync(
+      "systemctl",
+      ["--user", "show", "--property=ActiveState", "--value", unit],
+      { encoding: "utf8" },
+    ).trim();
+    return ["active", "activating", "deactivating", "reloading"].includes(
+      state,
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isTreeAlive(local: Local): boolean {
+  if (!isSystemd && local.isStopping && isPlanted("early-release"))
+    return didSignal(local.pid, 0);
+  return isSystemd ? isUnitActive(local.unit) : didSignalTree(local, 0);
+}
+
+function stop(local: Local): void {
+  if (local.isStopping) return;
+  local.isStopping = true;
+  if (isSystemd) {
+    spawn("systemctl", ["--user", "stop", local.unit], { stdio: "ignore" }).on(
+      "error",
+      () => {},
+    );
+    return;
+  }
+  didSignalTree(local, "SIGTERM");
+  setTimeout(didSignalTree, STOP_GRACE, local, "SIGKILL").unref();
+}
+
+function hasEnded(local: Local): boolean {
+  if (local.exit != null) return true;
+  const exitFile = path.join(local.dir, "exit");
+  if (!isSystemd && existsSync(exitFile)) didSignalTree(local, "SIGKILL");
+  if (isTreeAlive(local)) return false;
+  if (local.isTimedOut) {
+    local.exit = 124;
+    return true;
+  }
+  if (existsSync(exitFile)) {
+    local.exit = Number(readFileSync(exitFile, "utf8").trim());
+    return true;
+  }
+  local.exit = local.isStopping ? 143 : 75;
+  if (!local.isStopping)
+    append(
+      local,
+      `\ninfrastructure failure: job ${local.id}'s processes on ${host} ended without an exit code: its worker stopped or restarted, or something outside the scheduler stopped them\n`,
+    );
+  return true;
+}
+
+function forget(local: Local): void {
+  locals.delete(`${local.id}-${local.attempt}`);
+  rmSync(local.dir, { recursive: true, force: true });
+}
+
+function restore(): void {
+  mkdirSync(jobs, { recursive: true });
+  for (const key of readdirSync(jobs)) {
+    try {
+      const local = JSON.parse(
+        readFileSync(path.join(jobs, key, "local.json"), "utf8"),
+      ) as Local;
+      locals.set(key, { ...local, offset: 0, isStopping: false });
+    } catch {
+      rmSync(path.join(jobs, key), { recursive: true, force: true });
+    }
+  }
+}
+
+function query(local: Local, extra = ""): string {
+  return `worker=${encodeURIComponent(name)}&attempt=${local.attempt}${extra}`;
+}
+
+function chunk(log: string, offset: number, length: number): Uint8Array {
+  const buffer = Buffer.alloc(Math.min(length - offset, UPLOAD));
+  const fd = openSync(log, "r");
+  readSync(fd, buffer, 0, buffer.length, offset);
+  closeSync(fd);
+  return new Uint8Array(buffer);
+}
+
+function append(local: Local, text: string): void {
+  writeFileSync(path.join(local.dir, "log"), text, { flag: "a" });
+}
+
+function enforceLimit(local: Local): void {
+  if (
+    local.isStopping ||
+    isPlanted("run-limit") ||
+    Date.now() - local.started <= seconds(local.limit)
+  )
+    return;
+  append(
+    local,
+    `\nscheduler: timed out after ${local.limit} s, the ${local.label} class's run limit; stopping job ${local.id}\n`,
+  );
+  local.isTimedOut = true;
+  stop(local);
+}
+
+async function cleanUp(local: Local): Promise<void> {
+  local.isCleaned = true;
+  const file = path.join(local.dir, "cleanup");
+  if (isPlanted("cleanup") || !existsSync(file)) return;
+  const commands = readFileSync(file, "utf8").split("\n").filter(Boolean);
+  for (const command of commands) {
+    try {
+      await run("/bin/sh", ["-c", command], {
+        timeout: seconds(60),
+        env: baseEnvironment(),
+      });
+      append(local, `scheduler: cleaned up: ${command}\n`);
+    } catch (error) {
+      append(
+        local,
+        `scheduler: infrastructure failure: cleaning up \`${command}\` on ${host} failed (${error instanceof Error ? error.message.split("\n", 1)[0] : String(error)}); clean it up by hand\n`,
+      );
+    }
+  }
+}
+
+async function upload(local: Local): Promise<void> {
+  enforceLimit(local);
+  const isDone = hasEnded(local);
+  if (isDone && !local.isCleaned) await cleanUp(local);
+  if (local.isFenced) {
+    if (isDone) forget(local);
+    return;
+  }
+  const log = path.join(local.dir, "log");
+  const { size } = statSync(log);
+  if (!isDone && local.offset >= size) return;
+  const response =
+    local.offset < size
+      ? await call(
+          `/jobs/${local.id}/output?${query(local, `&offset=${local.offset}`)}`,
+          { body: chunk(log, local.offset, size), timeout: seconds(30) },
+        )
+      : await call(`/jobs/${local.id}/exit?${query(local)}`, {
+          body: { exit: local.exit, size },
+          timeout: seconds(30),
+        });
+  link.contact = Date.now();
+  if (response.status === 410) {
+    stop(local);
+    local.isFenced = true;
+    return;
+  }
+  const { uploaded } = (await response.json()) as { uploaded?: number };
+  if (uploaded != null) local.offset = uploaded;
+  else if (response.ok) forget(local);
+}
+
+async function uploads(): Promise<void> {
+  for (;;) {
+    for (const local of locals.values()) {
+      try {
+        await upload(local);
+      } catch {}
+    }
+    await delay(Math.max(10, seconds(0.5)));
+  }
+}
+
+async function pollOnce(): Promise<void> {
+  const active = [...locals.values()].filter((local) => !local.isFenced);
+  const response = await call("/poll", {
+    body: {
+      name,
+      host,
+      remote: values.remote ?? `${host}:${path.relative(home, values.mirror)}`,
+      cpus: os.availableParallelism(),
+      dims,
+      toolchain: machine.toolchain,
+      slots,
+      capacity: heavyCapacity(),
+      level: level(),
+      running: active.map(({ id, attempt }) => ({ id, attempt })),
+      accepting: active.length < slots,
+    },
+    timeout: HEARTBEAT + seconds(20),
+  });
+  if (!response.ok) throw new Error(`poll: HTTP ${response.status}`);
+  if (!link.isConnected) console.warn(`worker: connected to ${settings().url}`);
+  link.isConnected = true;
+  link.contact = Date.now();
+  const { stop: stops, run } = (await response.json()) as {
+    stop: Array<{ id: number; attempt: number }>;
+    run: Array<Job>;
+  };
+  for (const { id, attempt } of stops) {
+    const local = locals.get(`${id}-${attempt}`);
+    if (local != null) stop(local);
+  }
+  for (const job of run) start(job);
+}
+
+async function polls(): Promise<void> {
+  for (;;) {
+    try {
+      await pollOnce();
+    } catch {
+      await delay(Math.max(10, seconds(2)));
+    }
+  }
+}
+
+function pruneSnapshots(): void {
+  try {
+    if (!existsSync(values.mirror))
+      execFileSync("git", ["init", "-q", "--bare", values.mirror]);
+    const listed = execFileSync(
+      "git",
+      [
+        "-C",
+        values.mirror,
+        "for-each-ref",
+        "--format=%(refname) %(committerdate:unix)",
+        "refs/snapshots",
+      ],
+      { encoding: "utf8" },
+    );
+    const old = listed
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.split(" "))
+      .filter(([, time]) => Date.now() / 1000 - Number(time) > 2 * 86_400)
+      .map(([ref]) => `delete ${ref}\n`)
+      .join("");
+    if (old !== "")
+      execFileSync("git", ["-C", values.mirror, "update-ref", "--stdin"], {
+        input: old,
+      });
+  } catch {}
+}
+
+restore();
+writeFileSync(pidFile, String(process.pid));
+pruneSnapshots();
+await probe();
+setInterval(() => void probe(), 600_000).unref();
+setInterval(pruneSnapshots, 3_600_000).unref();
+console.warn(
+  `scheduler worker ${name} on ${host} (${values.dims}, ${slots} slots, ${values.supervisor})`,
+);
+await Promise.all([polls(), uploads()]);

@@ -44,6 +44,7 @@ const TRACKS = new Set([
   "perf",
   "platform",
   "release",
+  "scheduler",
   "ui",
   "wasm",
   "webapi",

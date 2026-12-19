@@ -1537,3 +1537,8 @@
   kind: environment guard
   reason: A fixture file written into a temporary project, so the test can check that a fast part fails when a whole test file skips. It skips nothing in the repo's own suite.
   track: devx
+- file: scripts/scheduler.test.ts
+  match: it.runIf(hasSystemd)(
+  kind: environment guard
+  reason: The systemd supervisor test needs systemd-run --user, which only the Linux host that runs the linux fast part has; the group supervisor tests run everywhere.
+  track: scheduler

@@ -1,0 +1,67 @@
+import { readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+
+export const INFRASTRUCTURE = 75;
+export const scale = Number(process.env.NATIVIUM_SCHEDULER_SCALE ?? 1);
+export const seconds = (count: number): number => count * 1000 * scale;
+export const HEARTBEAT = seconds(10);
+export const OUTAGE = seconds(600);
+export const WORKER_TTL = seconds(120);
+export const CLIENT_HEARTBEAT = seconds(5);
+export const CLIENT_TTL = seconds(30);
+export const AGING = seconds(600);
+export const REPORT_EVERY = seconds(30);
+export const GATE_CREDENTIAL = path.join(
+  os.homedir(),
+  ".config",
+  "nativium",
+  "scheduler-gate",
+);
+export const SETTINGS = path.join(
+  os.homedir(),
+  ".config",
+  "nativium",
+  "scheduler.json",
+);
+
+export function isPlanted(name: string): boolean {
+  return (process.env.NATIVIUM_SCHEDULER_PLANT ?? "").split(",").includes(name);
+}
+
+export function settings(): { url: string; token: string } {
+  const { NATIVIUM_SCHEDULER_URL: url, NATIVIUM_SCHEDULER_TOKEN: token } =
+    process.env;
+  if (url != null && token != null) return { url, token };
+  try {
+    return JSON.parse(readFileSync(SETTINGS, "utf8")) as {
+      url: string;
+      token: string;
+    };
+  } catch {
+    throw new Error(
+      `infrastructure failure: no scheduler settings in ${SETTINGS}; install them with node scripts/scheduler/install.ts`,
+    );
+  }
+}
+
+export async function call(
+  route: string,
+  init: { method?: string; body?: unknown; timeout: number },
+): Promise<Response> {
+  const { url, token } = settings();
+  const isRaw = init.body instanceof Uint8Array;
+  let body: BodyInit | null = null;
+  if (isRaw) body = init.body as Uint8Array<ArrayBuffer>;
+  else if (init.body != null) body = JSON.stringify(init.body);
+  return fetch(new URL(route, url), {
+    method: init.method ?? (init.body == null ? "GET" : "POST"),
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": isRaw ? "application/octet-stream" : "application/json",
+    },
+    body,
+    signal: AbortSignal.timeout(init.timeout),
+  });
+}
