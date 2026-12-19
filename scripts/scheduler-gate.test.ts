@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import {
   cluster,
@@ -10,6 +9,7 @@ import {
   didHappen,
   here,
   order,
+  placed,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -43,7 +43,9 @@ function pickedOnKarger(plant: string): {
   ) as { order: Array<number>; picked: number | null };
 }
 
-async function besideGate(plant: string): Promise<string> {
+async function besideGate(
+  plant: string,
+): Promise<{ running: number; early: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { memory: 10_000 });
   const file = path.join(scheduler.root, "order");
@@ -71,12 +73,17 @@ async function besideGate(plant: string): Promise<string> {
   ];
   const first = scheduler.run(job);
   const second = scheduler.run(job);
-  await didHappen(() => existsSync(file), 2500);
-  await delay(500);
-  const early = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const running = await placed(scheduler, [first, second]);
+  const read = (): string =>
+    existsSync(file) ? readFileSync(file, "utf8") : "";
+  await didHappen(
+    () => read().split("\n").filter(Boolean).length === running,
+    10_000,
+  );
+  const early = read();
   await Promise.all([gate.done, first.done, second.done]);
   scheduler.stop();
-  return early;
+  return { running, early };
 }
 
 function readOrEmpty(file: string): string {
@@ -154,8 +161,8 @@ describe("the scheduler", () => {
   it("starts one agent fast job beside a running gate and holds the next, and the control without the reserve holds both", async ({
     expect,
   }) => {
-    expect(await besideGate("")).toBe("started\n");
-    expect(await besideGate("no-reserve")).toBe("");
+    expect(await besideGate("")).toEqual({ running: 1, early: "started\n" });
+    expect(await besideGate("no-reserve")).toEqual({ running: 0, early: "" });
   });
 
   it("keeps a gate job above device jobs aged past ten minutes, so it starts at once on its reserved slot while they wait on the full agent slot, and lets a gate pass a job it can't wait on; the controls that age jobs above the gate and hold a gate behind a skipped job leave it queued", ({

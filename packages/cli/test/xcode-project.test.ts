@@ -83,6 +83,7 @@ it.runIf(process.platform === "darwin")(
           "-json",
           "-project",
           xcodeproj,
+          `-IDECustomDerivedDataLocation=${path.join(folder, "derived")}`,
           "-IDEPackageSupportDisableManifestSandbox=YES",
         ],
         { cwd: project, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },

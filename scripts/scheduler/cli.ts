@@ -27,6 +27,7 @@ type Status = {
   jobs: Array<Job & { grant: number | null; why: string | null }>;
   recent: Array<Job>;
   preemptions: { count: number; lost: number };
+  reclaims: Array<{ worker: string; count: number; size: number }>;
 };
 
 const SSH =
@@ -146,7 +147,7 @@ async function stage(
   return { commit, tree, staged };
 }
 
-type Request = Omit<Spec, "limit" | "workers"> & {
+type Request = Omit<Spec, "limit" | "workers" | "origin" | "fitted"> & {
   limit?: number;
   workers?: number;
   alone?: boolean;
@@ -159,6 +160,11 @@ async function submit(spec: Request): Promise<number> {
     const response = await call("/jobs", {
       body: {
         ...spec,
+        origin: {
+          host: os.hostname(),
+          user: os.userInfo().username,
+          pid: process.pid,
+        },
         credential: process.env.NATIVIUM_SCHEDULER_GATE_CREDENTIAL,
       },
       timeout: seconds(20),
@@ -545,11 +551,39 @@ function jobLine(job: Status["jobs"][number]): string {
     job.preempted == null
       ? ""
       : `, preempted once by gate job ${job.preempted} after ${job.lost ?? 0} s`;
-  return `job ${job.id} ${job.state} ${job.class} ${job.label}${job.worker == null ? "" : ` on ${job.worker}`}, attempt ${job.attempt}, ${grant}requested ${job.declared} MB, estimated ${job.memory} MB${preempted}${job.why == null ? "" : `: ${job.why}`}`;
+  const origin =
+    job.origin == null
+      ? ""
+      : `, submitted by ${job.origin.user}@${job.origin.host} (pid ${job.origin.pid})`;
+  return `job ${job.id} ${job.state} ${job.class} ${job.label}${job.worker == null ? "" : ` on ${job.worker}`}, attempt ${job.attempt}${origin}, ${grant}requested ${job.declared} MB, estimated ${job.memory} MB${preempted}${job.why == null ? "" : `: ${job.why}`}`;
+}
+
+function showDisk(
+  { disk, diskFloor, diskSource }: Worker,
+  reclaim: { count: number; size: number } | undefined,
+): void {
+  if (disk == null) return;
+  const reclaimed =
+    reclaim == null
+      ? ""
+      : `; reclaimed build output from ${reclaim.count} checkout${reclaim.count === 1 ? "" : "s"} in the last 24 h, ${(reclaim.size / 1000).toFixed(1)} GB`;
+  line(
+    `  disk: ${(disk.free / 1000).toFixed(1)} GB free of ${(disk.total / 1000).toFixed(1)} GB; agents need ${(diskFloor / 1000).toFixed(1)} GB free (${diskSource})${reclaimed}`,
+  );
+}
+
+function recentLine(job: Job): string {
+  const origin =
+    job.origin == null
+      ? ""
+      : ` from ${job.origin.user}@${job.origin.host} (pid ${job.origin.pid})`;
+  const grew = job.disk == null ? "" : `, its checkout grew ${job.disk} MB`;
+  return `job ${job.id} done ${job.class} ${job.label}${origin}: exit ${job.exit}, ${job.cpu} CPU seconds${grew}`;
 }
 
 async function show(): Promise<void> {
-  const { heads, workers, jobs, recent, preemptions } = await status();
+  const { heads, workers, jobs, recent, preemptions, reclaims } =
+    await status();
   showHeads(heads);
   if (preemptions.count > 0)
     line(
@@ -563,16 +597,17 @@ async function show(): Promise<void> {
       `worker ${worker.name} on ${worker.host}: ${worker.online ? "online" : "offline"}, ${dims}, ${worker.slots} slots, ${worker.capacity} MB with ${worker.reserve} MB reserved for the gate (${worker.reserveSource}), memory level ${worker.level}`,
     );
     showLoads(worker.loads);
+    showDisk(
+      worker,
+      reclaims.find(({ worker: name }) => name === worker.name),
+    );
     for (const [device, { platform, count }] of Object.entries(worker.devices))
       line(
         `  device ${device} (${platform}, ${count} at once)${worker.quarantined[device] == null ? "" : `: held back, ${worker.quarantined[device]}`}`,
       );
   }
   for (const job of jobs) line(jobLine(job));
-  for (const job of recent)
-    line(
-      `job ${job.id} done ${job.class} ${job.label}: exit ${job.exit}, ${job.cpu} CPU seconds`,
-    );
+  for (const job of recent) line(recentLine(job));
 }
 
 const [command, ...rest] = process.argv.slice(2);

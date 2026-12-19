@@ -2,10 +2,11 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { isPlanted } from "./shared.ts";
+import { isPlanted, quote } from "./shared.ts";
 
 export type Tool = (command: Array<string>) => Promise<string>;
 export type Offer = { platform: string; count: number };
+export type Phone = { platform: "ios" | "android"; id: string };
 export type Verdict = { fixed: Array<string>; failed: Array<string> };
 type Check = {
   problem: () => Promise<string | null>;
@@ -32,6 +33,34 @@ export function parseOffers(option: string): Record<string, Offer> {
     offers[name] = { platform, count: Number(count) };
   }
   return offers;
+}
+
+export function parsePhones(text: string): Record<string, Phone> {
+  const parsed = JSON.parse(text) as Record<string, Partial<Phone>>;
+  const phones: Record<string, Phone> = {};
+  for (const [name, { platform, id }] of Object.entries(parsed)) {
+    if (
+      typeof id !== "string" ||
+      (platform !== "ios" && platform !== "android") ||
+      !/^[\w-]+$/.test(id)
+    )
+      throw new TypeError(
+        `phones.json maps a device name to {"platform": "ios" or "android", "id": its UDID or serial}, and ${name} has ${JSON.stringify({ platform, id })}`,
+      );
+    phones[name] = { platform, id };
+  }
+  return phones;
+}
+
+const PAIRED =
+  'const { result } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.exit(result.devices.some((device) => device.hardwareProperties?.udid === process.argv[2] && device.connectionProperties?.pairingState === "paired") ? 0 : 1)';
+
+export function phoneCheck(name: string, phone: Phone, host: string): string {
+  if (isPlanted("phone-check")) return ":";
+  const missing = `phone ${name} (${phone.id}) on ${host}`;
+  if (phone.platform === "android")
+    return `${quote(adb())} devices | awk -v serial=${phone.id} '$1 == serial && $2 == "device" { found = 1 } END { exit !found }' || infra "${missing} isn't attached to adb as a device; reconnect it and allow USB debugging there, and never erase or update it to fix this"`;
+  return `listed=$(mktemp) && xcrun devicectl list devices --json-output "$listed" > /dev/null 2>&1 && node -e '${PAIRED}' "$listed" ${phone.id}; paired=$?; rm -f "$listed"; [ $paired = 0 ] || infra "${missing} isn't paired in xcrun devicectl list devices; reconnect and trust it there, and never erase, unpair, or update it to fix this"`;
 }
 
 export function deviceMarker(line: string): string | null {
@@ -169,10 +198,17 @@ function appCheck(
   };
 }
 
-function checkOf(tool: Tool, line: string): Check {
+const NOTHING: Check = { problem: async () => null, fix: async () => {} };
+
+function checkOf(tool: Tool, line: string, phones: Set<string>): Check {
   const [kind = "", first = "", second = "", third = ""] = line
     .trim()
     .split(/\s+/, 4);
+  if (!isPlanted("phone-cleanup")) {
+    if ((kind === "ios" || kind === "android") && phones.has(first))
+      return NOTHING;
+    if (kind === "app" && first === "ios" && phones.has(second)) return NOTHING;
+  }
   if (kind === "ios" && first !== "") return simulatorCheck(tool, first);
   if (kind === "android" && first !== "") return emulatorCheck(tool, first);
   if (kind === "app" && third !== "" && ["ios", "android"].includes(first))
@@ -201,12 +237,13 @@ async function problemOf(check: Check): Promise<string | null> {
 export async function verify(
   tool: Tool,
   lines: Array<string>,
+  phones = new Set<string>(),
 ): Promise<Verdict> {
   const verdict: Verdict = { fixed: [], failed: [] };
   if (isPlanted("device-check")) return verdict;
   for (const line of lines) {
     if (line.trim() === "") continue;
-    const check = checkOf(tool, line);
+    const check = checkOf(tool, line, phones);
     const found = await problemOf(check);
     if (found == null) continue;
     try {

@@ -7,6 +7,7 @@ import {
   CREDENTIAL,
   didHappen,
   measuredGates,
+  placed,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -70,7 +71,7 @@ async function reservedForGate(plant: string): Promise<string> {
     "400",
     ...job("device", 0),
   ]);
-  await delay(1000);
+  const running = await placed(scheduler, [first, second]);
   const gate = scheduler.run(
     ["--class", "gate", "--mem", "500", ...job("gate", 0)],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
@@ -78,7 +79,7 @@ async function reservedForGate(plant: string): Promise<string> {
   await within(gate.done, 10_000);
   await Promise.all([first.done, second.done]);
   scheduler.stop();
-  return readFileSync(file, "utf8");
+  return `${running} running before the gate: ${readFileSync(file, "utf8").trim().replaceAll("\n", " ")}`;
 }
 
 describe("the scheduler", () => {
@@ -102,10 +103,10 @@ describe("the scheduler", () => {
     expect,
   }) => {
     expect(await reservedForGate("no-reserve-borrow")).toBe(
-      "device\ngate\ndevice\n",
+      "1 running before the gate: device gate device",
     );
     expect(await reservedForGate("no-reserve-borrow,no-gate-reserve")).toBe(
-      "device\ndevice\ngate\n",
+      "2 running before the gate: device device gate",
     );
   });
 

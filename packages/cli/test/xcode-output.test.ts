@@ -27,7 +27,7 @@ function build(script: string): { status: number | null; stdout: string } {
       "--input-type=module",
       "-e",
       String.raw`import { runXcode } from ${JSON.stringify(HOSTS)};
-try { runXcode(["-quiet", "build"], ${JSON.stringify(bin)}); } catch (error) { process.stdout.write("thrown: " + error.message + "\n"); process.exitCode = 1; }`,
+try { runXcode(["-quiet", "-derivedDataPath", "derived", "build"], ${JSON.stringify(bin)}); } catch (error) { process.stdout.write("thrown: " + error.message + "\n"); process.exitCode = 1; }`,
     ],
     { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } },
   );

@@ -16,6 +16,7 @@ import {
   fakeDevices,
   guarded,
   marker,
+  placed,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -138,10 +139,13 @@ async function leased(plant: string): Promise<string> {
   await didHappen(() => existsSync(file), 10_000);
   const second = job("sn-a", "a2");
   const other = job("sn-b", "b", 3);
-  await delay(1000);
+  await placed(scheduler, [first, second, other]);
   const exclusive = job("adb", "adb");
-  await delay(1000);
-  const early = readFileSync(file, "utf8").split("\n").filter(Boolean);
+  const running = await placed(scheduler, [first, second, other, exclusive]);
+  const lines = (): Array<string> =>
+    readFileSync(file, "utf8").split("\n").filter(Boolean);
+  await didHappen(() => lines().length >= running, 10_000);
+  const early = lines();
   await Promise.all(
     [first, second, other, exclusive].map(async (run) => run.done),
   );

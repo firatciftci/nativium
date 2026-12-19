@@ -457,6 +457,7 @@ function classify(
 ): unknown {
   const line = [command, ...args].join(" ");
   if (PURE_COMMANDS.has(line)) return options;
+  refuseSharedDerivedData(command, args);
   const shell = field(options, "shell");
   if (shell != null && shell !== false) {
     opaque(`shell ${line.slice(0, 80)}`);
@@ -483,6 +484,40 @@ function classify(
   else if (!resolved.startsWith(hermes))
     opaque(`spawn ${path.basename(command)}`);
   return options;
+}
+
+const XCODE_ACTIONS = new Set([
+  "-list",
+  "build",
+  "build-for-testing",
+  "test",
+  "test-without-building",
+  "archive",
+  "analyze",
+  "clean",
+  "-resolvePackageDependencies",
+]);
+
+function refuseSharedDerivedData(command: string, args: Array<unknown>): void {
+  const words = [command, ...args];
+  const at = words.findIndex(
+    (word) => typeof word === "string" && path.basename(word) === "xcodebuild",
+  );
+  const hasOwn = words.some(
+    (word) =>
+      word === "-derivedDataPath" ||
+      (typeof word === "string" &&
+        word.startsWith("-IDECustomDerivedDataLocation=")),
+  );
+  if (at === -1 || hasOwn) return;
+  const action = words
+    .slice(at + 1)
+    .find((arg) => typeof arg === "string" && XCODE_ACTIONS.has(arg));
+  if (action == null) return;
+  emit({
+    kind: "refused",
+    reason: `started xcodebuild ${String(action)} without its own DerivedData folder, so Xcode wrote into ~/Library/Developer/Xcode/DerivedData, which no checkout holds and nothing reclaims: pass -derivedDataPath, or -IDECustomDerivedDataLocation=<folder> for -list, inside the test's own folder`,
+  });
 }
 
 function refuseSandboxed(binary: string, args: Array<unknown>): void {

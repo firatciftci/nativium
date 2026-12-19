@@ -193,6 +193,31 @@ export async function didHappen(
   return isDone();
 }
 
+export async function placed(
+  scheduler: { status: () => string },
+  runs: Array<Run>,
+): Promise<number> {
+  let started = 0;
+  const isPlaced = (): boolean => {
+    const lines = scheduler.status().split("\n");
+    started = 0;
+    for (const run of runs) {
+      const id = /^scheduler: job (\d+) /m.exec(run.output())?.[1];
+      const line = lines.find((text) => text.startsWith(`job ${id} `));
+      if (id == null || line == null) return false;
+      if (/^job \d+ (?:running|done) /.test(line)) started += 1;
+      else if (!/^job \d+ queued .*estimated \d+ MB[^:]*: /.test(line))
+        return false;
+    }
+    return true;
+  };
+  if (!(await didHappen(isPlaced, 20_000)))
+    throw new Error(
+      `the scheduler never placed all ${runs.length} jobs, started or waiting with a reason:\n${scheduler.status()}`,
+    );
+  return started;
+}
+
 export function pids(file: string): Array<number> {
   if (!existsSync(file)) return [];
   return readFileSync(file, "utf8").split(/\s+/).filter(Boolean).map(Number);
@@ -379,6 +404,8 @@ export async function cluster(
     ): Promise<ChildProcess> {
       const dir = path.join(root, name);
       const log = `${name}.log`;
+      const disk = path.join(root, `${name}-disk`);
+      if (!existsSync(disk)) writeFileSync(disk, "500000 1000000");
       const child = launch(
         log,
         [
@@ -392,6 +419,7 @@ export async function cluster(
           `--mirror=${path.join(dir, "mirror.git")}`,
           `--remote=${path.join(dir, "mirror.git")}`,
           `--profile=${path.join(dir, "none")}`,
+          `--phones=${path.join(root, `${name}-phones.json`)}`,
           `--supervisor=${options.supervisor ?? "group"}`,
           `--toolchain-extra=${options.toolchain ?? ""}`,
           ...(options.hermes === true ? ["--hermes"] : []),
@@ -404,7 +432,11 @@ export async function cluster(
             : [`--port-base=${options.portBase}`]),
           ...(options.isPrivate === true ? [] : ["--harness"]),
         ],
-        { SN_HEAVY_MEMORY: String(options.memory ?? 4000), ...options.env },
+        {
+          SN_HEAVY_MEMORY: String(options.memory ?? 4000),
+          NATIVIUM_SCHEDULER_TEST_DISK: disk,
+          ...options.env,
+        },
       );
       workers.set(name, child);
       if (!(await didHappen(() => logged(log).includes("connected"), 10_000)))
@@ -639,23 +671,24 @@ export function cpuOf(output: string): number {
 
 export const BUSY = "while (process.cpuUsage().user < 2.5e6);";
 
-export const DEVICE_BUSY = String.raw`const { appendFileSync } = require("node:fs");
-const { execFileSync } = require("node:child_process");
-const [udid, group] = process.argv.slice(1);
-const used = () => {
-  let total = 0;
-  for (const line of execFileSync("ps", ["-A", "-o", "pgid=,time="], { encoding: "utf8" }).split("\n")) {
-    const [pgid, time = ""] = line.trim().split(/\s+/);
-    if (pgid !== group) continue;
-    let seconds = 0;
-    for (const part of time.split(":")) seconds = seconds * 60 + Number(part);
-    total += seconds;
-  }
-  return total;
-};
-appendFileSync(process.env.NATIVIUM_JOB_DEVICES, "ios " + udid + "\n");
-const start = used();
-while (used() - start < 3) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);`;
+const DEVICE_BUSY = [
+  'const { appendFileSync, existsSync, writeFileSync } = require("node:fs");',
+  "const [udid, registered, burned] = process.argv.slice(1);",
+  'appendFileSync(process.env.NATIVIUM_JOB_DEVICES, "ios " + udid + String.fromCharCode(10));',
+  'writeFileSync(registered, "");',
+  "while (!existsSync(burned)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);",
+].join(" ");
+
+const DEVICE = [
+  'const { existsSync, writeFileSync } = require("node:fs");',
+  "const [registered, burned] = process.argv.slice(2);",
+  "let start = null;",
+  "for (;;) {",
+  "const end = Date.now() + 10; while (Date.now() < end);",
+  "if (start == null && existsSync(registered)) start = process.cpuUsage().user;",
+  'if (start != null && process.cpuUsage().user - start >= 3e6) writeFileSync(burned, "");',
+  "}",
+].join(" ");
 
 export async function measuredCpu(
   plant: string,
@@ -668,34 +701,29 @@ export async function measuredCpu(
     env: fakeDevices(scheduler.root).env,
   });
   const own = scheduler.run(["--", process.execPath, "-e", BUSY]);
-  await within(own.done, 20_000);
+  await within(own.done, 60_000);
   let registered: Run | null = null;
   if (hasDevice) {
     const udid = `TEST-DEVICE-${path.basename(scheduler.root)}`;
-    const device = guarded(
-      [
-        "-e",
-        "for (;;) { const end = Date.now() + 10; while (Date.now() < end); }",
-        udid,
-      ],
-      {
-        stdio: ["ignore", "ignore", "ignore"],
-        env: {
-          ...process.env,
-          NATIVIUM_SCHEDULER_TEST_RUN: marker(scheduler.root),
-        },
-      },
+    const signals = ["registered", "burned"].map((name) =>
+      path.join(scheduler.root, name),
     );
-    await delay(500);
+    const device = guarded(["-e", DEVICE, udid, ...signals], {
+      stdio: ["ignore", "ignore", "ignore"],
+      env: {
+        ...process.env,
+        NATIVIUM_SCHEDULER_TEST_RUN: marker(scheduler.root),
+      },
+    });
     registered = scheduler.run([
       "--",
       process.execPath,
       "-e",
       DEVICE_BUSY,
       udid,
-      String(device.pid),
+      ...signals,
     ]);
-    await within(registered.done, 20_000);
+    await within(registered.done, 60_000);
     device.kill("SIGKILL");
   }
   const status = scheduler.status();
@@ -764,6 +792,7 @@ export async function staged(
     hermes?: boolean;
     isPrivate?: boolean;
     spec?: Record<string, unknown>;
+    after?: (scheduler: Scheduler) => Promise<void>;
   } = {},
 ): Promise<{ exit: number | null; log: string }> {
   const scheduler = await cluster(plant);
@@ -801,6 +830,7 @@ export async function staged(
     staged: ["w1-host"],
     ...options.spec,
   });
+  await options.after?.(scheduler);
   scheduler.stop();
   return result;
 }

@@ -12,6 +12,7 @@ import {
   readSync,
   renameSync,
   rmSync,
+  statfsSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -20,8 +21,15 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import type { Phone } from "./devices.ts";
 import type { Job } from "./ledger.ts";
-import { deviceMarker, parseOffers, verify } from "./devices.ts";
+import {
+  deviceMarker,
+  parseOffers,
+  parsePhones,
+  phoneCheck,
+  verify,
+} from "./devices.ts";
 import { capOf, cappedReport, classifyKill } from "./kills.ts";
 import {
   call,
@@ -30,6 +38,7 @@ import {
   heavyCapacity,
   isPlanted,
   OUTAGE,
+  quote,
   scale,
   seconds,
   settings,
@@ -62,6 +71,7 @@ type Local = {
   load: number | null;
   ports: number | null;
   recovered: number;
+  commit: string | null;
 };
 
 const home = os.homedir();
@@ -93,6 +103,10 @@ const { values } =
         },
         "toolchain-extra": { type: "string", default: "" },
         devices: { type: "string", default: "" },
+        phones: {
+          type: "string",
+          default: path.join(home, ".config", "nativium", "phones.json"),
+        },
         "gate-parts": { type: "string", default: "" },
         "agent-floor": { type: "string", default: "0" },
         "job-ssh": { type: "string", default: "" },
@@ -131,7 +145,19 @@ const dims = Object.fromEntries(
     .map((pair) => pair.split("=", 2) as [string, string]),
 );
 const slots = Number(values.slots);
-const offers = parseOffers(values.devices);
+const phones: Record<string, Phone> = existsSync(values.phones)
+  ? parsePhones(readFileSync(values.phones, "utf8"))
+  : {};
+const offers = {
+  ...parseOffers(values.devices),
+  ...Object.fromEntries(
+    Object.entries(phones).map(([device, { platform }]) => [
+      device,
+      { platform, count: 1 },
+    ]),
+  ),
+};
+const phoneIds = new Set(Object.values(phones).map(({ id }) => id));
 const quarantined = path.join(values.root, "quarantined.json");
 const quarantine = new Map<string, { lines: Array<string>; reason: string }>(
   existsSync(quarantined)
@@ -198,10 +224,6 @@ async function probe(): Promise<void> {
   machine.toolchain = Object.fromEntries(
     Object.entries(found).filter(([, value]) => value !== ""),
   );
-}
-
-function quote(text: string): string {
-  return `'${text.replaceAll("'", String.raw`'\''`)}'`;
 }
 
 function level(): number {
@@ -302,6 +324,7 @@ function jobEnvironment(
     ...(isDirect && { NATIVIUM_SCHEDULER_ADMITTED: "1" }),
     NATIVIUM_JOB_CLEANUP: path.join(dir, "cleanup"),
     NATIVIUM_JOB_DEVICES: path.join(dir, "devices"),
+    NATIVIUM_JOB_REPORT: path.join(dir, "report"),
     NATIVIUM_SCHEDULER_DEVICES: job.devices.join(" "),
     NATIVIUM_SCHEDULER_PORTS:
       ports == null ? "" : `${ports}-${ports + PORT_BLOCK - 1}`,
@@ -314,6 +337,10 @@ function script(job: Job, dir: string, ports: number | null): string {
     `[ -f ${quote(values.profile)} ] && . ${quote(values.profile)}`,
     `infra() { echo "infrastructure failure: $1"; exit 75; }`,
   ];
+  for (const device of job.devices) {
+    const phone = phones[device];
+    if (phone != null) lines.push(phoneCheck(device, phone, host));
+  }
   if (ports == null)
     lines.push(
       `infra ${quote(`no block of ${PORT_BLOCK} free ports is left from ${base} to ${base + PORT_BLOCKS * PORT_BLOCK - 1} on ${host} for job ${job.id}`)}`,
@@ -465,6 +492,17 @@ function start(job: Job): void {
   writeFileSync(path.join(dir, "run.sh"), script(job, dir, ports));
   writeFileSync(path.join(dir, "launch.sh"), launcher());
   writeFileSync(path.join(dir, "log"), "");
+  const leased = job.devices
+    .map((device) => phones[device])
+    .filter((phone) => phone != null)
+    .map(({ platform, id }) => `${platform} ${id}\n`);
+  if (leased.length > 0)
+    writeFileSync(path.join(dir, "devices"), leased.join(""));
+  if (
+    job.checkout != null &&
+    !existsSync(path.join(values.checkouts, job.checkout))
+  )
+    saveUsage(job.checkout, { size: 0, end: Date.now(), commit: job.commit });
   const unit = `nativium-job-${key}-${randomBytes(4).toString("hex")}`;
   const budget = isPlanted("granted-cap")
     ? job.memory
@@ -494,6 +532,7 @@ function start(job: Job): void {
     load: null,
     ports,
     recovered: 0,
+    commit: job.commit,
   };
   writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
   locals.set(key, local);
@@ -991,7 +1030,7 @@ function restore(): void {
         readFileSync(path.join(jobs, key, "local.json"), "utf8"),
       ) as Omit<
         Local,
-        "devices" | "memory" | "cpu" | "load" | "ports" | "recovered"
+        "devices" | "memory" | "cpu" | "load" | "ports" | "recovered" | "commit"
       > & {
         devices?: Array<string>;
         memory?: number;
@@ -999,6 +1038,7 @@ function restore(): void {
         load?: number | null;
         ports?: number | null;
         recovered?: number;
+        commit?: string | null;
       };
       locals.set(key, {
         ...local,
@@ -1010,6 +1050,7 @@ function restore(): void {
         load: local.load ?? null,
         ports: local.ports ?? null,
         recovered: local.recovered ?? 0,
+        commit: local.commit ?? null,
         offset: 0,
         isStopping: false,
       });
@@ -1075,7 +1116,7 @@ function lines(file: string): Array<string> {
 async function verifyDevices(local: Local): Promise<void> {
   const registered = lines(path.join(local.dir, "devices"));
   if (registered.length === 0) return;
-  const { fixed, failed } = await verify(tool, registered);
+  const { fixed, failed } = await verify(tool, registered, phoneIds);
   if (!isPlanted("uncounted-recovery")) local.recovered += fixed.length;
   for (const found of fixed)
     append(
@@ -1099,7 +1140,7 @@ async function verifyDevices(local: Local): Promise<void> {
 
 async function recheck(): Promise<void> {
   for (const [device, { lines: registered }] of quarantine) {
-    const { failed } = await verify(tool, registered);
+    const { failed } = await verify(tool, registered, phoneIds);
     if (failed.length === 0) {
       quarantine.delete(device);
       console.warn(`worker: ${device} passed its cleanup check again`);
@@ -1156,6 +1197,7 @@ async function upload(local: Local): Promise<void> {
             cpu: local.cpu,
             load: local.load,
             recovered: local.recovered,
+            used: usedWorkers(local),
           },
           timeout: seconds(30),
         });
@@ -1167,7 +1209,25 @@ async function upload(local: Local): Promise<void> {
   }
   const { uploaded } = (await response.json()) as { uploaded?: number };
   if (uploaded != null) local.offset = uploaded;
-  else if (response.ok) forget(local);
+  else if (response.ok) {
+    void measureCheckout(local);
+    forget(local);
+  }
+}
+
+function usedWorkers(local: Local): number | null {
+  const file = path.join(local.dir, "report");
+  if (!existsSync(file) || isPlanted("no-report")) return null;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    const [key, value = ""] = line.trim().split("=", 2);
+    if (key !== "workers") continue;
+    const count = Number(value);
+    if (/^\d+$/.test(value) && count > 0) return count;
+    console.warn(
+      `worker: job ${local.id} reported workers=${value} in NATIVIUM_JOB_REPORT, not a positive whole number, so its fit sample uses the count it was given`,
+    );
+  }
+  return null;
 }
 
 function abandon(): void {
@@ -1195,9 +1255,224 @@ async function uploads(): Promise<void> {
   }
 }
 
+type Usage = Record<
+  string,
+  { size: number; end: number; commit: string | null }
+>;
+
+const usageFile = path.join(values.root, "checkouts.json");
+const BUILD_OUTPUT = new Set(["target", "dist", ".nativium"]);
+const RECLAIM_EVERY = seconds(600);
+const reclaim = { isRunning: false, last: 0, total: 0 };
+const reclaimed: Array<{ checkout: string; size: number; at: number }> = [];
+const measured: Array<{ id: number; disk: number }> = [];
+
+function usage(): Usage {
+  try {
+    return JSON.parse(readFileSync(usageFile, "utf8")) as Usage;
+  } catch {
+    return {};
+  }
+}
+
+function saveUsage(name: string, entry: Usage[string]): void {
+  writeFileSync(usageFile, JSON.stringify({ ...usage(), [name]: entry }));
+}
+
+async function sizeOf(paths: Array<string>): Promise<number | null> {
+  if (paths.length === 0) return 0;
+  try {
+    const { stdout } = await run("nice", ["-n", "19", "du", "-sk", ...paths], {
+      timeout: seconds(120),
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    let kilobytes = 0;
+    for (const row of stdout.split("\n"))
+      kilobytes += Number(row.split("\t", 1)[0] ?? 0) || 0;
+    return kilobytes / 1024;
+  } catch {
+    return null;
+  }
+}
+
+function checkouts(): Array<string> {
+  if (!existsSync(values.checkouts)) return [];
+  return readdirSync(values.checkouts, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .map((entry) => entry.name);
+}
+
+async function measureCheckout(local: Local): Promise<void> {
+  if (local.checkout == null) return;
+  const dir = path.join(values.checkouts, local.checkout);
+  if (!existsSync(dir)) return;
+  const before = usage()[local.checkout];
+  const size = await sizeOf([dir]);
+  if (size == null) return;
+  saveUsage(local.checkout, {
+    size,
+    end: Date.now(),
+    commit: local.commit ?? before?.commit ?? null,
+  });
+  if (before != null)
+    measured.push({ id: local.id, disk: Math.max(0, size - before.size) });
+}
+
+function isInUse(name: string): boolean {
+  for (const { checkout } of locals.values())
+    if (checkout === name) return true;
+  return false;
+}
+
+async function baseline(): Promise<void> {
+  for (const name of checkouts()) {
+    if (usage()[name] != null || isInUse(name)) continue;
+    const dir = path.join(values.checkouts, name);
+    const size = await sizeOf([dir]);
+    if (size == null) continue;
+    saveUsage(name, { size, end: statSync(dir).mtimeMs, commit: null });
+  }
+}
+
+function diskNow(): { free: number; total: number } | undefined {
+  const fake = process.env.NATIVIUM_SCHEDULER_TEST_DISK;
+  if (fake != null && process.env.NATIVIUM_SCHEDULER_TEST_RUN != null) {
+    if (!existsSync(fake)) return undefined;
+    const [free = 0, total = 0, unit = 1] = readFileSync(fake, "utf8")
+      .trim()
+      .split(/\s+/)
+      .map(Number);
+    return { free: Math.round(free + reclaim.total * unit), total };
+  }
+  let dir = values.checkouts;
+  while (!existsSync(dir)) dir = path.dirname(dir);
+  const { bavail, blocks, bsize } = statfsSync(dir);
+  return {
+    free: Math.round((bavail * bsize) / 1e6),
+    total: Math.round((blocks * bsize) / 1e6),
+  };
+}
+
+async function git(dir: string, args: Array<string>): Promise<string> {
+  const { stdout } = await run("git", ["-C", dir, ...args], {
+    timeout: seconds(60),
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return stdout;
+}
+
+async function isInMirror(commit: string): Promise<boolean> {
+  try {
+    await git(values.mirror, ["cat-file", "-e", commit]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function keeps(
+  dir: string,
+  recorded: string | null,
+): Promise<string | null> {
+  const changed = isPlanted("reclaim-unclean")
+    ? ""
+    : await git(dir, ["status", "--porcelain", "--untracked-files=all"]);
+  if (changed.trim() !== "") return "it has uncommitted or untracked changes";
+  const branches = await git(dir, [
+    "for-each-ref",
+    "--format=%(objectname)",
+    "refs/heads",
+  ]);
+  const tips = branches.split("\n").filter(Boolean);
+  try {
+    const head = await git(dir, ["rev-parse", "HEAD"]);
+    tips.push(head.trim());
+  } catch {}
+  if (isPlanted("reclaim-unpushed")) return null;
+  for (const tip of tips)
+    if (tip !== recorded && !(await isInMirror(tip)))
+      return `it has commit ${tip.slice(0, 12)}, which no client pushed`;
+  return null;
+}
+
+async function buildOutput(dir: string): Promise<Array<string>> {
+  const listed = await git(dir, [
+    "ls-files",
+    "--others",
+    "--ignored",
+    "--exclude-standard",
+    "--directory",
+    "-z",
+  ]);
+  return listed
+    .split("\0")
+    .filter((entry) => entry.endsWith("/"))
+    .filter((entry) => BUILD_OUTPUT.has(path.basename(entry)))
+    .map((entry) => path.join(dir, entry));
+}
+
+function lastUse(known: Usage, name: string): number {
+  return (
+    known[name]?.end ?? statSync(path.join(values.checkouts, name)).mtimeMs
+  );
+}
+
+async function reclaimOne(name: string, known: Usage): Promise<void> {
+  const dir = path.join(values.checkouts, name);
+  const kept = await keeps(dir, known[name]?.commit ?? null);
+  if (kept != null) {
+    console.warn(`worker: kept checkout ${name} out of reclaim: ${kept}`);
+    return;
+  }
+  const outputs = await buildOutput(dir);
+  if (outputs.length === 0) return;
+  const size = (await sizeOf(outputs)) ?? 0;
+  for (const output of outputs)
+    rmSync(output, { recursive: true, force: true });
+  rmSync(warmStamp(name), { force: true });
+  const left = known[name];
+  if (left != null)
+    saveUsage(name, { ...left, size: Math.max(0, left.size - size) });
+  reclaim.total += size;
+  reclaimed.push({ checkout: name, size, at: Date.now() });
+  console.warn(
+    `worker: reclaimed ${Math.round(size)} MB of build output from checkout ${name}: ${outputs.map((output) => path.relative(dir, output)).join(", ")}`,
+  );
+}
+
+async function reclaimTo(target: number, held: Array<string>): Promise<void> {
+  reclaim.isRunning = true;
+  try {
+    const busy = new Set(held);
+    for (const local of locals.values())
+      if (local.checkout != null) busy.add(local.checkout);
+    const known = usage();
+    const ordered = checkouts().toSorted(
+      (left, right) => lastUse(known, left) - lastUse(known, right),
+    );
+    for (const name of ordered) {
+      const free = diskNow()?.free ?? 0;
+      if (free >= target && !isPlanted("reclaim-past-low")) break;
+      if (busy.has(name)) continue;
+      try {
+        await reclaimOne(name, known);
+      } catch (error) {
+        console.warn(
+          `worker: couldn't reclaim checkout ${name}: ${error instanceof Error ? (error.message.split("\n", 1)[0] ?? "") : String(error)}`,
+        );
+      }
+    }
+  } finally {
+    reclaim.isRunning = false;
+    reclaim.last = Date.now();
+  }
+}
+
 async function pollOnce(): Promise<void> {
   if (isPlanted("poll-sample")) sample();
   const active = [...locals.values()].filter((local) => !local.isFenced);
+  const sent = reclaimed.length;
+  const samples = measured.length;
   const response = await call("/poll", {
     body: {
       name,
@@ -1215,6 +1490,9 @@ async function pollOnce(): Promise<void> {
       slots,
       capacity: heavyCapacity(),
       level: level(),
+      disk: diskNow(),
+      reclaimed: reclaimed.slice(0, sent),
+      measured: measured.slice(0, samples),
       running: active.map(({ id, attempt, peak }) => ({ id, attempt, peak })),
       accepting: active.length < slots,
     },
@@ -1224,10 +1502,23 @@ async function pollOnce(): Promise<void> {
   if (!link.isConnected) console.warn(`worker: connected to ${settings().url}`);
   link.isConnected = true;
   link.contact = Date.now();
-  const { stop: stops, run } = (await response.json()) as {
+  const {
+    stop: stops,
+    run,
+    reclaim: order,
+  } = (await response.json()) as {
     stop: Array<{ id: number; attempt: number }>;
     run: Array<Job>;
+    reclaim?: { target: number; held: Array<string> } | null;
   };
+  reclaimed.splice(0, sent);
+  measured.splice(0, samples);
+  if (
+    order != null &&
+    !reclaim.isRunning &&
+    Date.now() - reclaim.last >= RECLAIM_EVERY
+  )
+    void reclaimTo(order.target, order.held);
   for (const { id, attempt } of stops) {
     const local = locals.get(`${id}-${attempt}`);
     if (local != null) stop(local);
@@ -1281,6 +1572,7 @@ await probe();
 setInterval(() => void probe(), 600_000).unref();
 setInterval(pruneSnapshots, 3_600_000).unref();
 setInterval(() => void recheck(), seconds(60)).unref();
+void baseline();
 console.warn(
   `scheduler worker ${name} on ${host} (${values.dims}, ${slots} slots, ${values.supervisor})`,
 );

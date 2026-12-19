@@ -264,6 +264,8 @@ export function startRunner(
       "test-without-building",
       "-xctestrun",
       file,
+      "-derivedDataPath",
+      path.join(build, "derived"),
       "-destination",
       `id=${udid}`,
       "-only-testing:Snapshot/SnapshotTests/testSnapshots",

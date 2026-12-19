@@ -170,6 +170,39 @@ it("starts the browser", () => { expect(spawnSync(${JSON.stringify(chromium)}, $
   },
 );
 
+function lists(flags: Array<string>): string {
+  return `import { spawnSync } from "node:child_process";
+import { expect, it } from "vitest";
+it("lists the project", () => { expect(spawnSync("xcodebuild", ${JSON.stringify(["-list", "-json", ...flags])}).status).toBe(0); });
+`;
+}
+
+it(
+  "fails a test file that starts xcodebuild without its own DerivedData folder, naming the action, and passes one that sets IDECustomDerivedDataLocation",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const bin = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-xcode-"));
+    writeFileSync(path.join(bin, "xcodebuild"), "#!/bin/sh\nexit 0\n", {
+      mode: 0o755,
+    });
+    writeFileSync(path.join(root, "test/xcode.test.ts"), lists([]));
+    const env = { PATH: `${bin}:${process.env.PATH ?? ""}` };
+    const refused = cache(root, store, env);
+    expect(refused.status, refused.output).toBe(1);
+    expect(refused.output).toContain(
+      "test/xcode.test.ts started xcodebuild -list without its own DerivedData folder",
+    );
+    writeFileSync(
+      path.join(root, "test/xcode.test.ts"),
+      lists(["-IDECustomDerivedDataLocation=derived"]),
+    );
+    const placed = cache(root, store, env);
+    expect(placed.status, placed.output).toBe(0);
+  },
+);
+
 function named(...files: Array<string>): typeof VITEST {
   return { ...VITEST, args: [...VITEST.args, ...files] };
 }
@@ -464,7 +497,7 @@ it.runIf(process.platform === "darwin")(
   mkdirSync(\`\${folder}/Sources/Plant\`, { recursive: true });
   writeFileSync(\`\${folder}/Package.swift\`, '// swift-tools-version:5.9\\nimport PackageDescription\\nlet package = Package(name: "Plant", targets: [.target(name: "Plant")])\\n');
   writeFileSync(\`\${folder}/Sources/Plant/Plant.swift\`, "public let plant = 1\\n");
-  const listed = spawnSync("xcodebuild", ["-list", "-json"], { cwd: folder, encoding: "utf8" });
+  const listed = spawnSync("xcodebuild", ["-list", "-json", \`-IDECustomDerivedDataLocation=\${folder}/derived\`], { cwd: folder, encoding: "utf8" });
   expect(listed.status, listed.stdout + listed.stderr).toBe(0);`,
     );
     const { status, output } = cache(root, store);

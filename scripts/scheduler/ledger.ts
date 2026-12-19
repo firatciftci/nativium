@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Offer } from "./devices.ts";
 import { AGING, isPlanted, scale, seconds, WORKER_TTL } from "./shared.ts";
 
-const SCHEMA = 9;
+const SCHEMA = 10;
 const MIGRATIONS: Record<number, string> = {
   2: "ALTER TABLE jobs ADD COLUMN peak INTEGER NOT NULL DEFAULT 0;",
   3: "",
@@ -13,9 +13,12 @@ const MIGRATIONS: Record<number, string> = {
   6: "",
   7: "ALTER TABLE jobs ADD COLUMN cpu INTEGER NOT NULL DEFAULT 0; ALTER TABLE jobs ADD COLUMN load REAL;",
   8: "ALTER TABLE jobs ADD COLUMN granted INTEGER; ALTER TABLE jobs ADD COLUMN given INTEGER; ALTER TABLE jobs ADD COLUMN preempted INTEGER; ALTER TABLE jobs ADD COLUMN lost INTEGER;",
+  9: "ALTER TABLE jobs ADD COLUMN disk INTEGER; ALTER TABLE jobs ADD COLUMN used INTEGER; ALTER TABLE workers ADD COLUMN free INTEGER; ALTER TABLE workers ADD COLUMN total INTEGER; CREATE TABLE IF NOT EXISTS reclaims (worker TEXT NOT NULL, checkout TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (worker, checkout, at));",
 };
 const OVERSIZED_LIMIT = 300;
 const MEASURED_RUNS = 5;
+export const DISK_MARGIN = 10_000;
+export const DISK_FOOTPRINT = 8000;
 
 export function partOf(label: string): string {
   return label.startsWith("compile-hosts") ? "hosts" : label;
@@ -54,7 +57,11 @@ export type Spec = {
   env: Record<string, string>;
   nice: number;
   wait: number;
+  origin: Origin | null;
+  fitted: boolean;
 };
+
+export type Origin = { host: string; user: string; pid: number };
 
 export type State = "queued" | "running" | "stopping" | "done";
 
@@ -74,7 +81,10 @@ export type Job = Spec & {
   given: number | null;
   preempted: number | null;
   lost: number | null;
+  disk: number | null;
 };
+
+export type Disk = { free: number; total: number };
 
 export type Worker = {
   name: string;
@@ -97,6 +107,10 @@ export type Worker = {
   reserve: number;
   reserveSource: string;
   lends: boolean;
+  disk: Disk | null;
+  footprints: Record<string, number>;
+  diskFloor: number;
+  diskSource: string;
 };
 
 type Fit = { base: number; cost: number; widest: number; count: number };
@@ -118,6 +132,8 @@ function toJob(row: Row): Job {
     ...spec,
     devices: spec.devices ?? [],
     workers: spec.workers ?? null,
+    origin: spec.origin ?? null,
+    fitted: spec.fitted,
     id: Number(row.id),
     state: row.state as State,
     worker: row.worker == null ? null : String(row.worker),
@@ -133,6 +149,7 @@ function toJob(row: Row): Job {
     given: row.given == null ? null : Number(row.given),
     preempted: row.preempted == null ? null : Number(row.preempted),
     lost: row.lost == null ? null : Number(row.lost),
+    disk: row.disk == null ? null : Number(row.disk),
   };
 }
 
@@ -158,6 +175,13 @@ function toWorker(row: Row): Worker {
     gateSlots: 0,
     reserve: 0,
     reserveSource: "",
+    disk:
+      row.free == null || row.total == null
+        ? null
+        : { free: Number(row.free), total: Number(row.total) },
+    footprints: {},
+    diskFloor: 0,
+    diskSource: "",
   };
 }
 
@@ -192,8 +216,10 @@ export class Ledger {
         load REAL,
         granted INTEGER,
         given INTEGER,
+        used INTEGER,
         preempted INTEGER,
-        lost INTEGER
+        lost INTEGER,
+        disk INTEGER
       );
       CREATE TABLE IF NOT EXISTS chunks (
         job INTEGER NOT NULL,
@@ -216,7 +242,16 @@ export class Ledger {
         parts TEXT NOT NULL,
         floor INTEGER NOT NULL,
         level INTEGER NOT NULL,
-        seen INTEGER NOT NULL
+        seen INTEGER NOT NULL,
+        free INTEGER,
+        total INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS reclaims (
+        worker TEXT NOT NULL,
+        checkout TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (worker, checkout, at)
       );
       CREATE TABLE IF NOT EXISTS heads (
         id INTEGER PRIMARY KEY,
@@ -390,14 +425,91 @@ export class Ledger {
       .all()
       .map((row) => {
         const worker = toWorker(row as Row);
-        return { ...worker, ...this.reserve(worker) };
+        return { ...worker, ...this.reserve(worker), ...this.diskOf(worker) };
       });
   }
 
-  recordEnd(id: number, cpu: number, load: number | null): void {
+  recordEnd(
+    id: number,
+    cpu: number,
+    load: number | null,
+    used: number | null,
+  ): void {
     this.db
-      .prepare("UPDATE jobs SET cpu = ?, load = ? WHERE id = ?")
-      .run(Math.round(cpu), load, id);
+      .prepare("UPDATE jobs SET cpu = ?, load = ?, used = ? WHERE id = ?")
+      .run(Math.round(cpu), load, used, id);
+  }
+
+  recordDisk(id: number, disk: number): void {
+    this.db
+      .prepare("UPDATE jobs SET disk = ? WHERE id = ?")
+      .run(Math.round(disk), id);
+  }
+
+  diskOf({
+    name,
+    slots,
+  }: Pick<Worker, "name" | "slots">): Pick<
+    Worker,
+    "footprints" | "diskFloor" | "diskSource"
+  > {
+    const rows = this.db
+      .prepare(
+        "SELECT json_extract(spec, '$.label') AS label, disk FROM jobs WHERE worker = ? AND state = 'done' AND disk IS NOT NULL ORDER BY id DESC LIMIT 2000",
+      )
+      .all(name) as Array<{ label: string; disk: number }>;
+    const samples = new Map<string, Array<number>>();
+    for (const { label, disk } of rows) {
+      const list = samples.get(partOf(label)) ?? [];
+      if (list.length < 20) list.push(disk);
+      samples.set(partOf(label), list);
+    }
+    const footprints: Record<string, number> = {};
+    let largest = { label: "", size: 0, count: 0 };
+    if (!isPlanted("static-disk-floor"))
+      for (const [label, list] of samples) {
+        if (list.length < MEASURED_RUNS) continue;
+        const size = Math.max(...list);
+        footprints[label] = size;
+        if (size > largest.size) largest = { label, size, count: list.length };
+      }
+    const each = Math.max(DISK_FOOTPRINT, largest.size);
+    const measured =
+      largest.count === 0
+        ? "no label has 5 measured jobs yet"
+        : `the largest measured is ${largest.label} at ${largest.size} MB from ${largest.count} jobs`;
+    return {
+      footprints,
+      diskFloor: DISK_MARGIN + slots * each,
+      diskSource: `${DISK_MARGIN} MB margin + ${slots} slots × ${each} MB, the larger of ${DISK_FOOTPRINT} MB and the most a checkout grew in one job (${measured})`,
+    };
+  }
+
+  reclaimed(
+    worker: string,
+    entries: Array<{ checkout: string; size: number; at: number }>,
+  ): void {
+    for (const { checkout, size, at } of entries)
+      this.db
+        .prepare(
+          "INSERT OR IGNORE INTO reclaims (worker, checkout, size, at) VALUES (?, ?, ?, ?)",
+        )
+        .run(worker, checkout, Math.round(size), at);
+  }
+
+  reclaims(
+    since: number,
+  ): Array<{ worker: string; count: number; size: number }> {
+    return this.db
+      .prepare(
+        "SELECT worker, COUNT(*) AS count, SUM(size) AS size FROM reclaims WHERE at >= ? GROUP BY worker ORDER BY worker",
+      )
+      .all(since)
+      .map((row) => ({
+        worker: String((row as Row).worker),
+        count: Number((row as Row).count),
+        size: Number((row as Row).size),
+      }));
   }
 
   loads(worker: string, since: number): Array<number> {
@@ -422,7 +534,7 @@ export class Ledger {
   } {
     const rows = this.db
       .prepare(
-        "SELECT json_extract(spec, '$.label') AS label, json_extract(spec, '$.memory') AS memory, state, peak, given FROM jobs WHERE worker = ? AND json_extract(spec, '$.class') = 'gate' AND json_extract(spec, '$.label') NOT LIKE 'rerun%' ORDER BY id DESC LIMIT 2000",
+        `SELECT json_extract(spec, '$.label') AS label, json_extract(spec, '$.memory') AS memory, state, peak, ${isPlanted("fit-given") ? "given" : "COALESCE(used, given)"} AS given FROM jobs WHERE worker = ? AND json_extract(spec, '$.class') = 'gate' AND json_extract(spec, '$.label') NOT LIKE 'rerun%' ORDER BY id DESC LIMIT 2000`,
       )
       .all(name) as Array<{
       label: string;
@@ -536,7 +648,7 @@ export class Ledger {
   saveWorker(worker: Worker): void {
     this.db
       .prepare(
-        "INSERT OR REPLACE INTO workers (name, host, remote, cpus, dims, toolchain, devices, quarantined, slots, capacity, parts, floor, level, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO workers (name, host, remote, cpus, dims, toolchain, devices, quarantined, slots, capacity, parts, floor, level, seen, free, total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         worker.name,
@@ -553,6 +665,8 @@ export class Ledger {
         worker.floor,
         worker.level,
         worker.seen,
+        worker.disk?.free ?? null,
+        worker.disk?.total ?? null,
       );
   }
 
@@ -654,6 +768,8 @@ export class Ledger {
           env: {},
           nice: 0,
           wait: limit,
+          origin: null,
+          fitted: false,
         },
         now,
       );
@@ -1001,7 +1117,9 @@ export function admitted(job: Job, worker: Worker): number {
   if (job.state !== "queued" && job.granted != null) return job.granted;
   if (job.class !== "gate") {
     const room = Math.max(0, worker.capacity - worker.reserve);
-    return isPlanted("unclamped") || job.declared > room
+    const isKept =
+      job.declared > room && (!job.fitted || isPlanted("unclamped-shrunk"));
+    return isKept || isPlanted("unclamped")
       ? job.memory
       : Math.min(job.memory, room);
   }
@@ -1089,6 +1207,35 @@ function memoryBlocker(
   return null;
 }
 
+function gigabytes(megabytes: number): string {
+  return `${(megabytes / 1000).toFixed(1)} GB`;
+}
+
+function diskNeed(job: Job, worker: Worker): number {
+  return job.class === "gate"
+    ? DISK_MARGIN + (worker.footprints[partOf(job.label)] ?? DISK_FOOTPRINT)
+    : worker.diskFloor;
+}
+
+function diskBlocker(job: Job, worker: Worker): string | null {
+  if (worker.disk == null || isPlanted("no-disk-floor")) return null;
+  const need = diskNeed(job, worker);
+  if (worker.disk.free >= need) return null;
+  const floor =
+    job.class === "gate"
+      ? `${gigabytes(need)} a gate part needs (${DISK_MARGIN} MB margin + ${need - DISK_MARGIN} MB for its checkout)`
+      : `${gigabytes(need)} agent floor (${worker.diskSource})`;
+  return `${worker.host}: ${gigabytes(worker.disk.free)} of disk is free, below the ${floor}; the worker reclaims build output from idle checkouts`;
+}
+
+export function reclaimTarget(worker: Worker): number | null {
+  if (worker.disk == null) return null;
+  const { free, total } = worker.disk;
+  const start = Math.max(Math.round(total * 0.15), 2 * worker.diskFloor);
+  if (free >= start) return null;
+  return Math.max(Math.round(total * 0.2), 3 * worker.diskFloor);
+}
+
 export function blocker(
   job: Job,
   worker: Worker,
@@ -1108,6 +1255,8 @@ export function blocker(
   if (device != null) return device;
   if (worker.level < MINIMUM_LEVEL)
     return `${name}: its memory level is ${worker.level}, below ${MINIMUM_LEVEL}`;
+  const disk = diskBlocker(job, worker);
+  if (disk != null) return disk;
   const gate = running.find((other) => other.class === "gate");
   const beside = running.find((other) => other.class !== "gate");
   const isBesideAllowed =

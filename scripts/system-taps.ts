@@ -88,6 +88,8 @@ export function systemTaps(target: Target, steps: Array<Step>): void {
       "test-without-building",
       "-xctestrun",
       xctestrun(target),
+      "-derivedDataPath",
+      path.join(tool, "build", target.team == null ? "simulator" : "phone"),
       "-destination",
       `id=${target.udid}`,
       "-only-testing:Steps/StepsTests/testSteps",

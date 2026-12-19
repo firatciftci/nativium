@@ -2,7 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "vitest";
 import type { Run } from "./scheduler-fixture.ts";
-import { cluster, CREDENTIAL, didHappen, within } from "./scheduler-fixture.ts";
+import {
+  cluster,
+  CREDENTIAL,
+  didHappen,
+  placed,
+  within,
+} from "./scheduler-fixture.ts";
 
 async function partsBesideAgent(
   plant: string,
@@ -64,7 +70,9 @@ async function partsBesideAgent(
   return { started, budgets };
 }
 
-async function partsBesideFullSlots(plant: string): Promise<Array<boolean>> {
+async function partsBesideFullSlots(
+  plant: string,
+): Promise<{ agents: number; started: Array<boolean> }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", {
     memory: 20_000,
@@ -85,7 +93,7 @@ async function partsBesideFullSlots(plant: string): Promise<Array<boolean>> {
       `echo ${klass} >> ${agentFile}; sleep 8; touch ${ended}`,
     ]),
   );
-  await didHappen(() => existsSync(agentFile), 20_000);
+  const running = await placed(scheduler, agents);
   const parts = ["fast mac", "compile-hosts ios"].map((label) => {
     const file = path.join(scheduler.root, label.replaceAll(" ", "-"));
     const run = scheduler.run(
@@ -111,7 +119,10 @@ async function partsBesideFullSlots(plant: string): Promise<Array<boolean>> {
     ),
   );
   scheduler.stop();
-  return parts.map(({ file }) => existsSync(file));
+  return {
+    agents: running,
+    started: parts.map(({ file }) => existsSync(file)),
+  };
 }
 
 describe("the scheduler", () => {
@@ -140,7 +151,7 @@ describe("the scheduler", () => {
       partsBesideFullSlots(""),
       partsBesideFullSlots("no-gate-slots"),
     ]);
-    expect(kept).toEqual([true, true]);
-    expect(planted).toEqual([false, false]);
+    expect(kept).toEqual({ agents: 1, started: [true, true] });
+    expect(planted).toEqual({ agents: 3, started: [false, false] });
   }, 120_000);
 });

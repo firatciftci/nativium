@@ -43,6 +43,32 @@ async function clampedEstimate(plant: string): Promise<string> {
   return run.output();
 }
 
+async function shrunkRoom(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  const worker = await scheduler.worker("w1", {
+    memory: 4000,
+    parts: "fast mac=1000",
+  });
+  worker.kill("SIGKILL");
+  const run = scheduler.run([
+    "--mem",
+    "3000",
+    "--label",
+    "shrunk",
+    "--wait",
+    "8",
+    "--",
+    "sh",
+    "-c",
+    "echo budget=$NATIVIUM_JOB_MEMORY_MB",
+  ]);
+  await didHappen(() => /^scheduler: job \d+ /m.test(run.output()), 10_000);
+  await scheduler.worker("w1", { memory: 4000, parts: "fast mac=2000" });
+  await within(run.done, 20_000);
+  scheduler.stop();
+  return run.output();
+}
+
 async function backfilled(plant: string): Promise<Array<string>> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { memory: 8000, slots: 6 });
@@ -226,6 +252,18 @@ describe("the scheduler", () => {
       clampedEstimate("unclamped"),
     ]);
     expect(kept).toContain("budget=200\n");
+    expect(planted).not.toContain("budget=");
+    expect(planted).toContain("waited 8 s without starting");
+  });
+
+  it("admits a queued agent job at the room outside the gate's reservation when the reservation grows past its request after it was submitted, and the control that keeps its request never starts it", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      shrunkRoom(""),
+      shrunkRoom("unclamped-shrunk"),
+    ]);
+    expect(kept).toContain("budget=2000\n");
     expect(planted).not.toContain("budget=");
     expect(planted).toContain("waited 8 s without starting");
   });

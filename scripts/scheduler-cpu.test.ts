@@ -1,12 +1,28 @@
+import os from "node:os";
 import process from "node:process";
 import { describe, it } from "vitest";
 import {
   BUSY,
   cluster,
   cpuOf,
+  guarded,
   measuredCpu,
   within,
 } from "./scheduler-fixture.ts";
+
+async function underLoad<T>(work: () => Promise<T>): Promise<T> {
+  const load = Array.from({ length: os.availableParallelism() }, () =>
+    guarded(["-e", "for (;;);"], {
+      env: process.env,
+      stdio: ["ignore", "ignore", "ignore"],
+    }),
+  );
+  try {
+    return await work();
+  } finally {
+    for (const child of load) child.kill("SIGKILL");
+  }
+}
 
 async function stoppedCpu(plant: string): Promise<number> {
   const scheduler = await cluster(plant);
@@ -42,6 +58,19 @@ describe("the scheduler", () => {
     expect(noJob.own).toBeLessThan(1);
     expect(noDevice.device).toBeLessThan(1);
     expect(noLoad.status).not.toContain("host load");
+  });
+
+  it("keeps a job's own CPU out of its device's share with every core busy, so the control that drops the device's CPU still records less than a second", async ({
+    expect,
+  }) => {
+    const [kept, noDevice] = await underLoad(async () =>
+      Promise.all([
+        measuredCpu("", "group"),
+        measuredCpu("device-cpu", "group"),
+      ]),
+    );
+    expect(kept.device).toBeGreaterThanOrEqual(2);
+    expect(noDevice.device).toBeLessThan(1);
   });
 
   it("counts the CPU of a job stopped at its run limit, sampled from its process tree since its shell never reports it, and the control that counts only what the shell reports records none", async ({

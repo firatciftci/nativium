@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
@@ -109,5 +110,39 @@ describe("the scheduler", () => {
         doesTreeOutliveKilledWorker("unbound", "SIGTERM"),
       ]),
     ).toEqual([false, false, true]);
+  });
+});
+
+async function submitter(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  const run = scheduler.run([
+    "--wait",
+    "1800",
+    "--dim",
+    "pool=none",
+    "--",
+    "true",
+  ]);
+  await didHappen(() => scheduler.status().includes("pool=none"), 10_000);
+  const status = scheduler.status();
+  run.child.kill("SIGKILL");
+  scheduler.stop();
+  return status;
+}
+
+describe("submitters", () => {
+  it("records the host, user, and pid of the client that submitted a job, and shows them in status; the planted control drops them", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      submitter(""),
+      submitter("no-origin"),
+    ]);
+    expect(kept).toMatch(
+      new RegExp(
+        String.raw`submitted by ${os.userInfo().username}@${os.hostname().replaceAll(".", String.raw`\.`)} \(pid \d+\)`,
+      ),
+    );
+    expect(planted).not.toContain("submitted by");
   });
 });

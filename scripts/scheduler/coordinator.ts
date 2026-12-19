@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import type { Offer } from "./devices.ts";
-import type { Class, Job, Spec, Worker } from "./ledger.ts";
+import type { Class, Disk, Job, Origin, Spec, Worker } from "./ledger.ts";
 import {
   admitted,
   BATCH,
@@ -23,6 +23,7 @@ import {
   isOnline,
   Ledger,
   pick,
+  reclaimTarget,
   toolchainMismatch,
   workersFor,
 } from "./ledger.ts";
@@ -55,10 +56,14 @@ type Poll = {
   slots: number;
   capacity: number;
   level: number;
+  disk?: Disk;
+  reclaimed?: Array<{ checkout: string; size: number; at: number }>;
+  measured?: Array<{ id: number; disk: number }>;
   running: Array<{ id: number; attempt: number; peak?: number }>;
   accepting: boolean;
 };
 type Orders = { stop: Array<{ id: number; attempt: number }>; run: Array<Job> };
+type Reclaim = { target: number; held: Array<string> } | null;
 
 const { values } =
   strictArgs(
@@ -411,6 +416,17 @@ async function changeOrTimeout(ms: number): Promise<void> {
   } catch {}
 }
 
+function originOf(origin: unknown): Origin | null {
+  if (origin == null || typeof origin !== "object" || isPlanted("no-origin"))
+    return null;
+  const { host, user, pid } = origin as Partial<Record<keyof Origin, unknown>>;
+  return typeof host === "string" &&
+    typeof user === "string" &&
+    Number.isSafeInteger(pid)
+    ? { host, user, pid: Number(pid) }
+    : null;
+}
+
 function validSpec(body: Partial<Spec>): Spec {
   const { command, devices = [] } = body;
   if (!CLASSES.includes(body.class!))
@@ -439,6 +455,15 @@ function validSpec(body: Partial<Spec>): Spec {
       `workers is the number of workers a job plans to run, a positive integer, and this one asked for ${JSON.stringify(workers)}`,
     );
   const label = (body.label ?? command.join(" ")).slice(0, 80);
+  const checkout = body.checkout ?? null;
+  if (
+    checkout != null &&
+    !isPlanted("any-checkout") &&
+    !/^[\w-][\w.-]*$/.test(checkout)
+  )
+    throw new RangeError(
+      `a checkout is a folder name inside the worker's checkouts root, made of letters, digits, '.', '_', and '-', not starting with '.', and ${JSON.stringify(checkout)} isn't one`,
+    );
   return {
     label,
     class:
@@ -447,7 +472,7 @@ function validSpec(body: Partial<Spec>): Spec {
         : klass,
     dims: body.dims ?? {},
     devices: devices.map(String),
-    checkout: body.checkout ?? null,
+    checkout,
     commit: body.commit ?? null,
     tree: body.tree ?? null,
     staged: body.staged ?? null,
@@ -459,6 +484,8 @@ function validSpec(body: Partial<Spec>): Spec {
     env: body.env ?? {},
     nice: Number(body.nice ?? 0),
     wait,
+    origin: originOf(body.origin),
+    fitted: false,
   };
 }
 
@@ -592,6 +619,16 @@ function renew(worker: Worker, listed: Map<number, number>): void {
   }
 }
 
+function reclaimOf(worker: Worker): Reclaim {
+  const target = reclaimTarget(worker);
+  if (target == null) return null;
+  const held = new Set<string>();
+  for (const job of ledger.live())
+    if (job.checkout != null && !isPlanted("reclaim-held"))
+      held.add(job.checkout);
+  return { target, held: [...held] };
+}
+
 async function poll(body: Poll, response: ServerResponse): Promise<void> {
   const previous = polls.get(body.name);
   if (previous != null) previous.isSuperseded = true;
@@ -605,6 +642,9 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     quarantined = {},
     parts = [],
     floor = 0,
+    disk = null,
+    reclaimed = [],
+    measured = [],
     ...fields
   } = body;
   const worker: Worker = {
@@ -615,9 +655,13 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     floor,
     seen: Date.now(),
     lends: true,
+    disk,
     ...ledger.reserve({ ...fields, parts, floor }),
+    ...ledger.diskOf(fields),
   };
   ledger.saveWorker(worker);
+  ledger.reclaimed(worker.name, reclaimed);
+  for (const { id, disk: grew } of measured) ledger.recordDisk(id, grew);
   const isFirst = !polled.has(worker.name);
   polled.add(worker.name);
   const listed = new Map(running.map(({ id, attempt }) => [id, attempt]));
@@ -641,7 +685,7 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
       Date.now() >= deadline
     ) {
       if (polls.get(body.name) === current) polls.delete(body.name);
-      send(response, 200, { stop, run });
+      send(response, 200, { stop, run, reclaim: reclaimOf(worker) });
       return;
     }
     await changeOrTimeout(deadline - Date.now());
@@ -717,6 +761,7 @@ function status(response: ServerResponse): void {
     }),
     recent: ledger.recent(10),
     preemptions: ledger.preemptions(now - RECENT_PREEMPTIONS),
+    reclaims: ledger.reclaims(now - RECENT_PREEMPTIONS),
   });
 }
 
@@ -746,6 +791,7 @@ function exited(
     cpu = 0,
     load = null,
     recovered = 0,
+    used = null,
   }: {
     exit: number;
     size: number;
@@ -753,6 +799,7 @@ function exited(
     cpu?: number;
     load?: number | null;
     recovered?: number;
+    used?: number | null;
   },
   response: ServerResponse,
 ): void {
@@ -761,7 +808,12 @@ function exited(
     return;
   }
   ledger.recordPeak(job.id, peak);
-  ledger.recordEnd(job.id, cpu, load);
+  ledger.recordEnd(
+    job.id,
+    cpu,
+    load,
+    Number.isSafeInteger(used) && Number(used) > 0 ? used : null,
+  );
   const code = exit !== 0 && lapsed.has(job.id) ? INFRASTRUCTURE : exit;
   const recoveries = recovered + job.attempt - 1;
   finish(
@@ -811,8 +863,9 @@ async function jobRoute(
     );
 }
 
-function roomFor(spec: Spec, isAlone: boolean): void {
-  if (isAlone || spec.class === "gate" || isPlanted("queue-oversized")) return;
+function doesFitRoom(spec: Spec, isAlone: boolean): boolean {
+  if (isAlone || spec.class === "gate" || isPlanted("queue-oversized"))
+    return false;
   const now = Date.now();
   const { memory } = spec;
   const rooms = ledger
@@ -823,7 +876,8 @@ function roomFor(spec: Spec, isAlone: boolean): void {
       room: worker.capacity - worker.reserve,
       reserve: worker.reserve,
     }));
-  if (rooms.length === 0 || rooms.some(({ room }) => memory <= room)) return;
+  if (rooms.length === 0) return false;
+  if (rooms.some(({ room }) => memory <= room)) return true;
   throw new RangeError(
     `infrastructure failure: this ${spec.class} job asks for ${memory} MB, more than will ever fit outside the gate's reservation: ${rooms.map(({ host, room, reserve }) => `${host} has ${room} MB beside its ${reserve} MB reservation`).join(", ")}; ask for at most ${Math.max(...rooms.map(({ room }) => room))} MB (a job reads its budget in NATIVIUM_JOB_MEMORY_MB), or pass --alone to run it alone with a run limit of at most 300 s`,
   );
@@ -843,7 +897,7 @@ function submit(
     !isPlanted("gate-identity") &&
     (gateCredential == null || credential !== gateCredential);
   if (isClaimed) spec.class = "fast";
-  roomFor(spec, alone === true);
+  spec.fitted = doesFitRoom(spec, alone === true);
   const id = ledger.submit(spec, Date.now());
   health.fault = null;
   clientSeen.set(id, performance.now());

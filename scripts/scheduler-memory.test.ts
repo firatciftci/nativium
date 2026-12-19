@@ -85,14 +85,36 @@ async function rangedGrant(
   return existsSync(file) ? readFileSync(file, "utf8").trim() : run.output();
 }
 
-async function fittedGrants(plant: string): Promise<Array<string>> {
+async function reportedWorkers(plant: string): Promise<Array<unknown>> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  for (const value of ["3", "many"]) {
+    const run = scheduler.run([
+      "--",
+      "sh",
+      "-c",
+      `echo workers=${value} > "$NATIVIUM_JOB_REPORT"`,
+    ]);
+    await within(run.done, 20_000);
+  }
+  scheduler.stop();
+  const db = new DatabaseSync(path.join(scheduler.root, "state", "ledger.db"));
+  const rows = db.prepare("SELECT used FROM jobs ORDER BY id").all();
+  db.close();
+  return rows.map(({ used }) => used);
+}
+
+async function fittedGrants(
+  plant: string,
+  given: number | null = null,
+): Promise<Array<string>> {
   const scheduler = await cluster(plant);
   await scheduler.restart(300, "SIGKILL", () => {
     const db = new DatabaseSync(
       path.join(scheduler.root, "state", "ledger.db"),
     );
     const insert = db.prepare(
-      "INSERT INTO jobs (spec, state, worker, attempt, submitted, started, ended, exit, peak, given) VALUES (?, 'done', 'w1', 1, ?, ?, ?, 0, ?, ?)",
+      "INSERT INTO jobs (spec, state, worker, attempt, submitted, started, ended, exit, peak, given, used) VALUES (?, 'done', 'w1', 1, ?, ?, ?, 0, ?, ?, ?)",
     );
     const now = Date.now();
     for (const workers of [2, 8, 2, 8, 2, 8])
@@ -119,7 +141,8 @@ async function fittedGrants(plant: string): Promise<Array<string>> {
         now,
         now,
         1000 + workers * 250,
-        workers,
+        given ?? workers,
+        given == null ? null : workers,
       );
     db.close();
   });
@@ -211,7 +234,7 @@ describe("the scheduler", () => {
       shownMemory("request-as-grant"),
     ]);
     expect(kept).toMatch(
-      /^job \d+ running gate fast mac on w1, attempt 1, granted 3000 MB, requested 3000 MB, estimated \d+ MB$/m,
+      /^job \d+ running gate fast mac on w1, attempt 1, submitted by [^,]+, granted 3000 MB, requested 3000 MB, estimated \d+ MB$/m,
     );
     expect(planted).not.toContain("granted");
   });
@@ -249,6 +272,32 @@ describe("the scheduler", () => {
       "fast mac 3300 MB, 1.1 × fit base 1000 MB + W × cost 250 MB from 6 samples at W = 8",
     ]);
     expect(planted[0]).toBe(planted[1]);
+  });
+
+  it("records the worker count a job writes as workers=N to NATIVIUM_JOB_REPORT, ignores one that isn't a positive whole number, and the control that never reads the file records none", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      reportedWorkers(""),
+      reportedWorkers("no-report"),
+    ]);
+    expect(kept).toEqual([3, null]);
+    expect(planted).toEqual([null, null]);
+  });
+
+  it("fits a gate part on the workers it reported using in NATIVIUM_JOB_REPORT over the count it was given, and the control that fits on the given count finds no fit, since every run was given the same count", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      fittedGrants("", 11),
+      fittedGrants("fit-given", 11),
+    ]);
+    expect(kept).toEqual([
+      "1650",
+      "3300",
+      "fast mac 3300 MB, 1.1 × fit base 1000 MB + W × cost 250 MB from 6 samples at W = 8",
+    ]);
+    expect(planted[2]).not.toContain("fit base");
   });
 
   it("caps a gate part at 1.5 times its request when the estimate it was granted is smaller, and the control that caps at the grant kills it", async ({
