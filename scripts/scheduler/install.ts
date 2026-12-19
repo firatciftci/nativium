@@ -36,7 +36,7 @@ const WORKERS = {
   karger: {
     slots: 3,
     dims: "",
-    parts: "fast mac=6000/fast full=8000,hosts=4000",
+    parts: "fast mac=4000/fast full=8000,hosts=4000",
     floor: 8000,
     devices:
       "sn-ios=ios:2,sn-ios-2=ios:2,sn-ios-26=ios:2,sn-ipad=ios:2,sn-iphone-duo=ios:2",
@@ -98,7 +98,10 @@ export function bundle(
   const listed = git(["ls-tree", "--name-only", ref, "scripts/scheduler/"])
     .split("\n")
     .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"));
-  for (const file of ["scripts/fast-plan.ts", ...listed]) {
+  const shared = isPlanted("bundle-without-fast-plan")
+    ? []
+    : ["scripts/fast-plan.ts"];
+  for (const file of [...shared, ...listed]) {
     const text = isPlanted("deploy-worktree")
       ? readFileSync(path.join(repo, file), "utf8")
       : git(["show", `${ref}:${file}`]);

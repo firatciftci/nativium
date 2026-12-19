@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -152,6 +152,44 @@ async function restartedWorker(
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: run.output() };
+}
+
+function bundleLoads(plant: string): Array<string> {
+  const root = path.join(here, "..", "..");
+  const ref =
+    execFileSync("git", ["-C", root, "stash", "create"], {
+      encoding: "utf8",
+    }).trim() || "HEAD";
+  const code = `const { bundle } = await import(${JSON.stringify(path.join(here, "install.ts"))}); const { dir } = bundle(${JSON.stringify(root)}, ${JSON.stringify(ref)}); process.stdout.write(dir);`;
+  const dir = execFileSync(
+    process.execPath,
+    ["--input-type=module", "-e", code],
+    {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    },
+  );
+  const failures: Array<string> = [];
+  for (const [entry, args, expected] of [
+    ["cli.ts", [], "usage: node scripts/scheduler/cli.ts"],
+    ["coordinator.ts", ["--load-check"], "ERR_PARSE_ARGS_UNKNOWN_OPTION"],
+    ["worker.ts", ["--load-check"], "ERR_PARSE_ARGS_UNKNOWN_OPTION"],
+  ] as const) {
+    const result = spawnSync(
+      process.execPath,
+      [path.join("scripts", "scheduler", entry), ...args],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        timeout: 20_000,
+        env: { HOME: os.homedir(), PATH: process.env.PATH ?? "" },
+      },
+    );
+    if (!result.stderr.includes(expected))
+      failures.push(`${entry}: ${result.stderr.slice(0, 300)}`);
+  }
+  rmSync(dir, { recursive: true, force: true });
+  return failures;
 }
 
 function deployed(plant: string): string {
@@ -2030,6 +2068,15 @@ describe.concurrent("the scheduler", () => {
         ).toHaveLength(1);
     }
     expect(planted.exit, planted.output).toBe(75);
+  });
+
+  it("loads every entry point of the deploy bundle install.ts builds, and the control whose bundle leaves out fast-plan.ts can't load cli.ts", ({
+    expect,
+  }) => {
+    expect(bundleLoads("")).toEqual([]);
+    const planted = bundleLoads("bundle-without-fast-plan");
+    expect(planted).toHaveLength(1);
+    expect(planted[0]).toMatch(/^cli\.ts: .*ERR_MODULE_NOT_FOUND/s);
   });
 
   it("deploys the scheduler from the landed commit, not from the checkout it runs in, and the control that deploys the checkout ships unlanded code", ({
