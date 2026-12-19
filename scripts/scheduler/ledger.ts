@@ -3,7 +3,12 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AGING, isPlanted, scale, WORKER_TTL } from "./shared.ts";
 
-const SCHEMA = 2;
+const SCHEMA = 3;
+const MIGRATIONS: Record<number, string> = {
+  2: "ALTER TABLE jobs ADD COLUMN peak INTEGER NOT NULL DEFAULT 0;",
+};
+const OVERSIZED_LIMIT = 300;
+const MEASURED_RUNS = 5;
 
 export const CLASSES = ["gate", "fast", "device", "background"] as const;
 export type Class = (typeof CLASSES)[number];
@@ -50,6 +55,7 @@ export type Worker = {
   capacity: number;
   level: number;
   seen: number;
+  reserve: number;
 };
 
 export const MINIMUM_LEVEL = 40;
@@ -83,6 +89,7 @@ function toWorker(row: Row): Worker {
     capacity: Number(row.capacity),
     level: Number(row.level),
     seen: Number(row.seen),
+    reserve: 0,
   };
 }
 
@@ -95,10 +102,7 @@ export class Ledger {
     const { user_version: version } = this.db
       .prepare("PRAGMA user_version")
       .get() as { user_version: number };
-    if (version !== SCHEMA)
-      this.db.exec(
-        `DROP TABLE IF EXISTS jobs; DROP TABLE IF EXISTS chunks; DROP TABLE IF EXISTS workers; PRAGMA user_version = ${SCHEMA};`,
-      );
+    if (version !== SCHEMA) this.migrate(version);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA busy_timeout = 5000;
@@ -113,7 +117,8 @@ export class Ledger {
         ended INTEGER,
         exit INTEGER,
         uploaded INTEGER NOT NULL DEFAULT 0,
-        size INTEGER NOT NULL DEFAULT 0
+        size INTEGER NOT NULL DEFAULT 0,
+        peak INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS chunks (
         job INTEGER NOT NULL,
@@ -137,6 +142,42 @@ export class Ledger {
     `);
   }
 
+  migrate(version: number): void {
+    const hasJobs =
+      this.db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'jobs'",
+        )
+        .get() != null;
+    const steps: Array<string> = [];
+    for (let from = hasJobs ? version : SCHEMA; from < SCHEMA; from += 1) {
+      const step = isPlanted("schema-drop")
+        ? "DROP TABLE jobs; DROP TABLE IF EXISTS chunks;"
+        : MIGRATIONS[from];
+      if (step == null)
+        throw new Error(
+          `the ledger has schema ${version}, and schema ${from} has no migration to ${from + 1} in ledger.ts; add one so its jobs are kept`,
+        );
+      steps.push(step);
+      if (isPlanted("schema-drop")) break;
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.exec(
+        `${steps.join("\n")}\nDROP TABLE IF EXISTS workers;\nPRAGMA user_version = ${SCHEMA};`,
+      );
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.rollback();
+      throw error;
+    }
+  }
+
+  rollback(): void {
+    if (this.db.isTransaction || isPlanted("rollback"))
+      this.db.exec("ROLLBACK");
+  }
+
   append(id: number, data: Uint8Array, isOutput: boolean): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -153,7 +194,7 @@ export class Ledger {
         .run(data.length, isOutput ? data.length : 0, id);
       this.db.exec("COMMIT");
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      this.rollback();
       throw error;
     }
   }
@@ -218,10 +259,31 @@ export class Ledger {
   }
 
   live(): Array<Job> {
+    const sizes = new Map<string, number | null>();
     return this.db
       .prepare("SELECT * FROM jobs WHERE state != 'done' ORDER BY id")
       .all()
-      .map((row) => toJob(row as Row));
+      .map((row) => {
+        const job = toJob(row as Row);
+        const key = `${job.class}\n${job.label}`;
+        if (!sizes.has(key))
+          sizes.set(key, this.measured(job.class, job.label));
+        const measured = sizes.get(key) ?? job.memory;
+        return {
+          ...job,
+          memory: Math.max(measured, Number((row as Row).peak)),
+        };
+      });
+  }
+
+  measured(klass: Class, label: string): number | null {
+    if (isPlanted("declared")) return null;
+    const { peak, count } = this.db
+      .prepare(
+        "SELECT MAX(peak) AS peak, COUNT(*) AS count FROM (SELECT peak FROM jobs WHERE state = 'done' AND peak > 0 AND json_extract(spec, '$.class') = ? AND json_extract(spec, '$.label') = ? ORDER BY id DESC LIMIT 20)",
+      )
+      .get(klass, label) as { peak: number | null; count: number };
+    return peak == null || count < MEASURED_RUNS ? null : Math.ceil(peak * 1.1);
   }
 
   recent(count: number): Array<Job> {
@@ -237,7 +299,31 @@ export class Ledger {
     return this.db
       .prepare("SELECT * FROM workers ORDER BY name")
       .all()
-      .map((row) => toWorker(row as Row));
+      .map((row) => {
+        const worker = toWorker(row as Row);
+        return {
+          ...worker,
+          reserve: this.reserve(worker.name, worker.capacity),
+        };
+      });
+  }
+
+  recordPeak(id: number, peak: number): void {
+    this.db
+      .prepare("UPDATE jobs SET peak = MAX(peak, ?) WHERE id = ?")
+      .run(Math.round(peak), id);
+  }
+
+  reserve(worker: string, capacity: number): number {
+    if (isPlanted("no-gate-reserve")) return 0;
+    const { peak, count } = this.db
+      .prepare(
+        "SELECT MAX(peak) AS peak, COUNT(*) AS count FROM (SELECT peak FROM jobs WHERE worker = ? AND state = 'done' AND peak > 0 AND json_extract(spec, '$.class') = 'gate' ORDER BY id DESC LIMIT 20)",
+      )
+      .get(worker) as { peak: number | null; count: number };
+    return peak == null || count < MEASURED_RUNS
+      ? 0
+      : Math.min(capacity, Math.ceil(peak * 1.1));
   }
 
   saveWorker(worker: Worker): void {
@@ -343,6 +429,39 @@ function checkoutHolder(job: Job, running: Array<Job>): Job | undefined {
   return running.find((other) => other.checkout === job.checkout);
 }
 
+function memoryBlocker(
+  job: Job,
+  worker: Worker,
+  running: Array<Job>,
+  isGateFree: boolean,
+  now: number,
+): string | null {
+  const name = worker.host;
+  let held = 0;
+  for (const other of running) held += other.memory;
+  const isReserved = job.class !== "gate" && isGateFree;
+  const limit = isReserved ? worker.capacity - worker.reserve : worker.capacity;
+  const reservation =
+    isReserved && worker.reserve > 0
+      ? `, outside the gate's ${worker.reserve} MB reservation,`
+      : "";
+  const needed =
+    job.class === "gate" && worker.reserve > 0
+      ? Math.min(job.memory, worker.reserve)
+      : job.memory;
+  if (
+    held === 0 &&
+    isReserved &&
+    job.memory > limit &&
+    job.limit > OVERSIZED_LIMIT &&
+    !isPlanted("oversized")
+  )
+    return `${name}: ${job.memory} MB is more than the ${limit} MB outside the gate's ${worker.reserve} MB reservation, and a job that large may run alone only with a run limit of at most ${OVERSIZED_LIMIT} s, so a gate never waits longer than that for it; declare less memory or a shorter limit`;
+  if (held > 0 && held + needed > limit)
+    return `${name}: ${needed} MB doesn't fit beside ${held} of ${limit} MB${reservation} held by ${running.map((other) => `${describe(other, now)} with ${other.memory} MB`).join(", ")}`;
+  return null;
+}
+
 export function blocker(
   job: Job,
   worker: Worker,
@@ -360,11 +479,7 @@ export function blocker(
     job.class === "fast" && beside == null && !isPlanted("no-reserve");
   if (!isBesideAllowed && gate != null && job.class !== "gate")
     return `${name}: a gate runs there, ${describe(gate, now)}, and only one agent fast part runs beside a gate`;
-  let held = 0;
-  for (const other of running) held += other.memory;
-  if (held > 0 && held + job.memory > worker.capacity)
-    return `${name}: ${job.memory} MB doesn't fit beside ${held} of ${worker.capacity} MB held by ${running.map((other) => `${describe(other, now)} with ${other.memory} MB`).join(", ")}`;
-  return null;
+  return memoryBlocker(job, worker, running, gate == null, now);
 }
 
 export function pick(

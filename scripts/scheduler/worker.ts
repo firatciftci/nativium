@@ -43,6 +43,7 @@ type Local = {
   started: number;
   limit: number;
   label: string;
+  peak: number;
 };
 
 const home = os.homedir();
@@ -70,6 +71,7 @@ const { values } = parseArgs({
       default: path.join(home, ".local", "share", "nativium", "env.sh"),
     },
     "toolchain-extra": { type: "string", default: "" },
+    hermes: { type: "boolean", default: false },
     supervisor: {
       type: "string",
       default: process.platform === "linux" ? "systemd" : "group",
@@ -173,6 +175,11 @@ function checkoutLines(
     `cd ${quote(dir)} || infra "no checkout at ${dir} on ${host}"`,
     `git fetch -q ${quote(values.mirror)} refs/snapshots/${commit} && git checkout -qf ${commit} && git clean -fdq || infra "checking out ${commit} in ${dir} on ${host} failed for job ${job.id}; check the disk there (df -h) and that the client pushed the snapshot"`,
     `[ ! -f package.json ] || pnpm install --frozen-lockfile > /dev/null || exit $?`,
+    ...(values.hermes && !isPlanted("hermes")
+      ? [
+          `[ ! -f scripts/hermes.ts ] || node --input-type=module -e "const { installHermes } = await import('./scripts/hermes.ts'); installHermes();" || infra "installing Hermes in ${dir} on ${host} failed; build this tree's Hermes there with pnpm hermes"`,
+        ]
+      : []),
   ];
 }
 
@@ -200,7 +207,8 @@ function script(job: Job, dir: string): string {
   lines.push(...treeLines(job));
   const environment = {
     ...job.env,
-    NATIVIUM_RUN: `job-${job.id}`,
+    NATIVIUM_SCHEDULER_JOB: String(job.id),
+    NATIVIUM_SCHEDULER_CLASS: job.class,
     NATIVIUM_JOB_CLEANUP: path.join(dir, "cleanup"),
   };
   for (const [key, value] of Object.entries(environment))
@@ -250,11 +258,12 @@ function launch(dir: string, unit: string): number {
       ...setenv,
       "/bin/sh",
       "launch.sh",
+      unit,
     ]);
     return 0;
   }
   const fd = openSync(log, "a");
-  const child = spawn("/bin/sh", ["launch.sh"], {
+  const child = spawn("/bin/sh", ["launch.sh", unit], {
     cwd: dir,
     detached: true,
     stdio: ["ignore", fd, fd],
@@ -289,6 +298,7 @@ function start(job: Job): void {
     started: Date.now(),
     limit: job.limit,
     label: job.class,
+    peak: 0,
   };
   writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
   locals.set(key, local);
@@ -319,6 +329,47 @@ function isUnitActive(unit: string): boolean {
     );
   } catch {
     return false;
+  }
+}
+
+function groupMemory(): Map<number, number> {
+  const groups = new Map<number, number>();
+  try {
+    const listed = execFileSync("ps", ["-A", "-o", "pgid=,rss="], {
+      encoding: "utf8",
+    });
+    for (const line of listed.split("\n")) {
+      const [group = "", rss = ""] = line.trim().split(/\s+/, 2);
+      if (group === "") continue;
+      groups.set(
+        Number(group),
+        (groups.get(Number(group)) ?? 0) + Number(rss) / 1024,
+      );
+    }
+  } catch {}
+  return groups;
+}
+
+function unitMemory(unit: string): number {
+  try {
+    const bytes = execFileSync(
+      "systemctl",
+      ["--user", "show", "--property=MemoryCurrent", "--value", unit],
+      { encoding: "utf8" },
+    ).trim();
+    return /^\d+$/.test(bytes) ? Number(bytes) / 1024 / 1024 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function sample(): void {
+  const groups = isSystemd ? new Map<number, number>() : groupMemory();
+  for (const local of locals.values()) {
+    const used = isSystemd
+      ? unitMemory(local.unit)
+      : (groups.get(local.pid) ?? 0);
+    local.peak = Math.max(local.peak, Math.round(used));
   }
 }
 
@@ -479,6 +530,7 @@ async function uploads(): Promise<void> {
 }
 
 async function pollOnce(): Promise<void> {
+  sample();
   const active = [...locals.values()].filter((local) => !local.isFenced);
   const response = await call("/poll", {
     body: {
@@ -491,7 +543,7 @@ async function pollOnce(): Promise<void> {
       slots,
       capacity: heavyCapacity(),
       level: level(),
-      running: active.map(({ id, attempt }) => ({ id, attempt })),
+      running: active.map(({ id, attempt, peak }) => ({ id, attempt, peak })),
       accepting: active.length < slots,
     },
     timeout: HEARTBEAT + seconds(20),

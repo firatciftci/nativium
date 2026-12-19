@@ -1,0 +1,264 @@
+import type { ChildProcess } from "node:child_process";
+import { Buffer } from "node:buffer";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  closeSync,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { afterAll } from "vitest";
+
+export type Run = {
+  child: ChildProcess;
+  output: () => string;
+  done: Promise<number>;
+};
+
+export const SCALE = 0.05;
+export const TTL = 120_000 * SCALE;
+export const CLIENT_TTL = 30_000 * SCALE;
+export const STOP_GRACE = 20_000 * SCALE;
+export const CREDENTIAL = "gate-credential";
+export const here = path.join(import.meta.dirname, "scheduler");
+export const made: Array<string> = [];
+export const children: Array<ChildProcess> = [];
+export const hasSystemd =
+  process.platform === "linux" &&
+  spawnSync("systemd-run", ["--user", "--quiet", "--wait", "true"]).status ===
+    0;
+
+afterAll(() => {
+  for (const child of children) child.kill("SIGKILL");
+  for (const folder of made) rmSync(folder, { recursive: true, force: true });
+});
+
+export async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = server.address() as { port: number };
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function didHappen(
+  isDone: () => boolean,
+  ms: number,
+): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (isDone()) return true;
+    await delay(50);
+  }
+  return isDone();
+}
+
+export function pids(file: string): Array<number> {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8").split(/\s+/).filter(Boolean).map(Number);
+}
+
+export function killAll(file: string): void {
+  for (const pid of pids(file)) if (isAlive(pid)) process.kill(pid, "SIGKILL");
+}
+
+export async function within(
+  promise: Promise<number>,
+  ms: number,
+): Promise<number | null> {
+  return Promise.race([
+    promise,
+    (async () => {
+      await delay(ms);
+      return null;
+    })(),
+  ]);
+}
+
+export async function cluster(plant = "", options: { state?: string } = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "nativium-scheduler-"));
+  made.push(root);
+  writeFileSync(path.join(root, "gate"), CREDENTIAL);
+  const port = await freePort();
+  const env = {
+    ...process.env,
+    NATIVIUM_SCHEDULER_URL: `http://127.0.0.1:${port}`,
+    NATIVIUM_SCHEDULER_TOKEN: "test-token",
+    NATIVIUM_SCHEDULER_TEST_RUN: path.basename(root),
+    NATIVIUM_SCHEDULER_SCALE: String(SCALE),
+    NATIVIUM_SCHEDULER_PLANT: plant,
+  };
+  const workers = new Map<string, ChildProcess>();
+  const state = { coordinator: undefined as ChildProcess | undefined };
+
+  function launch(
+    log: string,
+    args: Array<string>,
+    extra: Record<string, string> = {},
+  ): ChildProcess {
+    const fd = openSync(path.join(root, log), "a");
+    const child = spawn(process.execPath, args, {
+      env: { ...env, ...extra },
+      stdio: ["ignore", fd, fd],
+    });
+    closeSync(fd);
+    children.push(child);
+    return child;
+  }
+
+  function logged(log: string): string {
+    const file = path.join(root, log);
+    return existsSync(file) ? readFileSync(file, "utf8") : "";
+  }
+
+  async function startCoordinator(): Promise<void> {
+    const before = logged("coordinator.log").length;
+    state.coordinator = launch("coordinator.log", [
+      path.join(here, "coordinator.ts"),
+      `--state=${options.state ?? path.join(root, "state")}`,
+      `--port=${port}`,
+      `--gate-credential=${path.join(root, "gate")}`,
+    ]);
+    const hasStarted = await didHappen(
+      () => logged("coordinator.log").slice(before).includes("listening"),
+      10_000,
+    );
+    if (!hasStarted)
+      throw new Error(
+        `the coordinator didn't start: ${logged("coordinator.log")}`,
+      );
+  }
+
+  await startCoordinator();
+  return {
+    root,
+    env,
+    async restart(
+      downtime = 300,
+      signal: NodeJS.Signals = "SIGKILL",
+      between = (): void => {},
+    ): Promise<void> {
+      state.coordinator?.kill(signal);
+      await delay(downtime);
+      between();
+      await startCoordinator();
+    },
+    async submit(
+      spec: Record<string, unknown>,
+    ): Promise<{ exit: number | null; log: string }> {
+      const headers = {
+        authorization: `Bearer ${env.NATIVIUM_SCHEDULER_TOKEN}`,
+      };
+      const submitted = await fetch(`${env.NATIVIUM_SCHEDULER_URL}/jobs`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(spec),
+      });
+      const { id } = (await submitted.json()) as { id: number };
+      let log = "";
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const response = await fetch(
+          `${env.NATIVIUM_SCHEDULER_URL}/jobs/${id}/log?offset=${Buffer.byteLength(log)}`,
+          { headers },
+        );
+        log += await response.text();
+        const exit = response.headers.get("x-exit");
+        if (exit != null) return { exit: Number(exit), log };
+      }
+      return { exit: null, log };
+    },
+    async worker(
+      name: string,
+      options: {
+        dims?: string;
+        slots?: number;
+        memory?: number;
+        supervisor?: string;
+        toolchain?: string;
+        hermes?: boolean;
+      } = {},
+    ): Promise<ChildProcess> {
+      const dir = path.join(root, name);
+      const log = `${name}.log`;
+      const child = launch(
+        log,
+        [
+          path.join(here, "worker.ts"),
+          `--name=${name}`,
+          `--host=${name}-host`,
+          `--dims=${options.dims ?? "pool=test"}`,
+          `--slots=${options.slots ?? 3}`,
+          `--root=${dir}`,
+          `--checkouts=${path.join(dir, "checkouts")}`,
+          `--mirror=${path.join(dir, "mirror.git")}`,
+          `--remote=${path.join(dir, "mirror.git")}`,
+          `--profile=${path.join(dir, "none")}`,
+          `--supervisor=${options.supervisor ?? "group"}`,
+          `--toolchain-extra=${options.toolchain ?? ""}`,
+          ...(options.hermes === true ? ["--hermes"] : []),
+        ],
+        { SN_HEAVY_MEMORY: String(options.memory ?? 4000) },
+      );
+      workers.set(name, child);
+      if (!(await didHappen(() => logged(log).includes("connected"), 10_000)))
+        throw new Error(`worker ${name} didn't connect: ${logged(log)}`);
+      return child;
+    },
+    run(args: Array<string>, extra: Record<string, string> = {}): Run {
+      const child = spawn(
+        process.execPath,
+        [
+          path.join(here, "cli.ts"),
+          "run",
+          "--env",
+          `NATIVIUM_SCHEDULER_TEST_RUN=${path.basename(root)}`,
+          ...args,
+        ],
+        {
+          cwd: extra.CWD ?? root,
+          env: { ...env, ...extra },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      children.push(child);
+      const text = { value: "" };
+      const append = (data: Buffer): void => {
+        text.value += String(data);
+      };
+      child.stdout.on("data", append);
+      child.stderr.on("data", append);
+      const done = new Promise<number>((resolve) => {
+        child.on("close", (code, signal) => {
+          resolve(code ?? (signal == null ? 1 : 128));
+        });
+      });
+      return { child, output: () => text.value, done };
+    },
+    stop(): void {
+      for (const child of workers.values()) child.kill("SIGKILL");
+      state.coordinator?.kill("SIGKILL");
+    },
+  };
+}
+
+export type Scheduler = Awaited<ReturnType<typeof cluster>>;

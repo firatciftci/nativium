@@ -2,8 +2,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statfsSync } from "node:fs";
 import { createServer } from "node:http";
+import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import type { Class, Job, Spec, Worker } from "./ledger.ts";
@@ -40,7 +41,7 @@ type Poll = {
   slots: number;
   capacity: number;
   level: number;
-  running: Array<{ id: number; attempt: number }>;
+  running: Array<{ id: number; attempt: number; peak?: number }>;
   accepting: boolean;
 };
 type Orders = { stop: Array<{ id: number; attempt: number }>; run: Array<Job> };
@@ -53,8 +54,8 @@ const { values } = parseArgs({
     "gate-credential": { type: "string", default: GATE_CREDENTIAL },
   },
 });
-if (values.state == null) throw new Error("coordinator: --state is required");
-const ledger = new Ledger(values.state);
+const state = values.state ?? "";
+if (state === "") throw new Error("coordinator: --state is required");
 const { token } = settings();
 const gateCredential = existsSync(values["gate-credential"])
   ? readFileSync(values["gate-credential"], "utf8").trim()
@@ -66,6 +67,7 @@ const LOG_WAIT = seconds(20);
 const CHUNK = 1024 * 1024;
 
 const booted = performance.now();
+const admission = { isDraining: false };
 const clientSeen = new Map<number, number>();
 const workerSeen = new Map<number, number>();
 const queuedAt = new Map<number, number>();
@@ -76,14 +78,88 @@ const LIMITS: Record<Class, number> = {
   device: 1200,
   background: 3600,
 };
+const WAITS: Record<Class, number> = {
+  gate: 1800,
+  fast: 1800,
+  device: 3600,
+  background: 14_400,
+};
+const lapsed = new Set<number>();
+const health: { fault: string | null } = { fault: null };
 
-ledger.prune(Date.now() - 7 * 86_400_000);
-if (isPlanted("ledger-full")) {
-  const { page_count: pages } = ledger.db
-    .prepare("PRAGMA page_count")
-    .get() as { page_count: number };
-  ledger.db.exec(`PRAGMA max_page_count = ${pages}`);
+function reason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
+
+function diskFault(error: unknown): string {
+  let free = "an unknown amount";
+  let dir = state;
+  while (!existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+  try {
+    const { bavail, bsize } = statfsSync(dir);
+    free = `${((bavail * bsize) / 1024 / 1024).toFixed(1)} MB`;
+  } catch {}
+  return `infrastructure failure: the scheduler's ledger in ${state} can't be written (${reason(error)}), and its disk has ${free} free; free space there (df -h ${state}), then rerun`;
+}
+
+function isDiskError(error: unknown): boolean {
+  const code = (error as { errcode?: unknown }).errcode;
+  return typeof code === "number" && [10, 13, 14].includes(code % 256);
+}
+
+function fail(error: unknown): string | null {
+  if (!isDiskError(error)) return null;
+  const message = diskFault(error);
+  if (health.fault == null) console.warn(`scheduler: ${message}`);
+  if (!isPlanted("ledger-fault")) health.fault = message;
+  return message;
+}
+
+function open(): Ledger {
+  const opened = new Ledger(state);
+  try {
+    opened.prune(Date.now() - 7 * 86_400_000);
+  } catch (error) {
+    if (fail(error) == null) throw error;
+  }
+  if (isPlanted("ledger-full")) {
+    const { page_count: pages } = opened.db
+      .prepare("PRAGMA page_count")
+      .get() as { page_count: number };
+    opened.db.exec(`PRAGMA max_page_count = ${pages}`);
+  }
+  return opened;
+}
+
+async function openOrWait(): Promise<Ledger> {
+  try {
+    return open();
+  } catch (error) {
+    if (isPlanted("ledger-crash")) throw error;
+    const message = diskFault(error);
+    console.warn(`scheduler: ${message}`);
+    const standby = createServer((_, response) => {
+      response.writeHead(507, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: message }));
+    });
+    standby.listen(Number(values.port), values.host, () => {
+      console.warn(
+        `scheduler coordinator listening on ${values.host}:${values.port}, refusing work until its ledger opens`,
+      );
+    });
+    for (;;) {
+      await changeOrTimeout(seconds(5));
+      try {
+        const opened = open();
+        standby.closeAllConnections();
+        await new Promise((resolve) => standby.close(resolve));
+        return opened;
+      } catch {}
+    }
+  }
+}
+
+const ledger = await openOrWait();
 
 function sinceSeen(seen: Map<number, number>, id: number): number {
   const fallback = isPlanted("no-grace") ? -Infinity : booted;
@@ -131,6 +207,7 @@ function hint(worker: Worker | undefined): string {
 function finish(job: Job, exit: number, text?: string): void {
   if (text != null) note(job.id, text);
   ledger.finish(job.id, exit, Date.now());
+  lapsed.delete(job.id);
   nextReport.delete(job.id);
   clientSeen.delete(job.id);
   workerSeen.delete(job.id);
@@ -142,7 +219,11 @@ function lose(job: Job, reason: string): void {
   const worker = workerOf(job);
   const where = `${describe(job, Date.now())} on ${worker?.host ?? job.worker}`;
   if (job.state === "stopping") {
-    finish(job, 143, `${where} stopped: ${reason}`);
+    finish(
+      job,
+      lapsed.has(job.id) ? INFRASTRUCTURE : 143,
+      `${where} stopped: ${reason}`,
+    );
     return;
   }
   if (job.attempt >= 2) {
@@ -195,16 +276,29 @@ function review(
     finish(
       job,
       INFRASTRUCTURE,
-      `infrastructure failure: ${describe(job, now)} waited ${job.wait} s without starting: ${explain(job, workers, live, now)}; rerun later, or stop what holds it`,
+      `infrastructure failure: ${describe(job, now)} waited ${job.wait} s without starting: ${why(job, workers, live, now)}; rerun later, or stop what holds it`,
     );
     return;
   }
   if (waited < (nextReport.get(job.id) ?? REPORT_EVERY / 6)) return;
   nextReport.set(job.id, waited + REPORT_EVERY);
-  note(
-    job.id,
-    `waiting ${counted(waited)} s: ${explain(job, workers, live, now)}`,
-  );
+  note(job.id, `waiting ${counted(waited)} s: ${why(job, workers, live, now)}`);
+}
+
+function lapse(job: Job, now: number): void {
+  const away = counted(sinceSeen(clientSeen, job.id));
+  if (isPlanted("lapse-exit")) {
+    cancel(job, `its client's heartbeat lapsed for ${away} s`);
+    return;
+  }
+  lapsed.add(job.id);
+  const text = `infrastructure failure: ${describe(job, now)}: its client's link to the coordinator was lost for ${away} s, longer than the ${counted(CLIENT_TTL)} s a job waits for its client, so the job ${job.state === "queued" ? "was canceled" : "is stopping"}; check the client's network to the coordinator, then rerun`;
+  if (job.state === "queued") finish(job, INFRASTRUCTURE, text);
+  else {
+    note(job.id, text);
+    ledger.stopping(job.id);
+    signal();
+  }
 }
 
 function tick(): void {
@@ -212,14 +306,9 @@ function tick(): void {
   const workers = ledger.workers();
   const live = ledger.live();
   for (const job of live) {
-    if (
-      !isPlanted("client-lease") &&
-      sinceSeen(clientSeen, job.id) > CLIENT_TTL
-    )
-      cancel(
-        job,
-        `its client's heartbeat lapsed for ${counted(sinceSeen(clientSeen, job.id))} s`,
-      );
+    const isLapsed =
+      !isPlanted("client-lease") && sinceSeen(clientSeen, job.id) > CLIENT_TTL;
+    if (isLapsed && job.state !== "stopping") lapse(job, now);
     else if (job.state === "queued") review(job, workers, live, now);
     else if (
       !isPlanted("worker-lease") &&
@@ -264,6 +353,20 @@ function validSpec(body: Partial<Spec>): Spec {
     throw new TypeError(`class must be one of ${CLASSES.join(", ")}`);
   if (!Array.isArray(command) || command.length === 0)
     throw new TypeError("command must be a nonempty array");
+  const klass = body.class!;
+  const limit = Number(body.limit ?? LIMITS[klass]);
+  const wait = Number(body.wait ?? Math.min(1800, WAITS[klass]));
+  for (const [name, value, ceiling] of [
+    ["run limit", limit, LIMITS[klass]],
+    ["wait", wait, WAITS[klass]],
+  ] as const)
+    if (
+      !isPlanted("no-ceiling") &&
+      (Number.isNaN(value) || value <= 0 || value > ceiling)
+    )
+      throw new RangeError(
+        `a ${klass} job's ${name} is at most ${ceiling} s, and this one asked for ${value} s; ask for ${ceiling} s or less`,
+      );
   return {
     label: (body.label ?? command.join(" ")).slice(0, 80),
     class: body.class!,
@@ -273,12 +376,12 @@ function validSpec(body: Partial<Spec>): Spec {
     tree: body.tree ?? null,
     staged: body.staged ?? null,
     toolchain: body.toolchain ?? {},
-    limit: Number(body.limit ?? LIMITS[body.class!]),
+    limit,
     memory: Number(body.memory ?? 0),
     command: command.map(String),
     env: body.env ?? {},
     nice: Number(body.nice ?? 0),
-    wait: Number(body.wait ?? 1800),
+    wait,
   };
 }
 
@@ -308,7 +411,7 @@ function dispatch(worker: Worker): Array<Job> {
     running,
     now,
   );
-  if (job == null || !isReconciled()) return [];
+  if (job == null || admission.isDraining || !isReconciled()) return [];
   ledger.assign(job.id, worker.name, now);
   workerSeen.set(job.id, performance.now());
   nextReport.delete(job.id);
@@ -341,10 +444,15 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
   polls.set(body.name, current);
   signal();
   const { running, accepting, ...fields } = body;
-  const worker: Worker = { ...fields, seen: Date.now() };
+  const worker: Worker = {
+    ...fields,
+    seen: Date.now(),
+    reserve: ledger.reserve(fields.name, fields.capacity),
+  };
   ledger.saveWorker(worker);
   polled.add(worker.name);
   const listed = new Map(running.map(({ id, attempt }) => [id, attempt]));
+  for (const { id, peak = 0 } of running) ledger.recordPeak(id, peak);
   renew(worker, listed);
   const deadline = worker.seen + HEARTBEAT;
   for (;;) {
@@ -377,7 +485,10 @@ async function follow(
     clientSeen.set(id, performance.now());
     const job = ledger.job(id);
     if (job == null) return;
-    const headers = { "x-size": String(job.size) };
+    const headers: Record<string, string> = {
+      "x-size": String(job.size),
+      ...(health.fault != null && { "x-fault": health.fault }),
+    };
     if (offset < job.size) {
       send(response, 200, ledger.read(id, offset, CHUNK), headers);
       return;
@@ -397,18 +508,30 @@ async function follow(
   }
 }
 
+function why(
+  job: Job,
+  workers: Array<Worker>,
+  live: Array<Job>,
+  now: number,
+): string {
+  return admission.isDraining
+    ? "the scheduler is draining for a deploy, which starts no job until the jobs running now end"
+    : explain(job, workers, live, now);
+}
+
 function status(response: ServerResponse): void {
   const now = Date.now();
   const workers = ledger.workers();
   const live = ledger.live();
   send(response, 200, {
+    isDraining: admission.isDraining,
     workers: workers.map((worker) => ({
       ...worker,
       online: isOnline(worker, now),
     })),
     jobs: live.map((job) => ({
       ...job,
-      why: job.state === "queued" ? explain(job, workers, live, now) : null,
+      why: job.state === "queued" ? why(job, workers, live, now) : null,
     })),
     recent: ledger.recent(10),
   });
@@ -425,6 +548,7 @@ function output(
     return;
   }
   ledger.append(job.id, body, true);
+  health.fault = null;
   workerSeen.set(job.id, performance.now());
   signal();
   send(response, 200, { uploaded: job.uploaded + body.length });
@@ -439,8 +563,9 @@ function exited(
     send(response, 409, { uploaded: job.uploaded });
     return;
   }
-  finish(job, exit);
-  send(response, 200, { exit });
+  const code = exit !== 0 && lapsed.has(job.id) ? INFRASTRUCTURE : exit;
+  finish(job, code);
+  send(response, 200, { exit: code });
 }
 
 async function jobRoute(
@@ -491,19 +616,11 @@ function submit(
     spec.class === "gate" &&
     !isPlanted("gate-identity") &&
     (gateCredential == null || credential !== gateCredential);
-  if (isClaimed) {
-    spec.class = "fast";
+  if (isClaimed) spec.class = "fast";
+  if (spec.class !== "gate" && !isPlanted("gate-identity"))
     delete spec.env.NATIVIUM_FAST_GATE;
-  }
-  let id: number;
-  try {
-    id = ledger.submit(spec, Date.now());
-  } catch (error) {
-    send(response, 507, {
-      error: `infrastructure failure: the scheduler can't write its ledger in ${values.state} (${error instanceof Error ? error.message : String(error)}); free space on that disk (df -h ${values.state}), then rerun`,
-    });
-    return;
-  }
+  const id = ledger.submit(spec, Date.now());
+  health.fault = null;
   clientSeen.set(id, performance.now());
   queuedAt.set(id, performance.now());
   if (isClaimed)
@@ -525,8 +642,8 @@ async function route(
   }
   const url = new URL(request.url ?? "/", "http://scheduler");
   const body = await read(request);
-  const path = `${request.method} ${url.pathname}`;
-  switch (path) {
+  const key = `${request.method} ${url.pathname}`;
+  switch (key) {
     case "POST /jobs": {
       submit(
         JSON.parse(body.toString()) as Partial<Spec> & { credential?: string },
@@ -539,6 +656,16 @@ async function route(
       break;
     }
     case "GET /status": {
+      status(response);
+      break;
+    }
+    case "POST /drain": {
+      admission.isDraining = (
+        JSON.parse(body.toString()) as { drain: boolean }
+      ).drain;
+      console.warn(
+        `scheduler: ${admission.isDraining ? "draining for a deploy: no job starts until it ends" : "admitting jobs again"}`,
+      );
       status(response);
       break;
     }
@@ -557,9 +684,10 @@ async function handle(
   try {
     await route(request, response);
   } catch (error) {
+    const fault = fail(error);
     if (!response.headersSent)
-      send(response, 400, {
-        error: error instanceof Error ? error.message : String(error),
+      send(response, fault == null ? 400 : 507, {
+        error: fault ?? reason(error),
       });
   }
 }
@@ -578,9 +706,8 @@ setInterval(
     try {
       tick();
     } catch (error) {
-      console.warn(
-        `scheduler: tick failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      if (fail(error) == null)
+        console.warn(`scheduler: tick failed: ${reason(error)}`);
     }
   },
   Math.max(20, seconds(1)),

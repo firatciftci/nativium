@@ -66,6 +66,7 @@ const MAC = [
   "packages/cli/test/vm.test.ts",
   "packages/cli/test/symbolicate.test.ts",
   "scripts/disk-full.test.ts",
+  "scripts/scheduler-disk.test.ts",
   "packages/core/test/stack.test.ts",
   "packages/core/test/resource-management.test.ts",
   "packages/core/test/reference-error.test.ts",

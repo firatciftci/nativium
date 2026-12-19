@@ -11,12 +11,23 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { GATE_CREDENTIAL, isPlanted, SETTINGS } from "./shared.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Job } from "./ledger.ts";
+import {
+  call,
+  GATE_CREDENTIAL,
+  isPlanted,
+  seconds,
+  SETTINGS,
+} from "./shared.ts";
 
 const PORT = 5299;
 const TAILNET_PORT = 8444;
 const LABEL = "dev.nativium.scheduler";
-const WORKERS = { muktedir: { slots: 3, dims: "" } };
+const WORKERS = {
+  muktedir: { slots: 3, dims: "" },
+  karger: { slots: 3, dims: "" },
+};
 const WORKER_LABEL = "dev.nativium.worker";
 const SSH = [
   "-o",
@@ -62,6 +73,24 @@ export function bundle(
   return { dir, digest: hash.update(manifest).digest("hex").slice(0, 16) };
 }
 
+function reload(label: string, file: string): string {
+  const service = `gui/$(id -u)/${label}`;
+  return `launchctl bootout ${service} 2>/dev/null; for i in $(seq 100); do launchctl print ${service} > /dev/null 2>&1 || break; sleep 0.2; done; launchctl bootstrap gui/$(id -u) ${file}`;
+}
+
+function isLoaded(label: string): boolean {
+  try {
+    execFileSync(
+      "launchctl",
+      ["print", `gui/${process.getuid?.() ?? 501}/${label}`],
+      { stdio: "ignore" },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function secret(file: string): string {
   if (!existsSync(file)) {
     mkdirSync(path.dirname(file), { recursive: true });
@@ -102,7 +131,68 @@ function plist(
 `;
 }
 
-function coordinator({ dir, digest }: { dir: string; digest: string }): void {
+async function admit(isDraining: boolean): Promise<Array<Job> | null> {
+  try {
+    const response = await call("/drain", {
+      body: { drain: isDraining },
+      timeout: seconds(10),
+    });
+    if (response.ok)
+      return ((await response.json()) as { jobs: Array<Job> }).jobs;
+    console.warn(
+      `the running coordinator answered ${response.status} to a drain, so the deploy waits for its running jobs while it keeps starting new ones`,
+    );
+  } catch {
+    return null;
+  }
+  return listed();
+}
+
+async function listed(): Promise<Array<Job>> {
+  const response = await call("/status", { timeout: seconds(10) });
+  return ((await response.json()) as { jobs: Array<Job> }).jobs;
+}
+
+function awaited(job: Job, now: number, waited: Set<number>): void {
+  const ran = Math.round((now - (job.started ?? now)) / seconds(1));
+  if (ran > job.limit + 60)
+    throw new Error(
+      `deploy stopped: job ${job.id} (${job.label}) on ${job.worker} is still running ${ran} s after it started, past its ${job.limit} s run limit; the coordinator admits jobs again`,
+    );
+  if (!waited.has(job.id))
+    console.warn(
+      `the deploy waits for job ${job.id} (${job.label}) on ${job.worker}, running ${ran} s of its ${job.limit} s run limit`,
+    );
+  waited.add(job.id);
+}
+
+export async function drain(): Promise<void> {
+  if (isPlanted("no-drain")) return;
+  let jobs = await admit(true);
+  if (jobs == null) return;
+  const queued = jobs.filter(({ state }) => state === "queued");
+  if (queued.length > 0)
+    console.warn(
+      `the deploy keeps ${queued.length} queued job${queued.length === 1 ? "" : "s"} queued: ${queued.map(({ id, label }) => `job ${id} (${label})`).join(", ")}`,
+    );
+  const waited = new Set<number>();
+  for (;;) {
+    const running = jobs.filter(({ state }) => state !== "queued");
+    if (running.length === 0) return;
+    const now = Date.now();
+    for (const job of running) awaited(job, now, waited);
+    await delay(seconds(2));
+    jobs = await listed();
+  }
+}
+
+async function coordinator({
+  dir,
+  digest,
+}: {
+  dir: string;
+  digest: string;
+}): Promise<void> {
   const token = JSON.parse(
     existsSync(SETTINGS) ? readFileSync(SETTINGS, "utf8") : "{}",
   ) as { token?: string };
@@ -134,20 +224,21 @@ function coordinator({ dir, digest }: { dir: string; digest: string }): void {
     existsSync(stamp) &&
     readFileSync(stamp, "utf8") === digest &&
     existsSync(file) &&
-    readFileSync(file, "utf8") === text;
+    readFileSync(file, "utf8") === text &&
+    isLoaded(LABEL);
   if (!isCurrent) {
-    rmSync(installed, { recursive: true, force: true });
-    mkdirSync(path.dirname(installed), { recursive: true });
-    run("cp", ["-R", dir, installed]);
-    writeFileSync(stamp, digest);
-    writeFileSync(file, text);
-    const domain = `gui/${process.getuid?.() ?? 501}`;
     try {
-      execFileSync("launchctl", ["bootout", `${domain}/${LABEL}`], {
-        stdio: "ignore",
-      });
-    } catch {}
-    run("launchctl", ["bootstrap", domain, file]);
+      await drain();
+      rmSync(installed, { recursive: true, force: true });
+      mkdirSync(path.dirname(installed), { recursive: true });
+      run("cp", ["-R", dir, installed]);
+      writeFileSync(stamp, digest);
+      writeFileSync(file, text);
+    } catch (error) {
+      await admit(false);
+      throw error;
+    }
+    run("/bin/sh", ["-c", reload(LABEL, file)]);
   }
   const served = run("tailscale", ["serve", "status"]);
   if (!served.includes(`:${TAILNET_PORT}`))
@@ -196,7 +287,7 @@ function worker(
     token: (JSON.parse(readFileSync(SETTINGS, "utf8")) as { token: string })
       .token,
   };
-  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --slots=${slots}`;
+  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --slots=${slots}${os_ === "darwin" ? " --hermes" : ""}`;
   const service =
     os_ === "linux"
       ? systemdUnit(program.replaceAll("$HOME", "%h"))
@@ -217,7 +308,7 @@ function worker(
     .slice(0, 16);
   const current = ssh(
     host,
-    `cat ${remoteInstalled}/INSTALLED 2>/dev/null || true`,
+    `${os_ === "linux" ? "systemctl --user is-active -q nativium-worker" : `launchctl print gui/$(id -u)/${WORKER_LABEL} > /dev/null 2>&1`} && cat ${remoteInstalled}/INSTALLED 2>/dev/null || true`,
   ).trim();
   if (current === stamp) {
     console.warn(`scheduler worker on ${host} already current (${stamp})`);
@@ -253,10 +344,7 @@ function worker(
       `mkdir -p Library/Logs/nativium-worker && cat > ${file}`,
       service,
     );
-    ssh(
-      host,
-      `launchctl bootout gui/$(id -u)/${WORKER_LABEL} 2>/dev/null; launchctl bootstrap gui/$(id -u) ${file}`,
-    );
+    ssh(host, reload(WORKER_LABEL, file));
   }
   ssh(host, `echo ${stamp} > ${remoteInstalled}/INSTALLED`);
   console.warn(
@@ -271,7 +359,7 @@ if (import.meta.main) {
   });
   const built = bundle(repo, "origin/main");
   try {
-    coordinator(built);
+    await coordinator(built);
     for (const [host, options] of Object.entries(WORKERS))
       worker(built, host, options);
   } finally {

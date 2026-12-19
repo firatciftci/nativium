@@ -28,7 +28,8 @@ type Status = {
 const SSH =
   "ssh -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4";
 const COORDINATOR_CHECK =
-  "check launchctl print gui/$(id -u)/dev.nativium.scheduler";
+  "check launchctl print gui/$(id -u)/dev.nativium.scheduler and its log in ~/Library/Logs/nativium-scheduler/err.log";
+const FAULT_LIMIT = seconds(60);
 
 function infra(text: string): never {
   process.stderr.write(`infrastructure failure: ${text}\n`);
@@ -39,11 +40,21 @@ function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function refusal(body: { error?: string }): string | null {
+  const { error } = body;
+  return error?.startsWith("infrastructure failure: ") === true
+    ? error.slice("infrastructure failure: ".length)
+    : null;
+}
+
 async function status(): Promise<Status> {
   try {
     const response = await call("/status", { timeout: seconds(20) });
+    const body = (await response.json()) as Status & { error?: string };
+    const infrastructure = refusal(body);
+    if (infrastructure != null) return infra(infrastructure);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return (await response.json()) as Status;
+    return body;
   } catch (error) {
     return infra(
       `the scheduler coordinator at ${settings().url} doesn't answer (${reason(error)}); ${COORDINATOR_CHECK}`,
@@ -130,6 +141,8 @@ async function stage(
 type Request = Omit<Spec, "limit"> & { limit?: number };
 
 async function submit(spec: Request): Promise<number> {
+  let body: { id?: number; error?: string };
+  let status = 0;
   try {
     const response = await call("/jobs", {
       body: {
@@ -138,17 +151,20 @@ async function submit(spec: Request): Promise<number> {
       },
       timeout: seconds(20),
     });
-    const body = (await response.json()) as { id?: number; error?: string };
-    if (body.error?.startsWith("infrastructure failure: ") === true)
-      return infra(body.error.slice("infrastructure failure: ".length));
-    if (body.id == null)
-      throw new Error(body.error ?? `HTTP ${response.status}`);
-    return body.id;
+    status = response.status;
+    body = (await response.json()) as { id?: number; error?: string };
   } catch (error) {
     return infra(
       `submitting to the scheduler coordinator at ${settings().url} failed (${reason(error)}); ${COORDINATOR_CHECK}`,
     );
   }
+  const infrastructure = refusal(body);
+  if (infrastructure != null) return infra(infrastructure);
+  if (body.id != null) return body.id;
+  process.stderr.write(
+    `scheduler: refused: ${body.error ?? `HTTP ${status}`}\n`,
+  );
+  return process.exit(2);
 }
 
 async function heartbeat(id: number, isRelease = false): Promise<void> {
@@ -163,7 +179,7 @@ async function heartbeat(id: number, isRelease = false): Promise<void> {
 async function chunk(
   id: number,
   offset: number,
-): Promise<{ bytes: Uint8Array; exit: number | null }> {
+): Promise<{ bytes: Uint8Array; exit: number | null; fault: string | null }> {
   const response = await call(`/jobs/${id}/log?offset=${offset}`, {
     timeout: seconds(40),
   });
@@ -172,19 +188,43 @@ async function chunk(
   return {
     bytes: new Uint8Array(await response.arrayBuffer()),
     exit: exit == null ? null : Number(exit),
+    fault: response.headers.get("x-fault"),
   };
+}
+
+function watchFault(
+  id: number,
+  fault: string | null,
+  since: { at: number | null },
+): void {
+  if (fault == null) {
+    since.at = null;
+    return;
+  }
+  if (since.at == null) {
+    since.at = Date.now();
+    process.stderr.write(
+      `scheduler: job ${id}'s output is held: ${fault.replace(/^infrastructure failure: /, "")}\n`,
+    );
+  }
+  if (Date.now() - since.at > FAULT_LIMIT)
+    infra(
+      `job ${id}'s output was held for ${Math.round(FAULT_LIMIT / 1000 / scale)} s: ${fault.replace(/^infrastructure failure: /, "")}`,
+    );
 }
 
 async function follow(id: number): Promise<number> {
   let offset = 0;
   let contact = Date.now();
+  const since = { at: null as number | null };
   for (;;) {
     try {
-      const { bytes, exit } = await chunk(id, offset);
+      const { bytes, exit, fault } = await chunk(id, offset);
       contact = Date.now();
       process.stdout.write(bytes);
       offset += bytes.length;
       if (exit != null) return exit;
+      watchFault(id, fault, since);
     } catch (error) {
       if (Date.now() - contact > OUTAGE)
         return infra(
@@ -268,10 +308,7 @@ async function fast(argv: Array<string>): Promise<never> {
     args: argv,
     allowPositionals: true,
     options: {
-      gate: {
-        type: "boolean",
-        default: process.env.NATIVIUM_FAST_GATE === "1",
-      },
+      gate: { type: "boolean", default: false },
       checkout: { type: "string" },
     },
   });
@@ -303,7 +340,7 @@ async function fast(argv: Array<string>): Promise<never> {
     values.checkout ??
     (isGate ? `gate${process.env.GATE_ID ?? ""}` : path.basename(root));
   return run({
-    label: `fast ${part} ${checkout}`,
+    label: `fast ${part}`,
     class: isGate ? "gate" : "fast",
     dims,
     checkout,
@@ -332,7 +369,7 @@ async function show(): Promise<void> {
       .map(([key, value]) => `${key}=${value}`)
       .join(" ");
     line(
-      `worker ${worker.name} on ${worker.host}: ${worker.online ? "online" : "offline"}, ${dims}, ${worker.slots} slots, ${worker.capacity} MB, memory level ${worker.level}`,
+      `worker ${worker.name} on ${worker.host}: ${worker.online ? "online" : "offline"}, ${dims}, ${worker.slots} slots, ${worker.capacity} MB with ${worker.reserve} MB reserved for the gate, memory level ${worker.level}`,
     );
   }
   for (const job of jobs)

@@ -1,244 +1,36 @@
-import type { ChildProcess } from "node:child_process";
-import { Buffer } from "node:buffer";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import type { Buffer } from "node:buffer";
+import { execFileSync, spawn } from "node:child_process";
 import {
-  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterAll, describe, it } from "vitest";
-
-type Run = { child: ChildProcess; output: () => string; done: Promise<number> };
-
-const SCALE = 0.05;
-const TTL = 120_000 * SCALE;
-const CLIENT_TTL = 30_000 * SCALE;
-const STOP_GRACE = 20_000 * SCALE;
-const CREDENTIAL = "gate-credential";
-const here = path.join(import.meta.dirname, "scheduler");
-const made: Array<string> = [];
-const children: Array<ChildProcess> = [];
-const hasSystemd =
-  process.platform === "linux" &&
-  spawnSync("systemd-run", ["--user", "--quiet", "--wait", "true"]).status ===
-    0;
-
-afterAll(() => {
-  for (const child of children) child.kill("SIGKILL");
-  for (const folder of made) rmSync(folder, { recursive: true, force: true });
-});
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const { port } = server.address() as { port: number };
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function didHappen(isDone: () => boolean, ms: number): Promise<boolean> {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (isDone()) return true;
-    await delay(50);
-  }
-  return isDone();
-}
-
-function pids(file: string): Array<number> {
-  if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8").split(/\s+/).filter(Boolean).map(Number);
-}
-
-function killAll(file: string): void {
-  for (const pid of pids(file)) if (isAlive(pid)) process.kill(pid, "SIGKILL");
-}
-
-async function within(
-  promise: Promise<number>,
-  ms: number,
-): Promise<number | null> {
-  return Promise.race([
-    promise,
-    (async () => {
-      await delay(ms);
-      return null;
-    })(),
-  ]);
-}
-
-async function cluster(plant = "") {
-  const root = mkdtempSync(path.join(os.tmpdir(), "nativium-scheduler-"));
-  made.push(root);
-  writeFileSync(path.join(root, "gate"), CREDENTIAL);
-  const port = await freePort();
-  const env = {
-    ...process.env,
-    NATIVIUM_SCHEDULER_URL: `http://127.0.0.1:${port}`,
-    NATIVIUM_SCHEDULER_TOKEN: "test-token",
-    NATIVIUM_SCHEDULER_SCALE: String(SCALE),
-    NATIVIUM_SCHEDULER_PLANT: plant,
-  };
-  const workers = new Map<string, ChildProcess>();
-  const state = { coordinator: undefined as ChildProcess | undefined };
-
-  function launch(
-    log: string,
-    args: Array<string>,
-    extra: Record<string, string> = {},
-  ): ChildProcess {
-    const fd = openSync(path.join(root, log), "a");
-    const child = spawn(process.execPath, args, {
-      env: { ...env, ...extra },
-      stdio: ["ignore", fd, fd],
-    });
-    closeSync(fd);
-    children.push(child);
-    return child;
-  }
-
-  function logged(log: string): string {
-    const file = path.join(root, log);
-    return existsSync(file) ? readFileSync(file, "utf8") : "";
-  }
-
-  async function startCoordinator(): Promise<void> {
-    const before = logged("coordinator.log").length;
-    state.coordinator = launch("coordinator.log", [
-      path.join(here, "coordinator.ts"),
-      `--state=${path.join(root, "state")}`,
-      `--port=${port}`,
-      `--gate-credential=${path.join(root, "gate")}`,
-    ]);
-    const hasStarted = await didHappen(
-      () => logged("coordinator.log").slice(before).includes("listening"),
-      10_000,
-    );
-    if (!hasStarted)
-      throw new Error(
-        `the coordinator didn't start: ${logged("coordinator.log")}`,
-      );
-  }
-
-  await startCoordinator();
-  return {
-    root,
-    async restart(downtime = 300): Promise<void> {
-      state.coordinator?.kill("SIGKILL");
-      await delay(downtime);
-      await startCoordinator();
-    },
-    async submit(
-      spec: Record<string, unknown>,
-    ): Promise<{ exit: number | null; log: string }> {
-      const headers = {
-        authorization: `Bearer ${env.NATIVIUM_SCHEDULER_TOKEN}`,
-      };
-      const submitted = await fetch(`${env.NATIVIUM_SCHEDULER_URL}/jobs`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(spec),
-      });
-      const { id } = (await submitted.json()) as { id: number };
-      let log = "";
-      const deadline = Date.now() + 10_000;
-      while (Date.now() < deadline) {
-        const response = await fetch(
-          `${env.NATIVIUM_SCHEDULER_URL}/jobs/${id}/log?offset=${Buffer.byteLength(log)}`,
-          { headers },
-        );
-        log += await response.text();
-        const exit = response.headers.get("x-exit");
-        if (exit != null) return { exit: Number(exit), log };
-      }
-      return { exit: null, log };
-    },
-    async worker(
-      name: string,
-      options: {
-        dims?: string;
-        slots?: number;
-        memory?: number;
-        supervisor?: string;
-        toolchain?: string;
-      } = {},
-    ): Promise<ChildProcess> {
-      const dir = path.join(root, name);
-      const log = `${name}.log`;
-      const child = launch(
-        log,
-        [
-          path.join(here, "worker.ts"),
-          `--name=${name}`,
-          `--host=${name}-host`,
-          `--dims=${options.dims ?? "pool=test"}`,
-          `--slots=${options.slots ?? 3}`,
-          `--root=${dir}`,
-          `--checkouts=${path.join(dir, "checkouts")}`,
-          `--mirror=${path.join(dir, "mirror.git")}`,
-          `--remote=${path.join(dir, "mirror.git")}`,
-          `--profile=${path.join(dir, "none")}`,
-          `--supervisor=${options.supervisor ?? "group"}`,
-          `--toolchain-extra=${options.toolchain ?? ""}`,
-        ],
-        { SN_HEAVY_MEMORY: String(options.memory ?? 4000) },
-      );
-      workers.set(name, child);
-      if (!(await didHappen(() => logged(log).includes("connected"), 10_000)))
-        throw new Error(`worker ${name} didn't connect: ${logged(log)}`);
-      return child;
-    },
-    run(args: Array<string>, extra: Record<string, string> = {}): Run {
-      const child = spawn(
-        process.execPath,
-        [path.join(here, "cli.ts"), "run", ...args],
-        {
-          cwd: extra.CWD ?? root,
-          env: { ...env, ...extra },
-          stdio: ["ignore", "pipe", "pipe"],
-        },
-      );
-      children.push(child);
-      const text = { value: "" };
-      const append = (data: Buffer): void => {
-        text.value += String(data);
-      };
-      child.stdout.on("data", append);
-      child.stderr.on("data", append);
-      const done = new Promise<number>((resolve) => {
-        child.on("close", (code, signal) => {
-          resolve(code ?? (signal == null ? 1 : 128));
-        });
-      });
-      return { child, output: () => text.value, done };
-    },
-    stop(): void {
-      for (const child of workers.values()) child.kill("SIGKILL");
-      state.coordinator?.kill("SIGKILL");
-    },
-  };
-}
+import { describe, it } from "vitest";
+import type { Run, Scheduler } from "./scheduler-fixture.ts";
+import {
+  children,
+  CLIENT_TTL,
+  cluster,
+  CREDENTIAL,
+  didHappen,
+  hasSystemd,
+  here,
+  isAlive,
+  killAll,
+  made,
+  pids,
+  STOP_GRACE,
+  TTL,
+  within,
+} from "./scheduler-fixture.ts";
 
 async function doesTreeOutliveKilledClient(plant: string): Promise<boolean> {
   const scheduler = await cluster(plant);
@@ -390,6 +182,91 @@ function deployed(plant: string): string {
   return text;
 }
 
+async function deployedWhileRunning(
+  plant: string,
+): Promise<{
+  drained: string;
+  isFinishedFirst: boolean;
+  first: { exit: number | null; output: string };
+  second: { exit: number | null; output: string };
+}> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const first = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    "echo started; sleep 2; echo finished",
+  ]);
+  await didHappen(() => first.output().includes("started\n"), 10_000);
+  const drainer = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `const { drain } = await import(${JSON.stringify(path.join(here, "install.ts"))}); await drain();`,
+    ],
+    { env: scheduler.env, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  children.push(drainer);
+  let drained = "";
+  drainer.stderr.on("data", (data: Buffer) => {
+    drained += data.toString();
+  });
+  let isExited = false;
+  const drainExit = new Promise<number>((resolve) => {
+    drainer.on("exit", (code) => {
+      isExited = true;
+      resolve(code ?? 1);
+    });
+  });
+  await didHappen(() => isExited || drained.includes("waits for job"), 2000);
+  const second = scheduler.run(["--", "echo", "second"]);
+  await within(drainExit, 10_000);
+  const isFinishedFirst = first.output().includes("finished\n");
+  await scheduler.restart(300, "SIGTERM", () => {
+    const db = new DatabaseSync(
+      path.join(scheduler.root, "state", "ledger.db"),
+    );
+    db.exec("ALTER TABLE jobs DROP COLUMN peak; PRAGMA user_version = 2;");
+    db.close();
+  });
+  const [firstExit, secondExit] = await Promise.all([
+    within(first.done, 10_000),
+    within(second.done, 10_000),
+  ]);
+  scheduler.stop();
+  return {
+    drained,
+    isFinishedFirst,
+    first: { exit: firstExit, output: first.output() },
+    second: { exit: secondExit, output: second.output() },
+  };
+}
+
+function fullAppend(plant: string): string {
+  const code = `
+    const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const ledger = new Ledger(process.argv[1]);
+    ledger.db.exec("PRAGMA max_page_count = 40");
+    ledger.db.prepare("INSERT INTO jobs (id, spec, state, submitted) VALUES (1, '{}', 'running', 0)").run();
+    try {
+      for (let i = 0; i < 50; i += 1) ledger.append(1, new Uint8Array(20000), true);
+    } catch (error) {
+      process.stdout.write(error.errcode + " " + error.message + (ledger.db.isTransaction ? " (in a transaction)" : ""));
+    }`;
+  const state = mkdtempSync(path.join(os.tmpdir(), "scheduler-full-"));
+  made.push(state);
+  return execFileSync(
+    process.execPath,
+    ["--input-type=module", "-e", code, state],
+    {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    },
+  );
+}
+
 async function droppedFollow(
   plant: string,
 ): Promise<{ exit: number; output: string }> {
@@ -461,12 +338,13 @@ async function order(plant: string): Promise<string> {
 
 async function claimedGate(
   plant: string,
+  wanted = "gate",
 ): Promise<{ output: string; environment: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
   const run = scheduler.run([
     "--class",
-    "gate",
+    wanted,
     "--env",
     "NATIVIUM_FAST_GATE=1",
     "--",
@@ -480,6 +358,34 @@ async function claimedGate(
     output: run.output(),
     environment: /gate=\w+/.exec(run.output())?.[0] ?? "",
   };
+}
+
+async function lapsedLink(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const run = scheduler.run(["--", "sh", "-c", "echo started; sleep 60"]);
+  await didHappen(() => run.output().includes("started\n"), 10_000);
+  run.child.kill("SIGSTOP");
+  await delay(CLIENT_TTL + 1500);
+  run.child.kill("SIGCONT");
+  const exit = await within(run.done, 10_000);
+  run.child.kill("SIGKILL");
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
+async function overCeiling(
+  plant: string,
+  option: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const run = scheduler.run([option, "999999", "--", "true"]);
+  const exit = await within(run.done, 10_000);
+  scheduler.stop();
+  return { exit, output: run.output() };
 }
 
 async function boundedWait(
@@ -550,22 +456,27 @@ async function mismatchedToolchain(
   return { exit, output: run.output() };
 }
 
-async function wrongTree(
+async function staged(
   plant: string,
+  files: Record<string, string>,
+  command: Array<string>,
+  options: { tree?: string; hermes?: boolean } = {},
 ): Promise<{ exit: number | null; log: string }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1");
+  await scheduler.worker("w1", { hermes: options.hermes === true });
   const repo = path.join(scheduler.root, "repo");
-  mkdirSync(repo);
   const git = (args: Array<string>): string =>
     execFileSync(
       "git",
       ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
       { cwd: repo, encoding: "utf8" },
     ).trim();
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    writeFileSync(path.join(repo, file), text);
+  }
   git(["init", "-q"]);
-  writeFileSync(path.join(repo, "file"), "one\n");
-  git(["add", "file"]);
+  git(["add", "-A"]);
   git(["commit", "-qm", "one"]);
   const commit = git(["rev-parse", "HEAD"]);
   git([
@@ -576,14 +487,37 @@ async function wrongTree(
   ]);
   const result = await scheduler.submit({
     class: "fast",
-    command: ["cat", "file"],
+    command,
     checkout: "repo",
     commit,
-    tree: "0".repeat(40),
+    tree: options.tree ?? git(["show", "-s", "--format=%T", commit]),
     staged: ["w1-host"],
   });
   scheduler.stop();
   return result;
+}
+
+async function wrongTree(
+  plant: string,
+): Promise<{ exit: number | null; log: string }> {
+  return staged(plant, { file: "one\n" }, ["cat", "file"], {
+    tree: "0".repeat(40),
+  });
+}
+
+async function preparedHermes(
+  plant: string,
+): Promise<{ exit: number | null; log: string }> {
+  return staged(
+    plant,
+    {
+      ".gitignore": "hermes-installed\n",
+      "scripts/hermes.ts":
+        'import { writeFileSync } from "node:fs";\nexport function installHermes(): void {\n  writeFileSync("hermes-installed", "yes\\n");\n}\n',
+    },
+    ["cat", "hermes-installed"],
+    { hermes: true },
+  );
 }
 
 async function isCleanedUp(plant: string): Promise<boolean> {
@@ -601,6 +535,120 @@ async function isCleanedUp(plant: string): Promise<boolean> {
   const isGone = await didHappen(() => !existsSync(marker), 4000);
   scheduler.stop();
   return isGone;
+}
+
+async function measuredGates(plant: string): Promise<Scheduler> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 1000 });
+  const gates = Array.from({ length: 5 }, () =>
+    scheduler.run(
+      [
+        "--class",
+        "gate",
+        "--mem",
+        "100",
+        "--",
+        process.execPath,
+        "-e",
+        "const held = Buffer.alloc(300e6, 1); setTimeout(() => held.length, 1500)",
+      ],
+      { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+    ),
+  );
+  await Promise.all(gates.map(async (gate) => gate.done));
+  return scheduler;
+}
+
+async function reservedForGate(plant: string): Promise<string> {
+  const scheduler = await measuredGates(plant);
+  const file = path.join(scheduler.root, "order");
+  const job = (label: string, seconds: number): Array<string> => [
+    "--",
+    "sh",
+    "-c",
+    `echo ${label} >> ${file}; sleep ${seconds}`,
+  ];
+  const first = scheduler.run([
+    "--class",
+    "device",
+    "--mem",
+    "400",
+    ...job("device", 4),
+  ]);
+  await didHappen(() => existsSync(file), 10_000);
+  const second = scheduler.run([
+    "--class",
+    "device",
+    "--mem",
+    "400",
+    ...job("device", 0),
+  ]);
+  await delay(1000);
+  const gate = scheduler.run(
+    ["--class", "gate", "--mem", "500", ...job("gate", 0)],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await within(gate.done, 10_000);
+  await Promise.all([first.done, second.done]);
+  scheduler.stop();
+  return readFileSync(file, "utf8");
+}
+
+async function oversized(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await measuredGates(plant);
+  const run = scheduler.run([
+    "--class",
+    "background",
+    "--mem",
+    "900",
+    "--wait",
+    "40",
+    "--",
+    "true",
+  ]);
+  const exit = await within(run.done, 6000);
+  const short = scheduler.run([
+    "--class",
+    "background",
+    "--mem",
+    "900",
+    "--limit",
+    "60",
+    "--",
+    "true",
+  ]);
+  const shortExit = await within(short.done, 6000);
+  run.child.kill("SIGKILL");
+  scheduler.stop();
+  return { exit: shortExit === 0 ? exit : -1, output: run.output() };
+}
+
+async function sizedFromPeaks(plant: string): Promise<number> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 1000 });
+  const small = (command: string): Run =>
+    scheduler.run([
+      "--label",
+      "small",
+      "--mem",
+      "800",
+      "--",
+      "sh",
+      "-c",
+      command,
+    ]);
+  for (let round = 0; round < 5; round++) await small("sleep 0.6").done;
+  const file = path.join(scheduler.root, "started");
+  const both = [1, 2].map(() => small(`echo started >> ${file}; sleep 3`));
+  await delay(2000);
+  const started = existsSync(file)
+    ? readFileSync(file, "utf8").split("\n").filter(Boolean).length
+    : 0;
+  await Promise.all(both.map(async (run) => run.done));
+  scheduler.stop();
+  return started;
 }
 
 async function besideGate(plant: string): Promise<string> {
@@ -808,6 +856,15 @@ describe.concurrent("the scheduler", () => {
     expect(planted.environment).toBe("gate=1");
   });
 
+  it("drops a stray NATIVIUM_FAST_GATE from a job outside the gate class, and the control without the check passes it through", async ({
+    expect,
+  }) => {
+    const kept = await claimedGate("", "fast");
+    expect(kept.environment).toBe("gate=none");
+    const planted = await claimedGate("gate-identity", "fast");
+    expect(planted.environment).toBe("gate=1");
+  });
+
   it("ends a wait past its bound as an infrastructure failure that names what holds the host, and the control without the bound waits on", async ({
     expect,
   }) => {
@@ -832,7 +889,9 @@ describe.concurrent("the scheduler", () => {
     expect(kept.output).not.toContain("lease expired");
     const planted = await survivesCoordinatorDowntime("no-grace");
     expect(planted.exit, planted.output).not.toBe(0);
-    expect(planted.output).toMatch(/heartbeat lapsed|lease expired/);
+    expect(planted.output).toMatch(
+      /link to the coordinator was lost|lease expired/,
+    );
   });
 
   it("refuses a job with an infrastructure failure naming the ledger when it can't write it", async ({
@@ -843,7 +902,7 @@ describe.concurrent("the scheduler", () => {
     const run = scheduler.run(["--", "echo", "x".repeat(60_000)]);
     expect(await within(run.done, 6000), run.output()).toBe(75);
     expect(run.output()).toMatch(
-      /infrastructure failure: the scheduler can't write its ledger in .*; free space on that disk/,
+      /infrastructure failure: the scheduler's ledger in .* can't be written \(.*\), and its disk has [\d.]+ MB free; free space there/,
     );
     scheduler.stop();
   });
@@ -914,6 +973,106 @@ describe.concurrent("the scheduler", () => {
   }) => {
     expect(deployed("")).toBe("landed\n");
     expect(deployed("deploy-worktree")).toBe("unlanded\n");
+  });
+
+  it("installs Hermes into the checkout from the host's build cache on a worker that runs with --hermes, and the control without it leaves the checkout without Hermes", async ({
+    expect,
+  }) => {
+    const kept = await preparedHermes("");
+    expect(kept.exit, kept.log).toBe(0);
+    expect(kept.log).toContain("yes");
+    const planted = await preparedHermes("hermes");
+    expect(planted.exit, planted.log).not.toBe(0);
+  });
+
+  it("runs a job larger than the room outside the gate's reservation alone only with a short run limit, and the control lets a long one take the host", async ({
+    expect,
+  }) => {
+    const kept = await oversized("");
+    expect(kept.exit, kept.output).toBe(75);
+    expect(kept.output).toMatch(
+      /900 MB is more than the \d+ MB outside the gate's \d+ MB reservation, and a job that large may run alone only with a run limit of at most 300 s/,
+    );
+    const planted = await oversized("oversized");
+    expect(planted.exit, planted.output).toBe(0);
+  });
+
+  it("admits a job at the memory its last runs measured rather than the memory it declares, and the control that trusts declarations holds the second job", async ({
+    expect,
+  }) => {
+    expect(await sizedFromPeaks("")).toBe(2);
+    expect(await sizedFromPeaks("declared")).toBe(1);
+  });
+
+  it("keeps a reservation for the gate on each host, so a gate starts beside running device jobs, and the control without it makes the gate wait them out", async ({
+    expect,
+  }) => {
+    expect(await reservedForGate("")).toBe("device\ngate\ndevice\n");
+    expect(await reservedForGate("no-gate-reserve")).toBe(
+      "device\ndevice\ngate\n",
+    );
+  });
+
+  it("ends a job whose client lost its link past the client lease as an infrastructure failure naming the link, and the control ends it as if its client had stopped", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      lapsedLink(""),
+      lapsedLink("lapse-exit"),
+    ]);
+    expect(kept.exit, kept.output).toBe(75);
+    expect(kept.output).toMatch(
+      /infrastructure failure: job \d+ .*: its client's link to the coordinator was lost for \d+ s, longer than the 30 s a job waits for its client/,
+    );
+    expect(planted.exit, planted.output).toBe(143);
+  });
+
+  it("refuses a run limit or wait above its class's ceiling, naming the ceiling, and the control without ceilings accepts them", async ({
+    expect,
+  }) => {
+    const [limit, wait, planted] = await Promise.all([
+      overCeiling("", "--limit"),
+      overCeiling("", "--wait"),
+      overCeiling("no-ceiling", "--limit"),
+    ]);
+    expect(limit.exit, limit.output).toBe(2);
+    expect(limit.output).toContain(
+      "refused: a fast job's run limit is at most 1800 s, and this one asked for 999999 s",
+    );
+    expect(wait.exit, wait.output).toBe(2);
+    expect(wait.output).toContain(
+      "refused: a fast job's wait is at most 1800 s, and this one asked for 999999 s",
+    );
+    expect(planted.exit, planted.output).toBe(0);
+  });
+
+  it("drains a deploy until its running job ends, then migrates the ledger keeping the job queued meanwhile, and the controls deploy at once and drop the queued job", async ({
+    expect,
+  }) => {
+    const [kept, early, dropped] = await Promise.all([
+      deployedWhileRunning(""),
+      deployedWhileRunning("no-drain"),
+      deployedWhileRunning("schema-drop"),
+    ]);
+    expect(kept.drained).toMatch(
+      /the deploy waits for job 1 \(sh -c echo started; sleep 2; echo finished\) on w1, running \d+ s of its 1800 s run limit/,
+    );
+    expect(kept.isFinishedFirst, kept.first.output).toBe(true);
+    expect(kept.first.exit, kept.first.output).toBe(0);
+    expect(kept.first.output).toMatch(/started\nfinished\n/);
+    expect(kept.second.exit, kept.second.output).toBe(0);
+    expect(kept.second.output).toContain("second\n");
+    expect(early.isFinishedFirst, early.drained).toBe(false);
+    expect(dropped.second.exit, dropped.second.output).not.toBe(0);
+  });
+
+  it("keeps a full ledger's own error when SQLite already rolled its transaction back, and the control masks it with a rollback outside a transaction", ({
+    expect,
+  }) => {
+    expect(fullAppend("")).toBe("13 database or disk is full");
+    expect(fullAppend("rollback")).toBe(
+      "1 cannot rollback - no transaction is active",
+    );
   });
 
   it("names the missing dimension when no worker can run a job", async ({
