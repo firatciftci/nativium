@@ -1264,14 +1264,14 @@ pub mod tracks {
     }
 
     #[napi]
-    pub fn track_source_push(source: u32, width: u32, height: u32) {
+    pub fn track_source_push(source: u32, width: u32, height: u32, timestamp_us: Option<f64>) {
         static PHASE: AtomicU32 = AtomicU32::new(0);
         core::fake_push_video(
             source,
             width,
             height,
             PHASE.fetch_add(7, Ordering::Relaxed),
-            0,
+            timestamp_us.unwrap_or(0.0) as i64,
         );
     }
 

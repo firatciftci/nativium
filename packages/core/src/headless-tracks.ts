@@ -4,7 +4,12 @@ import type { TrackHost } from "./web/mediastream.ts";
 export const trackBinding = binding as {
   tracksTable: () => number;
   trackSource: (kind: number, width?: number, height?: number) => number;
-  trackSourcePush: (source: number, width: number, height: number) => void;
+  trackSourcePush: (
+    source: number,
+    width: number,
+    height: number,
+    timestampUs?: number,
+  ) => void;
   trackAudioSource: (sampleRate: number, channels: number) => [number, number];
   trackSourcePushAudio: (
     source: number,

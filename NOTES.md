@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: Host video frames move to libwebrtc's clock through `TimestampAligner`
+
+- Prior art checked: libwebrtc's `ObjCVideoTrackSource` and `AndroidVideoTrackSource`, and Chromium's `WebRtcVideoTrackSource`, translate every capture timestamp to `rtc::TimeMicros()` with `TimestampAligner`.
+- `HostVideoSource` passed capture timestamps to libwebrtc unchanged and used the current time only for a timestamp of 0. Its producers use different clocks: camera presentation times, the steady clock, the Unix epoch for headless canvas capture, and the time since the source started for the headless fake camera. The fake camera's first frame has timestamp 0. When a sender was already attached, libwebrtc's encoder took the current time for that frame and then dropped every later frame as older than it. That hung the `RTCRtpScriptTransform-encoded-transform` WPT case in 3 of 6 isolated runs on Karger, and in 1 of 20 full fast runs.
+- Every frame now goes through a `TimestampAligner`, with 0 still meaning now, so each source's frames reach libwebrtc in increasing order on its clock, whatever clock the source uses. The WPT case passed 20 of 20 isolated runs on Karger. `webrtc-media-chromium.test.ts` starts sending frames whose clock begins at zero once the connection is up, and checks that Chromium decodes at least 10 of them. Before the fix, Chromium decoded only 1 of them.
+
 ### 2026-12-18: WebRTC gathers on the default route until the page has camera or microphone access
 
 - Prior art checked: Chromium's `FilteringNetworkManager` and its WebRTC IP handling policy, and libwebrtc's `PORTALLOCATOR_DISABLE_ADAPTER_ENUMERATION`. Chromium gathers host candidates only on the default route until the page has camera or microphone permission, and on every adapter after that.

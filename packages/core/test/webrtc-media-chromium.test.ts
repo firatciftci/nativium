@@ -143,6 +143,64 @@ describe.runIf(headlessWebRTC() != null)(
       expect(size).toEqual([64, 48]);
     }, 30_000);
 
+    it("keeps sending video when the capture clock starts at zero", async () => {
+      const source = trackBinding.trackSource(VIDEO, 64, 48);
+      const track = mediastream.trackFromHost(trackBinding.trackCreate(source));
+      const pc = new RTCPeerConnection();
+      pc.addTrack(track as unknown as MediaStreamTrack);
+      await pc.setLocalDescription();
+      const remote = await page.evaluate(
+        async (sdp) => {
+          const peer = new RTCPeerConnection();
+          Reflect.set(globalThis, "receiving", peer);
+          await peer.setRemoteDescription({ type: "offer", sdp });
+          await peer.setLocalDescription();
+          await new Promise<void>((resolve) => {
+            if (peer.iceGatheringState === "complete") resolve();
+            peer.onicegatheringstatechange = () => {
+              if (peer.iceGatheringState === "complete") resolve();
+            };
+          });
+          return peer.localDescription?.sdp ?? "";
+        },
+        await gathered(pc),
+      );
+      await pc.setRemoteDescription({ type: "answer", sdp: remote });
+      await new Promise<void>((resolve) => {
+        if (pc.connectionState === "connected") resolve();
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === "connected") resolve();
+        };
+      });
+      let tick = 0;
+      const timer = setInterval(() => {
+        trackBinding.trackSourcePush(source, 64, 48, tick * 33_333);
+        tick += 1;
+      }, 33);
+      const decoded = await page.evaluate(async () => {
+        const peer = Reflect.get(globalThis, "receiving") as RTCPeerConnection;
+        const deadline = Date.now() + 10_000;
+        let frames = 0;
+        while (frames < 10 && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          const report = await peer.getStats();
+          const entries = [...report.values()] as Array<{
+            type: string;
+            kind?: string;
+            framesDecoded?: number;
+          }>;
+          for (const entry of entries)
+            if (entry.type === "inbound-rtp" && entry.kind === "video")
+              frames = entry.framesDecoded ?? 0;
+        }
+        peer.close();
+        return frames;
+      });
+      clearInterval(timer);
+      pc.close();
+      expect(decoded).toBeGreaterThanOrEqual(10);
+    }, 30_000);
+
     it("receives video from a Chromium peer", async () => {
       const sdp = await page.evaluate(async () => {
         const canvas = document.createElement("canvas");

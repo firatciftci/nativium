@@ -47,6 +47,7 @@
 #include "p2p/client/basic_port_allocator.h"
 #include "rtc_base/network.h"
 #include "rtc_base/thread.h"
+#include "rtc_base/timestamp_aligner.h"
 
 namespace webrtc {
 std::unique_ptr<TransformableAudioFrameInterface> CloneSenderAudioFrame(TransformableAudioFrameInterface *original);
@@ -405,7 +406,12 @@ class HostVideoSource : public webrtc::VideoTrackSource {
   void deliver(const SnVideoFrame &frame) {
     webrtc::scoped_refptr<webrtc::I420Buffer> buffer = toI420(frame);
     if (buffer == nullptr) return;
-    int64_t timestamp = frame.timestamp_us != 0 ? frame.timestamp_us : webrtc::TimeMicros();
+    int64_t now = webrtc::TimeMicros();
+    int64_t timestamp = 0;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      timestamp = aligner_.TranslateTimestamp(frame.timestamp_us != 0 ? frame.timestamp_us : now, now);
+    }
     broadcaster_.OnFrame(webrtc::VideoFrame::Builder()
                              .set_video_frame_buffer(buffer)
                              .set_rotation(toRotation(frame.rotation))
@@ -418,6 +424,8 @@ class HostVideoSource : public webrtc::VideoTrackSource {
 
  private:
   webrtc::VideoBroadcaster broadcaster_;
+  std::mutex mutex_;
+  webrtc::TimestampAligner aligner_;
 };
 
 class HostAudioSource : public webrtc::Notifier<webrtc::AudioSourceInterface> {
