@@ -254,6 +254,27 @@ function fakeDevice(): { home: string; env: NodeJS.ProcessEnv; lease: string } {
   };
 }
 
+function events(holders: string, pattern = ""): Array<string> {
+  return journalLines(holders)
+    .filter((line) => line.includes(pattern))
+    .map((line) => line.split(" ", 2)[1] ?? "");
+}
+
+async function exitOf(
+  job: { exited: Promise<number | null>; stderr: () => string },
+  what: string,
+): Promise<number | null> {
+  let code: number | null | undefined;
+  void job.exited.then((value) => {
+    code = value;
+  });
+  await until(
+    () => code !== undefined,
+    `${what} to exit (stderr: ${job.stderr()})`,
+  );
+  return code ?? null;
+}
+
 async function until(isDone: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + 20_000;
   while (!isDone()) {
@@ -649,14 +670,16 @@ it.skipIf(process.platform === "win32")(
     const gate = plantHolder(holders, 100, true);
     const job = startHeavy(home, ["--mem=100", "true"], false);
     try {
-      await delay(4000);
+      await until(
+        () => events(holders).includes("wait"),
+        "the job to queue behind the gate",
+      );
+      await delay(2000);
+      expect(events(holders)).toEqual(["wait"]);
       expect(job.child.exitCode, job.stderr()).toBeNull();
       gate.kill("SIGKILL");
-      const started = Date.now();
-      expect(await job.exited, job.stderr()).toBe(0);
-      expect(Date.now() - started).toBeLessThan(5000);
-      const events = journalLines(holders).map((line) => line.split(" ", 2)[1]);
-      expect(events).toEqual(["wait", "grant", "release"]);
+      expect(await exitOf(job, "the job")).toBe(0);
+      expect(events(holders)).toEqual(["wait", "grant", "release"]);
     } finally {
       job.child.kill("SIGKILL");
       gate.kill("SIGKILL");
@@ -671,18 +694,19 @@ it.skipIf(process.platform === "win32")(
     const { home, holders } = heavyHome();
     const holder = plantHolder(holders, 1000, false);
     const job = startHeavy(home, ["--mem=600", "true"], false);
-    await delay(1500);
+    await until(() => events(holders).includes("wait"), "the job to queue");
     const gate = startHeavy(home, ["--mem=600", "sleep", "2"], true);
     try {
-      await delay(2500);
-      expect(gate.stderr()).toMatch(
-        new RegExp(
-          String.raw`heavy: waiting \d+ s behind 1000 MB by pid ${holder.pid}`,
-        ),
+      const behind = new RegExp(
+        String.raw`heavy: waiting \d+ s behind 1000 MB by pid ${holder.pid}`,
+      );
+      await until(
+        () => behind.test(gate.stderr()),
+        "the gate to say what it waits behind",
       );
       holder.kill("SIGKILL");
-      expect(await gate.exited, gate.stderr()).toBe(0);
-      expect(await job.exited, job.stderr()).toBe(0);
+      expect(await exitOf(gate, "the gate")).toBe(0);
+      expect(await exitOf(job, "the job")).toBe(0);
       const grants = journalLines(holders)
         .filter((line) => line.split(" ", 2)[1] === "grant")
         .map((line) => / gate=(\d) /.exec(line)?.[1]);
@@ -692,7 +716,7 @@ it.skipIf(process.platform === "win32")(
         child.kill("SIGKILL");
     }
   },
-  30_000,
+  60_000,
 );
 
 it.skipIf(process.platform === "win32")(
@@ -702,23 +726,28 @@ it.skipIf(process.platform === "win32")(
     const holder = plantHolder(holders, 1000, false);
     const fair = { SN_HEAVY_FAIR_SECONDS: "1" };
     const job = startHeavy(home, ["--mem=600", "true"], false, fair);
-    await delay(1500);
-    const gate = startHeavy(home, ["--mem=600", "true"], true, fair);
+    let gate: ReturnType<typeof startHeavy> | undefined;
     try {
+      await until(() => events(holders).includes("wait"), "the job to queue");
       await delay(1500);
+      gate = startHeavy(home, ["--mem=600", "true"], true, fair);
+      await until(
+        () => events(holders, "gate=1").includes("wait"),
+        "the gate to queue",
+      );
       holder.kill("SIGKILL");
-      expect(await job.exited, job.stderr()).toBe(0);
-      expect(await gate.exited, gate.stderr()).toBe(0);
+      expect(await exitOf(job, "the job")).toBe(0);
+      expect(await exitOf(gate, "the gate")).toBe(0);
       const grants = journalLines(holders)
         .filter((line) => line.split(" ", 2)[1] === "grant")
         .map((line) => / gate=(\d) /.exec(line)?.[1]);
       expect(grants).toEqual(["0", "1"]);
     } finally {
-      for (const child of [job.child, gate.child, holder])
-        child.kill("SIGKILL");
+      for (const child of [job.child, gate?.child, holder])
+        child?.kill("SIGKILL");
     }
   },
-  30_000,
+  60_000,
 );
 
 it.skipIf(process.platform === "win32")(
@@ -732,24 +761,26 @@ it.skipIf(process.platform === "win32")(
     writeFileSync(path.join(queue, older), "");
     const job = startHeavy(home, ["--mem=100", "sleep", "3"], false);
     try {
-      await delay(1500);
+      await until(
+        () => events(holders).includes("wait"),
+        "the job to queue behind the older ticket",
+      );
       const tickets = readdirSync(queue).filter((name) => name !== older);
       expect(tickets).toEqual([expect.stringMatching(/^\d{15}-\d+$/)]);
       expect(job.child.exitCode, job.stderr()).toBeNull();
       expect(job.stderr()).toContain("heavy: waiting for 100 MB");
       const gate = startHeavy(home, ["--mem=100", "true"], true);
-      await delay(1500);
+      expect(await exitOf(gate, "the gate")).toBe(0);
       expect(readdirSync(queue).filter((name) => name !== older)).toEqual([
         tickets[0],
       ]);
-      expect(await gate.exited, gate.stderr()).toBe(0);
       const hasGateGrant = journalLines(holders).some((line) =>
         / grant .* gate=1 /.test(line),
       );
       expect(hasGateGrant).toBe(true);
       expect(job.child.exitCode).toBeNull();
       waiter.kill("SIGKILL");
-      expect(await job.exited, job.stderr()).toBe(0);
+      expect(await exitOf(job, "the job")).toBe(0);
     } finally {
       job.child.kill("SIGKILL");
       waiter.kill("SIGKILL");

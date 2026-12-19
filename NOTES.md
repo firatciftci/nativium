@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: A test can't change the checkout's `node_modules`, and the commit-hook control no longer installs
+
+- Prior art checked: Vitest's file system module cache keys the shared `node_modules/.vitest-cache` on a hash of `node_modules/.pnpm/lock.yaml` and removes the whole directory when a run sees a different hash; Turborepo and Bazel treat the dependency tree as a read-only input of a test, never as an output.
+- The commit-hook control linked the real `node_modules` into a scratch repository and ran `pnpm exec lint-staged` there. Under `test-cache.ts`, which strips pnpm's variables, pnpm installed the scratch project through the link: it pruned 1,968 packages, emptied `node_modules/.bin`, and deleted `node_modules/.pnpm/lock.yaml`. Any Vitest run started after that in the same checkout, such as a fixture run by another test, hashed an empty lock file and removed `.vitest-cache` while the main run was reading from it, which is the `ENOENT ... .vitest-cache/<hash>` failure in two gate runs. Reproduced in a scratch clone: the old control took `.bin` from 18 entries to 0 and removed the lock file, and the next Vitest run in that clone cleared the cache from 1,152 files to 2.
+- The control now runs `node_modules/.bin/lint-staged` directly and asserts that `simple-git-hooks` still runs `pnpm exec lint-staged`. In the same clone, the fixed control leaves the lock file unchanged and all five test files pass.
+- `test-cache.ts` fingerprints `node_modules` (its entries, `.bin`, `.modules.yaml`, and `.pnpm/lock.yaml`) when each test file is queued and when it ends. It fails the file whose run changed the fingerprint and names that file. It also fails a run whose fingerprint changed outside any single file. A planted test removes a `.bin` entry from a fixture's own `node_modules`. Under the guard, the old hook control fails with `node_modules changed while scripts/controls.test.ts ran`.
+
 ### 2026-12-19: The merge gate goes first in `heavy.ts`, and every wait is journaled
 
 - Prior art checked: Slurm's multifactor priority and QOS give urgent jobs a higher place in the queue and add an age factor so low-priority jobs still start; Buildkite and Jenkins priority queues order pending jobs by priority, then arrival. Neither preempts a running job, and neither do we: a device run that already holds the budget finishes first.
@@ -12,6 +19,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A job's queue ticket keeps the format the previous `heavy.ts` wrote (the time padded to 15 digits, a hyphen, and the PID), and only a gate's ticket gets a leading `0`, so checkouts that haven't rebased still read the shared ledger and agree on the order: a gate first, then jobs by arrival. When old and new `heavy.ts` were run against one ledger, a new gate was admitted before an old job in both arrival orders, and old and new jobs were admitted in arrival order. An old `heavy.ts` ignores the `.gate` marker, so until a checkout rebases, its jobs can still be admitted while a gate holds the budget, as before.
 - A job waiting to raise its budget names every other holder by its budget, PID, checkout, and command. The command names the suite. When the job gets the budget, it prints how long it waited. While it waits, the gate repeats the holder list every 30 seconds as `heavy: waiting N s behind`. Each wait, grant, raise, and release is written to `~/.cache/nativium/heavy/journal`, with the wait time, gate flag, device, and checkout. The journal rotates at 1 MB.
 - Measured on the gate for a790f4134: the mac part waited about 264 seconds to raise its budget to 13,650 MB while an iOS device run held Karger, and the fast part itself took 36 seconds of the 300.
+
 ### 2026-12-19: `step-controls.ts` follows import bindings, and setup steps are a fixed list
 
 - Prior art checked: ESLint's `no-restricted-imports` and `no-restricted-syntax` restrict by module and binding, not by callee name; TypeScript's checker resolves aliases the same way through import declarations.

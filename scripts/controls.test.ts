@@ -502,6 +502,8 @@ function hooked(): string {
   return root;
 }
 
+const PRE_COMMIT = "pnpm exec lint-staged";
+
 function staged(
   root: string,
   file: string,
@@ -509,17 +511,18 @@ function staged(
 ): { status: number | null; output: string } {
   writeFileSync(path.join(root, file), text);
   execFileSync("git", ["add", file], { cwd: root });
-  const [command = "", ...args] = (
-    (
-      JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8")) as {
-        "simple-git-hooks": Record<string, string>;
-      }
-    )["simple-git-hooks"]["pre-commit"] ?? ""
-  ).split(" ");
-  return step(root, { name: "pre-commit", command, args });
+  return step(root, {
+    name: "pre-commit",
+    command: path.join(repo, "node_modules", ".bin", "lint-staged"),
+    args: [],
+  });
 }
 
 it("the commit hook refuses a staged conflict marker and a staged debugger statement, and passes clean code", () => {
+  const manifest = JSON.parse(
+    readFileSync(path.join(repo, "package.json"), "utf8"),
+  ) as { "simple-git-hooks": Record<string, string> };
+  expect(manifest["simple-git-hooks"]["pre-commit"]).toBe(PRE_COMMIT);
   const marked = staged(
     hooked(),
     "notes.txt",

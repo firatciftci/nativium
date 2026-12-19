@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { configDefaults } from "vitest/config";
 import { createVitest } from "vitest/node";
 import { releaseTooling } from "#cli-test/frameworks/release";
 import type { Entry } from "./test-trace.ts";
@@ -219,9 +220,46 @@ process.env.NODE_OPTIONS =
 process.env.NATIVIUM_TEST_TRACE = traces;
 process.env.NATIVIUM_TEST_ROOT = root;
 
+function namesIn(folder: string): string {
+  return existsSync(folder)
+    ? readdirSync(folder).toSorted(byName).join(",")
+    : "";
+}
+
+function textOf(file: string): string {
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+}
+
+function dependencyPrint(): string {
+  const modules = path.join(root, "node_modules");
+  return [
+    namesIn(modules),
+    namesIn(path.join(modules, ".bin")),
+    textOf(path.join(modules, ".modules.yaml")),
+    textOf(path.join(modules, ".pnpm", "lock.yaml")),
+  ].join("\n");
+}
+
+const atStart = new Map<string, string>();
+const changedDependencies = new Set<string>();
+const beforeRun = dependencyPrint();
 const vitest = await createVitest({
   watch: false,
   experimental: { recordDependencies: true },
+  reporters: [
+    ...configDefaults.reporters,
+    {
+      onTestModuleQueued: (testModule) => {
+        atStart.set(testModule.moduleId, dependencyPrint());
+      },
+      onTestModuleEnd: (testModule) => {
+        if (atStart.get(testModule.moduleId) !== dependencyPrint())
+          changedDependencies.add(
+            relative(testModule.moduleId) ?? testModule.moduleId,
+          );
+      },
+    },
+  ],
 });
 await vitest.standalone();
 const fileOf = (specification: TestSpecification) =>
@@ -283,7 +321,8 @@ const skipped: Array<string> = [];
 for (const testModule of result.testModules) {
   const file = relative(testModule.moduleId) ?? testModule.moduleId;
   const state = testModule.state();
-  if (state === "passed")
+  if (changedDependencies.has(file)) failed.add(file);
+  else if (state === "passed")
     passed.set(file, Math.round(testModule.diagnostic().duration));
   else if (state === "skipped") skipped.push(file);
   else failed.add(file);
@@ -369,7 +408,19 @@ for (const error of result.unhandledErrors)
       ? `${error.message}\n${error.stack ?? ""}`
       : String(error),
   );
+const isChanged = dependencyPrint() !== beforeRun;
+for (const file of changedDependencies)
+  process.stdout.write(
+    `node_modules changed while ${file} ran: a test must never install, prune, or write into the checkout's node_modules; run a binary directly from node_modules/.bin instead of through pnpm in a linked project, then reinstall with pnpm install\n`,
+  );
+if (isChanged && changedDependencies.size === 0)
+  process.stdout.write(
+    "node_modules changed during this run, outside any one test file: reinstall with pnpm install and find the global setup or process that wrote there\n",
+  );
 const isRed =
-  failed.size > 0 || unrun.length > 0 || result.unhandledErrors.length > 0;
+  failed.size > 0 ||
+  unrun.length > 0 ||
+  isChanged ||
+  result.unhandledErrors.length > 0;
 if (full.path != null) process.stdout.write(`${diskFullMessage(full.path)}\n`);
 process.exit(full.path != null ? 75 : isRed ? 1 : 0);

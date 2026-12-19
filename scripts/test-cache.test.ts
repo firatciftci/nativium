@@ -1,4 +1,13 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -219,5 +228,60 @@ it(
     expect(status, output).toBe(1);
     expect(output).toContain("a shared Chromium server exited");
     expect(performance.now() - started).toBeLessThan(60_000);
+  },
+);
+
+function ownModules(root: string): string {
+  const modules = path.join(root, "node_modules");
+  const shared = path.join(repo, "node_modules");
+  rmSync(modules);
+  mkdirSync(path.join(modules, ".bin"), { recursive: true });
+  for (const name of readdirSync(shared))
+    if (name !== ".bin" && name !== ".modules.yaml")
+      symlinkSync(path.join(shared, name), path.join(modules, name));
+  const bins = readdirSync(path.join(shared, ".bin"));
+  for (const name of bins)
+    symlinkSync(
+      path.join(shared, ".bin", name),
+      path.join(modules, ".bin", name),
+    );
+  copyFileSync(
+    path.join(shared, ".modules.yaml"),
+    path.join(modules, ".modules.yaml"),
+  );
+  return modules;
+}
+
+it(
+  "fails a test file that changes the checkout's node_modules, and names it",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const modules = ownModules(root);
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const clean = cache(root, store);
+    expect(clean.status, clean.output).toBe(0);
+    writeFileSync(
+      path.join(root, "test/prune.test.ts"),
+      `import { rmSync } from "node:fs";
+import { expect, it } from "vitest";
+it("prunes like an install in a linked project", () => {
+  rmSync(${JSON.stringify(path.join(modules, ".bin", "vitest"))});
+  expect(1).toBe(1);
+});
+`,
+    );
+    const pruned = cache(root, store);
+    expect(pruned.status, pruned.output).toBe(1);
+    expect(pruned.output).toContain(
+      "node_modules changed while test/prune.test.ts ran",
+    );
+    symlinkSync(
+      path.join(repo, "node_modules", ".bin", "vitest"),
+      path.join(modules, ".bin", "vitest"),
+    );
+    expect(cache(root, store).output).toContain(
+      "node_modules changed while test/prune.test.ts ran",
+    );
   },
 );
