@@ -333,6 +333,7 @@ export class AudioWorkletNode extends AudioNode {
     });
     scope.nodes.set(id, new WeakRef(this));
     const slot = contextSlot(found);
+    const time = Number(Reflect.get(found, "currentTime"));
     slot?.keep.add(this);
     slot?.routes.set(id, (kind) => {
       if (kind !== PROCESSORERROR) return;
@@ -344,6 +345,8 @@ export class AudioWorkletNode extends AudioNode {
         op: "create",
         node: id,
         name: key,
+        frame: Math.round(time * (slot?.sampleRate ?? 0)),
+        time,
         options: {
           numberOfInputs: shape.inputs,
           numberOfOutputs: shape.outputs,

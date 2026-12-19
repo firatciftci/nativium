@@ -260,6 +260,8 @@ function construct(
 
 function create(message: Record<string, unknown>, port: MessagePort): void {
   const node = Number(message.node);
+  clock.frame = Number(message.frame);
+  clock.time = Number(message.time);
   const instance = construct(message, port);
   if (typeof instance === "string")
     post(settings.port, MESSAGE, { op: "error", node, message: instance }, "");

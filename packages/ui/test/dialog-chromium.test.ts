@@ -21,12 +21,21 @@ async function scenario(): Promise<Array<string>> {
       const state = event instanceof ToggleEvent ? `:${event.newState}` : "";
       log.push(`${type}${state} open=${String(dialog.open)}`);
     });
+  const fired = async (type: string): Promise<unknown> =>
+    new Promise((resolve) => {
+      dialog.addEventListener(type, resolve, { once: true });
+    });
   const step = async (name: string, act: () => void): Promise<void> => {
     log.push(`-- ${name}`);
+    const wasOpen = dialog.open;
+    const toggled = fired("toggle");
+    const closed = fired("close");
     act();
     log.push(`sync open=${String(dialog.open)} active=${active()}`);
     const queued = log.length;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (dialog.open !== wasOpen) await toggled;
+    if (wasOpen && !dialog.open) await closed;
+    await new Promise((resolve) => setTimeout(resolve, 0));
     log.push(
       ...log.splice(queued).toSorted((a, b) => a.localeCompare(b)),
       `later open=${String(dialog.open)} active=${active()} value=${dialog.returnValue}`,
