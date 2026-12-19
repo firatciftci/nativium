@@ -384,6 +384,126 @@ async function expiredOnce(
   return { exit, output: run.output(), left };
 }
 
+function gateDriver(
+  root: string,
+  {
+    seconds = 2,
+    hangsOnce = false,
+  }: { seconds?: number; hangsOnce?: boolean } = {},
+): string {
+  const driver = path.join(root, "driver.sh");
+  const hang = hangsOnce
+    ? `if [ ! -e ${root}/hung ]; then touch ${root}/hung; sleep 60; fi\n`
+    : "";
+  writeFileSync(
+    driver,
+    `#!/bin/sh\necho "$*" >> ${root}/batches\nmkdir ${root}/busy 2>/dev/null || echo overlap >> ${root}/overlaps\ntouch ${root}/started\n${hang}sleep ${seconds}\nrmdir ${root}/busy\nfor head in "$@"; do echo "gate result $head 0 landed $head"; done\n`,
+    { mode: 0o755 },
+  );
+  return driver;
+}
+
+function batches(root: string): Array<string> {
+  const file = path.join(root, "batches");
+  return existsSync(file)
+    ? readFileSync(file, "utf8").split("\n").filter(Boolean)
+    : [];
+}
+
+async function roleOnly(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("driver", { dims: "role=gate", slots: 1 });
+  const run = scheduler.run(["--wait", "40", "--", "echo", "ran"]);
+  const exit = await within(run.done, 20_000);
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
+async function gatesTogether(plant: string): Promise<Array<string>> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("driver", { dims: "role=gate", slots: 1 });
+  const driver = gateDriver(scheduler.root);
+  const first = scheduler.gate("h1", driver);
+  await didHappen(
+    () => existsSync(path.join(scheduler.root, "started")),
+    10_000,
+  );
+  const rest: Array<ReturnType<typeof scheduler.gate>> = [];
+  for (const head of ["h2", "h3"]) {
+    const gate = scheduler.gate(head, driver);
+    rest.push(gate);
+    await didHappen(
+      () => gate.output().includes("queued for the gate"),
+      10_000,
+    );
+  }
+  await Promise.all(
+    [first, ...rest].map(async ({ done }) => within(done, 30_000)),
+  );
+  scheduler.stop();
+  return batches(scheduler.root);
+}
+
+async function didGatesOverlap(plant: string): Promise<boolean> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("driver", { dims: "role=gate", slots: 2 });
+  const driver = gateDriver(scheduler.root, { seconds: 3 });
+  const first = scheduler.gate("h1", driver);
+  await didHappen(
+    () => existsSync(path.join(scheduler.root, "started")),
+    10_000,
+  );
+  const second = scheduler.gate("h2", driver);
+  await Promise.all([first.done, second.done]);
+  scheduler.stop();
+  return existsSync(path.join(scheduler.root, "overlaps"));
+}
+
+async function driverKilled(
+  plant: string,
+): Promise<{ exit: number | null; output: string; batches: Array<string> }> {
+  const scheduler = await cluster(plant);
+  const first = await scheduler.worker("d1", { dims: "role=gate", slots: 1 });
+  const driver = gateDriver(scheduler.root, { seconds: 0, hangsOnce: true });
+  const run = scheduler.gate("h1", driver, 300);
+  await didHappen(() => existsSync(path.join(scheduler.root, "hung")), 10_000);
+  first.kill("SIGKILL");
+  await scheduler.worker("d2", { dims: "role=gate", slots: 1 });
+  const exit = await within(run.done, 50_000);
+  scheduler.stop();
+  return { exit, output: run.output(), batches: batches(scheduler.root) };
+}
+
+async function clientLeftQueue(
+  plant: string,
+): Promise<{ exit: number | null; output: string; batches: Array<string> }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("driver", { dims: "role=gate", slots: 1 });
+  const driver = gateDriver(scheduler.root, { seconds: 3 });
+  const first = scheduler.gate("h1", driver);
+  await didHappen(
+    () => existsSync(path.join(scheduler.root, "started")),
+    10_000,
+  );
+  const leaving = scheduler.gate("h2", driver);
+  const staying = scheduler.gate("h3", driver);
+  await didHappen(
+    () => leaving.output().includes("queued for the gate"),
+    10_000,
+  );
+  await didHappen(
+    () => staying.output().includes("queued for the gate"),
+    10_000,
+  );
+  leaving.child.kill("SIGTERM");
+  const exit = await within(staying.done, 30_000);
+  await within(first.done, 10_000);
+  scheduler.stop();
+  return { exit, output: staying.output(), batches: batches(scheduler.root) };
+}
+
 async function order(plant: string): Promise<string> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { slots: 1 });
@@ -2778,6 +2898,70 @@ describe.concurrent("the scheduler", () => {
       expect(planted - kept).toBeGreaterThan(200);
     },
   );
+
+  it("runs only jobs that ask for a worker's role on that worker, and the control that ignores roles runs an ordinary job on the gate driver", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      roleOnly(""),
+      roleOnly("shared-role"),
+    ]);
+    expect(kept.exit).toBe(75);
+    expect(kept.output).not.toMatch(/^ran$/m);
+    expect(planted.exit).toBe(0);
+    expect(planted.output).toMatch(/^ran$/m);
+  });
+
+  it("batches every head queued while a gate batch runs into the next batch, and the control that batches one head at a time runs three batches", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      gatesTogether(""),
+      gatesTogether("batch-per-head"),
+    ]);
+    expect(kept).toEqual(["h1", "h2 h3"]);
+    expect(planted).toEqual(["h1", "h2", "h3"]);
+  });
+
+  it("never starts a second gate batch beside a running one, even on a driver with a free slot, and the control that allows two runs them together", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      didGatesOverlap(""),
+      didGatesOverlap("two-batches"),
+    ]);
+    expect(kept).toBe(false);
+    expect(planted).toBe(true);
+  });
+
+  it("puts a killed gate driver's heads back in the queue once its lease lapses, and the next batch tests them, and the control that doesn't requeue leaves the head waiting", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      driverKilled(""),
+      driverKilled("no-requeue"),
+    ]);
+    expect(kept.exit, kept.output).toBe(0);
+    expect(kept.output).toContain("landed h1");
+    expect(kept.batches).toEqual(["h1", "h1"]);
+    expect(planted.exit).toBe(75);
+    expect(planted.batches).toEqual(["h1"]);
+  }, 60_000);
+
+  it("takes a head whose client stopped out of the gate queue and leaves the other queued heads, and the control that drops the whole queue drops them too", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      clientLeftQueue(""),
+      clientLeftQueue("drop-queue"),
+    ]);
+    expect(kept.exit, kept.output).toBe(0);
+    expect(kept.output).toContain("landed h3");
+    expect(kept.batches).toEqual(["h1", "h3"]);
+    expect(planted.exit).toBe(75);
+    expect(planted.output).toContain("left the gate queue");
+    expect(planted.batches).toEqual(["h1"]);
+  });
 
   it("names the missing dimension when no worker can run a job", async ({
     expect,

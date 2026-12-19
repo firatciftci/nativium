@@ -12,6 +12,7 @@ import type { Offer } from "./devices.ts";
 import type { Class, Job, Spec, Worker } from "./ledger.ts";
 import {
   admitted,
+  BATCH,
   CLASSES,
   describe,
   explain,
@@ -95,6 +96,8 @@ const WAITS: Record<Class, number> = {
   device: 3600,
   background: 14_400,
 };
+const BATCH_LIMIT = 7200;
+const headSeen = new Map<number, number>();
 const lapsed = new Set<number>();
 const health: { fault: string | null } = { fault: null };
 
@@ -216,9 +219,21 @@ function hint(worker: Worker | undefined): string {
   return `check that ${host} is up and its worker runs (${check})`;
 }
 
+function batchResults(id: number): Map<string, { exit: number; text: string }> {
+  const results = new Map<string, { exit: number; text: string }>();
+  const log = Buffer.from(ledger.read(id, 0, 64 * CHUNK)).toString();
+  for (const match of log.matchAll(/^gate result (\S+) (\d+) (.*)$/gm))
+    results.set(match[1] ?? "", {
+      exit: Number(match[2]),
+      text: match[3] ?? "",
+    });
+  return results;
+}
+
 function finish(job: Job, exit: number, text?: string): void {
   if (text != null) note(job.id, text);
   ledger.finish(job.id, exit, Date.now());
+  if (job.label === BATCH) ledger.settleBatch(job.id, batchResults(job.id));
   lapsed.delete(job.id);
   nextReport.delete(job.id);
   clientSeen.delete(job.id);
@@ -238,7 +253,7 @@ function lose(job: Job, reason: string): void {
     );
     return;
   }
-  if (job.attempt >= 2) {
+  if (job.attempt >= 2 || job.label === BATCH) {
     finish(
       job,
       INFRASTRUCTURE,
@@ -313,9 +328,28 @@ function lapse(job: Job, now: number): void {
   }
 }
 
+function queueGates(live: Array<Job>, now: number): void {
+  for (const head of ledger.heads())
+    if (head.state === "queued" && sinceSeen(headSeen, head.id) > CLIENT_TTL)
+      ledger.dropHead(
+        head.id,
+        `infrastructure failure: ${head.head}'s client lost its link to the coordinator for longer than ${counted(CLIENT_TTL)} s, so it left the gate queue; queue it again`,
+      );
+  const isRunning = live.some(
+    ({ label, state }) => label === BATCH && state !== "done",
+  );
+  if (isRunning && !isPlanted("two-batches")) return;
+  const id = ledger.takeBatch(now, BATCH_LIMIT);
+  if (id == null) return;
+  clientSeen.set(id, performance.now());
+  queuedAt.set(id, performance.now());
+  signal();
+}
+
 function tick(): void {
   const now = Date.now();
   const workers = ledger.workers();
+  queueGates(ledger.live(), now);
   const live = ledger.live();
   for (const job of live) {
     const isLapsed =
@@ -560,6 +594,7 @@ function status(response: ServerResponse): void {
   const workers = ledger.workers();
   const live = ledger.live();
   send(response, 200, {
+    heads: ledger.heads(),
     isDraining: admission.isDraining,
     workers: workers.map((worker) => ({
       ...worker,
@@ -708,6 +743,66 @@ function submit(
   send(response, 200, { id });
 }
 
+function gateRoute(
+  request: IncomingMessage,
+  url: URL,
+  response: ServerResponse,
+): void {
+  const id = Number(url.pathname.split("/", 3)[2]);
+  const head = ledger.head(id);
+  if (head == null) {
+    send(response, 404, { error: `no gate head ${id}` });
+    return;
+  }
+  if (request.method === "POST" && url.searchParams.get("release") === "1") {
+    ledger.dropHead(id, "its client stopped, so it left the gate queue");
+    headSeen.delete(id);
+    signal();
+    send(response, 200, {});
+    return;
+  }
+  headSeen.set(id, performance.now());
+  if (head.batch != null && head.state === "batched")
+    clientSeen.set(head.batch, performance.now());
+  const batch = head.batch == null ? null : ledger.job(head.batch);
+  const ahead = ledger
+    .heads()
+    .filter(({ state, id: other }) => state === "queued" && other < id).length;
+  send(response, 200, {
+    ...head,
+    ahead,
+    running: ledger
+      .live()
+      .find(({ label, state }) => label === BATCH && state !== "queued")?.id,
+    batchState: batch?.state ?? null,
+    batchWorker: batch?.worker ?? null,
+  });
+}
+
+function queueHead(
+  {
+    head,
+    driver,
+    credential,
+  }: { head?: string; driver?: string; credential?: string },
+  response: ServerResponse,
+): void {
+  if (head == null || driver == null || !/^[\w./-]+$/.test(head)) {
+    send(response, 400, { error: "a gate head needs a head and a driver" });
+    return;
+  }
+  if (gateCredential == null || credential !== gateCredential) {
+    send(response, 403, {
+      error: "only the gate's credential may queue a head for the gate",
+    });
+    return;
+  }
+  const id = ledger.queueHead(head, driver, Date.now());
+  headSeen.set(id, performance.now());
+  signal();
+  send(response, 200, { id });
+}
+
 async function route(
   request: IncomingMessage,
   response: ServerResponse,
@@ -723,6 +818,17 @@ async function route(
     case "POST /jobs": {
       submit(
         JSON.parse(body.toString()) as Partial<Spec> & { credential?: string },
+        response,
+      );
+      break;
+    }
+    case "POST /gate": {
+      queueHead(
+        JSON.parse(body.toString()) as {
+          head?: string;
+          driver?: string;
+          credential?: string;
+        },
         response,
       );
       break;
@@ -748,6 +854,8 @@ async function route(
     default: {
       if (url.pathname.startsWith("/jobs/"))
         await jobRoute(request, url, body, response);
+      else if (url.pathname.startsWith("/gate/"))
+        gateRoute(request, url, response);
       else send(response, 404, { error: "not found" });
     }
   }

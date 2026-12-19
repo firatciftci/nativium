@@ -275,6 +275,29 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
   }
 
   await startCoordinator();
+  const client = (
+    args: Array<string>,
+    extra: Record<string, string> = {},
+  ): Run => {
+    const child = guarded([path.join(here, "cli.ts"), ...args], {
+      cwd: extra.CWD ?? root,
+      env: { ...env, ...extra },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const text = { value: "" };
+    const append = (data: Buffer): void => {
+      text.value += String(data);
+    };
+    child.stdout?.on("data", append);
+    child.stderr?.on("data", append);
+    const done = new Promise<number>((resolve) => {
+      child.on("close", (code, signal) => {
+        resolve(code ?? (signal == null ? 1 : 128));
+      });
+    });
+    return { child, output: () => text.value, done };
+  };
+
   return {
     root,
     env,
@@ -365,32 +388,21 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
       return child;
     },
     run(args: Array<string>, extra: Record<string, string> = {}): Run {
-      const child = guarded(
+      return client(
         [
-          path.join(here, "cli.ts"),
           "run",
           "--env",
           `NATIVIUM_SCHEDULER_TEST_RUN=${marker(root)}`,
           ...args,
         ],
-        {
-          cwd: extra.CWD ?? root,
-          env: { ...env, ...extra },
-          stdio: ["ignore", "pipe", "pipe"],
-        },
+        extra,
       );
-      const text = { value: "" };
-      const append = (data: Buffer): void => {
-        text.value += String(data);
-      };
-      child.stdout?.on("data", append);
-      child.stderr?.on("data", append);
-      const done = new Promise<number>((resolve) => {
-        child.on("close", (code, signal) => {
-          resolve(code ?? (signal == null ? 1 : 128));
-        });
-      });
-      return { child, output: () => text.value, done };
+    },
+    gate(head: string, driver: string, wait = 600): Run {
+      return client(
+        ["gate", head, "--driver", driver, "--wait", String(wait)],
+        { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+      );
     },
     status(): string {
       return execFileSync(

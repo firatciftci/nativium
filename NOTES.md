@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-19: The gate's merge queue lives in the scheduler's ledger
+
+- The gate's queue was a lock file that each queuing shell held while it waited for the batch before it. A killed queuer could leave the lock behind, two queuers could race for it, and nothing outside the scripts could see what was queued.
+- `node scripts/scheduler/cli.ts gate <head> --driver <path>` now queues a head in the ledger's `heads` table and waits for its result. A head queued while a batch runs joins the next batch. The coordinator turns all queued heads into one batch job, run as the driver script with the heads as arguments, on a worker whose dims include `role=gate`. A role worker runs only jobs that ask for its role, and the gate's driver worker has one slot, so two batches never run at once. The driver prints `gate result <head> <exit> <text>` for each head, and each client exits with its head's code. A head the driver doesn't answer stays queued for the next batch.
+- If the driver's worker dies, the batch's lease lapses and its heads go back in the queue. If a client stops, or waits past `--wait` (7,200 s by default), its head leaves the queue. A batch's run limit is 7,200 s. Status lists the queued heads and the running batch.
+- `install.ts` installs the driver worker beside the coordinator as the LaunchAgent `dev.nativium.gate-driver`, with `role=gate` and one slot.
+- The controls check these behaviors: heads queued during a batch run together in the next one, and the planted control runs each in its own batch instead. A driver with two slots never overlaps batches. A killed driver's batch returns its heads to the queue. A released head leaves the queue. A plain job never runs on a role worker, while the planted control lets it run there.
+
 ### 2026-12-19: Tests run in an OS sandbox that allows writes only to the declared outputs, and the node_modules guard is deleted
 
 - Prior art checked: Bazel's sandboxing (`sandbox-exec` on macOS, Linux namespaces with bind mounts) makes inputs read-only and lets each action write only its declared outputs. Turborepo and Nx cache by declared outputs but don't enforce them. bubblewrap (`bwrap`), which Flatpak uses, gives the same mount layout on Linux without root.

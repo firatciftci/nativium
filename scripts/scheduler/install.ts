@@ -43,6 +43,7 @@ const WORKERS = {
   },
 };
 const WORKER_LABEL = "dev.nativium.worker";
+const DRIVER_LABEL = "dev.nativium.gate-driver";
 const JOB_KEY = ".ssh/nativium-jobs";
 const JOB_LAUNCHER = ".local/share/nativium/job-launcher.sh";
 const JOB_KEY_SETUP = String.raw`set -e
@@ -293,6 +294,59 @@ async function coordinator({
   );
 }
 
+function gateDriver(digest: string): void {
+  const logs = path.join(home, "Library", "Logs", "nativium-gate-driver");
+  mkdirSync(logs, { recursive: true });
+  const file = path.join(
+    home,
+    "Library",
+    "LaunchAgents",
+    `${DRIVER_LABEL}.plist`,
+  );
+  const PATH = [
+    path.dirname(process.execPath),
+    path.join(home, ".vite-plus", "bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+    "/usr/sbin",
+    "/sbin",
+  ].join(":");
+  const host = os.hostname().split(".", 1)[0]?.toLowerCase() ?? "serok";
+  const text = plist(
+    DRIVER_LABEL,
+    [
+      process.execPath,
+      path.join(installed, "scripts", "scheduler", "worker.ts"),
+      `--name=${host}-gate`,
+      `--host=${host}`,
+      `--dims=os=darwin,host=${host},role=gate`,
+      "--slots=1",
+      `--root=${path.join(home, ".cache", "nativium", "gate-driver")}`,
+      "--deployed",
+    ],
+    logs,
+    `\n  <key>WorkingDirectory</key><string>${installed}</string>\n  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${PATH}</string></dict>`,
+  );
+  const stamp = path.join(home, ".cache", "nativium", "gate-driver.installed");
+  const wanted = `${digest} ${createHash("sha256").update(text).digest("hex")}`;
+  if (
+    existsSync(stamp) &&
+    readFileSync(stamp, "utf8") === wanted &&
+    isLoaded(DRIVER_LABEL)
+  ) {
+    console.warn(`gate driver worker already current (${digest})`);
+    return;
+  }
+  writeFileSync(file, text);
+  run("/bin/sh", ["-c", reload(DRIVER_LABEL, file)]);
+  writeFileSync(stamp, wanted);
+  console.warn(
+    `gate driver worker installed (${digest}), ${host}-gate with role=gate`,
+  );
+}
+
 function ssh(host: string, command: string, input?: string): string {
   return run("ssh", [...SSH, host, command], input);
 }
@@ -420,6 +474,7 @@ if (import.meta.main) {
   const built = bundle(repo, "origin/main");
   try {
     await coordinator(built);
+    gateDriver(built.digest);
     for (const [host, options] of Object.entries(WORKERS))
       worker(built, host, options);
   } finally {

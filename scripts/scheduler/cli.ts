@@ -7,7 +7,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { partBudget } from "#scripts/fast-plan";
-import type { Class, Job, Spec, Worker } from "./ledger.ts";
+import type { Class, Head, Job, Spec, Worker } from "./ledger.ts";
 import { isOffered } from "./ledger.ts";
 import {
   call,
@@ -21,6 +21,7 @@ import {
 } from "./shared.ts";
 
 type Status = {
+  heads: Array<Head>;
   workers: Array<Worker & { online: boolean; loads: Array<number> }>;
   jobs: Array<Job & { why: string | null }>;
   recent: Array<Job>;
@@ -259,6 +260,122 @@ async function run(spec: Request): Promise<never> {
   process.exit(exit);
 }
 
+type Queued = Head & {
+  ahead: number;
+  running: number | null;
+  batchState: string | null;
+  batchWorker: string | null;
+};
+
+async function gateCall(
+  route: string,
+  body?: unknown,
+): Promise<Queued & { error?: string }> {
+  const response = await call(route, { body, timeout: seconds(20) });
+  const answer = (await response.json()) as Queued & { error?: string };
+  if (!response.ok)
+    infra(
+      answer.error ??
+        `the coordinator answered HTTP ${response.status} for ${route}`,
+    );
+  return answer;
+}
+
+async function release(id: number): Promise<void> {
+  try {
+    await call(`/gate/${id}?release=1`, {
+      method: "POST",
+      timeout: seconds(5),
+    });
+  } catch {}
+}
+
+function where(queued: Queued): string {
+  if (queued.state === "batched")
+    return `in gate batch job ${queued.batch}${queued.batchWorker == null ? ", waiting for the gate driver" : ` on ${queued.batchWorker}`}`;
+  const behind =
+    queued.running == null ? "" : `, behind gate batch job ${queued.running}`;
+  return `queued for the gate, ${queued.ahead} ahead${behind}`;
+}
+
+async function enqueue(head: string, driver: string): Promise<number> {
+  try {
+    const { id } = await gateCall("/gate", {
+      head,
+      driver: path.resolve(driver),
+      credential: process.env.NATIVIUM_SCHEDULER_GATE_CREDENTIAL,
+    });
+    return id;
+  } catch (error) {
+    return infra(
+      `the scheduler coordinator at ${settings().url} doesn't answer (${reason(error)}); ${COORDINATOR_CHECK}`,
+    );
+  }
+}
+
+async function lookup(id: number): Promise<Queued | null> {
+  try {
+    return await gateCall(`/gate/${id}`);
+  } catch {
+    return null;
+  }
+}
+
+async function settle(queued: Queued): Promise<never> {
+  if (queued.batch != null) await follow(queued.batch);
+  process.stdout.write(`${queued.result ?? ""}\n`);
+  process.exit(queued.exit ?? INFRASTRUCTURE);
+}
+
+async function gate(argv: Array<string>): Promise<never> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      driver: { type: "string" },
+      wait: { type: "string", default: "7200" },
+    },
+  });
+  const [head] = positionals;
+  if (head == null || values.driver == null) {
+    process.stderr.write(
+      "usage: node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n",
+    );
+    process.exit(2);
+  }
+  const id = await enqueue(head, values.driver);
+  for (const [signal, number] of [
+    ["SIGINT", 2],
+    ["SIGTERM", 15],
+    ["SIGHUP", 1],
+  ] as const)
+    process.on(signal, () => {
+      void release(id).finally(() => process.exit(128 + number));
+    });
+  const deadline = Date.now() + seconds(Number(values.wait));
+  let contact = Date.now();
+  let said = "";
+  for (;;) {
+    const queued = await lookup(id);
+    if (queued != null) contact = Date.now();
+    else if (Date.now() - contact > OUTAGE)
+      infra(
+        `lost the scheduler coordinator at ${settings().url} for ${Math.round(OUTAGE / 1000 / scale)} s while ${head} waited for the gate; ${COORDINATOR_CHECK}`,
+      );
+    if (queued?.state === "done") await settle(queued);
+    const now = queued == null ? said : where(queued);
+    if (now !== said) process.stderr.write(`scheduler: ${head} ${now}\n`);
+    said = now;
+    if (Date.now() > deadline) {
+      await release(id);
+      infra(
+        `${head} waited ${values.wait} s for the gate (${said}); it left the queue; if that batch is hung, stop it, then queue again`,
+      );
+    }
+    await delay(Math.max(10, seconds(2)));
+  }
+}
+
 function pairs(list: Array<string> | undefined): Record<string, string> {
   const result: Record<string, string> = {};
   const items = list ?? [];
@@ -381,8 +498,16 @@ function showLoads(loads: Array<number>): void {
   );
 }
 
+function showHeads(heads: Array<Head>): void {
+  for (const head of heads)
+    line(
+      `gate head ${head.head}: ${head.state === "batched" ? `in gate batch job ${head.batch}` : "queued"}`,
+    );
+}
+
 async function show(): Promise<void> {
-  const { workers, jobs, recent } = await status();
+  const { heads, workers, jobs, recent } = await status();
+  showHeads(heads);
   for (const worker of workers) {
     const dims = Object.entries(worker.dims)
       .map(([key, value]) => `${key}=${value}`)
@@ -420,9 +545,13 @@ switch (command) {
     await show();
     break;
   }
+  case "gate": {
+    await gate(rest);
+    break;
+  }
   default: {
     process.stderr.write(
-      "usage: node scripts/scheduler/cli.ts run [--class gate|fast|device|background] [--dim k=v] [--device name] [--checkout name | --here] [--mem MB] [--limit s] [--label text] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux|full [--gate]\n       node scripts/scheduler/cli.ts status\n",
+      "usage: node scripts/scheduler/cli.ts run [--class gate|fast|device|background] [--dim k=v] [--device name] [--checkout name | --here] [--mem MB] [--limit s] [--label text] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux|full [--gate]\n       node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n       node scripts/scheduler/cli.ts status\n",
     );
     process.exitCode = 2;
   }

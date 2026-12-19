@@ -20,6 +20,19 @@ export function partOf(label: string): string {
   return label.startsWith("compile-hosts") ? "hosts" : label;
 }
 
+export const BATCH = "gate batch";
+
+export type Head = {
+  id: number;
+  head: string;
+  driver: string;
+  state: "queued" | "batched" | "done";
+  batch: number | null;
+  submitted: number;
+  result: string | null;
+  exit: number | null;
+};
+
 export const CLASSES = ["gate", "fast", "device", "background"] as const;
 export type Class = (typeof CLASSES)[number];
 
@@ -183,6 +196,16 @@ export class Ledger {
         floor INTEGER NOT NULL,
         level INTEGER NOT NULL,
         seen INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS heads (
+        id INTEGER PRIMARY KEY,
+        head TEXT NOT NULL,
+        driver TEXT NOT NULL,
+        state TEXT NOT NULL,
+        batch INTEGER,
+        submitted INTEGER NOT NULL,
+        result TEXT,
+        exit INTEGER
       );
     `);
   }
@@ -512,6 +535,115 @@ export class Ledger {
     this.db.prepare("UPDATE jobs SET state = 'stopping' WHERE id = ?").run(id);
   }
 
+  queueHead(head: string, driver: string, now: number): number {
+    const queued = this.db
+      .prepare("SELECT id FROM heads WHERE head = ? AND state = 'queued'")
+      .get(head) as { id: number } | undefined;
+    if (queued != null && !isPlanted("duplicate-heads")) return queued.id;
+    const { lastInsertRowid } = this.db
+      .prepare(
+        "INSERT INTO heads (head, driver, state, submitted) VALUES (?, ?, 'queued', ?)",
+      )
+      .run(head, driver, now);
+    return Number(lastInsertRowid);
+  }
+
+  head(id: number): Head | null {
+    const row = this.db.prepare("SELECT * FROM heads WHERE id = ?").get(id);
+    return (row as Head | undefined) ?? null;
+  }
+
+  heads(): Array<Head> {
+    return this.db
+      .prepare("SELECT * FROM heads WHERE state != 'done' ORDER BY id")
+      .all() as Array<Head>;
+  }
+
+  takeBatch(now: number, limit: number): number | null {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const queued = this.db
+        .prepare("SELECT * FROM heads WHERE state = 'queued' ORDER BY id")
+        .all() as Array<Head>;
+      const taken = isPlanted("batch-per-head") ? queued.slice(0, 1) : queued;
+      const first = taken[0];
+      if (first == null) {
+        this.db.exec("COMMIT");
+        return null;
+      }
+      const heads = [...new Set(taken.map(({ head }) => head))];
+      const id = this.submit(
+        {
+          label: BATCH,
+          class: "gate",
+          dims: { role: "gate" },
+          devices: [],
+          checkout: null,
+          commit: null,
+          tree: null,
+          staged: null,
+          toolchain: {},
+          limit,
+          memory: 300,
+          command: [first.driver, ...heads],
+          env: {},
+          nice: 0,
+          wait: limit,
+        },
+        now,
+      );
+      const mark = this.db.prepare(
+        "UPDATE heads SET state = 'batched', batch = ? WHERE id = ?",
+      );
+      for (const { id: head } of taken) mark.run(id, head);
+      this.db.exec("COMMIT");
+      return id;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  settleBatch(
+    batch: number,
+    results: Map<string, { exit: number; text: string }>,
+  ): void {
+    const batched = this.db
+      .prepare("SELECT * FROM heads WHERE batch = ? AND state = 'batched'")
+      .all(batch) as Array<Head>;
+    for (const { id, head } of batched) {
+      const result = results.get(head);
+      if (result != null)
+        this.db
+          .prepare(
+            "UPDATE heads SET state = 'done', result = ?, exit = ? WHERE id = ?",
+          )
+          .run(result.text, result.exit, id);
+      else if (!isPlanted("no-requeue"))
+        this.db
+          .prepare(
+            "UPDATE heads SET state = 'queued', batch = NULL WHERE id = ?",
+          )
+          .run(id);
+    }
+  }
+
+  dropHead(id: number, text: string): void {
+    if (isPlanted("drop-queue")) {
+      this.db
+        .prepare(
+          "UPDATE heads SET state = 'done', result = ?, exit = 75 WHERE state = 'queued'",
+        )
+        .run(text);
+      return;
+    }
+    this.db
+      .prepare(
+        "UPDATE heads SET state = 'done', result = ?, exit = 75 WHERE id = ? AND state = 'queued'",
+      )
+      .run(text, id);
+  }
+
   finish(id: number, exit: number, now: number): void {
     this.db
       .prepare(
@@ -563,6 +695,12 @@ export function hasDims(
   worker: Worker,
 ): boolean {
   if (job.staged != null && !job.staged.includes(worker.host)) return false;
+  if (
+    worker.dims.role != null &&
+    job.dims.role !== worker.dims.role &&
+    !isPlanted("shared-role")
+  )
+    return false;
   for (const [key, value] of Object.entries(job.dims))
     if (worker.dims[key] !== value) return false;
   return job.devices.every((device) => isOffered(worker, device));
