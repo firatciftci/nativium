@@ -16,7 +16,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { adb, adbPath, avdSerial, devices } from "./adb.ts";
-import { heavyCapacity } from "./budget.ts";
+import { heavyCapacity } from "./scheduler/shared.ts";
 import {
   cloneSimulator,
   discardSimulator,

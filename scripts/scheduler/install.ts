@@ -28,12 +28,16 @@ const WORKERS = {
   muktedir: {
     slots: 3,
     dims: "",
+    parts: "fast linux=9000",
+    floor: 6000,
     devices:
       "sn-android=android:1,sn-android-2=android:1,sn-android-28=android:1,sn-android-tablet=android:1",
   },
   karger: {
     slots: 3,
     dims: "",
+    parts: "fast mac=6000/fast full=8000,hosts=4000",
+    floor: 8000,
     devices:
       "sn-ios=ios:2,sn-ios-2=ios:2,sn-ios-26=ios:2,sn-ipad=ios:2,sn-iphone-duo=ios:2",
   },
@@ -71,7 +75,7 @@ export function bundle(
   const listed = git(["ls-tree", "--name-only", ref, "scripts/scheduler/"])
     .split("\n")
     .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"));
-  for (const file of ["scripts/budget.ts", ...listed]) {
+  for (const file of ["scripts/fast-plan.ts", ...listed]) {
     const text = isPlanted("deploy-worktree")
       ? readFileSync(path.join(repo, file), "utf8")
       : git(["show", `${ref}:${file}`]);
@@ -288,7 +292,15 @@ function worker(
     slots,
     dims: extraDims,
     devices,
-  }: { slots: number; dims: string; devices: string },
+    parts,
+    floor,
+  }: {
+    slots: number;
+    dims: string;
+    devices: string;
+    parts: string;
+    floor: number;
+  },
 ): void {
   const system = ssh(host, "uname -s").trim();
   const os_ = system === "Darwin" ? "darwin" : "linux";
@@ -301,7 +313,7 @@ function worker(
     token: (JSON.parse(readFileSync(SETTINGS, "utf8")) as { token: string })
       .token,
   };
-  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --slots=${slots} --devices=${devices} --deployed${os_ === "darwin" ? " --hermes" : ""}`;
+  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --slots=${slots} --devices=${devices} --gate-parts=${JSON.stringify(parts)} --agent-floor=${floor} --deployed${os_ === "darwin" ? " --hermes" : ""}`;
   const service =
     os_ === "linux"
       ? systemdUnit(program.replaceAll("$HOME", "%h"))

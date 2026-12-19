@@ -19,7 +19,7 @@ export function partBudget(
   part: Part,
   isGate: boolean,
 ): number {
-  if (isGate) return reserve === 0 ? capacity : reserve;
+  if (isGate) return PARTS[part].wanted;
   const share = reserve === 0 ? capacity / 2 : capacity - reserve;
   return Math.floor(Math.min(PARTS[part].wanted, share));
 }

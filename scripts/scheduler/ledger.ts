@@ -4,15 +4,20 @@ import { DatabaseSync } from "node:sqlite";
 import type { Offer } from "./devices.ts";
 import { AGING, isPlanted, scale, WORKER_TTL } from "./shared.ts";
 
-const SCHEMA = 6;
+const SCHEMA = 7;
 const MIGRATIONS: Record<number, string> = {
   2: "ALTER TABLE jobs ADD COLUMN peak INTEGER NOT NULL DEFAULT 0;",
   3: "",
   4: "",
   5: "",
+  6: "",
 };
 const OVERSIZED_LIMIT = 300;
 const MEASURED_RUNS = 5;
+
+export function partOf(label: string): string {
+  return label.startsWith("compile-hosts") ? "hosts" : label;
+}
 
 export const CLASSES = ["gate", "fast", "device", "background"] as const;
 export type Class = (typeof CLASSES)[number];
@@ -47,6 +52,7 @@ export type Job = Spec & {
   exit: number | null;
   uploaded: number;
   size: number;
+  declared: number;
 };
 
 export type Worker = {
@@ -62,6 +68,10 @@ export type Worker = {
   capacity: number;
   level: number;
   seen: number;
+  parts: Array<Record<string, number>>;
+  floor: number;
+  estimates: Record<string, number>;
+  gateSlots: number;
   reserve: number;
   reserveSource: string;
 };
@@ -91,6 +101,7 @@ function toJob(row: Row): Job {
     exit: row.exit == null ? null : Number(row.exit),
     uploaded: Number(row.uploaded),
     size: Number(row.size),
+    declared: spec.memory,
   };
 }
 
@@ -108,6 +119,10 @@ function toWorker(row: Row): Worker {
     capacity: Number(row.capacity),
     level: Number(row.level),
     seen: Number(row.seen),
+    parts: JSON.parse(String(row.parts)) as Array<Record<string, number>>,
+    floor: Number(row.floor),
+    estimates: {},
+    gateSlots: 0,
     reserve: 0,
     reserveSource: "",
   };
@@ -158,6 +173,8 @@ export class Ledger {
         quarantined TEXT NOT NULL,
         slots INTEGER NOT NULL,
         capacity INTEGER NOT NULL,
+        parts TEXT NOT NULL,
+        floor INTEGER NOT NULL,
         level INTEGER NOT NULL,
         seen INTEGER NOT NULL
       );
@@ -333,39 +350,92 @@ export class Ledger {
       .run(Math.round(peak), id);
   }
 
+  samples(name: string): {
+    requests: Map<string, number>;
+    peaks: Map<string, Array<number>>;
+  } {
+    const rows = this.db
+      .prepare(
+        "SELECT json_extract(spec, '$.label') AS label, json_extract(spec, '$.memory') AS memory, state, peak FROM jobs WHERE worker = ? AND json_extract(spec, '$.class') = 'gate' AND json_extract(spec, '$.label') NOT LIKE 'rerun%' ORDER BY id DESC LIMIT 2000",
+      )
+      .all(name) as Array<{
+      label: string;
+      memory: number;
+      state: State;
+      peak: number;
+    }>;
+    const isPooled = isPlanted("any-request");
+    const requests = new Map<string, number>();
+    const peaks = new Map<string, Array<number>>();
+    for (const { label, memory, state, peak } of rows) {
+      const part = partOf(label);
+      if (!requests.has(part)) requests.set(part, memory);
+      const list = peaks.get(part) ?? [];
+      const isSample =
+        state === "done" &&
+        peak > 0 &&
+        list.length < 20 &&
+        (isPooled || memory === requests.get(part));
+      if (isSample) list.push(peak);
+      peaks.set(part, list);
+    }
+    return { requests, peaks };
+  }
+
   reserve({
     name,
     capacity,
-  }: Pick<Worker, "name" | "capacity">): Pick<
+    parts,
+    floor,
+  }: Pick<Worker, "name" | "capacity" | "parts" | "floor">): Pick<
     Worker,
-    "reserve" | "reserveSource"
+    "estimates" | "gateSlots" | "reserve" | "reserveSource"
   > {
     if (isPlanted("no-gate-reserve"))
-      return { reserve: 0, reserveSource: "planted off" };
-    const { peak, count } = this.db
-      .prepare(
-        "SELECT MAX(peak) AS peak, COUNT(*) AS count FROM (SELECT peak FROM jobs WHERE worker = ? AND state = 'done' AND peak > 0 AND json_extract(spec, '$.class') = 'gate' AND json_extract(spec, '$.label') NOT LIKE 'rerun%' ORDER BY id DESC LIMIT 20)",
-      )
-      .get(name) as { peak: number | null; count: number };
-    if (
-      peak != null &&
-      count >= MEASURED_RUNS &&
-      !isPlanted("unmeasured-reserve")
-    )
       return {
-        reserve: Math.min(capacity, Math.ceil(peak * 1.1)),
-        reserveSource: `1.1 × ${peak} MB from ${count} gates`,
+        estimates: {},
+        gateSlots: 0,
+        reserve: 0,
+        reserveSource: "planted off",
       };
-    return {
-      reserve: isPlanted("no-half-reserve") ? 0 : Math.floor(capacity / 2),
-      reserveSource: `half capacity, ${Math.min(count, MEASURED_RUNS)} of ${MEASURED_RUNS} gates measured`,
-    };
+    const { requests, peaks } = this.samples(name);
+    const estimates: Record<string, number> = {};
+    const sources: Array<string> = [];
+    const seeds: Record<string, number> = {};
+    for (const group of parts)
+      for (const label in group) seeds[label] = group[label] ?? 0;
+    const groups = parts.map((group) => Object.keys(group));
+    for (const [label, measured] of peaks)
+      if (seeds[label] == null && measured.length >= MEASURED_RUNS)
+        groups.push([label]);
+    for (const label of groups.flat()) {
+      const measured = peaks.get(label) ?? [];
+      const seed = seeds[label];
+      const request = requests.get(label);
+      const at = request == null ? "" : ` at its ${request} MB request`;
+      if (
+        measured.length >= MEASURED_RUNS &&
+        !isPlanted("unmeasured-reserve")
+      ) {
+        const peak = Math.max(...measured);
+        estimates[label] = Math.min(capacity, Math.ceil(peak * 1.1));
+        sources.push(
+          `${label} ${estimates[label]} MB, 1.1 × ${peak} MB from ${measured.length} gates${at}`,
+        );
+      } else if (seed != null) {
+        estimates[label] = seed;
+        sources.push(
+          `${label} ${seed} MB, seed, ${Math.min(measured.length, MEASURED_RUNS)} of ${MEASURED_RUNS} measured${at}`,
+        );
+      }
+    }
+    return floored(estimates, groups, sources, capacity, floor);
   }
 
   saveWorker(worker: Worker): void {
     this.db
       .prepare(
-        "INSERT OR REPLACE INTO workers (name, host, remote, cpus, dims, toolchain, devices, quarantined, slots, capacity, level, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO workers (name, host, remote, cpus, dims, toolchain, devices, quarantined, slots, capacity, parts, floor, level, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         worker.name,
@@ -378,6 +448,8 @@ export class Ledger {
         JSON.stringify(worker.quarantined),
         worker.slots,
         worker.capacity,
+        JSON.stringify(worker.parts),
+        worker.floor,
         worker.level,
         worker.seen,
       );
@@ -444,7 +516,10 @@ export function isOffered(
   );
 }
 
-export function hasDims(job: Job, worker: Worker): boolean {
+export function hasDims(
+  job: Pick<Spec, "staged" | "dims" | "devices">,
+  worker: Worker,
+): boolean {
   if (job.staged != null && !job.staged.includes(worker.host)) return false;
   for (const [key, value] of Object.entries(job.dims))
     if (worker.dims[key] !== value) return false;
@@ -525,41 +600,101 @@ function checkoutHolder(job: Job, running: Array<Job>): Job | undefined {
   return running.find((other) => other.checkout === job.checkout);
 }
 
+function largest(
+  estimates: Record<string, number>,
+  groups: Array<Array<string>>,
+): number {
+  let total = 0;
+  for (const group of groups)
+    total += Math.max(0, ...group.map((label) => estimates[label] ?? 0));
+  return total;
+}
+
+function floored(
+  estimates: Record<string, number>,
+  groups: Array<Array<string>>,
+  sources: Array<string>,
+  capacity: number,
+  floor: number,
+): Pick<Worker, "estimates" | "gateSlots" | "reserve" | "reserveSource"> {
+  const wanted = largest(estimates, groups);
+  const ceiling = Math.max(0, capacity - floor);
+  const gateSlots = groups.length;
+  if (wanted <= ceiling || isPlanted("no-agent-floor"))
+    return {
+      estimates,
+      gateSlots,
+      reserve: Math.min(capacity, wanted),
+      reserveSource:
+        sources.length === 0 ? "no gate parts" : sources.join("; "),
+    };
+  const throttled: Record<string, number> = {};
+  for (const [label, estimate] of Object.entries(estimates))
+    throttled[label] = Math.floor((estimate * ceiling) / wanted);
+  const reserve = largest(throttled, groups);
+  const within = Object.entries(throttled)
+    .map(([label, estimate]) => `${label} ${estimate} MB`)
+    .join(", ");
+  return {
+    estimates: throttled,
+    gateSlots,
+    reserve,
+    reserveSource: `${sources.join("; ")}; warning: the parts want ${wanted} MB, which would leave agents less than their ${floor} MB floor, so each part runs throttled within ${within}`,
+  };
+}
+
+export function admitted(job: Job, worker: Worker): number {
+  if (job.class !== "gate") {
+    const room = Math.max(0, worker.capacity - worker.reserve);
+    return isPlanted("unclamped") || job.declared > room
+      ? job.memory
+      : Math.min(job.memory, room);
+  }
+  if (isPlanted("host-reserve") && worker.reserve > 0)
+    return Math.min(job.memory, worker.reserve);
+  return worker.estimates[partOf(job.label)] ?? job.memory;
+}
+
 function memoryBlocker(
   job: Job,
   worker: Worker,
   running: Array<Job>,
-  isGateFree: boolean,
   now: number,
 ): string | null {
   const name = worker.host;
-  const isShared = job.class === "gate" && worker.reserve > 0;
   let held = 0;
-  for (const other of running)
-    held +=
-      isShared && other.class === "gate"
-        ? Math.min(other.memory, worker.reserve)
-        : other.memory;
-  const isReserved = job.class !== "gate" && isGateFree;
-  const limit = isReserved ? worker.capacity - worker.reserve : worker.capacity;
+  let agents = 0;
+  for (const other of running) {
+    const memory = admitted(other, worker);
+    held += memory;
+    if (other.class !== "gate") agents += memory;
+  }
+  const needed = admitted(job, worker);
+  const holders = running
+    .map(
+      (other) => `${describe(other, now)} with ${admitted(other, worker)} MB`,
+    )
+    .join(", ");
+  if (job.class === "gate")
+    return held > 0 && held + needed > worker.capacity
+      ? `${name}: ${needed} MB doesn't fit beside ${held} of ${worker.capacity} MB held by ${holders}`
+      : null;
+  const limit = worker.capacity - worker.reserve;
   const reservation =
-    isReserved && worker.reserve > 0
+    worker.reserve > 0
       ? `, outside the gate's ${worker.reserve} MB reservation,`
       : "";
-  const needed =
-    job.class === "gate" && worker.reserve > 0
-      ? Math.min(job.memory, worker.reserve)
-      : job.memory;
   if (
     held === 0 &&
-    isReserved &&
-    job.memory > limit &&
+    needed > limit &&
     job.limit > OVERSIZED_LIMIT &&
     !isPlanted("oversized")
   )
-    return `${name}: ${job.memory} MB is more than the ${limit} MB outside the gate's ${worker.reserve} MB reservation, and a job that large may run alone only with a run limit of at most ${OVERSIZED_LIMIT} s, so a gate never waits longer than that for it; declare less memory or a shorter limit`;
-  if (held > 0 && held + needed > limit)
-    return `${name}: ${needed} MB doesn't fit beside ${held} of ${limit} MB${reservation} held by ${running.map((other) => `${describe(other, now)} with ${other.memory} MB`).join(", ")}`;
+    return `${name}: ${needed} MB is more than the ${limit} MB outside the gate's ${worker.reserve} MB reservation, and a job that large may run alone only with a run limit of at most ${OVERSIZED_LIMIT} s, so a gate never waits longer than that for it; declare less memory or a shorter limit`;
+  if (agents > 0 && agents + needed > limit)
+    return `${name}: ${needed} MB doesn't fit beside ${agents} of ${limit} MB${reservation} held by ${holders}`;
+  if (held > 0 && held + needed > worker.capacity)
+    return `${name}: ${needed} MB doesn't fit beside ${held} of ${worker.capacity} MB held by ${holders}`;
   return null;
 }
 
@@ -572,6 +707,12 @@ export function blocker(
   const name = worker.host;
   if (running.length >= worker.slots)
     return `${name}: all ${worker.slots} slots are taken by ${running.map((other) => describe(other, now)).join(", ")}`;
+  const reserved = isPlanted("no-gate-slots")
+    ? 0
+    : Math.min(worker.gateSlots, worker.slots - 1);
+  const agents = running.filter((other) => other.class !== "gate");
+  if (job.class !== "gate" && agents.length >= worker.slots - reserved)
+    return `${name}: ${agents.length} of its ${worker.slots} slots are taken by ${agents.map((other) => describe(other, now)).join(", ")}, and ${reserved} are kept for the gate's parts`;
   const device = deviceBlocker(job, worker, running, now);
   if (device != null) return device;
   if (worker.level < MINIMUM_LEVEL)
@@ -582,16 +723,20 @@ export function blocker(
     job.class === "fast" && beside == null && !isPlanted("no-reserve");
   if (!isBesideAllowed && gate != null && job.class !== "gate")
     return `${name}: a gate runs there, ${describe(gate, now)}, and only one agent fast part runs beside a gate`;
-  return memoryBlocker(job, worker, running, gate == null, now);
+  return memoryBlocker(job, worker, running, now);
 }
+
+const BACKFILL = 3;
 
 export function pick(
   queued: Array<Job>,
   worker: Worker,
   running: Array<Job>,
   now: number,
-): Job | null {
+  passed: Map<number, number>,
+): { job: Job; skipped: Array<number> } | null {
   const ordered = queued.toSorted(byRank(now));
+  const skipped: Array<Job> = [];
   for (const job of ordered) {
     if (
       !canRun(job, worker) ||
@@ -599,7 +744,12 @@ export function pick(
       deviceBlocker(job, worker, running, now) != null
     )
       continue;
-    return blocker(job, worker, running, now) == null ? job : null;
+    if (skipped.some((other) => other.class !== job.class)) return null;
+    if (blocker(job, worker, running, now) == null)
+      return { job, skipped: skipped.map(({ id }) => id) };
+    if (isPlanted("no-backfill") || (passed.get(job.id) ?? 0) >= BACKFILL)
+      return null;
+    skipped.push(job);
   }
   return null;
 }

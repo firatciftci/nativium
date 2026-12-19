@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -17,13 +18,13 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
-import { heavyCapacity } from "#scripts/budget";
 import type { Job } from "./ledger.ts";
 import { deviceMarker, parseOffers, verify } from "./devices.ts";
 import {
   call,
   CLIENT_TTL,
   HEARTBEAT,
+  heavyCapacity,
   isPlanted,
   OUTAGE,
   scale,
@@ -48,6 +49,7 @@ type Local = {
   label: string;
   peak: number;
   devices: Array<string>;
+  checkout: string | null;
 };
 
 const home = os.homedir();
@@ -76,6 +78,8 @@ const { values } = parseArgs({
     },
     "toolchain-extra": { type: "string", default: "" },
     devices: { type: "string", default: "" },
+    "gate-parts": { type: "string", default: "" },
+    "agent-floor": { type: "string", default: "0" },
     hermes: { type: "boolean", default: false },
     deployed: { type: "boolean", default: false },
     harness: { type: "boolean", default: false },
@@ -91,6 +95,16 @@ if (values.harness && process.env.NATIVIUM_SCHEDULER_TEST_RUN == null)
     "worker: --harness is for the scheduler's own tests, which mark the worker with NATIVIUM_SCHEDULER_TEST_RUN",
   );
 const isPrivate = !values.deployed && !values.harness;
+const parts: Array<Record<string, number>> = [];
+const groups = values["gate-parts"].split(",").filter(Boolean);
+for (const group of groups) {
+  const alternatives: Record<string, number> = {};
+  for (const entry of group.split("/")) {
+    const at = entry.lastIndexOf("=");
+    if (at > 0) alternatives[entry.slice(0, at)] = Number(entry.slice(at + 1));
+  }
+  parts.push(alternatives);
+}
 const isDirect = !isPrivate || isPlanted("private-direct");
 const dims = Object.fromEntries(
   values.dims
@@ -232,10 +246,7 @@ function script(job: Job, dir: string): string {
       ? job.env
       : Object.fromEntries(
           Object.entries(job.env).filter(
-            ([key]) =>
-              !/^(?:SN_HEAVY_|NATIVIUM_SCHEDULER_|NATIVIUM_FAST_GATE$)/.test(
-                key,
-              ),
+            ([key]) => !/^(?:SN_HEAVY_|NATIVIUM_SCHEDULER_)/.test(key),
           ),
         )),
     NATIVIUM_SCHEDULER_JOB: String(job.id),
@@ -281,12 +292,22 @@ function baseEnvironment(): Record<string, string> {
   return kept;
 }
 
-function launch(dir: string, unit: string): number {
+function launch(dir: string, unit: string, memory: number): number {
   const log = path.join(dir, "log");
   if (isSystemd) {
-    const setenv = Object.entries(baseEnvironment()).map(
-      ([variable, value]) => `--setenv=${variable}=${value}`,
-    );
+    const explicit = isPlanted("inherit-env")
+      ? []
+      : [
+          "/usr/bin/env",
+          "-i",
+          ...Object.entries(baseEnvironment()).map(
+            ([variable, value]) => `${variable}=${value}`,
+          ),
+        ];
+    const high =
+      memory > 0 && !isPlanted("no-memory-high")
+        ? [`--property=MemoryHigh=${memory}M`]
+        : [];
     execFileSync("systemd-run", [
       "--user",
       "--collect",
@@ -297,7 +318,8 @@ function launch(dir: string, unit: string): number {
       `--property=StandardOutput=append:${log}`,
       `--property=StandardError=append:${log}`,
       `--working-directory=${dir}`,
-      ...setenv,
+      ...high,
+      ...explicit,
       "/bin/sh",
       "launch.sh",
       unit,
@@ -309,7 +331,7 @@ function launch(dir: string, unit: string): number {
     cwd: dir,
     detached: true,
     stdio: ["ignore", fd, fd],
-    env: baseEnvironment(),
+    env: isPlanted("inherit-env") ? process.env : baseEnvironment(),
   });
   closeSync(fd);
   child.on("error", () => {});
@@ -324,12 +346,12 @@ function start(job: Job): void {
   writeFileSync(path.join(dir, "run.sh"), script(job, dir));
   writeFileSync(path.join(dir, "launch.sh"), launcher());
   writeFileSync(path.join(dir, "log"), "");
-  const unit = `nativium-job-${key}`;
+  const unit = `nativium-job-${key}-${randomBytes(4).toString("hex")}`;
   const local: Local = {
     id: job.id,
     attempt: job.attempt,
     dir,
-    pid: launch(dir, unit),
+    pid: launch(dir, unit, job.memory),
     unit,
     offset: 0,
     isStopping: false,
@@ -338,10 +360,11 @@ function start(job: Job): void {
     isCleaned: false,
     exit: null,
     started: Date.now(),
-    limit: job.limit,
+    limit: limitFor(job, dir),
     label: job.class,
     peak: 0,
     devices: job.devices,
+    checkout: job.checkout,
   };
   writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
   locals.set(key, local);
@@ -484,6 +507,8 @@ function deviceMemory(
   return total;
 }
 
+const cgroups = new Map<string, string>();
+
 function unitMemory(unit: string): number {
   try {
     if (isPlanted("cache-peak")) {
@@ -494,11 +519,14 @@ function unitMemory(unit: string): number {
       ).trim();
       return /^\d+$/.test(bytes) ? Number(bytes) / 1024 / 1024 : 0;
     }
-    const group = execFileSync(
-      "systemctl",
-      ["--user", "show", "--property=ControlGroup", "--value", unit],
-      { encoding: "utf8" },
-    ).trim();
+    const group =
+      cgroups.get(unit) ??
+      execFileSync(
+        "systemctl",
+        ["--user", "show", "--property=ControlGroup", "--value", unit],
+        { encoding: "utf8" },
+      ).trim();
+    if (group !== "") cgroups.set(unit, group);
     const stat = readFileSync(
       path.join("/sys/fs/cgroup", group, "memory.stat"),
       "utf8",
@@ -531,6 +559,8 @@ function treeMemory(root: number, processes: Array<Listed>): number {
   return total;
 }
 
+const deviceUse = new Map<Local, number>();
+
 function sample(): void {
   const running: Array<Local> = [];
   for (const local of locals.values())
@@ -542,10 +572,21 @@ function sample(): void {
     const own = isSystemd
       ? unitMemory(local.unit)
       : treeMemory(local.pid, processes);
-    const used = own + deviceMemory(local, processes, groups);
+    const device = deviceMemory(local, processes, groups);
+    deviceUse.set(local, device);
+    local.peak = Math.max(local.peak, Math.round(own + device));
+  }
+}
+
+function sampleUnits(): void {
+  for (const local of locals.values()) {
+    if (local.exit != null || !cgroups.has(local.unit)) continue;
+    const used = unitMemory(local.unit) + (deviceUse.get(local) ?? 0);
     local.peak = Math.max(local.peak, Math.round(used));
   }
 }
+
+if (isSystemd && !isPlanted("slow-peak")) setInterval(sampleUnits, 50).unref();
 
 function isTreeAlive(local: Local): boolean {
   if (!isSystemd && local.isStopping && isPlanted("early-release"))
@@ -567,6 +608,34 @@ function stop(local: Local): void {
   setTimeout(didSignalTree, STOP_GRACE, local, "SIGKILL").unref();
 }
 
+const COLD_LIMIT = 1800;
+
+function warmStamp(checkout: string): string {
+  return path.join(values.checkouts, ".warm", checkout);
+}
+
+function limitFor(job: Job, dir: string): number {
+  if (
+    job.checkout == null ||
+    existsSync(warmStamp(job.checkout)) ||
+    isPlanted("no-cold-limit")
+  )
+    return job.limit;
+  const limit = Math.max(2 * job.limit, COLD_LIMIT);
+  writeFileSync(
+    path.join(dir, "log"),
+    `scheduler: checkout ${job.checkout} on ${host} has no build stamp yet, so this cold run gets a limit of ${limit} s instead of ${job.limit} s\n`,
+    { flag: "a" },
+  );
+  return limit;
+}
+
+function markWarm(local: Local): void {
+  if (local.exit !== 0 || local.checkout == null) return;
+  mkdirSync(path.dirname(warmStamp(local.checkout)), { recursive: true });
+  writeFileSync(warmStamp(local.checkout), "");
+}
+
 function hasEnded(local: Local): boolean {
   if (local.exit != null) return true;
   const exitFile = path.join(local.dir, "exit");
@@ -578,6 +647,7 @@ function hasEnded(local: Local): boolean {
   }
   if (existsSync(exitFile)) {
     local.exit = Number(readFileSync(exitFile, "utf8").trim());
+    markWarm(local);
     return true;
   }
   local.exit = local.isStopping ? 143 : 75;
@@ -591,6 +661,8 @@ function hasEnded(local: Local): boolean {
 
 function forget(local: Local): void {
   locals.delete(`${local.id}-${local.attempt}`);
+  deviceUse.delete(local);
+  cgroups.delete(local.unit);
   rmSync(local.dir, { recursive: true, force: true });
 }
 
@@ -796,6 +868,8 @@ async function pollOnce(): Promise<void> {
       quarantined: Object.fromEntries(
         [...quarantine].map(([device, { reason }]) => [device, reason]),
       ),
+      parts,
+      floor: Number(values["agent-floor"]),
       slots,
       capacity: heavyCapacity(),
       level: level(),

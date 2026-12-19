@@ -143,7 +143,7 @@ async function stage(
   return { commit, tree, staged };
 }
 
-type Request = Omit<Spec, "limit"> & { limit?: number };
+type Request = Omit<Spec, "limit"> & { limit?: number; alone?: boolean };
 
 async function submit(spec: Request): Promise<number> {
   let body: { id?: number; error?: string };
@@ -287,6 +287,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
       label: { type: "string" },
       toolchain: { type: "string", multiple: true },
       limit: { type: "string" },
+      alone: { type: "boolean", default: false },
     },
   });
   const dims = pairs(values.dim);
@@ -313,6 +314,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
     wait: Number(values.wait),
     toolchain: pairs(values.toolchain),
     ...(values.limit != null && { limit: Number(values.limit) }),
+    ...(values.alone && { alone: true }),
   });
 }
 

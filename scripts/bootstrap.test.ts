@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 const BOOTSTRAP = [
   "heavy.ts",
   "binding.ts",
-  "budget.ts",
+  "scheduler/shared.ts",
   "hermes.ts",
   "build-node.ts",
   "build-codecs.ts",

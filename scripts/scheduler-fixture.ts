@@ -325,6 +325,8 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
         toolchain?: string;
         hermes?: boolean;
         devices?: string;
+        parts?: string;
+        floor?: number;
         isPrivate?: boolean;
         env?: Record<string, string>;
       } = {},
@@ -348,6 +350,8 @@ export async function cluster(plant = "", options: { state?: string } = {}) {
           `--toolchain-extra=${options.toolchain ?? ""}`,
           ...(options.hermes === true ? ["--hermes"] : []),
           ...(options.devices == null ? [] : [`--devices=${options.devices}`]),
+          ...(options.parts == null ? [] : [`--gate-parts=${options.parts}`]),
+          ...(options.floor == null ? [] : [`--agent-floor=${options.floor}`]),
           ...(options.isPrivate === true ? [] : ["--harness"]),
         ],
         { SN_HEAVY_MEMORY: String(options.memory ?? 4000), ...options.env },

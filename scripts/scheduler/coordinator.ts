@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 import type { Offer } from "./devices.ts";
 import type { Class, Job, Spec, Worker } from "./ledger.ts";
 import {
+  admitted,
   CLASSES,
   describe,
   explain,
@@ -41,6 +42,8 @@ type Poll = {
   toolchain: Record<string, string>;
   devices?: Record<string, Offer>;
   quarantined?: Record<string, string>;
+  parts?: Array<Record<string, number>>;
+  floor?: number;
   slots: number;
   capacity: number;
   level: number;
@@ -405,29 +408,36 @@ function stale(worker: Worker, listed: Map<number, number>): Orders["stop"] {
   return stop;
 }
 
+const passed = new Map<number, number>();
+
 function dispatch(worker: Worker): Array<Job> {
   const now = Date.now();
   const live = ledger.live();
   const running = live.filter(
     (job) => job.worker === worker.name && job.state !== "queued",
   );
-  const job = pick(
+  const picked = pick(
     live.filter(({ state }) => state === "queued"),
     worker,
     running,
     now,
+    passed,
   );
-  if (job == null || admission.isDraining || !isReconciled()) return [];
+  if (picked == null || admission.isDraining || !isReconciled()) return [];
+  const { job, skipped } = picked;
+  for (const id of skipped) passed.set(id, (passed.get(id) ?? 0) + 1);
+  passed.delete(job.id);
   ledger.assign(job.id, worker.name, now);
   workerSeen.set(job.id, performance.now());
   nextReport.delete(job.id);
   const assigned = ledger.job(job.id);
   if (assigned == null) return [];
+  const memory = admitted(job, worker);
   note(
     job.id,
-    `started on ${worker.host} (attempt ${assigned.attempt}, ${job.memory} MB)`,
+    `started on ${worker.host} (attempt ${assigned.attempt}, ${memory} MB)`,
   );
-  return [assigned];
+  return [{ ...assigned, memory }];
 }
 
 function renew(worker: Worker, listed: Map<number, number>): void {
@@ -454,14 +464,18 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     accepting,
     devices = {},
     quarantined = {},
+    parts = [],
+    floor = 0,
     ...fields
   } = body;
   const worker: Worker = {
     ...fields,
     devices,
     quarantined,
+    parts,
+    floor,
     seen: Date.now(),
-    ...ledger.reserve(fields),
+    ...ledger.reserve({ ...fields, parts, floor }),
   };
   ledger.saveWorker(worker);
   polled.add(worker.name);
@@ -622,8 +636,30 @@ async function jobRoute(
     );
 }
 
+function roomFor(spec: Spec, isAlone: boolean): void {
+  if (isAlone || spec.class === "gate" || isPlanted("queue-oversized")) return;
+  const now = Date.now();
+  const { memory } = spec;
+  const rooms = ledger
+    .workers()
+    .filter((worker) => isOnline(worker, now) && hasDims(spec, worker))
+    .map((worker) => ({
+      host: worker.host,
+      room: worker.capacity - worker.reserve,
+      reserve: worker.reserve,
+    }));
+  if (rooms.length === 0 || rooms.some(({ room }) => memory <= room)) return;
+  throw new RangeError(
+    `infrastructure failure: this ${spec.class} job asks for ${memory} MB, more than will ever fit outside the gate's reservation: ${rooms.map(({ host, room, reserve }) => `${host} has ${room} MB beside its ${reserve} MB reservation`).join(", ")}; ask for at most ${Math.max(...rooms.map(({ room }) => room))} MB (a job reads its budget in NATIVIUM_JOB_MEMORY_MB), or pass --alone to run it alone with a run limit of at most 300 s`,
+  );
+}
+
 function submit(
-  { credential, ...body }: Partial<Spec> & { credential?: string },
+  {
+    credential,
+    alone,
+    ...body
+  }: Partial<Spec> & { credential?: string; alone?: boolean },
   response: ServerResponse,
 ): void {
   const spec = validSpec(body);
@@ -632,6 +668,7 @@ function submit(
     !isPlanted("gate-identity") &&
     (gateCredential == null || credential !== gateCredential);
   if (isClaimed) spec.class = "fast";
+  roomFor(spec, alone === true);
   const id = ledger.submit(spec, Date.now());
   health.fault = null;
   clientSeen.set(id, performance.now());

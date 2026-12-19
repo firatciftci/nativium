@@ -65,3 +65,10 @@ export async function call(
     signal: AbortSignal.timeout(init.timeout),
   });
 }
+
+export function heavyCapacity(): number {
+  return Number(
+    process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
+  );
+}
+

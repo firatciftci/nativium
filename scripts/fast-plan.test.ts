@@ -4,7 +4,7 @@ import { partBudget, partPlan } from "./fast-plan.ts";
 describe("the fast suite's memory plan", () => {
   const muktedir = { capacity: 15_720, reserve: 9000 };
 
-  it("requests the host's gate reservation for a gate part and what's left for an agent part, up to what the part wants", () => {
+  it("requests a fixed amount for a gate part, so its measured peaks share one request, and what's left outside the reservation for an agent part, up to what the part wants", () => {
     expect(partBudget(muktedir, "linux", true)).toBe(9000);
     expect(partBudget(muktedir, "linux", false)).toBe(6720);
     expect(partBudget({ capacity: 20_000, reserve: 7998 }, "mac", false)).toBe(
@@ -14,7 +14,10 @@ describe("the fast suite's memory plan", () => {
       8192,
     );
     expect(partBudget({ capacity: 16_384, reserve: 0 }, "mac", true)).toBe(
-      16_384,
+      5600,
+    );
+    expect(partBudget({ capacity: 20_000, reserve: 12_000 }, "full", true)).toBe(
+      11_400,
     );
   });
 

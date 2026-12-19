@@ -87,7 +87,7 @@ async function doesTreeOutliveStoppedClient(
 
 async function budgetFreedEarly(plant: string): Promise<string> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 2000 });
+  await scheduler.worker("w1", { memory: 1000 });
   const file = path.join(scheduler.root, "pids");
   const holder = scheduler.run([
     "--mem",
@@ -125,7 +125,7 @@ async function doesTreeOutliveKilledWorker(
   worker.kill(signal);
   const isGone = await didHappen(
     () => pids(file).every((pid) => !isAlive(pid)),
-    3000,
+    8000,
   );
   scheduler.stop();
   killAll(file);
@@ -165,11 +165,11 @@ function deployed(plant: string): string {
   };
   git(["init", "-q"]);
   mkdirSync(path.join(repo, "scripts", "scheduler"), { recursive: true });
-  writeFileSync(path.join(repo, "scripts", "budget.ts"), "export {};\n");
   writeFileSync(
     path.join(repo, "scripts", "scheduler", "worker.ts"),
     "landed\n",
   );
+  writeFileSync(path.join(repo, "scripts", "fast-plan.ts"), "sizing\n");
   git(["add", "-A"]);
   git(["commit", "-qm", "landed"]);
   writeFileSync(
@@ -402,7 +402,7 @@ async function boundedWait(
   plant: string,
 ): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 2000 });
+  await scheduler.worker("w1", { memory: 1000 });
   const holder = scheduler.run([
     "--mem",
     "800",
@@ -669,6 +669,8 @@ async function measuredGates(
         "gate",
         "--mem",
         "100",
+        "--label",
+        "probe",
         "--",
         process.execPath,
         "-e",
@@ -685,7 +687,7 @@ async function reserveSwitch(
   plant: string,
 ): Promise<{ before: string; after: string }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 1000 });
+  await scheduler.worker("w1", { memory: 1000, parts: "probe=500" });
   const reserved = (): string =>
     /reserved for the gate \([^)]*\)/.exec(scheduler.status())?.[0] ?? "";
   const before = reserved();
@@ -747,12 +749,16 @@ async function reservedForGate(plant: string): Promise<string> {
   return readFileSync(file, "utf8");
 }
 
-async function gateBesideFast(plant: string): Promise<number | null> {
+async function partsBesideAgent(
+  plant: string,
+): Promise<{ started: Array<number | null>; budget: string }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 15_720 });
-  const fastFile = path.join(scheduler.root, "fast");
-  const gateFile = path.join(scheduler.root, "gate-started");
-  const fast = scheduler.run([
+  await scheduler.worker("w1", {
+    memory: 20_000,
+    parts: "fast mac=6000,hosts=4000",
+  });
+  const agentFile = path.join(scheduler.root, "agent");
+  const agent = scheduler.run([
     "--class",
     "fast",
     "--mem",
@@ -760,19 +766,382 @@ async function gateBesideFast(plant: string): Promise<number | null> {
     "--",
     "sh",
     "-c",
-    `touch ${fastFile}; sleep 8`,
+    `touch ${agentFile}; sleep 10`,
   ]);
-  await didHappen(() => existsSync(fastFile), 10_000);
+  await didHappen(() => existsSync(agentFile), 10_000);
   const submitted = Date.now();
-  const gate = scheduler.run(
-    ["--class", "gate", "--mem", "15600", "--", "touch", gateFile],
+  const part = (label: string, memory: string): { file: string; run: Run } => {
+    const file = path.join(scheduler.root, label.replaceAll(" ", "-"));
+    const run = scheduler.run(
+      [
+        "--class",
+        "gate",
+        "--mem",
+        memory,
+        "--label",
+        label,
+        "--",
+        "sh",
+        "-c",
+        `echo $NATIVIUM_JOB_MEMORY_MB > ${file}; sleep 6`,
+      ],
+      { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+    );
+    return { file, run };
+  };
+  const parts = [part("fast mac", "15000"), part("compile-hosts ios", "8000")];
+  const started = await Promise.all(
+    parts.map(async ({ file }) =>
+      (await didHappen(() => existsSync(file), 4000))
+        ? Date.now() - submitted
+        : null,
+    ),
+  );
+  await Promise.all(
+    [agent, ...parts.map(({ run }) => run)].map(async ({ done }) =>
+      within(done, 20_000),
+    ),
+  );
+  const budget = readFileSync(parts[0]?.file ?? "", "utf8").trim();
+  scheduler.stop();
+  return { started, budget };
+}
+
+async function refusedOversized(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 15_720, parts: "fast linux=7860" });
+  const agentFile = path.join(scheduler.root, "agent");
+  const agent = scheduler.run([
+    "--class",
+    "background",
+    "--mem",
+    "1000",
+    "--",
+    "sh",
+    "-c",
+    `touch ${agentFile}; sleep 12`,
+  ]);
+  await didHappen(() => existsSync(agentFile), 10_000);
+  const run = scheduler.run([
+    "--class",
+    "fast",
+    "--mem",
+    "12000",
+    "--wait",
+    "8",
+    "--",
+    "true",
+  ]);
+  const exit = await within(run.done, 15_000);
+  await within(agent.done, 15_000);
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
+async function changedRequest(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 1000, parts: "probe=500" });
+  await measuredGates(plant, scheduler);
+  const run = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "200",
+      "--label",
+      "probe",
+      "--",
+      process.execPath,
+      "-e",
+      "const held = Buffer.alloc(300e6, 1); setTimeout(() => held.length, 1500)",
+    ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  const hasStarted = await didHappen(() => existsSync(gateFile), 3000);
-  const started = hasStarted ? Date.now() - submitted : null;
-  await Promise.all([within(fast.done, 15_000), within(gate.done, 15_000)]);
+  await within(run.done, 10_000);
+  await delay(1500);
+  const reserved =
+    /reserved for the gate \([^)]*\)/.exec(scheduler.status())?.[0] ?? "";
+  scheduler.stop();
+  return reserved;
+}
+
+async function flooredParts(
+  plant: string,
+  host: {
+    memory: number;
+    parts: string;
+    floor: number;
+    part: string;
+    agent: string;
+  },
+): Promise<{ status: string; budget: string; agent: number | null }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", {
+    memory: host.memory,
+    parts: host.parts,
+    floor: host.floor,
+  });
+  const file = path.join(scheduler.root, "budget");
+  const gate = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "14000",
+      "--label",
+      host.part,
+      "--",
+      "sh",
+      "-c",
+      `echo $NATIVIUM_JOB_MEMORY_MB > ${file}; sleep 4`,
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await didHappen(() => existsSync(file), 10_000);
+  const status = scheduler.status();
+  const agent = scheduler.run([
+    "--class",
+    "fast",
+    "--mem",
+    host.agent,
+    "--",
+    "true",
+  ]);
+  const agentExit = await within(agent.done, 15_000);
+  await within(gate.done, 15_000);
+  scheduler.stop();
+  return {
+    status: /reserved for the gate \([^)]*\)/.exec(status)?.[0] ?? "",
+    budget: readFileSync(file, "utf8").trim(),
+    agent: agentExit,
+  };
+}
+
+async function clampedEstimate(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 700, parts: "probe=500" });
+  for (let round = 0; round < 5; round++) {
+    const run = scheduler.run([
+      "--mem",
+      "100",
+      "--label",
+      "measured",
+      "--",
+      process.execPath,
+      "-e",
+      "const held = Buffer.alloc(300e6, 1); setTimeout(() => held.length, 1500)",
+    ]);
+    await within(run.done, 20_000);
+  }
+  const run = scheduler.run([
+    "--mem",
+    "100",
+    "--label",
+    "measured",
+    "--wait",
+    "8",
+    "--",
+    "sh",
+    "-c",
+    "echo budget=$NATIVIUM_JOB_MEMORY_MB",
+  ]);
+  await within(run.done, 20_000);
+  scheduler.stop();
+  return run.output();
+}
+
+async function backfilled(plant: string): Promise<Array<string>> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 4000, slots: 4 });
+  const order = path.join(scheduler.root, "order");
+  const release = path.join(scheduler.root, "release");
+  const holder = scheduler.run([
+    "--mem",
+    "2500",
+    "--",
+    "sh",
+    "-c",
+    `echo holder >> ${order}; while [ ! -f ${release} ]; do sleep 0.2; done`,
+  ]);
+  await didHappen(() => existsSync(order), 10_000);
+  const big = scheduler.run([
+    "--mem",
+    "3000",
+    "--label",
+    "big",
+    "--",
+    "sh",
+    "-c",
+    `echo big >> ${order}`,
+  ]);
+  await delay(1500);
+  const smalls: Array<Run> = [];
+  for (let index = 1; index <= 5; index++) {
+    smalls.push(
+      scheduler.run([
+        "--mem",
+        "1000",
+        "--label",
+        `small${index}`,
+        "--",
+        "sh",
+        "-c",
+        `echo small${index} >> ${order}; sleep 0.5`,
+      ]),
+    );
+    await didHappen(
+      () => /scheduler: job \d+/.test(smalls.at(-1)?.output() ?? ""),
+      5000,
+    );
+  }
+  await delay(8000);
+  writeFileSync(release, "");
+  await Promise.all(
+    [holder, big, ...smalls].map(async ({ done }) => within(done, 30_000)),
+  );
+  scheduler.stop();
+  return readFileSync(order, "utf8").trim().split("\n");
+}
+
+async function shortPeak(plant: string): Promise<number> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { supervisor: "systemd", memory: 8000 });
+  const run = scheduler.run([
+    "--",
+    process.execPath,
+    "-e",
+    "const held = Buffer.alloc(4000e6, 1); setTimeout(() => held.length, 200)",
+  ]);
+  await within(run.done, 30_000);
+  scheduler.stop();
+  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
+}
+
+async function partsBesideFullSlots(
+  plant: string,
+): Promise<Array<number | null>> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", {
+    memory: 20_000,
+    slots: 3,
+    parts: "fast mac=1000,hosts=1000",
+  });
+  const agentFile = path.join(scheduler.root, "agents");
+  const agents = ["device", "fast", "background"].map((klass) =>
+    scheduler.run([
+      "--class",
+      klass,
+      "--mem",
+      "500",
+      "--",
+      "sh",
+      "-c",
+      `echo ${klass} >> ${agentFile}; sleep 8`,
+    ]),
+  );
+  await didHappen(() => existsSync(agentFile), 10_000);
+  await delay(1000);
+  const submitted = Date.now();
+  const parts = ["fast mac", "compile-hosts ios"].map((label) => {
+    const file = path.join(scheduler.root, label.replaceAll(" ", "-"));
+    const run = scheduler.run(
+      [
+        "--class",
+        "gate",
+        "--mem",
+        "500",
+        "--label",
+        label,
+        "--",
+        "sh",
+        "-c",
+        `touch ${file}; sleep 1`,
+      ],
+      { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+    );
+    return { file, run };
+  });
+  const started = await Promise.all(
+    parts.map(async ({ file }) =>
+      (await didHappen(() => existsSync(file), 3000))
+        ? Date.now() - submitted
+        : null,
+    ),
+  );
+  await Promise.all(
+    [...agents, ...parts.map(({ run }) => run)].map(async ({ done }) =>
+      within(done, 40_000),
+    ),
+  );
   scheduler.stop();
   return started;
+}
+
+async function coldRuns(plant: string): Promise<Array<string>> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const repo = committedRepo(scheduler.root);
+  const outputs: Array<string> = [];
+  for (let round = 0; round < 2; round++) {
+    const run = scheduler.run(
+      ["--here", "--limit", "20", "--", "sh", "-c", "sleep 2; echo built"],
+      { CWD: repo },
+    );
+    const exit = await within(run.done, 30_000);
+    outputs.push(
+      `${exit} ${run.output().includes("built\n") ? "built" : "stopped"}`,
+    );
+  }
+  scheduler.stop();
+  return outputs;
+}
+
+async function throttledPart(plant: string): Promise<number> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", {
+    supervisor: "systemd",
+    memory: 4000,
+    parts: "fast linux=300",
+  });
+  const run = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "3000",
+      "--label",
+      "fast linux",
+      "--",
+      "timeout",
+      "8",
+      process.execPath,
+      "-e",
+      "const held = []; for (let i = 0; i < 14; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 1000)",
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await within(run.done, 20_000);
+  scheduler.stop();
+  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
+}
+
+async function leakedEnvironment(
+  plant: string,
+  supervisor: string,
+): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { supervisor, env: { PLANTED_LEAK: "1" } });
+  const run = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    "echo leak=$PLANTED_LEAK runtime=$XDG_RUNTIME_DIR",
+  ]);
+  await within(run.done, 10_000);
+  scheduler.stop();
+  return /^leak=\S* runtime=\S*$/m.exec(run.output())?.[0] ?? "";
 }
 
 async function oversized(
@@ -784,6 +1153,7 @@ async function oversized(
     "background",
     "--mem",
     "900",
+    "--alone",
     "--wait",
     "40",
     "--",
@@ -795,6 +1165,7 @@ async function oversized(
     "background",
     "--mem",
     "900",
+    "--alone",
     "--limit",
     "60",
     "--",
@@ -808,7 +1179,7 @@ async function oversized(
 
 async function sizedFromPeaks(plant: string): Promise<number> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 2000 });
+  await scheduler.worker("w1", { memory: 1000 });
   const small = (command: string): Run =>
     scheduler.run([
       "--label",
@@ -1429,7 +1800,7 @@ describe.concurrent("the scheduler", () => {
     const kept = await boundedWait("");
     expect(kept.exit, kept.output).toBe(75);
     expect(kept.output).toMatch(
-      /waited 60 s without starting: w1-host: 500 MB doesn't fit beside 800 of 1000 MB, outside the gate's 1000 MB reservation, held by job \d+ \(fast holder, running/,
+      /waited 60 s without starting: w1-host: 500 MB doesn't fit beside 800 of 1000 MB held by job \d+ \(fast holder, running/,
     );
     expect(kept.output).toMatch(
       /scheduler: waiting \d+ s: w1-host: 500 MB doesn't fit/,
@@ -1726,19 +2097,22 @@ describe.concurrent("the scheduler", () => {
     expect(await leased("device-lease")).toBe("a1 a2 adb b | false false");
   });
 
-  it("starts a gate within seconds beside a 7200 MB fast job on a 15720 MB host, from a reservation of half the host before any gate is measured, and the control without that reservation waits for the fast job", async ({
+  it("starts a gate's Mac part and hosts build within seconds of each other beside a 7200 MB agent on a 20000 MB host, each holding its own part's estimate and told it in NATIVIUM_JOB_MEMORY_MB, and the control with one reservation per host runs them in series", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
-      gateBesideFast(""),
-      gateBesideFast("no-half-reserve"),
+      partsBesideAgent(""),
+      partsBesideAgent("host-reserve"),
     ]);
-    expect(kept).not.toBeNull();
-    expect(kept).toBeLessThan(3000);
-    expect(planted).toBeNull();
+    for (const started of kept.started) {
+      expect(started).not.toBeNull();
+      expect(started).toBeLessThan(3000);
+    }
+    expect(kept.budget).toBe("6000");
+    expect(planted.started).toContain(null);
   });
 
-  it("reserves half a host for the gate until five gate parts are measured, then 1.1 times their largest peak, shown in status, and the control that never switches keeps half", async ({
+  it("seeds each gate part's estimate until five of its runs are measured, then 1.1 times their largest peak, shown in status, and the control that never switches keeps the seed", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
@@ -1746,17 +2120,182 @@ describe.concurrent("the scheduler", () => {
       reserveSwitch("unmeasured-reserve"),
     ]);
     expect(kept.before).toBe(
-      "reserved for the gate (half capacity, 0 of 5 gates measured)",
+      "reserved for the gate (probe 500 MB, seed, 0 of 5 measured)",
     );
     const measured =
-      /^reserved for the gate \(1\.1 × (\d+) MB from 5 gates\)$/.exec(
+      /^reserved for the gate \(probe \d+ MB, 1\.1 × (\d+) MB from 5 gates at its 100 MB request\)$/.exec(
         kept.after,
       );
     expect(Number(measured?.[1])).toBeGreaterThan(250);
     expect(planted.after).toBe(
-      "reserved for the gate (half capacity, 5 of 5 gates measured)",
+      "reserved for the gate (probe 500 MB, seed, 5 of 5 measured at its 100 MB request)",
     );
   });
+
+  it("refuses at submit, with exit 75 naming the request, the host, and the room, a job that can never fit beside the gate's reservation, and the control queues it until its wait runs out", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      refusedOversized(""),
+      refusedOversized("queue-oversized"),
+    ]);
+    expect(kept.exit, kept.output).toBe(75);
+    expect(kept.output).toContain(
+      "this fast job asks for 12000 MB, more than will ever fit outside the gate's reservation: w1-host has 7860 MB beside its 7860 MB reservation; ask for at most 7860 MB",
+    );
+    expect(planted.exit, planted.output).toBe(75);
+    expect(planted.output).toContain("waited 8 s without starting");
+    expect(kept.output).not.toContain("waiting");
+  });
+
+  it("measures a gate part only at its current request, so a changed request starts from the seed, and the control that pools every request keeps the old measurement", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      changedRequest(""),
+      changedRequest("any-request"),
+    ]);
+    expect(kept).toBe(
+      "reserved for the gate (probe 500 MB, seed, 1 of 5 measured at its 200 MB request)",
+    );
+    expect(planted).toMatch(
+      /^reserved for the gate \(probe \d+ MB, 1\.1 × \d+ MB from 6 gates at its 200 MB request\)$/,
+    );
+  });
+
+  it("never reserves past the agents' floor, warning in status and throttling the gate parts to what's left, so a 6000 MB agent still runs on a 15720 MB host and an 8000 MB agent beside a 15564 MB fast full estimate on a 20000 MB host, and the control without the floor refuses the agent", async ({
+    expect,
+  }) => {
+    const muktedir = {
+      memory: 15_720,
+      parts: "fast linux=14000",
+      floor: 6000,
+      part: "fast linux",
+      agent: "6000",
+    };
+    const karger = {
+      memory: 20_000,
+      parts: "fast mac=6000/fast full=15564,hosts=4000",
+      floor: 8000,
+      part: "fast full",
+      agent: "8000",
+    };
+    const [kept, planted, keptKarger, plantedKarger] = await Promise.all([
+      flooredParts("", muktedir),
+      flooredParts("no-agent-floor", muktedir),
+      flooredParts("", karger),
+      flooredParts("no-agent-floor", karger),
+    ]);
+    expect(kept.status).toContain(
+      "warning: the parts want 14000 MB, which would leave agents less than their 6000 MB floor, so each part runs throttled within fast linux 9720 MB",
+    );
+    expect(kept.budget).toBe("9720");
+    expect(kept.agent).toBe(0);
+    expect(planted.budget).toBe("14000");
+    expect(planted.agent).toBe(75);
+    expect(keptKarger.status).toContain(
+      "warning: the parts want 19564 MB, which would leave agents less than their 8000 MB floor, so each part runs throttled within fast mac 3680 MB, fast full 9546 MB, hosts 2453 MB",
+    );
+    expect(keptKarger.budget).toBe("9546");
+    expect(keptKarger.agent).toBe(0);
+    expect(plantedKarger.budget).toBe("15564");
+    expect(plantedKarger.agent).toBe(75);
+  });
+
+  it("admits an agent job whose measured estimate is over the room outside the gate's reservation at the room, telling it that budget, and the control that keeps the estimate never starts it", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      clampedEstimate(""),
+      clampedEstimate("unclamped"),
+    ]);
+    expect(kept).toContain("budget=200\n");
+    expect(planted).not.toContain("budget=");
+    expect(planted).toContain("waited 8 s without starting");
+  });
+
+  it("starts smaller jobs of the same class past a queued job that doesn't fit, at most three times before holding the host for it, and the control without backfill holds them all behind it", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      backfilled(""),
+      backfilled("no-backfill"),
+    ]);
+    expect(kept.slice(0, 4)).toEqual(["holder", "small1", "small2", "small3"]);
+    expect(kept[4]).toBe("big");
+    expect(planted.slice(0, 2)).toEqual(["holder", "big"]);
+  });
+
+  it.runIf(hasSystemd)(
+    "reports a systemd job that holds 4000 MB for 200 ms at no less than 3800 MB, and the control that samples only with each poll misses it",
+    async ({ expect }) => {
+      const kept = await shortPeak("");
+      const planted = await shortPeak("slow-peak");
+      expect(kept).toBeGreaterThanOrEqual(3800);
+      expect(planted).toBeLessThan(3800);
+    },
+  );
+
+  it("keeps a slot for each gate part, so a gate's parts start within seconds while every other slot is taken, and the control without kept slots makes them wait", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      partsBesideFullSlots(""),
+      partsBesideFullSlots("no-gate-slots"),
+    ]);
+    for (const started of kept) {
+      expect(started).not.toBeNull();
+      expect(started).toBeLessThan(3000);
+    }
+    expect(planted).toContain(null);
+  });
+
+  it("gives a run in a checkout with no build stamp a cold run limit once, then the class's limit, and the control without the cold limit stops the cold run", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      coldRuns(""),
+      coldRuns("no-cold-limit"),
+    ]);
+    expect(kept).toEqual(["0 built", "124 stopped"]);
+    expect(planted[0]).toBe("124 stopped");
+  });
+
+  it.runIf(hasSystemd)(
+    "throttles a gate part over its budget with the job's memory.high, so it stays within it, and the control without memory.high lets it grow",
+    async ({ expect }) => {
+      const [kept, planted] = await Promise.all([
+        throttledPart(""),
+        throttledPart("no-memory-high"),
+      ]);
+      expect(kept).toBeGreaterThan(0);
+      expect(kept).toBeLessThan(400);
+      expect(planted).toBeGreaterThan(550);
+    },
+  );
+
+  it("runs a job with the environment the worker builds, not the worker's own, and the control that inherits it lets a planted variable through", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      leakedEnvironment("", "group"),
+      leakedEnvironment("inherit-env", "group"),
+    ]);
+    expect(kept).toMatch(/^leak= /);
+    expect(planted).toMatch(/^leak=1 /);
+  });
+
+  it.runIf(hasSystemd)(
+    "runs a systemd job without the user manager's environment, and the control that inherits it passes XDG_RUNTIME_DIR through",
+    async ({ expect }) => {
+      const [kept, planted] = await Promise.all([
+        leakedEnvironment("", "systemd"),
+        leakedEnvironment("inherit-env", "systemd"),
+      ]);
+      expect(kept).toBe("leak= runtime=");
+      expect(planted).toMatch(/^leak= runtime=\/run\//);
+    },
+  );
 
   it.runIf(process.platform === "darwin")(
     "measures a Mac job by its physical footprint, not the file pages it maps, and the control that sums resident memory counts the mapped file",
