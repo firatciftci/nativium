@@ -337,8 +337,7 @@ async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
   const dawn = iosDawn(units);
   if (dawn.length === 0) return;
   await fetchDawn(dawn);
-  const scratch = mkdtempSync(path.join(tmpdir(), "nativium-gpu-"));
-  const built = GL_SLICES.map((slice) => {
+  for (const slice of GL_SLICES)
     run("cargo", [
       "build",
       "-p",
@@ -348,66 +347,90 @@ async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
       "--target",
       slice.rust,
     ]);
-    const framework = path.join(scratch, slice.angle, "NativiumGPU.framework");
-    mkdirSync(framework, { recursive: true });
-    const sdk = execFileSync("xcrun", ["--sdk", slice.sdk, "--show-sdk-path"], {
-      encoding: "utf8",
-    }).trim();
-    run("xcrun", [
-      "--sdk",
-      slice.sdk,
-      "clang++",
-      "-dynamiclib",
-      "-target",
-      slice.triple,
-      "-isysroot",
-      sdk,
-      "-std=c++20",
-      "-O2",
-      "-fvisibility=hidden",
-      "-I",
+  didPackage(
+    path.join(frameworks, "NativiumGPU.xcframework"),
+    [
       path.join(root, "crates", "gpu", "include"),
-      "-I",
-      path.join(hermes, "include"),
-      "-F",
-      path.join(frameworks, "hermesvm.xcframework", slice.hermes),
-      "-framework",
-      "hermesvm",
-      path.join(root, "crates", "gpu", "cpp", "nativium_gpu_unit.cpp"),
-      path.join(root, "target", slice.rust, "mobile", "libnativium_gpu.a"),
-      path.join(dawnCache(), slice.angle, "libwebgpu_dawn.a"),
-      "-framework",
-      "Metal",
-      "-framework",
-      "QuartzCore",
-      "-framework",
-      "IOSurface",
-      "-framework",
-      "CoreFoundation",
-      "-framework",
-      "Foundation",
-      "-framework",
-      "IOKit",
-      "-Wl,-dead_strip",
-      "-Wl,-exported_symbol,_sn_unit_install",
-      "-Wl,-exported_symbol,_sn_unit_set_window",
-      "-install_name",
-      "@rpath/NativiumGPU.framework/NativiumGPU",
-      "-o",
-      path.join(framework, "NativiumGPU"),
-    ]);
-    run("strip", ["-x", path.join(framework, "NativiumGPU")]);
-    writeFileSync(
-      path.join(framework, "Info.plist"),
-      frameworkInfo(
-        "NativiumGPU",
-        slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
-      ),
-    );
-    return framework;
-  });
-  xcframework("NativiumGPU", built);
-  rmSync(scratch, { recursive: true, force: true });
+      path.join(root, "crates", "gpu", "cpp"),
+      ...GL_SLICES.flatMap((slice) => [
+        path.join(root, "target", slice.rust, "mobile", "libnativium_gpu.a"),
+        path.join(dawnCache(), slice.angle, "libwebgpu_dawn.a"),
+      ]),
+      ...hermesInputs(),
+      ...frameworkInputs(),
+    ],
+    packagingNotes(),
+    () => {
+      const scratch = mkdtempSync(path.join(tmpdir(), "nativium-gpu-"));
+      const built = GL_SLICES.map((slice) => {
+        const framework = path.join(
+          scratch,
+          slice.angle,
+          "NativiumGPU.framework",
+        );
+        mkdirSync(framework, { recursive: true });
+        const sdk = execFileSync(
+          "xcrun",
+          ["--sdk", slice.sdk, "--show-sdk-path"],
+          { encoding: "utf8" },
+        ).trim();
+        run("xcrun", [
+          "--sdk",
+          slice.sdk,
+          "clang++",
+          "-dynamiclib",
+          "-target",
+          slice.triple,
+          "-isysroot",
+          sdk,
+          "-std=c++20",
+          "-O2",
+          "-fvisibility=hidden",
+          "-I",
+          path.join(root, "crates", "gpu", "include"),
+          "-I",
+          path.join(hermes, "include"),
+          "-F",
+          path.join(frameworks, "hermesvm.xcframework", slice.hermes),
+          "-framework",
+          "hermesvm",
+          path.join(root, "crates", "gpu", "cpp", "nativium_gpu_unit.cpp"),
+          path.join(root, "target", slice.rust, "mobile", "libnativium_gpu.a"),
+          path.join(dawnCache(), slice.angle, "libwebgpu_dawn.a"),
+          "-framework",
+          "Metal",
+          "-framework",
+          "QuartzCore",
+          "-framework",
+          "IOSurface",
+          "-framework",
+          "CoreFoundation",
+          "-framework",
+          "Foundation",
+          "-framework",
+          "IOKit",
+          "-Wl,-dead_strip",
+          "-Wl,-exported_symbol,_sn_unit_install",
+          "-Wl,-exported_symbol,_sn_unit_set_window",
+          "-install_name",
+          "@rpath/NativiumGPU.framework/NativiumGPU",
+          "-o",
+          path.join(framework, "NativiumGPU"),
+        ]);
+        run("strip", ["-x", path.join(framework, "NativiumGPU")]);
+        writeFileSync(
+          path.join(framework, "Info.plist"),
+          frameworkInfo(
+            "NativiumGPU",
+            slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
+          ),
+        );
+        return framework;
+      });
+      xcframework("NativiumGPU", built);
+      rmSync(scratch, { recursive: true, force: true });
+    },
+  );
 }
 
 const WEBRTC_FRAMEWORKS = [
