@@ -255,9 +255,56 @@ it(
   },
 );
 
+const SHUFFLED_SEED = "3";
+
 function named(...files: Array<string>): typeof VITEST {
   return { ...VITEST, args: [...VITEST.args, ...files] };
 }
+
+it(
+  "runs tests in a recorded seeded order when NATIVIUM_TEST_SHUFFLE is set, so a test that passes only after another fails under a seed that repeats it",
+  { timeout: 240_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    copyHalves(root);
+    writeFileSync(
+      path.join(root, "test/order.test.ts"),
+      `import { expect, it } from "vitest";
+let isSet = false;
+it("sets", () => {
+  isSet = true;
+});
+it("reads", () => {
+  expect(isSet).toBe(true);
+});
+`,
+    );
+    const step = named("test/order.test.ts");
+    const plain = cache(root, store, {}, step);
+    expect(plain.status, plain.output).toBe(0);
+    expect(plain.output).not.toContain("shuffled:");
+    const flagged = cache(
+      root,
+      store,
+      { NATIVIUM_TEST_AUDIT: "1", NATIVIUM_TEST_SHUFFLE: SHUFFLED_SEED },
+      step,
+    );
+    expect(flagged.status, flagged.output).not.toBe(0);
+    expect(flagged.output).toContain(
+      `shuffled: files and tests ran in the order of seed ${SHUFFLED_SEED}; NATIVIUM_TEST_SHUFFLE=${SHUFFLED_SEED} repeats it`,
+    );
+    const random = cache(
+      root,
+      store,
+      { NATIVIUM_TEST_AUDIT: "1", NATIVIUM_TEST_SHUFFLE: "random" },
+      step,
+    );
+    expect(random.output).toMatch(
+      /^shuffled: files and tests ran in the order of seed \d+; NATIVIUM_TEST_SHUFFLE=\d+ repeats it$/m,
+    );
+  },
+);
 
 it(
   "fails a run whose named files select nothing, naming each file and why, and runs a named file its part holds",

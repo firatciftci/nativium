@@ -38,6 +38,75 @@ function admittedBeside(
   ) as { blocked: string | null; grant: number; workers: number | null };
 }
 
+function passingReserved(plant: string): {
+  first: number | null;
+  grant: number;
+  next: number | null;
+} {
+  const code = `
+    const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const now = Date.now();
+    const job = (id, cls, label, state, memory, extra = {}) => ({
+      id, class: cls, label, state, dims: { os: "darwin" }, devices: [], checkout: null, commit: null, tree: null, staged: null,
+      toolchain: {}, limit: 1800, memory, declared: memory, command: ["true"], env: {}, nice: 0, wait: 1800,
+      worker: state === "queued" ? null : "karger", attempt: state === "queued" ? 0 : 1, workers: null, fitted: true, skipped: [],
+      submitted: now, started: state === "queued" ? null : now, exit: null, uploaded: 0, size: 0, cpu: 0,
+      granted: null, given: null, preempted: null, lost: null, disk: null, ...extra,
+    });
+    const worker = {
+      name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
+      slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
+      fits: { "fast mac": { base: 1632 / 1.1, cost: 732 / 1.1, widest: 4, count: 20 } }, gateSlots: 2, reserve: 5437, reserveSource: "",
+      disk: null, diskFloor: 0, lends: false, footprints: {},
+    };
+    const reserved = job(901, "background", "speed r1 mac 1", "queued", 8000, { submitted: now - 1000000 });
+    const fast = job(982, "fast", "fast mac", "queued", 14622, { submitted: now - 1000, declared: 10345, workers: 11, plan: [100000, 100000, 100000, 100000] });
+    const holder = job(950, "background", "other", "running", 1000);
+    const first = ledger.pick([reserved, fast], worker, [holder], now);
+    const grant = ledger.grantOf(fast, worker, [holder], ledger.reservedOn([reserved, fast], worker, now));
+    const running = { ...fast, state: "running", worker: "karger", attempt: 1, started: now, granted: grant };
+    const next = ledger.pick([reserved], worker, [running], now);
+    process.stdout.write(JSON.stringify({ first: first?.id ?? null, grant, next: next?.id ?? null }));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    }),
+  ) as { first: number | null; grant: number; next: number | null };
+}
+
+function reservedBound(plant: string): number | null {
+  const code = `
+    const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const now = Date.now();
+    const job = (id, cls, state, submitted, started) => ({
+      id, class: cls, label: cls, state, dims: { os: "darwin" }, devices: [], checkout: null, commit: null, tree: null, staged: null,
+      toolchain: {}, limit: 1800, memory: 1000, declared: 1000, command: ["true"], env: {}, nice: 0, wait: 1800,
+      worker: state === "queued" ? null : "karger", attempt: state === "queued" ? 0 : 1, workers: null, fitted: true, skipped: [],
+      submitted, started, exit: null, uploaded: 0, size: 0, cpu: 0, granted: null, given: null, preempted: null, lost: null, disk: null,
+    });
+    const worker = {
+      name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
+      slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
+      fits: {}, gateSlots: 2, reserve: 0, reserveSource: "", disk: null, diskFloor: 0, footprints: {},
+    };
+    const reserved = job(901, "background", "queued", now - 1700000, null);
+    const before = job(950, "background", "running", now - 1700000, now - 1690000);
+    const passed = job(988, "fast", "running", now - 60000, now - 60000);
+    const held = ledger.reservedUntil(reserved, [worker], [reserved, before, passed], now);
+    process.stdout.write(JSON.stringify(held == null ? null : Math.round((held.until - now) / 1000)));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        NATIVIUM_SCHEDULER_PLANT: plant,
+        NATIVIUM_SCHEDULER_SCALE: "1",
+      },
+    }),
+  ) as number | null;
+}
+
 async function recordedPlans(plant: string): Promise<Array<unknown>> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
@@ -58,6 +127,24 @@ async function recordedPlans(plant: string): Promise<Array<unknown>> {
 }
 
 describe("the scheduler", () => {
+  it("fixes a reserved job's bound when it takes the reservation, so a job that passes it later doesn't move the bound, and the control that counts later jobs lets the bound slide", ({
+    expect,
+  }) => {
+    expect(reservedBound("")).toBe(170);
+    expect(reservedBound("reserved-slides")).toBe(1800);
+  });
+
+  it("lets a fast job pass a reserved job only on memory that leaves the reserved job's request free, so the reserved job starts when its slot frees, and the control that ignores the reservation grants the fast job all of it and starves the reserved job", ({
+    expect,
+  }) => {
+    expect(passingReserved("")).toEqual({ first: 982, grant: 5563, next: 901 });
+    expect(passingReserved("fast-ignores-reservation")).toEqual({
+      first: 982,
+      grant: 13_563,
+      next: null,
+    });
+  });
+
   it("starts a fast job at once on the workers that fit beside a device job when they plan within 1.25 times its makespan at the full estimate, holds it below that floor, and the control that admits only at the estimate holds it", ({
     expect,
   }) => {

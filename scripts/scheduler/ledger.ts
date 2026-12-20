@@ -1539,9 +1539,21 @@ function borrowed(job: Job, worker: Worker): number {
   return Math.max(0, admitted(job, worker) - shareOf(job, worker));
 }
 
-export function grantOf(job: Job, worker: Worker, running: Array<Job>): number {
+export function grantOf(
+  job: Job,
+  worker: Worker,
+  running: Array<Job>,
+  reserved: Job | null = null,
+): number {
   const floor = fastFloor(job, worker);
-  if (floor != null) return Math.max(floor, fastRoom(job, worker, running));
+  if (floor != null)
+    return Math.max(
+      floor,
+      Math.min(
+        admitted(job, worker),
+        freeFor(job, worker, running) - keptFor(job, reserved, worker),
+      ),
+    );
   const share = admitted(job, worker);
   const left = besideFast(job, worker, running);
   if (left != null && left < share) return left;
@@ -1590,7 +1602,7 @@ function neededBy(job: Job, worker: Worker): number {
   return fastFloor(job, worker) ?? admitted(job, worker);
 }
 
-function fastRoom(job: Job, worker: Worker, running: Array<Job>): number {
+function freeFor(job: Job, worker: Worker, running: Array<Job>): number {
   let held = 0;
   let agents = 0;
   for (const other of running) {
@@ -1598,11 +1610,15 @@ function fastRoom(job: Job, worker: Worker, running: Array<Job>): number {
     held += memory;
     agents += other.class === "gate" ? borrowed(other, worker) : memory;
   }
-  return Math.min(
-    agentLimit(job, worker) - agents,
-    worker.capacity - held,
-    admitted(job, worker),
-  );
+  return Math.min(agentLimit(job, worker) - agents, worker.capacity - held);
+}
+
+function keptFor(job: Job, reserved: Job | null, worker: Worker): number {
+  return reserved == null ||
+    reserved.id === job.id ||
+    isPlanted("fast-ignores-reservation")
+    ? 0
+    : admitted(reserved, worker);
 }
 
 function memoryBlocker(
@@ -1860,12 +1876,14 @@ export function reservedUntil(
       until: job.submitted + seconds(job.wait) + LIMIT_GRACE,
       behind: null,
     };
+    const reservedAt = job.submitted + seconds(job.wait) / 2;
     for (const other of live) {
       if (
         other.worker !== worker.name ||
         other.state === "queued" ||
         other.class === "gate" ||
-        other.started == null
+        other.started == null ||
+        (other.started > reservedAt && !isPlanted("reserved-slides"))
       )
         continue;
       const until = other.started + seconds(other.limit) + LIMIT_GRACE;
@@ -1889,7 +1907,11 @@ function canPassReserved(
     worker.slots - gateSlotsOf(worker) >= 2 &&
     running.every((other) => other.class !== "fast") &&
     !isPlanted("reserve-kept-slot");
-  if (isKeptSlot) return true;
+  if (isKeptSlot)
+    return (
+      freeFor(job, worker, running) - keptFor(job, reserved, worker) >=
+      (fastFloor(job, worker) ?? admitted(job, worker))
+    );
   return (
     job.longest != null &&
     !doesDelayHead(job, reserved, worker, running, now, job.longest)

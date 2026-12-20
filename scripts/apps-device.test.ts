@@ -9,13 +9,29 @@ import { startDev } from "./device.ts";
 const root = path.resolve(import.meta.dirname, "..");
 const execFileAsync = promisify(execFile);
 
+function tail(text: string): string {
+  return text.trim().split("\n").slice(-30).join("\n");
+}
+
 async function suite(): Promise<string> {
-  const { stdout } = await execFileAsync(
-    process.execPath,
-    ["scripts/apps-device.ts", "--platform", "headless", "counter"],
-    { cwd: root, maxBuffer: 64 * 1024 * 1024 },
-  );
-  return stdout;
+  try {
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      ["scripts/apps-device.ts", "--platform", "headless", "counter"],
+      { cwd: root, maxBuffer: 64 * 1024 * 1024 },
+    );
+    return stdout;
+  } catch (error) {
+    const { code, stdout, stderr } = error as {
+      code: number | null;
+      stdout: string;
+      stderr: string;
+    };
+    throw new Error(
+      `the counter suite exited with ${code}\nstdout:\n${tail(stdout)}\nstderr:\n${tail(stderr)}`,
+      { cause: error },
+    );
+  }
 }
 
 it("runs two copies of a suite at once on one host", async () => {

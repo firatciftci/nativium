@@ -1,6 +1,6 @@
 import type { TestModule } from "vitest/node";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   mkdirSync,
@@ -234,6 +234,7 @@ export function report({
   reasons,
   unrun,
   part,
+  seed,
 }: {
   hits: Map<string, number>;
   audited: Set<string>;
@@ -244,6 +245,7 @@ export function report({
   reasons: Map<string, number>;
   unrun: Array<string>;
   part: string | undefined;
+  seed: number | null;
 }): string {
   const failures =
     disagreements.length > 0 ? ` (${disagreements.join(", ")} failed)` : "";
@@ -262,11 +264,20 @@ export function report({
     .map(([reason, times]) => `${reason} (${times})`)
     .join(", ");
   if (why !== "") lines.push(`rerun because: ${why}`);
+  if (seed != null)
+    lines.push(
+      `shuffled: files and tests ran in the order of seed ${seed}; NATIVIUM_TEST_SHUFFLE=${seed} repeats it`,
+    );
   for (const file of unrun)
     lines.push(
       `skipped file: ${file} skipped every test in the ${part} part, so no part runs it; move it to the part that can (MAC in scripts/test-schedule.ts) or make the part able to run it`,
     );
   return `${lines.join("\n")}\n`;
+}
+
+export function seedOf(value: string | undefined): number | null {
+  if (value == null || value === "") return null;
+  return /^\d+$/.test(value) ? Number(value) : randomInt(1, 2 ** 31);
 }
 
 export function reasonsOf(

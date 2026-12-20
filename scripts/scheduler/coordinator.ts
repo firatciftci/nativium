@@ -40,6 +40,7 @@ import {
   Ledger,
   pick,
   reclaimTarget,
+  reservedOn,
   reservedUntil,
   toolchainMismatch,
   victimsFor,
@@ -730,7 +731,7 @@ function dispatch(worker: Worker): Array<Dispatched> {
     now,
   );
   if (job == null || !isReconciled()) return [];
-  const memory = grantOf(job, lender, running);
+  const memory = grantOf(job, lender, running, reservedOn(queued, lender, now));
   const under = admitted(job, lender) - memory;
   const given = workersFor(job, lender, memory);
   ledger.assign(job.id, worker.name, now, memory, given);

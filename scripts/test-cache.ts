@@ -35,6 +35,7 @@ import {
   reasonsOf,
   recordUpkeep,
   report,
+  seedOf,
   unrunOf,
   wall,
   writeLastRun,
@@ -222,6 +223,7 @@ const pnpmBin =
   process.env.npm_execpath == null
     ? undefined
     : path.dirname(process.env.npm_execpath);
+const seed = seedOf(process.env.NATIVIUM_TEST_SHUFFLE);
 restrictEnvironment(root);
 process.env.PATH = (process.env.PATH ?? "")
   .split(path.delimiter)
@@ -240,6 +242,7 @@ process.env.NATIVIUM_TEST_ROOT = root;
 const vitest = await createVitest({
   watch: false,
   experimental: { recordDependencies: true },
+  ...(seed != null && { sequence: { shuffle: true, seed } }),
 });
 await vitest.standalone();
 const fileOf = (specification: TestSpecification) =>
@@ -428,6 +431,7 @@ process.stdout.write(
     reasons,
     unrun,
     part,
+    seed,
   }),
 );
 writeFileSync(
