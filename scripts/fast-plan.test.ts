@@ -166,6 +166,55 @@ function part(
 const PLANS_TWO = 'console.log("test cache plan: [5000,5000]");\n';
 
 describe("a fast part", () => {
+  const COLD = `console.log("test cache plan: " + JSON.stringify(Array.from({ length: 200 }, () => 5000)));\n`;
+  const SMALL = {
+    NATIVIUM_SCHEDULER_CLASS: "gate",
+    NATIVIUM_JOB_WORKERS: "4",
+    NATIVIUM_JOB_FIT: "base=2000 worker=500",
+    NATIVIUM_JOB_MEMORY_MB: "4000",
+  };
+
+  it("reports its plan, then runs the workers and memory the scheduler regrants from it when the worker advertises a regrant, so a cold part after a warm one isn't held to the warm count", () => {
+    const regrant = path.join(
+      mkdtempSync(path.join(scratch, "regrant-")),
+      "regrant",
+    );
+    writeFileSync(regrant, "memory=9000 workers=12\n");
+    const { output, report } = part(COLD, {
+      ...SMALL,
+      NATIVIUM_JOB_REGRANT: regrant,
+    });
+    expect(output).toContain("ran with 12 workers");
+    expect(output).toMatch(
+      /^fast: 9000 MB for the mac part: 12 Vitest workers/m,
+    );
+    expect(output).toContain("regranted 9000 MB and 12 workers from its plan");
+    expect(report).toMatch(
+      /^plan=\[5000,.*\]\nregrant=9000 MB 12 workers\nworkers=12\n$/,
+    );
+    const unadvertised = part(COLD, SMALL);
+    expect(unadvertised.output).toContain("ran with 4 workers");
+    expect(unadvertised.output).not.toContain("regrant");
+    expect(unadvertised.report).not.toContain("regrant");
+  });
+
+  it("names an advertised regrant that never came in its output and its report, and runs on its first grant", () => {
+    const regrant = path.join(
+      mkdtempSync(path.join(scratch, "regrant-")),
+      "regrant",
+    );
+    const { output, report } = part(COLD, {
+      ...SMALL,
+      NATIVIUM_JOB_REGRANT: regrant,
+      NATIVIUM_JOB_REGRANT_WAIT_MS: "300",
+    });
+    expect(output).toContain("ran with 4 workers");
+    expect(output).toContain(
+      `fast: the scheduler advertised a regrant at ${regrant} but wrote none in 0.3 s, so the part runs on its first grant of 4000 MB`,
+    );
+    expect(report).toContain("regrant=missing after 0.3 s\n");
+  });
+
   it("hands the vitest step its planned makespan on the workers it runs, and nothing when the test cache couldn't plan, and prints the limit that sets", () => {
     const two = part(PLANS_TWO, { NATIVIUM_JOB_WORKERS: "6" }).output;
     expect(two).toContain("ran with 2 workers, planned 5000");
@@ -190,13 +239,13 @@ describe("a fast part", () => {
     const inPart = part(PLANS_TWO, { NATIVIUM_JOB_WORKERS: "6" });
     expect(inPart.output).toMatch(/^fast plan: 2 workers/m);
     expect(inPart.output).toContain("ran with 2 workers");
-    expect(inPart.report).toBe("workers=2\nplan=[5000,5000]\n");
+    expect(inPart.report).toBe("plan=[5000,5000]\nworkers=2\n");
     const capped = part(
       `console.log("test cache plan: " + JSON.stringify(Array.from({ length: 200 }, () => 5000)));\n`,
       { NATIVIUM_JOB_WORKERS: "3" },
     );
     expect(capped.output).toContain("ran with 3 workers");
-    expect(capped.report).toMatch(/^workers=3\nplan=\[5000,/);
+    expect(capped.report).toMatch(/^plan=\[5000,.*\]\nworkers=3\n$/);
     const held = part(
       `console.log("test cache plan: " + JSON.stringify(Array.from({ length: 200 }, () => 5000)));\n`,
       {
@@ -205,7 +254,7 @@ describe("a fast part", () => {
       },
     );
     expect(held.output).toContain("ran with 4 workers");
-    expect(held.report).toMatch(/^workers=4\nplan=\[5000,/);
+    expect(held.report).toMatch(/^plan=\[5000,.*\]\nworkers=4\n$/);
   });
 
   it("runs a gate part or an agent's fast job on every worker it was given that shortens its wall time, within what its grant holds, and the control whose agent job plans on its own runs on 2", () => {
@@ -218,7 +267,7 @@ describe("a fast part", () => {
     const used = Number(/ran with (\d+) workers/.exec(gate.output)?.[1]);
     expect(used).toBeGreaterThan(2);
     expect(gate.report).toBe(
-      `workers=${used}\nplan=[53000,38000,36000,21000,20000,${"3000,".repeat(15)}3000]\n`,
+      `plan=[53000,38000,36000,21000,20000,${"3000,".repeat(15)}3000]\nworkers=${used}\n`,
     );
     const agent = part(files, {
       NATIVIUM_SCHEDULER_CLASS: "fast",

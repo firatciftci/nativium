@@ -1,7 +1,8 @@
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 const PLANTS = new Set((process.env.NATIVIUM_SCHEDULER_PLANT ?? "").split(","));
@@ -149,6 +150,40 @@ function refusal(): string | null {
   }
 }
 
+async function regrantOf(
+  report: string | undefined,
+  capacity: number,
+): Promise<{ memory: number; workers: number } | null> {
+  const file = process.env.NATIVIUM_JOB_REGRANT;
+  if (file == null || PLANTS.has("ignore-regrant")) return null;
+  const waitMs = Number(process.env.NATIVIUM_JOB_REGRANT_WAIT_MS ?? 30_000);
+  const deadline = performance.now() + waitMs;
+  while (!existsSync(file) && performance.now() < deadline) await delay(100);
+  const found = existsSync(file)
+    ? /^memory=(\d+) workers=(\d+)\n?$/.exec(readFileSync(file, "utf8"))
+    : null;
+  const waited = `${(waitMs / 1000).toFixed(1)} s`;
+  if (found == null) {
+    const first = process.env.NATIVIUM_JOB_MEMORY_MB ?? String(capacity);
+    process.stdout.write(
+      `fast: the scheduler advertised a regrant at ${file} but wrote none in ${waited}, so the part runs on its first grant of ${first} MB\n`,
+    );
+    if (report != null)
+      appendFileSync(report, `regrant=missing after ${waited}\n`);
+    return null;
+  }
+  const regrant = { memory: Number(found[1]), workers: Number(found[2]) };
+  process.stdout.write(
+    `fast: the scheduler regranted ${regrant.memory} MB and ${regrant.workers} workers from its plan\n`,
+  );
+  if (report != null)
+    appendFileSync(
+      report,
+      `regrant=${regrant.memory} MB ${regrant.workers} workers\n`,
+    );
+  return regrant;
+}
+
 async function runPart(part: Part): Promise<void> {
   const capacity = Number(
     process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
@@ -168,26 +203,40 @@ async function runPart(part: Part): Promise<void> {
       : null;
   const local = plan(part, model, given);
   process.stdout.write(`${local.line}\n`);
+  const report = process.env.NATIVIUM_JOB_REPORT;
+  if (report != null && local.durations != null)
+    appendFileSync(
+      report,
+      `plan=${JSON.stringify(local.durations.map((ms) => Math.round(ms)))}\n`,
+    );
+  const regrant =
+    local.durations == null ? null : await regrantOf(report, capacity);
+  const chosen =
+    regrant == null || local.durations == null
+      ? local.workers
+      : workersFor(
+          part,
+          local.durations,
+          os.availableParallelism(),
+          fitted(model, regrant.workers, regrant.memory),
+        );
   const planned = Math.min(
-    local.workers,
-    scheduled == null ? Infinity : Number(scheduled),
+    chosen,
+    regrant?.workers ?? (scheduled == null ? Infinity : Number(scheduled)),
   );
-  const budget = Number(
-    process.env.NATIVIUM_JOB_MEMORY_MB ??
-      Math.min(need(model, planned), capacity),
-  );
+  const budget =
+    regrant?.memory ??
+    Number(
+      process.env.NATIVIUM_JOB_MEMORY_MB ??
+        Math.min(need(model, planned), capacity),
+    );
   const { workers, note } = granted(
     part,
     model,
     fitted(model, planned, budget),
     budget,
   );
-  const report = process.env.NATIVIUM_JOB_REPORT;
-  if (report != null)
-    appendFileSync(
-      report,
-      `workers=${workers}\n${local.durations == null ? "" : `plan=${JSON.stringify(local.durations.map((ms) => Math.round(ms)))}\n`}`,
-    );
+  if (report != null) appendFileSync(report, `workers=${workers}\n`);
   const cargoJobs = cargoJobsFor(budget, os.availableParallelism());
   const plannedMs =
     local.durations == null
