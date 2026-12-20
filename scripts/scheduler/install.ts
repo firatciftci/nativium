@@ -42,7 +42,7 @@ const WORKERS = {
     dims: "",
     parts: "fast mac=4000/fast full=8000,hosts=8000",
     floor: 8000,
-    extra: "",
+    extra: "--gate-optional=hosts",
     devices:
       "sn-ios=ios:2,sn-ios-2=ios:2,sn-ios-26=ios:2,sn-ipad=ios:2,sn-iphone-duo=ios:2",
   },

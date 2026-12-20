@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { describe, it } from "vitest";
@@ -29,7 +30,7 @@ function pickedOnKarger(plant: string): {
     });
     const worker = {
       name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
-      slots: 3, capacity: 20000, level: 100, seen: now, parts: [], floor: 8000, estimates: { "fast mac": 4000 }, fits: {}, gateSlots: 2, reserve: 12000, reserveSource: "",
+      slots: 3, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 8000, estimates: { "fast mac": 4000 }, floors: {}, fastKeep: 0, fits: {}, gateSlots: 2, reserve: 12000, reserveSource: "",
     };
     const queued = [job(155, "device", "ios", 15), job(156, "device", "ios", 14), job(171, "gate", "fast mac", 0)];
     const running = [job(167, "fast", "speed", 7, "running")];
@@ -43,44 +44,143 @@ function pickedOnKarger(plant: string): {
   ) as { order: Array<number>; picked: number | null };
 }
 
-type Queued = [number, string, string, number];
+type Queued =
+  | [number, string, string, number]
+  | [number, string, string, number, number, string?];
 
-function pickedAmong(
-  plant: string,
-  {
-    slots,
-    gateSlots,
-    running,
-    queued,
-  }: {
-    slots: number;
-    gateSlots: number;
-    running: Array<Queued>;
-    queued: Array<Queued>;
-  },
-): number | null {
-  const code = `
-    const { pick } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+function amongCode({
+  slots,
+  gateSlots,
+  running,
+  queued,
+  worker = {},
+}: {
+  slots: number;
+  gateSlots: number;
+  running: Array<Queued>;
+  queued: Array<Queued>;
+  worker?: Record<string, unknown>;
+}): string {
+  return `
+    const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
     const now = Date.now();
-    const job = ([id, cls, agent, minutesAgo], state) => ({
-      id, class: cls, label: cls, state, dims: { os: "darwin" }, devices: [], checkout: null, commit: null, tree: null, staged: null,
-      toolchain: {}, limit: 900, memory: 1000, declared: 1000, command: ["true"], env: {}, nice: 0, wait: 1800,
+    const job = ([id, cls, agent, minutesAgo, memory = 1000, label = cls], state) => ({
+      id, class: cls, label, state, dims: { os: "darwin" }, devices: [], checkout: null, commit: null, tree: null, staged: null,
+      toolchain: {}, limit: 900, memory, declared: memory, command: ["true"], env: {}, nice: 0, wait: 1800,
       worker: state === "queued" ? null : "karger", attempt: state === "queued" ? 0 : 1,
       submitted: now - minutesAgo * 60000, started: state === "queued" ? null : now - minutesAgo * 60000,
       exit: null, uploaded: 0, size: 0, cpu: 0, origin: { host: "serok", user: "u", pid: id, agent }, skipped: [], fitted: true,
     });
     const worker = {
       name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
-      slots: ${slots}, capacity: 40000, level: 100, seen: now, parts: [], floor: 0, estimates: {}, fits: {}, gateSlots: ${gateSlots}, reserve: 0, reserveSource: "", disk: null, diskFloor: 0,
+      slots: ${slots}, capacity: 40000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0, fits: {}, gateSlots: ${gateSlots}, reserve: 0, reserveSource: "", disk: null, diskFloor: 0,
+      ...${JSON.stringify(worker)},
     };
-    const picked = pick(${JSON.stringify(queued)}.map((entry) => job(entry, "queued")), worker, ${JSON.stringify(running)}.map((entry) => job(entry, "running")), now);
-    process.stdout.write(JSON.stringify(picked?.id ?? null));`;
+    const queued = ${JSON.stringify(queued)}.map((entry) => job(entry, "queued"));
+    const running = ${JSON.stringify(running)}.map((entry) => job(entry, "running"));`;
+}
+
+function among<T>(plant: string, code: string): T {
   return JSON.parse(
     execFileSync(process.execPath, ["--input-type=module", "-e", code], {
       encoding: "utf8",
       env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
     }),
-  ) as number | null;
+  ) as T;
+}
+
+function migratedEstimate(plant: string): number | null {
+  const state = mkdtempSync(path.join(tmpdir(), "nativium-unsampled-"));
+  try {
+    const code = `
+      const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+      const old = new Ledger(${JSON.stringify(state)});
+      const insert = old.db.prepare("INSERT INTO jobs (spec, state, worker, attempt, submitted, started, ended, exit, peak) VALUES (?, 'done', 'muktedir', 1, 0, 0, ?, ?, ?)");
+      const spec = (memory) => JSON.stringify({ class: "fast", label: "split", memory });
+      for (let run = 0; run < 5; run++) insert.run(spec(4000), 60000, 0, 3000);
+      insert.run(spec(8000), 6000, 137, 11624);
+      old.db.exec("PRAGMA user_version = 10");
+      old.db.close();
+      const ledger = new Ledger(${JSON.stringify(state)});
+      process.stdout.write(JSON.stringify(ledger.measured("fast", "split")));`;
+    return among(plant, code);
+  } finally {
+    rmSync(state, { recursive: true, force: true });
+  }
+}
+
+function reservedOnKarger(plant: string): { reserve: number; source: string } {
+  const state = mkdtempSync(path.join(tmpdir(), "nativium-reserve-"));
+  try {
+    const code = `
+      const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+      const ledger = new Ledger(${JSON.stringify(state)});
+      const { reserve, reserveSource } = ledger.reserve({ name: "karger", capacity: 20000, parts: [{ "fast mac": 4000, "fast full": 8000 }, { hosts: 8000 }], optional: ["hosts"], floor: 8000, devices: {} });
+      process.stdout.write(JSON.stringify({ reserve, source: reserveSource }));`;
+    return among(plant, code);
+  } finally {
+    rmSync(state, { recursive: true, force: true });
+  }
+}
+
+function pickedAmong(
+  plant: string,
+  setup: Parameters<typeof amongCode>[0],
+): number | null {
+  return among(
+    plant,
+    `${amongCode(setup)}
+    const picked = ledger.pick(queued, worker, running, now);
+    process.stdout.write(JSON.stringify(picked?.id ?? null));`,
+  );
+}
+
+function preemptedAmong(
+  plant: string,
+  setup: Parameters<typeof amongCode>[0],
+): { victims: Array<number>; grant: number | null } {
+  return among(
+    plant,
+    `${amongCode(setup)}
+    const [gate] = queued;
+    const victims = ledger.victimsFor(gate, worker, running, now);
+    const left = running.filter((other) => !victims.includes(other));
+    const blocked = ledger.blocker(gate, worker, left, now);
+    process.stdout.write(JSON.stringify({ victims: victims.map(({ id }) => id), grant: blocked == null ? ledger.grantOf(gate, worker, left) : null }));`,
+  );
+}
+
+function queuedDevice(memory: number): Parameters<typeof amongCode>[0] {
+  return {
+    slots: 4,
+    gateSlots: 2,
+    running: [] as Array<Queued>,
+    queued: [[700, "device", "devx", 1, memory]] as Array<Queued>,
+    worker: { capacity: 20_000, reserve: 3622, fastKeep: 8435 },
+  };
+}
+
+function besideFast(fast: number): Parameters<typeof amongCode>[0] {
+  return {
+    slots: 4,
+    gateSlots: 2,
+    running: [
+      [801, "gate", "gate", 2, 3622, "fast mac"],
+      [802, "fast", "speed", 3, fast],
+      [803, "device", "devx", 4, 6500],
+    ] as Array<Queued>,
+    queued: [
+      [804, "gate", "gate", 0, 8597, "compile-hosts ios"],
+    ] as Array<Queued>,
+    worker: {
+      capacity: 20_000,
+      reserve: 3622,
+      parts: [{ "fast mac": 4000 }, { hosts: 8000 }],
+      optional: ["hosts"],
+      estimates: { "fast mac": 3622, hosts: 8597 },
+      floors: { "fast mac": 3293, hosts: 7815 },
+    },
+  };
 }
 
 const series: Array<Queued> = Array.from({ length: 14 }, (_, index): Queued => [
@@ -235,17 +335,23 @@ describe("the scheduler", () => {
     expect(kept).toEqual({ planClass: "fast", part: "at-once" });
     expect(planted).toEqual({ planClass: "gate", part: "waited" });
   });
-  it("starts an agent's fast job at the next release behind another agent's aged 15-job device series, since the last agent slot is kept for fast jobs and the series can't take it; the control without the kept slot starts the series' next job", ({
+  it("leaves the last agent slot free when only another agent's aged 15-job device series waits, so a fast job submitted later starts at once, and the control without the kept slot starts the series' next job in it", ({
     expect,
   }) => {
     const karger = {
       slots: 4,
       gateSlots: 2,
       running: [[599, "device", "devx", 14]] as Array<Queued>,
-      queued: [...series, [611, "fast", "validation", 0]] as Array<Queued>,
+      queued: series,
     };
-    expect(pickedAmong("", karger)).toBe(611);
+    expect(pickedAmong("", karger)).toBeNull();
     expect(pickedAmong("no-fast-slot", karger)).toBe(600);
+    expect(
+      pickedAmong("", {
+        ...karger,
+        queued: [...series, [611, "fast", "validation", 0]],
+      }),
+    ).toBe(611);
   });
   it("starts a background job before a device job, since device jobs are long batches, and the control with the old class order starts the device job", ({
     expect,
@@ -284,7 +390,24 @@ describe("the scheduler", () => {
     expect(pickedAmong("", karger)).toBe(800);
     expect(pickedAmong("no-fair-share", karger)).toBe(600);
   });
-  it("starts a device job aged past ten minutes before a fresh fast job from another agent, so a device job is never passed over for longer than the aging bound, and the control without aging starts the fast job", ({
+  it("starts a fast job submitted behind a device series queued past ten minutes, because aging lifts a job only to just below fast, and the control that ages it to fast starts the series first", ({
+    expect,
+  }) => {
+    const karger = {
+      slots: 4,
+      gateSlots: 2,
+      running: [] as Array<Queued>,
+      queued: [
+        [900, "device", "devx", 22],
+        [902, "device", "devx", 21],
+        [903, "device", "devx", 20],
+        [901, "fast", "validation", 0],
+      ] as Array<Queued>,
+    };
+    expect(pickedAmong("", karger)).toBe(901);
+    expect(pickedAmong("aged-to-fast", karger)).toBe(900);
+  });
+  it("starts a device job aged past ten minutes before fresh background and device jobs from other agents, so a device job is never passed over by them for longer than the aging bound, and the control without aging starts the background job", ({
     expect,
   }) => {
     const karger = {
@@ -293,10 +416,66 @@ describe("the scheduler", () => {
       running: [] as Array<Queued>,
       queued: [
         [900, "device", "devx", 11],
-        [901, "fast", "validation", 0],
+        [904, "background", "speed", 0],
+        [905, "device", "validation", 0],
       ] as Array<Queued>,
     };
     expect(pickedAmong("", karger)).toBe(900);
-    expect(pickedAmong("no-aging", karger)).toBe(901);
+    expect(pickedAmong("no-aging", karger)).toBe(904);
+  });
+  it("keeps a fast job's memory in Karger's room outside the gate's reservation, so a device job that would leave less than fast mac's 8435 MB waits while one that leaves enough starts, and the control that keeps no memory starts the large one", ({
+    expect,
+  }) => {
+    expect(pickedAmong("", queuedDevice(8500))).toBeNull();
+    expect(pickedAmong("no-fast-memory", queuedDevice(8500))).toBe(700);
+    expect(pickedAmong("", queuedDevice(6500))).toBe(700);
+  });
+  it("preempts a gate's victims background first, then device jobs newest first, and a fast job last, and the control with the old order preempts the fast job before the device job", ({
+    expect,
+  }) => {
+    const karger = {
+      slots: 6,
+      gateSlots: 0,
+      running: [
+        [701, "fast", "speed", 3, 8000],
+        [702, "device", "devx", 5, 6500],
+        [703, "device", "devx", 2, 6500],
+      ] as Array<Queued>,
+      queued: [[704, "gate", "gate", 0, 12_000, "fast mac"]] as Array<Queued>,
+      worker: { capacity: 20_000, reserve: 12_000 },
+    };
+    expect(preemptedAmong("", karger).victims).toEqual([703, 702]);
+    expect(preemptedAmong("fast-before-device", karger).victims).toEqual([
+      701, 703,
+    ]);
+  });
+  it("starts a hosts part beside a fast job without preempting it when what is left covers the part's measured largest peak, giving up only its margin, preempts the fast job when it doesn't, and the control that always preempts takes the fast job", ({
+    expect,
+  }) => {
+    expect(preemptedAmong("", besideFast(8435))).toEqual({
+      victims: [803],
+      grant: 7943,
+    });
+    expect(preemptedAmong("", besideFast(9000))).toEqual({
+      victims: [803, 802],
+      grant: 8597,
+    });
+    expect(preemptedAmong("preempt-fast", besideFast(8435)).victims).toEqual([
+      803, 802,
+    ]);
+  });
+  it("reserves on Karger only the gate parts every gate runs, leaving out the hosts build a gate may skip, and the control that reserves it too holds back both", ({
+    expect,
+  }) => {
+    const kept = reservedOnKarger("");
+    expect(kept.reserve).toBe(8000);
+    expect(kept.source).toContain("not reserving hosts, which a gate may skip");
+    expect(reservedOnKarger("reserve-optional").reserve).toBe(12_000);
+  });
+  it("drops from every estimate the peak of a muktedir job its cap killed within seconds, which the worker read as the whole host's memory because the job's unit was gone before its first sample, and the control that keeps it estimates from that peak", ({
+    expect,
+  }) => {
+    expect(migratedEstimate("")).toBe(Math.ceil(3000 * 1.1));
+    expect(migratedEstimate("keep-unsampled")).toBe(12_787);
   });
 });

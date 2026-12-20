@@ -19,7 +19,6 @@ import type { Class, Disk, Job, Origin, Spec, Worker } from "./ledger.ts";
 import {
   admitted,
   BATCH,
-  blocker,
   canRun,
   CLASSES,
   describe,
@@ -31,6 +30,7 @@ import {
   pick,
   reclaimTarget,
   toolchainMismatch,
+  victimsFor,
   workersFor,
 } from "./ledger.ts";
 import {
@@ -58,6 +58,7 @@ type Poll = {
   devices?: Record<string, Offer>;
   quarantined?: Record<string, string>;
   parts?: Array<Record<string, number>>;
+  optional?: Array<string>;
   floor?: number;
   slots: number;
   capacity: number;
@@ -570,28 +571,14 @@ function released(worker: Worker, listed: Map<number, number>): void {
       releasing.delete(id);
 }
 
-const CHEAPEST = ["background", "fast", "device"];
-
 function preemptFor(
   gate: Job,
   worker: Worker,
   running: Array<Job>,
   now: number,
 ): Array<Job> {
-  const room = worker.capacity - worker.reserve;
-  let agents = 0;
-  for (const job of running)
-    if (job.class !== "gate") agents += admitted(job, worker);
-  const borrowers = running
-    .filter((job) => job.class !== "gate" && job.state === "running")
-    .toSorted(
-      (left, right) =>
-        CHEAPEST.indexOf(left.class) - CHEAPEST.indexOf(right.class) ||
-        (right.started ?? 0) - (left.started ?? 0),
-    );
   let left = running;
-  for (const job of borrowers) {
-    if (agents <= room || blocker(gate, worker, left, now) == null) break;
+  for (const job of victimsFor(gate, worker, running, now)) {
     const lost = Math.round((now - (job.started ?? now)) / seconds(1));
     ledger.preempt(job.id, gate.id, lost);
     releasing.set(job.id, {
@@ -606,7 +593,6 @@ function preemptFor(
     );
     queuedAt.set(job.id, performance.now());
     nextReport.delete(job.id);
-    agents -= admitted(job, worker);
     left = left.filter((other) => other.id !== job.id);
   }
   return left;
@@ -642,6 +628,7 @@ function dispatch(worker: Worker): Array<Job> {
   );
   if (job == null || isDraining() || !isReconciled()) return [];
   const memory = grantOf(job, lender, running);
+  const under = admitted(job, lender) - memory;
   const given = workersFor(job, lender, memory);
   ledger.assign(job.id, worker.name, now, memory, given);
   workerSeen.set(job.id, performance.now());
@@ -650,7 +637,7 @@ function dispatch(worker: Worker): Array<Job> {
   if (assigned == null) return [];
   note(
     job.id,
-    `started on ${worker.host} (attempt ${assigned.attempt}, ${memory} MB${given == null ? "" : `, ${given} workers`}${waitSplit(job, now)})`,
+    `started on ${worker.host} (attempt ${assigned.attempt}, ${memory} MB${under > 0 ? `, started ${under} MB under its estimate beside fast jobs` : ""}${given == null ? "" : `, ${given} workers`}${waitSplit(job, now)})`,
   );
   return [{ ...assigned, memory }];
 }
@@ -690,6 +677,7 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     devices = {},
     quarantined = {},
     parts = [],
+    optional = [],
     floor = 0,
     disk = null,
     reclaimed = [],
@@ -701,11 +689,12 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     devices,
     quarantined,
     parts,
+    optional,
     floor,
     seen: Date.now(),
     lends: true,
     disk,
-    ...ledger.reserve({ ...fields, parts, floor, devices }),
+    ...ledger.reserve({ ...fields, parts, optional, floor, devices }),
     ...ledger.diskOf(fields),
   };
   ledger.saveWorker(worker);

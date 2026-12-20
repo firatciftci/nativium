@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -71,6 +71,7 @@ async function overshootingPair(
     slice,
     jobsMemory: 600,
   });
+  const started = path.join(scheduler.root, "started");
   const hog = (): Run =>
     scheduler.run([
       "--mem",
@@ -78,7 +79,7 @@ async function overshootingPair(
       "--",
       process.execPath,
       "-e",
-      "const held = Buffer.alloc(450e6, 1); setTimeout(() => held.length, 6000);",
+      `const fs = require("node:fs"); fs.mkdirSync(${JSON.stringify(started)}, { recursive: true }); fs.writeFileSync(${JSON.stringify(started)} + "/" + process.pid, ""); const wait = () => fs.readdirSync(${JSON.stringify(started)}).length < 2 ? setTimeout(wait, 50) : hold(); const hold = () => { const held = Buffer.alloc(450e6, 1); setTimeout(() => held.length, 6000); }; wait();`,
     ]);
   const runs = [hog(), hog()];
   const exits = await Promise.all(
@@ -101,7 +102,30 @@ async function overshootingPair(
   };
 }
 
+function cgroupMemoryOf(plant: string, group: string): number {
+  const code = `const { cgroupMemory } = await import(${JSON.stringify(path.join(process.cwd(), "scripts", "scheduler", "cgroups.ts"))}); process.stdout.write(String(cgroupMemory(${JSON.stringify(group)})));`;
+  return Number(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    }),
+  );
+}
+
 describe("the scheduler", () => {
+  it.runIf(hasSystemd)(
+    "counts no memory for a systemd unit whose cgroup is gone, as when it was killed before its first sample, and the control that reads the empty path counts the whole host's memory",
+    ({ expect }) => {
+      const own = (
+        /^0::(.+)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"))?.[1] ?? ""
+      ).trim();
+      const mine = cgroupMemoryOf("", own);
+      expect(mine).toBeGreaterThan(0);
+      expect(cgroupMemoryOf("", "")).toBe(0);
+      expect(cgroupMemoryOf("root-cgroup", "")).toBeGreaterThan(mine);
+    },
+  );
+
   it.runIf(hasSystemd)(
     "keeps two jobs that both overshoot their budget inside the jobs slice, which kills one when together they reach its limit, while the worker keeps running jobs, and the control without the slice lets both finish",
     async ({ expect }) => {
@@ -116,6 +140,10 @@ describe("the scheduler", () => {
       expect(kept.output).toMatch(
         /the kernel killed job \d+ on w1-host when the jobs there together reached nativium-test[0-9a-f]+\.slice's memory limit: peak \d+ MB, (?:over|within) its 400 MB budget \(cap 600 MB\)/,
       );
+      for (const [, peak = ""] of kept.output.matchAll(
+        /scheduler: peak memory (\d+) MB/g,
+      ))
+        expect(Number(peak)).toBeLessThanOrEqual(600);
       expect(kept.after, kept.output).toBe(0);
       expect(kept.available).toBeGreaterThan(2000);
       expect(planted.exits, planted.output).toEqual([0, 0]);

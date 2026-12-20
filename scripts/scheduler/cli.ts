@@ -6,7 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { ceiling, need, partOf } from "#scripts/fast-plan";
-import type { Class, Head, Job, Spec, Worker } from "./ledger.ts";
+import type { Class, Head, Job, Preemptions, Spec, Worker } from "./ledger.ts";
 import { isOffered } from "./ledger.ts";
 import {
   call,
@@ -26,7 +26,7 @@ type Status = {
   workers: Array<Worker & { online: boolean; loads: Array<number> }>;
   jobs: Array<Job & { grant: number | null; why: string | null }>;
   recent: Array<Job>;
-  preemptions: { count: number; lost: number };
+  preemptions: Preemptions;
   reclaims: Array<{ worker: string; count: number; size: number }>;
 };
 
@@ -608,7 +608,7 @@ async function show(): Promise<void> {
   showHeads(heads);
   if (preemptions.count > 0)
     line(
-      `preempted for the gate in the last 24 h: ${preemptions.count} agent job${preemptions.count === 1 ? "" : "s"}, losing ${preemptions.lost} s of their work`,
+      `preempted for the gate in the last 24 h: ${preemptions.count} agent job${preemptions.count === 1 ? "" : "s"}, losing ${preemptions.lost} s of their work (${preemptions.kinds.map((kind) => `${kind.count} ${kind.class} for ${kind.part}, ${kind.lost} s`).join("; ")})`,
     );
   for (const worker of workers) {
     const dims = Object.entries(worker.dims)

@@ -23,6 +23,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { Phone } from "./devices.ts";
 import type { Job } from "./ledger.ts";
+import { cgroupMemory } from "./cgroups.ts";
 import {
   adb,
   deviceMarker,
@@ -116,6 +117,7 @@ const { values } =
           default: path.join(home, ".config", "nativium", "phones.json"),
         },
         "gate-parts": { type: "string", default: "" },
+        "gate-optional": { type: "string", default: "" },
         "agent-floor": { type: "string", default: "0" },
         "job-ssh": { type: "string", default: "" },
         hermes: { type: "boolean", default: false },
@@ -875,16 +877,7 @@ function unitMemory(unit: string): number {
         { encoding: "utf8" },
       ).trim();
     if (group !== "") cgroups.set(unit, group);
-    const stat = readFileSync(
-      path.join("/sys/fs/cgroup", group, "memory.stat"),
-      "utf8",
-    );
-    let bytes = 0;
-    for (const entry of stat.split("\n")) {
-      const [key, value] = entry.split(" ", 2);
-      if (key === "anon" || key === "shmem") bytes += Number(value);
-    }
-    return bytes / 1024 / 1024;
+    return cgroupMemory(group);
   } catch {
     return 0;
   }
@@ -1814,6 +1807,7 @@ async function pollOnce(): Promise<void> {
         [...quarantine].map(([device, { reason }]) => [device, reason]),
       ),
       parts,
+      optional: values["gate-optional"].split(",").filter(Boolean),
       floor: Number(values["agent-floor"]),
       slots,
       capacity:

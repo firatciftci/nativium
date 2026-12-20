@@ -97,7 +97,7 @@ describe("the scheduler", () => {
       /preempted once by gate job \d+, losing \d+ s of work/,
     );
     expect(kept.status).toMatch(
-      /preempted for the gate in the last 24 h: 1 agent job, losing \d+ s of their work/,
+      /preempted for the gate in the last 24 h: 1 agent job, losing (\d+) s of their work \(1 fast for fast mac, \1 s\)/,
     );
     expect(unlent.starts).toEqual(["after-first"]);
     expect(unpreempted.gate).toBe("waited");
