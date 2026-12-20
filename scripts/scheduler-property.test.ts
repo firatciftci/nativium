@@ -3,8 +3,10 @@ import { describe, it } from "vitest";
 import type { Class, Decision, Job, Worker } from "./scheduler/ledger.ts";
 import {
   decide,
+  doesFreeEnough,
   gateSlotsOf,
   isOnline,
+  isProtected,
   reservedOn,
   reservedUntil,
 } from "./scheduler/ledger.ts";
@@ -333,6 +335,34 @@ function passing(
     : null;
 }
 
+function costlierVictims(
+  worker: Worker,
+  current: Array<Sim>,
+  decision: Decision,
+  now: number,
+): string | null {
+  const { gate, choice } = decision;
+  if (gate == null || choice == null || choice.victims.length === 0)
+    return null;
+  const lender = { ...worker, lends: false };
+  const onHost = current.filter(
+    (job) => job.worker === worker.name && job.state !== "queued",
+  );
+  const borrowers = onHost.filter(
+    (job) =>
+      job.class !== "gate" && job.state === "running" && !isProtected(job, now),
+  );
+  if (borrowers.length > 12) return null;
+  for (let mask = 1; mask < 2 ** borrowers.length; mask++) {
+    const chosen = borrowers.filter((_, index) => (mask & (1 << index)) !== 0);
+    let lost = 0;
+    for (const job of chosen) lost += now - (job.started ?? now);
+    if (lost < choice.lost && doesFreeEnough(gate, lender, onHost, chosen, now))
+      return `${name(gate)} preempted ${choice.victims.map((job) => name(job)).join(", ")}, losing ${choice.lost / seconds(1)} s, while ${chosen.map((job) => name(job)).join(", ")} freed enough losing ${lost / seconds(1)} s`;
+  }
+  return null;
+}
+
 function dispatch(
   jobs: Array<Sim>,
   worker: Worker,
@@ -347,6 +377,8 @@ function dispatch(
     releasing: [],
     isDrained: false,
   });
+  const costlier = costlierVictims(worker, current, decision, now);
+  if (costlier != null) return costlier;
   const started = jobs.find(({ id }) => id === decision.job?.id);
   if (role != null) {
     const isFree = current.every(
@@ -437,7 +469,7 @@ function firstViolation(plant: string): string | null {
 }
 
 describe("the scheduler", () => {
-  it("starts every reserved job by its bound, lets no later job pass a reserved one outside the slot rule or borrow the gate's reservation ahead of a preempted one, keeps at least one slot gate parts can't hold on every host and two on a host with three or more, while a one-slot role=gate host runs only gate batches, each at once when its slot is free, across 2000 seeded mixes of gate bursts, fast parts, device leases, and background jobs on Karger's and muktedir's configs, with measured and inflated data, and each control that breaks one of those rules is caught", ({
+  it("starts every reserved job by its bound, lets no later job pass a reserved one outside the slot rule or borrow the gate's reservation ahead of a preempted one, preempts for a gate part the set of agent jobs that loses the least work, keeps at least one slot gate parts can't hold on every host and two on a host with three or more, while a one-slot role=gate host runs only gate batches, each at once when its slot is free, across 2000 seeded mixes of gate bursts, fast parts, device leases, and background jobs on Karger's and muktedir's configs, with measured and inflated data, and each control that breaks one of those rules is caught", ({
     expect,
   }) => {
     expect(firstViolation("")).toBeNull();
@@ -452,6 +484,7 @@ describe("the scheduler", () => {
       "kept-holds-reserved",
       "last-slot-to-gate",
       "shared-role",
+      "class-order-victims",
     ])
       expect(firstViolation(plant), plant).not.toBeNull();
   }, 300_000);

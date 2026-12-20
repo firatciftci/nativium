@@ -1771,15 +1771,18 @@ export function isProtected(job: Job, now: number): boolean {
   );
 }
 
-export function victimsFor(
+export type VictimChoice = {
+  victims: Array<Job>;
+  needed: number;
+  lost: number;
+  classLost: number;
+};
+
+function heldBeside(
   gate: Job,
   worker: Worker,
   running: Array<Job>,
-  now: number,
-): Array<Job> {
-  const order = isPlanted("fast-before-device")
-    ? ["background", "fast", "device"]
-    : ["background", "device", "fast"];
+): { room: number; agents: number } {
   const unreserved = (job: Job): number =>
     worker.optional.includes(partOf(job.label)) ? admitted(job, worker) : 0;
   let room = worker.capacity - worker.reserve - unreserved(gate);
@@ -1787,6 +1790,48 @@ export function victimsFor(
   for (const job of running)
     if (job.class === "gate") room -= unreserved(job);
     else agents += admitted(job, worker);
+  return { room, agents };
+}
+
+export function doesFreeEnough(
+  gate: Job,
+  worker: Worker,
+  running: Array<Job>,
+  chosen: Array<Job>,
+  now: number,
+): boolean {
+  const { room, agents } = heldBeside(gate, worker, running);
+  let held = agents;
+  for (const job of chosen) held -= admitted(job, worker);
+  if (held <= room) return true;
+  const gone = new Set(chosen.map(({ id }) => id));
+  return (
+    blocker(
+      gate,
+      worker,
+      running.filter(({ id }) => !gone.has(id)),
+      now,
+    ) == null
+  );
+}
+
+export function victimsFor(
+  gate: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): Array<Job> {
+  return victimChoice(gate, worker, running, now).victims;
+}
+
+export function victimChoice(
+  gate: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): VictimChoice {
+  const order = ["background", "device", "fast"];
+  const { room, agents } = heldBeside(gate, worker, running);
   const borrowers = running
     .filter(
       (job) =>
@@ -1797,18 +1842,47 @@ export function victimsFor(
     .toSorted(
       (left, right) =>
         order.indexOf(left.class) - order.indexOf(right.class) ||
-        ((right.started ?? 0) - (left.started ?? 0)) *
-          (isPlanted("oldest-first") ? -1 : 1),
+        (right.started ?? 0) - (left.started ?? 0),
     );
-  const victims: Array<Job> = [];
-  let left = running;
+  const lostOf = (jobs: Array<Job>): number => {
+    let lost = 0;
+    for (const job of jobs) lost += now - (job.started ?? now);
+    return lost;
+  };
+  const isEnough = (chosen: Array<Job>): boolean =>
+    doesFreeEnough(gate, worker, running, chosen, now);
+  const inOrder: Array<Job> = [];
   for (const job of borrowers) {
-    if (agents <= room || blocker(gate, worker, left, now) == null) break;
-    victims.push(job);
-    agents -= admitted(job, worker);
-    left = left.filter((other) => other.id !== job.id);
+    if (isEnough(inOrder)) break;
+    inOrder.push(job);
   }
-  return victims;
+  const choice = (victims: Array<Job>): VictimChoice => ({
+    victims,
+    needed: Math.max(0, agents - room),
+    lost: lostOf(victims),
+    classLost: lostOf(inOrder),
+  });
+  if (
+    isPlanted("class-order-victims") ||
+    borrowers.length > 12 ||
+    !isEnough(inOrder)
+  )
+    return choice(inOrder);
+  let best = inOrder;
+  let bestLost = lostOf(inOrder);
+  for (let mask = 0; mask < 2 ** borrowers.length; mask++) {
+    const chosen = borrowers.filter((_, index) => (mask & (1 << index)) !== 0);
+    const lost = lostOf(chosen);
+    if (
+      lost > bestLost ||
+      (lost === bestLost && chosen.length >= best.length) ||
+      !isEnough(chosen)
+    )
+      continue;
+    best = chosen;
+    bestLost = lost;
+  }
+  return choice(best);
 }
 
 function borrowed(job: Job, worker: Worker): number {
@@ -2382,6 +2456,7 @@ export function lenderFor(
 export type Decision = {
   gate: Job | null;
   victims: Array<Job>;
+  choice: VictimChoice | null;
   running: Array<Job>;
   job: Job | null;
   host: Worker;
@@ -2403,10 +2478,11 @@ export function decide(
   const onHost = live.filter(
     (job) => job.worker === worker.name && job.state !== "queued",
   );
-  const victims =
+  const choice =
     gate == null || isDrained || isPlanted("no-preempt")
-      ? []
-      : victimsFor(gate, lender, onHost, now);
+      ? null
+      : victimChoice(gate, lender, onHost, now);
+  const victims = choice?.victims ?? [];
   const gone = new Set([...victims, ...releasing].map(({ id }) => id));
   const running = [
     ...onHost.filter(({ id }) => !gone.has(id)),
@@ -2425,6 +2501,7 @@ export function decide(
     return {
       gate,
       victims,
+      choice,
       running,
       job,
       host: lender,
@@ -2437,6 +2514,7 @@ export function decide(
   return {
     gate,
     victims,
+    choice,
     running,
     job,
     host,

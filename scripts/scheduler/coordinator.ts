@@ -816,17 +816,18 @@ function waitSplit(job: Job, now: number): string {
 
 function dispatch(worker: Worker): Array<Dispatched> {
   const now = Date.now();
-  const { gate, victims, running, job, host, memory, given, passed } = decide(
-    worker,
-    ledger.live(),
-    now,
-    {
+  const { gate, victims, choice, running, job, host, memory, given, passed } =
+    decide(worker, ledger.live(), now, {
       releasing: [...releasing.values()]
         .filter(({ worker: name }) => name === worker.name)
         .map(({ job: held }) => held),
       isDrained: isDraining(),
-    },
-  );
+    });
+  if (gate != null && choice != null && victims.length > 0)
+    note(
+      gate.id,
+      `preempting ${victims.map(({ id }) => `job ${id}`).join(", ")} on ${host.host} for the ${choice.needed} MB the agents hold past the room outside the reservation: ${Math.round(choice.lost / seconds(1))} s of their work lost, against ${Math.round(choice.classLost / seconds(1))} s for the class-order choice`,
+    );
   if (gate != null)
     preempted(
       gate,
