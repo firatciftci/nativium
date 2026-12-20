@@ -24,6 +24,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { makespan } from "#scripts/fast-plan";
 import type { Phone } from "./devices.ts";
+import type { JobSetup, Tier } from "./job-setup.ts";
 import type { Kill } from "./kills.ts";
 import type { Dispatched, Job } from "./ledger.ts";
 import { cgroupMemory } from "./cgroups.ts";
@@ -36,6 +37,7 @@ import {
   phoneCheck,
   verify,
 } from "./devices.ts";
+import { setupPrint } from "./job-setup.ts";
 import { capOf, cappedKill, capWarning, classifyKill } from "./kills.ts";
 import {
   call,
@@ -279,15 +281,6 @@ const RESTART_GRACE = seconds(30);
 const isSystemd = values.supervisor === "systemd";
 const jobsSlice =
   isSystemd && !isPlanted("no-jobs-slice") ? values["jobs-slice"] : "";
-if (jobsSlice !== "")
-  execFileSync("systemctl", [
-    "--user",
-    "set-property",
-    "--runtime",
-    jobsSlice,
-    `MemoryMax=${sliceMemory > 0 ? `${sliceMemory}M` : "infinity"}`,
-    "MemorySwapMax=0",
-  ]);
 const EFFECTIVE_ENV = `const { createHash } = require("node:crypto");
 const [sources, dropped] = process.argv.slice(1);
 const drop = new Set(dropped.split(","));
@@ -303,25 +296,55 @@ for (const [key, value] of Object.entries(process.env)) {
 }
 kept.sort(([a], [b]) => (a < b ? -1 : 1));
 process.stdout.write(createHash("sha256").update(JSON.stringify([sources, kept])).digest("hex").slice(0, 16));`;
-const JOB_SOURCES = isPlanted("job-env-fixed")
-  ? "0".repeat(16)
-  : createHash("sha256")
-      .update(
-        JSON.stringify({
-          tmp: tmpOf("<id>-<attempt>"),
-          supervisor: values.supervisor,
-          slice: jobsSlice,
-          sliceMemory,
-          sources: [tmpOf, jobEnvironment, script, launcher, start].map(String),
-          hash: EFFECTIVE_ENV,
-          launcher: readFileSync(
-            path.join(import.meta.dirname, "job-launcher.sh"),
-            "utf8",
-          ),
-        }),
-      )
-      .digest("hex")
-      .slice(0, 16);
+const GATE_TIER = { weight: 100, nice: 0 };
+const AGENT_TIER = { weight: 50, nice: 5 };
+const SETUP: JobSetup = {
+  tmp: tmpOf("<id>-<attempt>"),
+  tmpMode: 0o700,
+  supervisor: values.supervisor,
+  slice: jobsSlice,
+  sliceMemory,
+  swap: 0,
+  killMode: isPlanted("process-tree") ? "process" : "control-group",
+  stopGrace: seconds(20),
+  cap: capOf(1000),
+  tiers: isPlanted("no-gate-priority")
+    ? {
+        gate: GATE_TIER,
+        fast: GATE_TIER,
+        device: GATE_TIER,
+        background: GATE_TIER,
+      }
+    : {
+        gate: GATE_TIER,
+        fast: AGENT_TIER,
+        device: AGENT_TIER,
+        background: { weight: 10, nice: 10 },
+      },
+  head: [
+    `[ -f ${quote(values.profile)} ] && . ${quote(values.profile)}`,
+    `infra() { echo "infrastructure failure: $1"; exit 75; }`,
+  ],
+  nodeCheck: isPlanted("unchecked-node")
+    ? ""
+    : `[ ! -f .node-version ] || [ "$(node -p process.versions.node 2>/dev/null)" = "$(cat .node-version)" ] || infra "node on PATH ($(command -v node)) is $(node -p process.versions.node 2>/dev/null || echo missing), but .node-version pins $(cat .node-version)"`,
+  launcher: launcher(),
+  jobLauncher: readFileSync(
+    path.join(import.meta.dirname, "job-launcher.sh"),
+    "utf8",
+  ),
+  hash: EFFECTIVE_ENV,
+};
+const JOB_SETUP = setupPrint(SETUP);
+if (jobsSlice !== "")
+  execFileSync("systemctl", [
+    "--user",
+    "set-property",
+    "--runtime",
+    jobsSlice,
+    `MemoryMax=${SETUP.sliceMemory > 0 ? `${SETUP.sliceMemory}M` : "infinity"}`,
+    `MemorySwapMax=${SETUP.swap}`,
+  ]);
 const PER_JOB_ENV = [
   ...(isPlanted("job-env-per-job") ? [] : ["NATIVIUM_SCHEDULER_JOB"]),
   "NATIVIUM_JOB_ENV",
@@ -337,7 +360,6 @@ const PER_JOB_ENV = [
   "_",
 ];
 const UPLOAD = 256 * 1024;
-const STOP_GRACE = seconds(20);
 const locals = new Map<string, Local>();
 const link = { contact: Date.now(), isConnected: false };
 const machine: { toolchain: Record<string, string> } = { toolchain: {} };
@@ -526,12 +548,8 @@ function harnessEnvironment(): Record<string, string> {
   };
 }
 
-function tierOf(job: Job): { weight: number; nice: number } {
-  if (job.class === "gate" || isPlanted("no-gate-priority"))
-    return { weight: 100, nice: 0 };
-  return job.class === "fast" || job.class === "device"
-    ? { weight: 50, nice: 5 }
-    : { weight: 10, nice: 10 };
+function tierOf(job: Job): Tier {
+  return SETUP.tiers[job.class];
 }
 
 function environmentLines(
@@ -543,21 +561,16 @@ function environmentLines(
   return [
     ...environment.map(([key, value]) => `export ${key}=${quote(value)}`),
     isPlanted("job-env-sources")
-      ? `NATIVIUM_JOB_ENV=${JOB_SOURCES}`
-      : `NATIVIUM_JOB_ENV=$(${quote(process.execPath)} -e ${quote(EFFECTIVE_ENV)} ${JOB_SOURCES} ${PER_JOB_ENV.join(",")}) || infra "can't hash job ${job.id}'s environment"`,
+      ? `NATIVIUM_JOB_ENV=${JOB_SETUP}`
+      : `NATIVIUM_JOB_ENV=$(${quote(process.execPath)} -e ${quote(EFFECTIVE_ENV)} ${JOB_SETUP} ${PER_JOB_ENV.join(",")}) || infra "can't hash job ${job.id}'s environment"`,
     "export NATIVIUM_JOB_ENV",
-    isPlanted("unchecked-node")
-      ? ""
-      : `[ ! -f .node-version ] || [ "$(node -p process.versions.node 2>/dev/null)" = "$(cat .node-version)" ] || infra "node on PATH ($(command -v node)) is $(node -p process.versions.node 2>/dev/null || echo missing), but .node-version pins $(cat .node-version)"`,
+    SETUP.nodeCheck,
   ];
 }
 
 function script(job: Dispatched, dir: string, ports: number | null): string {
   const base = Number(values["port-base"]);
-  const lines = [
-    `[ -f ${quote(values.profile)} ] && . ${quote(values.profile)}`,
-    `infra() { echo "infrastructure failure: $1"; exit 75; }`,
-  ];
+  const lines = [...SETUP.head];
   for (const device of job.devices) {
     const phone = phones[device];
     if (phone != null) lines.push(phoneCheck(device, phone, host));
@@ -624,7 +637,7 @@ function launch(
       (jobsSlice === "" || isPlanted("slice-job-cap"))
         ? [
             `--property=MemoryMax=${capOf(memory)}M`,
-            "--property=MemorySwapMax=0",
+            `--property=MemorySwapMax=${SETUP.swap}`,
           ]
         : [];
     execFileSync("systemd-run", [
@@ -633,8 +646,8 @@ function launch(
       `--unit=${unit}`,
       ...(jobsSlice === "" ? [] : [`--slice=${jobsSlice}`]),
       `--property=CPUWeight=${weight}`,
-      `--property=KillMode=${isPlanted("process-tree") ? "process" : "control-group"}`,
-      `--property=TimeoutStopSec=${STOP_GRACE}ms`,
+      `--property=KillMode=${SETUP.killMode}`,
+      `--property=TimeoutStopSec=${SETUP.stopGrace}ms`,
       `--property=StandardOutput=append:${log}`,
       `--property=StandardError=append:${log}`,
       `--working-directory=${dir}`,
@@ -717,10 +730,10 @@ function start(job: Dispatched): void {
   const dir = path.join(jobs, key);
   mkdirSync(dir, { recursive: true });
   removeTree(tmpOf(key));
-  mkdirSync(tmpOf(key), { recursive: true, mode: 0o700 });
+  mkdirSync(tmpOf(key), { recursive: true, mode: SETUP.tmpMode });
   const ports = portBlock();
   writeFileSync(path.join(dir, "run.sh"), script(job, dir, ports));
-  writeFileSync(path.join(dir, "launch.sh"), launcher());
+  writeFileSync(path.join(dir, "launch.sh"), SETUP.launcher);
   writeFileSync(path.join(dir, "log"), "");
   const leased = job.devices
     .map((device) => phones[device])
@@ -1241,7 +1254,7 @@ function stop(local: Local): void {
   }
   didSignalTree(local, "SIGTERM");
   if (!isPlanted("no-hard-stop"))
-    setTimeout(didSignalTree, STOP_GRACE, local, "SIGKILL").unref();
+    setTimeout(didSignalTree, SETUP.stopGrace, local, "SIGKILL").unref();
 }
 
 const COLD_LIMIT = 1800;

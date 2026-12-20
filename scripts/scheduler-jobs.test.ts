@@ -412,6 +412,15 @@ async function jobEnvs(plant: string): Promise<Array<string>> {
       },
       1,
     ],
+    [
+      {
+        LANG: "C",
+        NATIVIUM_SCHEDULER_PLANT: [plant, "no-gate-priority"]
+          .filter(Boolean)
+          .join(","),
+      },
+      1,
+    ],
   ];
   for (const [env, jobs] of setups) {
     const worker = await scheduler.worker("w1", { env });
@@ -475,7 +484,7 @@ async function longestTmpdir(
 }
 
 describe("the scheduler", () => {
-  it("gives every job the same 16-hex NATIVIUM_JOB_ENV for the same job setup whatever its id, hashed from the job's effective environment with its per-job values normalized beside the sources that set it up, so a variable the worker passes on or a new TMPDIR scheme changes it, and the controls that add the job id, hash only the sources, and fix the sources each miss one change", async ({
+  it("gives every job the same 16-hex NATIVIUM_JOB_ENV for the same job setup whatever its id, hashed from the job's effective environment with its per-job values normalized beside the setup record the worker applies, so a variable the worker passes on, a new TMPDIR scheme, or a new class tier changes it, and the controls that add the job id, hash only the setup record, and hash a constant for the record each miss a change", async ({
     expect,
   }) => {
     const [kept, perJob, sourced, fixed] = await Promise.all([
@@ -488,9 +497,11 @@ describe("the scheduler", () => {
     expect(kept[1]).toBe(kept[0]);
     expect(kept[2]).not.toBe(kept[0]);
     expect(kept[3]).not.toBe(kept[0]);
+    expect(kept[4]).not.toBe(kept[0]);
     expect(perJob[1]).not.toBe(perJob[0]);
     expect(sourced[2]).toBe(sourced[0]);
     expect(fixed[3]).toBe(fixed[0]);
+    expect(fixed[4]).toBe(fixed[0]);
   });
   it("gives a job with the longest id it can hold a short TMPDIR of its own, mode 0700 and removed after it, so a Chromium singleton socket under it stays under 100 bytes, within Linux's 108-byte and macOS's 104-byte socket paths, sweeps one a crash left behind when its worker starts, and the controls that put it in the job directory and skip the sweep go past 100 bytes and leave the stray", async ({
     expect,
