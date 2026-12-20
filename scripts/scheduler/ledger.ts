@@ -708,7 +708,7 @@ export class Ledger {
   } {
     const rows = this.db
       .prepare(
-        `SELECT json_extract(spec, '$.label') AS label, json_extract(spec, '$.memory') AS memory, state, peak, ${isPlanted("fit-given") ? "given" : "COALESCE(used, given)"} AS given FROM jobs WHERE worker = ? AND json_extract(spec, '$.class') = 'gate' AND json_extract(spec, '$.label') NOT LIKE 'rerun%' ORDER BY id DESC LIMIT 2000`,
+        `SELECT json_extract(spec, '$.label') AS label, json_extract(spec, '$.memory') AS memory, state, peak, ${isPlanted("fit-given") ? "given" : "COALESCE(used, given)"} AS given FROM jobs WHERE worker = ? AND json_extract(spec, '$.class') = 'gate' AND json_extract(spec, '$.label') NOT LIKE 'rerun%'${isPlanted("canary-gate-part") ? "" : " AND json_extract(spec, '$.canary') IS NOT 1"} ORDER BY id DESC LIMIT 2000`,
       )
       .all(name) as Array<{
       label: string;
