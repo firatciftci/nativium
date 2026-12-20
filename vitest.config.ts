@@ -19,6 +19,7 @@ export default defineConfig({
       "scripts/test-chromium.ts",
       "packages/cli/test/frameworks/release.ts",
       "scripts/test-empty-run.ts",
+      "scripts/test-plant-seen.ts",
     ],
     setupFiles: [
       "scripts/test-watchdog.ts",

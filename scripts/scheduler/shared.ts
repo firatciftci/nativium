@@ -1,6 +1,6 @@
 import type { ParseArgsConfig } from "node:util";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -70,8 +70,18 @@ export function digestOf(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+export const INHERITED_PLANT = "inherited-control-run";
+export const PLANT_SEEN = "NATIVIUM_SCHEDULER_PLANT_SEEN";
+
 export function isPlanted(name: string): boolean {
-  return (process.env.NATIVIUM_SCHEDULER_PLANT ?? "").split(",").includes(name);
+  const plants = new Set(
+    (process.env.NATIVIUM_SCHEDULER_PLANT ?? "").split(","),
+  );
+  const isOn = plants.has(name);
+  const seen = process.env[PLANT_SEEN];
+  if (isOn && seen != null && plants.has(INHERITED_PLANT))
+    appendFileSync(seen, `${name}\n`);
+  return isOn;
 }
 
 export function settings(): { url: string; token: string } {

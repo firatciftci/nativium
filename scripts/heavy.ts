@@ -17,7 +17,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { adb, adbPath, announceEmulator, avdSerial, devices } from "./adb.ts";
 import { InfraError } from "./infra.ts";
-import { heavyCapacity } from "./scheduler/shared.ts";
+import { heavyCapacity, isPlanted } from "./scheduler/shared.ts";
 import {
   cloneName,
   cloneSimulator,
@@ -79,10 +79,7 @@ const queue = path.join(holders, "queue");
 const journalFile = path.join(holders, "journal");
 const scheduled = process.env.NATIVIUM_SCHEDULER_CLASS ?? "";
 const isScheduled =
-  process.env.NATIVIUM_SCHEDULER_ADMITTED === "1" &&
-  !(process.env.NATIVIUM_SCHEDULER_PLANT ?? "")
-    .split(",")
-    .includes("heavy-queue");
+  process.env.NATIVIUM_SCHEDULER_ADMITTED === "1" && !isPlanted("heavy-queue");
 const JOURNAL_BYTES = 1024 * 1024;
 const remote = readRemote();
 const capacity = heavyCapacity();
