@@ -618,6 +618,38 @@ it("sees no ambient variable", () => {
   },
 );
 
+it(
+  "reruns every file when NATIVIUM_JOB_ENV, the scheduler's hash of how it sets up a job, changes, and reuses them while it stays the same",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const ran = (jobEnv: string) => {
+      const { status, output } = cache(root, store, {
+        FIXTURE_FLAG: "on",
+        NATIVIUM_JOB_ENV: jobEnv,
+      });
+      expect(status, output).toBe(0);
+      return (
+        JSON.parse(
+          readFileSync(
+            path.join(root, ".nativium/test-cache/last-run.json"),
+            "utf8",
+          ),
+        ) as { ran: Array<string> }
+      ).ran;
+    };
+    const all = ran("before").toSorted((left, right) =>
+      left.localeCompare(right),
+    );
+    const again = ran("before");
+    expect(again.length).toBeLessThan(all.length);
+    expect(
+      ran("after").toSorted((left, right) => left.localeCompare(right)),
+    ).toEqual(all);
+  },
+);
+
 it("never reuses a file whose run left no trace", { timeout: 120_000 }, () => {
   const root = project();
   const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));

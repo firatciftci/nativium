@@ -9,6 +9,7 @@
     "JAVA_HOME",
     "LANG",
     "LC_ALL",
+    "NATIVIUM_JOB_ENV",
     "NATIVIUM_SEED",
     "NODE",
     "NODE_ENV",
