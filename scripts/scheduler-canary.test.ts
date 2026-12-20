@@ -4,9 +4,12 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
+import type { Scheduler } from "./scheduler-fixture.ts";
 import {
   cluster,
   CREDENTIAL,
+  didHappen,
+  fakeDevices,
   guarded,
   here,
   within,
@@ -25,12 +28,41 @@ const DEPLOY = [
   'await converge([target("coordinator", () => backupLedger(state)), target("w1", () => {})], "new");',
 ].join(" ");
 
+function offered(quarantined: Record<string, string>): {
+  name: string;
+  host: string;
+  online: boolean;
+  slots: number;
+  dims: Record<string, string>;
+  devices: Record<string, unknown>;
+  quarantined: Record<string, string>;
+} {
+  return {
+    name: "w1",
+    host: "w1-host",
+    online: true,
+    slots: 3,
+    dims: {},
+    devices: { "sn-android": { platform: "android", count: 1 } },
+    quarantined,
+  };
+}
+
 async function deployed(
   plant: string,
-  fault: "worker" | "migration",
+  fault: "worker" | "migration" | "device",
 ): Promise<{ exit: number | null; said: string; hosts: string; ran: boolean }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1");
+  await scheduler.worker(
+    "w1",
+    fault === "device"
+      ? {
+          devices: "sn-android=android:1",
+          env: fakeDevices(scheduler.root).env,
+        }
+      : {},
+  );
+  if (fault === "migration") await scheduler.run(["--", "true"]).done;
   const dir = path.join(scheduler.root, "hosts");
   mkdirSync(dir);
   for (const name of ["coordinator", "w1"])
@@ -70,9 +102,7 @@ async function deployed(
       if (fault === "migration")
         await restarted(() => {
           const db = new DatabaseSync(path.join(state, "ledger.db"));
-          db.exec(
-            "INSERT INTO jobs (spec, state, attempt, submitted) VALUES ('not json', 'queued', 0, 0)",
-          );
+          db.exec("UPDATE jobs SET spec = 'not json' WHERE id = 1");
           db.close();
         });
     },
@@ -81,6 +111,7 @@ async function deployed(
     },
     "w1-apply": async () => {
       if (fault === "worker") writeFileSync(disk, "0 1000000");
+      else if (fault === "device") await holdDevice(scheduler);
     },
     "w1-restore": async () => {
       writeFileSync(disk, free);
@@ -112,6 +143,49 @@ async function deployed(
     hosts,
     ran: job.output().includes("ran\n"),
   };
+}
+
+async function holdDevice(scheduler: Scheduler): Promise<void> {
+  const headers = {
+    authorization: `Bearer ${scheduler.env.NATIVIUM_SCHEDULER_TOKEN}`,
+  };
+  const submitted = await fetch(
+    `${scheduler.env.NATIVIUM_SCHEDULER_URL}/jobs`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        class: "device",
+        label: "held device",
+        devices: ["sn-android"],
+        command: ["sleep", "60"],
+        memory: 50,
+        limit: 1200,
+        wait: 60,
+        canary: true,
+        credential: CREDENTIAL,
+      }),
+    },
+  );
+  const { id } = (await submitted.json()) as { id: number };
+  void (async () => {
+    for (;;) {
+      try {
+        const response = await fetch(
+          `${scheduler.env.NATIVIUM_SCHEDULER_URL}/jobs/${id}/log?offset=0`,
+          { headers },
+        );
+        await response.text();
+        if (response.headers.has("x-exit")) return;
+      } catch {
+        return;
+      }
+    }
+  })();
+  await didHappen(
+    () => /^job \d+ running device held device /m.test(scheduler.status()),
+    30_000,
+  );
 }
 
 async function canaryInside(
@@ -192,21 +266,64 @@ describe("the scheduler", () => {
     expect(unlogged.output).not.toContain("ran as job");
   }, 60_000);
 
-  it("rolls a deploy back on every host when a canary job can't run on a worker of the new bundle, naming the canary, and the control without the rollback leaves the bundle", async ({
+  it("rolls a deploy back on every host when a canary job can't run on a worker of the new bundle, naming the canary and what it waited on, and the controls without the rollback leaves the bundle and that names the drain hides the cause", async ({
     expect,
   }) => {
-    const [kept, planted] = await Promise.all([
+    const [kept, planted, unnamed] = await Promise.all([
       deployed("", "worker"),
       deployed("no-rollback", "worker"),
+      deployed("canary-drain-reason", "worker"),
     ]);
     expect(kept.exit, kept.said).not.toBe(0);
     expect(kept.said).toMatch(
-      /deploy of new rolled back to the previous bundle and ledger on coordinator, w1: the canary failed: w1-host \w+ \(job \d+\) didn't end within/,
+      /deploy of new rolled back to the previous bundle and ledger on coordinator, w1: the canary failed: w1-host \w+ \(job \d+\) didn't start within 300 s, waiting on .*w1-host: 0\.0 GB of disk is free/,
     );
     expect(kept.hosts).toBe("coordinator=old w1=old");
     expect(kept.ran).toBe(true);
     expect(planted.hosts).toBe("coordinator=new w1=new");
+    expect(unnamed.said).toContain(
+      "waiting on the scheduler is draining for a deploy",
+    );
   }, 180_000);
+
+  it("rolls a deploy back when a device canary can't lease a device its host offered healthy before the switch, naming the lease it waited on, and the control that excuses every device canary keeps the new bundle", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      deployed("", "device"),
+      deployed("device-canary-excused", "device"),
+    ]);
+    expect(kept.exit).not.toBe(0);
+    expect(kept.said).toMatch(
+      /rolled back to the previous bundle and ledger on coordinator, w1: the canary failed: w1-host device on sn-android \(job \d+\) didn't start within 300 s, waiting on .*w1-host: device sn-android is leased by job \d+ \(device held device/,
+    );
+    expect(kept.hosts).toBe("coordinator=old w1=old");
+    expect(planted.exit, planted.said).toBe(0);
+    expect(planted.said).toMatch(
+      /deploy canary: w1-host device on sn-android \(job \d+\) didn't start within 300 s, waiting on .*; planted, so it doesn't count against the deploy/,
+    );
+    expect(planted.hosts).toBe("coordinator=new w1=new");
+  }, 180_000);
+
+  it("excuses a device canary only for a device its host had down or didn't offer before the switch", async ({
+    expect,
+  }) => {
+    const { downBefore } = await import("./scheduler/install.ts");
+    expect(downBefore([offered({})], "w1", "sn-android")).toBeNull();
+    expect(
+      downBefore(
+        [offered({ "sn-android": "adb: offline" })],
+        "w1",
+        "sn-android",
+      ),
+    ).toBe("sn-android was quarantined before the switch: adb: offline");
+    expect(downBefore([offered({})], "w1", "sn-android-2")).toBe(
+      "w1 didn't offer sn-android-2 before the switch",
+    );
+    expect(downBefore([], "w1", "sn-android")).toBe(
+      "w1 was offline before the switch",
+    );
+  });
 
   it("rolls a deploy back, restoring the ledger it backed up, when its migration breaks status, and the control without the rollback leaves status broken", async ({
     expect,

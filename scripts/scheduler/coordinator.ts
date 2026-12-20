@@ -905,7 +905,7 @@ function why(
   live: Array<Job>,
   now: number,
 ): string {
-  if (isDraining())
+  if (isDraining() && (job.canary !== true || isPlanted("canary-drain-reason")))
     return "the scheduler is draining for a deploy, which starts no job until the jobs running now end";
   const reserved = reservedUntil(job, workers, live, now);
   return reserved == null

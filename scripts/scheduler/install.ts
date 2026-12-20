@@ -278,12 +278,106 @@ export function backupLedger(state: string): void {
   }
 }
 
+function columnsOf(
+  db: DatabaseSync,
+  table: string,
+  skipped: Array<string> = [],
+): string {
+  const names = (key: string): Array<string> =>
+    (
+      db.prepare(`PRAGMA ${key}.table_info(${table})`).all() as Array<{
+        name: string;
+      }>
+    ).map(({ name }) => name);
+  const kept = new Set(names("current"));
+  return names("main")
+    .filter((name) => kept.has(name) && !skipped.includes(name))
+    .map((name) => `"${name}"`)
+    .join(", ");
+}
+
+function carryOver(file: string, current: string): void {
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare("ATTACH DATABASE ? AS current").run(current);
+    const jobs = columnsOf(db, "jobs");
+    const runs = columnsOf(db, "jobs", ["id", "spec"]);
+    const chunks = columnsOf(db, "chunks");
+    const heads = columnsOf(db, "heads");
+    const carried = "(SELECT id FROM carried)";
+    const statements = [
+      "BEGIN IMMEDIATE",
+      "CREATE TEMP TABLE carried AS SELECT later.id FROM current.jobs AS later LEFT JOIN main.jobs AS kept ON kept.id = later.id WHERE kept.id IS NULL OR later.state IS NOT kept.state OR later.attempt IS NOT kept.attempt OR later.size IS NOT kept.size OR later.ended IS NOT kept.ended OR later.worker IS NOT kept.worker",
+      [
+        "UPDATE main.jobs SET (",
+        runs,
+        ") = (SELECT ",
+        runs,
+        " FROM current.jobs AS later WHERE later.id = main.jobs.id) WHERE id IN ",
+        carried,
+      ].join(""),
+      [
+        "INSERT INTO main.jobs (",
+        jobs,
+        ") SELECT ",
+        jobs,
+        " FROM current.jobs WHERE id IN ",
+        carried,
+        " AND id NOT IN (SELECT id FROM main.jobs)",
+      ].join(""),
+      ["DELETE FROM main.chunks WHERE job IN ", carried].join(""),
+      [
+        "INSERT INTO main.chunks (",
+        chunks,
+        ") SELECT ",
+        chunks,
+        " FROM current.chunks WHERE job IN ",
+        carried,
+      ].join(""),
+      [
+        "INSERT OR IGNORE INTO main.heads (",
+        heads,
+        ") SELECT ",
+        heads,
+        " FROM current.heads",
+      ].join(""),
+      "DROP TABLE carried",
+      "COMMIT",
+    ];
+    try {
+      db.exec(statements.join(";\n"));
+    } catch (error) {
+      if (db.isTransaction) db.exec("ROLLBACK");
+      process.stderr.write(
+        `the rollback carried no job over from ${current}: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+    }
+  } finally {
+    db.close();
+  }
+}
+
 export function restoreLedger(state: string): void {
   const file = path.join(state, "ledger.db");
-  if (!existsSync(`${file}.before-deploy`)) return;
+  const backup = `${file}.before-deploy`;
+  if (!existsSync(backup)) return;
+  const rolledBack = `${file}.rolled-back`;
+  const isCurrent = existsSync(file) && !isPlanted("restore-as-is");
+  if (isCurrent) {
+    rmSync(rolledBack, { force: true });
+    const db = new DatabaseSync(file);
+    try {
+      db.prepare("VACUUM INTO ?").run(rolledBack);
+    } finally {
+      db.close();
+    }
+  }
   for (const suffix of ["-wal", "-shm"])
     rmSync(`${file}${suffix}`, { force: true });
-  cpSync(`${file}.before-deploy`, file);
+  cpSync(backup, file);
+  if (!isCurrent) return;
+  carryOver(file, rolledBack);
+  if (isPlanted("rolled-back-ledger-dropped")) rmSync(rolledBack);
 }
 
 type Worked = {
@@ -318,10 +412,63 @@ function credential(): string {
   return secret(GATE_CREDENTIAL);
 }
 
+const CANARY_LIMIT = 60;
+
+async function canaryState(
+  id: number,
+): Promise<{ state: string; why: string | null; started: number | null }> {
+  const jobs = (await listed()) as Array<Job & { why?: string | null }>;
+  const job = jobs.find((listedJob) => listedJob.id === id);
+  return {
+    state: job?.state ?? "gone",
+    why: job?.why ?? null,
+    started: job?.started ?? null,
+  };
+}
+
+export function downBefore(
+  before: Array<Worked>,
+  worker: string,
+  device: string | undefined,
+): string | null {
+  if (device == null) return null;
+  if (isPlanted("device-canary-excused")) return "planted";
+  const was = before.find(({ name }) => name === worker);
+  if (was == null) return `${worker} was offline before the switch`;
+  if (was.devices[device] == null)
+    return `${worker} didn't offer ${device} before the switch`;
+  const reason = was.quarantined[device];
+  return reason == null
+    ? null
+    : `${device} was quarantined before the switch: ${reason}`;
+}
+
+async function stalled(
+  name: string,
+  id: number,
+  excuse: string | null,
+  queuedUntil: number,
+): Promise<string | null | undefined> {
+  const { state, why, started } = await canaryState(id);
+  const now = Date.now();
+  if (state === "queued" && now > queuedUntil) {
+    const waiting = `didn't start within ${CANARY_WAIT / seconds(1)} s, waiting on ${why ?? "an unknown reason"}`;
+    if (excuse == null) return `${name} (job ${id}) ${waiting}`;
+    console.warn(
+      `deploy canary: ${name} (job ${id}) ${waiting}; ${excuse}, so it doesn't count against the deploy`,
+    );
+    return null;
+  }
+  if (started != null && now - started > seconds(CANARY_LIMIT) + LIMIT_GRACE)
+    return `${name} (job ${id}) started ${Math.round((now - started) / seconds(1))} s ago and didn't end within its ${CANARY_LIMIT} s run limit`;
+  return undefined;
+}
+
 async function canaryRun(
   worker: Worked,
   klass: string,
   devices: Array<string>,
+  before: Array<Worked> = [],
 ): Promise<string | null> {
   const name = `${worker.host} ${klass}${devices.length > 0 ? ` on ${devices.join(", ")}` : ""}`;
   const submitted = await call("/jobs", {
@@ -332,7 +479,7 @@ async function canaryRun(
       devices,
       command: ["true"],
       memory: 50,
-      limit: 60,
+      limit: CANARY_LIMIT,
       wait: CANARY_WAIT / seconds(1),
       canary: true,
       credential: credential(),
@@ -343,8 +490,8 @@ async function canaryRun(
   if (!submitted.ok) return `${name}: refused (${answer.slice(0, 200)})`;
   const { id } = JSON.parse(answer) as { id: number };
   let log = "";
-  const deadline = Date.now() + CANARY_WAIT;
-  while (Date.now() < deadline) {
+  const queuedUntil = Date.now() + CANARY_WAIT;
+  for (;;) {
     const response = await call(
       `/jobs/${id}/log?offset=${Buffer.byteLength(log)}`,
       { timeout: seconds(60) },
@@ -358,9 +505,15 @@ async function canaryRun(
     }
     if (exit != null)
       return `${name} (job ${id}) exited ${exit}: ${log.trim().split("\n").at(-1) ?? ""}`;
+    const verdict = await stalled(
+      name,
+      id,
+      downBefore(before, worker.name, devices[0]),
+      queuedUntil,
+    );
+    if (verdict !== undefined) return verdict;
     await delay(seconds(1) / 4);
   }
-  return `${name} (job ${id}) didn't end within ${CANARY_WAIT / seconds(1)} s`;
 }
 
 function statusFailure(error: unknown): string {
@@ -396,7 +549,10 @@ async function returned(
   return workers.filter(({ name }) => expected.includes(name));
 }
 
-export async function canary(expected: Array<string>): Promise<Array<string>> {
+export async function canary(
+  expected: Array<string>,
+  before: Array<Worked> = [],
+): Promise<Array<string>> {
   if (isPlanted("no-canary")) return [];
   const workers = await returned(expected);
   if (typeof workers === "string") return [workers];
@@ -425,7 +581,8 @@ export async function canary(expected: Array<string>): Promise<Array<string>> {
     const device = Object.keys(worker.devices).find(
       (name) => worker.quarantined[name] == null,
     );
-    if (device != null) runs.push(canaryRun(worker, "device", [device]));
+    if (device != null)
+      runs.push(canaryRun(worker, "device", [device], before));
   }
   const results = await Promise.all(runs);
   return results.filter((failed): failed is string => failed != null);
@@ -733,12 +890,15 @@ async function applyAll(
 
 async function problemOf(
   targets: Array<Target>,
-  expected: Array<string>,
+  online: Array<Worked>,
 ): Promise<string | null> {
   const wrong = targets.filter((target) => target.read() !== target.wanted);
   if (wrong.length > 0)
     return `it didn't verify: ${wrong.map((target) => `${target.name} reads ${target.read() || "nothing"}, not ${target.wanted}`).join("; ")}`;
-  const failed = await canary(expected);
+  const failed = await canary(
+    online.map(({ name }) => name),
+    online,
+  );
   return failed.length > 0 ? `the canary failed: ${failed.join("; ")}` : null;
 }
 
@@ -755,14 +915,13 @@ export async function converge(
   }
   for (const target of stale) target.stage();
   const online = await workersOnline();
-  const expected = online.map(({ name }) => name);
   await drain();
   const applied: Array<Target> = [];
   let problem: string | null = null;
   try {
     try {
       await applyAll(stale, applied);
-      problem = await problemOf(targets, expected);
+      problem = await problemOf(targets, online);
     } catch (error) {
       problem = `applying it failed: ${error instanceof Error ? error.message : String(error)}`;
     }

@@ -341,6 +341,10 @@ async function chunk(
   const response = await call(`/jobs/${id}/log?offset=${offset}`, {
     timeout: seconds(40),
   });
+  if (response.status === 404 && !isPlanted("gone-job-retried"))
+    return infra(
+      `job ${id} is gone from the scheduler coordinator's ledger, as when a deploy rolls the ledger back to before the job was submitted; submit it again`,
+    );
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const exit = response.headers.get("x-exit");
   return {
