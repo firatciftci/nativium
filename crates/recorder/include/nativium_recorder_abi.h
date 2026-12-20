@@ -24,6 +24,9 @@ void sn_recorder_free_bytes(uint8_t *bytes, size_t length);
 uint32_t sn_recorder_level(uint32_t id);
 char *sn_recorder_error(uint32_t id);
 void sn_recorder_release(uint32_t id);
+void sn_recorder_adopt(uint32_t id, uint32_t owner);
+void sn_recorder_release_owner(uint32_t owner);
+uint32_t sn_recorder_live(void);
 
 char *sn_recorder_capabilities(void);
 void sn_recorder_set_platform(const char *capabilities);

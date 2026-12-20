@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { a11yFlows, a11yPages, a11yTables, appFlows } from "#oracle/a11y-pages";
 import { APP_FOLDERS } from "./app-folders.ts";
 import { AREAS, globsOf } from "./areas.ts";
@@ -30,6 +32,7 @@ const LAYER = [
   "scripts/test-trace.ts",
   "scripts/device-suites.ts",
   "scripts/heavy.ts",
+  "scripts/scheduler/shared.ts",
   "scripts/infra.ts",
   "scripts/toolchain.ts",
   "scripts/simctl.ts",
@@ -44,13 +47,21 @@ const ENGINE = [
   "crates/crypto",
   "crates/gl",
   "crates/gpu",
+  "crates/layer",
+  "crates/audio",
+  "crates/recorder",
+  "crates/webp",
+  "crates/wasm",
+  "crates/webrtc",
   "crates/node",
   "vendor/resvg",
   "vendor/taffy",
+  "vendor/wasmtime",
   "hosts/ios",
   "hosts/android",
   "packages/core",
   "packages/cli",
+  "packages/create",
   "packages/vite",
   "tools/oracle",
 ];
@@ -63,7 +74,70 @@ const ENGINE_FILES = [
   "scripts/binding.ts",
   "scripts/build-node.ts",
   "scripts/expectations.ts",
+  "scripts/build-codecs.ts",
+  "scripts/packaged.ts",
+  "scripts/webrtc/build.ts",
+  "scripts/webrtc/unit.ts",
+  "scripts/licenses.ts",
+  "scripts/licenses/**",
+  "scripts/gn-licenses.ts",
+  "LICENSE",
+  "AGENTS.md",
+  "CLAUDE.md",
 ];
+
+const root = path.resolve(import.meta.dirname, "..");
+
+type Manifest = {
+  name?: string;
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+};
+
+function manifestOf(folder: string): Manifest {
+  const file = path.join(root, folder, "package.json");
+  return existsSync(file)
+    ? (JSON.parse(readFileSync(file, "utf8")) as Manifest)
+    : {};
+}
+
+const WORKSPACE = new Map(
+  Object.keys(AREAS)
+    .filter((area) => area.startsWith("packages/"))
+    .map((area) => [manifestOf(area).name ?? "", area]),
+);
+
+export function appAreas(folder: string): Array<string> {
+  const found = new Set([folder]);
+  const pending = [folder];
+  while (pending.length > 0) {
+    const { dependencies = {}, devDependencies = {} } = manifestOf(
+      pending.pop() ?? "",
+    );
+    const declared = Object.entries({ ...dependencies, ...devDependencies });
+    for (const [name, version] of declared) {
+      const dependency = WORKSPACE.get(name);
+      if (
+        dependency == null ||
+        found.has(dependency) ||
+        !version.startsWith("workspace:")
+      )
+        continue;
+      found.add(dependency);
+      pending.push(dependency);
+    }
+  }
+  return [...found];
+}
+
+const ROOT_AREAS = appAreas(".").filter((area) => area !== ".");
+
+function appReads(folder: string): Array<string> {
+  return [
+    ...appAreas(folder).map((area) => `${area}/**`),
+    ...(folder === "apps/examples" ? ["documentation/docs/*/examples/**"] : []),
+  ];
+}
 
 function under(folder: string): Array<string> {
   return Object.keys(AREAS).filter((area) => area.startsWith(`${folder}/`));
@@ -87,13 +161,15 @@ export const SUITES: Record<string, Suite> = {
         "scripts/app-folders.ts",
         "scripts/apps-device.ts",
         "scripts/packed-app.ts",
+        "scripts/pack-sources.ts",
+        "scripts/try-packages.ts",
       ],
     },
     env: [],
     units: Object.fromEntries(
       Object.entries(APP_FOLDERS).map(([name, folder]) => [
         name,
-        [`${folder}/**`],
+        appReads(folder),
       ]),
     ),
     covers: [
@@ -115,7 +191,7 @@ export const SUITES: Record<string, Suite> = {
       "the accessibility tree of the a11y pages, tables, and flows matches Safari on iOS and Chrome on Android",
     platforms: ["ios", "android"],
     reads: {
-      areas: [...ENGINE, "frameworks/lit", "apps/lab"],
+      areas: [...ENGINE, "frameworks/lit", ...appAreas("apps/lab")],
       files: ["scripts/a11y-*.ts", "scripts/device-a11y.ts"],
     },
     env: [],
@@ -144,7 +220,7 @@ export const SUITES: Record<string, Suite> = {
     units: Object.fromEntries(
       Object.entries(appFlows).map(([name, flow]) => [
         name,
-        [`${flow.app}/**`],
+        appReads(flow.app),
       ]),
     ),
     covers: A11Y_COVERS,
@@ -156,7 +232,7 @@ export const SUITES: Record<string, Suite> = {
     guards: "the lab's paint pages draw the same pixels as the reference",
     platforms: ["ios", "android"],
     reads: {
-      areas: [...ENGINE, "apps/lab"],
+      areas: [...ENGINE, ...appAreas("apps/lab")],
       files: ["scripts/device-paint.ts"],
     },
     env: [],
@@ -173,8 +249,8 @@ export const SUITES: Record<string, Suite> = {
       "text selection highlights and handles match Chromium on the lab's selection pages",
     platforms: ["ios", "android"],
     reads: {
-      areas: [...ENGINE, "apps/lab"],
-      files: ["scripts/device-selection.ts"],
+      areas: [...ENGINE, ...appAreas("apps/lab")],
+      files: ["scripts/device-selection.ts", "scripts/text-structure.ts"],
     },
     env: [],
     covers: [
@@ -190,8 +266,8 @@ export const SUITES: Record<string, Suite> = {
       "line breaks, baselines, and boxes of the lab's text blocks match Safari and Chrome",
     platforms: ["ios", "android"],
     reads: {
-      areas: [...ENGINE, "apps/lab"],
-      files: ["scripts/device-text.ts"],
+      areas: [...ENGINE, ...appAreas("apps/lab")],
+      files: ["scripts/device-text.ts", "scripts/text-structure.ts"],
     },
     env: ["SN_CHROMIUM_APK"],
     covers: [
@@ -207,8 +283,12 @@ export const SUITES: Record<string, Suite> = {
       "@nativium/ui controls match hand-written native twins in tree and pixels",
     platforms: ["ios", "android"],
     reads: {
-      areas: [...ENGINE, "packages/ui", "tools/twins", "apps/lab"],
-      files: ["scripts/ui-twins.ts"],
+      areas: [...ENGINE, "tools/twins", ...appAreas("apps/lab")],
+      files: [
+        "scripts/ui-twins.ts",
+        "scripts/a11y-actions.ts",
+        "scripts/a11y-snapshot.ts",
+      ],
     },
     env: ["NATIVIUM_DISPLAY"],
     covers: ["packages/ui/**"],
@@ -221,7 +301,7 @@ export const SUITES: Record<string, Suite> = {
       "WebAssembly packages run in the dev app and a release build, isolated and not",
     platforms: ["ios", "android"],
     reads: {
-      areas: [...ENGINE, "crates/wasm", "vendor/wasmtime", "apps/counter"],
+      areas: [...ENGINE, ...appAreas("apps/counter")],
       files: ["scripts/wasm-device.ts"],
     },
     env: [],
@@ -240,7 +320,7 @@ export const SUITES: Record<string, Suite> = {
       "a data channel and a media track connect between the device and Chromium",
     platforms: ["ios", "android"],
     reads: {
-      areas: [...ENGINE, "crates/webrtc", "apps/lab"],
+      areas: [...ENGINE, ...appAreas("apps/lab")],
       files: ["scripts/webrtc/**"],
     },
     env: ["SN_WPT_ONLY"],
@@ -260,7 +340,7 @@ export const SUITES: Record<string, Suite> = {
       "two windows of one app keep their own state and both connect by name",
     platforms: ["ios", "android"],
     reads: {
-      areas: [...ENGINE, "apps/counter"],
+      areas: [...ENGINE, ...appAreas("apps/counter")],
       files: ["scripts/windows-device.ts"],
     },
     env: [],
@@ -276,7 +356,7 @@ export function readsOf(name: string, unit?: string): Array<string> {
   const suite = SUITES[name];
   if (suite == null) throw new Error(`unknown suite ${name}`);
   return [
-    ...globsOf(suite.reads.areas),
+    ...globsOf([...suite.reads.areas, ...ROOT_AREAS]),
     ...LAYER,
     ...ENGINE_FILES,
     ...suite.reads.files,

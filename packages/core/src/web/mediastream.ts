@@ -22,6 +22,8 @@ export type TrackHost = {
   clone: (track: number) => number;
   stop: (track: number) => void;
   release: (track: number) => void;
+  adopt: (track: number) => void;
+  live: () => number;
   setEnabled: (track: number, isEnabled: boolean) => void;
   state: (track: number) => number;
   kind: (track: number) => number;
@@ -312,6 +314,7 @@ export class MediaStreamTrack extends EventTarget {
       );
     super();
     const host = tracks();
+    host.adopt(id);
     const state = host.state(id);
     const slot: TrackSlot = {
       id,

@@ -212,6 +212,21 @@ pub extern "C" fn sn_audio_release(id: u32) {
     crate::release(id);
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_audio_adopt(id: u32, owner: u32) {
+    crate::adopt(id, owner);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_audio_release_owner(owner: u32) {
+    crate::release_owner(owner);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_audio_live() -> u32 {
+    crate::live()
+}
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_audio_set_android_context(vm: *mut c_void, context: *mut c_void) {

@@ -995,6 +995,12 @@ uint32_t sn_canvas_capture(double frame_rate);
 
 bool sn_canvas_capture_push(uint32_t source, uint32_t canvas, int64_t timestamp_us);
 
+void sn_track_adopt(uint32_t track, uint32_t owner);
+
+void sn_tracks_release_owner(uint32_t owner);
+
+uint32_t sn_tracks_live(void);
+
 const SnMediaTracks *sn_media_tracks(void);
 
 uint32_t sn_fake_capture(uint32_t kind,

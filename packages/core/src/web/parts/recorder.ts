@@ -27,6 +27,7 @@ export type RecorderHost = {
   level: (id: number) => number;
   error: (id: number) => string;
   release: (id: number) => void;
+  live: () => number;
   capabilities: () => string;
 };
 

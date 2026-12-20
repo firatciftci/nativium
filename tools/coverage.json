@@ -20,7 +20,7 @@
   "crates/gl": ["cargo", "headless"],
   "crates/gpu": ["cargo", "headless"],
   "crates/gpu-node": ["cargo"],
-  "crates/layer": ["cargo"],
+  "crates/layer": ["cargo", "headless"],
   "crates/node": ["cargo", "headless", "oracle"],
   "crates/recorder": ["cargo", "headless", "oracle"],
   "crates/wasm": ["cargo", "device wasm", "headless", "oracle"],

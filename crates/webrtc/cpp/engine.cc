@@ -351,9 +351,14 @@ uint32_t attach(SnWebRTCWake wake, void *context) {
   return channel;
 }
 
+void releaseRuntime(uint32_t runtime);
+
 void detach(uint32_t channel) {
-  std::lock_guard<std::mutex> lock(queuesMutex);
-  queues.erase(channel);
+  {
+    std::lock_guard<std::mutex> lock(queuesMutex);
+    queues.erase(channel);
+  }
+  releaseRuntime(channel);
 }
 
 void post(uint32_t channel, Writer &writer) {
@@ -908,6 +913,27 @@ class Engine {
     closed_[id] = std::move(closed);
   }
 
+  void releaseRuntime(uint32_t runtime) {
+    std::vector<std::shared_ptr<Peer>> peers;
+    std::vector<std::shared_ptr<Channel>> channels;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      std::erase_if(peers_, [&](auto &entry) {
+        if (entry.second->runtime != runtime) return false;
+        peers.push_back(std::move(entry.second));
+        return true;
+      });
+      std::erase_if(channels_, [&](auto &entry) {
+        if (entry.second->observer->runtime() != runtime) return false;
+        channels.push_back(std::move(entry.second));
+        return true;
+      });
+      std::erase_if(closed_, [&](const auto &entry) { return entry.second.runtime == runtime; });
+    }
+    channels.clear();
+    for (const std::shared_ptr<Peer> &peer : peers) peer->pc->Close();
+  }
+
   std::optional<ClosedPeer> closedPeer(uint32_t id) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto found = closed_.find(id);
@@ -1152,6 +1178,7 @@ struct ScriptTransform {
   uint32_t id = 0;
   std::mutex lock;
   uint32_t runtime = 0;
+  uint32_t owner = 0;
   webrtc::scoped_refptr<Relay> relay;
   bool isVideoReceiver = false;
   bool wasVideoReceiver = false;
@@ -1163,6 +1190,7 @@ constexpr size_t kEarlyFrames = 60;
 
 struct FrameSlot {
   std::mutex lock;
+  uint32_t runtime = 0;
   std::unique_ptr<webrtc::TransformableFrameInterface> frame;
   webrtc::scoped_refptr<Relay> relay;
   bool isVideo = false;
@@ -1186,8 +1214,9 @@ std::shared_ptr<ScriptTransform> scriptTransform(uint32_t id) {
 }
 
 uint32_t keepFrame(std::unique_ptr<webrtc::TransformableFrameInterface> frame, webrtc::scoped_refptr<Relay> relay,
-                   bool isVideo) {
+                   bool isVideo, uint32_t runtime) {
   auto slot = std::make_shared<FrameSlot>();
+  slot->runtime = runtime;
   slot->frame = std::move(frame);
   slot->relay = std::move(relay);
   slot->isVideo = isVideo;
@@ -1291,7 +1320,7 @@ class Relay : public webrtc::FrameTransformerInterface {
     Writer writer;
     writer.number(kFrame).number(transform.id);
     webrtc::TransformableFrameInterface &kept = *frame;
-    uint32_t handle = keepFrame(std::move(frame), webrtc::scoped_refptr<Relay>(this), isVideo_);
+    uint32_t handle = keepFrame(std::move(frame), webrtc::scoped_refptr<Relay>(this), isVideo_, transform.runtime);
     writer.number(handle).flag(isVideo_);
     writeFrame(writer, kept, isVideo_);
     target->push(writer);
@@ -1636,9 +1665,10 @@ double rtpOp(Peer &peer, uint32_t op, Reader &reader, void *out, size_t size) {
   return 1;
 }
 
-double createTransform() {
+double createTransform(Reader &reader) {
   auto transform = std::make_shared<ScriptTransform>();
   transform->id = nextHandle++;
+  transform->owner = static_cast<uint32_t>(reader.number());
   std::lock_guard<std::mutex> lock(framesMutex);
   transforms[transform->id] = transform;
   return transform->id;
@@ -1649,6 +1679,7 @@ double bindTransform(Reader &reader) {
   if (transform == nullptr) return 0;
   std::lock_guard<std::mutex> lock(transform->lock);
   transform->runtime = static_cast<uint32_t>(reader.number());
+  transform->owner = transform->runtime;
   if (transform->relay != nullptr)
     for (auto &frame : transform->early) transform->relay->dispatch(*transform, std::move(frame));
   transform->early.clear();
@@ -1820,7 +1851,7 @@ double cloneFrame(Reader &reader) {
   }
   if (clone == nullptr) return 0;
   if (hasTimestamp) clone->SetRTPTimestamp(timestamp);
-  return keepFrame(std::move(clone), nullptr, slot->isVideo);
+  return keepFrame(std::move(clone), nullptr, slot->isVideo, slot->runtime);
 }
 
 double transferChannel(Reader &reader, void *out, size_t size) {
@@ -1835,6 +1866,25 @@ double transferChannel(Reader &reader, void *out, size_t size) {
   if (runtime != 0 && channel->channel->state() != webrtc::DataChannelInterface::kConnecting)
     channel->observer->OnStateChange();
   return 1;
+}
+
+void releaseRuntime(uint32_t runtime) {
+  std::vector<std::shared_ptr<FrameSlot>> slots;
+  std::vector<std::shared_ptr<ScriptTransform>> bound;
+  {
+    std::lock_guard<std::mutex> lock(framesMutex);
+    std::erase_if(frames, [&](auto &entry) {
+      if (entry.second->runtime != runtime) return false;
+      slots.push_back(std::move(entry.second));
+      return true;
+    });
+    std::erase_if(transforms, [&](auto &entry) {
+      if (entry.second->owner != runtime) return false;
+      bound.push_back(std::move(entry.second));
+      return true;
+    });
+  }
+  if (instance != nullptr) instance->releaseRuntime(runtime);
 }
 
 void releaseFrame(uint32_t handle) {
@@ -2253,7 +2303,7 @@ double generateCertificate(Reader &reader) {
 
 double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data, size_t length) {
   switch (op) {
-    case kCreateTransform: return createTransform();
+    case kCreateTransform: return createTransform(reader);
     case kBindTransform: return bindTransform(reader);
     case kWriteFrame: return writeFrameBack(reader, data, length);
     case kCloneFrame: return cloneFrame(reader);

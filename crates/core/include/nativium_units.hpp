@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <jsi/jsi.h>
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -35,6 +36,24 @@ inline void setUnitWindow(uint32_t canvas, void *window) {
     if (set != nullptr) set(canvas, window);
   }
 }
+
+class RuntimeOwner {
+ public:
+  explicit RuntimeOwner(void (*release)(uint32_t)) : id(next()), release_(release) {}
+  RuntimeOwner(const RuntimeOwner &) = delete;
+  RuntimeOwner &operator=(const RuntimeOwner &) = delete;
+  ~RuntimeOwner() { release_(id); }
+
+  const uint32_t id;
+
+ private:
+  static uint32_t next() {
+    static std::atomic<uint32_t> counter{0};
+    return ++counter;
+  }
+
+  void (*release_)(uint32_t);
+};
 
 using UnitTask = void (*)(void *runtime, void *data);
 using UnitPost = void (*)(void *context, UnitTask task, void *data);

@@ -265,8 +265,9 @@ it("splits the apps suite across the devices it's given, one app per unit, so ea
   expect(new Set(shards.flat())).toEqual(
     new Set(Object.keys(SUITES.apps?.units ?? {})),
   );
-  expect(SUITES.apps?.units?.feed).toEqual(["apps/feed/**"]);
-  expect(SUITES.apps?.units?.angular).toEqual(["frameworks/angular/**"]);
+  expect(SUITES.apps?.units?.feed?.[0]).toBe("apps/feed/**");
+  expect(SUITES.apps?.units?.feed).toContain("packages/push/**");
+  expect(SUITES.apps?.units?.angular?.[0]).toBe("frameworks/angular/**");
 });
 
 it("stops waiting soon after the device reports an uncaught error, instead of the whole wait", async () => {

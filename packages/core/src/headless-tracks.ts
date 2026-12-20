@@ -24,6 +24,8 @@ export const trackBinding = binding as {
   trackClone: (track: number) => number;
   trackStop: (track: number) => void;
   trackRelease: (track: number) => void;
+  trackAdopt: (track: number) => void;
+  tracksLive: () => number;
   trackSetEnabled: (track: number, isEnabled: boolean) => void;
   trackState: (track: number) => number;
   trackKind: (track: number) => number;
@@ -55,6 +57,8 @@ export const headlessTracks: TrackHost = {
   clone: trackBinding.trackClone,
   stop: trackBinding.trackStop,
   release: trackBinding.trackRelease,
+  adopt: trackBinding.trackAdopt,
+  live: trackBinding.tracksLive,
   setEnabled: trackBinding.trackSetEnabled,
   state: trackBinding.trackState,
   kind: trackBinding.trackKind,

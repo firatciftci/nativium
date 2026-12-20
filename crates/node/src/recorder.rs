@@ -8,7 +8,11 @@ use napi_derive::napi;
 type Args = FnArgs<(u32, f64)>;
 
 #[napi]
-pub fn recorder_create(config: String, callback: Function<Args, ()>) -> Result<u32> {
+pub fn recorder_create(
+    env: napi::Env,
+    config: String,
+    callback: Function<Args, ()>,
+) -> Result<u32> {
     nativium_recorder::set_tracks(
         nativium_core::tracks::sn_media_tracks().cast::<nativium_recorder::SnMediaTracks>(),
     );
@@ -17,7 +21,7 @@ pub fn recorder_create(config: String, callback: Function<Args, ()>) -> Result<u
         .callee_handled::<false>()
         .weak::<true>()
         .build()?;
-    nativium_recorder::create(
+    let id = nativium_recorder::create(
         &config,
         Arc::new(move |kind, value| {
             tsfn.call(
@@ -26,7 +30,14 @@ pub fn recorder_create(config: String, callback: Function<Args, ()>) -> Result<u
             );
         }),
     )
-    .map_err(|message| Error::new(Status::GenericFailure, message))
+    .map_err(|message| Error::new(Status::GenericFailure, message))?;
+    nativium_recorder::adopt(id, crate::owner(&env)?);
+    Ok(id)
+}
+
+#[napi]
+pub fn recorder_live() -> u32 {
+    nativium_recorder::live()
 }
 
 #[napi]

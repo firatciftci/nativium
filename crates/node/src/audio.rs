@@ -33,19 +33,37 @@ fn events(callback: Function<Args, ()>) -> Result<Events> {
     }))
 }
 
+fn adopt(env: &napi::Env, id: u32) -> Result<u32> {
+    nativium_audio::adopt(id, crate::owner(env)?);
+    Ok(id)
+}
+
 #[napi]
-pub fn audio_context(options: String, callback: Function<Args, ()>) -> Result<u32> {
-    nativium_audio::context(&options, events(callback)?).map_err(failed)
+pub fn audio_context(env: napi::Env, options: String, callback: Function<Args, ()>) -> Result<u32> {
+    adopt(
+        &env,
+        nativium_audio::context(&options, events(callback)?).map_err(failed)?,
+    )
 }
 
 #[napi]
 pub fn audio_offline(
+    env: napi::Env,
     channels: u32,
     length: u32,
     sample_rate: f64,
     callback: Function<Args, ()>,
 ) -> Result<u32> {
-    nativium_audio::offline(channels, length, sample_rate as f32, events(callback)?).map_err(failed)
+    adopt(
+        &env,
+        nativium_audio::offline(channels, length, sample_rate as f32, events(callback)?)
+            .map_err(failed)?,
+    )
+}
+
+#[napi]
+pub fn audio_live() -> u32 {
+    nativium_audio::live()
 }
 
 #[napi]

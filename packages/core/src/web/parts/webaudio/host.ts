@@ -34,6 +34,7 @@ export type AudioHost = {
   decode: (context: number, request: number, bytes: Uint8Array) => void;
   attach: (id: number, events: AudioEvents | null) => void;
   release: (id: number) => void;
+  live: () => number;
 };
 
 export const ENDED = 1;

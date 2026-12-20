@@ -544,7 +544,7 @@ export class RTCRtpScriptTransform {
         list.push(item);
       }
     }
-    const id = webrtcWire().call(OP.createTransform);
+    const id = webrtcWire().number(webrtcChannel()).call(OP.createTransform);
     workerTransform.post(worker, [id, options], prefix, list);
     transformSlots.set(this, { id, isUsed: false });
   }

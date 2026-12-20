@@ -26,6 +26,9 @@ void sn_audio_decode(uint32_t context, uint32_t request, const uint8_t *bytes, s
 void sn_audio_set_tracks(const void *tracks);
 void sn_audio_attach(uint32_t id, SnAudioSink sink, char **error);
 void sn_audio_release(uint32_t id);
+void sn_audio_adopt(uint32_t id, uint32_t owner);
+void sn_audio_release_owner(uint32_t owner);
+uint32_t sn_audio_live(void);
 
 #ifdef __cplusplus
 }

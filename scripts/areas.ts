@@ -63,6 +63,7 @@ export function isCovered(file: string, globs: Array<string>): boolean {
   return globs.some(
     (glob) =>
       path.matchesGlob(file, glob) ||
-      (glob.endsWith("/**") && file === glob.slice(0, -3)),
+      (glob.endsWith("/**") &&
+        (file === glob.slice(0, -3) || file.startsWith(glob.slice(0, -2)))),
   );
 }

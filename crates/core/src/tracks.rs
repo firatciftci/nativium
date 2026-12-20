@@ -108,6 +108,7 @@ struct Source {
 
 struct Track {
     source: u32,
+    owner: u32,
     enabled: bool,
     ended: bool,
     sinks: Vec<(u32, SnTrackSink)>,
@@ -305,6 +306,7 @@ pub extern "C" fn sn_track_create(source: u32) -> u32 {
         id,
         Track {
             source,
+            owner: 0,
             enabled: true,
             ended,
             sinks: Vec::new(),
@@ -531,6 +533,32 @@ pub extern "C" fn sn_canvas_capture_push(source: u32, canvas: u32, timestamp_us:
     };
     unsafe { sn_source_push_video(source, &frame) };
     true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_track_adopt(track: u32, owner: u32) {
+    if let Some(found) = registry().tracks.get_mut(&track) {
+        found.owner = owner;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_tracks_release_owner(owner: u32) {
+    let owned: Vec<u32> = registry()
+        .tracks
+        .iter()
+        .filter(|(_, track)| track.owner == owner)
+        .map(|(id, _)| *id)
+        .collect();
+    for track in owned {
+        sn_track_release(track);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_tracks_live() -> u32 {
+    let registry = registry();
+    (registry.sources.len() + registry.tracks.len()) as u32
 }
 
 pub static TRACKS: SnMediaTracks = SnMediaTracks {

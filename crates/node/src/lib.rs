@@ -9,9 +9,37 @@ use napi_derive::napi;
 use nativium_core::ports;
 use nativium_core::style::{Env, Profile, supports_declaration};
 use nativium_core::text::Ahem;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 #[cfg(not(windows))]
 pub mod v8;
+
+fn owners() -> MutexGuard<'static, HashMap<usize, u32>> {
+    static OWNERS: OnceLock<Mutex<HashMap<usize, u32>>> = OnceLock::new();
+    OWNERS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(crate) fn owner(env: &napi::Env) -> Result<u32> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let key = env.raw() as usize;
+    if let Some(owner) = owners().get(&key).copied() {
+        return Ok(owner);
+    }
+    let owner = NEXT.fetch_add(1, Ordering::Relaxed) + 1;
+    owners().insert(key, owner);
+    env.add_env_cleanup_hook((key, owner), |(key, owner)| {
+        owners().remove(&key);
+        nativium_recorder::release_owner(owner);
+        nativium_audio::release_owner(owner);
+        nativium_core::tracks::sn_tracks_release_owner(owner);
+    })?;
+    Ok(owner)
+}
 
 #[napi(object)]
 pub struct RenderNode {
@@ -1384,6 +1412,17 @@ pub mod tracks {
     #[napi]
     pub fn track_release(track: u32) {
         core::sn_track_release(track);
+    }
+
+    #[napi]
+    pub fn track_adopt(env: napi::Env, track: u32) -> Result<()> {
+        core::sn_track_adopt(track, crate::owner(&env)?);
+        Ok(())
+    }
+
+    #[napi]
+    pub fn tracks_live() -> u32 {
+        core::sn_tracks_live()
     }
 
     #[napi]

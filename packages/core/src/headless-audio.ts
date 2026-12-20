@@ -27,6 +27,7 @@ type Binding = {
   audioDecode: (context: number, request: number, bytes: Uint8Array) => void;
   audioAttach: (id: number, events: AudioEvents | null) => void;
   audioRelease: (id: number) => void;
+  audioLive: () => number;
 };
 
 const native = binding as Binding;
@@ -45,5 +46,6 @@ export function headlessAudio(): AudioHost | null {
     decode: native.audioDecode,
     attach: native.audioAttach,
     release: native.audioRelease,
+    live: native.audioLive,
   };
 }

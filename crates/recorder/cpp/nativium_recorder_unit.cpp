@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -187,7 +188,8 @@ extern "C" __attribute__((visibility("default"))) void sn_unit_set_tracks(const 
 extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *runtime, void *result) {
   jsi::Runtime &rt = *static_cast<jsi::Runtime *>(runtime);
   jsi::Object host(rt);
-  define(rt, host, "create", 2, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
+  auto owner = std::make_shared<nativium::RuntimeOwner>(&sn_recorder_release_owner);
+  define(rt, host, "create", 2, [owner](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
     std::string config = utf8(rt, args, count, 0);
     if (count < 2 || !args[1].isObject() || !args[1].getObject(rt).isFunction(rt))
       throw jsi::JSError(rt, "expected a recorder event callback");
@@ -199,6 +201,7 @@ extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *run
       sn_recorder_free_error(error);
       throw jsi::JSError(rt, message);
     }
+    sn_recorder_adopt(id, owner->id);
     return static_cast<double>(id);
   });
   unary(rt, host, "pause", &sn_recorder_pause);
@@ -206,6 +209,9 @@ extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *run
   unary(rt, host, "flush", &sn_recorder_flush);
   unary(rt, host, "stop", &sn_recorder_stop);
   unary(rt, host, "release", &sn_recorder_release);
+  define(rt, host, "live", 0, [](jsi::Runtime &, const jsi::Value *, size_t) -> jsi::Value {
+    return static_cast<double>(sn_recorder_live());
+  });
   define(rt, host, "take", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
     size_t length = 0;
     uint8_t *bytes = sn_recorder_take(whole(args, count, 0), &length);

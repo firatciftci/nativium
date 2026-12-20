@@ -11,6 +11,7 @@ const native = binding as {
   recorderLevel: RecorderHost["level"];
   recorderError: RecorderHost["error"];
   recorderRelease: RecorderHost["release"];
+  recorderLive: RecorderHost["live"];
   recorderCapabilities: RecorderHost["capabilities"];
 };
 
@@ -27,6 +28,7 @@ export function headlessRecorder(): RecorderHost | null {
     level: native.recorderLevel,
     error: native.recorderError,
     release: native.recorderRelease,
+    live: native.recorderLive,
     capabilities: native.recorderCapabilities,
   };
 }

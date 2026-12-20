@@ -158,6 +158,7 @@ struct Registry {
     next: u32,
     objects: HashMap<u32, Object>,
     suspended: HashSet<u32>,
+    owners: HashMap<u32, u32>,
 }
 
 impl Registry {
@@ -165,6 +166,14 @@ impl Registry {
         self.next += 1;
         self.objects.insert(self.next, object);
         self.next
+    }
+
+    fn insert_from(&mut self, parent: u32, object: Object) -> u32 {
+        let id = self.insert(object);
+        if let Some(owner) = self.owners.get(&parent).copied() {
+            self.owners.insert(id, owner);
+        }
+        id
     }
 }
 
@@ -831,7 +840,7 @@ pub fn offline(
         watch_state(&context, id, &events);
         let complete = Arc::clone(&events);
         context.set_oncomplete(move |event| {
-            let buffer = registry().insert(Object::Buffer(event.rendered_buffer));
+            let buffer = registry().insert_from(id, Object::Buffer(event.rendered_buffer));
             complete(Event {
                 target: id,
                 kind: COMPLETE,
@@ -853,7 +862,7 @@ pub fn create(context: u32, kind: &str, options: &str) -> Result<u32, String> {
                 length: number(&options, "length", 1.) as usize,
                 sample_rate: number(&options, "sampleRate", 44100.) as f32,
             });
-            return Ok(registry.insert(Object::Buffer(buffer)));
+            return Ok(registry.insert_from(context, Object::Buffer(buffer)));
         }
         let Some(Object::Context(found, events)) = registry.objects.get(&context) else {
             return Err(missing(context));
@@ -887,7 +896,7 @@ pub fn create(context: u32, kind: &str, options: &str) -> Result<u32, String> {
             }
             other => other,
         };
-        Ok(registry.insert(object))
+        Ok(registry.insert_from(context, object))
     })
 }
 
@@ -1218,7 +1227,7 @@ pub fn call(id: u32, method: &str, args: &[f64]) -> Result<f64, String> {
                 _ => None,
             }
             .ok_or_else(|| format!("no audio param {name}"))?;
-            return Ok(f64::from(registry.insert(Object::Param(param))));
+            return Ok(f64::from(registry.insert_from(id, Object::Param(param))));
         }
         let Registry { objects, .. } = &mut *registry;
         match objects.get(&id) {
@@ -1339,7 +1348,7 @@ pub fn decode(context: u32, request: u32, bytes: Vec<u8>) -> Result<(), String> 
             .flatten();
             let event = match decoded {
                 Some(buffer) => {
-                    let id = registry().insert(Object::Buffer(buffer));
+                    let id = registry().insert_from(context, Object::Buffer(buffer));
                     Event {
                         target: context,
                         kind: DECODED,
@@ -1379,12 +1388,59 @@ pub fn decode_pcm(bytes: Vec<u8>, rate: f32) -> Option<(u32, Vec<i16>)> {
     .flatten()
 }
 
+fn dispose(removed: Vec<Object>) {
+    for object in &removed {
+        match object {
+            Object::Node(Node::Worklet(_, exchange)) => exchange.close(),
+            Object::Context(Context::Online(context), _) => context.close_sync(),
+            _ => {}
+        }
+    }
+}
+
 pub fn release(id: u32) {
-    let removed = registry().objects.remove(&id);
+    let removed = {
+        let mut registry = registry();
+        registry.owners.remove(&id);
+        registry.objects.remove(&id)
+    };
     if let Some(Object::Node(Node::Worklet(_, exchange))) = &removed {
         exchange.close();
     }
     drop(removed);
+}
+
+pub fn adopt(id: u32, owner: u32) {
+    let mut registry = registry();
+    if registry.objects.contains_key(&id) {
+        registry.owners.insert(id, owner);
+    }
+}
+
+pub fn release_owner(owner: u32) {
+    let removed = {
+        let mut registry = registry();
+        let owned: Vec<u32> = registry
+            .owners
+            .iter()
+            .filter(|(_, found)| **found == owner)
+            .map(|(id, _)| *id)
+            .collect();
+        let mut removed = Vec::new();
+        for id in owned {
+            registry.owners.remove(&id);
+            registry.suspended.remove(&id);
+            if let Some(object) = registry.objects.remove(&id) {
+                removed.push(object);
+            }
+        }
+        removed
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| dispose(removed)));
+}
+
+pub fn live() -> u32 {
+    registry().objects.len() as u32
 }
 
 fn exchange_of(id: u32) -> Result<Arc<script::Exchange>, String> {

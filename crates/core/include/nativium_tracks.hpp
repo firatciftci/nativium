@@ -75,6 +75,14 @@ inline void installTracks(facebook::jsi::Runtime &rt, facebook::jsi::Object &hos
     table->track_release(id(args, count, 0));
     return jsi::Value::undefined();
   });
+  method("live", 0, [](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
+    return jsi::Value(static_cast<double>(sn_tracks_live()));
+  });
+  method("adopt", 1, [owner = std::make_shared<RuntimeOwner>(&sn_tracks_release_owner), id](jsi::Runtime &, const jsi::Value &, const jsi::Value *args,
+                                                                  size_t count) {
+    sn_track_adopt(id(args, count, 0), owner->id);
+    return jsi::Value::undefined();
+  });
   method("setEnabled", 2, [table, id](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
     table->track_set_enabled(id(args, count, 0), count > 1 && args[1].getBool());
     return jsi::Value::undefined();

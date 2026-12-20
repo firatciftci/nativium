@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -171,18 +172,21 @@ extern "C" __attribute__((visibility("default"))) void sn_unit_set_post(void *ru
 extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *runtime, void *result) {
   jsi::Runtime &rt = *static_cast<jsi::Runtime *>(runtime);
   jsi::Object host(rt);
-  define(rt, host, "context", 2, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
+  auto owner = std::make_shared<nativium::RuntimeOwner>(&sn_audio_release_owner);
+  define(rt, host, "context", 2, [owner](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
     std::string options = utf8(rt, args, count, 0);
     char *error = nullptr;
     uint32_t id = sn_audio_context(options.c_str(), sink(rt, args, count, 1), &error);
     check(rt, error);
+    sn_audio_adopt(id, owner->id);
     return static_cast<double>(id);
   });
-  define(rt, host, "offline", 4, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
+  define(rt, host, "offline", 4, [owner](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
     char *error = nullptr;
     uint32_t id = sn_audio_offline(whole(args, count, 0), whole(args, count, 1),
                                    static_cast<float>(real(args, count, 2)), sink(rt, args, count, 3), &error);
     check(rt, error);
+    sn_audio_adopt(id, owner->id);
     return static_cast<double>(id);
   });
   define(rt, host, "create", 3, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
@@ -246,6 +250,9 @@ extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *run
   define(rt, host, "release", 1, [](jsi::Runtime &, const jsi::Value *args, size_t count) -> jsi::Value {
     sn_audio_release(whole(args, count, 0));
     return jsi::Value::undefined();
+  });
+  define(rt, host, "live", 0, [](jsi::Runtime &, const jsi::Value *, size_t) -> jsi::Value {
+    return static_cast<double>(sn_audio_live());
   });
   *static_cast<jsi::Value *>(result) = std::move(host);
 }

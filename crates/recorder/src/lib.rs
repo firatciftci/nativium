@@ -243,6 +243,7 @@ struct Recorder {
     thread: Option<JoinHandle<()>>,
     sinks: Vec<(u32, u32)>,
     table: &'static SnMediaTracks,
+    owner: u32,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -791,6 +792,7 @@ pub fn create(config_json: &str, events: Events) -> Result<u32, String> {
             thread: Some(thread),
             sinks,
             table,
+            owner: 0,
         },
     );
     Ok(id)
@@ -874,6 +876,25 @@ pub fn error(id: u32) -> String {
     with(id, |recorder| lock(&recorder.shared.error).clone())
         .flatten()
         .unwrap_or_default()
+}
+
+pub fn adopt(id: u32, owner: u32) {
+    with(id, |recorder| recorder.owner = owner);
+}
+
+pub fn release_owner(owner: u32) {
+    let owned: Vec<u32> = recorders()
+        .iter()
+        .filter(|(_, recorder)| recorder.owner == owner)
+        .map(|(id, _)| *id)
+        .collect();
+    for id in owned {
+        release(id);
+    }
+}
+
+pub fn live() -> u32 {
+    recorders().len() as u32
 }
 
 pub fn release(id: u32) {

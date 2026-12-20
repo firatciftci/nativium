@@ -135,6 +135,21 @@ pub extern "C" fn sn_recorder_release(id: u32) {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn sn_recorder_adopt(id: u32, owner: u32) {
+    crate::adopt(id, owner);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_recorder_release_owner(owner: u32) {
+    crate::release_owner(owner);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_recorder_live() -> u32 {
+    crate::live()
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn sn_recorder_capabilities() -> *mut c_char {
     CString::new(crate::capabilities())
         .unwrap_or_default()
