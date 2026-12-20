@@ -185,7 +185,11 @@ function snapshot(): string {
     `scheduler-index-${process.pid}-${Date.now()}`,
   );
   try {
-    execFileSync("cp", [git(["rev-parse", "--git-path", "index"]), index]);
+    execFileSync("cp", [
+      ...(isPlanted("plain-index-copy") ? [] : ["-p"]),
+      git(["rev-parse", "--git-path", "index"]),
+      index,
+    ]);
     git(["add", "-A"], { GIT_INDEX_FILE: index });
     const tree = git(["write-tree"], { GIT_INDEX_FILE: index });
     return git(["commit-tree", tree, "-p", "HEAD", "-m", "scheduler snapshot"]);

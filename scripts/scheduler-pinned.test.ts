@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import { cluster, committedRepo, within } from "./scheduler-fixture.ts";
 
@@ -31,7 +32,36 @@ async function pinnedSeries(plant: string): Promise<Array<string>> {
   return outputs;
 }
 
+async function racySnapshot(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  while (Date.now() % 1000 > 300) await delay(20);
+  const repo = committedRepo(scheduler.root, { file: "first\n" });
+  writeFileSync(path.join(repo, "file"), "third\n");
+  await delay(1200);
+  const run = scheduler.run(["--here", "--", "cat", "file"], { CWD: repo });
+  await within(run.done, 30_000);
+  scheduler.stop();
+  return (
+    run
+      .output()
+      .split("\n")
+      .find((line) => line !== "" && !line.startsWith("scheduler:")) ?? ""
+  );
+}
+
 describe("the scheduler", () => {
+  it("snapshots a file rewritten at the same size in the same second as its index entry, by keeping the copied index's times so git rehashes the racy entry, and the control that copies the index plainly submits the stale content", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      racySnapshot(""),
+      racySnapshot("plain-index-copy"),
+    ]);
+    expect(kept).toBe("third");
+    expect(planted).toBe("first");
+  });
+
   it("runs every job of a series pinned with --commit on that commit's tree, even when the worktree changes between submissions, and the control that snapshots the worktree runs each on the tree of its moment", async ({
     expect,
   }) => {

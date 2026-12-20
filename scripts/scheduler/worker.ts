@@ -296,7 +296,7 @@ function treeLines(job: Job): Array<string> {
         `[ "$tree" = ${job.tree} ] || infra "the checkout on ${host} has tree $tree, not the requested ${job.tree}"`,
       ];
   return [
-    'index=$(mktemp) && cp "$(git rev-parse --git-path index)" "$index" && tree=$(GIT_INDEX_FILE=$index git add -A && GIT_INDEX_FILE=$index git write-tree) && rm -f "$index"',
+    `index=$(mktemp) && cp ${isPlanted("plain-index-copy") ? "" : "-p "}"$(git rev-parse --git-path index)" "$index" && tree=$(GIT_INDEX_FILE=$index git add -A && GIT_INDEX_FILE=$index git write-tree) && rm -f "$index"`,
     ...check,
     `echo "scheduler: tested tree $tree on ${host}"`,
   ];
