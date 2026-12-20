@@ -3,6 +3,7 @@ import { describe, it } from "vitest";
 import {
   cluster,
   committedRepo,
+  CREDENTIAL,
   didHappen,
   within,
 } from "./scheduler-fixture.ts";
@@ -49,6 +50,38 @@ async function limited(
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: run.output() };
+}
+
+async function plannedGates(
+  plant: string,
+): Promise<Array<{ exit: number | null; output: string }>> {
+  const scheduler = await cluster(plant, { scale: 0.01 });
+  await scheduler.worker("w1");
+  const gate = (plan: number, sleep: number) =>
+    scheduler.run(
+      [
+        "--class",
+        "gate",
+        "--mem",
+        "100",
+        "--label",
+        `planned ${plan}`,
+        "--",
+        "sh",
+        "-c",
+        `printf 'workers=4\nplan=[${plan}]\n' >> "$NATIVIUM_JOB_REPORT"; sleep ${sleep}; echo finished`,
+      ],
+      { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+    );
+  const runs = [gate(1_300_000, 9.5), gate(10_000, 1)];
+  const exits = await Promise.all(
+    runs.map(async ({ done }) => within(done, 30_000)),
+  );
+  scheduler.stop();
+  return runs.map((run, index) => ({
+    exit: exits[index] ?? null,
+    output: run.output(),
+  }));
 }
 
 async function coldRuns(plant: string): Promise<Array<string>> {
@@ -128,6 +161,26 @@ async function throughDrain(
 }
 
 describe("the scheduler", () => {
+  it("raises a gate job's run limit once, when its plan appears, to 1.5 times the planned makespan past its steps, never below the class's limit and at most 1800 s, so a part planned for 1300 s runs past 900 s while a warm plan keeps the class's limit, and the control that keeps the class's limit stops the long part", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      plannedGates(""),
+      plannedGates("gate-limit-default"),
+    ]);
+    const [long, warm] = kept;
+    expect(long?.exit, long?.output).toBe(0);
+    expect(long?.output).toMatch(
+      /planned 1300 s of tests after \d+ s of steps, so its run limit rises from 900 s to 1800 s/,
+    );
+    expect(long?.output).toContain("finished");
+    expect(warm?.exit, warm?.output).toBe(0);
+    expect(warm?.output).not.toContain("run limit rises");
+    expect(planted[0]?.exit).toBe(75);
+    expect(planted[0]?.output).toContain("timed out after 900 s");
+    expect(planted[1]?.exit).toBe(0);
+  }, 60_000);
+
   it("ends a wait past its bound as an infrastructure failure that names what holds the host when no reservation extends it, and the control without the bound waits on", async ({
     expect,
   }) => {

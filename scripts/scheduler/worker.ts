@@ -21,6 +21,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { makespan } from "#scripts/fast-plan";
 import type { Phone } from "./devices.ts";
 import type { Kill } from "./kills.ts";
 import type { Dispatched, Job } from "./ledger.ts";
@@ -81,6 +82,7 @@ type Local = {
   recovered: number;
   commit: string | null;
   services?: Record<string, string | null>;
+  isPlanned?: boolean;
 };
 
 const home = os.homedir();
@@ -1217,7 +1219,37 @@ function append(local: Local, text: string): void {
   writeFileSync(path.join(local.dir, "log"), text, { flag: "a" });
 }
 
+const PLANNED_CAP = 1800;
+
+function raiseForPlan(local: Local): void {
+  if (
+    local.label !== "gate" ||
+    local.isPlanned === true ||
+    isPlanted("gate-limit-default")
+  )
+    return;
+  const plan = plannedDurations(local);
+  if (plan == null) return;
+  local.isPlanned = true;
+  if (plan.some((ms) => !(typeof ms === "number" && Number.isFinite(ms))))
+    return;
+  const ran = Math.ceil((Date.now() - local.started) / seconds(1));
+  const planned = Math.ceil(makespan(plan, usedWorkers(local) ?? 1) / 1000);
+  const limit = Math.max(
+    local.limit,
+    Math.min(PLANNED_CAP, ran + Math.ceil(1.5 * planned)),
+  );
+  if (limit > local.limit)
+    append(
+      local,
+      `scheduler: job ${local.id} planned ${planned} s of tests after ${ran} s of steps, so its run limit rises from ${local.limit} s to ${limit} s (1.5 times its plan past its steps, at most ${PLANNED_CAP} s)\n`,
+    );
+  local.limit = limit;
+  writeFileSync(path.join(local.dir, "local.json"), JSON.stringify(local));
+}
+
 function enforceLimit(local: Local): void {
+  raiseForPlan(local);
   if (
     local.isStopping ||
     isPlanted("run-limit") ||
