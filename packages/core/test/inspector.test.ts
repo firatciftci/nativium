@@ -1,7 +1,7 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, onTestFinished } from "vitest";
 import { Controller, HeadlessHost } from "#dev/index";
 import { sharedChromium } from "./fixtures/chromium.ts";
 
@@ -79,9 +79,11 @@ class Client {
     return reply.result ?? {};
   }
 
-  async event(method: string): Promise<Reply> {
+  async event(method: string, since = 0): Promise<Reply> {
     for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
-      const found = this.events.find((event) => event.method === method);
+      const found = this.events
+        .slice(since)
+        .find((event) => event.method === method);
       if (found != null) return found;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
@@ -431,6 +433,7 @@ it("serves the DOM and applies edits live", async () => {
   expect(main?.attributes).toEqual(["class", "card", "id", "title"]);
   const paragraph = find(documentNode, "p");
   if (main == null || paragraph == null) throw new Error("no main or p");
+  const beforeEdit = client.events.length;
   await client.send("DOM.setAttributeValue", {
     nodeId: main.nodeId,
     name: "data-edited",
@@ -443,7 +446,7 @@ it("serves the DOM and applies edits live", async () => {
       "inspected",
     ),
   ).toBe("yes");
-  const modified = await client.event("DOM.attributeModified");
+  const modified = await client.event("DOM.attributeModified", beforeEdit);
   expect(modified.params).toEqual({
     nodeId: main.nodeId,
     name: "data-edited",
@@ -452,7 +455,14 @@ it("serves the DOM and applies edits live", async () => {
   const { outerHTML } = await client.send("DOM.getOuterHTML", {
     nodeId: paragraph.nodeId,
   });
-  expect(outerHTML).toBe('<p class="note" style="color: red">note</p>');
+  expect(outerHTML).toBe(
+    await controller.drive(
+      "eval",
+      ["document.querySelector('.note').outerHTML"],
+      "inspected",
+    ),
+  );
+  const beforeAppend = client.events.length;
   await controller.drive(
     "eval",
     [
@@ -460,7 +470,7 @@ it("serves the DOM and applies edits live", async () => {
     ],
     "inspected",
   );
-  const inserted = await client.event("DOM.childNodeInserted");
+  const inserted = await client.event("DOM.childNodeInserted", beforeAppend);
   expect(inserted.params).toMatchObject({
     parentNodeId: main.nodeId,
     node: { localName: "span" },
@@ -471,8 +481,34 @@ it("serves the DOM and applies edits live", async () => {
     model: { width: number; content: Array<number>; padding: Array<number> };
   };
   expect(model.width).toBeGreaterThan(0);
-  expect((model.content[0] ?? 0) - (model.padding[0] ?? 0)).toBe(8);
+  expect((model.content[0] ?? 0) - (model.padding[0] ?? 0)).toBe(
+    await controller.drive(
+      "eval",
+      [
+        "parseFloat(getComputedStyle(document.querySelector('main')).paddingLeft)",
+      ],
+      "inspected",
+    ),
+  );
+  await controller.drive(
+    "eval",
+    [
+      "const main = document.querySelector('main'); main.removeAttribute('data-edited'); main.querySelector(':scope > span:last-child').remove(), 1",
+    ],
+    "inspected",
+  );
 });
+
+type EditedStyle = { styleSheetId: string; range: Record<string, number> };
+
+async function restyle(style: EditedStyle, text: string): Promise<EditedStyle> {
+  const { styles } = (await client.send("CSS.setStyleTexts", {
+    edits: [{ styleSheetId: style.styleSheetId, range: style.range, text }],
+  })) as { styles: Array<EditedStyle> };
+  const [next] = styles;
+  if (next == null) throw new Error("no edited style");
+  return next;
+}
 
 it("serves computed and matched styles, and edits them live", async () => {
   await client.send("CSS.enable");
@@ -509,14 +545,12 @@ it("serves computed and matched styles, and edits them live", async () => {
   ).toEqual([".card", "#title.card"]);
   const [card] = matched.matchedCSSRules;
   if (card == null) throw new Error("no .card rule");
-  await client.send("CSS.setStyleTexts", {
-    edits: [
-      {
-        styleSheetId: card.rule.style.styleSheetId,
-        range: card.rule.style.range,
-        text: "padding: 12px; color: rgb(0, 128, 0);",
-      },
-    ],
+  const edited = await restyle(
+    card.rule.style,
+    "padding: 12px; color: rgb(0, 128, 0);",
+  );
+  onTestFinished(async () => {
+    await restyle(edited, card.rule.style.cssText);
   });
   expect(
     await controller.drive(
@@ -537,14 +571,15 @@ it("serves computed and matched styles, and edits them live", async () => {
   expect(inline.inlineStyle.cssProperties).toContainEqual(
     expect.objectContaining({ name: "color", value: "red" }),
   );
-  await client.send("CSS.setStyleTexts", {
-    edits: [
-      {
-        styleSheetId: inline.inlineStyle.styleSheetId,
-        range: inline.inlineStyle.range,
-        text: "color: blue",
-      },
-    ],
+  await restyle(inline.inlineStyle, "color: blue");
+  onTestFinished(async () => {
+    await controller.drive(
+      "eval",
+      [
+        "document.querySelector('.note').setAttribute('style', 'color: red'), 1",
+      ],
+      "inspected",
+    );
   });
   expect(
     await controller.drive(

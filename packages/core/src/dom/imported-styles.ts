@@ -1,5 +1,11 @@
 import { connection } from "#connection";
-import { afterConnect, document, SNElement } from "#renderer";
+import {
+  afterConnect,
+  document,
+  readAttribute,
+  slots,
+  SNElement,
+} from "#renderer";
 import { nonceOf } from "./csp.ts";
 import { provideSheet } from "./stylesheet.ts";
 
@@ -24,8 +30,8 @@ function cspNonce(): string {
   for (const element of document.head.children)
     if (
       element instanceof SNElement &&
-      element.localName === "meta" &&
-      element.getAttribute("property") === "csp-nonce"
+      slots(element).tag === "meta" &&
+      readAttribute(element, "property") === "csp-nonce"
     )
       return nonceOf(element);
   return "";

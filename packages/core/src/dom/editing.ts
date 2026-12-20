@@ -12,13 +12,18 @@ import {
   endOf,
   fillEmpty,
   fireInput,
+  firstChildOf,
   hasContent,
   indexOf,
   insertAt,
   isText,
+  lastChildOf,
   LEAVES,
   lift,
+  nextSiblingOf,
   page,
+  parentNodeOf,
+  previousSiblingOf,
   selected,
   selectedTexts,
   selectTexts,
@@ -51,7 +56,7 @@ function leavesOf(host: Element): Array<ChildNode> {
 function leafBefore(host: Element, caret: Range): ChildNode | null {
   let found: ChildNode | null = null;
   for (const leaf of leavesOf(host)) {
-    const parent = leaf.parentNode;
+    const parent = parentNodeOf(leaf);
     if (parent == null) continue;
     if (caret.comparePoint(parent, indexOf(leaf) + 1) <= 0) found = leaf;
   }
@@ -60,7 +65,7 @@ function leafBefore(host: Element, caret: Range): ChildNode | null {
 
 function leafAfter(host: Element, caret: Range): ChildNode | null {
   for (const leaf of leavesOf(host)) {
-    const parent = leaf.parentNode;
+    const parent = parentNodeOf(leaf);
     if (parent != null && caret.comparePoint(parent, indexOf(leaf)) >= 0)
       return leaf;
   }
@@ -72,7 +77,7 @@ function runFrom(start: ChildNode | null): Array<ChildNode> {
   for (
     let at = start;
     at != null && !BLOCKS.has(tagOf(at));
-    at = at.nextSibling
+    at = nextSiblingOf(at)
   )
     run.push(at);
   return run;
@@ -80,7 +85,12 @@ function runFrom(start: ChildNode | null): Array<ChildNode> {
 
 function hostChildOf(node: Node, host: Element): ChildNode {
   let at: Node = node;
-  while (at.parentNode != null && at.parentNode !== host) at = at.parentNode;
+  for (
+    let parent = parentNodeOf(at);
+    parent != null && parent !== host;
+    parent = parentNodeOf(at)
+  )
+    at = parent;
   return at as ChildNode;
 }
 
@@ -96,7 +106,7 @@ function mergeBlocks(
     second.replaceWith(...moved);
     return;
   }
-  const last = first.lastChild;
+  const last = lastChildOf(first);
   if (tagOf(last) === "br" && moved.some((node) => hasContent(node)))
     last?.remove();
   first.append(...moved);
@@ -109,7 +119,7 @@ export function deleteRange(range: Range, host: Element): Point {
   const point = { node: range.startContainer, offset: range.startOffset };
   range.deleteContents();
   if (startBlock !== endBlock && endBlock.isConnected) {
-    const join = endBlock.firstChild ?? endBlock;
+    const join = firstChildOf(endBlock) ?? endBlock;
     mergeBlocks(startBlock, endBlock, join, host);
   }
   return point;
@@ -153,7 +163,7 @@ export function didDeleteBackward(range: Range, host: Element): boolean {
     collapse(leaf, leaf.data.length);
     return true;
   }
-  const parent = leaf.parentNode;
+  const parent = parentNodeOf(leaf);
   const at = indexOf(leaf);
   leaf.remove();
   if (parent != null) collapse(parent, at);
@@ -201,10 +211,10 @@ function placeholderOf(node: Node, host: Element): ChildNode | null {
 
 function isEdge(text: Text, host: Element, isForward: boolean): boolean {
   for (let at: Node = text; at !== host;) {
-    const sibling = isForward ? at.nextSibling : at.previousSibling;
+    const sibling = isForward ? nextSiblingOf(at) : previousSiblingOf(at);
     if (sibling != null)
       return tagOf(sibling) === "br" || BLOCKS.has(tagOf(sibling));
-    const parent = at.parentNode;
+    const parent = parentNodeOf(at);
     if (parent == null || BLOCKS.has(tagOf(parent))) return true;
     at = parent;
   }
@@ -280,12 +290,15 @@ function breakLine(range: Range, host: Element): void {
   if (next == null || blockOf(next, host) !== block) {
     const extra = page().createElement("br");
     br.after(extra);
-    const parent = extra.parentNode;
+    const parent = parentNodeOf(extra);
     if (parent != null) collapse(parent, indexOf(extra));
     return;
   }
   if (isText(next)) collapse(next, 0);
-  else if (next.parentNode != null) collapse(next.parentNode, indexOf(next));
+  else {
+    const parent = parentNodeOf(next);
+    if (parent != null) collapse(parent, indexOf(next));
+  }
 }
 
 function leafAfterNode(node: Node, host: Element): Node | null {
@@ -297,8 +310,12 @@ function leafAfterNode(node: Node, host: Element): Node | null {
 
 function startOf(block: Node): Point {
   let at = block;
-  while (at.firstChild != null && !LEAVES.has(tagOf(at.firstChild)))
-    at = at.firstChild;
+  for (
+    let child = firstChildOf(at);
+    child != null && !LEAVES.has(tagOf(child));
+    child = firstChildOf(at)
+  )
+    at = child;
   return { node: at, offset: 0 };
 }
 
@@ -354,8 +371,12 @@ function splitParagraph(range: Range, host: Element): void {
 
 function firstOfRun(node: ChildNode): ChildNode {
   let at = node;
-  while (at.previousSibling != null && !BLOCKS.has(tagOf(at.previousSibling)))
-    at = at.previousSibling;
+  for (
+    let previous = previousSiblingOf(at);
+    previous != null && !BLOCKS.has(tagOf(previous));
+    previous = previousSiblingOf(at)
+  )
+    at = previous;
   return at;
 }
 
@@ -378,9 +399,14 @@ export const insertParagraph = carryingTyping(splitParagraph);
 function caretAtEnd(node: Node, host: Element): Point {
   if (isText(node)) return { node, offset: node.data.length };
   let inner: Node = node;
-  while (inner.lastChild != null) inner = inner.lastChild;
+  for (
+    let child = lastChildOf(inner);
+    child != null;
+    child = lastChildOf(inner)
+  )
+    inner = child;
   if (isText(inner)) return { node: inner, offset: inner.data.length };
-  return { node: node.parentNode ?? host, offset: indexOf(node) + 1 };
+  return { node: parentNodeOf(node) ?? host, offset: indexOf(node) + 1 };
 }
 
 const MERGEABLE = new Set(["p", "div"]);
@@ -425,11 +451,11 @@ function closeRun(end: Point): void {
   const start = isText(node) ? node : node.childNodes[offset - 1];
   if (start == null) return;
   let hasRest = isText(node) && offset < node.data.length;
-  for (let at = start.nextSibling; at != null; at = at.nextSibling) {
+  for (let at = nextSiblingOf(start); at != null; at = nextSiblingOf(at)) {
     if (tagOf(at) === "br" || BLOCKS.has(tagOf(at))) return;
     hasRest ||= hasContent(at);
   }
-  if (hasRest) start.parentNode?.append(page().createElement("br"));
+  if (hasRest) parentNodeOf(start)?.append(page().createElement("br"));
 }
 
 function insertFragment(
@@ -444,13 +470,13 @@ function insertFragment(
   insertAt(point, marker);
   marker.replaceWith(...nodes);
   let end = caretAtEnd(last, host);
-  if (isText(last) && isText(last.nextSibling)) {
-    const next = last.nextSibling;
+  const next = nextSiblingOf(last);
+  if (isText(last) && isText(next)) {
     last.appendData(next.data);
     next.remove();
   }
-  if (isText(first) && isText(first.previousSibling)) {
-    const previous = first.previousSibling;
+  const previous = previousSiblingOf(first);
+  if (isText(first) && isText(previous)) {
     const shift = previous.data.length;
     previous.appendData(first.data);
     first.remove();
@@ -485,7 +511,7 @@ function insertHTML(range: Range, host: Element, value: string): void {
 function insertElement(range: Range, host: Element, element: Element): void {
   const point = caretAfterDelete(range, host);
   insertAt(point, element);
-  const parent = element.parentNode;
+  const parent = parentNodeOf(element);
   if (parent != null) collapse(parent, indexOf(element) + 1);
 }
 
@@ -529,7 +555,7 @@ function didCreateLink(range: Range, host: Element, value: string): boolean {
     const element = link(value);
     element.textContent = value;
     insertElement(range, host, element);
-    const text = element.firstChild;
+    const text = firstChildOf(element);
     if (text != null) selected().setBaseAndExtent(text, 0, text, value.length);
   } else {
     const texts = selectedTexts(range, host);

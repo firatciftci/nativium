@@ -67,6 +67,8 @@ afterAll(async () => {
   await server.close();
 });
 
+const chromiumDevices = await page.evaluate(devices);
+
 async function settle(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 50));
 }
@@ -85,7 +87,7 @@ async function framedSource(): Promise<MediaStreamTrack> {
 
 describe("mediaStream against Chromium", () => {
   it("lists and opens fake devices as Chromium does", async () => {
-    expect(await devices()).toEqual(await page.evaluate(devices));
+    expect(await devices()).toEqual(chromiumDevices);
   });
 
   it("captures a canvas as Chromium does", async () => {

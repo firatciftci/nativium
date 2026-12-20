@@ -1,5 +1,21 @@
 import { idl, illegal, newOperatorError, slotted } from "./idl.ts";
 
+export function invokeOn(
+  target: object,
+  name: string,
+  ...args: Array<unknown>
+): unknown {
+  return Reflect.apply(
+    readOn(target, name) as (...values: Array<unknown>) => unknown,
+    target,
+    args,
+  );
+}
+
+export function readOn(target: object, name: string): unknown {
+  return Reflect.get(Reflect.getPrototypeOf(target) ?? target, name, target);
+}
+
 export const EVENT_PARENT = Symbol("eventParent");
 export const EVENT_OWNER = Symbol("eventOwner");
 export const LISTENER_CHANGED = Symbol("listenerChanged");
@@ -537,7 +553,13 @@ function invoke(
   for (const listener of list) {
     if (!isInPhase(listener, phase)) continue;
     if (listener.once)
-      target.removeEventListener(slot.type, listener.callback, listener);
+      invokeOn(
+        target,
+        "removeEventListener",
+        slot.type,
+        listener.callback,
+        listener,
+      );
     slot.isPassive = listener.passive;
     call(listener.callback, owner, event);
     slot.isPassive = false;
@@ -621,8 +643,8 @@ export function setHandler(owner: object, name: string, value: unknown): void {
     !(value instanceof LazyHandler) &&
     (typeof value !== "object" || value == null)
   ) {
-    if (state?.callback != null)
-      target?.removeEventListener(type, state.callback);
+    if (target != null && state?.callback != null)
+      invokeOn(target, "removeEventListener", type, state.callback);
     states.delete(name);
     return;
   }
@@ -635,7 +657,7 @@ export function setHandler(owner: object, name: string, value: unknown): void {
   };
   handlerCallbacks.add(callback);
   states.set(name, { value, callback });
-  target?.addEventListener(type, callback);
+  if (target != null) invokeOn(target, "addEventListener", type, callback);
 }
 
 const handlerGetters = new WeakSet<object>();
@@ -705,7 +727,7 @@ export class EventTarget {
   ): void {
     const target = targetOf(this);
     if (target !== this) {
-      target.addEventListener(type, callback, options);
+      invokeOn(target, "addEventListener", type, callback, options);
       return;
     }
     if (callback == null) return;
@@ -728,7 +750,7 @@ export class EventTarget {
     list.push({ callback, once, capture, passive, isRemoved: false });
     listeners.set(type, list);
     signal?.addEventListener("abort", () => {
-      this.removeEventListener(type, callback, { capture });
+      invokeOn(this, "removeEventListener", type, callback, { capture });
     });
     this[LISTENER_CHANGED](type, callback, capture, true);
   }
@@ -747,7 +769,7 @@ export class EventTarget {
   ): void {
     const target = targetOf(this);
     if (target !== this) {
-      target.removeEventListener(type, callback, options);
+      invokeOn(target, "removeEventListener", type, callback, options);
       return;
     }
     const isCapture =
@@ -770,7 +792,8 @@ export class EventTarget {
 
   dispatchEvent(event: Event): boolean {
     const target = targetOf(this);
-    if (target !== this) return target.dispatchEvent(event);
+    if (target !== this)
+      return invokeOn(target, "dispatchEvent", event) as boolean;
     if (!(event instanceof Event))
       throw new TypeError(
         "Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.",
@@ -1238,7 +1261,8 @@ function offsetOf(slot: MouseData & EventSlot, axis: "x" | "y"): number {
 
 function layerOf(slot: MouseData & EventSlot, axis: "x" | "y"): number {
   let layer: Box | null | undefined = isBox(slot.target) ? slot.target : null;
-  while (layer != null && !isPositioned(layer)) layer = layer.parentElement;
+  while (layer != null && !isPositioned(layer))
+    layer = readOn(layer, "parentElement") as Box | null;
   let position = axis === "x" ? slot.pageX : slot.pageY;
   if (layer != null) {
     const rect = layer.getBoundingClientRect();

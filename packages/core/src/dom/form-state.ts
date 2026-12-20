@@ -6,8 +6,10 @@ import {
   documentNodes,
   SNElement as Element,
   formOwner,
+  hasAttributeOn,
   isConnectedNode,
   isDisabledControl,
+  readAttribute,
   slots,
 } from "#renderer";
 import { FileList, FormData } from "#web/form-data";
@@ -49,19 +51,24 @@ function controls(): Array<SNElement> {
 }
 
 function ownerForState(element: SNElement): SNElement | null {
-  return element.hasAttribute("form") ? null : formOwner(element);
+  return hasAttributeOn(element, "form") ? null : formOwner(element);
 }
 
 function controlType(element: SNElement): string {
   const { tag } = slots(element);
   if (isCustom(element)) return tag;
   if (tag === "select")
-    return element.hasAttribute("multiple") ? "select-multiple" : "select-one";
+    return hasAttributeOn(element, "multiple")
+      ? "select-multiple"
+      : "select-one";
   return tag === "input" ? String(get(element, "type")) : tag;
 }
 
 function isOff(element: SNElement | null): boolean {
-  return element?.getAttribute("autocomplete")?.toLowerCase() === "off";
+  return (
+    element != null &&
+    readAttribute(element, "autocomplete")?.toLowerCase() === "off"
+  );
 }
 
 function shouldSave(element: SNElement): boolean {
@@ -109,16 +116,19 @@ function stateOf(element: SNElement): ControlState {
 }
 
 function formSignature(form: SNElement, all: Array<SNElement>): string {
-  const action = URL.parse(form.getAttribute("action") ?? "", document.baseURI);
+  const action = URL.parse(
+    readAttribute(form, "action") ?? "",
+    document.baseURI,
+  );
   if (action != null) action.search = "";
   const names: Array<string> = [];
   for (const control of all) {
     if (names.length === 2) break;
-    const name = control.getAttribute("name") ?? "";
+    const name = readAttribute(control, "name") ?? "";
     if (name !== "" && !isCustom(control) && ownerForState(control) === form)
       names.push(`${name} `);
   }
-  const prefix = form.hasAttribute("action") ? (action?.href ?? "") : "";
+  const prefix = hasAttributeOn(form, "action") ? (action?.href ?? "") : "";
   return `${prefix} [${names.join("")}]`;
 }
 
@@ -149,7 +159,7 @@ export function saveFormState(): SavedFormState | undefined {
     const list = saved.get(key) ?? [];
     saved.set(key, list);
     list.push([
-      control.getAttribute("name") ?? "",
+      readAttribute(control, "name") ?? "",
       controlType(control),
       stateOf(control),
     ]);
@@ -224,7 +234,7 @@ function restoreAll(saved: SavedFormState): void {
   for (const control of ordered) {
     if (!shouldSave(control)) continue;
     const list = pending.get(keyOf(control)) ?? [];
-    const name = control.getAttribute("name") ?? "";
+    const name = readAttribute(control, "name") ?? "";
     const type = controlType(control);
     const index = list.findIndex(
       (entry) => entry[0] === name && entry[1] === type,
@@ -234,7 +244,7 @@ function restoreAll(saved: SavedFormState): void {
     if (
       state.length === 0 ||
       isDisabledControl(control) ||
-      control.hasAttribute("readonly")
+      hasAttributeOn(control, "readonly")
     )
       continue;
     if (!isDirty(control)) apply(control, state);

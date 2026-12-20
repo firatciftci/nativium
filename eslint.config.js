@@ -335,6 +335,7 @@ export default antfu(
       "packages/core/test/fixtures/svg-probes.ts",
       "packages/core/test/fixtures/method-probes.ts",
       "packages/core/test/fixtures/reflection-probes.ts",
+      "packages/core/test/fixtures/shadowing-probes.ts",
       "packages/core/test/fixtures/url-probes.ts",
       "packages/core/test/fixtures/webrtc-probes.ts",
       "packages/core/test/fixtures/wasm-probes.ts",

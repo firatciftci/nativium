@@ -147,6 +147,7 @@ import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { transformModule } from "./web/module-transform.ts";
 import { part } from "./web/parts.ts";
 import { createIndexedDB } from "./web/parts/indexeddb/indexeddb.ts";
+import { resetRenderTiming } from "./web/rendering.ts";
 import { routeStringTimers } from "./web/scheduling.ts";
 import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
@@ -772,6 +773,8 @@ class Headless {
     forbidMainThreadWait();
     clear();
     resetKeyboard();
+    resetRenderTiming();
+    this.core.requeuePendingImages();
     this.scrollTo(slots(html).nodeId, 0, 0);
     this.stop = start(dom(body));
     this.settle();
@@ -976,7 +979,7 @@ class Headless {
   ): SVGElementTagNameMap[Tag];
   byTag(tag: string): Element {
     for (const element of elements(body))
-      if (element.localName === tag) return dom(element);
+      if (slots(element).tag === tag) return dom(element);
     throw new Error(`no <${tag}> element`);
   }
 

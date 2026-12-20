@@ -1,6 +1,6 @@
 import type { SNElement } from "#renderer";
 import { activeElement, ownerOf } from "#renderer";
-import { dispatch, InputEvent, trust } from "#web/events";
+import { dispatch, InputEvent, readOn, trust } from "#web/events";
 
 export const BLOCKS = new Set(
   "address article aside blockquote dd details dialog div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr li main nav ol p pre section table td th tr ul".split(
@@ -9,6 +9,30 @@ export const BLOCKS = new Set(
 );
 export const LEAVES = new Set(["br", "img", "hr", "input", "textarea"]);
 export type Point = { node: Node; offset: number };
+
+export function parentNodeOf(node: Node): (Node & ParentNode) | null {
+  return readOn(node, "parentNode") as (Node & ParentNode) | null;
+}
+
+export function parentElementOf(node: Node): Element | null {
+  return readOn(node, "parentElement") as Element | null;
+}
+
+export function nextSiblingOf(node: Node): ChildNode | null {
+  return readOn(node, "nextSibling") as ChildNode | null;
+}
+
+export function previousSiblingOf(node: Node): ChildNode | null {
+  return readOn(node, "previousSibling") as ChildNode | null;
+}
+
+export function firstChildOf(node: Node): ChildNode | null {
+  return readOn(node, "firstChild") as ChildNode | null;
+}
+
+export function lastChildOf(node: Node): ChildNode | null {
+  return readOn(node, "lastChild") as ChildNode | null;
+}
 
 export function page(): Document {
   const value: unknown = ownerOf(activeElement());
@@ -40,7 +64,7 @@ export function tagOf(node: Node | null | undefined): string {
 
 export function indexOf(node: Node): number {
   let index = 0;
-  for (let at = node.previousSibling; at != null; at = at.previousSibling)
+  for (let at = previousSiblingOf(node); at != null; at = previousSiblingOf(at))
     index++;
   return index;
 }
@@ -57,9 +81,9 @@ export function collapse(node: Node, offset: number): void {
 
 export function blockOf(node: Node, host: Element): Element {
   for (
-    let at: Node | null = isElement(node) ? node : node.parentNode;
+    let at: Node | null = isElement(node) ? node : parentNodeOf(node);
     at != null && at !== host;
-    at = at.parentNode
+    at = parentNodeOf(at)
   )
     if (BLOCKS.has(tagOf(at)) && tagOf(at) !== "hr") return at as Element;
   return host;
@@ -132,9 +156,9 @@ export function styledBy(
   host: Element,
 ): Element | null {
   for (
-    let at: Node | null = text.parentNode;
+    let at: Node | null = parentNodeOf(text);
     at != null && at !== host;
-    at = at.parentNode
+    at = parentNodeOf(at)
   )
     if (tags.includes(tagOf(at))) return at as Element;
   return null;
@@ -143,13 +167,18 @@ export function styledBy(
 export function lift(node: Node, ancestor: Element): void {
   let current = node as ChildNode;
   for (
-    let parent = current.parentNode;
+    let parent = parentNodeOf(current);
     parent != null;
-    parent = current.parentNode
+    parent = parentNodeOf(current)
   ) {
     if (!isElement(parent)) return;
     const after = parent.cloneNode(false) as Element;
-    while (current.nextSibling != null) after.append(current.nextSibling);
+    for (
+      let next = nextSiblingOf(current);
+      next != null;
+      next = nextSiblingOf(current)
+    )
+      after.append(next);
     parent.after(current);
     if (after.hasChildNodes()) current.after(after);
     if (!parent.hasChildNodes()) parent.remove();

@@ -2,6 +2,7 @@ import type { SNElement } from "#renderer";
 import type { Event } from "#web/events";
 import { nativeHost } from "#connection";
 import { document, onFlush } from "#renderer";
+import { invokeOn } from "#web/events";
 import { setUserAgentHeader } from "#web/fetch";
 import { part } from "#web/parts";
 import Storage from "#web/storage.native";
@@ -418,7 +419,9 @@ function pressed(event: Event): void {
   const y: unknown = Reflect.get(event, "clientY");
   if (typeof y === "number" && event.type === "pointerdown") state.pointerY = y;
   const target = event.target as SNElement | null;
-  const link = target?.closest(LINKS) as Link | null | undefined;
+  const link = (
+    target == null ? null : invokeOn(target, "closest", LINKS)
+  ) as Link | null;
   if (link == null) return;
   for (const eagerness of ["eager", "moderate", "conservative"] as const)
     if (didStart(link, eagerness)) return;

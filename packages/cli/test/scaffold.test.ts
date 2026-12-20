@@ -40,11 +40,16 @@ function run(args: Array<string>): string {
 }
 
 it("writes the spec, both native sides, the web version, a fake, and a test", () => {
-  const files = readdirSync(module, { recursive: true, withFileTypes: true })
+  const written = path.join(
+    mkdtempSync(path.join(root, "written-")),
+    "my-greeter",
+  );
+  createModule(written);
+  const files = readdirSync(written, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) =>
       path
-        .relative(module, path.join(entry.parentPath, entry.name))
+        .relative(written, path.join(entry.parentPath, entry.name))
         .split(path.sep)
         .join("/"),
     )
@@ -61,7 +66,7 @@ it("writes the spec, both native sides, the web version, a fake, and a test", ()
     "tsconfig.json",
     "vite.config.ts",
   ]);
-  expect(() => createModule(module)).toThrow("is not empty");
+  expect(() => createModule(written)).toThrow("is not empty");
   expect(() => createModule(path.join(root, "1up"))).toThrow(
     "start it with a letter",
   );

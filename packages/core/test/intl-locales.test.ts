@@ -89,17 +89,45 @@ function deficient(): unknown {
   );
 }
 
+const PATCHABLE: Array<object> = [
+  Intl,
+  String.prototype,
+  Number.prototype,
+  BigInt.prototype,
+  Date.prototype,
+  Array.prototype,
+];
+
+function snapshotGlobals(): () => void {
+  const saved = PATCHABLE.map(
+    (target) =>
+      [
+        target,
+        new Map(
+          Reflect.ownKeys(target).map((key) => [
+            key,
+            Object.getOwnPropertyDescriptor(target, key),
+          ]),
+        ),
+      ] as const,
+  );
+  return () => {
+    for (const [target, descriptors] of saved) {
+      for (const key of Reflect.ownKeys(target))
+        if (!descriptors.has(key)) Reflect.deleteProperty(target, key);
+      for (const [key, descriptor] of descriptors)
+        if (descriptor != null) Reflect.defineProperty(target, key, descriptor);
+    }
+  };
+}
+
 async function withHost(
   languages: Array<string>,
   intlData: (kind: string, locale: string, request: string) => string,
   run: () => void,
   platform?: string,
 ): Promise<void> {
-  const saved = Object.getOwnPropertyDescriptor(Intl, "DateTimeFormat");
-  const toLocaleString = Object.getOwnPropertyDescriptor(
-    Date.prototype,
-    "toLocaleDateString",
-  );
+  const restore = snapshotGlobals();
   const directory = mkdtempSync(path.join(tmpdir(), "sn-intl-locales-"));
   const file = path.join(directory, "intl.mjs");
   writeFileSync(file, await intlSource(["en"]));
@@ -114,14 +142,7 @@ async function withHost(
     run();
   } finally {
     Reflect.deleteProperty(globalThis, "__nativium");
-    Reflect.deleteProperty(Intl, Symbol.for("@formatjs/intlHostDefaultLocale"));
-    if (saved != null) Reflect.defineProperty(Intl, "DateTimeFormat", saved);
-    if (toLocaleString != null)
-      Reflect.defineProperty(
-        Date.prototype,
-        "toLocaleDateString",
-        toLocaleString,
-      );
+    restore();
     rmSync(directory, { recursive: true, force: true });
   }
 }

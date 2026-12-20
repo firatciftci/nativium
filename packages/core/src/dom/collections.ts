@@ -4,9 +4,11 @@ import {
   cachedList,
   document,
   documentNodes,
+  hasAttributeOn,
   html,
   interfaces,
   nodesOf,
+  readAttribute,
   slots,
   SNDocument,
   SNElement,
@@ -61,7 +63,8 @@ function liveCollection(
 
 function isHTML(element: SNElement, ...tags: Array<string>): boolean {
   return (
-    element.namespaceURI === HTML_NAMESPACE && tags.includes(slots(element).tag)
+    slots(element).namespaceURI === HTML_NAMESPACE &&
+    tags.includes(slots(element).tag)
   );
 }
 
@@ -104,8 +107,8 @@ function* documentTree(owner: SNDocument): Generator<SNElement> {
 
 function isAllNamed(element: SNElement, name: string): boolean {
   return (
-    element.getAttribute("id") === name ||
-    (isHTML(element, ...ALL_NAMED) && element.getAttribute("name") === name)
+    readAttribute(element, "id") === name ||
+    (isHTML(element, ...ALL_NAMED) && readAttribute(element, "name") === name)
   );
 }
 
@@ -138,10 +141,10 @@ function allIndexedOrNamed(
 function allSupportedNames(source: AllSource): Array<string> {
   const names = new Set<string>();
   for (const element of source.elements()) {
-    const id = element.getAttribute("id") ?? "";
+    const id = readAttribute(element, "id") ?? "";
     if (id !== "") names.add(id);
     const name = isHTML(element, ...ALL_NAMED)
-      ? (element.getAttribute("name") ?? "")
+      ? (readAttribute(element, "name") ?? "")
       : "";
     if (name !== "") names.add(name);
   }
@@ -278,8 +281,9 @@ export function installCollections(): Record<string, unknown> {
     images: (element) => isHTML(element, "img"),
     forms: (element) => isHTML(element, "form"),
     links: (element) =>
-      isHTML(element, "a", "area") && element.hasAttribute("href"),
-    anchors: (element) => isHTML(element, "a") && element.hasAttribute("name"),
+      isHTML(element, "a", "area") && hasAttributeOn(element, "href"),
+    anchors: (element) =>
+      isHTML(element, "a") && hasAttributeOn(element, "name"),
     scripts: (element) => isHTML(element, "script"),
     embeds: (element) => isHTML(element, "embed"),
     applets: () => false,

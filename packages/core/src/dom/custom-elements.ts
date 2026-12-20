@@ -11,6 +11,7 @@ import {
   isDisabledControl,
   isMainDocumentNode,
   reacting,
+  readAttribute,
   registryOf,
   revalidate,
   setAriaElements,
@@ -26,7 +27,7 @@ import {
   SNNode,
   SNShadowRoot,
 } from "#renderer";
-import { DOMException } from "#web/events";
+import { DOMException, invokeOn } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { formStateHooks } from "./form-state.ts";
 import { bindConstruct } from "./html-element.ts";
@@ -665,11 +666,11 @@ for (const property of ARIA_PROPERTIES) {
     configurable: true,
     enumerable: true,
     get(this: SNElement): string | null {
-      return this.getAttribute(name);
+      return readAttribute(this, name);
     },
     set(this: SNElement, value: unknown) {
-      if (value == null) this.removeAttribute(name);
-      else this.setAttribute(name, String(value));
+      if (value == null) invokeOn(this, "removeAttribute", name);
+      else invokeOn(this, "setAttribute", name, String(value));
     },
   });
 }

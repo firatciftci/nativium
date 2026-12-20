@@ -385,16 +385,14 @@ class Clipboard extends EventTarget {
         "Support for multiple ClipboardItems is not implemented.",
       );
     const [item] = list;
-    const types = item?.types ?? [];
+    if (item == null) return;
+    const { types } = item;
     for (const type of types)
       if (!isSupported(type))
         throw failure("write", `Type ${type} not supported on write.`);
     const entries: Array<ClipboardEntry> = [];
     for (const type of types) {
-      const entry =
-        item == null
-          ? null
-          : await entryToWrite(item, type, this.#context.baseURL());
+      const entry = await entryToWrite(item, type, this.#context.baseURL());
       if (entry != null) entries.push(entry);
     }
     writeClipboard(entries);

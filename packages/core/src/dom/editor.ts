@@ -27,7 +27,12 @@ import type { EditKind } from "./history.ts";
 import type { Range as TreeRange } from "./selection.ts";
 import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
 import { isContentEditable } from "./document-members.ts";
-import { page } from "./edit-tree.ts";
+import {
+  firstChildOf,
+  page,
+  parentElementOf,
+  previousSiblingOf,
+} from "./edit-tree.ts";
 import {
   deleteRange,
   didDeleteBackward,
@@ -125,7 +130,7 @@ function asNative(node: Node): SNElement | null {
 
 function indexOf(node: Node): number {
   let index = 0;
-  for (let at = node.previousSibling; at != null; at = at.previousSibling)
+  for (let at = previousSiblingOf(node); at != null; at = previousSiblingOf(at))
     index++;
   return index;
 }
@@ -184,7 +189,7 @@ function build(host: Element): Model {
     text += value;
   };
   const appendText = (node: Text): void => {
-    const parent = node.parentElement;
+    const parent = parentElementOf(node);
     const isCollapsed =
       parent == null ||
       computed(parent, "white-space-collapse").startsWith("collapse") ||
@@ -470,7 +475,7 @@ function didCopySelection(type: "copy" | "cut"): boolean {
   const range = currentRange();
   const start = range?.startContainer;
   const element =
-    start == null ? null : isElement(start) ? start : start.parentElement;
+    start == null ? null : isElement(start) ? start : parentElementOf(start);
   const target = element == null ? null : asNative(element);
   if (range == null || target == null) return false;
   const data = new DataTransfer();
@@ -918,7 +923,7 @@ export function editorCaret(): { rect: Array<number>; color: string } | null {
 
 function traits(host: Element): EditorTraits {
   const inherited = (name: string): string | null => {
-    for (let at: Element | null = host; at != null; at = at.parentElement) {
+    for (let at: Element | null = host; at != null; at = parentElementOf(at)) {
       const value = at.getAttribute(name);
       if (value != null) return value.toLowerCase();
     }
@@ -1006,13 +1011,13 @@ function run(
 function firstPosition(element: Element): Point {
   let at: Node = element;
   for (
-    let child = at.firstChild;
+    let child = firstChildOf(at);
     child != null &&
     (isText(child) ||
       (isElement(child) &&
         !REPLACED.has(child.localName) &&
         child.localName !== "br"));
-    child = at.firstChild
+    child = firstChildOf(at)
   )
     at = child;
   return [at, 0];

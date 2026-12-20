@@ -139,6 +139,28 @@ impl Core {
         }
     }
 
+    pub(crate) fn clamp_scrolls(&mut self) {
+        let offsets: Vec<(NodeId, (f32, f32))> = self
+            .scroll
+            .iter()
+            .map(|(&id, &offset)| (id, offset))
+            .collect();
+        for (scroller, (x, y)) in offsets {
+            let Some(node) = self.fragments(scroller).first().cloned() else {
+                continue;
+            };
+            let [min_x, min_y, max_x, max_y] = self.scroll_range(&node);
+            let next_x = x.clamp(min_x, max_x.max(min_x));
+            let next_y = y.clamp(min_y, max_y.max(min_y));
+            if (next_x, next_y) == (x, y) {
+                continue;
+            }
+            self.set_scroll(scroller, next_x, next_y);
+            self.anchored.retain(|&(id, _, _)| id != scroller);
+            self.anchored.push((scroller, next_x, next_y));
+        }
+    }
+
     pub(crate) fn take_anchored(&mut self) -> Vec<(NodeId, f32, f32)> {
         self.update();
         std::mem::take(&mut self.anchored)

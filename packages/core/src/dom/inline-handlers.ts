@@ -2,7 +2,9 @@ import type { SNElement } from "#renderer";
 import {
   document,
   during,
+  ownerOf,
   scriptContext,
+  slots,
   watchHandlerAttributes,
 } from "#renderer";
 import {
@@ -67,9 +69,9 @@ function perRealm<T>(
 }
 
 function realmOf(element: SNElement): object | null {
-  const owner = element.ownerDocument;
+  const owner = ownerOf(element);
   if (owner === document) return globalThis;
-  return owner == null ? null : (documentRealms.get(owner) ?? null);
+  return documentRealms.get(owner) ?? null;
 }
 
 function globalHolder(realm: object, name: string): GlobalHolder {
@@ -95,10 +97,10 @@ function isInScope(holder: object, name: string): boolean {
 }
 
 function scopeOf(element: SNElement): Array<object> {
-  const owner = element.ownerDocument ?? document;
+  const owner = ownerOf(element);
   const form =
-    element.namespaceURI === HTML_NAMESPACE &&
-    FORM_ASSOCIATED.has(element.localName)
+    slots(element).namespaceURI === HTML_NAMESPACE &&
+    FORM_ASSOCIATED.has(slots(element).tag)
       ? (Reflect.get(element, "form") as object | null)
       : null;
   return form == null ? [element, owner] : [element, form, owner];
@@ -163,8 +165,8 @@ function compile(
   const parameters =
     isWindow && name === "onerror"
       ? ERROR_PARAMETERS
-      : [element.namespaceURI === SVG_NAMESPACE ? "evt" : "event"];
-  const url = element.ownerDocument?.URL ?? document.URL;
+      : [slots(element).namespaceURI === SVG_NAMESPACE ? "evt" : "event"];
+  const url = ownerOf(element).URL;
   const factory = factoryOf(realm, url, name, parameters, body);
   if (factory == null) return null;
   const handler = factory(resolver(element, realm));
@@ -176,10 +178,10 @@ function compile(
 }
 
 function changed(element: SNElement, name: string, text: string | null): void {
-  if (!NAMESPACES.has(element.namespaceURI ?? "")) return;
+  if (!NAMESPACES.has(slots(element).namespaceURI ?? "")) return;
   const isWindow =
-    element.namespaceURI === HTML_NAMESPACE &&
-    (element.localName === "body" || element.localName === "frameset") &&
+    slots(element).namespaceURI === HTML_NAMESPACE &&
+    (slots(element).tag === "body" || slots(element).tag === "frameset") &&
     WINDOW_NAMES.has(name);
   if (!isWindow && !isHandlerProperty(element, name)) return;
   const windowRealm = isWindow ? realmOf(element) : null;

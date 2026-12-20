@@ -1,9 +1,6 @@
-import { DOMException } from "#web/events";
-
-type Owner = {
-  getAttribute: (name: string) => string | null;
-  setAttribute: (name: string, value: string) => void;
-};
+import type { SNElement } from "#renderer";
+import { readAttribute } from "#renderer";
+import { DOMException, invokeOn } from "#web/events";
 
 function context(method: string): string {
   return `Failed to execute '${method}' on 'DOMTokenList': `;
@@ -63,7 +60,7 @@ export const SANDBOX_FLAGS: ReadonlySet<string> = new Set([
 ]);
 
 type ListState = {
-  owner: Owner;
+  owner: SNElement;
   attribute: string;
   supported: ReadonlySet<string> | null;
   indexed: number;
@@ -79,7 +76,7 @@ function stateOf(list: DOMTokenList): ListState {
 
 function tokensOf(list: DOMTokenList): Array<string> {
   const { owner, attribute } = stateOf(list);
-  const value = owner.getAttribute(attribute) ?? "";
+  const value = readAttribute(owner, attribute) ?? "";
   return [
     ...new Set(value.split(/[\t\n\f\r ]+/).filter((token) => token !== "")),
   ];
@@ -87,7 +84,7 @@ function tokensOf(list: DOMTokenList): Array<string> {
 
 function write(list: DOMTokenList, tokens: Array<string>): void {
   const { owner, attribute } = stateOf(list);
-  owner.setAttribute(attribute, tokens.join(" "));
+  invokeOn(owner, "setAttribute", attribute, tokens.join(" "));
 }
 
 export function syncIndices(list: DOMTokenList): void {
@@ -108,7 +105,7 @@ export class DOMTokenList {
   [index: number]: string | undefined;
 
   constructor(
-    owner: Owner,
+    owner: SNElement,
     attribute: string,
     supported: ReadonlySet<string> | null = null,
   ) {
@@ -122,12 +119,12 @@ export class DOMTokenList {
 
   get value(): string {
     const { owner, attribute } = stateOf(this);
-    return owner.getAttribute(attribute) ?? "";
+    return readAttribute(owner, attribute) ?? "";
   }
 
   set value(value: unknown) {
     const { owner, attribute } = stateOf(this);
-    owner.setAttribute(attribute, String(value));
+    invokeOn(owner, "setAttribute", attribute, String(value));
   }
 
   item(index: number): string | null {
@@ -150,7 +147,7 @@ export class DOMTokenList {
     const tokens = args.map(String);
     for (const token of tokens) invalid(token, "remove");
     const { owner, attribute } = stateOf(this);
-    if (owner.getAttribute(attribute) == null) return;
+    if (readAttribute(owner, attribute) == null) return;
     write(
       this,
       tokensOf(this).filter((token) => !tokens.includes(token)),

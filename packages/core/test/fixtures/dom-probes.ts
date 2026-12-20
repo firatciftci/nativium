@@ -2,6 +2,7 @@ import { eventProbes } from "./event-probes.ts";
 import { interfaceProbes } from "./interface-probes.ts";
 import { methodProbes } from "./method-probes.ts";
 import { reflectionProbes } from "./reflection-probes.ts";
+import { shadowingProbes } from "./shadowing-probes.ts";
 import { styleMapProbes } from "./style-map-probes.ts";
 import { svgProbes } from "./svg-probes.ts";
 
@@ -9,6 +10,7 @@ export const probes: Record<string, () => unknown> = {
   ...methodProbes,
   ...eventProbes,
   ...interfaceProbes,
+  ...shadowingProbes,
   enumeratedReflection() {
     const pairs = [
       ["div", "inputMode"],
@@ -3449,6 +3451,22 @@ export const probes: Record<string, () => unknown> = {
     await settle();
     out.push(fragment.querySelectorAll("p, div").length);
     return out;
+  },
+  shrunkScrollOffsets() {
+    const box = document.createElement("div");
+    box.style.cssText = "width: 100px; height: 50px; overflow: auto";
+    const content = document.createElement("div");
+    content.style.cssText = "width: 300px; height: 300px";
+    box.append(content);
+    document.body.append(box);
+    box.scrollTo(150, 200);
+    const scrolled = [box.scrollLeft, box.scrollTop];
+    content.style.height = "120px";
+    const shrunk = [box.scrollLeft, box.scrollTop];
+    content.remove();
+    const emptied = [box.scrollLeft, box.scrollTop];
+    box.remove();
+    return [scrolled, shrunk, emptied];
   },
   async rects() {
     const box = document.createElement("div");

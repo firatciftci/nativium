@@ -66,27 +66,52 @@ const DATA_URL_LIMIT = 100;
 const EXCLUDING = new Set(["keydown", "mousedown", "change"]);
 const STOPPING = new Set(["keydown", "mousedown", "wheel"]);
 
+type DocumentTiming = {
+  lastInput: number;
+  inputProcessed: number;
+  pointers: number;
+  buttons: number;
+  pending: number;
+  isLcpStopped: boolean;
+  largest: number;
+  candidate: ContentRecord | null;
+  contentful: WeakMap<object, string>;
+  timed: WeakMap<object, string>;
+  loads: WeakMap<object, number | null>;
+  context: Context | null;
+  scripts: Array<ScriptRecord>;
+  layoutStart: number;
+  uiEvents: Array<number>;
+  backgroundLoads: Map<string, number>;
+};
+
+function documentTiming(): DocumentTiming {
+  return {
+    lastInput: 0,
+    inputProcessed: -Infinity,
+    pointers: 0,
+    buttons: 0,
+    pending: 0,
+    isLcpStopped: false,
+    largest: 0,
+    candidate: null,
+    contentful: new WeakMap(),
+    timed: new WeakMap(),
+    loads: new WeakMap(),
+    context: null,
+    scripts: [],
+    layoutStart: 0,
+    uiEvents: [],
+    backgroundLoads: new Map(),
+  };
+}
+
 const state = {
   send: null as Send | null,
   element: null as ((id: number) => object | undefined) | null,
   nextNode: null as (() => number) | null,
   isEnabled: false,
-  lastInput: 0,
-  inputProcessed: -Infinity,
-  pointers: 0,
-  buttons: 0,
-  pending: 0,
-  isLcpStopped: false,
-  largest: 0,
-  candidate: null as ContentRecord | null,
-  contentful: new WeakMap<object, string>(),
-  timed: new WeakMap<object, string>(),
-  loads: new WeakMap<object, number | null>(),
-  context: null as Context | null,
-  scripts: [] as Array<ScriptRecord>,
-  layoutStart: 0,
-  uiEvents: [] as Array<number>,
-  backgroundLoads: new Map<string, number>(),
+  ...documentTiming(),
 };
 
 function coarse(time: number): number {
@@ -97,6 +122,11 @@ function enable(): void {
   if (state.send == null || state.element == null) return;
   state.isEnabled = true;
   state.send({ op: "performance", enable: true, lcp: !state.isLcpStopped });
+}
+
+export function resetRenderTiming(): void {
+  Object.assign(state, documentTiming());
+  enable();
 }
 
 export function setTimingCore(send: Send): void {

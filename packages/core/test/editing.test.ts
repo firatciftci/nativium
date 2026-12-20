@@ -224,6 +224,29 @@ for (const tag of ["input", "textarea"])
     ] as const)
       CONTROLS.push([command, value, `${tag}:${text}`]);
 
+const SHADOWED = [
+  "parentNode",
+  "parentElement",
+  "nextSibling",
+  "previousSibling",
+  "firstChild",
+  "lastChild",
+]
+  .map((name) => `<input name="${name}">`)
+  .join("");
+
+for (const [command, value, text] of [
+  ["insertText", "xy", "fo[]o"],
+  ["insertText", "xy", "f[o]o"],
+  ["delete", "", "fo[]o"],
+  ["forwardDelete", "", "fo[]o"],
+  ["insertLineBreak", "", "fo[]o"],
+  ["insertHTML", "<i>x</i>", "fo[]o"],
+  ["bold", "", "f[o]o"],
+  ["italic", "", "<b>f[o]o</b>"],
+] as const)
+  CONTENT.push([command, value, `<form>${SHADOWED}${text}</form>`]);
+
 describe("execCommand in contenteditable matches Chromium", () => {
   for (const sample of CONTENT)
     it(`${sample[0]} ${sample[2]}`, async () => {

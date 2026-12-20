@@ -1,5 +1,5 @@
 import type { DOMRectList } from "#web/geometry";
-import { DOMException, Event } from "#web/events";
+import { DOMException, Event, readOn } from "#web/events";
 import { DOMRect, rectList } from "#web/geometry";
 import { idl, illegal, slotted } from "#web/idl";
 import { trustedString } from "#web/trusted-types";
@@ -84,7 +84,7 @@ function parentOf(node: object): TreeNode | null {
   return selectionHooks.parent(node) as TreeNode | null;
 }
 
-function childrenOf(node: TreeNode): Array<TreeNode> {
+export function childrenOf(node: TreeNode): Array<TreeNode> {
   return selectionHooks.children(node) as Array<TreeNode>;
 }
 
@@ -105,7 +105,8 @@ export function attachRangeDocument(document: object): void {
 }
 
 function documentOf(node: TreeNode): TreeDocument {
-  const owner = typeOf(node) === DOCUMENT ? node : node.ownerDocument;
+  const owner =
+    typeOf(node) === DOCUMENT ? node : readOn(node, "ownerDocument");
   const document = (owner as TreeDocument | null) ?? context.document;
   if (document == null) throw new Error("the document is not ready");
   return document;

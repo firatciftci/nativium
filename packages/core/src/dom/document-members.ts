@@ -10,6 +10,7 @@ import {
   documentNodes,
   hitElements,
   insertIntoDocument,
+  isConnectedAnywhere,
   isTextControl,
   linked,
   nodeTree,
@@ -20,6 +21,7 @@ import {
   removeNode,
   replaceAll,
   retarget,
+  rootOf,
   setDocumentMode,
   setOwner,
   slots,
@@ -29,7 +31,7 @@ import {
   SNShadowRoot,
   writeAttribute,
 } from "#renderer";
-import { DOMException } from "#web/events";
+import { DOMException, invokeOn } from "#web/events";
 import { isPrerendering } from "#web/prerender";
 import { trustedString } from "#web/trusted-types";
 import type { HTMLCollection } from "./lists.ts";
@@ -314,7 +316,7 @@ function isEditable(element: SNElement | null): boolean {
 export function isContentEditable(element: SNElement): boolean {
   return (
     isEditable(element) ||
-    (element.isConnected &&
+    (isConnectedAnywhere(element) &&
       Reflect.get(nodeTree.owner(element) ?? document, "designMode") === "on")
   );
 }
@@ -502,7 +504,8 @@ function documentDescriptors(): PropertyDescriptorMap {
     },
     rootElement: getter((self: SNDocument) => {
       const root = self.documentElement;
-      return root.namespaceURI === SVG_NAMESPACE && root.localName === "svg"
+      return slots(root).namespaceURI === SVG_NAMESPACE &&
+        slots(root).tag === "svg"
         ? root
         : null;
     }),
@@ -737,8 +740,8 @@ function isNamespaceMatch(
   const wanted =
     namespace == null || namespace === "" ? null : String(namespace);
   return (
-    (wanted === "*" || element.namespaceURI === wanted) &&
-    (local === "*" || element.localName === String(local))
+    (wanted === "*" || slots(element).namespaceURI === wanted) &&
+    (local === "*" || slots(element).tag === String(local))
   );
 }
 
@@ -760,7 +763,7 @@ function shadowDescriptors(): PropertyDescriptorMap {
         ) as SNElement | null;
         if (element == null) return null;
         const target = retarget(element, this);
-        return target instanceof SNElement && target.getRootNode() === this
+        return target instanceof SNElement && rootOf(target) === this
           ? target
           : null;
       },
@@ -777,7 +780,7 @@ function shadowDescriptors(): PropertyDescriptorMap {
           }>
         ).filter((animation) => {
           const target = animation.effect?.target;
-          return target?.getRootNode() === self;
+          return target != null && invokeOn(target, "getRootNode") === self;
         }),
     ),
     getSelection: method(

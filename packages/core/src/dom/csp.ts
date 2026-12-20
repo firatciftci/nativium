@@ -4,9 +4,12 @@ import { nativeHost } from "#connection";
 import {
   document,
   frameHostOf,
+  isConnectedAnywhere,
   isLocalURL,
   ownerOf,
   policyHooks,
+  readAttribute,
+  slots,
   SNElement,
   watchElements,
 } from "#renderer";
@@ -60,8 +63,8 @@ function create(owner: SNDocument): PolicyList {
     deliver: (event, target) => {
       const isElementTarget =
         target instanceof SNElement &&
-        target.isConnected &&
-        target.ownerDocument === owner;
+        isConnectedAnywhere(target) &&
+        ownerOf(target) === owner;
       dispatch(isElementTarget ? target : owner, event);
     },
   };
@@ -99,14 +102,14 @@ function applyMeta(meta: SNElement): void {
   const parent = meta.parentNode;
   if (
     !(parent instanceof SNElement) ||
-    parent.localName !== "head" ||
+    slots(parent).tag !== "head" ||
     applied.has(meta)
   )
     return;
   const owner = meta.ownerDocument;
   if (owner?.head == null || parent !== owner.head) return;
-  const equiv = meta.getAttribute("http-equiv")?.toLowerCase();
-  const content = meta.getAttribute("content");
+  const equiv = readAttribute(meta, "http-equiv")?.toLowerCase();
+  const content = readAttribute(meta, "content");
   if (equiv !== "content-security-policy" || content == null) return;
   applied.add(meta);
   policiesOf(owner).policies.push(...parsePolicies(content, "enforce", true));
@@ -118,7 +121,7 @@ export function elementPolicies(element: SNElement): PolicyList {
 }
 
 export function hideNonce(element: SNElement): void {
-  const attribute = element.getAttribute("nonce");
+  const attribute = readAttribute(element, "nonce");
   if (attribute == null || attribute === "" || !element.isConnected) return;
   const isHeader = elementPolicies(element).policies.some(
     (policy) => !policy.isMeta,
@@ -194,9 +197,9 @@ export function installPolicies(): void {
   policyState.response = RESPONSE_POLICIES;
   treeHooks.attached.push((node) => {
     if (!(node instanceof SNElement)) return;
-    if (node.localName === "meta") inserted.metas.add(node);
-    else if (node.localName === "head" || node.localName === "html")
-      inserted.isRescan = true;
+    const { tag } = slots(node);
+    if (tag === "meta") inserted.metas.add(node);
+    else if (tag === "head" || tag === "html") inserted.isRescan = true;
   });
   policyHooks.inserted = () => {
     const queued = inserted.isRescan ? metas : inserted.metas;

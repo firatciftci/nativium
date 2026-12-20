@@ -1,14 +1,11 @@
-import { afterAll, expect, it } from "vitest";
+import { afterAll, beforeEach, expect, it } from "vitest";
 import { webPage } from "./web.ts";
 
 const { browser, page } = await webPage("menu.ts");
 
-afterAll(async () => {
-  await browser.close();
-});
-
-await page.evaluate(() => {
-  document.body.innerHTML = `
+beforeEach(async () => {
+  await page.evaluate(() => {
+    document.body.innerHTML = `
 <button id="options">Options</button>
 <nv-menu for="options">
   <nv-menuitem id="profile">Profile</nv-menuitem>
@@ -23,6 +20,11 @@ await page.evaluate(() => {
     <nv-menu><nv-menuitem id="mail">Mail</nv-menuitem></nv-menu>
   </nv-submenu>
 </nv-menu>`;
+  });
+});
+
+afterAll(async () => {
+  await browser.close();
 });
 
 async function state(): Promise<Record<string, string | boolean>> {
@@ -61,6 +63,7 @@ it("opens from its button, moves with the arrow keys, and skips disabled items",
 });
 
 it("checks a radio item, closes, and returns focus to its button", async () => {
+  await page.locator("#options").click();
   await page.locator("#large").click();
   expect(await state()).toMatchObject({
     open: false,

@@ -1,12 +1,7 @@
-import { DOMException } from "#web/events";
+import type { SNElement } from "#renderer";
+import { readAttribute, slots } from "#renderer";
+import { DOMException, invokeOn } from "#web/events";
 import { idl } from "#web/idl";
-
-type Owner = {
-  getAttributeNames: () => Array<string>;
-  getAttribute: (name: string) => string | null;
-  setAttribute: (name: string, value: string) => void;
-  removeAttribute: (name: string) => void;
-};
 
 const TOKEN = Symbol("DOMStringMap");
 const ATTRIBUTE_INVALID = /[\0\t\n\f\r />=]/;
@@ -33,13 +28,13 @@ function failure(name: string): string {
   return `Failed to set a named property '${name}' on 'DOMStringMap': `;
 }
 
-function attributeOf(owner: Owner, name: string): string | undefined {
-  return owner
-    .getAttributeNames()
-    .find((attribute) => propertyOf(attribute) === name);
+function attributeOf(owner: SNElement, name: string): string | undefined {
+  for (const attribute of slots(owner).attributes.keys())
+    if (propertyOf(attribute) === name) return attribute;
+  return undefined;
 }
 
-function write(owner: Owner, name: string, value: unknown): void {
+function write(owner: SNElement, name: string, value: unknown): void {
   if (typeof value === "symbol")
     throw new TypeError(
       `${failure(name)}Cannot convert a Symbol value to a string`,
@@ -55,10 +50,10 @@ function write(owner: Owner, name: string, value: unknown): void {
       `${failure(name)}'${attribute}' is not a valid attribute name.`,
       "InvalidCharacterError",
     );
-  owner.setAttribute(attribute, String(value));
+  invokeOn(owner, "setAttribute", attribute, String(value));
 }
 
-export function createStringMap(owner: Owner): DOMStringMap {
+export function createStringMap(owner: SNElement): DOMStringMap {
   const target = new DOMStringMap(TOKEN);
   const named = (key: string | symbol): string | undefined =>
     typeof key === "string" ? attributeOf(owner, key) : undefined;
@@ -67,7 +62,7 @@ export function createStringMap(owner: Owner): DOMStringMap {
       const attribute = named(key);
       return attribute == null
         ? Reflect.get(object, key, receiver)
-        : owner.getAttribute(attribute);
+        : readAttribute(owner, attribute);
     },
     set: (object, key, value: unknown, receiver) => {
       if (typeof key === "symbol")
@@ -79,12 +74,11 @@ export function createStringMap(owner: Owner): DOMStringMap {
     deleteProperty: (object, key) => {
       const attribute = named(key);
       if (attribute == null) return Reflect.deleteProperty(object, key);
-      owner.removeAttribute(attribute);
+      invokeOn(owner, "removeAttribute", attribute);
       return true;
     },
     ownKeys: (object) => [
-      ...owner
-        .getAttributeNames()
+      ...[...slots(owner).attributes.keys()]
         .map((attribute) => propertyOf(attribute))
         .filter((name) => name != null),
       ...Reflect.ownKeys(object),
@@ -94,7 +88,7 @@ export function createStringMap(owner: Owner): DOMStringMap {
       return attribute == null
         ? Reflect.getOwnPropertyDescriptor(object, key)
         : {
-            value: owner.getAttribute(attribute),
+            value: readAttribute(owner, attribute),
             writable: true,
             enumerable: true,
             configurable: true,

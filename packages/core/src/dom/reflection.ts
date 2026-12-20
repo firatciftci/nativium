@@ -1,12 +1,15 @@
 import type { SNNode } from "#renderer";
 import {
+  baseOf,
   computedOf,
   createText,
   document,
   formOwner,
   handlerDescriptors,
   interfaces,
+  isConnectedAnywhere,
   nodeTree,
+  ownerOf,
   setScriptText,
   slots,
   SNDocument,
@@ -16,7 +19,7 @@ import {
   textWithBreaks,
   writeAttribute,
 } from "#renderer";
-import { DOMException } from "#web/events";
+import { DOMException, invokeOn } from "#web/events";
 import { declarationOf } from "./xml-markup.ts";
 
 type Kind = "string" | "nullable" | "url" | "boolean";
@@ -432,7 +435,7 @@ function read(element: SNElement, attribute: string): string | null {
 
 function resolved(value: string, element: SNElement): string {
   try {
-    return new URL(value, element.baseURI).href;
+    return new URL(value, baseOf(element)).href;
   } catch {
     return value;
   }
@@ -597,7 +600,7 @@ function isEnabledUpward(
   for (
     let current: SNElement | null = element;
     current != null;
-    current = current.parentElement
+    current = nodeTree.element(current)
   ) {
     const value = read(current, attribute);
     const decided = value == null ? null : decide(value.toLowerCase());
@@ -750,8 +753,8 @@ function renderedSize(
   element: SNElement,
   axis: "width" | "height",
 ): number | null {
-  if (!element.isConnected) return null;
-  const rects = element.getClientRects();
+  if (!isConnectedAnywhere(element)) return null;
+  const rects = invokeOn(element, "getClientRects") as DOMRectList;
   if (rects.length === 0) return null;
   const sides = axis === "width" ? ["left", "right"] : ["top", "bottom"];
   let size = element.getBoundingClientRect()[axis];
@@ -822,7 +825,7 @@ function urlCredential(part: "username" | "password"): PropertyDescriptor {
       const href = read(element, "href");
       if (href == null) return "";
       try {
-        return new URL(href, element.baseURI)[part];
+        return new URL(href, baseOf(element))[part];
       } catch {
         return "";
       }
@@ -832,7 +835,7 @@ function urlCredential(part: "username" | "password"): PropertyDescriptor {
       if (href == null) return;
       let url: URL;
       try {
-        url = new URL(href, element.baseURI);
+        url = new URL(href, baseOf(element));
       } catch {
         return;
       }
@@ -995,11 +998,11 @@ function windowHandlers(): PropertyDescriptorMap {
     const name = `on${event}`;
     descriptors[name] = accessor(
       (element) =>
-        element.ownerDocument === document
+        ownerOf(element) === document
           ? ((Reflect.get(globalThis, name) as unknown) ?? null)
           : null,
       (element, value) => {
-        if (element.ownerDocument !== document) return;
+        if (ownerOf(element) !== document) return;
         Reflect.set(
           globalThis,
           name,

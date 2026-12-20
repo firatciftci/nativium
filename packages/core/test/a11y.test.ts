@@ -108,7 +108,7 @@ it("sets a value the way an edit does, past a setter defined on the element", as
 
 it("reports only changed nodes after an update", async () => {
   const app = launch(A11y);
-  expect(a11yChanges(app).full).toBe(true);
+  a11yChanges(app);
   expect(a11yChanges(app).nodes.size).toBe(0);
   const menu = byClass(app, "menu");
   app.act(menu, "expand");

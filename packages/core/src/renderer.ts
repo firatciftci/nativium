@@ -150,6 +150,7 @@ import {
   HashChangeEvent,
   InputEvent,
   int32,
+  invokeOn,
   isHandlerProperty,
   KeyboardEvent,
   legacyEvent,
@@ -494,7 +495,7 @@ function isHTMLScript(node: unknown): node is SNElement {
   return (
     node instanceof SNElement &&
     slots(node).tag === "script" &&
-    node.namespaceURI === HTML_NAMESPACE
+    slots(node).namespaceURI === HTML_NAMESPACE
   );
 }
 
@@ -548,7 +549,7 @@ export function trustedAttribute(
   if (
     name === "srcdoc" &&
     slots(element).tag === "iframe" &&
-    element.namespaceURI === HTML_NAMESPACE
+    slots(element).namespaceURI === HTML_NAMESPACE
   )
     return trustedString(
       "TrustedHTML",
@@ -1143,8 +1144,8 @@ export function insertChecked(
 }
 
 function elementInterface(element: SNElement): string {
-  if (element.namespaceURI === SVG_NAMESPACE) return "SVGElement";
-  return element.namespaceURI === MATHML_NAMESPACE
+  if (slots(element).namespaceURI === SVG_NAMESPACE) return "SVGElement";
+  return slots(element).namespaceURI === MATHML_NAMESPACE
     ? "MathMLElement"
     : "HTMLElement";
 }
@@ -1361,10 +1362,19 @@ const NODE_TYPES: Record<NodeKind | "document", number> = {
   fragment: 11,
 };
 
+function tagNameOf(element: SNElement): string {
+  const { tag, prefix, namespaceURI } = slots(element);
+  const name = prefix == null ? tag : `${prefix}:${tag}`;
+  return namespaceURI === HTML_NAMESPACE &&
+    slots(ownerOf(element)).contentType === "text/html"
+    ? name.toUpperCase()
+    : name;
+}
+
 function nodeNameOf(node: SNNode): string {
   switch (kindOf(node)) {
     case "element": {
-      return (node as SNElement).tagName;
+      return tagNameOf(node as SNElement);
     }
     case "attribute": {
       return String(Reflect.get(node, "name"));
@@ -1941,7 +1951,7 @@ export function elementsByTag(root: SNParent, name: string): Array<SNElement> {
 function elementsByClass(root: SNParent, names: string): Array<SNElement> {
   const wanted = names.split(/\s+/).filter((name) => name !== "");
   return [...descendants(root)].filter((element) =>
-    wanted.every((name) => element.classList.contains(name)),
+    wanted.every((name) => classesOf(element).includes(name)),
   );
 }
 
@@ -2034,7 +2044,7 @@ export function animated(element: SNElement, name: string): SVGAnimatedString {
 function urlPart(element: SNElement): URL | null {
   const href =
     slots(element).attributes.get("href") ??
-    (element.namespaceURI === SVG_NAMESPACE
+    (slots(element).namespaceURI === SVG_NAMESPACE
       ? slots(element).attributes.get("xlink:href")
       : undefined);
   if (href == null) return null;
@@ -2301,12 +2311,7 @@ export class SNElement extends SNNode {
   }
 
   get tagName(): string {
-    const { tag, prefix } = slots(this);
-    const name = prefix == null ? tag : `${prefix}:${tag}`;
-    return this.namespaceURI === HTML_NAMESPACE &&
-      slots(ownerOf(this)).contentType === "text/html"
-      ? name.toUpperCase()
-      : name;
+    return tagNameOf(this);
   }
 
   get prefix(): string | null {
@@ -2326,12 +2331,13 @@ export class SNElement extends SNNode {
   }
 
   get className(): string | SVGAnimatedString {
-    if (this.namespaceURI === SVG_NAMESPACE) return animated(this, "class");
+    if (slots(this).namespaceURI === SVG_NAMESPACE)
+      return animated(this, "class");
     return slots(this).attributes.get("class") ?? "";
   }
 
   set className(value: unknown) {
-    if (this.namespaceURI !== SVG_NAMESPACE)
+    if (slots(this).namespaceURI !== SVG_NAMESPACE)
       writeAttribute(this, "class", String(value));
   }
 
@@ -2345,9 +2351,9 @@ export class SNElement extends SNNode {
     const state = slots(this);
     if (state.relations != null) return state.relations;
     const supported =
-      this.localName === "link"
+      slots(this).tag === "link"
         ? LINK_RELATIONS
-        : ["a", "area", "form"].includes(this.localName)
+        : ["a", "area", "form"].includes(slots(this).tag)
           ? HYPERLINK_RELATIONS
           : null;
     if (supported == null) return undefined;
@@ -2493,7 +2499,7 @@ export class SNElement extends SNNode {
       "Element outerHTML",
       failure,
     );
-    if (this.parentNode instanceof SNDocument)
+    if (nodeTree.parent(this) instanceof SNDocument)
       throw new DOMException(
         `${failure}This element's parent is a Document, which may not be modified.`,
         "NoModificationAllowedError",
@@ -2560,7 +2566,7 @@ export class SNElement extends SNNode {
   }
 
   getAttribute(name: string): string | null {
-    return slots(this).attributes.get(attributeName(this, name)) ?? null;
+    return readAttribute(this, name);
   }
 
   setAttribute(name: string, value: unknown): void {
@@ -2577,7 +2583,7 @@ export class SNElement extends SNNode {
   }
 
   hasAttribute(name: string): boolean {
-    return slots(this).attributes.has(attributeName(this, name));
+    return hasAttributeOn(this, name);
   }
 
   hasAttributes(): boolean {
@@ -2589,12 +2595,12 @@ export class SNElement extends SNNode {
   }
 
   toggleAttribute(name: string, isForced?: boolean): boolean {
-    const isHas = this.hasAttribute(name);
+    const isHas = hasAttributeOn(this, name);
     if (isHas && isForced !== true) {
-      this.removeAttribute(name);
+      invokeOn(this, "removeAttribute", name);
       return false;
     }
-    if (!isHas && isForced !== false) this.setAttribute(name, "");
+    if (!isHas && isForced !== false) invokeOn(this, "setAttribute", name, "");
     return true;
   }
 
@@ -2638,17 +2644,20 @@ export class SNElement extends SNNode {
   }
 
   get href(): string | SVGAnimatedString | undefined {
-    if (this.namespaceURI === SVG_NAMESPACE)
+    if (slots(this).namespaceURI === SVG_NAMESPACE)
       return URI_REFERENCES.has(slots(this).tag)
         ? animated(this, "href")
         : undefined;
-    if (this.namespaceURI !== HTML_NAMESPACE || !HREF_TAGS.has(slots(this).tag))
+    if (
+      slots(this).namespaceURI !== HTML_NAMESPACE ||
+      !HREF_TAGS.has(slots(this).tag)
+    )
       return undefined;
     return urlPart(this)?.href ?? slots(this).attributes.get("href") ?? "";
   }
 
   set href(value: unknown) {
-    if (this.namespaceURI !== SVG_NAMESPACE)
+    if (slots(this).namespaceURI !== SVG_NAMESPACE)
       writeAttribute(this, "href", String(value));
   }
 
@@ -3269,7 +3278,7 @@ export class SNElement extends SNNode {
   }
 
   getClientRects(): DOMRectList {
-    if (!this.isConnected) return rectList([]);
+    if (!isConnectedAnywhere(this)) return rectList([]);
     const { nodeId } = slots(this);
     const [values = []] =
       textQuery<Array<Array<number>>>({
@@ -3290,7 +3299,11 @@ export class SNElement extends SNNode {
       );
     if (rects.length > 0) return rectList(rects);
     const rect = nativeHost()?.rect?.(nodeId);
-    return rectList(rect == null ? [] : [this.getBoundingClientRect()]);
+    return rectList(
+      rect == null
+        ? []
+        : [invokeOn(this, "getBoundingClientRect") as DOMRectReadOnly],
+    );
   }
 
   get offsetWidth(): number {
@@ -3540,7 +3553,7 @@ export const VOID_TAGS = new Set([
 
 export function attributeName(element: SNElement, given: unknown): string {
   const name = String(given);
-  if (element.namespaceURI !== HTML_NAMESPACE) return name;
+  if (slots(element).namespaceURI !== HTML_NAMESPACE) return name;
   const lowered = name.toLowerCase();
   if (lowered === name || !name.includes(":")) return lowered;
   const { attributes } = slots(element);
@@ -3548,6 +3561,14 @@ export function attributeName(element: SNElement, given: unknown): string {
     key.includes(":") && attributes.namespaces.has(key);
   if (attributes.has(lowered) && !isPrefixed(lowered)) return lowered;
   return attributes.has(name) && isPrefixed(name) ? name : lowered;
+}
+
+export function readAttribute(element: SNElement, name: string): string | null {
+  return slots(element).attributes.get(attributeName(element, name)) ?? null;
+}
+
+export function hasAttributeOn(element: SNElement, name: string): boolean {
+  return slots(element).attributes.has(attributeName(element, name));
 }
 
 type HTMLOptions = {
@@ -3798,7 +3819,7 @@ export function isCustomName(name: string): boolean {
 
 function canHost(element: SNElement): boolean {
   return (
-    element.namespaceURI === HTML_NAMESPACE &&
+    slots(element).namespaceURI === HTML_NAMESPACE &&
     (SHADOW_HOSTS.has(slots(element).tag) || isCustomName(slots(element).tag))
   );
 }
@@ -3828,6 +3849,28 @@ function attachShadow(
   bridge.emit(OP.attachShadow, slots(host).nodeId, slots(root).nodeId);
   markSlots(root);
   return root;
+}
+
+export function baseOf(node: SNNode): string {
+  return documentBaseURI(ownerOf(node));
+}
+
+export function classesOf(element: SNElement): Array<string> {
+  return (slots(element).attributes.get("class") ?? "")
+    .split(/[\t\n\f\r ]+/)
+    .filter((token) => token !== "");
+}
+
+export function firstElementOf(node: SNNode): SNElement | null {
+  for (let at = nodeTree.first(node); at != null; at = nodeTree.next(at))
+    if (at instanceof SNElement) return at;
+  return null;
+}
+
+export function nextElementOf(node: SNNode): SNElement | null {
+  for (let at = nodeTree.next(node); at != null; at = nodeTree.next(at))
+    if (at instanceof SNElement) return at;
+  return null;
 }
 
 export function rootOf(node: SNNode): SNNode | SNDocument {
@@ -4027,7 +4070,7 @@ function isSlot(node: SNNode): node is SNElement {
   return (
     node instanceof SNElement &&
     slots(node).tag === "slot" &&
-    node.namespaceURI === HTML_NAMESPACE
+    slots(node).namespaceURI === HTML_NAMESPACE
   );
 }
 
@@ -4619,7 +4662,7 @@ function nodeAt(id: number, parentId: number | null): SNNode | null {
 }
 
 function cssZoom(element: SNElement): number {
-  if (!element.isConnected) return 1;
+  if (!isConnectedAnywhere(element)) return 1;
   return textQuery<number>({ op: "zoom", id: slots(element).nodeId }) ?? 1;
 }
 
@@ -4628,7 +4671,7 @@ function offsetOf(
 ):
   | [parent: number, left: number, top: number, width: number, height: number]
   | null {
-  if (!element.isConnected) return null;
+  if (!isConnectedAnywhere(element)) return null;
   layoutRead();
   return textQuery({ op: "offset", id: slots(element).nodeId });
 }
@@ -5226,7 +5269,7 @@ export function documentBaseURI(owner = roots().document): string {
   let first: SNElement | null = null;
   for (const base of bases)
     if (
-      base.namespaceURI === HTML_NAMESPACE &&
+      slots(base).namespaceURI === HTML_NAMESPACE &&
       slots(base).attributes.has("href") &&
       base.getRootNode() === owner &&
       (first == null ||
@@ -5433,7 +5476,8 @@ selectionHooks.fragment = (start, markup) => {
   const element = parent instanceof SNElement ? parent : null;
   const isHTMLRoot =
     slots(owner).contentType === "text/html" &&
-    element?.namespaceURI === HTML_NAMESPACE &&
+    element != null &&
+    slots(element).namespaceURI === HTML_NAMESPACE &&
     slots(element).tag === "html";
   const context =
     element == null || isHTMLRoot
@@ -5462,7 +5506,7 @@ export function parseHTML(
       slots(context)?.tag ?? fallback,
       (context == null
         ? HTML_NAMESPACE
-        : (context.namespaceURI ?? "")) as parse5.NS,
+        : (slots(context).namespaceURI ?? "")) as parse5.NS,
       [],
     ),
     markup,
@@ -5648,7 +5692,7 @@ function copyElement(node: SNElement): SNElement {
       slots(node).tag,
       false,
       slots(node).customName,
-      node.namespaceURI,
+      slots(node).namespaceURI,
     ),
   );
 }
@@ -5878,7 +5922,7 @@ function checkAdded(
 ): void {
   if (FORBIDDEN_IN_DOCUMENT.has(node.nodeType))
     throw documentInsertError(
-      `Nodes of type '${isFragment ? "#document-fragment" : node.nodeName}' may not be inserted inside nodes of type '#document'.`,
+      `Nodes of type '${isFragment ? "#document-fragment" : nodeNameOf(node)}' may not be inserted inside nodes of type '#document'.`,
       context,
     );
   if (node instanceof SNDocumentType) {
@@ -6358,7 +6402,7 @@ function clientSize(element: SNElement): [width: number, height: number] {
     const [width = 0, height = 0] = frameViewport(owner).slice(2);
     return [width, height];
   }
-  if (!element.isConnected) return [0, 0];
+  if (!isConnectedAnywhere(element)) return [0, 0];
   layoutRead();
   return (
     textQuery<[number, number]>({
@@ -6622,7 +6666,7 @@ function dispatchSkips({ watching, changes }: Skips): void {
   frames.isWatchingSkips = watching;
   for (const [id, isSkipped] of changes) {
     const target = bridge.element(id);
-    if (target?.isConnected !== true) continue;
+    if (target == null || !isConnectedAnywhere(target)) continue;
     const event = new ContentVisibilityAutoStateChangeEvent(
       "contentvisibilityautostatechange",
       { bubbles: true, cancelable: true, skipped: isSkipped },
@@ -6986,8 +7030,7 @@ function activateScrollPseudo(hit: ScrollPseudoHit, isKeyboard: boolean): void {
   if (hit.tabs) focusScrollPseudo(holder, hit.node, isKeyboard);
   else {
     focusElement(null, false);
-    focus.start =
-      hit.column == null ? owner : (owner.firstElementChild ?? owner);
+    focus.start = hit.column == null ? owner : (firstElementOf(owner) ?? owner);
   }
 }
 
@@ -7225,7 +7268,7 @@ function collectText(
     slots(node).tag === "p" ? 2 : Number(BLOCK_DISPLAYS.has(display));
   out.lineBreaks(breaks);
   for (const child of nodesOf(node)) collectText(child, out, node, range);
-  if (display === "table-cell" && node.nextElementSibling != null)
+  if (display === "table-cell" && nextElementOf(node) != null)
     out.endLine("\t");
   out.lineBreaks(breaks);
 }
@@ -7234,15 +7277,15 @@ function isOutOfContext(element: SNElement): boolean {
   const { parent } = slots(element);
   const isSvgParent =
     parent instanceof SNElement &&
-    parent.namespaceURI === SVG_NAMESPACE &&
+    slots(parent).namespaceURI === SVG_NAMESPACE &&
     slots(parent).tag !== "foreignObject";
-  return element.namespaceURI === SVG_NAMESPACE
+  return slots(element).namespaceURI === SVG_NAMESPACE
     ? slots(element).tag !== "svg" && !isSvgParent
     : isSvgParent;
 }
 
 function isRendered(element: SNElement): boolean {
-  if (!element.isConnected) return false;
+  if (!isConnectedAnywhere(element)) return false;
   bridge.flush();
   for (
     let current: SNElement | null = element;
@@ -8414,7 +8457,7 @@ function download(anchor: SNElement, url: URL): void {
 
 function followLink(anchor: SNElement, isUser: boolean): void {
   const href =
-    anchor.namespaceURI === SVG_NAMESPACE
+    slots(anchor).namespaceURI === SVG_NAMESPACE
       ? (urlPart(anchor)?.href ?? "")
       : String(anchor.href);
   if (href === "") return;
@@ -8427,7 +8470,7 @@ function followLink(anchor: SNElement, isUser: boolean): void {
   const target = slots(anchor).attributes.get("target") ?? "";
   const here = new URL(document.URL);
   const isDownload =
-    anchor.hasAttribute("download") &&
+    hasAttributeOn(anchor, "download") &&
     (url.protocol === "blob:" ||
       url.protocol === "data:" ||
       url.origin === here.origin);
@@ -8468,8 +8511,8 @@ export function titleElement(): SNElement | undefined {
   for (const node of nodesInOrder(head)) {
     if (
       node instanceof SNElement &&
-      node.localName === "title" &&
-      node.namespaceURI === HTML_NAMESPACE
+      slots(node).tag === "title" &&
+      slots(node).namespaceURI === HTML_NAMESPACE
     )
       return node;
   }
@@ -8575,7 +8618,7 @@ function markValidityAround(
   if (validated.size === 0 || validation.isStale) return;
   if (validated.size > 64) return markValidity();
   for (const element of validated)
-    if (node.contains(element)) return markValidity();
+    if (isInclusiveAncestor(node, element)) return markValidity();
   for (const parent of parents)
     for (let at = parent; at != null; at = slots(at).parent)
       if (
@@ -8857,7 +8900,7 @@ function optionsInserted(node: SNChild): void {
   askForReset(select);
 }
 
-function isInclusiveAncestor(ancestor: SNElement, node: SNElement): boolean {
+function isInclusiveAncestor(ancestor: SNNode, node: SNNode): boolean {
   for (
     let current: SNNode | null = node;
     current != null;
@@ -9150,7 +9193,7 @@ function moveBubble(isRevealed: boolean): void {
 
 function reveal(element: SNElement): void {
   focusElement(element, false);
-  if (!element.isConnected) return;
+  if (!isConnectedAnywhere(element)) return;
   hideBubble();
   showBubble(element);
 }
@@ -9223,7 +9266,7 @@ function isFocusable(element: SNElement): boolean {
 function isEditingHost(element: SNElement): boolean {
   const value = slots(element).attributes.get("contenteditable");
   if (value == null || !EDITABLE.has(value.toLowerCase())) return false;
-  const parent = element.parentElement;
+  const parent = nodeTree.element(element);
   return parent == null || !isContentEditable(parent);
 }
 
@@ -9742,7 +9785,10 @@ function awaitSubmission(form: SNElement): void {
         flushStarting.delete(check);
         return;
       }
-      if (awaited.form.isConnected && awaited.url === roots().document.URL)
+      if (
+        isConnectedAnywhere(awaited.form) &&
+        awaited.url === roots().document.URL
+      )
         return;
       flushStarting.delete(check);
       commitAutofill();
@@ -11252,7 +11298,11 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
       const ids = (slots(element).attributes.get("aria-actions") ?? "").split(
         /\s+/,
       );
-      if (target == null || hasDisabledFlag(target) || !ids.includes(target.id))
+      if (
+        target == null ||
+        hasDisabledFlag(target) ||
+        !ids.includes(slots(target).attributes.get("id") ?? "")
+      )
         return false;
       accessibilityClick(target);
       return true;
@@ -11898,7 +11948,7 @@ export function didPerformAction(
 
 function resolveURL(url: string, element: SNElement): string {
   try {
-    return new URL(url, element.baseURI).href;
+    return new URL(url, baseOf(element)).href;
   } catch {
     return url;
   }
@@ -11915,11 +11965,11 @@ function sourceOf(element: SNElement): string {
 
 function isReadable(url: string, element: SNElement): boolean {
   try {
-    const resolved = new URL(url, element.baseURI);
+    const resolved = new URL(url, baseOf(element));
     return (
       resolved.protocol === "data:" ||
       resolved.protocol === "blob:" ||
-      resolved.origin === new URL(element.baseURI).origin ||
+      resolved.origin === new URL(baseOf(element)).origin ||
       slots(element).attributes.has("crossorigin")
     );
   } catch {

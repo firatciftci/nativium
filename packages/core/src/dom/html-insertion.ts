@@ -6,12 +6,14 @@ import {
   nodeTree,
   parseHTML,
   replaceAll,
+  slots,
   SNCharacterData,
   SNDocument,
   SNElement,
   SNShadowRoot,
   templateContent,
 } from "#renderer";
+import { invokeOn } from "#web/events";
 import { looksNative } from "#web/idl";
 import { part } from "#web/parts";
 import { trustedString } from "#web/trusted-types";
@@ -19,7 +21,7 @@ import { renderDocument } from "./document-members.ts";
 import { newDocument } from "./documents.ts";
 import { HTML_NAMESPACE, SVG_NAMESPACE } from "./interfaces.ts";
 import { method, required } from "./node-members.ts";
-import { invoke, safeConfig, sanitize, sanitizerConfig } from "./sanitizer.ts";
+import { safeConfig, sanitize, sanitizerConfig } from "./sanitizer.ts";
 
 type Place = "set" | "before" | "after" | "append" | "prepend" | "replaceWith";
 type Target = SNElement | SNCharacterData | SNShadowRoot;
@@ -41,9 +43,10 @@ function memberName(place: Place, isSafe: boolean, isStream: boolean): string {
 
 function isScript(element: SNElement | null): boolean {
   return (
-    element?.localName === "script" &&
-    (element.namespaceURI === HTML_NAMESPACE ||
-      element.namespaceURI === SVG_NAMESPACE)
+    element != null &&
+    slots(element).tag === "script" &&
+    (slots(element).namespaceURI === HTML_NAMESPACE ||
+      slots(element).namespaceURI === SVG_NAMESPACE)
   );
 }
 
@@ -112,25 +115,25 @@ function place(
       break;
     }
     case "append": {
-      invoke(containerOf(target), "appendChild", fragment);
+      invokeOn(containerOf(target), "appendChild", fragment);
       break;
     }
     case "prepend": {
       const container = containerOf(target);
-      invoke(container, "insertBefore", fragment, nodeTree.first(container));
+      invokeOn(container, "insertBefore", fragment, nodeTree.first(container));
       break;
     }
     case "before": {
-      if (parent != null) invoke(parent, "insertBefore", fragment, target);
+      if (parent != null) invokeOn(parent, "insertBefore", fragment, target);
       break;
     }
     case "after": {
       if (parent != null)
-        invoke(parent, "insertBefore", fragment, nodeTree.next(target));
+        invokeOn(parent, "insertBefore", fragment, nodeTree.next(target));
       break;
     }
     case "replaceWith": {
-      if (parent != null) invoke(target, "replaceWith", fragment);
+      if (parent != null) invokeOn(target, "replaceWith", fragment);
       break;
     }
   }
@@ -159,7 +162,7 @@ function streamInto(
         }
         if (anchor == null) return;
         inserted = nodeTree.children(fragment);
-        invoke(anchor.parent, "insertBefore", fragment, anchor.next);
+        invokeOn(anchor.parent, "insertBefore", fragment, anchor.next);
         return;
       }
       inserted = place(target, where, fragment);

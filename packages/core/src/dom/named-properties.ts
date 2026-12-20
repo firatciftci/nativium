@@ -3,6 +3,8 @@ import {
   descendants,
   documentNodes,
   SNElement as Element,
+  readAttribute,
+  rootOf,
   slots,
 } from "#renderer";
 import { unsupportedName } from "#web/idl";
@@ -27,7 +29,7 @@ const PENDING_LIMIT = 256;
 function namesOf(element: SNElement): Array<string> {
   const { attributes } = slots(element);
   const id = attributes.get("id") ?? "";
-  const name = NAMED_TAGS.has(element.localName)
+  const name = NAMED_TAGS.has(slots(element).tag)
     ? (attributes.get("name") ?? "")
     : "";
   return [id, name].filter((value) => value !== "");
@@ -50,8 +52,8 @@ function namedIndex(owner: SNDocument, scope: Scope): Map<string, Named> {
         names.set(name, named);
         named.elements.push(element);
         if (
-          element.localName === "iframe" &&
-          element.getAttribute("name") === name
+          slots(element).tag === "iframe" &&
+          readAttribute(element, "name") === name
         )
           named.frame ??= element;
       }
@@ -167,8 +169,7 @@ export function windowProperties(
 }
 
 function scopeAt(node: SNNode): Scope | undefined {
-  const root = node.getRootNode();
-  return scopes.get(root as SNDocument);
+  return scopes.get(rootOf(node) as SNDocument);
 }
 
 function attached(node: SNNode): void {
@@ -187,7 +188,7 @@ export function installNamedProperties(): void {
     if (!scoping.isActive || !(owner instanceof Element)) return;
     const scope = scopeAt(owner);
     if (scope == null) return;
-    if (name === "name" && !NAMED_TAGS.has(owner.localName)) return;
+    if (name === "name" && !NAMED_TAGS.has(slots(owner).tag)) return;
     for (const next of namesOf(owner)) scope.candidates.add(next);
   };
 }

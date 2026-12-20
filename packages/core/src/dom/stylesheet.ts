@@ -6,6 +6,7 @@ import {
   document,
   frameRootOf,
   interfaces,
+  readAttribute,
   removeStyle,
   scheduleFlush,
   slots,
@@ -1218,13 +1219,13 @@ function syncScopes(): void {
 }
 
 function isStyleType(element: SNElement): boolean {
-  const type = (element.getAttribute("type") ?? "").trim().toLowerCase();
+  const type = (readAttribute(element, "type") ?? "").trim().toLowerCase();
   return type === "" || type === "text/css";
 }
 
 function linkURL(element: SNElement): string | null {
-  const rel = (element.getAttribute("rel") ?? "").toLowerCase().split(/\s+/);
-  const href = element.getAttribute("href") ?? "";
+  const rel = (readAttribute(element, "rel") ?? "").toLowerCase().split(/\s+/);
+  const href = readAttribute(element, "href") ?? "";
   if (!rel.includes("stylesheet") || href.trim() === "") return null;
   try {
     return new URL(href.trim(), document.baseURI).href;
@@ -1242,9 +1243,9 @@ function sourceKey(element: SNElement): string | null {
 
 function describe(sheet: CSSStyleSheet, element: SNElement): void {
   quietly(() => {
-    sheet.media.mediaText = element.getAttribute("media") ?? "";
+    sheet.media.mediaText = readAttribute(element, "media") ?? "";
   });
-  const title = element.getAttribute("title") ?? "";
+  const title = readAttribute(element, "title") ?? "";
   Reflect.set(sheet, "__title", title === "" ? null : title);
 }
 

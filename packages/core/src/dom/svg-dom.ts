@@ -5,6 +5,7 @@ import {
   handlerDescriptors,
   interfaces,
   nativeHost,
+  nodeTree,
   slots,
   SNElement,
   textQuery,
@@ -929,17 +930,17 @@ function computed(element: SNElement, property: string): string {
 function isSvg(element: unknown, tag?: string): element is SNElement {
   return (
     element instanceof SNElement &&
-    element.namespaceURI === SVG_NAMESPACE &&
-    (tag == null || element.localName === tag)
+    slots(element).namespaceURI === SVG_NAMESPACE &&
+    (tag == null || slots(element).tag === tag)
   );
 }
 
 function ancestors(element: SNElement): Array<SNElement> {
   const out: Array<SNElement> = [];
   for (
-    let current = element.parentElement;
+    let current = nodeTree.element(element);
     current != null;
-    current = current.parentElement
+    current = nodeTree.element(current)
   )
     out.push(current);
   return out;
@@ -948,15 +949,15 @@ function ancestors(element: SNElement): Array<SNElement> {
 function nearestViewport(element: SNElement): SNElement | null {
   return (
     ancestors(element).find(
-      (ancestor) => isSvg(ancestor) && VIEWPORTS.has(ancestor.localName),
+      (ancestor) => isSvg(ancestor) && VIEWPORTS.has(slots(ancestor).tag),
     ) ?? null
   );
 }
 
 function isOutermost(element: SNElement): boolean {
-  const parent = element.parentElement;
+  const parent = nodeTree.element(element);
   return (
-    parent == null || !isSvg(parent) || parent.localName === "foreignObject"
+    parent == null || !isSvg(parent) || slots(parent).tag === "foreignObject"
   );
 }
 
@@ -964,7 +965,7 @@ function outermost(element: SNElement): SNElement | null {
   let found: SNElement | null = null;
   for (const node of [element, ...ancestors(element)]) {
     if (!isSvg(node)) break;
-    if (node.localName === "svg") found = node;
+    if (slots(node).tag === "svg") found = node;
   }
   return found;
 }
@@ -1040,7 +1041,7 @@ function radius(element: SNElement, name: string): number {
 
 function pathText(element: SNElement): string {
   const value = (name: string): number => lengthOf(element, name);
-  const tag = element.localName;
+  const tag = slots(element).tag;
   if (tag === "path") return element.getAttribute("d") ?? "";
   if (tag === "rect")
     return `#rect ${[value("x"), value("y"), value("width"), value("height"), radius(element, "rx"), radius(element, "ry")].join(" ")}`;
@@ -1200,7 +1201,7 @@ function charAtPoint(list: Array<Char>, x: number, y: number): number {
 }
 
 function objectBox(element: SNElement): Box | null {
-  const tag = element.localName;
+  const tag = slots(element).tag;
   if (SHAPES.has(tag))
     return (query(element, OP.bounds, pathText(element))?.slice(0, 4) ?? [
       0, 0, 0, 0,
@@ -1226,7 +1227,7 @@ function childrenBox(element: SNElement): Box | null {
   for (const child of element.children) {
     if (
       !isSvg(child) ||
-      !RENDERED.has(child.localName) ||
+      !RENDERED.has(slots(child).tag) ||
       computed(child, "display") === "none"
     )
       continue;
@@ -1237,7 +1238,7 @@ function childrenBox(element: SNElement): Box | null {
 }
 
 function validBox(element: SNElement): Box | null {
-  const tag = element.localName;
+  const tag = slots(element).tag;
   if (SHAPES.has(tag) && !["rect", "circle", "ellipse"].includes(tag)) {
     const result = query(element, OP.bounds, pathText(element));
     return result == null || result[4] === 1
@@ -1273,7 +1274,7 @@ function useBox(element: SNElement): Box | null {
   instancing.add(target);
   try {
     let inner: Box | null;
-    if (target.localName === "symbol" || target.localName === "svg") {
+    if (slots(target).tag === "symbol" || slots(target).tag === "svg") {
       const side = (name: string): number =>
         element.hasAttribute(name) ? lengthOf(element, name) : -1;
       const view = query(target, OP.instance, String(slots(element).nodeId), [
@@ -1286,7 +1287,7 @@ function useBox(element: SNElement): Box | null {
           ? null
           : mapBox(view as Matrix, content);
     } else {
-      const content = RENDERED.has(target.localName) ? validBox(target) : null;
+      const content = RENDERED.has(slots(target).tag) ? validBox(target) : null;
       inner = content == null ? null : mapBox(localTransform(target), content);
     }
     if (inner == null) return null;
@@ -1370,7 +1371,7 @@ function isPainted(element: SNElement, property: string): boolean {
 }
 
 function hitBox(element: SNElement): Box | null {
-  const tag = element.localName;
+  const tag = slots(element).tag;
   if (computed(element, "pointer-events") === "none") return null;
   if (
     computed(element, "visibility") !== "visible" &&
@@ -1446,7 +1447,7 @@ function intersectionList(
   const candidates = graphicsDescendants(root);
   if (isInclusive) candidates.unshift(root);
   return candidates.filter((element) => {
-    const tag = element.localName;
+    const tag = slots(element).tag;
     if (!HIT_TARGETS.has(tag) || !isRendered(element)) return false;
     const box = hitBox(element);
     return box != null && doesIntersect(rect, mapBox(ctm(element, svg), box));
@@ -1458,7 +1459,7 @@ function isEnclosed(
   element: SNElement,
   rect: RectValue,
 ): boolean {
-  const tag = element.localName;
+  const tag = slots(element).tag;
   if (
     !ENCLOSURE_TARGETS.has(tag) ||
     !isRendered(element) ||
@@ -1636,7 +1637,7 @@ const GRAPHICS: PropertyDescriptorMap = {
   farthestViewportElement: getter(
     (element) =>
       ancestors(element).findLast(
-        (ancestor) => isSvg(ancestor) && VIEWPORTS.has(ancestor.localName),
+        (ancestor) => isSvg(ancestor) && VIEWPORTS.has(slots(ancestor).tag),
       ) ?? null,
   ),
 };
@@ -1933,7 +1934,7 @@ const ANIMATION: PropertyDescriptorMap = {
     const href =
       element.getAttribute("href") ?? element.getAttribute("xlink:href");
     if (href == null) {
-      const parent = element.parentElement;
+      const parent = nodeTree.element(element);
       return isSvg(parent) ? parent : null;
     }
     if (!href.startsWith("#") || !element.isConnected) return null;
@@ -1975,7 +1976,7 @@ const ANIMATION: PropertyDescriptorMap = {
     return Math.fround(value);
   }),
   getCurrentTime: method("getCurrentTime", (element) =>
-    elapsed(outermost(element.parentElement ?? element)),
+    elapsed(outermost(nodeTree.element(element) ?? element)),
   ),
   beginElement: method("beginElement", (element) => {
     beginAt(element, 0);
@@ -2042,7 +2043,7 @@ const EXTRA: Record<string, PropertyDescriptorMap> = {
         ancestors(element).find(
           (ancestor) =>
             isSvg(ancestor) &&
-            ["svg", "image", "symbol"].includes(ancestor.localName),
+            ["svg", "image", "symbol"].includes(slots(ancestor).tag),
         ) ?? null,
     ),
   },

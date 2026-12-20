@@ -2,6 +2,7 @@ import {
   document,
   inNextFrame,
   isConnectedNode,
+  ownerOf,
   retarget,
   SNDocument,
   SNElement,
@@ -56,7 +57,7 @@ function isReady(element: SNElement): boolean {
   return (
     isKind(element) &&
     isConnectedNode(element) &&
-    element.ownerDocument === document &&
+    ownerOf(element) === document &&
     !isPopoverShowing(element)
   );
 }

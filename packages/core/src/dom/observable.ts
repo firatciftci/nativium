@@ -1,7 +1,7 @@
 import type { Subscriber } from "observable-polyfill/fn";
 import "#web/early-globals";
 import * as observables from "observable-polyfill/fn";
-import { EventTarget } from "#web/events";
+import { EventTarget, invokeOn } from "#web/events";
 import { method } from "./node-members.ts";
 
 type WhenOptions = { capture?: unknown; passive?: unknown };
@@ -16,9 +16,11 @@ function when(
   const { capture, passive } = (options ?? {}) as WhenOptions;
   return new Observable((subscriber: Subscriber) => {
     if (subscriber.signal.aborted) return;
-    target.addEventListener(
+    invokeOn(
+      target,
+      "addEventListener",
       String(type),
-      (event) => {
+      (event: Event) => {
         subscriber.next(event);
       },
       {

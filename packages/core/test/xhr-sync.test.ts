@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { Host } from "#host";
-import { createFetch } from "#web/fetch";
-import { XMLHttpRequest } from "#web/xhr";
+import type { XMLHttpRequest } from "#web/xhr";
 
 const calls: Array<[string, string, number]> = [];
 const replies: Array<string> = [];
@@ -21,7 +20,16 @@ const host: Host = {
     return [json, new TextEncoder().encode("ok").buffer];
   },
 };
-createFetch(host);
+
+async function freshDocument(): Promise<typeof XMLHttpRequest> {
+  calls.length = 0;
+  replies.length = 0;
+  vi.resetModules();
+  const { createFetch } = await import("#web/fetch");
+  createFetch(host);
+  const xhr = await import("#web/xhr");
+  return xhr.XMLHttpRequest;
+}
 
 function attempt(body: () => unknown): unknown {
   try {
@@ -31,17 +39,18 @@ function attempt(body: () => unknown): unknown {
   }
 }
 
-it("blocks a synchronous request on the main thread as Chromium does", () => {
+it("blocks a synchronous request on the main thread as Chromium does", async () => {
+  const Xhr = await freshDocument();
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const events: Array<string> = [];
-  const xhr = new XMLHttpRequest();
+  const xhr = new Xhr();
   for (const type of ["readystatechange", "loadstart", "progress", "load"])
     xhr.addEventListener(type, () => {
       events.push(`${type}:${xhr.readyState}`);
     });
   xhr.open("GET", "https://app.test/a", false);
   xhr.send();
-  const again = new XMLHttpRequest();
+  const again = new Xhr();
   again.open("GET", "https://app.test/b", false);
   again.send();
   expect([xhr.status, xhr.responseText, events]).toEqual([
@@ -61,11 +70,12 @@ it("blocks a synchronous request on the main thread as Chromium does", () => {
   warn.mockRestore();
 });
 
-it("rejects a timeout or a response type on the main thread", () => {
-  const xhr = new XMLHttpRequest();
-  const timed = new XMLHttpRequest();
+it("rejects a timeout or a response type on the main thread", async () => {
+  const Xhr = await freshDocument();
+  const xhr = new Xhr();
+  const timed = new Xhr();
   timed.timeout = 10;
-  const typed = new XMLHttpRequest();
+  const typed = new Xhr();
   typed.responseType = "json";
   expect([
     attempt(() => {
@@ -89,9 +99,10 @@ it("rejects a timeout or a response type on the main thread", () => {
   ]);
 });
 
-it("fails a main-thread request that hits the limit with a network error", () => {
+it("fails a main-thread request that hits the limit with a network error", async () => {
+  const Xhr = await freshDocument();
   replies.push(JSON.stringify({ error: "timed out", isTimeout: true }));
-  const xhr = new XMLHttpRequest();
+  const xhr = new Xhr();
   xhr.open("GET", "https://app.test/slow", false);
   expect([attempt(() => xhr.send()), xhr.readyState, xhr.status]).toEqual([
     "NetworkError: Failed to execute 'send' on 'XMLHttpRequest': Failed to load 'https://app.test/slow'.",

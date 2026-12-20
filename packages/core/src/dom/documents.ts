@@ -1,6 +1,7 @@
 import type { SNChild } from "#renderer";
 import {
   cachedList,
+  classesOf,
   cloneOf,
   createdIn,
   createElement,
@@ -12,6 +13,7 @@ import {
   frameHostOf,
   HTMLDocument,
   insertIntoDocument,
+  nodeTree,
   queryAll,
   reacting,
   setDocumentMode,
@@ -25,7 +27,7 @@ import {
   textOf,
   viewportElement,
 } from "#renderer";
-import { DOMException } from "#web/events";
+import { DOMException, readOn } from "#web/events";
 import type { Interface } from "./interfaces.ts";
 import { documentGlobals } from "./document-members.ts";
 import { elementGlobals } from "./element-members.ts";
@@ -235,13 +237,17 @@ function htmlChild(
   parent: SNElement | null,
   names: Array<string>,
 ): SNElement | null {
-  if (parent?.namespaceURI !== HTML_NAMESPACE || parent.localName !== "html")
+  if (
+    parent == null ||
+    slots(parent).namespaceURI !== HTML_NAMESPACE ||
+    slots(parent).tag !== "html"
+  )
     return null;
-  for (const child of parent.children)
+  for (const child of nodeTree.children(parent))
     if (
       child instanceof SNElement &&
-      child.namespaceURI === HTML_NAMESPACE &&
-      names.includes(child.localName)
+      slots(child).namespaceURI === HTML_NAMESPACE &&
+      names.includes(slots(child).tag)
     )
       return child;
   return null;
@@ -251,7 +257,10 @@ function titleOf(owner: SNDocument): SNElement | null {
   const root = rootOf(owner);
   if (root == null) return null;
   for (const found of [root, ...descendants(root)])
-    if (found.localName === "title" && found.namespaceURI === HTML_NAMESPACE)
+    if (
+      slots(found).tag === "title" &&
+      slots(found).namespaceURI === HTML_NAMESPACE
+    )
       return found;
   return null;
 }
@@ -318,7 +327,7 @@ const SECONDARY: Record<string, Override> = {
     },
     set: (owner, value) => {
       const root = rootOf(owner);
-      if (root?.namespaceURI !== HTML_NAMESPACE) return;
+      if (root == null || slots(root).namespaceURI !== HTML_NAMESPACE) return;
       const found = titleOf(owner);
       if (found != null) {
         found.textContent = String(value);
@@ -357,9 +366,9 @@ const SECONDARY: Record<string, Override> = {
             everything(owner).filter(
               (found) =>
                 name === "*" ||
-                (found.namespaceURI === HTML_NAMESPACE
-                  ? found.localName === String(name).toLowerCase()
-                  : found.tagName === String(name)),
+                (slots(found).namespaceURI === HTML_NAMESPACE
+                  ? slots(found).tag === String(name).toLowerCase()
+                  : readOn(found, "tagName") === String(name)),
             ),
           true,
         ),
@@ -376,7 +385,7 @@ const SECONDARY: Record<string, Override> = {
             wanted.length === 0
               ? []
               : everything(owner).filter((found) =>
-                  wanted.every((name) => found.classList.contains(name)),
+                  wanted.every((name) => classesOf(found).includes(name)),
                 ),
           true,
         ),
@@ -390,7 +399,7 @@ const SECONDARY: Record<string, Override> = {
           () =>
             everything(owner).filter(
               (found) =>
-                found.namespaceURI === HTML_NAMESPACE &&
+                slots(found).namespaceURI === HTML_NAMESPACE &&
                 slots(found).attributes.get("name") === String(name),
             ),
           true,

@@ -4,7 +4,7 @@ import { parse } from "xpath";
 import { HTML_NAMESPACE } from "#dom/interfaces";
 import { tree } from "#dom/lists";
 import { required } from "#dom/node-members";
-import { SNDocument, SNElement, SNNode } from "#renderer";
+import { slots, SNDocument, SNElement, SNNode } from "#renderer";
 import { DOMException } from "#web/events";
 
 const TOKEN = Symbol("XPath");
@@ -166,7 +166,7 @@ function qualifiedName(
     set == null ? context.contextNode : isNodeSet(set) ? set.first() : null;
   if (!(node instanceof SNNode)) return "";
   if (node instanceof SNElement)
-    return node.namespaceURI === HTML_NAMESPACE
+    return slots(node).namespaceURI === HTML_NAMESPACE
       ? node.tagName.toLowerCase()
       : node.tagName;
   const name: unknown =
@@ -402,7 +402,7 @@ function htmlNameTests(): void {
       return (
         (context.isHtml === true &&
         node instanceof SNElement &&
-        node.namespaceURI === HTML_NAMESPACE
+        slots(node).namespaceURI === HTML_NAMESPACE
           ? name.toLowerCase()
           : name) === local
       );

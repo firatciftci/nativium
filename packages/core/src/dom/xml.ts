@@ -10,6 +10,7 @@ import {
   document,
   insertIntoDocument,
   linked,
+  nodeTree,
   ownerOf,
   reacting,
   setOwner,
@@ -19,7 +20,7 @@ import {
   SNNode,
   writeAttribute,
 } from "#renderer";
-import { DOMException } from "#web/events";
+import { DOMException, invokeOn } from "#web/events";
 import { idl } from "#web/idl";
 import { trustedString } from "#web/trusted-types";
 import { renderDocument } from "./document-members.ts";
@@ -740,7 +741,7 @@ class XMLParser {
       ),
     );
     let target = this.owner.documentElement as SNElement | null;
-    if (target == null || target.namespaceURI === SVG_NAMESPACE) {
+    if (target == null || slots(target).namespaceURI === SVG_NAMESPACE) {
       const root = target;
       const html = make("html");
       if (root != null) {
@@ -758,7 +759,7 @@ class XMLParser {
       this.stack.length = 0;
       this.append(html);
     }
-    target.insertBefore(error, target.firstChild);
+    invokeOn(target, "insertBefore", error, nodeTree.first(target));
   }
 
   fragment(context: SNElement, target: SNFragment, failure: string): void {
@@ -767,12 +768,12 @@ class XMLParser {
     for (
       let element: SNElement | null = context;
       element != null;
-      element = element.parentElement
+      element = nodeTree.element(element)
     ) {
-      const { namespaceURI } = element;
-      if (namespaceURI != null && !scope.has(element.prefix ?? ""))
-        scope.set(element.prefix ?? "", namespaceURI);
-      for (const attribute of element.attributes) {
+      const { namespaceURI, prefix } = slots(element);
+      if (namespaceURI != null && !scope.has(prefix ?? ""))
+        scope.set(prefix ?? "", namespaceURI);
+      for (const attribute of slots(element).attributes.facadeMap) {
         if (attribute.namespaceURI !== XMLNS_NAMESPACE) continue;
         const prefix =
           attribute.prefix === "xmlns"
@@ -879,7 +880,7 @@ export function parseXMLFragment(
   const owner = ownerOf(context);
   const fragment = createdIn(owner, () => reacting(() => createFragment()));
   setOwner(fragment, owner);
-  if (["script", "style"].includes(context.localName))
+  if (["script", "style"].includes(slots(context).tag))
     fragment.append(createdIn(owner, () => reacting(() => createText(markup))));
   else new XMLParser(owner, markup).fragment(context, fragment, failure);
   return fragment;

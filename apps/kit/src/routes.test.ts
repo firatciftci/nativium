@@ -283,6 +283,13 @@ async function onHeadless(scenario: Scenario): Promise<unknown> {
   return JSON.parse(String(await drive("eval", [COLLECT])));
 }
 
+async function clearNames(): Promise<void> {
+  await goto("/form/clear");
+  await drive("tap", [".clear"]);
+  await until(async () => (await path()) === "/form?cleared");
+  await shows(".names", "");
+}
+
 beforeAll(async () => {
   holdWatchdog(STARTUP);
   await device.start();
@@ -341,6 +348,7 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
   });
 
   it("runs enhanced form actions", async () => {
+    await clearNames();
     await goto("/form");
     await drive("type", ["input[name=name]", "Ada"]);
     await drive("tap", [".add"]);
@@ -348,18 +356,18 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     expect(await text(".added")).toBe("Ada");
     await drive("tap", [".add"]);
     await shows(".missing", "A name is required");
-    await goto("/form/clear");
-    await drive("tap", [".clear"]);
-    await until(async () => (await path()) === "/form?cleared");
-    await shows(".names", "");
+    await clearNames();
   });
 
   it("runs form actions without use:enhance", async () => {
     await goto("/plain");
+    const before = await text(".names");
     await drive("type", ["input[name=name]", "Grace"]);
     await drive("tap", [".add"]);
     await shows(".added", "Grace");
-    expect(await text(".names")).toBe("Grace");
+    expect(await text(".names")).toBe(
+      before === "" ? "Grace" : `${before} Grace`,
+    );
     expect(await text(".status")).toBe("200");
     expect(await path()).toBe("/plain?/add");
     expect(await drive("eval", ["history.length"])).toBeGreaterThan(1);

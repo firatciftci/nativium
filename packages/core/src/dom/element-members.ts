@@ -7,10 +7,12 @@ import {
   hasPointerCapture,
   insertChecked,
   insertIntoDocument,
+  isConnectedAnywhere,
   isContentSkipped,
   linked,
   moving,
   nodeTree,
+  readAttribute,
   registryOf,
   rootOf,
   setAriaElements,
@@ -24,7 +26,7 @@ import {
   SNShadowRoot,
   tokenList,
 } from "#renderer";
-import { DOMException } from "#web/events";
+import { DOMException, invokeOn } from "#web/events";
 import type { DOMTokenList } from "./token-list.ts";
 import { isReachable, reference, settingFailure } from "./html-members.ts";
 import { getter, method } from "./node-members.ts";
@@ -141,7 +143,7 @@ function listedElements(
     }
     return found;
   }
-  const value = source.getAttribute(attribute);
+  const value = readAttribute(source, attribute);
   if (value == null) return null;
   const root = source.getRootNode() as {
     getElementById?: (id: string) => unknown;
@@ -206,7 +208,7 @@ function elementList(member: string, attribute: string): PropertyDescriptor {
       }
       if (value == null) {
         lists.delete(attribute);
-        this.removeAttribute(attribute);
+        invokeOn(this, "removeAttribute", attribute);
         syncExplicit(this);
         return;
       }
@@ -226,12 +228,12 @@ function elementList(member: string, attribute: string): PropertyDescriptor {
           );
         elements.push(new WeakRef(item));
       }
-      this.setAttribute(attribute, "");
+      invokeOn(this, "setAttribute", attribute, "");
       lists.set(attribute, elements);
       syncExplicit(this);
       const watched = lists;
       slots(this).attributes.watch(attribute, () => {
-        if (this.getAttribute(attribute) === "" || !watched.has(attribute))
+        if (readAttribute(this, attribute) === "" || !watched.has(attribute))
           return;
         watched.delete(attribute);
         syncExplicit(this);
@@ -249,7 +251,7 @@ function styleOf(element: SNElement): CSSStyleDeclaration {
 function flatParent(element: SNElement): SNElement | null {
   const parent = nodeTree.element(element);
   if (parent instanceof SNElement) return parent;
-  const root = element.getRootNode();
+  const root = rootOf(element);
   return root instanceof SNShadowRoot ? (linked(root.host) as SNElement) : null;
 }
 
@@ -300,7 +302,7 @@ function isAncestryHidden(
 }
 
 function isVisible(element: SNElement, flags: VisibilityOptions): boolean {
-  if (!element.isConnected) return false;
+  if (!isConnectedAnywhere(element)) return false;
   const isOpacityChecked =
     Boolean(flags.checkOpacity) || Boolean(flags.opacityProperty);
   const isVisibilityChecked =
@@ -316,7 +318,7 @@ function isVisible(element: SNElement, flags: VisibilityOptions): boolean {
 }
 
 function clientEdge(element: SNElement, side: "left" | "top"): number {
-  if (!element.isConnected) return 0;
+  if (!isConnectedAnywhere(element)) return 0;
   const style = styleOf(element);
   if (["none", "inline", "contents"].includes(style.display)) return 0;
   return Math.trunc(
@@ -408,7 +410,7 @@ function scrollIfNeeded(element: SNElement, center: unknown): void {
 
 async function pointerLock(element: SNElement): Promise<never> {
   throw new DOMException(
-    element.isConnected
+    isConnectedAnywhere(element)
       ? "The root document of this element is not valid for pointer lock."
       : "Failed to execute 'requestPointerLock' on 'Element': Target Element removed from DOM",
     "WrongDocumentError",
@@ -492,7 +494,7 @@ function elementMembers(): PropertyDescriptorMap {
         return cachedList(this, "tokens:part", () => tokenList(this, "part"));
       },
       set(this: SNElement, value: unknown): void {
-        this.setAttribute("part", String(value));
+        invokeOn(this, "setAttribute", "part", String(value));
       },
     },
     pseudo: method(owner, "pseudo", 1, (self: SNElement, [type]) =>

@@ -3158,6 +3158,7 @@ impl Core {
         if let Some(pending) = anchoring {
             self.adjust_anchors(pending);
         }
+        self.clamp_scrolls();
         self.hide_skipped();
         self.sync_pins();
         self.veil_anchored();
@@ -4112,6 +4113,11 @@ impl Core {
 
     pub fn take_wanted_images(&mut self) -> Vec<Rc<str>> {
         std::mem::take(&mut self.wanted_images)
+    }
+
+    pub fn requeue_pending_images(&mut self) {
+        self.wanted_images
+            .extend(self.pending_images.iter().cloned());
     }
 
     pub fn effective_zoom(&self, id: NodeId) -> f32 {

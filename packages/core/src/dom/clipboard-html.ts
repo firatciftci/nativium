@@ -5,6 +5,7 @@ import {
   flush,
   nodesOf,
   nodeTree,
+  readAttribute,
   slots,
   SNComment,
   SNElement,
@@ -12,6 +13,7 @@ import {
   SNText,
   textQuery,
 } from "#renderer";
+import { invokeOn } from "#web/events";
 import type { TreeNode } from "./selection.ts";
 import { PropertySet } from "./clipboard-style.ts";
 import { Range } from "./selection.ts";
@@ -210,7 +212,7 @@ function commonAncestor(a: Node, b: Node): Node {
 }
 
 function isHtml(element: SNElement): boolean {
-  return element.namespaceURI === HTML_NAMESPACE;
+  return slots(element).namespaceURI === HTML_NAMESPACE;
 }
 
 function escape(text: string, isAttribute: boolean): string {
@@ -248,7 +250,7 @@ class Layout {
   private readonly root: SNElement | SNFragment;
 
   constructor(node: Node) {
-    const root = node.getRootNode();
+    const root = invokeOn(node, "getRootNode");
     this.root = root instanceof SNFragment ? root : document.documentElement;
   }
 
@@ -665,7 +667,7 @@ class Styles {
     for (const [, name, value] of this.layout.declared(element))
       if (name === "font-size") found = value.trim().toLowerCase();
       else if (name === "font") found = "font";
-    const inline = parseDeclarations(element.getAttribute("style") ?? "");
+    const inline = parseDeclarations(readAttribute(element, "style") ?? "");
     for (const { name, value } of inline)
       if (name === "font-size") found = value.trim().toLowerCase();
       else if (name === "font") found = "font";
@@ -726,7 +728,7 @@ class Styles {
 
   inline(element: SNElement): PropertySet {
     return PropertySet.parse(
-      parseDeclarations(element.getAttribute("style") ?? ""),
+      parseDeclarations(readAttribute(element, "style") ?? ""),
     );
   }
 

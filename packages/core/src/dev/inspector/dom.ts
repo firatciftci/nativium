@@ -1,3 +1,4 @@
+import { readOn } from "#web/events";
 import type { Objects } from "./objects.ts";
 
 export type Emit = (method: string, params: object) => void;
@@ -236,9 +237,9 @@ export class Nodes {
   push(node: Node): number {
     const path: Array<Node> = [];
     for (
-      let current: Node | null = node.parentNode;
+      let current = readOn(node, "parentNode") as Node | null;
       current != null;
-      current = current.parentNode
+      current = readOn(current, "parentNode") as Node | null
     )
       path.unshift(current);
     for (const ancestor of path)

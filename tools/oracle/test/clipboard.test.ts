@@ -109,6 +109,7 @@ const PROBES: Record<string, Probe> = {
       await outcome(async () => read({ unsanitized: ["text/plain"] })),
       await outcome(async () => read(5)),
       await outcome(async () => {
+        await clipboard.writeText("kept");
         await clipboard.write([]);
         const items = await clipboard.read();
         return items.map((item) => item.types);

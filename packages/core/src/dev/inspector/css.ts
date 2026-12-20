@@ -1,3 +1,4 @@
+import { readOn } from "#web/events";
 import type { Emit, Nodes } from "./dom.ts";
 
 type Range = {
@@ -273,9 +274,9 @@ export class Styles {
     const sheets = this.collect();
     const inherited: Array<object> = [];
     for (
-      let parent = element.parentElement;
+      let parent = readOn(element, "parentElement") as Element | null;
       parent != null;
-      parent = parent.parentElement
+      parent = readOn(parent, "parentElement") as Element | null
     )
       inherited.push({
         inlineStyle: this.inline(parent),

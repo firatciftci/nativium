@@ -74,6 +74,7 @@ const server = await createServer({
 await server.listen();
 const url = server.resolvedUrls?.local[0] ?? "";
 const reloads: Array<unknown> = [];
+const startupReloads: Array<unknown> = [];
 const nativeHot = server.environments.native?.hot;
 if (nativeHot != null) {
   const send: unknown = Reflect.get(nativeHot, "send");
@@ -113,6 +114,7 @@ beforeAll(async () => {
   await until(async () => (await text(".count")) === "0", 60_000);
   await second.start();
   await until(async () => (await text(".count", "second")) === "0");
+  startupReloads.push(...reloads);
 }, 90_000);
 
 afterAll(async () => {
@@ -124,15 +126,32 @@ afterAll(async () => {
 });
 
 it("finds every dependency before the first load", () => {
-  expect(reloads).toEqual([]);
+  expect(startupReloads).toEqual([]);
 });
 
 it("drives the app over the hub", async () => {
-  expect(await controller.devices()).toEqual([
-    { name: "headless", platform: "headless", id: "1" },
-    { name: "second", platform: "headless", id: "2" },
-  ]);
-  expect(await drive("eval", ["1 + 1"], "2")).toBe(2);
+  const listed = async (): Promise<Array<Array<string>>> => {
+    const connected = await controller.devices();
+    return connected
+      .map(({ name, platform }) => [name, platform])
+      .toSorted(([a = ""], [b = ""]) => a.localeCompare(b));
+  };
+  const shared = [
+    ["headless", "headless"],
+    ["second", "headless"],
+  ];
+  await until(
+    async () => JSON.stringify(await listed()) === JSON.stringify(shared),
+  );
+  expect(await listed()).toEqual(shared);
+  const devices = await controller.devices();
+  expect(
+    await drive(
+      "eval",
+      ["1 + 1"],
+      devices.find(({ name }) => name === "second")?.id,
+    ),
+  ).toBe(2);
   const tree = (await drive("tree")) as Tree;
   expect(find(tree, (node) => node.tag === "h1")?.text).toBe("Counter");
 
@@ -319,14 +338,22 @@ it("completes an open file picker with fixture files", async () => {
 
 it("runs timers on the seekable clock", async () => {
   await drive("clock", ["pause"]);
-  await drive("eval", ["setTimeout(() => console.log('fired'), 1000), 0"]);
+  onTestFinished(async () => {
+    await drive("clock", ["resume"]);
+  });
+  await drive("eval", [
+    "setTimeout(() => console.log('fired on the seekable clock'), 1000), 0",
+  ]);
   await drive("clock", ["advance", "999"]);
   const before = (await drive("logs")) as Array<{ text: string }>;
-  expect(before.some((log) => log.text === "fired")).toBe(false);
+  expect(before.some((log) => log.text === "fired on the seekable clock")).toBe(
+    false,
+  );
   await drive("clock", ["advance", "1"]);
   const after = (await drive("logs")) as Array<{ text: string }>;
-  expect(after.some((log) => log.text === "fired")).toBe(true);
-  await drive("clock", ["resume"]);
+  expect(after.some((log) => log.text === "fired on the seekable clock")).toBe(
+    true,
+  );
 });
 
 it("logs an error that an event listener throws", async () => {
@@ -334,6 +361,9 @@ it("logs an error that an event listener throws", async () => {
     "globalThis.reported = 0; addEventListener('error', () => { reported += 1 }, { once: true }); addEventListener('message', () => { throw new Error('listener failed') }, { once: true }); dispatchEvent(new Event('message')), reported",
   ]);
   expect(reported).toBe(1);
+  onTestFinished(async () => {
+    await drive("eval", ["document.querySelector('pre')?.click(), 0"]);
+  });
   const logs = (await drive("logs")) as Array<{ level: string; text: string }>;
   expect(
     logs.some(
@@ -355,6 +385,11 @@ it("hot-swaps an edited module on every device", async () => {
   writeFileSync(app, `${edited}\n`);
   await until(async () => (await text("h1")) === "Tally");
   await until(async () => (await text("h1", "second")) === "Tally");
+  onTestFinished(async () => {
+    writeFileSync(app, source);
+    await until(async () => (await text("h1")) === "Counter");
+    await until(async () => (await text("h1", "second")) === "Counter");
+  });
   expect(await text(".count")).toBe("0");
   expect(await drive("styles", ["h1", "font-size"], "second")).toEqual({
     "font-size": "20px",
@@ -377,12 +412,24 @@ it("re-evaluates the accepting module when a dependency changes", async () => {
 });
 
 it("navigates through location with the goto, back, and url ops", async () => {
-  await expect(drive("back")).rejects.toThrow("there is no page to go back to");
+  const traveler = new HeadlessHost(url, { name: "traveler" });
+  onTestFinished(() => {
+    traveler.close();
+  });
+  await traveler.start();
+  await until(async () => (await text(".count", "traveler")) === "0");
+  await expect(drive("back", [], "traveler")).rejects.toThrow(
+    "there is no page to go back to",
+  );
   const target = new URL("/settings?tab=2", url).href;
-  expect(await drive("goto", ["/settings?tab=2"])).toEqual({ url: target });
+  expect(await drive("goto", ["/settings?tab=2"], "traveler")).toEqual({
+    url: target,
+  });
   await until(async () => {
-    const { url: current } = (await drive("url")) as { url: string };
-    return current === target && (await text(".count")) === "0";
+    const { url: current } = (await drive("url", [], "traveler")) as {
+      url: string;
+    };
+    return current === target && (await text(".count", "traveler")) === "0";
   });
 });
 
@@ -453,15 +500,20 @@ it("drives a device's only window by the device name, and asks for one when it h
 });
 
 it("fails the requests of a device that disconnects", async () => {
+  const leaving = new HeadlessHost(url, { name: "leaving" });
+  onTestFinished(() => {
+    leaving.close();
+  });
+  await leaving.start();
   const pending = expect(
     drive(
       "eval",
       ["globalThis.waiting = true, new Promise(() => {})"],
-      "second",
+      "leaving",
     ),
-  ).rejects.toThrow("second disconnected");
-  await until(async () => second.evaluate("globalThis.waiting") === true);
-  second.close();
+  ).rejects.toThrow("leaving disconnected");
+  await until(async () => leaving.evaluate("globalThis.waiting") === true);
+  leaving.close();
   await pending;
 });
 

@@ -9,6 +9,7 @@ import {
   documentSelection,
   editControl,
   flush,
+  hasAttributeOn,
   highlightPieces,
   isTextControl,
   letterPoint,
@@ -87,7 +88,7 @@ function editingHostOf(element: SNElement): Element | null {
   for (
     let at: SNElement | null = element;
     at != null && isContentEditable(at);
-    at = at.parentElement
+    at = nodeTree.element(at)
   )
     host = at;
   return host as Element | null;
@@ -288,7 +289,7 @@ function isLink(element: SNElement | null): boolean {
   )
     if (
       (slots(current).tag === "a" || slots(current).tag === "area") &&
-      current.hasAttribute("href")
+      hasAttributeOn(current, "href")
     )
       return true;
   return false;

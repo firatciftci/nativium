@@ -3,6 +3,7 @@ import {
   descendants,
   exotics,
   listedControls,
+  readAttribute,
   slots,
   SNElement,
 } from "#renderer";
@@ -169,7 +170,8 @@ function formImages(form: SNElement): Array<SNElement> {
 
 function isNamed(element: SNElement, name: string): boolean {
   return (
-    element.getAttribute("id") === name || element.getAttribute("name") === name
+    readAttribute(element, "id") === name ||
+    readAttribute(element, "name") === name
   );
 }
 

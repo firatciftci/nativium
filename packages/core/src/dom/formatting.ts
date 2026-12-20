@@ -5,13 +5,19 @@ import {
   BLOCKS,
   didWrapTexts,
   fireInput,
+  firstChildOf,
   indexOf,
   insertAt,
   isElement,
   isText,
+  lastChildOf,
   lengthOf,
   lift,
+  nextSiblingOf,
   page,
+  parentElementOf,
+  parentNodeOf,
+  previousSiblingOf,
   selected,
   selectedTexts,
   selectTexts,
@@ -166,9 +172,10 @@ function keepSelection<T>(body: () => T): T {
 
 function caretToStart(node: Node): void {
   let at: Node = node;
-  while (at.firstChild != null) at = at.firstChild;
+  for (let child = firstChildOf(at); child != null; child = firstChildOf(at))
+    at = child;
   if (isText(at)) selected().collapse(at, 0);
-  else selected().collapse(at.parentNode ?? node, indexOf(at));
+  else selected().collapse(parentNodeOf(at) ?? node, indexOf(at));
 }
 
 function placeFirst(unit: Unit, created: Element): void {
@@ -190,7 +197,7 @@ function formatBlock(units: Array<Unit>, tag: string): void {
       continue;
     }
     if (index === 0) placeFirst(unit, created);
-    else if (created.hasChildNodes() && tagOf(created.lastChild) !== "br")
+    else if (created.hasChildNodes() && tagOf(lastChildOf(created)) !== "br")
       created.append(breakElement());
     created.append(...contentOf(unit));
     unit.block?.remove();
@@ -229,9 +236,10 @@ function liftOut(item: Element, container: Element, isKept: boolean): void {
     return;
   }
   const after = container.cloneNode(false) as Element;
-  while (item.nextSibling != null) after.append(item.nextSibling);
-  const isFollowed = after.hasChildNodes() || container.nextSibling != null;
-  if (isKept && profile() === "ios" && tagOf(item.lastChild) !== "br")
+  for (let next = nextSiblingOf(item); next != null; next = nextSiblingOf(item))
+    after.append(next);
+  const isFollowed = after.hasChildNodes() || nextSiblingOf(container) != null;
+  if (isKept && profile() === "ios" && tagOf(lastChildOf(item)) !== "br")
     item.append(breakElement());
   const nodes = isKept ? [item] : liftedNodes(item, container, isFollowed);
   item.remove();
@@ -257,7 +265,7 @@ function createList(units: Array<Unit>, tag: string): Element {
       index === 0 && unit.block != null && tagOf(unit.block) !== "div";
     if (index === 0 && !isNested) placeFirst(unit, list);
     item.append(...contentOf(unit));
-    if (profile() === "ios" && tagOf(item.lastChild) !== "br")
+    if (profile() === "ios" && tagOf(lastChildOf(item)) !== "br")
       item.append(breakElement());
     list.append(item);
     if (isNested) unit.block?.append(list);
@@ -283,7 +291,7 @@ function didToggleList(range: Range, host: Element, tag: string): boolean {
       retagged.append(...list.childNodes);
       if (profile() === "ios")
         for (const item of retagged.children)
-          if (tagOf(item.lastChild) !== "br") item.append(breakElement());
+          if (tagOf(lastChildOf(item)) !== "br") item.append(breakElement());
       list.replaceWith(retagged);
     });
   else if (units.length > 0) {
@@ -324,7 +332,7 @@ function outdentFrom(unit: Unit, host: Element): void {
   if (block == null) return;
   const list = listOf(unit);
   if (list != null) {
-    liftOut(block, list, LISTS.has(tagOf(list.parentElement)));
+    liftOut(block, list, LISTS.has(tagOf(parentElementOf(list))));
     return;
   }
   const quote = block.closest("blockquote");
@@ -335,7 +343,7 @@ function outdentFrom(unit: Unit, host: Element): void {
       (child) => child === block || (isText(child) && child.data.trim() === ""),
     );
   if (isWhole) liftOut(quote, quote, false);
-  else if (block.parentElement === quote) liftOut(block, quote, false);
+  else if (parentElementOf(block) === quote) liftOut(block, quote, false);
 }
 
 function didOutdent(range: Range, host: Element): boolean {
@@ -476,9 +484,9 @@ function ancestorWhere(
   isMatch: (element: Element) => boolean,
 ): Element | null {
   for (
-    let at: Node | null = node.parentNode;
+    let at: Node | null = parentNodeOf(node);
     at != null && at !== host;
-    at = at.parentNode
+    at = parentNodeOf(at)
   )
     if (isElement(at) && isMatch(at)) return at;
   return null;
@@ -499,7 +507,7 @@ function wrapEach(
       found = ancestorWhere(text, host, wrapper.isMatch)
     )
       lift(text, found);
-    if (last != null && text.previousSibling === last) {
+    if (last != null && previousSiblingOf(text) === last) {
       last.append(text);
       continue;
     }
@@ -530,7 +538,7 @@ function isStyledAt(node: Node, tags: Array<string>, host: Element): boolean {
   for (
     let at: Node | null = node;
     at != null && at !== host;
-    at = at.parentNode
+    at = parentNodeOf(at)
   )
     if (tags.includes(tagOf(at))) return true;
   return false;
@@ -688,7 +696,7 @@ function selectionStart(host: Element): Element | null {
   const { startContainer } = selection.getRangeAt(0);
   const element = isElement(startContainer)
     ? startContainer
-    : startContainer.parentElement;
+    : parentElementOf(startContainer);
   return element != null && host.contains(element) ? element : null;
 }
 
@@ -743,7 +751,7 @@ function computed(element: Element): CSSStyleDeclaration {
 }
 
 function backgroundAt(start: Element): string {
-  for (let at: Element | null = start; at != null; at = at.parentElement) {
+  for (let at: Element | null = start; at != null; at = parentElementOf(at)) {
     const color = computed(at).backgroundColor;
     const parsed = parseColor(color);
     if (parsed != null && parsed !== "current" && parsed[3] > 0) return color;
@@ -805,7 +813,7 @@ export function formatBlockValue(host: Element): string {
   for (
     let at = selectionStart(host);
     at != null && at !== host;
-    at = at.parentElement
+    at = parentElementOf(at)
   )
     if (FORMAT_BLOCKS.has(tagOf(at))) return tagOf(at);
   return "";

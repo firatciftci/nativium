@@ -5,12 +5,14 @@ import {
   nodeTree,
   optionsOf,
   ownerSelect,
+  readAttribute,
+  rootOf,
   slots,
   SNElement,
   SNShadowRoot,
   tokenList,
 } from "#renderer";
-import { DOMException, userActivation } from "#web/events";
+import { DOMException, invokeOn, userActivation } from "#web/events";
 import type { DOMTokenList } from "./token-list.ts";
 import { isContentEditable, policyOf } from "./document-members.ts";
 import { HTML_NAMESPACE } from "./interfaces.ts";
@@ -24,7 +26,7 @@ const BLOCKING_TOKENS: ReadonlySet<string> = new Set(["render"]);
 function isHTML(node: unknown, ...tags: Array<string>): boolean {
   return (
     node instanceof SNElement &&
-    node.namespaceURI === HTML_NAMESPACE &&
+    slots(node).namespaceURI === HTML_NAMESPACE &&
     tags.includes(slots(node).tag)
   );
 }
@@ -34,7 +36,7 @@ function childrenOf(
   ...tags: Array<string>
 ): Array<SNElement> {
   const found: Array<SNElement> = [];
-  for (const child of parent.children)
+  for (const child of nodeTree.children(parent))
     if (child instanceof SNElement && isHTML(child, ...tags)) found.push(child);
   return found;
 }
@@ -249,7 +251,7 @@ function tableMembers(): PropertyDescriptorMap {
           );
         firstChild(this, "caption")?.remove();
         if (value instanceof SNElement)
-          this.insertBefore(value, nodeTree.first(this));
+          invokeOn(this, "insertBefore", value, nodeTree.first(this));
       },
     },
     tHead: {
@@ -378,12 +380,12 @@ type Reference = { element: WeakRef<SNElement> };
 const references = new WeakMap<SNElement, Map<string, Reference>>();
 
 function scopeOf(node: SNElement): SNElement | null {
-  const root = node.getRootNode();
+  const root = rootOf(node);
   return root instanceof SNShadowRoot ? root.host : null;
 }
 
 export function isReachable(source: SNElement, target: SNElement): boolean {
-  const root = target.getRootNode();
+  const root = rootOf(target);
   for (
     let scope: SNElement | null = source;
     scope != null;
@@ -396,7 +398,7 @@ export function isReachable(source: SNElement, target: SNElement): boolean {
 function referenced(source: SNElement, attribute: string): SNElement | null {
   const explicit = references.get(source)?.get(attribute)?.element.deref();
   if (explicit != null) return isReachable(source, explicit) ? explicit : null;
-  const id = source.getAttribute(attribute);
+  const id = readAttribute(source, attribute);
   if (id == null || id === "") return null;
   const root = source.getRootNode() as {
     getElementById?: (id: string) => unknown;
@@ -428,14 +430,14 @@ export function reference(
       }
       if (value == null) {
         map.delete(attribute);
-        this.removeAttribute(attribute);
+        invokeOn(this, "removeAttribute", attribute);
         return;
       }
-      this.setAttribute(attribute, "");
+      invokeOn(this, "setAttribute", attribute, "");
       map.set(attribute, { element: new WeakRef(value) });
       const watched = map;
       slots(this).attributes.watch(attribute, () => {
-        if (this.getAttribute(attribute) !== "") watched.delete(attribute);
+        if (readAttribute(this, attribute) !== "") watched.delete(attribute);
       });
     },
   };
@@ -461,7 +463,7 @@ function tokens(
       );
     },
     set(this: SNElement, value: unknown): void {
-      this.setAttribute(attribute, String(value));
+      invokeOn(this, "setAttribute", attribute, String(value));
     },
   };
 }
@@ -475,9 +477,9 @@ function position(image: SNElement, axis: "x" | "y"): number {
 }
 
 async function decode(image: SNElement): Promise<void> {
-  const source = image.getAttribute("src");
+  const source = readAttribute(image, "src");
   const isBroken = (): boolean =>
-    image.getAttribute("src") !== source ||
+    readAttribute(image, "src") !== source ||
     Number(Reflect.get(image, "naturalWidth")) === 0;
   if (!Reflect.get(image, "complete"))
     await new Promise<void>((resolve) => {
@@ -548,11 +550,11 @@ function nullableReflection(attribute: string): PropertyDescriptor {
     configurable: true,
     enumerable: true,
     get(this: SNElement): string | null {
-      return this.getAttribute(attribute);
+      return readAttribute(this, attribute);
     },
     set(this: SNElement, value: unknown): void {
-      if (value == null) this.removeAttribute(attribute);
-      else this.setAttribute(attribute, String(value));
+      if (value == null) invokeOn(this, "removeAttribute", attribute);
+      else invokeOn(this, "setAttribute", attribute, String(value));
     },
   };
 }

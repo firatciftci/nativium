@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { appCopy } from "#test/copy.ts";
 import { holdWatchdog } from "#test/watchdog.ts";
 
@@ -122,8 +122,21 @@ describe("the native build", () => {
 });
 
 describe("the release bundle", () => {
+  let origin = "";
+
   beforeAll(async () => {
-    running.host = new HeadlessHost(await serve(), {
+    origin = await serve();
+  });
+
+  beforeEach(async () => {
+    Object.assign(server, {
+      skew: null,
+      removed: new Set(),
+      isOffline: false,
+      dropped: 0,
+    });
+    running.host?.close();
+    running.host = new HeadlessHost(origin, {
       script: path.join(root, "dist/native/main.js"),
     });
     await running.host.start();

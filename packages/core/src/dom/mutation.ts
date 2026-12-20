@@ -1,3 +1,5 @@
+import type { SNNode } from "#renderer";
+import { parentOf } from "#renderer";
 import { report } from "#web/events";
 import { idl, slotted } from "#web/idl";
 
@@ -35,11 +37,6 @@ type Callback = (
 const registrations = new WeakMap<object, Array<Registration>>();
 const pending = new Set<MutationObserver>();
 const state = { count: 0, isQueued: false, sequence: 0 };
-
-function parentOf(node: object): object | null {
-  const parent: unknown = Reflect.get(node, "parentNode");
-  return typeof parent === "object" ? parent : null;
-}
 
 function failure(message: string): TypeError {
   return new TypeError(
@@ -325,7 +322,7 @@ function* inclusiveAncestors(node: object): Generator<object> {
   let current: object | null = node;
   while (current != null) {
     yield current;
-    current = parentOf(current);
+    current = parentOf(current as SNNode);
   }
 }
 

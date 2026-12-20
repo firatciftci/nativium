@@ -150,7 +150,7 @@ function serializeElement(
     scope.add(attribute.localName, definition);
     local.add(attribute.localName);
   }
-  const { namespaceURI: namespace, localName } = element;
+  const { namespaceURI: namespace, tag: localName } = slots(element);
   let context = inherited;
   let isDefaultIgnored = false;
   let name = localName;

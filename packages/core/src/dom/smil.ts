@@ -2,6 +2,8 @@ import type { SNElement, SNNode } from "#renderer";
 import {
   descendants,
   SNElement as Element,
+  nodeTree,
+  slots,
   smilPresence,
   watchAttributes,
 } from "#renderer";
@@ -45,7 +47,8 @@ const queue = { isQueued: false };
 
 function isSmil(element: SNElement): boolean {
   return (
-    element.namespaceURI === SVG_NAMESPACE && SMIL_TAGS.has(element.localName)
+    slots(element).namespaceURI === SVG_NAMESPACE &&
+    SMIL_TAGS.has(slots(element).tag)
   );
 }
 
@@ -103,7 +106,7 @@ function list(text: string | null): Array<string> {
 type Frames = { frames: Array<Keyframe>; easing: string };
 
 function sourceTexts(element: SNElement): Array<string> {
-  if (element.localName === "set") return [element.getAttribute("to") ?? ""];
+  if (slots(element).tag === "set") return [element.getAttribute("to") ?? ""];
   const values = element.getAttribute("values");
   if (values != null) return list(values);
   return [element.getAttribute("from"), element.getAttribute("to")].filter(
@@ -112,7 +115,7 @@ function sourceTexts(element: SNElement): Array<string> {
 }
 
 function calcMode(element: SNElement, property: string): string {
-  if (element.localName === "set") return "discrete";
+  if (slots(element).tag === "set") return "discrete";
   if (property !== "transform" && !SMOOTH.has(property)) return "discrete";
   return element.getAttribute("calcMode") ?? "linear";
 }
@@ -185,7 +188,7 @@ function keyframes(
   );
   const values = converted.map((value): Keyframe => ({ [name]: value ?? "" }));
   const isToOnly =
-    element.localName !== "set" &&
+    slots(element).tag !== "set" &&
     element.getAttribute("values") == null &&
     element.getAttribute("from") == null;
   if (isToOnly)
@@ -245,8 +248,9 @@ function targetOf(element: SNElement): SNElement | null {
   const href =
     element.getAttribute("href") ?? element.getAttribute("xlink:href");
   if (href == null) {
-    const parent = element.parentElement;
-    return parent instanceof Element && parent.namespaceURI === SVG_NAMESPACE
+    const parent = nodeTree.element(element);
+    return parent instanceof Element &&
+      slots(parent).namespaceURI === SVG_NAMESPACE
       ? parent
       : null;
   }
@@ -260,11 +264,11 @@ function targetOf(element: SNElement): SNElement | null {
 function outermost(element: SNElement): SNElement {
   let found = element;
   for (
-    let parent = element.parentElement;
-    parent?.namespaceURI === SVG_NAMESPACE;
-    parent = parent.parentElement
+    let parent = nodeTree.element(element);
+    parent != null && slots(parent).namespaceURI === SVG_NAMESPACE;
+    parent = nodeTree.element(parent)
   )
-    if (parent.localName === "svg") found = parent;
+    if (slots(parent).tag === "svg") found = parent;
   return found;
 }
 
@@ -284,7 +288,7 @@ function place(id: number, container: Container): void {
 function start(element: SNElement): Running | null {
   const target = targetOf(element);
   if (target == null) return null;
-  const isTransform = element.localName === "animateTransform";
+  const isTransform = slots(element).tag === "animateTransform";
   const name = element.getAttribute("attributeName") ?? "";
   if (isTransform ? name !== "transform" : !ATTRIBUTES.has(name)) return null;
   const type = element.getAttribute("type") ?? "translate";

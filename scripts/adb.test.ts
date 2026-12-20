@@ -9,11 +9,13 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { adb, avdSerial, emulator, phone } from "./adb.ts";
 
 const sdks: Array<string> = [];
+const subject = { ...(await import("./adb.ts")) };
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules();
+  Object.assign(subject, await import("./adb.ts"));
   const sdk = mkdtempSync(path.join(os.tmpdir(), "nativium-adb-"));
   sdks.push(sdk);
   mkdirSync(path.join(sdk, "platform-tools"));
@@ -55,32 +57,32 @@ afterEach(() => {
 
 describe.skipIf(process.platform === "win32")("adb", () => {
   it("runs adb against an emulator", () => {
-    expect(adb("emulator-5584", ["shell", "true"]).trim()).toBe(
+    expect(subject.adb("emulator-5584", ["shell", "true"]).trim()).toBe(
       "ran -s emulator-5584 shell true",
     );
   });
 
   it("waits for a dropped emulator to come back and retries once", () => {
-    expect(adb("emulator-5584", ["shell", "flaky"]).trim()).toBe(
+    expect(subject.adb("emulator-5584", ["shell", "flaky"]).trim()).toBe(
       "ran -s emulator-5584 shell flaky",
     );
   });
 
   it("refuses a physical device", () => {
-    expect(() => adb("26101JEGR03178", ["install", "app.apk"])).toThrow(
+    expect(() => subject.adb("26101JEGR03178", ["install", "app.apk"])).toThrow(
       "26101JEGR03178 is a physical device",
     );
-    expect(() => emulator("26101JEGR03178")).toThrow("physical device");
+    expect(() => subject.emulator("26101JEGR03178")).toThrow("physical device");
   });
 
   it("refuses to guess a device without a serial", () => {
-    expect(() => emulator()).toThrow("no Android serial");
+    expect(() => subject.emulator()).toThrow("no Android serial");
   });
 
   it("finds an emulator by its exact AVD name, and only when one runs it", () => {
-    expect(avdSerial("sn-android-28")).toBe("emulator-5580");
-    expect(avdSerial("sn-android-2")).toBeNull();
-    expect(() => avdSerial("sn-android")).toThrow(
+    expect(subject.avdSerial("sn-android-28")).toBe("emulator-5580");
+    expect(subject.avdSerial("sn-android-2")).toBeNull();
+    expect(() => subject.avdSerial("sn-android")).toThrow(
       "2 emulators run the AVD sn-android (emulator-5584, emulator-5582)",
     );
   });
@@ -89,18 +91,20 @@ describe.skipIf(process.platform === "win32")("adb", () => {
     "lets the owner's %s use a phone, but not a leased run",
     (command) => {
       vi.stubEnv("npm_lifecycle_event", command);
-      expect(emulator("26101JEGR03178")).toBe("26101JEGR03178");
+      expect(subject.emulator("26101JEGR03178")).toBe("26101JEGR03178");
       vi.stubEnv("SN_DEVICE", "sn-android");
-      expect(() => emulator("26101JEGR03178")).toThrow("physical device");
+      expect(() => subject.emulator("26101JEGR03178")).toThrow(
+        "physical device",
+      );
     },
   );
 
   it("lets a perf script use only the connected phone it names", () => {
-    expect(() => phone("33151JEGR32228")).toThrow(
+    expect(() => subject.phone("33151JEGR32228")).toThrow(
       "no connected device has the serial 33151JEGR32228",
     );
-    expect(phone("26101JEGR03178")).toBe("26101JEGR03178");
-    expect(adb("26101JEGR03178", ["shell", "true"]).trim()).toBe(
+    expect(subject.phone("26101JEGR03178")).toBe("26101JEGR03178");
+    expect(subject.adb("26101JEGR03178", ["shell", "true"]).trim()).toBe(
       "ran -s 26101JEGR03178 shell true",
     );
   });

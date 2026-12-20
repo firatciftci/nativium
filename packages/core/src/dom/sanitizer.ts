@@ -2,11 +2,13 @@ import type { SNDocument, SNNode } from "#renderer";
 import {
   document,
   nodeTree,
+  slots,
   SNComment,
   SNElement,
   SNProcessingInstruction,
   templateContent,
 } from "#renderer";
+import { invokeOn } from "#web/events";
 import {
   HTML_NAMESPACE,
   MATHML_NAMESPACE,
@@ -626,8 +628,7 @@ export function safeConfig(config: Config): Config {
 }
 
 function isNavigating(element: SNElement, attribute: Name): boolean {
-  const namespace = element.namespaceURI;
-  const tag = element.localName;
+  const { namespaceURI: namespace, tag } = slots(element);
   if (namespace === HTML_NAMESPACE)
     return (
       attribute.namespace == null &&
@@ -676,11 +677,11 @@ function isAttributeKept(
 
 function sanitizeAttributes(config: Config, element: SNElement): void {
   const name: Name = {
-    name: element.localName,
-    namespace: element.namespaceURI,
+    name: slots(element).tag,
+    namespace: slots(element).namespaceURI,
   };
   const entry = config.elements?.find((candidate) => isSame(candidate, name));
-  for (const attribute of element.attributes) {
+  for (const attribute of slots(element).attributes.facadeMap) {
     const attributeName: Name = {
       name: attribute.localName,
       namespace: attribute.namespaceURI,
@@ -691,7 +692,7 @@ function sanitizeAttributes(config: Config, element: SNElement): void {
         isNavigating(element, attributeName) &&
         isJavascriptURL(attribute.value))
     )
-      invoke(element, "removeAttributeNode", attribute);
+      invokeOn(element, "removeAttributeNode", attribute);
   }
 }
 
@@ -710,8 +711,8 @@ function sanitizeElement(
   element: SNElement,
 ): "keep" | "remove" | "unwrap" {
   const name: Name = {
-    name: element.localName,
-    namespace: element.namespaceURI,
+    name: slots(element).tag,
+    namespace: slots(element).namespaceURI,
   };
   if (isListed(config.replaceWithChildrenElements, name)) return "unwrap";
   if (isListed(config.removeElements, name)) return "remove";
@@ -720,49 +721,37 @@ function sanitizeElement(
   return "keep";
 }
 
-export function invoke(
-  target: object,
-  name: string,
-  ...args: Array<unknown>
-): unknown {
-  return Reflect.apply(
-    Reflect.get(target, name) as (...values: Array<unknown>) => unknown,
-    target,
-    args,
-  );
-}
-
 function sanitizeChild(config: Config, child: SNNode): void {
   if (child instanceof SNComment) {
-    if (!config.comments) child.remove();
+    if (!config.comments) invokeOn(child, "remove");
     return;
   }
   if (child instanceof SNProcessingInstruction) {
-    if (!isInstructionKept(config, child.target)) child.remove();
+    if (!isInstructionKept(config, child.target)) invokeOn(child, "remove");
     return;
   }
   if (!(child instanceof SNElement)) return;
   const verdict = sanitizeElement(config, child);
   if (verdict === "remove") {
-    child.remove();
+    invokeOn(child, "remove");
     return;
   }
   sanitize(config, child);
   if (verdict === "unwrap") {
-    invoke(child, "replaceWith", ...nodeTree.children(child));
+    invokeOn(child, "replaceWith", ...nodeTree.children(child));
     return;
   }
   const content = templateContent(child);
   if (content != null) sanitize(config, content);
-  const shadow = child.shadowRoot;
-  if (shadow != null) sanitize(config, shadow);
+  const { shadow } = slots(child);
+  if (shadow?.mode === "open") sanitize(config, shadow);
   sanitizeAttributes(config, child);
 }
 
 export function sanitize(config: Config, parent: SNNode | SNDocument): void {
-  let child = parent.firstChild as SNNode | null;
+  let child: SNNode | null = nodeTree.first(parent);
   while (child != null) {
-    const next = child.nextSibling as SNNode | null;
+    const next: SNNode | null = nodeTree.next(child);
     sanitizeChild(config, child);
     child = next;
   }

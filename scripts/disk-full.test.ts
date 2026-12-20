@@ -32,13 +32,20 @@ beforeAll(() => {
     volume,
     image,
   ]);
-  try {
-    execFileSync(
-      "dd",
-      ["if=/dev/zero", `of=${path.join(volume, "fill")}`, "bs=64k"],
-      { stdio: "ignore" },
-    );
-  } catch {}
+  mkdirSync(path.join(volume, "store"));
+  for (const size of ["64k", "512"]) {
+    try {
+      execFileSync(
+        "dd",
+        [
+          "if=/dev/zero",
+          `of=${path.join(volume, `fill-${size}`)}`,
+          `bs=${size}`,
+        ],
+        { stdio: "ignore" },
+      );
+    } catch {}
+  }
 });
 
 afterAll(() => {

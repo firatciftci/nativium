@@ -122,6 +122,7 @@ it("puts script faces in the document's font list and loads pending ones that la
   expect(remote.status).toBe("loading");
   await expect(remote.loaded).rejects.toMatchObject({ name: "NetworkError" });
   expect(remote.status).toBe("error");
+  await fonts.ready;
   flush();
   expect(reported()).toEqual([]);
   element.remove();

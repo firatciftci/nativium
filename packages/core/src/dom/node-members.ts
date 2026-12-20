@@ -251,7 +251,7 @@ function elementOf(node: SNNode | SNDocument): SNElement | null {
   if (node instanceof SNDocument) return node.documentElement;
   if (node instanceof SNDocumentType || node.nodeType === 11) return null;
   if (node instanceof Attr) return node.ownerElement as SNElement | null;
-  return node.parentElement;
+  return nodeTree.element(node);
 }
 
 function namespacedAttributes(
@@ -299,11 +299,12 @@ function locateNamespace(
   }
   if (prefix === "xml") return XML_NAMESPACE;
   if (prefix === "xmlns") return XMLNS_NAMESPACE;
-  if (node.namespaceURI != null && node.prefix === prefix)
-    return node.namespaceURI;
+  const { namespaceURI } = slots(node);
+  if (namespaceURI != null && slots(node).prefix === prefix)
+    return namespaceURI;
   const declared = declaredNamespace(node, prefix);
   if (declared != null) return declared;
-  const parent = node.parentElement;
+  const parent = nodeTree.element(node);
   return parent == null ? null : locateNamespace(parent, prefix);
 }
 
@@ -313,12 +314,13 @@ function locatePrefix(
 ): string | null {
   const element = elementOf(node);
   if (element == null) return null;
-  if (element.namespaceURI === namespace && element.prefix != null)
-    return element.prefix;
+  const { prefix } = slots(element);
+  if (prefix != null && slots(element).namespaceURI === namespace)
+    return prefix;
   for (const attribute of namespacedAttributes(element))
     if (attribute.prefix === "xmlns" && attribute.value === namespace)
       return attribute.localName;
-  const parent = element.parentElement;
+  const parent = nodeTree.element(element);
   return parent == null ? null : locatePrefix(parent, namespace);
 }
 

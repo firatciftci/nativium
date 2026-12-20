@@ -459,6 +459,12 @@ impl Core {
     }
 
     #[napi]
+    pub fn requeue_pending_images(&mut self) {
+        self.inner.enter();
+        self.inner.requeue_pending_images();
+    }
+
+    #[napi]
     pub fn replaced_images(&self) -> Vec<ReplacedImage> {
         self.inner.enter();
         self.inner

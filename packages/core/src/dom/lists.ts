@@ -1,5 +1,5 @@
 import type { SNElement, SNNode } from "#renderer";
-import { setOptionAt, setOptionCount } from "#renderer";
+import { readAttribute, setOptionAt, setOptionCount, slots } from "#renderer";
 import { unsupportedIndex, unsupportedName } from "#web/idl";
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
@@ -60,9 +60,9 @@ function namedIn(list: Array<SNElement>, name: string): SNElement | null {
   if (name === "") return null;
   for (const element of list) {
     if (
-      element.getAttribute("id") === name ||
-      (element.namespaceURI === HTML_NAMESPACE &&
-        element.getAttribute("name") === name)
+      readAttribute(element, "id") === name ||
+      (slots(element).namespaceURI === HTML_NAMESPACE &&
+        readAttribute(element, "name") === name)
     )
       return element;
   }
@@ -72,11 +72,11 @@ function namedIn(list: Array<SNElement>, name: string): SNElement | null {
 function supportedNames(list: Array<SNElement>): Array<string> {
   const names = new Set<string>();
   for (const element of list) {
-    const id = element.getAttribute("id") ?? "";
+    const id = readAttribute(element, "id") ?? "";
     if (id !== "") names.add(id);
     const name =
-      element.namespaceURI === HTML_NAMESPACE
-        ? (element.getAttribute("name") ?? "")
+      slots(element).namespaceURI === HTML_NAMESPACE
+        ? (readAttribute(element, "name") ?? "")
         : "";
     if (name !== "") names.add(name);
   }
@@ -220,7 +220,7 @@ export class NodeList {
 
 function isRadio(element: SNElement): boolean {
   return (
-    element.localName === "input" && element.getAttribute("type") === "radio"
+    slots(element).tag === "input" && readAttribute(element, "type") === "radio"
   );
 }
 
@@ -275,8 +275,8 @@ export class HTMLFormControlsCollection extends HTMLCollection {
     const name = String(args[0]);
     if (name === "") return null;
     const isMatch = (element: SNElement): boolean =>
-      element.getAttribute("id") === name ||
-      element.getAttribute("name") === name;
+      readAttribute(element, "id") === name ||
+      readAttribute(element, "name") === name;
     const found = itemsOf<SNElement>(this).filter((element) =>
       isMatch(element),
     );

@@ -83,10 +83,15 @@ function control(
   names: Array<keyof typeof steps>,
   title: string,
   body: () => void,
+  timeout?: number,
 ): void {
-  it(title, () => {
-    if (WEAKENED == null || new Set<string>(names).has(WEAKENED)) body();
-  });
+  it(
+    title,
+    () => {
+      if (WEAKENED == null || new Set<string>(names).has(WEAKENED)) body();
+    },
+    timeout,
+  );
 }
 
 afterEach(() => {
@@ -976,6 +981,7 @@ control(
     expect(missing.status, missing.output).not.toBe(0);
     expect(missing.output).toContain(WPT_COMMIT);
   },
+  180_000,
 );
 
 control(

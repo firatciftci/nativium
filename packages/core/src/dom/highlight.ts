@@ -10,7 +10,7 @@ import {
 import { idl, slotted } from "#web/idl";
 import type { TreeNode } from "./selection.ts";
 import { AbstractRange, boundsOf } from "./abstract-range.ts";
-import { Range, rangeHooks } from "./selection.ts";
+import { childrenOf, Range, rangeHooks } from "./selection.ts";
 
 type HighlightType = "highlight" | "spelling-error" | "grammar-error";
 
@@ -295,7 +295,7 @@ function* textsUnder(node: TreeNode): Generator<TreeNode & SNText> {
     yield node;
     return;
   }
-  for (const child of node.childNodes) yield* textsUnder(child);
+  for (const child of childrenOf(node)) yield* textsUnder(child);
 }
 
 function segmentsOf(

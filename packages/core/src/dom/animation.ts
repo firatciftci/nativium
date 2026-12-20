@@ -15,6 +15,7 @@ import {
   EventTarget,
   family,
   missingArguments,
+  readOn,
   trust,
   withEventHandlers,
 } from "#web/events";
@@ -1181,7 +1182,11 @@ class SNAnimation extends EventTarget {
           names.add(kebab(key));
     for (const name of names) {
       const value = host.computed(slots(target).nodeId, name);
-      if (value != null) target.style.setProperty(name, value);
+      if (value != null)
+        (readOn(target, "style") as CSSStyleDeclaration).setProperty(
+          name,
+          value,
+        );
     }
   }
 }
