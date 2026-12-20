@@ -1,12 +1,21 @@
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { makespan } from "#scripts/fast-plan";
 import type { Offer } from "./devices.ts";
 import { DEVICE_MEMORY } from "./devices.ts";
-import { AGING, isPlanted, scale, seconds, WORKER_TTL } from "./shared.ts";
+import {
+  AGING,
+  isPlanted,
+  LIMIT_GRACE,
+  scale,
+  seconds,
+  WORKER_TTL,
+} from "./shared.ts";
 
-const SCHEMA = 11;
+const SCHEMA = 12;
 const MIGRATIONS: Record<number, string> = {
+  11: "ALTER TABLE jobs ADD COLUMN plan TEXT;",
   10: isPlanted("keep-unsampled")
     ? ""
     : "UPDATE jobs SET peak = 0 WHERE worker = 'muktedir' AND exit = 137 AND ended - started < 15000 AND peak > json_extract(spec, '$.memory');",
@@ -103,6 +112,7 @@ export type Job = Spec & {
   lost: number | null;
   disk: number | null;
   longest?: number | null;
+  plan?: Array<number> | null;
 };
 
 export type Dispatched = Job & { fit?: string };
@@ -248,6 +258,7 @@ export class Ledger {
         granted INTEGER,
         given INTEGER,
         used INTEGER,
+        plan TEXT,
         preempted INTEGER,
         lost INTEGER,
         disk INTEGER
@@ -446,6 +457,7 @@ export class Ledger {
   live(): Array<Job> {
     const sizes = new Map<string, number | null>();
     const durations = new Map<string, number | null>();
+    const plans = new Map<string, Array<number> | null>();
     return this.db
       .prepare("SELECT * FROM jobs WHERE state != 'done' ORDER BY id")
       .all()
@@ -457,9 +469,12 @@ export class Ledger {
         const measured = sizes.get(key) ?? job.memory;
         if (!durations.has(key))
           durations.set(key, this.longest(job.class, job.label));
+        if (job.class === "fast" && !plans.has(job.label))
+          plans.set(job.label, this.planOf(job.label));
         return {
           ...job,
           longest: durations.get(key) ?? null,
+          plan: plans.get(job.label) ?? null,
           memory: Math.max(measured, Number((row as Row).peak)),
         };
       });
@@ -531,10 +546,28 @@ export class Ledger {
     cpu: number,
     load: number | null,
     used: number | null,
+    plan: Array<number> | null,
   ): void {
     this.db
-      .prepare("UPDATE jobs SET cpu = ?, load = ?, used = ? WHERE id = ?")
-      .run(Math.round(cpu), load, used, id);
+      .prepare(
+        "UPDATE jobs SET cpu = ?, load = ?, used = ?, plan = ? WHERE id = ?",
+      )
+      .run(
+        Math.round(cpu),
+        load,
+        used,
+        plan == null ? null : JSON.stringify(plan),
+        id,
+      );
+  }
+
+  planOf(label: string): Array<number> | null {
+    const row = this.db
+      .prepare(
+        "SELECT plan FROM jobs WHERE state = 'done' AND plan IS NOT NULL AND json_extract(spec, '$.label') = ? ORDER BY id DESC LIMIT 1",
+      )
+      .get(label) as { plan: string } | undefined;
+    return row == null ? null : (JSON.parse(row.plan) as Array<number>);
   }
 
   recordDisk(id: number, disk: number): void {
@@ -1507,6 +1540,8 @@ function borrowed(job: Job, worker: Worker): number {
 }
 
 export function grantOf(job: Job, worker: Worker, running: Array<Job>): number {
+  const floor = fastFloor(job, worker);
+  if (floor != null) return Math.max(floor, fastRoom(job, worker, running));
   const share = admitted(job, worker);
   const left = besideFast(job, worker, running);
   if (left != null && left < share) return left;
@@ -1529,10 +1564,45 @@ function agentLimit(job: Job, worker: Worker): number {
     : worker.capacity - worker.reserve;
 }
 
+export function fastFloor(job: Job, worker: Worker): number | null {
+  const fit = worker.fits[partOf(job.label)];
+  const plan = job.plan ?? [];
+  if (
+    fit == null ||
+    plan.length === 0 ||
+    job.class !== "fast" ||
+    job.state !== "queued" ||
+    isPlanted("fast-full-estimate")
+  )
+    return null;
+  const full = admitted(job, worker);
+  const most = workersFor(job, worker, full) ?? 1;
+  const bound = 1.25 * makespan(plan, most);
+  for (let workers = 2; workers < most; workers++)
+    if (makespan(plan, workers) <= bound)
+      return Math.min(full, need(fit, workers));
+  return full;
+}
+
 function neededBy(job: Job, worker: Worker): number {
-  return job.class === "gate" && isPlanted("full-want")
-    ? wantOf(job, worker)
-    : admitted(job, worker);
+  if (job.class === "gate" && isPlanted("full-want"))
+    return wantOf(job, worker);
+  return fastFloor(job, worker) ?? admitted(job, worker);
+}
+
+function fastRoom(job: Job, worker: Worker, running: Array<Job>): number {
+  let held = 0;
+  let agents = 0;
+  for (const other of running) {
+    const memory = admitted(other, worker);
+    held += memory;
+    agents += other.class === "gate" ? borrowed(other, worker) : memory;
+  }
+  return Math.min(
+    agentLimit(job, worker) - agents,
+    worker.capacity - held,
+    admitted(job, worker),
+  );
 }
 
 function memoryBlocker(
@@ -1749,13 +1819,13 @@ function gateSlotsOf(worker: Worker): number {
     : Math.min(worker.gateSlots, worker.slots - 1);
 }
 
-export function reservedOn(
+function reservationLine(
   queued: Array<Job>,
   worker: Worker,
   now: number,
-): Job | null {
-  if (isPlanted("no-reservation")) return null;
-  const [oldest] = queued
+): Array<Job> {
+  if (isPlanted("no-reservation")) return [];
+  return queued
     .filter(
       (job) =>
         job.class !== "gate" &&
@@ -1765,7 +1835,45 @@ export function reservedOn(
     .toSorted(
       (left, right) => left.submitted - right.submitted || left.id - right.id,
     );
-  return oldest ?? null;
+}
+
+export function reservedOn(
+  queued: Array<Job>,
+  worker: Worker,
+  now: number,
+): Job | null {
+  return reservationLine(queued, worker, now)[0] ?? null;
+}
+
+export function reservedUntil(
+  job: Job,
+  workers: Array<Worker>,
+  live: Array<Job>,
+  now: number,
+): { until: number; behind: Job | null } | null {
+  if (isPlanted("reserved-expires")) return null;
+  const queued = live.filter(({ state }) => state === "queued");
+  for (const worker of workers) {
+    const line = reservationLine(queued, worker, now).slice(0, 2);
+    if (line.every(({ id }) => id !== job.id)) continue;
+    let held: { until: number; behind: Job | null } = {
+      until: job.submitted + seconds(job.wait) + LIMIT_GRACE,
+      behind: null,
+    };
+    for (const other of live) {
+      if (
+        other.worker !== worker.name ||
+        other.state === "queued" ||
+        other.class === "gate" ||
+        other.started == null
+      )
+        continue;
+      const until = other.started + seconds(other.limit) + LIMIT_GRACE;
+      if (until > held.until) held = { until, behind: other };
+    }
+    return held;
+  }
+  return null;
 }
 
 function canPassReserved(

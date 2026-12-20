@@ -40,6 +40,7 @@ import {
   Ledger,
   pick,
   reclaimTarget,
+  reservedUntil,
   toolchainMismatch,
   victimsFor,
   workersFor,
@@ -415,7 +416,12 @@ function review(
     waited -
     (drained.get(job.id) ?? 0) -
     drainOverlap(job.id, performance.now());
-  if (!isPlanted("wait-bound") && counts > seconds(job.wait)) {
+  const reserved = reservedUntil(job, workers, live, now);
+  if (
+    !isPlanted("wait-bound") &&
+    counts > seconds(job.wait) &&
+    (reserved == null || now > reserved.until)
+  ) {
     finish(
       job,
       INFRASTRUCTURE,
@@ -870,9 +876,12 @@ function why(
   live: Array<Job>,
   now: number,
 ): string {
-  return isDraining()
-    ? "the scheduler is draining for a deploy, which starts no job until the jobs running now end"
-    : explain(job, workers, live, now);
+  if (isDraining())
+    return "the scheduler is draining for a deploy, which starts no job until the jobs running now end";
+  const reserved = reservedUntil(job, workers, live, now);
+  return reserved == null
+    ? explain(job, workers, live, now)
+    : `reserved; ${reserved.behind == null ? "starts at the host's next dispatch" : `waits for job ${reserved.behind.id}`}, at most until ${new Date(reserved.until).toISOString()}: ${explain(job, workers, live, now)}`;
 }
 
 const STARTED = Date.now();
@@ -933,6 +942,7 @@ function exited(
     load = null,
     recovered = 0,
     used = null,
+    plan = null,
   }: {
     exit: number;
     size: number;
@@ -941,6 +951,7 @@ function exited(
     load?: number | null;
     recovered?: number;
     used?: number | null;
+    plan?: unknown;
   },
   response: ServerResponse,
 ): void {
@@ -954,6 +965,7 @@ function exited(
     cpu,
     load,
     Number.isSafeInteger(used) && Number(used) > 0 ? used : null,
+    planned(plan),
   );
   const code =
     job.canceled != null && !isPlanted("cancel-exit")
@@ -968,6 +980,17 @@ function exited(
     `peak memory ${Math.round(peak)} MB, ${Math.round(cpu)} CPU seconds${load == null ? "" : `, host load ${load.toFixed(1)} at its end`}, ${recoveries} ${recoveries === 1 ? "recovery" : "recoveries"}`,
   );
   send(response, 200, { exit: code });
+}
+
+function planned(plan: unknown): Array<number> | null {
+  if (!Array.isArray(plan) || plan.length === 0 || plan.length > 10_000)
+    return null;
+  const durations: Array<number> = [];
+  for (const ms of plan as Array<unknown>) {
+    if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null;
+    durations.push(Math.round(ms));
+  }
+  return durations;
 }
 
 type Canceler = {

@@ -152,13 +152,13 @@ describe("a fast part", () => {
     const inPart = part(PLANS_TWO, { NATIVIUM_JOB_WORKERS: "6" });
     expect(inPart.output).toMatch(/^fast plan: 2 workers/m);
     expect(inPart.output).toContain("ran with 2 workers");
-    expect(inPart.report).toBe("workers=2\n");
+    expect(inPart.report).toBe("workers=2\nplan=[5000,5000]\n");
     const capped = part(
       `console.log("test cache plan: " + JSON.stringify(Array.from({ length: 200 }, () => 5000)));\n`,
       { NATIVIUM_JOB_WORKERS: "3" },
     );
     expect(capped.output).toContain("ran with 3 workers");
-    expect(capped.report).toBe("workers=3\n");
+    expect(capped.report).toMatch(/^workers=3\nplan=\[5000,/);
     const held = part(
       `console.log("test cache plan: " + JSON.stringify(Array.from({ length: 200 }, () => 5000)));\n`,
       {
@@ -167,10 +167,10 @@ describe("a fast part", () => {
       },
     );
     expect(held.output).toContain("ran with 4 workers");
-    expect(held.report).toBe("workers=4\n");
+    expect(held.report).toMatch(/^workers=4\nplan=\[5000,/);
   });
 
-  it("runs a gate part on every worker it was given that shortens its wall time, within what its grant holds", () => {
+  it("runs a gate part or an agent's fast job on every worker it was given that shortens its wall time, within what its grant holds, and the control whose agent job plans on its own runs on 2", () => {
     const files = `console.log("test cache plan: " + JSON.stringify([53000, 38000, 36000, 21000, 20000, ...Array.from({ length: 16 }, () => 3000)]));\n`;
     const gate = part(files, {
       NATIVIUM_SCHEDULER_CLASS: "gate",
@@ -179,13 +179,22 @@ describe("a fast part", () => {
     });
     const used = Number(/ran with (\d+) workers/.exec(gate.output)?.[1]);
     expect(used).toBeGreaterThan(2);
-    expect(gate.report).toBe(`workers=${used}\n`);
+    expect(gate.report).toBe(
+      `workers=${used}\nplan=[53000,38000,36000,21000,20000,${"3000,".repeat(15)}3000]\n`,
+    );
     const agent = part(files, {
       NATIVIUM_SCHEDULER_CLASS: "fast",
       NATIVIUM_JOB_WORKERS: "8",
       NATIVIUM_JOB_MEMORY_MB: String(need(modelOf("mac"), 8)),
     });
-    expect(agent.output).toContain("ran with 2 workers");
+    expect(agent.output).toContain(`ran with ${used} workers`);
+    const own = part(files, {
+      NATIVIUM_SCHEDULER_CLASS: "fast",
+      NATIVIUM_SCHEDULER_PLANT: "fast-own-plan",
+      NATIVIUM_JOB_WORKERS: "8",
+      NATIVIUM_JOB_MEMORY_MB: String(need(modelOf("mac"), 8)),
+    });
+    expect(own.output).toContain("ran with 2 workers");
     const held = part(files, {
       NATIVIUM_SCHEDULER_CLASS: "gate",
       NATIVIUM_JOB_WORKERS: "8",

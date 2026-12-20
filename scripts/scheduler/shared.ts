@@ -39,6 +39,7 @@ export const CLIENT_HEARTBEAT = seconds(5);
 export const CLIENT_TTL = seconds(30);
 export const AGING = seconds(600);
 export const REPORT_EVERY = seconds(30);
+export const LIMIT_GRACE = seconds(60);
 export const GATE_CREDENTIAL = path.join(
   os.homedir(),
   ".config",

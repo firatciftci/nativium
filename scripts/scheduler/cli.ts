@@ -239,15 +239,28 @@ function pinsOf(commit: string): Record<string, string> {
   );
 }
 
+function commitOf(given: string): string {
+  try {
+    return git(["rev-parse", "--verify", "--quiet", given.concat("^{commit}")]);
+  } catch {
+    process.stderr.write(
+      `scheduler: --commit ${given} names no commit in this repository\n`,
+    );
+    return process.exit(usageExit());
+  }
+}
+
 async function stage(
   workers: Array<Worker>,
+  pinned: string | null = null,
 ): Promise<{
   commit: string;
   tree: string;
   staged: Array<string>;
   pins: Record<string, string>;
 }> {
-  const commit = snapshot();
+  const commit =
+    pinned == null || isPlanted("commit-ignored") ? snapshot() : pinned;
   const tree = git(["show", "-s", "--format=%T", commit]);
   const staged: Array<string> = [];
   const failures: Array<string> = [];
@@ -591,6 +604,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
           device: { type: "string", multiple: true },
           checkout: { type: "string" },
           here: { type: "boolean", default: false },
+          commit: { type: "string" },
           mem: { type: "string", default: "0" },
           workers: { type: "string" },
           wait: {
@@ -616,10 +630,17 @@ async function runCommand(argv: Array<string>): Promise<never> {
     values.here && !isPlanted("here")
       ? `${path.basename(git(["rev-parse", "--show-toplevel"]))}-${klass}`
       : (values.checkout ?? null);
+  if (checkout == null && values.commit != null) {
+    process.stderr.write(
+      "scheduler: --commit needs --checkout <name> or --here, the checkout it is checked out in\n",
+    );
+    process.exit(usageExit());
+  }
+  const pinned = values.commit == null ? null : commitOf(values.commit);
   const staging =
     checkout == null
       ? { commit: null, tree: null, staged: null }
-      : await stage(await online(dims, devices));
+      : await stage(await online(dims, devices), pinned);
   return run({
     label: values.label ?? positionals.join(" "),
     class: klass as Class,
@@ -821,7 +842,7 @@ switch (command) {
   }
   default: {
     process.stderr.write(
-      "usage: node scripts/scheduler/cli.ts run [--class background|device|gate] [--dim k=v] [--device name] [--checkout name | --here] [--mem MB] [--limit s] [--label text] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux|full [--gate]\n       node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n       node scripts/scheduler/cli.ts status\n       node scripts/scheduler/cli.ts cancel <job> [--reason <text>]\n",
+      "usage: node scripts/scheduler/cli.ts run [--class background|device|gate] [--dim k=v] [--device name] [--checkout name | --here] [--commit sha] [--mem MB] [--limit s] [--label text] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux|full [--gate]\n       node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n       node scripts/scheduler/cli.ts status\n       node scripts/scheduler/cli.ts cancel <job> [--reason <text>]\n",
     );
     process.exitCode = 2;
   }

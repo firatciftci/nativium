@@ -232,7 +232,7 @@ async function deployedWhileRunning(
       path.join(scheduler.root, "state", "ledger.db"),
     );
     db.exec(
-      "ALTER TABLE jobs DROP COLUMN peak; ALTER TABLE jobs DROP COLUMN cpu; ALTER TABLE jobs DROP COLUMN load; ALTER TABLE jobs DROP COLUMN granted; ALTER TABLE jobs DROP COLUMN given; ALTER TABLE jobs DROP COLUMN preempted; ALTER TABLE jobs DROP COLUMN lost; ALTER TABLE jobs DROP COLUMN disk; ALTER TABLE jobs DROP COLUMN used; ALTER TABLE workers DROP COLUMN free; ALTER TABLE workers DROP COLUMN total; DROP TABLE reclaims; PRAGMA user_version = 2;",
+      "ALTER TABLE jobs DROP COLUMN peak; ALTER TABLE jobs DROP COLUMN cpu; ALTER TABLE jobs DROP COLUMN load; ALTER TABLE jobs DROP COLUMN granted; ALTER TABLE jobs DROP COLUMN given; ALTER TABLE jobs DROP COLUMN preempted; ALTER TABLE jobs DROP COLUMN lost; ALTER TABLE jobs DROP COLUMN disk; ALTER TABLE jobs DROP COLUMN used; ALTER TABLE jobs DROP COLUMN plan; ALTER TABLE workers DROP COLUMN free; ALTER TABLE workers DROP COLUMN total; DROP TABLE reclaims; PRAGMA user_version = 2;",
     );
     db.close();
   });
@@ -405,13 +405,14 @@ describe("the scheduler", () => {
       expect(status, call).toBe(0);
   });
 
-  it("loads every entry point of the deploy bundle install.ts builds, and the control whose bundle leaves out fast-plan.ts can't load cli.ts", ({
+  it("loads every entry point of the deploy bundle install.ts builds, and the control whose bundle leaves out fast-plan.ts can't load the entry points that import it", ({
     expect,
   }) => {
     expect(bundleLoads("")).toEqual([]);
     const planted = bundleLoads("bundle-without-fast-plan");
-    expect(planted).toHaveLength(1);
-    expect(planted[0]).toMatch(/^cli\.ts: .*ERR_MODULE_NOT_FOUND/s);
+    expect(planted.length).toBeGreaterThan(0);
+    for (const failure of planted)
+      expect(failure).toMatch(/^\w+\.ts: .*ERR_MODULE_NOT_FOUND/s);
   });
 
   it("deploys the scheduler from the landed commit, not from the checkout it runs in, and the control that deploys the checkout ships unlanded code", ({

@@ -4,6 +4,8 @@ import os from "node:os";
 import process from "node:process";
 import { parseArgs } from "node:util";
 
+const PLANTS = new Set((process.env.NATIVIUM_SCHEDULER_PLANT ?? "").split(","));
+
 const STEP_LIMIT =
   "a cold part on 1 worker runs past vitest's 900 s step limit (V2's full part stopped there after 187 files)";
 
@@ -99,7 +101,7 @@ function plan(
   part: Part,
   model: Model,
   given: number | null,
-): { workers: number; line: string } {
+): { workers: number; line: string; durations?: Array<number> } {
   const started = performance.now();
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
@@ -129,7 +131,7 @@ function plan(
   for (const ms of durations) work += ms;
   const longest = Math.max(0, ...durations);
   const line = `fast plan: ${workers} workers, ${need(model, workers)} MB for ${durations.length} files, ${Math.round(work / 1000)} s of work, the longest ${Math.round(longest / 1000)} s, ${Math.round(makespan(durations, workers) / 1000)} s planned, planned in ${((performance.now() - started) / 1000).toFixed(1)} s`;
-  return { workers, line };
+  return { workers, line, durations };
 }
 
 function refusal(): string | null {
@@ -148,7 +150,10 @@ async function runPart(part: Part): Promise<void> {
   const scheduled = process.env.NATIVIUM_JOB_WORKERS;
   const model = modelOf(part, process.env.NATIVIUM_JOB_FIT);
   const given =
-    scheduled != null && process.env.NATIVIUM_SCHEDULER_CLASS === "gate"
+    scheduled != null &&
+    (process.env.NATIVIUM_SCHEDULER_CLASS === "gate" ||
+      (process.env.NATIVIUM_SCHEDULER_CLASS === "fast" &&
+        !PLANTS.has("fast-own-plan")))
       ? fitted(
           model,
           Number(scheduled),
@@ -172,7 +177,11 @@ async function runPart(part: Part): Promise<void> {
     budget,
   );
   const report = process.env.NATIVIUM_JOB_REPORT;
-  if (report != null) appendFileSync(report, `workers=${workers}\n`);
+  if (report != null)
+    appendFileSync(
+      report,
+      `workers=${workers}\n${local.durations == null ? "" : `plan=${JSON.stringify(local.durations.map((ms) => Math.round(ms)))}\n`}`,
+    );
   const cargoJobs = cargoJobsFor(budget, os.availableParallelism());
   process.stdout.write(
     `fast: ${budget} MB for the ${part} part: ${note}, ${cargoJobs} Cargo jobs, memory per worker from ${model === PARTS[part] ? "the seed" : "the scheduler's fit"}, ${model.base} MB + ${model.worker} MB a worker\n`,
@@ -206,10 +215,6 @@ if (import.meta.main) {
     process.stderr.write(
       `${refused}\nusage: node scripts/fast-plan.ts, with the part in NATIVIUM_FAST_PART (mac, linux, or full) and the budget in NATIVIUM_JOB_MEMORY_MB\n`,
     );
-    process.exitCode = (process.env.NATIVIUM_SCHEDULER_PLANT ?? "")
-      .split(",")
-      .includes("lenient-args")
-      ? 0
-      : 2;
+    process.exitCode = PLANTS.has("lenient-args") ? 0 : 2;
   }
 }

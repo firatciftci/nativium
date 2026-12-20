@@ -77,7 +77,42 @@ async function clientLeftQueue(
   return { exit, output: staying.output(), batches: batches(scheduler.root) };
 }
 
+async function reservedBehind(
+  plant: string,
+): Promise<{ exit: number | null; output: string; status: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { slots: 1 });
+  const holder = scheduler.run(["--limit", "200", "--", "sleep", "4"]);
+  await didHappen(() => scheduler.status().includes(" running "), 10_000);
+  const reserved = scheduler.run(["--wait", "40", "--", "echo", "ran"]);
+  let status = "";
+  await didHappen(() => {
+    status = scheduler.status();
+    return status.includes("reserved; waits for job");
+  }, 2500);
+  const exit = await within(reserved.done, 20_000);
+  await within(holder.done, 20_000);
+  scheduler.stop();
+  return { exit, output: reserved.output(), status };
+}
+
 describe("the scheduler", () => {
+  it("keeps a job that holds its host's reservation queued past its queue limit until the job it waits on reaches its run limit, so it starts when that job ends, and the control that expires it at the queue limit fails it", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      reservedBehind(""),
+      reservedBehind("reserved-expires"),
+    ]);
+    expect(kept.exit, kept.output).toBe(0);
+    expect(kept.output).toContain("ran\n");
+    expect(kept.status).toMatch(
+      /reserved; waits for job 1, at most until \d{4}-/,
+    );
+    expect(planted.exit).toBe(75);
+    expect(planted.output).toContain("waited 40 s without starting");
+  });
+
   it("batches every head queued while a gate batch runs into the next batch, and the control that batches one head at a time runs three batches", async ({
     expect,
   }) => {

@@ -114,9 +114,12 @@ async function deployed(
   };
 }
 
-async function canaryInside(plant: string): Promise<string> {
+async function canaryInside(
+  plant: string,
+): Promise<{ result: string; output: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("g", { dims: "role=gate", slots: 1 });
+  await scheduler.worker("w1");
   const gate = scheduler.run(
     [
       "--class",
@@ -128,28 +131,44 @@ async function canaryInside(plant: string): Promise<string> {
       "--",
       "env",
       `NATIVIUM_SCHEDULER_PLANT=${plant}`,
+      `NATIVIUM_SCHEDULER_GATE_CREDENTIAL=${CREDENTIAL}`,
       process.execPath,
       "--input-type=module",
       "-e",
-      `const { canary } = await import(${JSON.stringify(path.join(here, "install.ts"))}); console.log("canary", JSON.stringify(await canary(["g"])));`,
+      `const { canary } = await import(${JSON.stringify(path.join(here, "install.ts"))}); console.log("canary", JSON.stringify(await canary(["g", "w1"])));`,
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
   await within(gate.done, 40_000);
   scheduler.stop();
-  return gate.output().includes("canary []") ? "passed" : "waited on itself";
+  const output = gate.output();
+  return {
+    result: output.includes("canary []") ? "passed" : "waited on itself",
+    output,
+  };
 }
 
 describe("the scheduler", () => {
-  it("runs a deploy's canary inside the gate job that holds a one-slot gate worker without waiting on its own slot, and the control that submits a canary there waits", async ({
+  it("runs a deploy's canaries inside the gate job that holds a one-slot gate worker without waiting on its own slot, printing each canary's host, class, and job, and the controls that submit a canary there waits and that leave them unprinted show neither", async ({
     expect,
   }) => {
-    const [kept, planted] = await Promise.all([
+    const [kept, planted, unlogged] = await Promise.all([
       canaryInside(""),
       canaryInside("canary-own-slot"),
+      canaryInside("canary-unlogged"),
     ]);
-    expect(kept).toBe("passed");
-    expect(planted).toBe("waited on itself");
+    expect(kept.result, kept.output).toBe("passed");
+    expect(kept.output).toContain(
+      "deploy canary: g-host gate is the deploy's own job 1, which holds its one slot and kept running through the switch",
+    );
+    for (const klass of ["background", "fast", "gate"])
+      expect(kept.output).toMatch(
+        new RegExp(
+          String.raw`deploy canary: w1-host ${klass} ran as job \d+, exit 0`,
+        ),
+      );
+    expect(planted.result).toBe("waited on itself");
+    expect(unlogged.output).not.toContain("ran as job");
   }, 60_000);
 
   it("rolls a deploy back on every host when a canary job can't run on a worker of the new bundle, naming the canary, and the control without the rollback leaves the bundle", async ({

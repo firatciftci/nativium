@@ -20,6 +20,7 @@ import {
   call,
   GATE_CREDENTIAL,
   isPlanted,
+  LIMIT_GRACE,
   seconds,
   SETTINGS,
   strictArgs,
@@ -214,7 +215,7 @@ async function listed(): Promise<Array<Job>> {
 
 function awaited(job: Job, now: number, waited: Set<number>): void {
   const ran = Math.round((now - (job.started ?? now)) / seconds(1));
-  if (ran > job.limit + 60)
+  if (ran * seconds(1) > seconds(job.limit) + LIMIT_GRACE)
     throw new Error(
       `deploy stopped: job ${job.id} (${job.label}) on ${job.worker} is still running ${ran} s after it started, past its ${job.limit} s run limit; the coordinator admits jobs again`,
     );
@@ -350,10 +351,13 @@ async function canaryRun(
     );
     log += await response.text();
     const exit = response.headers.get("x-exit");
+    if (exit === "0") {
+      if (!isPlanted("canary-unlogged"))
+        console.warn(`deploy canary: ${name} ran as job ${id}, exit 0`);
+      return null;
+    }
     if (exit != null)
-      return exit === "0"
-        ? null
-        : `${name} (job ${id}) exited ${exit}: ${log.trim().split("\n").at(-1) ?? ""}`;
+      return `${name} (job ${id}) exited ${exit}: ${log.trim().split("\n").at(-1) ?? ""}`;
     await delay(seconds(1) / 4);
   }
   return `${name} (job ${id}) didn't end within ${CANARY_WAIT / seconds(1)} s`;
@@ -406,6 +410,9 @@ export async function canary(expected: Array<string>): Promise<Array<string>> {
       worker.slots <= 1 &&
       !isPlanted("canary-own-slot")
     ) {
+      console.warn(
+        `deploy canary: ${worker.host} gate is the deploy's own job ${own}, which holds its one slot and kept running through the switch`,
+      );
       runs.push(Promise.resolve(null));
       continue;
     }

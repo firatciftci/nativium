@@ -1532,6 +1532,7 @@ async function upload(local: Local): Promise<void> {
             load: local.load,
             recovered: local.recovered,
             used: usedWorkers(local),
+            plan: plannedDurations(local),
           },
           timeout: seconds(30),
         });
@@ -1572,6 +1573,19 @@ function usedWorkers(local: Local): number | null {
     console.warn(
       `worker: job ${local.id} reported workers=${value} in NATIVIUM_JOB_REPORT, not a positive whole number, so its fit sample uses the count it was given`,
     );
+  }
+  return null;
+}
+
+function plannedDurations(local: Local): Array<number> | null {
+  const file = path.join(local.dir, "report");
+  if (!existsSync(file) || isPlanted("no-plan")) return null;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!line.startsWith("plan=")) continue;
+    try {
+      const plan = JSON.parse(line.slice("plan=".length)) as unknown;
+      if (Array.isArray(plan)) return plan as Array<number>;
+    } catch {}
   }
   return null;
 }

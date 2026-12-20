@@ -128,10 +128,10 @@ async function throughDrain(
 }
 
 describe("the scheduler", () => {
-  it("ends a wait past its bound as an infrastructure failure that names what holds the host, and the control without the bound waits on", async ({
+  it("ends a wait past its bound as an infrastructure failure that names what holds the host when no reservation extends it, and the control without the bound waits on", async ({
     expect,
   }) => {
-    const kept = await boundedWait("");
+    const kept = await boundedWait("reserved-expires");
     expect(kept.exit, kept.output).toBe(75);
     expect(kept.output).toMatch(
       /waited 60 s without starting: w1-host: 500 MB doesn't fit beside 800 of 1000 MB held by job \d+ \(fast holder, running/,
@@ -139,7 +139,7 @@ describe("the scheduler", () => {
     expect(kept.output).toMatch(
       /scheduler: waiting \d+ s: w1-host: 500 MB doesn't fit/,
     );
-    const planted = await boundedWait("wait-bound");
+    const planted = await boundedWait("reserved-expires,wait-bound");
     expect(planted.exit, planted.output).toBeNull();
   });
 
@@ -177,7 +177,7 @@ describe("the scheduler", () => {
   }) => {
     const [kept, planted] = await Promise.all([
       throughDrain(""),
-      throughDrain("drain-counts"),
+      throughDrain("drain-counts,reserved-expires"),
     ]);
     expect(kept.exit, kept.output).toBe(0);
     expect(kept.output).toContain("ran\n");
