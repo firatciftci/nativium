@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -16,6 +17,7 @@ import path from "node:path";
 import process from "node:process";
 import { stripVTControlCharacters } from "node:util";
 import { afterEach, expect, it } from "vitest";
+import { WPT_COMMIT, WPT_ROOT } from "#core-test/wasm-wpt";
 import { platform } from "#core/platform";
 import type { Step } from "./fast-steps.ts";
 import {
@@ -30,17 +32,17 @@ import {
   EXCLUSIONS,
   GL_GLUE,
   header,
+  HERMES_INSTALL,
+  KIT_SYNC,
   matches,
   NODE,
   RUST,
   schema,
   VITEST,
+  WPT_CHECKOUTS,
 } from "./fast-steps.ts";
-import {
-  registeredControls,
-  SETUP_STEPS,
-  uncontrolledSteps,
-} from "./step-controls.ts";
+import { hermesKey } from "./hermes.ts";
+import { registeredControls, uncontrolledSteps } from "./step-controls.ts";
 import { cache, project as fixture } from "./test-cache-fixture.ts";
 
 const repo = path.resolve(import.meta.dirname, "..");
@@ -63,9 +65,12 @@ const steps = {
   ENTRY_POINTS: weakened("ENTRY_POINTS", ENTRY_POINTS),
   EXCLUSIONS: weakened("EXCLUSIONS", EXCLUSIONS),
   GL_GLUE: weakened("GL_GLUE", GL_GLUE),
+  HERMES_INSTALL: weakened("HERMES_INSTALL", HERMES_INSTALL),
+  KIT_SYNC: weakened("KIT_SYNC", KIT_SYNC),
   NODE: weakened("NODE", NODE),
   RUST: weakened("RUST", RUST),
   VITEST: weakened("VITEST", VITEST),
+  WPT_CHECKOUTS: weakened("WPT_CHECKOUTS", WPT_CHECKOUTS),
   cryptoHeader: (output: string) =>
     weakened("cryptoHeader", cryptoHeader(output)),
   header: (output: string) => weakened("header", header(output)),
@@ -825,6 +830,205 @@ control(
   },
 );
 
+control(
+  ["KIT_SYNC"],
+  "kit sync generates SvelteKit's types for both SvelteKit apps, and fails on a config it can't load",
+  () => {
+    const apps = [
+      ["apps/kit", "kit"],
+      ["frameworks/sveltekit", "framework-sveltekit"],
+    ];
+    const files: Record<string, string> = {
+      "package.json": JSON.stringify({ name: "root", private: true }),
+      "pnpm-workspace.yaml": `packages:\n${apps.map(([folder]) => `  - ${folder}\n`).join("")}`,
+    };
+    for (const [folder, name] of apps) {
+      files[`${folder}/package.json`] = JSON.stringify({
+        name,
+        private: true,
+        type: "module",
+      });
+      files[`${folder}/vite.config.js`] =
+        'import { sveltekit } from "@sveltejs/kit/vite";\nexport default { plugins: [sveltekit()] };\n';
+      files[`${folder}/src/app.html`] =
+        "<!doctype html><html><head>%sveltekit.head%</head><body>%sveltekit.body%</body></html>\n";
+      files[`${folder}/src/routes/+page.svelte`] = "<p>planted</p>\n";
+    }
+    const root = scratch(files);
+    for (const [folder = ""] of apps) {
+      const modules = path.join(repo, folder, "node_modules");
+      mkdirSync(path.join(root, folder, "node_modules"));
+      for (const name of readdirSync(modules))
+        if (name !== "$app")
+          symlinkSync(
+            path.join(modules, name),
+            path.join(root, folder, "node_modules", name),
+          );
+    }
+    const synced = step(root, steps.KIT_SYNC);
+    expect(synced.status, synced.output).toBe(0);
+    for (const [folder = ""] of apps)
+      expect(
+        existsSync(
+          path.join(root, folder, ".svelte-kit/types/src/routes/$types.d.ts"),
+        ),
+        folder,
+      ).toBe(true);
+    writeFileSync(
+      path.join(root, "frameworks/sveltekit/vite.config.js"),
+      "export default { plugins: [ };\n",
+    );
+    const broken = step(root, steps.KIT_SYNC);
+    expect(broken.status, broken.output).not.toBe(0);
+    expect(broken.output).toContain("vite.config.js");
+  },
+);
+
+function git(cwd: string, args: Array<string>): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+}
+
+function plantedCommit(checkout: string, tree: string): string {
+  return git(checkout, [
+    "-c",
+    "user.name=control",
+    "-c",
+    "user.email=control@localhost",
+    "commit-tree",
+    tree,
+    "-m",
+    "planted",
+  ]);
+}
+
+control(
+  ["WPT_CHECKOUTS"],
+  "wpt checkouts restore each checkout's pinned commit and folders, and fail when origin lacks the commit",
+  () => {
+    const root = scratch({});
+    const roots = {
+      SN_WPT: "wpt",
+      SN_WEBAUDIO_WPT: "wpt-webaudio",
+      SN_WEBRTC_WPT: "wpt-webrtc",
+    };
+    const env: Record<string, string> = {};
+    const folders = new Map<string, string>();
+    for (const [variable, name] of Object.entries(roots)) {
+      const source = path.join(path.dirname(WPT_ROOT), name);
+      const checkout = path.join(root, name);
+      mkdirSync(checkout);
+      git(checkout, ["init", "-q"]);
+      writeFileSync(
+        path.join(checkout, ".git/objects/info/alternates"),
+        `${path.join(source, ".git/objects")}\n`,
+      );
+      copyFileSync(
+        path.join(source, ".git/shallow"),
+        path.join(checkout, ".git/shallow"),
+      );
+      for (const [key, value] of [
+        ["core.repositoryformatversion", "1"],
+        ["extensions.partialClone", "origin"],
+        ["remote.origin.url", source],
+        ["remote.origin.promisor", "true"],
+        ["remote.origin.partialclonefilter", "blob:none"],
+        ["gc.auto", "0"],
+        ["maintenance.auto", "false"],
+      ] as const)
+        git(checkout, ["config", key, value]);
+      git(checkout, ["sparse-checkout", "set", "resources"]);
+      git(checkout, ["checkout", "-q", "--detach", WPT_COMMIT]);
+      git(checkout, [
+        "checkout",
+        "-q",
+        "--detach",
+        plantedCommit(checkout, `${WPT_COMMIT}:`),
+      ]);
+      env[variable] = checkout;
+      folders.set(checkout, git(source, ["sparse-checkout", "list"]));
+    }
+    const restored = step(repo, steps.WPT_CHECKOUTS, env);
+    expect(restored.status, restored.output).toBe(0);
+    for (const [checkout, list] of folders) {
+      expect(git(checkout, ["rev-parse", "HEAD"]), checkout).toBe(WPT_COMMIT);
+      expect(git(checkout, ["sparse-checkout", "list"]), checkout).toBe(list);
+      for (const folder of list.split("\n"))
+        expect(existsSync(path.join(checkout, folder)), folder).toBe(true);
+    }
+    const empty = path.join(root, "empty.git");
+    git(root, ["init", "-q", "--bare", empty]);
+    const stranded = path.join(root, "stranded");
+    env.SN_WEBRTC_WPT = stranded;
+    mkdirSync(stranded);
+    git(stranded, ["init", "-q"]);
+    git(stranded, ["remote", "add", "origin", empty]);
+    git(stranded, ["sparse-checkout", "set", "resources"]);
+    git(stranded, [
+      "checkout",
+      "-q",
+      "--detach",
+      plantedCommit(
+        stranded,
+        git(stranded, ["hash-object", "-t", "tree", "-w", "/dev/null"]),
+      ),
+    ]);
+    const missing = step(repo, steps.WPT_CHECKOUTS, env);
+    expect(missing.status, missing.output).not.toBe(0);
+    expect(missing.output).toContain(WPT_COMMIT);
+  },
+);
+
+control(
+  ["HERMES_INSTALL"],
+  "hermes install replaces a stale install with the build its patches name, and fails when that build is missing",
+  () => {
+    const root = scratch({
+      "hermes/patches/0001-planted.patch": "planted\n",
+      "packages/cli/hermesc/KEY": "stale",
+      "packages/cli/hermesc/osx-bin/hermesc": "stale",
+    });
+    git(root, ["init", "-q"]);
+    mkdirSync(path.join(root, "scripts"));
+    copyFileSync(
+      path.join(repo, "scripts/hermes.ts"),
+      path.join(root, "scripts/hermes.ts"),
+    );
+    const key = hermesKey(root);
+    const home = scratch({});
+    for (const file of [
+      "DONE",
+      "LICENSE",
+      "ios/hermesvm.xcframework/Info.plist",
+      "ios/include/hermes.h",
+      "android/maven/hermes.pom",
+      "macos/bin/hermesc",
+      "linux/hermesc",
+      "windows-x64/hermesc.exe",
+      "windows-arm64/hermesc.exe",
+    ]) {
+      const target = path.join(home, ".cache/nativium/hermes", key, file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, key);
+    }
+    const installed = step(root, steps.HERMES_INSTALL, { HOME: home });
+    expect(installed.status, installed.output).toBe(0);
+    for (const file of ["KEY", "osx-bin/hermesc", "linux64-bin/hermesc"])
+      expect(
+        readFileSync(path.join(root, "packages/cli/hermesc", file), "utf8"),
+        file,
+      ).toBe(key);
+    writeFileSync(
+      path.join(root, "hermes/patches/0002-unbuilt.patch"),
+      "unbuilt\n",
+    );
+    const unbuilt = step(root, steps.HERMES_INSTALL, { HOME: home });
+    expect(unbuilt.status, unbuilt.output).not.toBe(0);
+    expect(unbuilt.output).toContain(
+      `Hermes ${hermesKey(root)} isn't built yet`,
+    );
+  },
+);
+
 async function coverAfter(
   didTest: boolean,
   hasReads: boolean,
@@ -865,11 +1069,6 @@ it("every step fast.ts runs comes from fast-steps.ts and has a control here", ()
     controls: readFileSync(path.join(repo, "scripts/controls.test.ts"), "utf8"),
   };
   expect(uncontrolledSteps(sources)).toEqual([]);
-  expect([...SETUP_STEPS]).toEqual([
-    "KIT_SYNC",
-    "WPT_CHECKOUTS",
-    "HERMES_INSTALL",
-  ]);
   const planted = (fast: string): Array<string> =>
     uncontrolledSteps({ ...sources, fast });
   expect(

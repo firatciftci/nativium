@@ -19,11 +19,6 @@ const MODULES = new Set([
   "./step-outcome.ts",
   "./fast-steps.ts",
 ]);
-export const SETUP_STEPS = new Set([
-  "KIT_SYNC",
-  "WPT_CHECKOUTS",
-  "HERMES_INSTALL",
-]);
 
 function parse(name: string, text: string): ts.SourceFile {
   return ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
@@ -201,7 +196,7 @@ export function uncontrolledSteps({
   });
   const names = [...used].toSorted((left, right) => left.localeCompare(right));
   for (const name of names)
-    if (!SETUP_STEPS.has(name) && !controlled.has(name))
+    if (!controlled.has(name))
       problems.push(
         `${name} has no control: register one with control(["${name}"], ...) in scripts/controls.test.ts that plants a fault the step must catch`,
       );
