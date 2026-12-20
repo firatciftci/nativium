@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { INHERITED_PLANT, isPlanted, PLANT_SEEN } from "./scheduler/shared.ts";
+import { INHERITED_PLANT, isPlanted, PLANT_SEEN } from "./scheduler/plant.ts";
 
 export function unseenPlant(plant: string, seen: string): string | null {
   if (seen !== "" || isPlanted("unseen-plant-passes")) return null;

@@ -1,11 +1,14 @@
 import type { ParseArgsConfig } from "node:util";
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { isPlanted } from "./plant.ts";
+
+export { INHERITED_PLANT, isPlanted, PLANT_SEEN } from "./plant.ts";
 
 export const INFRASTRUCTURE = 75;
 export const CANCELED = 125;
@@ -70,20 +73,6 @@ export const TAIL = 64;
 
 export function digestOf(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
-}
-
-export const INHERITED_PLANT = "inherited-control-run";
-export const PLANT_SEEN = "NATIVIUM_SCHEDULER_PLANT_SEEN";
-
-export function isPlanted(name: string): boolean {
-  const plants = new Set(
-    (process.env.NATIVIUM_SCHEDULER_PLANT ?? "").split(","),
-  );
-  const isOn = plants.has(name);
-  const seen = process.env[PLANT_SEEN];
-  if (isOn && seen != null && plants.has(INHERITED_PLANT))
-    appendFileSync(seen, `${name}\n`);
-  return isOn;
 }
 
 export function settings(): { url: string; token: string } {

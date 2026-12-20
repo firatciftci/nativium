@@ -1,7 +1,7 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import process from "node:process";
 import { defineConfig } from "vitest/config";
-import { nativium } from "./packages/vite/src/index.ts";
+import { transformPlugins } from "./packages/vite/src/plugins.ts";
 
 const CUSTOM_ELEMENT = /<svelte:options\s[^>]*\bcustomElement\b/;
 
@@ -11,7 +11,7 @@ export default defineConfig({
       dynamicCompileOptions: ({ code }) =>
         CUSTOM_ELEMENT.test(code) ? { customElement: true } : undefined,
     }),
-    nativium(),
+    transformPlugins(),
   ],
   test: {
     globalSetup: [

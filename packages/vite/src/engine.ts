@@ -3,7 +3,8 @@ import { ENGINE_GLOBAL } from "@nativium/core/internal/build";
 import MagicString, { Bundle } from "magic-string";
 import { createServer } from "vite";
 import { keyed } from "./hub.ts";
-import { ENGINE_MODULES, NATIVE, nativium } from "./plugins.ts";
+import { nativium } from "./index.ts";
+import { ENGINE_MODULES, NATIVE } from "./plugins.ts";
 
 const PARAMETERS = [
   "__vite_ssr_exports__",

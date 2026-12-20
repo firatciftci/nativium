@@ -1030,7 +1030,7 @@ it(
 );
 
 it(
-  "plans an empty store as every file at the default, and a warm one as only the files it reruns, each at its measured wall time, a file the tracer can't see included",
+  "plans an empty store as every file at the default, a warm one as only the files it reruns, each at its measured wall time, a file the tracer can't see included, and the reused files an audit share reruns at their share of their wall time",
   { timeout: 240_000 },
   () => {
     const root = project();
@@ -1042,9 +1042,10 @@ import { expect, it } from "vitest";
 it("waits on a tool the tracer can't see into", () => { expect(spawnSync("sleep", ["1.5"]).status).toBe(0); });
 `,
     );
-    const plan = () => {
+    const plan = (audit?: string) => {
       const { status, output } = cache(root, store, {
         NATIVIUM_TEST_PLAN: "1",
+        ...(audit != null && { NATIVIUM_TEST_AUDIT: audit }),
       });
       expect(status, output).toBe(0);
       return JSON.parse(
@@ -1058,5 +1059,15 @@ it("waits on a tool the tracer can't see into", () => { expect(spawnSync("sleep"
     expect(warm).toHaveLength(2);
     expect(Math.max(...warm)).toBeGreaterThanOrEqual(1500);
     expect(Math.max(...warm)).toBeLessThan(5000);
+    const audited = plan("1");
+    expect(audited).toHaveLength(files.length + 1);
+    expect(audited.filter((ms) => ms > 0)).toHaveLength(files.length + 1);
+    const half = plan("0.5");
+    let all = 0;
+    let shared = 0;
+    for (const ms of audited) all += ms;
+    for (const ms of half) shared += ms;
+    expect(shared).toBeLessThan(all);
+    expect(shared).toBeGreaterThan(Math.max(...warm));
   },
 );

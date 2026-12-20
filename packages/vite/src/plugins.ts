@@ -1,16 +1,12 @@
 import type { AppConfig, AppOptions } from "@nativium/core/internal/build";
 import type { SourceMap } from "magic-string";
-import type { ServerResponse } from "node:http";
-import type { Logger, Plugin, ViteDevServer } from "vite";
+import type { Plugin, ViteDevServer } from "vite";
 import {
-  cached,
-  CLIENT_PATH,
   CSS_TARGET,
   LICENSES,
   modulePath,
   RELEASE_DRIVER,
   RELEASE_PLATFORM,
-  SOURCE_MAP_PATH,
   SOURCE_ROOT,
   specModule,
   specOutput,
@@ -24,8 +20,6 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import {
-  build,
-  DevEnvironment,
   isCSSRequest,
   normalizePath,
   searchForWorkspaceRoot,
@@ -42,7 +36,6 @@ import {
   headStyles,
   withEnv,
 } from "./document-markup.ts";
-import { Hub } from "./hub.ts";
 import { integrate, own } from "./integrations.ts";
 import { INTL_MODULE, intlPolyfills } from "./intl.ts";
 import {
@@ -53,11 +46,9 @@ import {
   responseHeaders,
   securityPolicies,
 } from "./isolation.ts";
-import { mirrorLoopback } from "./loopback.ts";
 import { optimizerPlugin } from "./optimizer.ts";
 import { lazyParts } from "./parts.ts";
 import { pinnedPackages } from "./pinned.ts";
-import { mapStack } from "./stack.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
   UNSUPPORTED_CSS,
@@ -79,15 +70,9 @@ type Source = { entry: string };
 
 export const NATIVE = "native";
 const RENDERER = modulePath("renderer");
-const DRIVER = modulePath("dev/driver");
-const DEV_CLIENT = normalizePath(
-  path.join(
-    path.dirname(import.meta.filename),
-    `dev-client${path.extname(import.meta.filename)}`,
-  ),
-);
+export const DRIVER = modulePath("dev/driver");
 const REMOTE = modulePath("dev/remote");
-const GLOBALS = modulePath("web/globals");
+export const GLOBALS = modulePath("web/globals");
 const ISOLATION = modulePath("web/isolation");
 const UNDECLARED_ISOLATION = "const IS_DECLARED = false;";
 const POLICIES = modulePath("dom/csp");
@@ -323,18 +308,7 @@ function lowerSyntax(): Plugin {
   };
 }
 
-class NativeDevEnvironment extends DevEnvironment {
-  override async fetchModule(
-    ...[id, ...rest]: Parameters<DevEnvironment["fetchModule"]>
-  ): ReturnType<DevEnvironment["fetchModule"]> {
-    const { base } = this.config;
-    const url =
-      base !== "/" && id.startsWith(base) ? `/${id.slice(base.length)}` : id;
-    return super.fetchModule(url, ...rest);
-  }
-}
-
-function httpServerOf(
+export function httpServerOf(
   server: ViteDevServer,
 ): ViteDevServer["httpServer"] | null {
   const { ws } = server.config.server;
@@ -752,64 +726,6 @@ function inlineCss(): Plugin {
   };
 }
 
-async function buildDevClient(): Promise<string> {
-  const output = await build({
-    configFile: false,
-    logLevel: "silent",
-    build: {
-      write: false,
-      target: TARGET,
-      minify: false,
-      rolldownOptions: {
-        input: DEV_CLIENT,
-        output: { format: "iife", codeSplitting: false },
-      },
-    },
-  });
-  const result = Array.isArray(output) ? output[0] : output;
-  if (result == null || !("output" in result))
-    throw new Error("the dev client did not build");
-  return `"use strict";\n${result.output[0].code}`;
-}
-
-const devClient = cached(buildDevClient);
-
-async function serveSourceMap(
-  server: ViteDevServer,
-  address: string | undefined,
-  response: ServerResponse,
-  next: () => void,
-): Promise<void> {
-  const url = new URL(address ?? "", "http://localhost").searchParams.get(
-    "url",
-  );
-  const node =
-    url == null
-      ? undefined
-      : await server.environments[NATIVE]?.moduleGraph.getModuleByUrl(url);
-  const map = node?.transformResult?.map;
-  if (map == null) {
-    next();
-    return;
-  }
-  response.setHeader("Content-Type", "application/json");
-  response.setHeader("Access-Control-Allow-Origin", "*");
-  response.end(JSON.stringify(map));
-}
-
-async function serveDevClient(
-  response: ServerResponse,
-  next: (error: unknown) => void,
-): Promise<void> {
-  try {
-    const code = await devClient();
-    response.setHeader("content-type", "text/javascript");
-    response.end(code);
-  } catch (error) {
-    next(error);
-  }
-}
-
 const ABSENT_CSSSTYLE = "\0nativium:absent-cssstyle";
 
 type BuildHook =
@@ -870,34 +786,7 @@ export const ENGINE_MODULES = [
   INTL_MODULE,
 ];
 
-function native(
-  source: Source,
-  api: NativeApi,
-  workers: WorkerFiles,
-  detected: () => ReadonlySet<string>,
-): Plugin {
-  let logger: Logger | null = null;
-  let devServer: ViteDevServer | null = null;
-  const project = { root: "", cacheDir: "" };
-  const hub = new Hub(
-    () => ({
-      channel: "start",
-      entry: source.entry,
-      root: project.root,
-      driver: path.posix.join("/@fs", DRIVER),
-      globals: path.posix.join("/@fs", GLOBALS),
-    }),
-    () => {
-      if (logger == null) throw new Error("the dev server has not started");
-      return logger;
-    },
-    detected,
-    () => project,
-    async (text) => {
-      const environment = devServer?.environments[NATIVE];
-      return environment == null ? { text } : mapStack(environment, text);
-    },
-  );
+function native(source: Source, api: NativeApi, workers: WorkerFiles): Plugin {
   return {
     name: "nativium:native",
     api,
@@ -997,15 +886,7 @@ function native(
                 env.command === "build" ? "production" : "development",
               ),
             },
-            dev: {
-              moduleRunnerTransform: true,
-              createEnvironment: (name, config) =>
-                new NativeDevEnvironment(name, config, {
-                  hot: true,
-                  transport: hub.channel,
-                  remoteRunner: { inlineSourceMap: false },
-                }),
-            },
+            dev: { moduleRunnerTransform: true },
             build: {
               outDir: NATIVE_OUT_DIR,
               target: TARGET,
@@ -1070,36 +951,10 @@ function native(
       if (this.environment.name === NATIVE) await emitWorkers(this, workers);
     },
     configureServer(server) {
-      logger = server.config.logger;
-      devServer = server;
-      project.root = normalizePath(server.config.root);
-      project.cacheDir = normalizePath(server.config.cacheDir);
       workers.serve = serveWorkers(
         server,
         searchForWorkspaceRoot(server.config.root),
       );
-      const http = httpServerOf(server);
-      if (http != null) hub.attach(http);
-      const origin = (): string =>
-        server.resolvedUrls?.local[0] ??
-        `http://localhost:${server.config.server.port}/`;
-      http?.once("listening", () => {
-        hub.inspectors.listen(origin);
-      });
-      server.middlewares.use((request, response, next) => {
-        if (
-          !hub.bounceSignIn(request, response) &&
-          !hub.inspectors.serve(request, response, origin())
-        )
-          next();
-      });
-      mirrorLoopback(server);
-      server.middlewares.use(SOURCE_MAP_PATH, (request, response, next) => {
-        void serveSourceMap(server, request.url, response, next);
-      });
-      server.middlewares.use(CLIENT_PATH, (_, response, next) => {
-        void serveDevClient(response, next);
-      });
     },
   };
 }
@@ -1190,16 +1045,23 @@ function platformCss(): Plugin {
   };
 }
 
-export async function nativium({
-  entry = "/src/main.ts",
-  intl = {},
-  app = {},
-  ...config
-}: AppConfig & {
+export type NativiumOptions = AppConfig & {
   entry?: string;
   intl?: IntlOptions;
   app?: AppOptions;
-} = {}): Promise<Array<Plugin>> {
+};
+
+export async function transformPlugins(
+  {
+    entry = "/src/main.ts",
+    intl = {},
+    app = {},
+    ...config
+  }: NativiumOptions = {},
+  server:
+    | ((source: Source, detected: () => ReadonlySet<string>) => Plugin)
+    | null = null,
+): Promise<Array<Plugin>> {
   const integrations = await integrate(process.cwd());
   const source: Source = { entry };
   const capabilities = capabilitiesPlugin({ app, config });
@@ -1233,6 +1095,7 @@ export async function nativium({
       ],
       NATIVE,
     ),
-    native(source, { app, config }, workers, capabilities.detected),
+    native(source, { app, config }, workers),
+    ...(server == null ? [] : [server(source, capabilities.detected)]),
   ]);
 }

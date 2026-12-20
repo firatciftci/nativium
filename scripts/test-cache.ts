@@ -316,7 +316,12 @@ for (const specification of specifications) {
     reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
 }
 if (isPlan) {
-  process.stdout.write(planLine([...expected.values()]));
+  const share = Number(process.env.NATIVIUM_TEST_AUDIT ?? 0);
+  const planned = [...expected.values()];
+  if (share > 0)
+    for (const [file, ms] of hits)
+      planned.push(Math.min(1, share) * (wall(storeRoot, file) ?? ms));
+  process.stdout.write(planLine(planned));
   process.exit(0);
 }
 const audited = auditsOf(storeRoot, hits, [...expected.values()]);
