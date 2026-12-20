@@ -214,27 +214,32 @@ async function recorded(
   );
 }
 
+const FOLLOW = `const [url, token, id] = process.argv.slice(1);
+for (;;) {
+  try {
+    const response = await fetch(\`\${url}/jobs/\${id}/log?offset=0\`, { headers: { authorization: \`Bearer \${token}\` } });
+    await response.text();
+    if (response.headers.has("x-exit") || !response.ok) break;
+  } catch {
+    break;
+  }
+}`;
+
 export function followed(
   scheduler: { env: Record<string, string> },
   id: number,
 ): void {
-  const headers = {
-    authorization: `Bearer ${scheduler.env.NATIVIUM_SCHEDULER_TOKEN}`,
-  };
-  void (async () => {
-    for (;;) {
-      try {
-        const response = await fetch(
-          `${scheduler.env.NATIVIUM_SCHEDULER_URL}/jobs/${id}/log?offset=0`,
-          { headers },
-        );
-        await response.text();
-        if (response.headers.has("x-exit") || !response.ok) return;
-      } catch {
-        return;
-      }
-    }
-  })();
+  guarded(
+    [
+      "--input-type=module",
+      "-e",
+      FOLLOW,
+      scheduler.env.NATIVIUM_SCHEDULER_URL ?? "",
+      scheduler.env.NATIVIUM_SCHEDULER_TOKEN ?? "",
+      String(id),
+    ],
+    { env: scheduler.env, stdio: ["ignore", "ignore", "ignore"] },
+  );
 }
 
 export async function didHappen(
