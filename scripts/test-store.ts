@@ -37,6 +37,7 @@ export const GLOBAL = [
   "read:vitest.config.ts",
   "read:scripts/test-cache.ts",
   "read:scripts/disk-full.ts",
+  "read:scripts/test-empty-run.ts",
   "read:scripts/test-environment.ts",
   "read:scripts/test-sandbox.ts",
   "read:scripts/test-store.ts",

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -404,6 +405,88 @@ it(
       chmodSync(locked, 0o700);
       rmSync(locked, { recursive: true, force: true });
     }
+  },
+);
+
+function guarded(root: string): void {
+  writeFileSync(
+    path.join(root, "test/guarded.test.ts"),
+    `import { it } from "vitest";
+${["it", "runIf(false)"].join(".")}("needs a host this machine isn't", () => {});
+`,
+  );
+  mkdirSync(path.join(root, "tools"), { recursive: true });
+  writeFileSync(
+    path.join(root, "tools/exclusions.yaml"),
+    `- file: test/guarded.test.ts
+  match: runIf(false)
+  kind: environment guard
+  reason: Planted.
+  track: speed
+`,
+  );
+}
+
+const EMPTY = "no test ran: every test in the file that ran was skipped";
+const GUARD =
+  "test/guarded.test.ts: skipped by runIf(false) (environment guard)";
+
+it(
+  "fails a run through the test cache whose files skipped every test, naming each file's guard, and passes one where another file's tests ran",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    guarded(root);
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const empty = cache(root, store, {}, named("test/guarded.test.ts"));
+    expect(empty.status, empty.output).toBe(1);
+    expect(empty.output).toContain(EMPTY);
+    expect(empty.output).toContain(GUARD);
+    const mixed = cache(
+      root,
+      store,
+      {},
+      named("test/guarded.test.ts", "test/plain.test.ts"),
+    );
+    expect(mixed.status, mixed.output).toBe(0);
+    expect(mixed.output).not.toContain("no test ran");
+  },
+);
+
+it(
+  "fails a plain vitest run whose files skipped every test, naming each file's guard, through the repo's global setup, and passes one where another file's tests ran",
+  { timeout: 120_000 },
+  () => {
+    const config = readFileSync(path.join(repo, "vitest.config.ts"), "utf8");
+    const setup = /globalSetup: \[([^\]]*)\]/.exec(config)?.[1] ?? "";
+    expect(setup).toContain('"scripts/test-empty-run.ts"');
+    const root = project();
+    guarded(root);
+    writeFileSync(
+      path.join(root, "vitest.config.ts"),
+      (FILES["vitest.config.ts"] ?? "").replace(
+        'globalSetup: ["setup.ts"]',
+        () =>
+          `globalSetup: ["setup.ts", ${JSON.stringify(path.join(repo, "scripts/test-empty-run.ts"))}]`,
+      ),
+    );
+    const env: Record<string, string> = {};
+    for (const [name, value] of Object.entries(process.env))
+      if (value != null && !/^(?:VITEST|NATIVIUM_TEST_)/.test(name))
+        env[name] = value;
+    const vitest = (...files: Array<string>) =>
+      spawnSync(
+        process.execPath,
+        [path.join(repo, "node_modules/vitest/vitest.mjs"), "run", ...files],
+        { cwd: root, encoding: "utf8", env, timeout: 120_000 },
+      );
+    const empty = vitest("test/guarded.test.ts");
+    const output = stripVTControlCharacters(`${empty.stdout}${empty.stderr}`);
+    expect(empty.status, output).toBe(1);
+    expect(output).toContain(EMPTY);
+    expect(output).toContain(GUARD);
+    const mixed = vitest("test/guarded.test.ts", "test/plain.test.ts");
+    expect(mixed.status, `${mixed.stdout}${mixed.stderr}`).toBe(0);
   },
 );
 

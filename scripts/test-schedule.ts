@@ -45,7 +45,7 @@ const MAC = [
   "packages/core/test/webrtc-state-order.test.ts",
   "packages/core/test/webrtc-close-release.test.ts",
 ];
-const OPT_IN = new Map([
+export const OPT_IN = new Map([
   [
     "packages/core/test/khronos.test.ts",
     "runs only when SN_KHRONOS names a Khronos WebGL conformance checkout (pnpm gpu:khronos)",

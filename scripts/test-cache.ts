@@ -19,6 +19,7 @@ import { createVitest } from "vitest/node";
 import { releaseTooling } from "#cli-test/frameworks/release";
 import type { Entry } from "./test-trace.ts";
 import { diskFullMessage, fullPathIn, isDiskFull } from "./disk-full.ts";
+import { emptyRun, guardedOf, TEST_CACHE_RUN } from "./test-empty-run.ts";
 import { restrictEnvironment } from "./test-environment.ts";
 import {
   COORDINATOR,
@@ -251,6 +252,7 @@ process.env.NODE_OPTIONS =
 process.env.NATIVIUM_TEST_TRACE = traces;
 process.env.NATIVIUM_TEST_ROOT = root;
 
+process.env[TEST_CACHE_RUN] = "1";
 const vitest = await createVitest({
   watch: false,
   experimental: { recordDependencies: true },
@@ -462,7 +464,14 @@ for (const error of result.unhandledErrors)
       : inspect(error),
   );
 for (const message of denials) process.stdout.write(`${message}\n`);
+const guarded =
+  passed.size === 0 && failed.size === 0 ? guardedOf(skipped) : [];
+const isEmpty = guarded.length > 0;
+if (isEmpty) process.stdout.write(emptyRun(root, guarded));
 const isRed =
-  failed.size > 0 || unrun.length > 0 || result.unhandledErrors.length > 0;
+  failed.size > 0 ||
+  unrun.length > 0 ||
+  isEmpty ||
+  result.unhandledErrors.length > 0;
 if (full.path != null) process.stdout.write(`${diskFullMessage(full.path)}\n`);
 process.exit(full.path != null ? 75 : isRed ? 1 : 0);
