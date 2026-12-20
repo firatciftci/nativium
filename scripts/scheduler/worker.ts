@@ -1873,11 +1873,17 @@ async function pollOnce(): Promise<void> {
     stop: stops,
     run,
     reclaim: order,
+    refused,
   } = (await response.json()) as {
     stop: Array<{ id: number; attempt: number }>;
     run: Array<Dispatched>;
     reclaim?: { target: number; held: Array<string> } | null;
+    refused?: string;
   };
+  if (refused != null) {
+    console.warn(`worker: refused: ${refused}`);
+    process.exit(75);
+  }
   reclaimed.splice(0, sent);
   measured.splice(0, samples);
   if (

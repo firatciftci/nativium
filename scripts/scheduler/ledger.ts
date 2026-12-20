@@ -510,15 +510,26 @@ export class Ledger {
       : Math.max(...rows.map(({ took }) => Number(took)));
   }
 
-  fastKeep(name: string): number {
+  fastKeep(name: string, fits: Record<string, Fit>): number {
     const labels = this.db
       .prepare(
         "SELECT DISTINCT json_extract(spec, '$.label') AS label FROM (SELECT spec FROM jobs WHERE worker = ? AND state = 'done' AND peak > 0 AND used IS NOT NULL AND json_extract(spec, '$.class') = 'fast' ORDER BY id DESC LIMIT 200)",
       )
       .all(name) as Array<{ label: string }>;
     let keep = 0;
-    for (const { label } of labels)
-      keep = Math.max(keep, this.measured("fast", label, name) ?? 0);
+    for (const { label } of labels) {
+      const measured = this.measured("fast", label, name) ?? 0;
+      const fit = fits[partOf(label)];
+      const plan = this.planOf(label);
+      const floor =
+        fit == null ||
+        plan == null ||
+        plan.length === 0 ||
+        isPlanted("kept-estimate")
+          ? measured
+          : kneeFloor(fit, plan, fit.widest, need(fit, fit.widest));
+      keep = Math.max(keep, floor);
+    }
     return keep;
   }
 
@@ -782,7 +793,7 @@ export class Ledger {
       }),
       floors,
       fits,
-      fastKeep: this.fastKeep(name),
+      fastKeep: this.fastKeep(name, fits),
     };
   }
 
@@ -1588,12 +1599,45 @@ export function fastFloor(job: Job, worker: Worker): number | null {
   )
     return null;
   const full = admitted(job, worker);
-  const most = workersFor(job, worker, full) ?? 1;
+  return kneeFloor(fit, plan, workersFor(job, worker, full) ?? 1, full);
+}
+
+function kneeFloor(
+  fit: Fit,
+  plan: Array<number>,
+  most: number,
+  full: number,
+): number {
   const bound = 1.25 * makespan(plan, most);
   for (let workers = 2; workers < most; workers++)
     if (makespan(plan, workers) <= bound)
       return Math.min(full, need(fit, workers));
   return full;
+}
+
+export function keptRefusal(worker: Worker): string | null {
+  const device = largestDevice(worker.devices);
+  const room = agentRoom(worker);
+  if (
+    device === 0 ||
+    worker.fastKeep <= 0 ||
+    room - worker.fastKeep >= device ||
+    isPlanted("no-kept-refusal")
+  )
+    return null;
+  return `${worker.host}: the ${worker.fastKeep} MB kept for a fast job's floor would leave ${Math.max(0, room - worker.fastKeep)} MB of the ${room} MB agents may use there, ${roomSource(worker)}, less than its largest device job's ${device} MB`;
+}
+
+function agentRoom(worker: Worker): number {
+  return worker.lends && !isPlanted("kept-beside-reservation")
+    ? worker.capacity
+    : worker.capacity - worker.reserve;
+}
+
+function roomSource(worker: Worker): string {
+  return worker.lends && !isPlanted("kept-beside-reservation")
+    ? `its ${worker.capacity} MB with the gate's ${worker.reserve} MB reservation lent`
+    : `its ${worker.capacity} MB less the gate's ${worker.reserve} MB reservation`;
 }
 
 function neededBy(job: Job, worker: Worker): number {
@@ -1613,9 +1657,14 @@ function freeFor(job: Job, worker: Worker, running: Array<Job>): number {
   return Math.min(agentLimit(job, worker) - agents, worker.capacity - held);
 }
 
+function isCanary(job: Job): boolean {
+  return job.canary === true && !isPlanted("canary-honors-reservation");
+}
+
 function keptFor(job: Job, reserved: Job | null, worker: Worker): number {
   return reserved == null ||
     reserved.id === job.id ||
+    isCanary(job) ||
     isPlanted("fast-ignores-reservation")
     ? 0
     : admitted(reserved, worker);
@@ -1707,6 +1756,7 @@ function fastBlocker(
   if (
     job.class === "gate" ||
     job.class === "fast" ||
+    isCanary(job) ||
     worker.slots - reserved < 2
   )
     return null;
@@ -1722,10 +1772,13 @@ function fastBlocker(
     return null;
   let held = 0;
   for (const other of agents) held += admitted(other, worker);
-  const room = worker.capacity - worker.reserve;
+  const room =
+    job.preempted == null
+      ? agentRoom(worker)
+      : worker.capacity - worker.reserve;
   const needed = admitted(job, worker);
   return held + needed + worker.fastKeep > room
-    ? `${name}: ${needed} MB beside ${held} MB would leave less than the ${worker.fastKeep} MB kept for a fast job, of the ${room} MB outside the gate's ${worker.reserve} MB reservation`
+    ? `${name}: ${needed} MB beside ${held} MB would leave less than the ${worker.fastKeep} MB kept for a fast job's floor, of the ${room} MB agents may use there, ${roomSource(worker)}`
     : null;
 }
 
@@ -1740,7 +1793,11 @@ export function blocker(
     return `${name}: all ${worker.slots} slots are taken by ${running.map((other) => describe(other, now)).join(", ")}`;
   const reserved = gateSlotsOf(worker);
   const agents = running.filter((other) => other.class !== "gate");
-  if (job.class !== "gate" && agents.length >= worker.slots - reserved)
+  if (
+    job.class !== "gate" &&
+    !isCanary(job) &&
+    agents.length >= worker.slots - reserved
+  )
     return `${name}: ${agents.length} of its ${worker.slots} slots are taken by ${agents.map((other) => describe(other, now)).join(", ")}, and ${reserved} are kept for the gate's parts`;
   const kept = fastBlocker(job, worker, agents, reserved, now);
   if (kept != null) return kept;
@@ -1845,6 +1902,7 @@ function reservationLine(
     .filter(
       (job) =>
         job.class !== "gate" &&
+        !isCanary(job) &&
         canRun(job, worker) &&
         now - job.submitted >= seconds(job.wait) / 2,
     )
@@ -1902,6 +1960,7 @@ function canPassReserved(
   now: number,
 ): boolean {
   if (job.class === "gate") return !isPlanted("gate-behind-skipped");
+  if (isCanary(job)) return true;
   const isKeptSlot =
     job.class === "fast" &&
     worker.slots - gateSlotsOf(worker) >= 2 &&

@@ -37,6 +37,7 @@ import {
   hasDims,
   isOnline,
   isProtected,
+  keptRefusal,
   Ledger,
   pick,
   reclaimTarget,
@@ -769,12 +770,33 @@ function reclaimOf(worker: Worker): Reclaim {
   return { target, held: [...held] };
 }
 
-async function poll(body: Poll, response: ServerResponse): Promise<void> {
-  const previous = polls.get(body.name);
+const configs = new Map<string, string>();
+
+function claimPoll(name: string): { isSuperseded: boolean } {
+  const previous = polls.get(name);
   if (previous != null) previous.isSuperseded = true;
   const current = { isSuperseded: false };
-  polls.set(body.name, current);
+  polls.set(name, current);
   signal();
+  return current;
+}
+
+function refusalOf(worker: Worker): string | null {
+  const config = JSON.stringify([
+    worker.capacity,
+    worker.slots,
+    worker.devices,
+    worker.parts,
+    worker.optional,
+    worker.floor,
+  ]);
+  if (configs.get(worker.name) === config) return null;
+  const refusal = keptRefusal(worker);
+  if (refusal == null) configs.set(worker.name, config);
+  return refusal;
+}
+
+async function poll(body: Poll, response: ServerResponse): Promise<void> {
   const {
     running,
     accepting,
@@ -801,6 +823,12 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     ...ledger.reserve({ ...fields, parts, optional, floor, devices }),
     ...ledger.diskOf(fields),
   };
+  const refusal = refusalOf(worker);
+  if (refusal != null) {
+    send(response, 200, { refused: refusal, stop: [], run: [] });
+    return;
+  }
+  const current = claimPoll(body.name);
   ledger.saveWorker(worker);
   ledger.reclaimed(worker.name, reclaimed);
   for (const { id, disk: grew } of measured) ledger.recordDisk(id, grew);
