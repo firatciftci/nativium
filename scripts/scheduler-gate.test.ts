@@ -170,6 +170,27 @@ function migratedEstimate(plant: string): number | null {
   }
 }
 
+function isFastIdleOnMuktedir(
+  plant: string,
+  { endedMinutesAgo, queued }: { endedMinutesAgo: number; queued: string },
+): boolean {
+  const state = mkdtempSync(path.join(tmpdir(), "nativium-fast-idle-"));
+  try {
+    const code = `
+      const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+      const ledger = new Ledger(${JSON.stringify(state)});
+      ledger.saveWorker({ name: "muktedir", host: "muktedir", remote: "", cpus: 24, dims: { os: "linux" }, toolchain: {}, devices: {}, quarantined: {}, slots: 3, capacity: 19500, parts: [], optional: [], floor: 0, level: 100, seen: Date.now(), disk: null });
+      const spec = (os) => JSON.stringify({ class: "fast", label: "fast " + os, dims: { os }, devices: [], toolchain: {}, memory: 4000 });
+      const now = Date.now();
+      ledger.db.prepare("INSERT INTO jobs (spec, state, worker, attempt, submitted, started, ended, exit) VALUES (?, 'done', 'muktedir', 1, ?, ?, ?, 0)").run(spec("linux"), now - 3600000, now - 3600000, now - ${endedMinutesAgo} * 60000);
+      if (${JSON.stringify(queued)} !== "") ledger.db.prepare("INSERT INTO jobs (spec, state, attempt, submitted) VALUES (?, 'queued', 0, ?)").run(spec(${JSON.stringify(queued)}), now);
+      process.stdout.write(JSON.stringify(ledger.workers()[0].fastIdle));`;
+    return among(plant, code);
+  } finally {
+    rmSync(state, { recursive: true, force: true });
+  }
+}
+
 function reservedOnKarger(plant: string): { reserve: number; source: string } {
   const state = mkdtempSync(path.join(tmpdir(), "nativium-reserve-"));
   try {
@@ -676,6 +697,30 @@ describe("the scheduler", () => {
     expect(pickedAmong("", momentOf1663(24), given)).toBe(1663);
     expect(pickedAmong("", momentOf1663(18), given)).toBeNull();
     expect(pickedAmong("one-beside", momentOf1663(24), given)).toBeNull();
+  });
+  it("replays background job 1546, held 6 min on muktedir by the agent slot kept for fast jobs while no fast job had run there in 10 min or was queued for it, which now starts at once, and keeps that slot while a fast job ran there in the last 10 min or one that can run there is queued, and the control that always keeps it holds 1546", ({
+    expect,
+  }) => {
+    const moment = {
+      slots: 3,
+      gateSlots: 1,
+      running: [[1538, "background", "flakes", 1.6, 3000]] as Array<Queued>,
+      queued: [[1546, "background", "scheduler", 0.5, 3000]] as Array<Queued>,
+    };
+    expect(pickedAmong("", { ...moment, worker: { fastIdle: true } })).toBe(
+      1546,
+    );
+    expect(
+      pickedAmong("", { ...moment, worker: { fastIdle: false } }),
+    ).toBeNull();
+    const idle = { endedMinutesAgo: 11, queued: "" };
+    expect(isFastIdleOnMuktedir("", idle)).toBe(true);
+    expect(isFastIdleOnMuktedir("", { ...idle, queued: "darwin" })).toBe(true);
+    expect(isFastIdleOnMuktedir("", { ...idle, endedMinutesAgo: 9 })).toBe(
+      false,
+    );
+    expect(isFastIdleOnMuktedir("", { ...idle, queued: "linux" })).toBe(false);
+    expect(isFastIdleOnMuktedir("fast-floor-always", idle)).toBe(false);
   });
   it("breaks a tie in lost work by preempting the fewest jobs, then by class order, background before device before fast", ({
     expect,

@@ -36,6 +36,7 @@ const TAIL_DAYS = 7;
 const GATE_SAMPLES = 10;
 const MEASURED_RUNS = 5;
 const CPU_RUNS = 10;
+const FAST_IDLE = 600;
 const DEFAULT_CORES = 2;
 export const DISK_MARGIN = 10_000;
 export const DISK_FOOTPRINT = 8000;
@@ -148,6 +149,7 @@ export type Worker = {
   estimates: Record<string, number>;
   floors: Record<string, number>;
   fastKeep: number;
+  fastIdle: boolean;
   fits: Record<string, Fit>;
   gateSlots: number;
   reserve: number;
@@ -234,6 +236,7 @@ function toWorker(row: Row): Worker {
     estimates: {},
     floors: {},
     fastKeep: 0,
+    fastIdle: false,
     fits: {},
     lends: true,
     gateSlots: 0,
@@ -603,6 +606,7 @@ export class Ledger {
           ...this.reserve(worker),
           ...this.diskOf(worker),
           cores: this.coresOf(worker.name),
+          fastIdle: this.isFastIdle(worker),
         };
       });
   }
@@ -642,6 +646,29 @@ export class Ledger {
     this.db
       .prepare("UPDATE jobs SET disk = ? WHERE id = ?")
       .run(Math.round(disk), id);
+  }
+
+  isFastIdle(worker: Worker): boolean {
+    if (isPlanted("fast-floor-always")) return false;
+    const since = Date.now() - seconds(FAST_IDLE);
+    const recent = this.db
+      .prepare(
+        "SELECT json_extract(spec, '$.class') AS class, ended FROM jobs WHERE worker = ? ORDER BY id DESC LIMIT 100",
+      )
+      .all(worker.name) as Array<{ class: string; ended: number | null }>;
+    if (
+      recent.some(
+        (row) =>
+          row.class === "fast" && (row.ended == null || row.ended > since),
+      )
+    )
+      return false;
+    return this.db
+      .prepare(
+        "SELECT * FROM jobs INDEXED BY live WHERE state != 'done' AND state = 'queued' AND json_extract(spec, '$.class') = 'fast'",
+      )
+      .all()
+      .every((row) => !canRun(toJob(row as Row), worker));
   }
 
   coresOf(name: string): Record<string, number> {
@@ -2233,6 +2260,7 @@ function fastBlocker(
     job.class === "gate" ||
     job.class === "fast" ||
     isCanary(job) ||
+    worker.fastIdle ||
     worker.slots - reserved < 2
   )
     return null;

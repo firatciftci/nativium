@@ -972,7 +972,9 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     ...ledger.reserve({ ...fields, parts, optional, floor, devices }),
     ...ledger.diskOf({ ...fields, disk }),
     cores: ledger.coresOf(fields.name),
+    fastIdle: false,
   };
+  worker.fastIdle = ledger.isFastIdle(worker);
   const refusal = refusalOf(worker);
   if (refusal != null) {
     send(response, 200, { refused: refusal, stop: [], run: [] });

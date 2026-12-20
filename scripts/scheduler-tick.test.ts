@@ -25,12 +25,12 @@ function tickMs(plant: string): number {
     for (let index = 0; index < ${JOBS}; index++) {
       const [klass, base, worker] = index % 5 === 0 ? ["background", "sweep " + (index % 300), index % 2 === 0 ? "karger" : "muktedir"] : kinds[index % kinds.length];
       const workers = 2 + (index % 12);
-      const spec = { class: klass, label: base, memory: 6000, workers, devices: [], dims: {}, limit: 1800, wait: 1800, command: ["true"] };
+      const spec = { class: klass, label: base, memory: 6000, workers, devices: [], dims: {}, toolchain: {}, limit: 1800, wait: 1800, command: ["true"] };
       const ended = now - (${JOBS} - index) * 60_000;
       insert.run(JSON.stringify(spec), "done", worker, ended - 400_000, ended - 300_000, ended, 0, 3000 + 700 * workers + (index % 7) * 100, 9000, workers, workers, 100, 500);
     }
     for (let index = 0; index < 10; index++)
-      insert.run(JSON.stringify({ class: index % 2 === 0 ? "fast" : "background", label: index % 2 === 0 ? "fast mac" : "sweep " + index, memory: 6000, devices: [], dims: {}, limit: 1800, wait: 1800, command: ["true"] }), "queued", null, now, null, null, null, 0, null, null, null, 0, null);
+      insert.run(JSON.stringify({ class: index % 2 === 0 ? "fast" : "background", label: index % 2 === 0 ? "fast mac" : "sweep " + index, memory: 6000, devices: [], dims: {}, toolchain: {}, limit: 1800, wait: 1800, command: ["true"] }), "queued", null, now, null, null, null, 0, null, null, null, 0, null);
     ledger.db.exec("COMMIT");
     const worker = ledger.db.prepare("INSERT INTO workers (name, host, remote, cpus, dims, toolchain, devices, quarantined, slots, capacity, parts, optional, floor, level, seen) VALUES (?, ?, '', 10, ?, '{}', '{}', '{}', ?, ?, ?, '[]', 0, 100, ?)");
     worker.run("karger", "karger", JSON.stringify({ os: "darwin" }), 4, 20000, JSON.stringify([{ "fast mac": 9000 }, { hosts: 4000 }]), now);

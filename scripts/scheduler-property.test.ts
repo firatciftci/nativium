@@ -58,6 +58,7 @@ function hosts(now: number, isInflated: boolean): Array<Worker> {
     disk: null,
     footprints: {},
     cores: {},
+    fastIdle: false,
     diskFloor: 0,
     diskSource: "",
   };
