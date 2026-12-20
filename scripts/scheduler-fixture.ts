@@ -249,6 +249,14 @@ export async function didHappen(
   return isDone();
 }
 
+function flagsOf(
+  flags: Record<string, string | number | undefined>,
+): Array<string> {
+  return Object.entries(flags)
+    .filter(([, value]) => value != null)
+    .map(([flag, value]) => `--${flag}=${value}`);
+}
+
 export async function placed(
   scheduler: { status: () => string },
   runs: Array<Run>,
@@ -487,6 +495,7 @@ export async function cluster(
         slice?: string;
         jobsMemory?: number;
         baseline?: number;
+        cpus?: number;
         emulatorTmp?: string;
         parts?: string;
         optional?: string;
@@ -520,24 +529,19 @@ export async function cluster(
           `--supervisor=${options.supervisor ?? "group"}`,
           `--toolchain-extra=${options.toolchain ?? ""}`,
           ...(options.hermes === true ? ["--hermes"] : []),
-          ...(options.devices == null ? [] : [`--devices=${options.devices}`]),
-          ...(options.unit == null ? [] : [`--device-unit=${options.unit}`]),
-          ...(options.slice == null ? [] : [`--jobs-slice=${options.slice}`]),
-          ...(options.emulatorTmp == null
-            ? []
-            : [`--emulator-tmp=${options.emulatorTmp}`]),
-          ...(options.jobsMemory == null
-            ? []
-            : [`--jobs-memory=${options.jobsMemory}`]),
-          ...(options.parts == null ? [] : [`--gate-parts=${options.parts}`]),
-          ...(options.optional == null
-            ? []
-            : [`--gate-optional=${options.optional}`]),
-          ...(options.floor == null ? [] : [`--agent-floor=${options.floor}`]),
-          ...(options.jobSsh == null ? [] : [`--job-ssh=${options.jobSsh}`]),
-          ...(options.portBase == null
-            ? []
-            : [`--port-base=${options.portBase}`]),
+          ...flagsOf({
+            cpus: options.cpus,
+            devices: options.devices,
+            "device-unit": options.unit,
+            "jobs-slice": options.slice,
+            "emulator-tmp": options.emulatorTmp,
+            "jobs-memory": options.jobsMemory,
+            "gate-parts": options.parts,
+            "gate-optional": options.optional,
+            "agent-floor": options.floor,
+            "job-ssh": options.jobSsh,
+            "port-base": options.portBase,
+          }),
           ...(options.isPrivate === true ? [] : ["--harness"]),
           ...(options.checkDevices === true ? ["--check-devices"] : []),
         ],

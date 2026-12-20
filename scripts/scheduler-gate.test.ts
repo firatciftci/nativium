@@ -73,7 +73,7 @@ function amongCode({
     });
     const worker = {
       name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
-      slots: ${slots}, capacity: 40000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0, fits: {}, gateSlots: ${gateSlots}, reserve: 0, reserveSource: "", disk: null, diskFloor: 0,
+      slots: ${slots}, capacity: 40000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0, fits: {}, gateSlots: ${gateSlots}, reserve: 0, reserveSource: "", disk: null, diskFloor: 0, cores: {},
       ...${JSON.stringify(worker)},
     };
     const queued = ${JSON.stringify(queued)}.map((entry) => job(entry, "queued"));
@@ -102,7 +102,7 @@ function deviceStartUnderFast(plant: string): number | null {
     });
     const worker = {
       name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
-      slots: 4, capacity: 40000, level: 100, seen: t0, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0, fits: {}, gateSlots: 2, reserve: 0, reserveSource: "", disk: null, diskFloor: 0,
+      slots: 4, capacity: 40000, level: 100, seen: t0, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0, fits: {}, gateSlots: 2, reserve: 0, reserveSource: "", disk: null, diskFloor: 0, cores: {},
     };
     let queued = [job(1, "device", 0)];
     let running = [job(2, "fast", -30, "running"), job(3, "fast", -10, "running")];
@@ -218,6 +218,20 @@ function preemptedAmong(
   );
 }
 
+function momentOf1663(cpus: number): Parameters<typeof amongCode>[0] {
+  return {
+    slots: 5,
+    gateSlots: 1,
+    running: [
+      [1661, "gate", "gate", 1.5, 17_739, "fast linux"],
+    ] as Array<Queued>,
+    queued: [
+      [1663, "background", "scheduler", 0.1, 6000, "sched-coexist-a"],
+    ] as Array<Queued>,
+    worker: { cpus, capacity: 24_392, reserve: 16_028 },
+  };
+}
+
 function tied(
   capacity: number,
   memory: number,
@@ -289,9 +303,10 @@ const series: Array<Queued> = Array.from({ length: 14 }, (_, index): Queued => [
 
 async function besideGate(
   plant: string,
+  cpus: number,
 ): Promise<{ running: number; early: string }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 10_000 });
+  await scheduler.worker("w1", { memory: 20_000, slots: 6, cpus });
   const file = path.join(scheduler.root, "order");
   const gate = scheduler.run(
     [
@@ -308,6 +323,8 @@ async function besideGate(
   );
   await didHappen(() => gate.output().includes("started\n"), 10_000);
   const job = [
+    "--class",
+    "background",
     "--mem",
     "2000",
     "--",
@@ -402,11 +419,19 @@ describe("the scheduler", () => {
     expect(await order("priority")).toBe("background\ngate\n");
   });
 
-  it("starts one agent fast job beside a running gate and holds the next, and the control without the reserve holds both", async ({
+  it("starts agent jobs beside a running gate while their planned cores fit the host's, so on 4 cores a 2-core gate takes one 2-core background job and holds the next while on 8 cores both start, and the controls that ignore cores and that allow only one fast part or device job beside a gate start both on 4 and neither on 8", async ({
     expect,
   }) => {
-    expect(await besideGate("")).toEqual({ running: 1, early: "started\n" });
-    expect(await besideGate("no-reserve")).toEqual({ running: 0, early: "" });
+    const [four, eight, ignored, single] = await Promise.all([
+      besideGate("", 4),
+      besideGate("", 8),
+      besideGate("cores-ignored", 4),
+      besideGate("one-beside", 8),
+    ]);
+    expect(four).toEqual({ running: 1, early: "started\n" });
+    expect(eight.running).toBe(2);
+    expect(ignored.running).toBe(2);
+    expect(single).toEqual({ running: 0, early: "" });
   });
 
   it("keeps a gate job above device jobs aged past ten minutes, so it starts at once on its reserved slot while they wait on the full agent slot, and lets a gate pass a job it can't wait on; the controls that age jobs above the gate and hold a gate behind a skipped job leave it queued", ({
@@ -643,6 +668,14 @@ describe("the scheduler", () => {
     const preempted = { 960: { preempted: 959 } };
     expect(pickedAmong("", moment, preempted)).toBe(960);
     expect(pickedAmong("no-reborrow", moment, preempted)).toBeNull();
+  });
+  it("replays background job 1663 on muktedir, held 10 s beside gate part 1661 by the rule that let only one fast part or device job run beside a gate, which now starts at once since the part's 17 workers and its own 2 planned cores fit muktedir's 24, waits on a host with 18, and the control with the old rule holds it", ({
+    expect,
+  }) => {
+    const given = { 1661: { given: 17 } };
+    expect(pickedAmong("", momentOf1663(24), given)).toBe(1663);
+    expect(pickedAmong("", momentOf1663(18), given)).toBeNull();
+    expect(pickedAmong("one-beside", momentOf1663(24), given)).toBeNull();
   });
   it("breaks a tie in lost work by preempting the fewest jobs, then by class order, background before device before fast", ({
     expect,

@@ -23,7 +23,7 @@ function admittedBeside(
       name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
       slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
       fits: { "fast mac": { base: 1632 / 1.1, cost: 732 / 1.1, widest: 11, count: 20, widths: 2, killed: null, tail: 0, tailJob: null } }, gateSlots: 1, reserve: 5437, reserveSource: "",
-      disk: null, diskFloor: 0, lends: false, footprints: {},
+      disk: null, diskFloor: 0, lends: false, footprints: {}, cores: {},
     };
     const fast = job(887, "fast", "fast mac", "queued", 14622, { declared: 10345, workers: 11, plan: Array.from({ length: 40 }, () => 30000) });
     const running = [job(882, "device", "ios", "running", 14563 - ${free})];
@@ -56,7 +56,7 @@ function startedPair(plant: string): {
       name: "muktedir", host: "muktedir", remote: "", cpus: 24, dims: { os: "linux" }, toolchain: {}, devices: {}, quarantined: {},
       slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
       fits: { "fast linux": { base: 2758, cost: 717.5, widest: 10, count: 20, widths: 2, killed: null, tail: 0, tailJob: null } }, gateSlots: 1, reserve: 2900, reserveSource: "",
-      disk: null, diskFloor: 0, lends: true, footprints: {},
+      disk: null, diskFloor: 0, lends: true, footprints: {}, cores: {},
     };
     const plan = [100000, ...Array.from({ length: 38 }, () => 10000)];
     const fast = (id) => job(id, "fast", "fast linux", "queued", 10928, { submitted: now - 100000 + id, workers: 10, plan });
@@ -100,7 +100,7 @@ function passingReserved(plant: string): {
       name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
       slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
       fits: { "fast mac": { base: 1632 / 1.1, cost: 732 / 1.1, widest: 11, count: 20, widths: 2, killed: null, tail: 0, tailJob: null } }, gateSlots: 2, reserve: 5437, reserveSource: "",
-      disk: null, diskFloor: 0, lends: false, footprints: {},
+      disk: null, diskFloor: 0, lends: false, footprints: {}, cores: {},
     };
     const reserved = job(901, "background", "speed r1 mac 1", "queued", 8000, { submitted: now - 1000000 });
     const fast = job(982, "fast", "fast mac", "queued", 14622, { submitted: now - 1000, declared: 10345, workers: 11, plan: [100000, ...Array.from({ length: 11 }, () => 40000)] });
@@ -181,7 +181,7 @@ function reservedBound(plant: string): number | null {
     const worker = {
       name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
       slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
-      fits: {}, gateSlots: 2, reserve: 0, reserveSource: "", disk: null, diskFloor: 0, footprints: {},
+      fits: {}, gateSlots: 2, reserve: 0, reserveSource: "", disk: null, diskFloor: 0, footprints: {}, cores: {},
     };
     const reserved = job(901, "background", "queued", now - 1700000, null);
     const before = job(950, "background", "running", now - 1700000, now - 1690000);

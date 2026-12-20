@@ -31,7 +31,7 @@ function planned(
     const fields = { name: "muktedir", capacity: 40000, parts: [{ "fast linux": 9000 }], optional: [], floor: 0, devices: {} };
     const worker = {
       host: "muktedir", remote: "", cpus: 24, dims: { os: "linux" }, toolchain: {}, quarantined: {}, slots: 4, level: 100, seen: now,
-      lends: true, disk: null, diskFloor: 0, footprints: {}, ...fields, ...book.reserve(fields),
+      lends: true, disk: null, diskFloor: 0, footprints: {}, cores: {}, ...fields, ...book.reserve(fields),
     };
     const job = {
       id: 99, class: "fast", label: "fast linux", state: "queued", dims: {}, devices: [], checkout: null, commit: null, tree: null, staged: null,
@@ -95,7 +95,7 @@ function replayed(plant: string): Array<Granted> {
     for (const [id, workers, peak, killed, minutes] of samples) {
       const worker = {
         host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, quarantined: {}, slots: 4, level: 100, seen: now,
-        lends: true, disk: null, diskFloor: 0, footprints: {}, ...fields, ...book.reserve(fields),
+        lends: true, disk: null, diskFloor: 0, footprints: {}, cores: {}, ...fields, ...book.reserve(fields),
       };
       if (worker.fits["fast mac"] != null) {
         const job = {

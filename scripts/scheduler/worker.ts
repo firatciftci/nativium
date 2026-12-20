@@ -121,6 +121,7 @@ const { values } =
         "emulator-tmp": { type: "string", default: "" },
         capacity: { type: "string", default: "" },
         baseline: { type: "string", default: "0" },
+        cpus: { type: "string", default: "" },
         "jobs-slice": { type: "string", default: "" },
         "jobs-memory": { type: "string", default: "" },
         phones: {
@@ -170,13 +171,12 @@ const dims = Object.fromEntries(
     .filter(Boolean)
     .map((pair) => pair.split("=", 2) as [string, string]),
 );
+const cpus =
+  values.cpus === "" ? os.availableParallelism() : Number(values.cpus);
 const slots =
   values.slots === "" && !isPlanted("fixed-slots")
     ? parts.length +
-      Math.max(
-        MIN_AGENT_SLOTS,
-        Math.floor(os.availableParallelism() / CORES_PER_AGENT),
-      )
+      Math.max(MIN_AGENT_SLOTS, Math.floor(cpus / CORES_PER_AGENT))
     : Number(values.slots || "3");
 const hostBaseline = isPlanted("capacity-ignores-baseline")
   ? 0
@@ -512,6 +512,14 @@ function harnessEnvironment(): Record<string, string> {
   };
 }
 
+function tierOf(job: Job): { weight: number; nice: number } {
+  if (job.class === "gate" || isPlanted("no-gate-priority"))
+    return { weight: 100, nice: 0 };
+  return job.class === "fast" || job.class === "device"
+    ? { weight: 50, nice: 5 }
+    : { weight: 10, nice: 10 };
+}
+
 function environmentLines(
   job: Dispatched,
   dir: string,
@@ -547,7 +555,8 @@ function script(job: Dispatched, dir: string, ports: number | null): string {
   if (job.checkout != null && job.commit != null)
     lines.push(...checkoutLines(job, job.checkout, job.commit));
   lines.push(...treeLines(job), ...environmentLines(job, dir, ports));
-  const nice = job.nice > 0 ? `nice -n ${job.nice} ` : "";
+  const niceness = isSystemd ? job.nice : Math.max(job.nice, tierOf(job).nice);
+  const nice = niceness > 0 ? `nice -n ${niceness} ` : "";
   const command = job.command.map((part) => quote(part)).join(" ");
   if (isDirect) lines.push(`exec ${nice}${command}`);
   else
@@ -578,7 +587,12 @@ function baseEnvironment(): Record<string, string> {
   return kept;
 }
 
-function launch(dir: string, unit: string, memory: number): number {
+function launch(
+  dir: string,
+  unit: string,
+  memory: number,
+  weight: number,
+): number {
   const log = path.join(dir, "log");
   if (isSystemd) {
     const explicit = isPlanted("inherit-env")
@@ -604,6 +618,7 @@ function launch(dir: string, unit: string, memory: number): number {
       "--quiet",
       `--unit=${unit}`,
       ...(jobsSlice === "" ? [] : [`--slice=${jobsSlice}`]),
+      `--property=CPUWeight=${weight}`,
       `--property=KillMode=${isPlanted("process-tree") ? "process" : "control-group"}`,
       `--property=TimeoutStopSec=${STOP_GRACE}ms`,
       `--property=StandardOutput=append:${log}`,
@@ -713,7 +728,7 @@ function start(job: Dispatched): void {
     id: job.id,
     attempt: job.attempt,
     dir,
-    pid: launch(dir, unit, budget),
+    pid: launch(dir, unit, budget, tierOf(job).weight),
     unit,
     offset: 0,
     isStopping: false,
@@ -2175,7 +2190,7 @@ async function pollOnce(): Promise<void> {
       name,
       host,
       remote: values.remote ?? `${host}:${path.relative(home, values.mirror)}`,
-      cpus: os.availableParallelism(),
+      cpus,
       dims,
       toolchain: machine.toolchain,
       devices: offers,

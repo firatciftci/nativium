@@ -4464,6 +4464,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- The scheduler runs agent jobs below gate parts in CPU priority (Linux CPUWeight 50 for fast and device jobs and 10 for background jobs, macOS nice 5 and 10), but muktedir's emulator units (`nativium-emu@`) still run at CPUWeight 100, so a device job's emulator competes with a gate part on equal terms.
 - After the hold, try the Android emulators' snapshots on ext4. The AVDs on muktedir live on btrfs. That makes the emulator disable QuickbootFileBacked, so each boot reads the whole 2 GB RAM image, and snapshot loads take 8 to 11 s. File-backed guest RAM may also lower the emulator's anonymous memory, which is 5150 MB and keeps the Android phase over its grant. Measure that too.
 - frameworks/nuxt never starts in the dev app on iOS or Android: the device reports "ReferenceError: URL is not defined" from `didRunWithURL` in the dev client, so `a11y-apps` fails its nuxt flow on both platforms.
 - On Android, lab's Sort by select exposes its selected option as an unnamed View, where Chrome names it Newest (ui). `a11y-apps` carries it as an expected failure.

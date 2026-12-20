@@ -184,7 +184,7 @@ export function canaryHeld(plant: string): Array<string | null> {
     const worker = (extra = {}) => ({
       name: "w1", host: "w1-host", remote: "", cpus: 12, dims: {}, toolchain: {}, devices: { "sn-android": { platform: "android", count: 1 } },
       quarantined: {}, slots: 4, capacity: 8000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {},
-      fastKeep: 7000, fits: {}, gateSlots: 3, reserve: 7000, reserveSource: "", lends: true, footprints: {},
+      fastKeep: 7000, fits: {}, gateSlots: 3, reserve: 7000, reserveSource: "", lends: true, footprints: {}, cores: {},
       disk: { free: 0, total: 1000000 }, diskFloor: 50000, diskSource: "planted", ...extra,
     });
     const canary = (devices = []) => job(50, "device", "queued", 9000, { canary: true, devices });

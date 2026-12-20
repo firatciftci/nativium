@@ -971,6 +971,7 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     disk,
     ...ledger.reserve({ ...fields, parts, optional, floor, devices }),
     ...ledger.diskOf({ ...fields, disk }),
+    cores: ledger.coresOf(fields.name),
   };
   const refusal = refusalOf(worker);
   if (refusal != null) {

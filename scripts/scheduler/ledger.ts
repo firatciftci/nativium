@@ -35,6 +35,8 @@ const OVERSIZED_LIMIT = 300;
 const TAIL_DAYS = 7;
 const GATE_SAMPLES = 10;
 const MEASURED_RUNS = 5;
+const CPU_RUNS = 10;
+const DEFAULT_CORES = 2;
 export const DISK_MARGIN = 10_000;
 export const DISK_FOOTPRINT = 8000;
 const DISK_SHARE = 0.25;
@@ -153,6 +155,7 @@ export type Worker = {
   lends: boolean;
   disk: Disk | null;
   footprints: Record<string, number>;
+  cores: Record<string, number>;
   diskFloor: number;
   diskSource: string;
 };
@@ -241,6 +244,7 @@ function toWorker(row: Row): Worker {
         ? null
         : { free: Number(row.free), total: Number(row.total) },
     footprints: {},
+    cores: {},
     diskFloor: 0,
     diskSource: "",
   };
@@ -594,7 +598,12 @@ export class Ledger {
       .all()
       .map((row) => {
         const worker = toWorker(row as Row);
-        return { ...worker, ...this.reserve(worker), ...this.diskOf(worker) };
+        return {
+          ...worker,
+          ...this.reserve(worker),
+          ...this.diskOf(worker),
+          cores: this.coresOf(worker.name),
+        };
       });
   }
 
@@ -633,6 +642,34 @@ export class Ledger {
     this.db
       .prepare("UPDATE jobs SET disk = ? WHERE id = ?")
       .run(Math.round(disk), id);
+  }
+
+  coresOf(name: string): Record<string, number> {
+    const rows = this.db
+      .prepare(
+        "SELECT json_extract(spec, '$.label') AS label, cpu, started, ended FROM jobs WHERE worker = ? AND state = 'done' AND started IS NOT NULL AND ended > started ORDER BY id DESC LIMIT 500",
+      )
+      .all(name) as Array<{
+      label: string;
+      cpu: number;
+      started: number;
+      ended: number;
+    }>;
+    const samples = new Map<string, Array<number>>();
+    for (const { label, cpu, started, ended } of rows) {
+      const list = samples.get(label) ?? [];
+      if (list.length < CPU_RUNS)
+        list.push(cpu / Math.max(1, (ended - started) / 1000));
+      samples.set(label, list);
+    }
+    const cores: Record<string, number> = {};
+    for (const [label, list] of samples) {
+      if (list.length < MEASURED_RUNS) continue;
+      const sorted = list.toSorted((left, right) => left - right);
+      cores[label] =
+        sorted[Math.ceil(sorted.length * 0.9) - 1] ?? DEFAULT_CORES;
+    }
+    return cores;
   }
 
   diskOf({
@@ -2267,15 +2304,39 @@ export function blocker(
   const disk = diskBlocker(job, worker);
   if (disk != null) return disk;
   const gate = running.find((other) => other.class === "gate");
-  const beside = running.find((other) => other.class !== "gate");
-  const isBesideAllowed =
-    (job.class === "fast" ||
-      (job.class === "device" && !isPlanted("no-device-beside"))) &&
-    beside == null &&
-    !isPlanted("no-reserve");
-  if (!isBesideAllowed && gate != null && job.class !== "gate")
-    return `${name}: a gate runs there, ${describe(gate, now)}, and only one fast part or device job runs beside a gate`;
+  if (gate != null && job.class !== "gate") {
+    const cores = coreBlocker(job, worker, running);
+    if (cores != null)
+      return `${name}: a gate runs there, ${describe(gate, now)}, and ${cores}`;
+  }
   return memoryBlocker(job, worker, running, now);
+}
+
+export function plannedCores(job: Job, worker: Worker): number {
+  const planned =
+    job.class === "gate" || job.class === "fast"
+      ? (job.given ?? job.workers ?? DEFAULT_CORES)
+      : (worker.cores[job.label] ?? DEFAULT_CORES);
+  return Math.min(worker.cpus, Math.max(1, Math.round(planned)));
+}
+
+function coreBlocker(
+  job: Job,
+  worker: Worker,
+  running: Array<Job>,
+): string | null {
+  if (isPlanted("one-beside"))
+    return (job.class === "fast" || job.class === "device") &&
+      running.every((other) => other.class === "gate")
+      ? null
+      : "only one fast part or device job runs beside a gate";
+  if (isPlanted("cores-ignored")) return null;
+  let used = 0;
+  for (const other of running) used += plannedCores(other, worker);
+  const needed = plannedCores(job, worker);
+  return used + needed > worker.cpus
+    ? `its ${needed} planned cores beside the ${used} planned there would pass its ${worker.cpus}`
+    : null;
 }
 
 function endOf(job: Job, now: number): number {

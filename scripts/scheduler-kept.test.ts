@@ -40,7 +40,7 @@ function kept(plant: string): Kept {
       const fields = { name: "muktedir", capacity, parts: [{ "fast linux": 9000 }], optional: [], floor: 6000, devices: { "sn-android": { platform: "android", count: 1 } } };
       return {
         host: "muktedir", remote: "", cpus: 24, dims: { os: "linux" }, toolchain: {}, quarantined: {}, slots: 3, level: 100, seen: now,
-        lends: true, disk: null, diskFloor: 0, footprints: {}, ...fields, ...book.reserve(fields),
+        lends: true, disk: null, diskFloor: 0, footprints: {}, cores: {}, ...fields, ...book.reserve(fields),
       };
     };
     const worker = at(19500);

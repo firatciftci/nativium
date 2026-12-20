@@ -21,7 +21,7 @@ function kept(plant: string): { slots: number; blocked: string | null } {
     const fields = { name: "karger", capacity: 20000, parts: [{ "fast mac": 4000 }], optional: [], floor: 8000, devices: {} };
     const worker = {
       host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, quarantined: {}, slots: 4, level: 100, seen: now,
-      lends: true, disk: null, diskFloor: 0, footprints: {}, ...fields, ...book.reserve(fields),
+      lends: true, disk: null, diskFloor: 0, footprints: {}, cores: {}, ...fields, ...book.reserve(fields),
     };
     const job = (id, state) => ({
       id, class: "background", label: "agent " + id, state, dims: {}, devices: [], checkout: null, commit: null, tree: null, staged: null,

@@ -246,6 +246,25 @@ async function nodeChecked(plant: string): Promise<Array<string>> {
   return outputs;
 }
 
+async function nicenessByClass(plant: string): Promise<Record<string, number>> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 8000, slots: 4 });
+  const niceness: Record<string, number> = {};
+  for (const klass of ["gate", "fast", "device", "background"]) {
+    const run = scheduler.run(
+      ["--class", klass, "--", "sh", "-c", "echo nice=$(ps -o nice= -p $$)"],
+      { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+    );
+    await within(run.done, 10_000);
+    niceness[klass] = Number(/nice=\s*(-?\d+)/.exec(run.output())?.[1]);
+  }
+  scheduler.stop();
+  const base = niceness.gate ?? 0;
+  return Object.fromEntries(
+    Object.entries(niceness).map(([klass, value]) => [klass, value - base]),
+  );
+}
+
 async function submittedBeforeWorkers(
   plant: string,
 ): Promise<{ exit: number; output: string }> {
@@ -626,6 +645,17 @@ describe("the scheduler", () => {
       ),
     );
     expect(unchecked).toMatch(/^0 [\s\S]*\nran\n/);
+  });
+  it("runs agent jobs at lower CPU priority than gate parts in three tiers, fast and device jobs 5 below a gate part and background jobs 10 below, so a fast job outranks a background job on the same host, and the control without gate priority runs every class at the gate's", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      nicenessByClass(""),
+      nicenessByClass("no-gate-priority"),
+    ]);
+    expect(kept).toEqual({ gate: 0, fast: 5, device: 5, background: 10 });
+    expect(kept.fast).toBeLessThan(kept.background ?? 0);
+    expect(planted).toEqual({ gate: 0, fast: 0, device: 0, background: 0 });
   });
   it("runs a job with --here on a snapshot of the client's worktree in a checkout named for the worktree and the class, and the control that drops --here runs it outside any checkout", async ({
     expect,

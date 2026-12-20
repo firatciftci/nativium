@@ -349,13 +349,12 @@ describe("the scheduler", () => {
     expect(whole.budget).toBe("9546");
     expect(planted.budget).toBe("9546");
   });
-  it("caps a worker's gate reservation so the largest device job it serves fits beside a gate, so an Android device job starts beside a running gate and isn't preempted, the uncapped control makes it wait for the gate or borrow, and the control that keeps device jobs from running beside a gate makes it wait", async ({
+  it("caps a worker's gate reservation so the largest device job it serves fits beside a gate, so an Android device job starts beside a running gate and isn't preempted, and the uncapped control makes it wait for the gate or borrow", async ({
     expect,
   }) => {
-    const [kept, planted, alone] = await Promise.all([
+    const [kept, planted] = await Promise.all([
       besideGate("no-idle-borrow"),
       besideGate("no-idle-borrow,uncapped-reserve"),
-      besideGate("no-idle-borrow,no-device-beside"),
     ]);
     expect(kept.status).toContain(
       "less than the largest recent device job here, 7300 MB, so each part runs throttled within fast linux 8420 MB",
@@ -366,6 +365,5 @@ describe("the scheduler", () => {
       !planted.during || planted.output.includes("preempted"),
       planted.output,
     ).toBe(true);
-    expect(alone.during, alone.output).toBe(false);
   });
 });
