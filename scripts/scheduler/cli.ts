@@ -16,6 +16,7 @@ import {
   CLIENT_HEARTBEAT,
   digestOf,
   INFRASTRUCTURE,
+  ioTimeout,
   isPlanted,
   OUTAGE,
   scale,
@@ -65,7 +66,7 @@ function refusal(body: { error?: string }): string | null {
 
 async function reachable(): Promise<Status | string> {
   try {
-    const response = await call("/status", { timeout: seconds(20) });
+    const response = await call("/status", { timeout: ioTimeout(20_000) });
     const body = (await response.json()) as Status & { error?: string };
     const infrastructure = refusal(body);
     if (infrastructure != null) return infrastructure;
@@ -321,7 +322,7 @@ async function submit(spec: Request): Promise<number> {
         },
         credential: process.env.NATIVIUM_SCHEDULER_GATE_CREDENTIAL,
       },
-      timeout: seconds(20),
+      timeout: ioTimeout(20_000),
     });
     status = response.status;
     body = (await response.json()) as { id?: number; error?: string };
@@ -346,7 +347,7 @@ async function heartbeat(id: number, isRelease = false): Promise<void> {
   try {
     await call(`/jobs/${id}/client${isRelease ? "?release=1" : ""}`, {
       method: "POST",
-      timeout: seconds(isRelease ? 5 : 20),
+      timeout: ioTimeout(isRelease ? 5000 : 20_000),
     });
   } catch {}
 }
@@ -364,7 +365,7 @@ async function chunk(
 }> {
   const query = tail == null ? "" : `&tail=${tail}`;
   const response = await call(`/jobs/${id}/log?offset=${offset}${query}`, {
-    timeout: seconds(40),
+    timeout: ioTimeout(40_000),
   });
   if (response.status === 404 && !isPlanted("gone-job-retried"))
     return infra(
@@ -511,7 +512,7 @@ async function cancel(argv: Array<string>): Promise<never> {
         agent: agentOf(),
         reason: values.reason,
       },
-      timeout: seconds(20),
+      timeout: ioTimeout(20_000),
     });
     answer = (await response.json()) as typeof answer;
   } catch (error) {
@@ -542,7 +543,7 @@ async function gateCall(
   route: string,
   body?: unknown,
 ): Promise<Queued & { error?: string }> {
-  const response = await call(route, { body, timeout: seconds(20) });
+  const response = await call(route, { body, timeout: ioTimeout(20_000) });
   const answer = (await response.json()) as Queued & { error?: string };
   if (!response.ok)
     infra(
@@ -556,7 +557,7 @@ async function release(id: number): Promise<void> {
   try {
     await call(`/gate/${id}?release=1`, {
       method: "POST",
-      timeout: seconds(5),
+      timeout: ioTimeout(5000),
     });
   } catch {}
 }

@@ -41,6 +41,7 @@ import {
   HEARTBEAT,
   heavyCapacity,
   INFRASTRUCTURE,
+  ioTimeout,
   isPlanted,
   OUTAGE,
   quote,
@@ -1239,7 +1240,7 @@ async function tool(command: Array<string>): Promise<string> {
       "-c",
       `[ -f ${quote(values.profile)} ] && . ${quote(values.profile)}; exec ${command.map((part) => quote(part)).join(" ")}`,
     ],
-    { timeout: seconds(60) },
+    { timeout: ioTimeout(60_000) },
   );
   return stdout;
 }
@@ -1305,7 +1306,7 @@ async function idlePhones(): Promise<void> {
     if (phone.idle.length === 0 || isLeased(name)) continue;
     try {
       await run(adb(), ["-s", phone.id, ...phone.idle], {
-        timeout: seconds(20),
+        timeout: ioTimeout(20_000),
         env: baseEnvironment(),
       });
       idleFailures.delete(name);
@@ -1444,7 +1445,7 @@ async function cleanUp(local: Local): Promise<void> {
   for (const command of commands) {
     try {
       await run("/bin/sh", ["-c", command], {
-        timeout: seconds(60),
+        timeout: ioTimeout(60_000),
         env: baseEnvironment(),
       });
       append(local, `scheduler: cleaned up: ${command}\n`);
@@ -1462,7 +1463,7 @@ async function cleanUp(local: Local): Promise<void> {
 async function isUnitUp(unit: string): Promise<boolean> {
   try {
     const { stdout } = await run("systemctl", ["--user", "is-active", unit], {
-      timeout: seconds(20),
+      timeout: ioTimeout(20_000),
       env: baseEnvironment(),
     });
     return ["active", "activating", "deactivating"].includes(stdout.trim());
@@ -1502,7 +1503,7 @@ async function releaseUnit(unit: string, device: string): Promise<Released> {
   if (await isUnitUp(unit))
     try {
       await run("systemctl", ["--user", "stop", unit], {
-        timeout: seconds(60),
+        timeout: ioTimeout(60_000),
         env: baseEnvironment(),
       });
     } catch {}
@@ -1630,7 +1631,7 @@ async function upload(local: Local): Promise<void> {
     local.offset < size
       ? await call(
           `/jobs/${local.id}/output?${query(local, `&offset=${local.offset}`)}`,
-          { body: chunk(log, local.offset, size), timeout: seconds(30) },
+          { body: chunk(log, local.offset, size), timeout: ioTimeout(30_000) },
         )
       : await call(`/jobs/${local.id}/exit?${query(local)}`, {
           body: {
@@ -1644,7 +1645,7 @@ async function upload(local: Local): Promise<void> {
             used: usedWorkers(local),
             plan: plannedDurations(local),
           },
-          timeout: seconds(30),
+          timeout: ioTimeout(30_000),
         });
   link.contact = Date.now();
   if (response.status === 410) {
@@ -1753,7 +1754,7 @@ async function sizeOf(paths: Array<string>): Promise<number | null> {
   if (paths.length === 0) return 0;
   try {
     const { stdout } = await run("nice", ["-n", "19", "du", "-sk", ...paths], {
-      timeout: seconds(120),
+      timeout: ioTimeout(120_000),
       maxBuffer: 16 * 1024 * 1024,
     });
     let kilobytes = 0;
@@ -1825,7 +1826,7 @@ function diskNow(): { free: number; total: number } | undefined {
 
 async function git(dir: string, args: Array<string>): Promise<string> {
   const { stdout } = await run("git", ["-C", dir, ...args], {
-    timeout: seconds(60),
+    timeout: ioTimeout(60_000),
     maxBuffer: 64 * 1024 * 1024,
   });
   return stdout;
@@ -1971,7 +1972,7 @@ async function pollOnce(): Promise<void> {
       })),
       accepting: active.length < slots,
     },
-    timeout: HEARTBEAT + seconds(20),
+    timeout: ioTimeout(20_000, HEARTBEAT),
   });
   if (!response.ok) throw new Error(`poll: HTTP ${response.status}`);
   if (!link.isConnected) console.warn(`worker: connected to ${settings().url}`);

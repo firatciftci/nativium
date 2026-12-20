@@ -20,6 +20,7 @@ import { BATCH } from "./ledger.ts";
 import {
   call,
   GATE_CREDENTIAL,
+  ioTimeout,
   isPlanted,
   LIMIT_GRACE,
   seconds,
@@ -194,7 +195,7 @@ async function admit(
   try {
     const response = await call("/drain", {
       body: { drain: isDraining, pid: process.pid },
-      timeout: seconds(10),
+      timeout: ioTimeout(10_000),
     });
     if (response.ok)
       return ((await response.json()) as { jobs: Array<Job> }).jobs;
@@ -210,7 +211,7 @@ async function admit(
 }
 
 async function listed(): Promise<Array<Job>> {
-  const response = await call("/status", { timeout: seconds(10) });
+  const response = await call("/status", { timeout: ioTimeout(10_000) });
   return ((await response.json()) as { jobs: Array<Job> }).jobs;
 }
 
@@ -406,7 +407,7 @@ type Worked = {
 };
 
 async function workersOnline(): Promise<Array<Worked>> {
-  const response = await call("/status", { timeout: seconds(10) });
+  const response = await call("/status", { timeout: ioTimeout(10_000) });
   if (!response.ok) {
     const text = await response.text();
     throw new Error(
@@ -532,7 +533,7 @@ async function canaryRun(
       canary: true,
       credential: credential(),
     },
-    timeout: seconds(10),
+    timeout: ioTimeout(10_000),
   });
   const answer = await submitted.text();
   if (!submitted.ok) return `${name}: refused (${answer.slice(0, 200)})`;
@@ -542,7 +543,7 @@ async function canaryRun(
   for (;;) {
     const response = await call(
       `/jobs/${id}/log?offset=${Buffer.byteLength(log)}`,
-      { timeout: seconds(60) },
+      { timeout: ioTimeout(60_000) },
     );
     log += await response.text();
     const exit = response.headers.get("x-exit");

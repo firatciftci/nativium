@@ -33,6 +33,9 @@ export function usageExit(): number {
 }
 export const scale = Number(process.env.NATIVIUM_SCHEDULER_SCALE ?? 1);
 export const seconds = (count: number): number => count * 1000 * scale;
+export type IoTimeout = number & { readonly io: unique symbol };
+export const ioTimeout = (ms: number, held = 0): IoTimeout =>
+  (held + (isPlanted("scaled-io") ? ms * scale : ms)) as IoTimeout;
 export const HEARTBEAT = seconds(10);
 export const OUTAGE = seconds(600);
 export const WORKER_TTL = seconds(120);
@@ -89,7 +92,7 @@ export function settings(): { url: string; token: string } {
 
 export async function call(
   route: string,
-  init: { method?: string; body?: unknown; timeout: number },
+  init: { method?: string; body?: unknown; timeout: IoTimeout },
 ): Promise<Response> {
   const { url, token } = settings();
   const isRaw = init.body instanceof Uint8Array;

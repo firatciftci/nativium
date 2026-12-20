@@ -575,9 +575,17 @@ async function read(request: IncomingMessage): Promise<Buffer> {
 }
 
 async function changeOrTimeout(ms: number): Promise<void> {
+  const stop = new AbortController();
+  const timer = setTimeout(() => {
+    stop.abort();
+  }, ms);
   try {
-    await once(changed, "change", { signal: AbortSignal.timeout(ms) });
-  } catch {}
+    await once(changed, "change", { signal: stop.signal });
+  } catch (error) {
+    if (!stop.signal.aborted) throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function originOf(origin: unknown): Origin | null {
