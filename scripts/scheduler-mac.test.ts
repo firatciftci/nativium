@@ -125,9 +125,9 @@ describe("the scheduler", () => {
         cappedJob("", "group", held),
         cappedJob("poll-sample", "group", held),
       ]);
-      expect(kept.exit, kept.output).toBe(137);
+      expect(kept.exit, kept.output).toBe(75);
       expect(kept.output).toMatch(
-        /job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB \(1\.5 × budget 200 MB\), killed by the worker after it stayed above its cap for 5 s/,
+        /scheduler: infrastructure failure: job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB \(1\.5 × budget 200 MB\), killed by the worker after it stayed above its cap for 5 s/,
       );
       expect(planted.exit, planted.output).toBe(0);
     },

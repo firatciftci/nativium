@@ -18,7 +18,7 @@ function picked(plant: string): { beside: number | null; idle: number | null } {
     const worker = {
       name: "muktedir", host: "muktedir", remote: "", cpus: 24, dims: { os: "linux" }, toolchain: {}, devices: {}, quarantined: {},
       slots: 3, capacity: 19500, level: 100, seen: now, parts: [{ "fast linux": 9000 }], optional: [], floor: 6000, estimates: { "fast linux": 9808 },
-      floors: {}, fastKeep: 0, fits: { "fast linux": { base: 2107.74 / 1.1, cost: 680.77 / 1.1, widest: 10, count: 20 } }, gateSlots: 1,
+      floors: {}, fastKeep: 0, fits: { "fast linux": { base: 2107.74 / 1.1, cost: 680.77 / 1.1, widest: 10, count: 20, widths: 2, killed: null, tail: 0, tailJob: null } }, gateSlots: 1,
       reserve: 9808, reserveSource: "", disk: null, diskFloor: 0, lends: true, footprints: {},
     };
     const plan = Array.from({ length: 40 }, () => 30000);

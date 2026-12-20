@@ -13,8 +13,9 @@ import {
   WORKER_TTL,
 } from "./shared.ts";
 
-const SCHEMA = 12;
+const SCHEMA = 13;
 const MIGRATIONS: Record<number, string> = {
+  12: "ALTER TABLE jobs ADD COLUMN killed INTEGER;",
   11: "ALTER TABLE jobs ADD COLUMN plan TEXT;",
   10: isPlanted("keep-unsampled")
     ? ""
@@ -150,7 +151,18 @@ export type Worker = {
   diskSource: string;
 };
 
-type Fit = { base: number; cost: number; widest: number; count: number };
+type Point = { id: number; workers: number; peak: number };
+
+type Fit = {
+  base: number;
+  cost: number;
+  widest: number;
+  count: number;
+  widths: number;
+  killed: Point | null;
+  tail: number;
+  tailJob: number | null;
+};
 
 export const EXCLUSIVE: Record<string, string> = {
   coresimulator: "ios",
@@ -264,7 +276,8 @@ export class Ledger {
         plan TEXT,
         preempted INTEGER,
         lost INTEGER,
-        disk INTEGER
+        disk INTEGER,
+        killed INTEGER
       );
       CREATE TABLE IF NOT EXISTS chunks (
         job INTEGER NOT NULL,
@@ -486,7 +499,10 @@ export class Ledger {
         const measured = sizes.get(key) ?? job.memory;
         if (!durations.has(key))
           durations.set(key, this.longest(job.class, job.label));
-        if (job.class === "fast" && !plans.has(job.label))
+        if (
+          (job.class === "fast" || job.class === "gate") &&
+          !plans.has(job.label)
+        )
           plans.set(job.label, this.planOf(job.label));
         return {
           ...job,
@@ -695,6 +711,10 @@ export class Ledger {
       .run(JSON.stringify({ by, reason }), id);
   }
 
+  recordKill(id: number): void {
+    this.db.prepare("UPDATE jobs SET killed = 1 WHERE id = ?").run(id);
+  }
+
   recordPeak(id: number, peak: number): void {
     this.db
       .prepare("UPDATE jobs SET peak = MAX(peak, ?) WHERE id = ?")
@@ -704,41 +724,43 @@ export class Ledger {
   samples(name: string): {
     requests: Map<string, number>;
     peaks: Map<string, Array<number>>;
-    points: Map<string, Array<{ workers: number; peak: number }>>;
+    points: Map<string, Array<Point>>;
+    kills: Map<string, Point>;
+    asked: Map<string, number>;
   } {
     const rows = this.db
       .prepare(
-        `SELECT json_extract(spec, '$.label') AS label, json_extract(spec, '$.memory') AS memory, state, peak, ${isPlanted("fit-given") ? "given" : "COALESCE(used, given)"} AS given FROM jobs WHERE worker = ? AND json_extract(spec, '$.class') = 'gate' AND json_extract(spec, '$.label') NOT LIKE 'rerun%'${isPlanted("canary-gate-part") ? "" : " AND json_extract(spec, '$.canary') IS NOT 1"} ORDER BY id DESC LIMIT 2000`,
+        `SELECT id, json_extract(spec, '$.class') AS class, json_extract(spec, '$.label') AS label, json_extract(spec, '$.memory') AS memory, json_extract(spec, '$.workers') AS asked, state, peak, killed, ${isPlanted("fit-given") ? "given" : "COALESCE(used, given)"} AS given FROM jobs WHERE worker = ? AND json_extract(spec, '$.class') IN ('gate', 'fast') AND json_extract(spec, '$.label') NOT LIKE 'rerun%'${isPlanted("canary-gate-part") ? "" : " AND json_extract(spec, '$.canary') IS NOT 1"} ORDER BY id DESC LIMIT 2000`,
       )
       .all(name) as Array<{
+      id: number;
+      class: Class;
       label: string;
       memory: number;
+      asked: number | null;
       state: State;
       peak: number;
+      killed: number | null;
       given: number | null;
     }>;
     const isPooled = isPlanted("any-request");
     const requests = new Map<string, number>();
     const peaks = new Map<string, Array<number>>();
-    const points = new Map<string, Array<{ workers: number; peak: number }>>();
-    for (const { label, memory, state, peak, given } of rows) {
+    for (const { class: klass, label, memory, state, peak } of rows) {
+      if (klass !== "gate") continue;
       const part = partOf(label);
       if (!requests.has(part)) requests.set(part, memory);
       const list = peaks.get(part) ?? [];
-      const isDone = state === "done" && peak > 0;
       if (
-        isDone &&
+        state === "done" &&
+        peak > 0 &&
         list.length < 20 &&
         (isPooled || memory === requests.get(part))
       )
         list.push(peak);
       peaks.set(part, list);
-      const fitted = points.get(part) ?? [];
-      if (isDone && given != null && fitted.length < 20)
-        fitted.push({ workers: given, peak });
-      points.set(part, fitted);
     }
-    return { requests, peaks, points };
+    return { requests, peaks, ...pointsOf(rows) };
   }
 
   reserve({
@@ -771,7 +793,7 @@ export class Ledger {
         reserve: 0,
         reserveSource: "planted off",
       };
-    const { requests, peaks, points } = this.samples(name);
+    const { requests, peaks, points, kills, asked } = this.samples(name);
     const estimates: Record<string, number> = {};
     const floors: Record<string, number> = {};
     const fits: Record<string, Fit> = {};
@@ -786,7 +808,7 @@ export class Ledger {
       ...groups.flat(),
     ]);
     for (const label of labels) {
-      const fit = fitOf(points.get(label) ?? []);
+      const fit = fitOf(points.get(label) ?? [], kills.get(label) ?? null);
       if (fit != null) fits[label] = fit;
       const found =
         fit == null
@@ -795,7 +817,7 @@ export class Ledger {
               request: requests.get(label),
               capacity,
             })
-          : fittedOf(label, fit, capacity);
+          : fittedOf(label, fit, { capacity, asked: asked.get(label) });
       if (found == null) continue;
       estimates[label] = found.estimate;
       if (found.peak != null) floors[label] = found.peak;
@@ -1234,14 +1256,65 @@ function checkoutHolder(job: Job, running: Array<Job>): Job | undefined {
   return running.find((other) => other.checkout === job.checkout);
 }
 
-function fitOf(points: Array<{ workers: number; peak: number }>): Fit | null {
+function pointsOf(
+  rows: Array<{
+    id: number;
+    class: Class;
+    label: string;
+    asked: number | null;
+    state: State;
+    peak: number;
+    killed: number | null;
+    given: number | null;
+  }>,
+): {
+  points: Map<string, Array<Point>>;
+  kills: Map<string, Point>;
+  asked: Map<string, number>;
+} {
+  const points = new Map<string, Array<Point>>();
+  const kills = new Map<string, Point>();
+  const asked = new Map<string, number>();
+  for (const {
+    id,
+    class: klass,
+    label,
+    asked: wanted,
+    state,
+    peak,
+    killed,
+    given,
+  } of rows) {
+    const part = partOf(label);
+    if (klass === "gate" && wanted != null && !asked.has(part))
+      asked.set(part, wanted);
+    const fitted = points.get(part) ?? [];
+    points.set(part, fitted);
+    if (given == null || state !== "done" || peak <= 0 || fitted.length >= 20)
+      continue;
+    fitted.push({ id, workers: given, peak });
+    if (killed === 1) heaviest(kills, part, { id, workers: given, peak });
+  }
+  return { points, kills, asked };
+}
+
+function heaviest(kills: Map<string, Point>, part: string, point: Point): void {
+  const kill = kills.get(part);
+  if (kill == null || point.peak > kill.peak) kills.set(part, point);
+}
+
+function fitOf(points: Array<Point>, killed: Point | null): Fit | null {
   const widths = new Set(points.map(({ workers }) => workers));
-  if (
-    points.length < MEASURED_RUNS ||
-    widths.size < 2 ||
-    isPlanted("pooled-max")
-  )
-    return null;
+  if (points.length < MEASURED_RUNS || isPlanted("pooled-max")) return null;
+  const widest = Math.max(...widths);
+  const known = { widest, count: points.length, widths: widths.size, killed };
+  if (widths.size < 2) {
+    if (isPlanted("fit-extrapolates")) return null;
+    let cost = 0;
+    for (const { workers, peak } of points)
+      cost = Math.max(cost, peak / workers);
+    return { base: 0, cost, tail: 0, tailJob: null, ...known };
+  }
   let workerSum = 0;
   let peakSum = 0;
   for (const { workers, peak } of points) {
@@ -1257,12 +1330,16 @@ function fitOf(points: Array<{ workers: number; peak: number }>): Fit | null {
     covariance += (workers - workerMean) * (peak - peakMean);
   }
   const cost = Math.max(0, covariance / spread);
-  return {
-    base: peakMean - cost * workerMean,
-    cost,
-    widest: Math.max(...widths),
-    count: points.length,
-  };
+  const base = peakMean - cost * workerMean;
+  let tail = 0;
+  let tailJob: number | null = null;
+  for (const { id, workers, peak } of points) {
+    const above = peak - (base + cost * workers);
+    if (above <= tail) continue;
+    tail = above;
+    tailJob = id;
+  }
+  return { base, cost, tail, tailJob, ...known };
 }
 
 function margined(fit: Fit): { base: number; cost: number } {
@@ -1271,7 +1348,25 @@ function margined(fit: Fit): { base: number; cost: number } {
 
 function need(fit: Fit, workers: number): number {
   const { base, cost } = margined(fit);
-  return Math.ceil(base + workers * cost);
+  const tail = isPlanted("fit-mean") ? 0 : fit.tail;
+  const linear = Math.max(
+    Math.ceil(base + workers * cost),
+    Math.ceil(fit.base + workers * fit.cost + tail),
+  );
+  const { killed } = fit;
+  if (killed == null || workers < killed.workers || isPlanted("kill-ignored"))
+    return linear;
+  return Math.max(linear, Math.ceil(killed.peak * 1.1) + 1);
+}
+
+function widestOf(fit: Fit, workers: number, files?: number): number {
+  const runnable =
+    files == null || files === 0 || isPlanted("workers-past-files")
+      ? workers
+      : Math.min(workers, files);
+  if (isPlanted("fit-extrapolates")) return runnable;
+  const sampled = fit.widths < 2 ? Math.max(1, fit.widest - 1) : fit.widest;
+  return Math.min(runnable, sampled);
 }
 
 export function fitOfPart(worker: Worker, label: string): string {
@@ -1286,7 +1381,7 @@ export function wantOf(job: Job, worker: Worker): number {
   const want =
     fit == null || job.workers == null
       ? Math.max(job.declared, job.memory)
-      : need(fit, job.workers);
+      : need(fit, widestOf(fit, job.workers, job.plan?.length));
   return withinCapacity(want, worker);
 }
 
@@ -1311,7 +1406,11 @@ export function workersFor(
         Math.floor((job.workers * grant) / Math.max(1, wantOf(job, worker))),
       ),
     );
-  for (let workers = job.workers; workers > 1; workers--)
+  for (
+    let workers = widestOf(fit, job.workers, job.plan?.length);
+    workers > 1;
+    workers--
+  )
     if (need(fit, workers) <= grant) return workers;
   return 1;
 }
@@ -1319,13 +1418,16 @@ export function workersFor(
 function fittedOf(
   label: string,
   fit: Fit,
-  capacity: number,
+  { capacity, asked }: { capacity: number; asked: number | undefined },
 ): { estimate: number; peak: number; source: string } {
-  const estimate = Math.min(capacity, need(fit, fit.widest));
+  const planned = isPlanted("estimate-at-widest")
+    ? fit.widest
+    : widestOf(fit, asked ?? fit.widest);
+  const estimate = Math.min(capacity, need(fit, planned));
   return {
     estimate,
     peak: Math.round(estimate / 1.1),
-    source: `${label} ${estimate} MB, 1.1 × fit base ${Math.round(fit.base)} MB + W × cost ${Math.round(fit.cost)} MB from ${fit.count} samples at W = ${fit.widest}`,
+    source: `${label} ${estimate} MB, 1.1 × fit base ${Math.round(fit.base)} MB + W × cost ${Math.round(fit.cost)} MB${fit.tail > 0 ? ` + the ${Math.round(fit.tail)} MB job ${fit.tailJob}, its highest sample, sits above that line` : ""} at W = ${planned}, from ${fit.count} samples up to W = ${fit.widest}${fit.widths < 2 ? ", all at one W, so its cost is the largest peak per worker" : ""}${fit.killed == null ? "" : `, above the ${fit.killed.peak} MB peak of a job killed at W = ${fit.killed.workers}`}`,
   };
 }
 

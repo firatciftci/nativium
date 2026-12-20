@@ -16,6 +16,7 @@ import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, onTestFinished, vi } from "vitest";
 
@@ -601,7 +602,7 @@ export async function cappedJob(
     scale,
     held = "const held = []; for (let i = 0; i < 12; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 8000)",
   }: { scale?: number; held?: string } = {},
-): Promise<{ exit: number | null; output: string }> {
+): Promise<{ exit: number | null; output: string; killed: boolean }> {
   const scheduler = await cluster(plant, { scale });
   await scheduler.worker("w1", { supervisor, memory: 4000 });
   const run = scheduler.run([
@@ -616,7 +617,12 @@ export async function cappedJob(
   ]);
   const exit = await within(run.done, 30_000);
   scheduler.stop();
-  return { exit, output: run.output() };
+  const db = new DatabaseSync(path.join(scheduler.root, "state", "ledger.db"), {
+    readOnly: true,
+  });
+  const row = db.prepare("SELECT killed FROM jobs WHERE id = 1").get();
+  db.close();
+  return { exit, output: run.output(), killed: row?.killed === 1 };
 }
 
 export async function leakedEnvironment(

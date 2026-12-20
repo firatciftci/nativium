@@ -46,9 +46,9 @@ describe("the scheduler", () => {
         cappedJob("", "systemd"),
         cappedJob("no-memory-cap", "systemd"),
       ]);
-      expect(kept.exit, kept.output).toBe(137);
+      expect(kept.exit, kept.output).toBe(75);
       expect(kept.output).toMatch(
-        /job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB \(1\.5 × budget 200 MB\), killed by the kernel at its unit's MemoryMax/,
+        /scheduler: infrastructure failure: job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB \(1\.5 × budget 200 MB\), killed by the kernel at its unit's MemoryMax/,
       );
       expect(kept.output).not.toContain("worker stopped or restarted");
       expect(planted.exit, planted.output).toBe(0);

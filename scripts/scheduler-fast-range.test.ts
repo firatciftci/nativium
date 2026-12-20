@@ -22,7 +22,7 @@ function admittedBeside(
     const worker = {
       name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
       slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
-      fits: { "fast mac": { base: 1632 / 1.1, cost: 732 / 1.1, widest: 4, count: 20 } }, gateSlots: 1, reserve: 5437, reserveSource: "",
+      fits: { "fast mac": { base: 1632 / 1.1, cost: 732 / 1.1, widest: 11, count: 20, widths: 2, killed: null, tail: 0, tailJob: null } }, gateSlots: 1, reserve: 5437, reserveSource: "",
       disk: null, diskFloor: 0, lends: false, footprints: {},
     };
     const fast = job(887, "fast", "fast mac", "queued", 14622, { declared: 10345, workers: 11, plan: Array.from({ length: 40 }, () => 30000) });
@@ -55,7 +55,7 @@ function startedPair(plant: string): {
     const worker = {
       name: "muktedir", host: "muktedir", remote: "", cpus: 24, dims: { os: "linux" }, toolchain: {}, devices: {}, quarantined: {},
       slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
-      fits: { "fast linux": { base: 2758, cost: 717.5, widest: 10, count: 20 } }, gateSlots: 1, reserve: 2900, reserveSource: "",
+      fits: { "fast linux": { base: 2758, cost: 717.5, widest: 10, count: 20, widths: 2, killed: null, tail: 0, tailJob: null } }, gateSlots: 1, reserve: 2900, reserveSource: "",
       disk: null, diskFloor: 0, lends: true, footprints: {},
     };
     const plan = [100000, ...Array.from({ length: 38 }, () => 10000)];
@@ -99,7 +99,7 @@ function passingReserved(plant: string): {
     const worker = {
       name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
       slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
-      fits: { "fast mac": { base: 1632 / 1.1, cost: 732 / 1.1, widest: 4, count: 20 } }, gateSlots: 2, reserve: 5437, reserveSource: "",
+      fits: { "fast mac": { base: 1632 / 1.1, cost: 732 / 1.1, widest: 11, count: 20, widths: 2, killed: null, tail: 0, tailJob: null } }, gateSlots: 2, reserve: 5437, reserveSource: "",
       disk: null, diskFloor: 0, lends: false, footprints: {},
     };
     const reserved = job(901, "background", "speed r1 mac 1", "queued", 8000, { submitted: now - 1000000 });

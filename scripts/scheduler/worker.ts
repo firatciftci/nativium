@@ -22,6 +22,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { Phone } from "./devices.ts";
+import type { Kill } from "./kills.ts";
 import type { Dispatched, Job } from "./ledger.ts";
 import { cgroupMemory } from "./cgroups.ts";
 import {
@@ -33,7 +34,7 @@ import {
   phoneCheck,
   verify,
 } from "./devices.ts";
-import { capOf, cappedReport, classifyKill } from "./kills.ts";
+import { capOf, cappedKill, classifyKill } from "./kills.ts";
 import {
   call,
   CLIENT_TTL,
@@ -71,6 +72,7 @@ type Local = {
   memory: number;
   overSince: number | null;
   capped: boolean;
+  killed: boolean;
   cpu: number;
   load: number | null;
   ports: number | null;
@@ -570,6 +572,7 @@ function start(job: Dispatched): void {
     memory: budget,
     overSince: null,
     capped: false,
+    killed: false,
     cpu: 0,
     load: null,
     ports,
@@ -1055,22 +1058,10 @@ function hasEnded(local: Local): boolean {
     markWarm(local);
     return true;
   }
-  if (local.capped) {
-    local.exit = 137;
-    append(
-      local,
-      cappedReport(
-        local.id,
-        local.peak,
-        local.memory,
-        `the worker after it stayed above its cap for ${OVER_CAP} s`,
-      ),
-    );
-    return true;
-  }
-  const killed = isSystemd && !local.isStopping ? oomKill(local) : null;
+  const killed = killOf(local);
   if (killed != null) {
     local.exit = killed.exit;
+    local.killed = killed.isOver;
     append(local, killed.report);
     return true;
   }
@@ -1096,7 +1087,18 @@ function ownCpu(local: Local): number {
   return Math.max(waited, usedCpu(treeCpu.get(local)));
 }
 
-function oomKill(local: Local): { exit: number; report: string } | null {
+function killOf(local: Local): Kill | null {
+  if (local.capped)
+    return cappedKill(
+      local.id,
+      local.peak,
+      local.memory,
+      `the worker after it stayed above its cap for ${OVER_CAP} s`,
+    );
+  return isSystemd && !local.isStopping ? oomKill(local) : null;
+}
+
+function oomKill(local: Local): Kill | null {
   try {
     const shown = execFileSync(
       "systemctl",
@@ -1160,6 +1162,7 @@ function restore(): void {
         memory: local.memory ?? 0,
         overSince: null,
         capped: false,
+        killed: false,
         cpu: local.cpu ?? 0,
         load: local.load ?? null,
         ports: local.ports ?? null,
@@ -1531,6 +1534,7 @@ async function upload(local: Local): Promise<void> {
             cpu: local.cpu,
             load: local.load,
             recovered: local.recovered,
+            killed: local.killed,
             used: usedWorkers(local),
             plan: plannedDurations(local),
           },

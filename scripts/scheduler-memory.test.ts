@@ -235,14 +235,14 @@ const JOB_142 = {
 function classified(
   plant: string,
   recorded: { shown: string; journal: string },
-): { exit: number; report: string } | null {
+): { exit: number; report: string; isOver: boolean } | null {
   const code = `const { classifyKill } = await import(${JSON.stringify(path.join(here, "kills.ts"))}); process.stdout.write(JSON.stringify(classifyKill({ id: 142, host: "muktedir", peak: 5733, memory: 6000, ...${JSON.stringify(recorded)} })));`;
   return JSON.parse(
     execFileSync(process.execPath, ["--input-type=module", "-e", code], {
       encoding: "utf8",
       env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
     }),
-  ) as { exit: number; report: string } | null;
+  ) as { exit: number; report: string; isOver: boolean } | null;
 }
 
 describe("the scheduler", () => {
@@ -291,7 +291,7 @@ describe("the scheduler", () => {
     expect(kept).toEqual([
       "1650 base=1100 worker=275",
       "3300 base=1100 worker=275",
-      "fast mac 3300 MB, 1.1 × fit base 1000 MB + W × cost 250 MB from 6 samples at W = 8",
+      "fast mac 3300 MB, 1.1 × fit base 1000 MB + W × cost 250 MB at W = 8, from 6 samples up to W = 8",
     ]);
     expect(planted[0]).toBe(planted[1]);
     expect(planted[0]).toMatch(/^\d+ seed$/);
@@ -310,7 +310,7 @@ describe("the scheduler", () => {
     expect(planted).toEqual([null, null]);
   });
 
-  it("fits a gate part on the workers it reported using in NATIVIUM_JOB_REPORT over the count it was given, and the control that fits on the given count finds no fit, since every run was given the same count", async ({
+  it("fits a gate part on the workers it reported using in NATIVIUM_JOB_REPORT over the count it was given, and the control that fits on the given count finds no slope, since every run was given the same count", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
@@ -320,9 +320,9 @@ describe("the scheduler", () => {
     expect(kept).toEqual([
       "1650 base=1100 worker=275",
       "3300 base=1100 worker=275",
-      "fast mac 3300 MB, 1.1 × fit base 1000 MB + W × cost 250 MB from 6 samples at W = 8",
+      "fast mac 3300 MB, 1.1 × fit base 1000 MB + W × cost 250 MB at W = 8, from 6 samples up to W = 8",
     ]);
-    expect(planted[2]).not.toContain("fit base");
+    expect(planted[2]).toContain("all at one W");
   });
 
   it("caps a gate part at 1.5 times its request when the estimate it was granted is smaller, and the control that caps at the grant kills it", async ({
@@ -333,11 +333,11 @@ describe("the scheduler", () => {
       gateCap("no-idle-borrow,granted-cap"),
     ]);
     expect(kept.exit, kept.output).toBe(0);
-    expect(planted.exit, planted.output).toBe(137);
+    expect(planted.exit, planted.output).toBe(75);
     expect(planted.output).toContain("cap 150 MB (1.5 × budget 100 MB)");
   });
 
-  it("classifies job 142's recorded systemd-oomd kill below its cap as host pressure with exit 75 and a kill at the cap as exceeding it with exit 137, and the control that swaps the two classes reports each as the other", ({
+  it("classifies job 142's recorded systemd-oomd kill below its cap as host pressure and a kill at the cap as exceeding it, each an infrastructure exit naming its peak and cap, and the control that swaps the two classes reports each as the other", ({
     expect,
   }) => {
     const capped = {
@@ -346,32 +346,39 @@ describe("the scheduler", () => {
     };
     const pressure = classified("", JOB_142);
     expect(pressure?.exit).toBe(75);
+    expect(pressure?.isOver).toBe(false);
     expect(pressure?.report).toContain(
       "systemd-oomd killed job 142 on muktedir under host-wide memory pressure, below its cap: peak 6144 MB of its 6000 MB budget (cap 9000 MB)",
     );
     const atCap = classified("", capped);
-    expect(atCap?.exit).toBe(137);
+    expect(atCap?.exit).toBe(75);
+    expect(atCap?.isOver).toBe(true);
     expect(atCap?.report).toContain(
-      "job 142 exceeded its memory cap: peak 9000 MB, cap 9000 MB (1.5 × budget 6000 MB), killed by the kernel at its unit's MemoryMax",
+      "scheduler: infrastructure failure: job 142 exceeded its memory cap: peak 9000 MB, cap 9000 MB (1.5 × budget 6000 MB), killed by the kernel at its unit's MemoryMax",
     );
     expect(
       classified("", { shown: "Result=success\n", journal: "" }),
     ).toBeNull();
-    expect(classified("swapped-kills", JOB_142)?.exit).toBe(137);
-    expect(classified("swapped-kills", capped)?.exit).toBe(75);
+    expect(classified("swapped-kills", JOB_142)?.isOver).toBe(true);
+    expect(classified("swapped-kills", capped)?.isOver).toBe(false);
   });
 
-  it("kills a job whose summed memory stays above 1.5 times its budget for 5 s under the process-group supervisor and reports it as exceeding its memory cap, and the control without the cap lets it finish", async ({
+  it("kills a job whose summed memory stays above 1.5 times its budget for 5 s under the process-group supervisor, ends its client with an infrastructure exit naming its peak and cap, and records the kill for its label's next grant; the control without the cap lets it finish, and the control that reports the kill as the job's own exit leaves it out of the client's infrastructure failures", async ({
     expect,
   }) => {
-    const [kept, planted] = await Promise.all([
+    const [kept, planted, unnamed] = await Promise.all([
       cappedJob("", "group"),
       cappedJob("no-memory-cap", "group"),
+      cappedJob("kill-as-job-exit", "group"),
     ]);
-    expect(kept.exit, kept.output).toBe(137);
+    expect(kept.exit, kept.output).toBe(75);
     expect(kept.output).toMatch(
-      /job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB \(1\.5 × budget 200 MB\), killed by the worker after it stayed above its cap for 5 s/,
+      /scheduler: infrastructure failure: job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB \(1\.5 × budget 200 MB\), killed by the worker after it stayed above its cap for 5 s/,
     );
+    expect(kept.killed).toBe(true);
     expect(planted.exit, planted.output).toBe(0);
+    expect(planted.killed).toBe(false);
+    expect(unnamed.exit, unnamed.output).toBe(137);
+    expect(unnamed.output).not.toContain("scheduler: infrastructure failure");
   });
 });

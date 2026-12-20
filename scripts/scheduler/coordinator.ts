@@ -1008,6 +1008,7 @@ function exited(
     cpu = 0,
     load = null,
     recovered = 0,
+    killed = false,
     used = null,
     plan = null,
   }: {
@@ -1017,6 +1018,7 @@ function exited(
     cpu?: number;
     load?: number | null;
     recovered?: number;
+    killed?: boolean;
     used?: number | null;
     plan?: unknown;
   },
@@ -1027,6 +1029,7 @@ function exited(
     return;
   }
   ledger.recordPeak(job.id, peak);
+  if (killed) ledger.recordKill(job.id);
   ledger.recordEnd(
     job.id,
     cpu,
