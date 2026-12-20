@@ -16,6 +16,7 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Job } from "./ledger.ts";
+import { BATCH } from "./ledger.ts";
 import {
   call,
   GATE_CREDENTIAL,
@@ -751,6 +752,7 @@ function driverTarget(digest: string): Target {
       `--host=${host}`,
       `--dims=os=darwin,host=${host},role=gate`,
       "--slots=1",
+      `--gate-parts=${BATCH}=300`,
       `--root=${path.join(home, ".cache", "nativium", "gate-driver")}`,
       "--deployed",
     ],

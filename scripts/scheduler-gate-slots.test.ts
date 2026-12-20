@@ -40,7 +40,50 @@ function kept(plant: string): { slots: number; blocked: string | null } {
   ) as { slots: number; blocked: string | null };
 }
 
+function reservations(plant: string): {
+  agentHost: { estimates: Record<string, number>; reserve: number };
+  gateHost: { estimates: Record<string, number>; reserve: number };
+} {
+  const state = mkdtempSync(path.join(os.tmpdir(), "scheduler-allowlist-"));
+  const code = `
+    const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const book = new ledger.Ledger(${JSON.stringify(state)});
+    const now = Date.now();
+    const insert = book.db.prepare("INSERT INTO jobs (spec, state, worker, submitted, started, ended, exit, peak) VALUES (?, 'done', ?, ?, ?, ?, 0, ?)");
+    for (let index = 0; index < 20; index++) {
+      insert.run(JSON.stringify({ class: "gate", label: "new probe", memory: 3000 }), "karger", now, now, now + 1000, 2800);
+      insert.run(JSON.stringify({ class: "gate", label: ledger.BATCH, memory: 300 }), "serok-gate", now, now, now + 1000, 250);
+    }
+    const reserved = (fields) => {
+      const { estimates, reserve } = book.reserve({ optional: [], floor: 0, devices: {}, ...fields });
+      return { estimates, reserve };
+    };
+    process.stdout.write(JSON.stringify({
+      agentHost: reserved({ name: "karger", capacity: 20000, parts: [] }),
+      gateHost: reserved({ name: "serok-gate", capacity: 4000, parts: [{ [ledger.BATCH]: 300 }] }),
+    }));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    }),
+  ) as ReturnType<typeof reservations>;
+}
+
 describe("the slots kept for a gate's parts", () => {
+  it("reserve only for the labels a worker declares as gate parts, so a new gate-class label with 20 measured peaks gets no reservation while the gate batch declared on the role=gate worker keeps its own, and the control that reserves any label with enough peaks reserves the new one", ({
+    expect,
+  }) => {
+    const kept = reservations("");
+    expect(kept.agentHost.estimates["new probe"]).toBeUndefined();
+    expect(kept.agentHost.reserve).toBe(0);
+    expect(kept.gateHost.estimates["gate batch"]).toBeGreaterThan(0);
+    expect(kept.gateHost.reserve).toBeGreaterThan(0);
+    const planted = reservations("measured-groups");
+    expect(planted.agentHost.estimates["new probe"]).toBeGreaterThan(0);
+    expect(planted.agentHost.reserve).toBeGreaterThan(0);
+  });
+
   it("count only the parts the worker declares, not a deploy's canary gate job or any other gate-class label that ran often, so an agent takes a slot either would have kept, and the control that counts every measured gate label as a part keeps both", ({
     expect,
   }) => {
