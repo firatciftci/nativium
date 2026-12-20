@@ -494,6 +494,11 @@ export async function cluster(
         { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
       );
     },
+    withdraw(head: string): Run {
+      return client(["gate", "--withdraw", head], {
+        NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL,
+      });
+    },
     status(): string {
       return execFileSync(
         process.execPath,

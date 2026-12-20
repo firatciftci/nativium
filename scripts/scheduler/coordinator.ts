@@ -1345,6 +1345,70 @@ function queueHead(
   send(response, 200, { id });
 }
 
+function startedBatch(head: string, batches: Set<number>): string | null {
+  for (const batch of batches) {
+    const job = ledger.job(batch);
+    if (job != null && job.state !== "queued")
+      return `${head} is in gate batch job ${batch}, which started its merge on ${job.worker ?? "its worker"}, so it lands or fails with that batch`;
+  }
+  return null;
+}
+
+function withdrawHead(
+  {
+    head,
+    credential,
+    by = "an unnamed client",
+  }: { head?: string; credential?: string; by?: string },
+  response: ServerResponse,
+): void {
+  if (gateCredential == null || credential !== gateCredential) {
+    send(response, 403, {
+      error: "only the gate's credential may withdraw a head from the gate",
+    });
+    return;
+  }
+  const entries = ledger
+    .heads()
+    .filter((entry) => entry.head === head && entry.state !== "done");
+  if (head == null || entries.length === 0) {
+    send(response, 404, {
+      error: `${head ?? "that head"} isn't queued for the gate or in a batch that hasn't started`,
+    });
+    return;
+  }
+  const batches = new Set<number>();
+  for (const { batch } of entries) if (batch != null) batches.add(batch);
+  const started = startedBatch(head, batches);
+  if (started != null) {
+    send(response, 409, { error: started });
+    return;
+  }
+  if (isPlanted("withdraw-keeps-heads")) {
+    send(response, 200, { batches: [...batches] });
+    return;
+  }
+  ledger.withdrawHead(
+    head,
+    `withdrawn by ${by}: ${head} left the gate queue without being gated; queue it again to gate it`,
+  );
+  for (const batch of batches) {
+    const job = ledger.job(batch);
+    if (job == null) continue;
+    const rest = ledger.rebatch(batch);
+    if (rest.length === 0)
+      finish(job, CANCELED, `canceled: every head in it was withdrawn`);
+    else
+      note(
+        batch,
+        `${head} was withdrawn by ${by}, so the batch gates ${rest.join(", ")} without it`,
+      );
+  }
+  console.warn(`scheduler: ${head} was withdrawn from the gate by ${by}`);
+  signal();
+  send(response, 200, { batches: [...batches] });
+}
+
 async function route(
   request: IncomingMessage,
   response: ServerResponse,
@@ -1374,6 +1438,17 @@ async function route(
           head?: string;
           driver?: string;
           credential?: string;
+        },
+        response,
+      );
+      break;
+    }
+    case "POST /gate/withdraw": {
+      withdrawHead(
+        JSON.parse(body.toString()) as {
+          head?: string;
+          credential?: string;
+          by?: string;
         },
         response,
       );

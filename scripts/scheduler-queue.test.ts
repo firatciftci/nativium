@@ -96,7 +96,81 @@ async function reservedBehind(
   return { exit, output: reserved.output(), status };
 }
 
+async function withdrawn(
+  plant: string,
+): Promise<{
+  batches: Array<string>;
+  exits: Array<number | null>;
+  outputs: Array<string>;
+  running: { exit: number | null; output: string };
+}> {
+  const scheduler = await cluster(plant);
+  const driver = gateDriver(scheduler.root);
+  const gates = new Map<string, ReturnType<typeof scheduler.gate>>();
+  const queue = async (head: string, state: string): Promise<void> => {
+    const gate = scheduler.gate(head, driver);
+    gates.set(head, gate);
+    await didHappen(() => gate.output().includes(state), 10_000);
+  };
+  const withdraw = async (head: string): Promise<number | null> =>
+    within(scheduler.withdraw(head).done, 15_000);
+  await queue("h0", "in gate batch job");
+  for (const head of ["h1", "h2", "h3"])
+    await queue(head, "queued for the gate");
+  await withdraw("h0");
+  await didHappen(
+    () => gates.get("h1")?.output().includes("in gate batch job") ?? false,
+    10_000,
+  );
+  await queue("h4", "queued for the gate");
+  await withdraw("h2");
+  await withdraw("h4");
+  await scheduler.worker("driver", { dims: "role=gate", slots: 1 });
+  await didHappen(
+    () => existsSync(path.join(scheduler.root, "started")),
+    10_000,
+  );
+  const late = scheduler.withdraw("h3");
+  const exit = await within(late.done, 15_000);
+  const running = { exit, output: late.output() };
+  const ended = ["h0", "h2", "h4", "h1", "h3"].map(
+    (head) => gates.get(head) ?? null,
+  );
+  const exits = await Promise.all(
+    ended.map(async (gate) =>
+      gate == null ? null : within(gate.done, 30_000),
+    ),
+  );
+  scheduler.stop();
+  return {
+    batches: batches(scheduler.root),
+    exits,
+    outputs: ended.map((gate) => gate?.output() ?? ""),
+    running,
+  };
+}
+
 describe("the scheduler", () => {
+  it("withdraws a head from the gate queue or from a batch that hasn't started, so the batch gates the rest without it and an emptied batch is canceled, refuses one whose batch has started its merge, and the control that answers a withdrawal without acting gates every head", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      withdrawn(""),
+      withdrawn("withdraw-keeps-heads"),
+    ]);
+    expect(kept.batches).toEqual(["h1 h3"]);
+    expect(kept.exits).toEqual([125, 125, 125, 0, 0]);
+    expect(kept.outputs[1]).toMatch(
+      /withdrawn by \S[^\s@]*@\S+: h2 left the gate queue without being gated/,
+    );
+    expect(kept.running.exit).toBe(2);
+    expect(kept.running.output).toMatch(
+      /refused: h3 is in gate batch job \d+, which started its merge on driver/,
+    );
+    expect(planted.batches.join(" ")).toBe("h0 h1 h2 h3 h4");
+    expect(planted.exits).toEqual([0, 0, 0, 0, 0]);
+  }, 120_000);
+
   it("keeps a job that holds its host's reservation queued past its queue limit until the job it waits on reaches its run limit, so it starts when that job ends, and the control that expires it at the queue limit fails it", async ({
     expect,
   }) => {

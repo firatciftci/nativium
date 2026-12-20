@@ -599,6 +599,41 @@ async function settle(queued: Queued): Promise<never> {
   process.exit(queued.exit ?? INFRASTRUCTURE);
 }
 
+async function withdraw(positionals: Array<string>): Promise<never> {
+  const [head, ...extra] = positionals;
+  if (head == null || extra.length > 0) {
+    process.stderr.write(
+      "usage: node scripts/scheduler/cli.ts gate --withdraw <head>\n",
+    );
+    return process.exit(usageExit());
+  }
+  let answer: { batches?: Array<number>; error?: string };
+  try {
+    const response = await call("/gate/withdraw", {
+      body: {
+        head,
+        credential: process.env.NATIVIUM_SCHEDULER_GATE_CREDENTIAL,
+        by: `${agentOf() ?? os.userInfo().username}@${os.hostname()}`,
+      },
+      timeout: ioTimeout(20_000),
+    });
+    answer = (await response.json()) as typeof answer;
+  } catch (error) {
+    return infra(
+      `withdrawing ${head} at ${settings().url} failed (${reason(error)}); ${COORDINATOR_CHECK}`,
+    );
+  }
+  if (answer.error != null) {
+    process.stderr.write(`scheduler: refused: ${answer.error}\n`);
+    return process.exit(2);
+  }
+  const batches = answer.batches ?? [];
+  process.stderr.write(
+    `scheduler: ${head} left the gate${batches.length === 0 ? " queue" : `, and gate batch job ${batches.join(", ")} runs without it`}\n`,
+  );
+  return process.exit(0);
+}
+
 async function gate(argv: Array<string>): Promise<never> {
   const { values, positionals } =
     strictArgs(
@@ -608,14 +643,16 @@ async function gate(argv: Array<string>): Promise<never> {
         options: {
           driver: { type: "string" },
           wait: { type: "string", default: "7200" },
+          withdraw: { type: "boolean", default: false },
         },
       },
       "node scripts/scheduler/cli.ts gate <head>",
     ) ?? process.exit(usageExit());
+  if (values.withdraw) return withdraw(positionals);
   const [head, ...extra] = positionals;
   if (head == null || values.driver == null || extra.length > 0) {
     process.stderr.write(
-      "usage: node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n",
+      "usage: node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n       node scripts/scheduler/cli.ts gate --withdraw <head>\n",
     );
     process.exit(usageExit());
   }
@@ -911,7 +948,7 @@ switch (command) {
   }
   default: {
     process.stderr.write(
-      "usage: node scripts/scheduler/cli.ts run [--class background|device|gate] [--dim k=v] [--device name] [--checkout name | --here] [--commit sha] [--mem MB] [--limit s] [--label text] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux|full [--gate]\n       node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n       node scripts/scheduler/cli.ts status\n       node scripts/scheduler/cli.ts cancel <job> [--reason <text>]\n",
+      "usage: node scripts/scheduler/cli.ts run [--class background|device|gate] [--dim k=v] [--device name] [--checkout name | --here] [--commit sha] [--mem MB] [--limit s] [--label text] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux|full [--gate]\n       node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n       node scripts/scheduler/cli.ts gate --withdraw <head>\n       node scripts/scheduler/cli.ts status\n       node scripts/scheduler/cli.ts cancel <job> [--reason <text>]\n",
     );
     process.exitCode = 2;
   }

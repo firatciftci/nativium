@@ -6,6 +6,7 @@ import type { Offer } from "./devices.ts";
 import { DEVICE_MEMORY } from "./devices.ts";
 import {
   AGING,
+  CANCELED,
   isPlanted,
   LIMIT_GRACE,
   scale,
@@ -1052,6 +1053,32 @@ export class Ledger {
           )
           .run(id);
     }
+  }
+
+  withdrawHead(head: string, text: string): void {
+    this.db
+      .prepare(
+        "UPDATE heads SET state = 'done', batch = NULL, result = ?, exit = ? WHERE head = ? AND state != 'done'",
+      )
+      .run(text, CANCELED, head);
+  }
+
+  rebatch(batch: number): Array<string> {
+    const heads = this.db
+      .prepare("SELECT * FROM heads WHERE batch = ? AND state = 'batched'")
+      .all(batch) as Array<Head>;
+    const job = this.job(batch);
+    const driver = job?.command[0];
+    if (driver != null && heads.length > 0)
+      this.db
+        .prepare(
+          "UPDATE jobs SET spec = json_set(spec, '$.command', json(?)) WHERE id = ?",
+        )
+        .run(
+          JSON.stringify([driver, ...new Set(heads.map(({ head }) => head))]),
+          batch,
+        );
+    return heads.map(({ head }) => head);
   }
 
   dropHead(id: number, text: string): void {
