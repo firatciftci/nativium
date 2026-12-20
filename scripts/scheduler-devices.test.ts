@@ -233,7 +233,49 @@ async function devicePeak(plant: string): Promise<number> {
   return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
 }
 
+async function deviceOffers(plant: string): Promise<Array<string>> {
+  const scheduler = await cluster(plant);
+  const { state, env } = fakeDevices(scheduler.root);
+  const alive = (udid: string, name: string): void => {
+    mkdirSync(path.join(state, "names"), { recursive: true });
+    writeFileSync(path.join(state, "sims", udid), "Shutdown");
+    writeFileSync(path.join(state, "names", udid), name);
+  };
+  alive("ALIVE", "sn-alive");
+  await scheduler.worker("w1", {
+    devices: "sn-alive=ios:1,sn-dead=ios:1",
+    checkDevices: true,
+    env,
+  });
+  const line = (): string =>
+    /^ {2}device sn-dead .*$/m.exec(scheduler.status())?.[0] ?? "";
+  const states = [line()];
+  alive("DEAD", "sn-dead");
+  await didHappen(() => !line().includes("held back"), 15_000);
+  states.push(
+    line(),
+    /^ {2}device sn-alive .*$/m.exec(scheduler.status())?.[0] ?? "",
+  );
+  scheduler.stop();
+  return states;
+}
+
 describe("the scheduler", () => {
+  it("offers a device only while it answers, holding back one whose simulator is gone with the reason named and offering it again once it's back, and the control keeps offering the dead one", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      deviceOffers(""),
+      deviceOffers("offer-dead-device"),
+    ]);
+    expect(kept[0]).toContain(
+      "held back, it doesn't answer: xcrun simctl lists no available simulator named sn-dead on w1-host",
+    );
+    expect(kept[1]).not.toContain("held back");
+    expect(kept[2]).not.toContain("held back");
+    expect(planted[0]).not.toContain("held back");
+  });
+
   it("counts a device registered with a job's lease, outside its process tree, in the job's peak memory, and the control that skips devices misses it", async ({
     expect,
   }) => {

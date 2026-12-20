@@ -126,6 +126,7 @@ const { values } =
         "job-ssh": { type: "string", default: "" },
         hermes: { type: "boolean", default: false },
         deployed: { type: "boolean", default: false },
+        "check-devices": { type: "boolean", default: false },
         harness: { type: "boolean", default: false },
         supervisor: {
           type: "string",
@@ -1314,7 +1315,90 @@ async function idlePhones(): Promise<void> {
   }
 }
 
+const unreachable = new Map<string, string>();
+
+async function reachOf(
+  device: string,
+  platform: string,
+): Promise<string | null> {
+  const phone = phones[device];
+  if (phone != null)
+    try {
+      await tool([
+        "/bin/sh",
+        "-c",
+        `infra() { echo "$1"; exit 1; }; ${phoneCheck(device, phone, host)}`,
+      ]);
+      return null;
+    } catch (error) {
+      return (error as { stdout?: string }).stdout?.trim() ?? String(error);
+    }
+  if (platform === "ios") {
+    const listed = await simulators();
+    const found = listed.find(({ name }) => name === device);
+    return found == null || found.state.includes("unavailable")
+      ? `xcrun simctl lists no available simulator named ${device} on ${host}`
+      : null;
+  }
+  const prefix = values["device-unit"];
+  if (prefix === "") return null;
+  return (await isOk(tool, [
+    "systemctl",
+    "--user",
+    "cat",
+    `${prefix}${device}`,
+  ]))
+    ? null
+    : `systemd has no unit ${prefix}${device} on ${host} to start its emulator`;
+}
+
+function heldBack(): Record<string, string> {
+  const held: Record<string, string> = {};
+  for (const [device, why] of unreachable)
+    held[device] = `it doesn't answer: ${why}`;
+  for (const [device, { reason }] of quarantine) held[device] = reason;
+  return held;
+}
+
+async function reachIn(
+  device: string,
+  platform: string,
+): Promise<string | null> {
+  try {
+    return await reachOf(device, platform);
+  } catch (error) {
+    return error instanceof Error
+      ? (error.message.split("\n", 1)[0] ?? "")
+      : String(error);
+  }
+}
+
+async function checkReach(): Promise<void> {
+  if (
+    !(values.deployed || values["check-devices"]) ||
+    isPlanted("offer-dead-device")
+  )
+    return;
+  for (const [device, { platform }] of Object.entries(offers)) {
+    if (isLeased(device)) continue;
+    const why = await reachIn(device, platform);
+    const was = unreachable.get(device);
+    if (why == null) {
+      if (was != null)
+        console.warn(`worker: ${device} answers again, so it's offered again`);
+      unreachable.delete(device);
+    } else {
+      if (was == null)
+        console.warn(
+          `worker: ${device} doesn't answer (${why}), so it isn't offered until it does`,
+        );
+      unreachable.set(device, why);
+    }
+  }
+}
+
 async function recheck(): Promise<void> {
+  await checkReach();
   await idlePhones();
   await sweepOverlays();
   for (const [device, { lines: registered, job }] of quarantine) {
@@ -1868,9 +1952,7 @@ async function pollOnce(): Promise<void> {
       dims,
       toolchain: machine.toolchain,
       devices: offers,
-      quarantined: Object.fromEntries(
-        [...quarantine].map(([device, { reason }]) => [device, reason]),
-      ),
+      quarantined: heldBack(),
       parts,
       optional: values["gate-optional"].split(",").filter(Boolean),
       floor: Number(values["agent-floor"]),
@@ -1968,6 +2050,7 @@ restore();
 writeFileSync(pidFile, String(process.pid));
 pruneSnapshots();
 await probe();
+await checkReach();
 setInterval(() => void probe(), 600_000).unref();
 setInterval(pruneSnapshots, 3_600_000).unref();
 setInterval(() => void recheck(), seconds(60)).unref();

@@ -417,6 +417,7 @@ export async function cluster(
         jobSsh?: string;
         isPrivate?: boolean;
         portBase?: number;
+        checkDevices?: boolean;
         env?: Record<string, string>;
       } = {},
     ): Promise<ChildProcess> {
@@ -460,6 +461,7 @@ export async function cluster(
             ? []
             : [`--port-base=${options.portBase}`]),
           ...(options.isPrivate === true ? [] : ["--harness"]),
+          ...(options.checkDevices === true ? ["--check-devices"] : []),
         ],
         {
           SN_HEAVY_MEMORY: String(options.memory ?? 4000),
