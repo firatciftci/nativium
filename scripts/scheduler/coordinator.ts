@@ -32,6 +32,7 @@ import {
   CLASSES,
   describe,
   explain,
+  fastKnee,
   fitOfPart,
   grantOf,
   hasDims,
@@ -746,7 +747,7 @@ function dispatch(worker: Worker): Array<Dispatched> {
   if (assigned == null) return [];
   note(
     job.id,
-    `started on ${worker.host} (attempt ${assigned.attempt}, ${memory} MB${under > 0 ? `, started ${under} MB under its estimate beside fast jobs` : ""}${given == null ? "" : `, ${given} workers`}${waitSplit(job, now)})`,
+    `started on ${worker.host} (attempt ${assigned.attempt}, ${memory} MB${under > 0 ? `, started ${under} MB under its estimate ${memory < fastKnee(job, host) ? "beside fast jobs" : "at its makespan knee"}` : ""}${given == null ? "" : `, ${given} workers`}${waitSplit(job, now)})`,
   );
   return [{ ...assigned, memory, fit: fitOfPart(host, job.label) }];
 }

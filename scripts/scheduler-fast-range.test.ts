@@ -38,6 +38,49 @@ function admittedBeside(
   ) as { blocked: string | null; grant: number; workers: number | null };
 }
 
+function startedPair(plant: string): {
+  grants: Array<number>;
+  blocked: string | null;
+} {
+  const code = `
+    const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const now = Date.now();
+    const job = (id, cls, label, state, memory, extra = {}) => ({
+      id, class: cls, label, state, dims: { os: "linux" }, devices: [], checkout: null, commit: null, tree: null, staged: null,
+      toolchain: {}, limit: 1800, memory, declared: memory, command: ["true"], env: {}, nice: 0, wait: 1800,
+      worker: state === "queued" ? null : "muktedir", attempt: state === "queued" ? 0 : 1, workers: null, fitted: true, skipped: [],
+      submitted: now, started: state === "queued" ? null : now, exit: null, uploaded: 0, size: 0, cpu: 0,
+      granted: state === "queued" ? null : memory, given: null, preempted: null, lost: null, disk: null, ...extra,
+    });
+    const worker = {
+      name: "muktedir", host: "muktedir", remote: "", cpus: 24, dims: { os: "linux" }, toolchain: {}, devices: {}, quarantined: {},
+      slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
+      fits: { "fast linux": { base: 2758, cost: 717.5, widest: 10, count: 20 } }, gateSlots: 1, reserve: 2900, reserveSource: "",
+      disk: null, diskFloor: 0, lends: true, footprints: {},
+    };
+    const plan = [100000, ...Array.from({ length: 38 }, () => 10000)];
+    const fast = (id) => job(id, "fast", "fast linux", "queued", 10928, { submitted: now - 100000 + id, workers: 10, plan });
+    const running = [job(1, "background", "other", "running", 2900)];
+    const queued = [fast(1042), fast(1046)];
+    const grants = [];
+    for (;;) {
+      const picked = ledger.pick(queued.filter(({ id }) => !running.some((other) => other.id === id)), worker, running, now);
+      if (picked == null) break;
+      const grant = ledger.grantOf(picked, worker, running);
+      grants.push(grant);
+      running.push({ ...picked, state: "running", worker: "muktedir", granted: grant });
+    }
+    const left = queued.find(({ id }) => !running.some((other) => other.id === id));
+    const blocked = left == null ? null : ledger.blocker(left, worker, running, now);
+    process.stdout.write(JSON.stringify({ grants, blocked }));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    }),
+  ) as { grants: Array<number>; blocked: string | null };
+}
+
 function passingReserved(plant: string): {
   first: number | null;
   grant: number;
@@ -60,7 +103,7 @@ function passingReserved(plant: string): {
       disk: null, diskFloor: 0, lends: false, footprints: {},
     };
     const reserved = job(901, "background", "speed r1 mac 1", "queued", 8000, { submitted: now - 1000000 });
-    const fast = job(982, "fast", "fast mac", "queued", 14622, { submitted: now - 1000, declared: 10345, workers: 11, plan: [100000, 100000, 100000, 100000] });
+    const fast = job(982, "fast", "fast mac", "queued", 14622, { submitted: now - 1000, declared: 10345, workers: 11, plan: [100000, ...Array.from({ length: 11 }, () => 40000)] });
     const holder = job(950, "background", "other", "running", 1000);
     const first = ledger.pick([reserved, fast], worker, [holder], now);
     const grant = ledger.grantOf(fast, worker, [holder], ledger.reservedOn([reserved, fast], worker, now));
@@ -134,13 +177,13 @@ describe("the scheduler", () => {
     expect(reservedBound("reserved-slides")).toBe(1800);
   });
 
-  it("lets a fast job pass a reserved job only on memory that leaves the reserved job's request free, so the reserved job starts when its slot frees, and the control that ignores the reservation grants the fast job all of it and starves the reserved job", ({
+  it("lets a fast job pass a reserved job only on memory that leaves the reserved job's request free, so the reserved job starts when its slot frees, and the control that ignores the reservation grants the fast job its knee past it and starves the reserved job", ({
     expect,
   }) => {
     expect(passingReserved("")).toEqual({ first: 982, grant: 5563, next: 901 });
     expect(passingReserved("fast-ignores-reservation")).toEqual({
       first: 982,
-      grant: 13_563,
+      grant: 6756,
       next: null,
     });
   });
@@ -158,6 +201,15 @@ describe("the scheduler", () => {
     expect(admittedBeside("fast-full-estimate", 8114).blocked).toMatch(
       /karger: 14563 MB doesn't fit beside 6449 of 14563 MB/,
     );
+  });
+
+  it("grants a fast job the memory for the fewest workers that plan within 1.1 times its makespan at the full estimate, so two fast jobs start together on room that holds one at its estimate, and the control that grants the most that fits starts one", ({
+    expect,
+  }) => {
+    expect(startedPair("")).toEqual({ grants: [6981, 6981], blocked: null });
+    const planted = startedPair("fast-most-that-fits");
+    expect(planted.grants).toEqual([10_928]);
+    expect(planted.blocked).toMatch(/muktedir: 6191 MB doesn't fit/);
   });
 
   it("records the per-file durations a fast job's plan writes as plan=[...] to NATIVIUM_JOB_REPORT, ignores one that isn't a list, and the control that never reads them records none", async ({

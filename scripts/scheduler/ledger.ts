@@ -527,7 +527,7 @@ export class Ledger {
         plan.length === 0 ||
         isPlanted("kept-estimate")
           ? measured
-          : kneeFloor(fit, plan, fit.widest, need(fit, fit.widest));
+          : kneeFloor(fit, plan, fit.widest, need(fit, fit.widest), 1.25);
       keep = Math.max(keep, floor);
     }
     return keep;
@@ -1561,7 +1561,7 @@ export function grantOf(
     return Math.max(
       floor,
       Math.min(
-        admitted(job, worker),
+        fastKnee(job, worker),
         freeFor(job, worker, running) - keptFor(job, reserved, worker),
       ),
     );
@@ -1599,7 +1599,21 @@ export function fastFloor(job: Job, worker: Worker): number | null {
   )
     return null;
   const full = admitted(job, worker);
-  return kneeFloor(fit, plan, workersFor(job, worker, full) ?? 1, full);
+  return kneeFloor(fit, plan, workersFor(job, worker, full) ?? 1, full, 1.25);
+}
+
+export function fastKnee(job: Job, worker: Worker): number {
+  const fit = worker.fits[partOf(job.label)];
+  const full = admitted(job, worker);
+  if (fit == null || job.plan == null || isPlanted("fast-most-that-fits"))
+    return full;
+  return kneeFloor(
+    fit,
+    job.plan,
+    workersFor(job, worker, full) ?? 1,
+    full,
+    1.1,
+  );
 }
 
 function kneeFloor(
@@ -1607,8 +1621,9 @@ function kneeFloor(
   plan: Array<number>,
   most: number,
   full: number,
+  ratio: number,
 ): number {
-  const bound = 1.25 * makespan(plan, most);
+  const bound = ratio * makespan(plan, most);
   for (let workers = 2; workers < most; workers++)
     if (makespan(plan, workers) <= bound)
       return Math.min(full, need(fit, workers));
