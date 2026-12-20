@@ -48,7 +48,7 @@ describe("the slots kept for a gate's parts", () => {
     const planted = kept("measured-groups");
     expect(planted.slots).toBe(3);
     expect(planted.blocked).toMatch(
-      /karger: 1 of its 4 slots are taken by job 1 .*, and 3 are kept for the gate's parts/,
+      /karger: 1 of its 2 agent slots are taken by job 1 .*, and the last is kept for fast jobs/,
     );
   });
 });

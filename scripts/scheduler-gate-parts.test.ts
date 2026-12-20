@@ -94,12 +94,12 @@ async function partsBesideFullSlots(
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", {
     memory: 20_000,
-    slots: 3,
+    slots: 4,
     parts: "fast mac=1000,hosts=1000",
   });
   const agentFile = path.join(scheduler.root, "agents");
   const ended = path.join(scheduler.root, "ended");
-  const agents = ["device", "fast", "background"].map((klass) =>
+  const agents = ["device", "fast", "background", "background"].map((klass) =>
     scheduler.run([
       "--class",
       klass,
@@ -169,7 +169,7 @@ describe("the scheduler", () => {
       partsBesideFullSlots(""),
       partsBesideFullSlots("no-gate-slots"),
     ]);
-    expect(kept).toEqual({ agents: 1, started: [true, true] });
-    expect(planted).toEqual({ agents: 3, started: [false, false] });
+    expect(kept).toEqual({ agents: 2, started: [true, true] });
+    expect(planted).toEqual({ agents: 4, started: [false, false] });
   }, 120_000);
 });

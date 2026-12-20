@@ -103,17 +103,16 @@ async function registered(
 }
 
 describe("the memory kept for a fast job", () => {
-  it("refuses at submit a job that can never fit beside the kept floor, naming its request, the floor, and the room, and the control that ignores the floor at submit holds it until its wait runs out", async ({
+  it("starts a reserved job that would not fit beside the kept floor, since a reservation outranks the floor and data never denies a job, and the control that lets the floor hold a reserved job keeps it waiting until its bound", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
       registered(""),
-      registered("submit-ignores-kept"),
+      registered("kept-holds-reserved"),
     ]);
-    expect(kept.big).toMatch(
-      /exit|infrastructure failure: this background job asks for 9000 MB/,
-    );
-    expect(planted.big).toContain("waited 4 s without starting");
+    expect(kept.big).toContain("started on w1-host");
+    expect(planted.big).not.toContain("started on w1-host");
+    expect(planted.big).toContain("without starting");
   });
 
   it("lets a host whose samples raise its kept floor past its device room register, and status names the clamp, while the control that keeps the floor unclamped refuses the host", async ({
@@ -128,9 +127,7 @@ describe("the memory kept for a fast job", () => {
     expect(kept.status).toMatch(
       /problem: w1-host: the \d+ MB its fast jobs' samples ask to keep for a fast job's floor is clamped to 6700 MB/,
     );
-    expect(kept.big).toContain(
-      "this background job asks for 9000 MB, more than any host can ever hold: w1-host holds 7300 MB beside the 6700 MB kept for a fast job's floor",
-    );
+    expect(kept.big).toContain("started on w1-host");
     expect(planted.worker).toMatch(
       /refused: w1-host: the \d+ MB kept for a fast job's floor would leave \d+ MB of the 14000 MB/,
     );

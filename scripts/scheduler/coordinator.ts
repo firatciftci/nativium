@@ -28,28 +28,21 @@ import {
   admitted,
   BATCH,
   blocker,
-  canRun,
   CLASSES,
+  decide,
   describe,
   explain,
   fastKnee,
   fitOfPart,
-  grantOf,
   hasDims,
   isOnline,
   isProtected,
   keptClamp,
-  keptFloor,
   keptRefusal,
   Ledger,
-  lenderFor,
-  pick,
   reclaimTarget,
-  reservedOn,
   reservedUntil,
   toolchainMismatch,
-  victimsFor,
-  workersFor,
 } from "./ledger.ts";
 import {
   CANCELED,
@@ -257,6 +250,25 @@ async function openOrWait(): Promise<Ledger> {
 
 const ledger = await openOrWait();
 
+const bounds = new Map<number, number>();
+
+function boundOf(
+  job: Job,
+  workers: Array<Worker>,
+  live: Array<Job>,
+  now: number,
+): ReturnType<typeof reservedUntil> {
+  const reserved = reservedUntil(job, workers, live, now, pausedFor(job.id));
+  if (reserved == null || isPlanted("bound-shrinks")) return reserved;
+  const until = Math.max(reserved.until, bounds.get(job.id) ?? 0);
+  bounds.set(job.id, until);
+  return { ...reserved, until };
+}
+
+function pausedFor(id: number): number {
+  return (drained.get(id) ?? 0) + drainOverlap(id, performance.now());
+}
+
 function drainOverlap(id: number, now: number): number {
   if (admission.deployer == null || isPlanted("drain-counts")) return 0;
   return now - Math.max(queuedAt.get(id) ?? booted, admission.since);
@@ -392,6 +404,7 @@ function finish(job: Job, exit: number, text?: string): void {
   workerSeen.delete(job.id);
   queuedAt.delete(job.id);
   drained.delete(job.id);
+  bounds.delete(job.id);
   signal();
 }
 
@@ -455,16 +468,17 @@ function review(
     return;
   }
   const waited = sinceSeen(queuedAt, job.id);
-  const counts =
-    waited -
-    (drained.get(job.id) ?? 0) -
-    drainOverlap(job.id, performance.now());
-  const reserved = reservedUntil(job, workers, live, now);
+  const counts = waited - pausedFor(job.id);
+  const reserved = boundOf(job, workers, live, now);
+  const isPastBound = reserved != null && now > reserved.until;
   if (
     !isPlanted("wait-bound") &&
-    counts > seconds(job.wait) &&
-    (reserved == null || now > reserved.until)
+    (reserved == null ? counts > seconds(job.wait) : isPastBound)
   ) {
+    if (isPastBound)
+      console.warn(
+        `scheduler: problem: ${describe(job, now)} passed its fixed bound, ${new Date(reserved.until).toISOString()}, without starting: ${why(job, workers, live, now)}`,
+      );
     finish(
       job,
       INFRASTRUCTURE,
@@ -701,14 +715,14 @@ function released(worker: Worker, listed: Map<number, number>): void {
       releasing.delete(id);
 }
 
-function preemptFor(
+function preempted(
   gate: Job,
   worker: Worker,
-  running: Array<Job>,
+  victims: Array<Job>,
+  left: Array<Job>,
   now: number,
-): Array<Job> {
-  let left = running;
-  for (const job of victimsFor(gate, worker, running, now)) {
+): void {
+  for (const job of victims) {
     const lost = Math.round((now - (job.started ?? now)) / seconds(1));
     ledger.preempt(job.id, gate.id, lost);
     releasing.set(job.id, {
@@ -723,7 +737,6 @@ function preemptFor(
     );
     startClock(job.id);
     nextReport.delete(job.id);
-    left = left.filter((other) => other.id !== job.id);
   }
   if (
     !protectedFor.has(gate.id) &&
@@ -731,7 +744,6 @@ function preemptFor(
     left.some((job) => job.class !== "gate" && isProtected(job, now))
   )
     protectedFor.set(gate.id, now);
-  return left;
 }
 
 function waitSplit(job: Job, now: number): string {
@@ -749,34 +761,37 @@ function waitSplit(job: Job, now: number): string {
 
 function dispatch(worker: Worker): Array<Dispatched> {
   const now = Date.now();
-  const live = ledger.live();
-  const queued = live.filter(({ state }) => state === "queued");
-  const gate = queued.find(
-    (job) => job.class === "gate" && canRun(job, worker),
-  );
-  const lender = { ...worker, lends: gate == null };
-  let running = live.filter(
-    (job) => job.worker === worker.name && job.state !== "queued",
-  );
-  if (gate != null && !isPlanted("no-preempt") && !isDraining())
-    running = preemptFor(gate, lender, running, now);
-  for (const { job, worker: name } of releasing.values())
-    if (name === worker.name) running.push(job);
-  const isDrained = isDraining();
-  const job = pick(
-    queued.filter(
-      ({ id, canary }) => !releasing.has(id) && (!isDrained || canary === true),
-    ),
-    lender,
-    running,
+  const { gate, victims, running, job, host, memory, given, passed } = decide(
+    worker,
+    ledger.live(),
     now,
+    {
+      releasing: [...releasing.values()]
+        .filter(({ worker: name }) => name === worker.name)
+        .map(({ job: held }) => held),
+      isDrained: isDraining(),
+    },
   );
+  if (gate != null)
+    preempted(
+      gate,
+      host,
+      victims,
+      running.filter(({ id }) => victims.every((victim) => victim.id !== id)),
+      now,
+    );
   if (job == null || !isReconciled()) return [];
-  const host = lenderFor(job, lender, queued);
-  const memory = grantOf(job, host, running, reservedOn(queued, host, now));
   const under = admitted(job, host) - memory;
-  const given = workersFor(job, host, memory);
   ledger.assign(job.id, worker.name, now, memory, given);
+  bounds.delete(job.id);
+  for (const held of passed) {
+    ledger.restartBound(held.id, now);
+    startClock(held.id);
+    note(
+      held.id,
+      `gate job ${job.id} (${job.label}) took ${worker.host} ahead of it, as a gate may, so its wait restarts now`,
+    );
+  }
   workerSeen.set(job.id, performance.now());
   nextReport.delete(job.id);
   const assigned = ledger.job(job.id);
@@ -980,7 +995,7 @@ function why(
 ): string {
   if (isDraining() && (job.canary !== true || isPlanted("canary-drain-reason")))
     return "the scheduler is draining for a deploy, which starts no job until the jobs running now end";
-  const reserved = reservedUntil(job, workers, live, now);
+  const reserved = boundOf(job, workers, live, now);
   return reserved == null
     ? explain(job, workers, live, now)
     : `reserved; ${reserved.behind == null ? "starts at the host's next dispatch" : `waits for job ${reserved.behind.id}`}, at most until ${new Date(reserved.until).toISOString()}: ${explain(job, workers, live, now)}`;
@@ -1222,18 +1237,9 @@ function doesFitRoom(spec: Spec, isAlone: boolean): boolean {
       `infrastructure failure: this ${spec.class} job asks for ${memory} MB, more than will ever fit outside the gate's reservation`,
     );
   }
-  const rooms = workers.map((worker) => {
-    const kept =
-      spec.class === "fast" ||
-      spec.canary === true ||
-      isPlanted("submit-ignores-kept")
-        ? 0
-        : keptFloor(worker);
-    return { host: worker.host, room: worker.capacity - kept, kept };
-  });
-  if (rooms.every(({ room }) => memory > room))
+  if (workers.every(({ capacity }) => memory > capacity))
     throw new RangeError(
-      `infrastructure failure: this ${spec.class} job asks for ${memory} MB, more than any host can ever hold: ${rooms.map(({ host, room, kept }) => `${host} holds ${room} MB${kept > 0 ? ` beside the ${kept} MB kept for a fast job's floor` : ""}`).join(", ")}; ask for at most ${Math.max(...rooms.map(({ room }) => room))} MB (a job reads its budget in NATIVIUM_JOB_MEMORY_MB)`,
+      `infrastructure failure: this ${spec.class} job asks for ${memory} MB, more than any host can ever hold: ${workers.map(({ host, capacity }) => `${host} holds ${capacity} MB`).join(", ")}; ask for at most ${Math.max(...workers.map(({ capacity }) => capacity))} MB (a job reads its budget in NATIVIUM_JOB_MEMORY_MB)`,
     );
   return workers.some((worker) => memory <= worker.capacity - worker.reserve);
 }

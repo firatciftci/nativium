@@ -18,17 +18,20 @@ async function refusedOversized(
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { memory: 15_720, parts: "fast linux=7860" });
   const agentFile = path.join(scheduler.root, "agent");
-  const agent = scheduler.run([
-    "--class",
-    "background",
-    "--mem",
-    "1000",
-    "--",
-    "sh",
-    "-c",
-    `touch ${agentFile}; sleep 12`,
-  ]);
-  await didHappen(() => existsSync(agentFile), 10_000);
+  const isHoldable = memory <= 15_720;
+  const agent = isHoldable
+    ? scheduler.run([
+        "--class",
+        "background",
+        "--mem",
+        "1000",
+        "--",
+        "sh",
+        "-c",
+        `touch ${agentFile}; sleep 12`,
+      ])
+    : null;
+  if (isHoldable) await didHappen(() => existsSync(agentFile), 10_000);
   const run = scheduler.run([
     "--class",
     "fast",
@@ -40,7 +43,7 @@ async function refusedOversized(
     "true",
   ]);
   const exit = await within(run.done, 15_000);
-  await within(agent.done, 15_000);
+  if (agent != null) await within(agent.done, 15_000);
   scheduler.stop();
   return { exit, output: run.output() };
 }

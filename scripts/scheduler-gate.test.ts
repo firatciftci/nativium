@@ -30,10 +30,10 @@ function pickedOnKarger(plant: string): {
     });
     const worker = {
       name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
-      slots: 3, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 8000, estimates: { "fast mac": 4000 }, floors: {}, fastKeep: 0, fits: {}, gateSlots: 2, reserve: 12000, reserveSource: "",
+      slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 8000, estimates: { "fast mac": 4000 }, floors: {}, fastKeep: 0, fits: {}, gateSlots: 2, reserve: 12000, reserveSource: "",
     };
     const queued = [job(155, "device", "ios", 15), job(156, "device", "ios", 14), job(171, "gate", "fast mac", 0)];
-    const running = [job(167, "fast", "speed", 7, "running")];
+    const running = [job(167, "fast", "speed", 7, "running"), job(168, "background", "loop", 7, "running")];
     const picked = pick(queued, worker, running, now);
     process.stdout.write(JSON.stringify({ order: queued.toSorted(byRank(now)).map(({ id }) => id), picked: picked?.id ?? null }));`;
   return JSON.parse(
@@ -140,7 +140,7 @@ function workersAfterMigration(plant: string): Array<string> {
       const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
       const old = new Ledger(${JSON.stringify(state)});
       old.saveWorker({ name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {}, slots: 4, capacity: 20000, parts: [], optional: [], floor: 0, level: 100, seen: Date.now(), disk: null });
-      old.db.exec("ALTER TABLE jobs DROP COLUMN plan; ALTER TABLE jobs DROP COLUMN killed; PRAGMA user_version = 10");
+      old.db.exec("ALTER TABLE jobs DROP COLUMN plan; ALTER TABLE jobs DROP COLUMN killed; ALTER TABLE jobs DROP COLUMN queued; PRAGMA user_version = 10");
       old.db.close();
       const ledger = new Ledger(${JSON.stringify(state)});
       process.stdout.write(JSON.stringify(ledger.workers().map(({ name }) => name)));`;
@@ -160,7 +160,7 @@ function migratedEstimate(plant: string): number | null {
       const spec = (memory) => JSON.stringify({ class: "fast", label: "split", memory });
       for (let run = 0; run < 5; run++) insert.run(spec(4000), 60000, 0, 3000);
       insert.run(spec(8000), 6000, 137, 11624);
-      old.db.exec("ALTER TABLE jobs DROP COLUMN plan; ALTER TABLE jobs DROP COLUMN killed; PRAGMA user_version = 10");
+      old.db.exec("ALTER TABLE jobs DROP COLUMN plan; ALTER TABLE jobs DROP COLUMN killed; ALTER TABLE jobs DROP COLUMN queued; PRAGMA user_version = 10");
       old.db.close();
       const ledger = new Ledger(${JSON.stringify(state)});
       process.stdout.write(JSON.stringify(ledger.measured("fast", "split")));`;

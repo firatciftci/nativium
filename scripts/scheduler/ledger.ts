@@ -13,8 +13,9 @@ import {
   WORKER_TTL,
 } from "./shared.ts";
 
-const SCHEMA = 13;
+const SCHEMA = 14;
 const MIGRATIONS: Record<number, string> = {
+  13: "ALTER TABLE jobs ADD COLUMN queued INTEGER;",
   12: "ALTER TABLE jobs ADD COLUMN killed INTEGER;",
   11: "ALTER TABLE jobs ADD COLUMN plan TEXT;",
   10: isPlanted("keep-unsampled")
@@ -114,6 +115,7 @@ export type Job = Spec & {
   preempted: number | null;
   lost: number | null;
   disk: number | null;
+  queued: number | null;
   longest?: number | null;
   plan?: Array<number> | null;
 };
@@ -202,6 +204,7 @@ function toJob(row: Row): Job {
     preempted: row.preempted == null ? null : Number(row.preempted),
     lost: row.lost == null ? null : Number(row.lost),
     disk: row.disk == null ? null : Number(row.disk),
+    queued: row.queued == null ? null : Number(row.queued),
   };
 }
 
@@ -278,7 +281,8 @@ export class Ledger {
         preempted INTEGER,
         lost INTEGER,
         disk INTEGER,
-        killed INTEGER
+        killed INTEGER,
+        queued INTEGER
       );
       CREATE TABLE IF NOT EXISTS chunks (
         job INTEGER NOT NULL,
@@ -893,9 +897,9 @@ export class Ledger {
   preempt(id: number, gate: number, lost: number): void {
     this.db
       .prepare(
-        "UPDATE jobs SET state = 'queued', worker = NULL, started = NULL, granted = NULL, given = NULL, preempted = ?, lost = COALESCE(lost, 0) + ? WHERE id = ?",
+        "UPDATE jobs SET state = 'queued', worker = NULL, started = NULL, granted = NULL, given = NULL, preempted = ?, lost = COALESCE(lost, 0) + ?, queued = ? WHERE id = ?",
       )
-      .run(gate, lost, id);
+      .run(gate, lost, Date.now(), id);
   }
 
   preemptions(since: number): Preemptions {
@@ -937,12 +941,16 @@ export class Ledger {
     return { count, lost, kinds, jobs };
   }
 
+  restartBound(id: number, now: number): void {
+    this.db.prepare("UPDATE jobs SET queued = ? WHERE id = ?").run(now, id);
+  }
+
   requeue(id: number): void {
     this.db
       .prepare(
-        "UPDATE jobs SET state = 'queued', worker = NULL, started = NULL, granted = NULL, given = NULL WHERE id = ?",
+        "UPDATE jobs SET state = 'queued', worker = NULL, started = NULL, granted = NULL, given = NULL, queued = ? WHERE id = ?",
       )
-      .run(id);
+      .run(Date.now(), id);
   }
 
   stopping(id: number): void {
@@ -1687,7 +1695,7 @@ export function grantOf(
       floor,
       Math.min(
         fastKnee(job, worker),
-        freeFor(job, worker, running) - keptFor(job, reserved, worker),
+        beyondReserved(job, reserved, worker, running),
       ),
     );
   const share = admitted(job, worker);
@@ -1773,10 +1781,6 @@ export function keptOf(worker: Worker): number {
   return Math.max(0, Math.min(worker.fastKeep, room));
 }
 
-export function keptFloor(worker: Worker): number {
-  return worker.slots - gateSlotsOf(worker) < 2 ? 0 : keptOf(worker);
-}
-
 export function keptClamp(worker: Worker): string | null {
   const kept = keptOf(worker);
   if (kept >= worker.fastKeep) return null;
@@ -1816,13 +1820,24 @@ function isCanary(job: Job): boolean {
   return job.canary === true && !isPlanted("canary-honors-reservation");
 }
 
-function keptFor(job: Job, reserved: Job | null, worker: Worker): number {
-  return reserved == null ||
+function beyondReserved(
+  job: Job,
+  reserved: Job | null,
+  worker: Worker,
+  running: Array<Job>,
+): number {
+  const free = freeFor(job, worker, running);
+  if (
+    reserved == null ||
     reserved.id === job.id ||
     isCanary(job) ||
     isPlanted("fast-ignores-reservation")
-    ? 0
-    : admitted(reserved, worker);
+  )
+    return free;
+  const room = isPlanted("kept-at-fast-limit")
+    ? free
+    : Math.min(free, freeFor(reserved, worker, running));
+  return room - admitted(reserved, worker);
 }
 
 function oversizedBlocker(
@@ -1958,7 +1973,11 @@ function fastBlocker(
   const slow = agents.filter((other) => other.class !== "fast");
   if (slow.length >= worker.slots - reserved - 1 && !isPlanted("no-fast-slot"))
     return `${name}: ${slow.length} of its ${worker.slots - reserved} agent slots are taken by ${slow.map((other) => describe(other, now)).join(", ")}, and the last is kept for fast jobs`;
+  const isReserved =
+    now - job.submitted >= seconds(job.wait) / 2 &&
+    !isPlanted("kept-holds-reserved");
   if (
+    isReserved ||
     keptOf(worker) <= 0 ||
     agents.some((other) => other.class === "fast") ||
     isPlanted("no-fast-memory")
@@ -2096,10 +2115,15 @@ function isPassable(
   return !doesDelayHead(job, head, worker, running, now);
 }
 
-function gateSlotsOf(worker: Worker): number {
-  return isPlanted("no-gate-slots")
-    ? 0
-    : Math.min(worker.gateSlots, worker.slots - 1);
+export function gateSlotsOf(worker: Worker): number {
+  if (isPlanted("no-gate-slots")) return 0;
+  const agents = Math.min(
+    isPlanted("one-agent-slot") ? 1 : 2,
+    isPlanted("last-slot-to-gate")
+      ? worker.slots - 1
+      : Math.max(1, worker.slots - 1),
+  );
+  return Math.max(0, Math.min(worker.gateSlots, worker.slots - agents));
 }
 
 function reservationLine(
@@ -2129,35 +2153,52 @@ export function reservedOn(
   return reservationLine(queued, worker, now)[0] ?? null;
 }
 
+function doesHold(
+  other: Job,
+  job: Job,
+  worker: Worker,
+  reservedAt: number,
+): boolean {
+  if (
+    other.worker !== worker.name ||
+    other.state === "queued" ||
+    other.class === "gate" ||
+    other.started == null
+  )
+    return false;
+  return (
+    other.started <= reservedAt ||
+    (other.submitted <= job.submitted && !isPlanted("ahead-ends-bound")) ||
+    isPlanted("reserved-slides")
+  );
+}
+
 export function reservedUntil(
   job: Job,
   workers: Array<Worker>,
   live: Array<Job>,
   now: number,
+  paused = 0,
 ): { until: number; behind: Job | null } | null {
   if (isPlanted("reserved-expires")) return null;
   const queued = live.filter(({ state }) => state === "queued");
   for (const worker of workers) {
     const line = reservationLine(queued, worker, now).slice(0, 2);
     if (line.every(({ id }) => id !== job.id)) continue;
+    const since = isPlanted("bound-from-submit")
+      ? job.submitted
+      : Math.max(job.submitted, job.queued ?? 0);
     let held: { until: number; behind: Job | null } = {
-      until: job.submitted + seconds(job.wait) + LIMIT_GRACE,
+      until: since + seconds(job.wait) + LIMIT_GRACE,
       behind: null,
     };
-    const reservedAt = job.submitted + seconds(job.wait) / 2;
+    const reservedAt = since + seconds(job.wait) / 2;
     for (const other of live) {
-      if (
-        other.worker !== worker.name ||
-        other.state === "queued" ||
-        other.class === "gate" ||
-        other.started == null ||
-        (other.started > reservedAt && !isPlanted("reserved-slides"))
-      )
-        continue;
-      const until = other.started + seconds(other.limit) + LIMIT_GRACE;
+      if (!doesHold(other, job, worker, reservedAt)) continue;
+      const until = (other.started ?? 0) + seconds(other.limit) + LIMIT_GRACE;
       if (until > held.until) held = { until, behind: other };
     }
-    return held;
+    return { ...held, until: held.until + paused };
   }
   return null;
 }
@@ -2171,19 +2212,20 @@ function canPassReserved(
 ): boolean {
   if (job.class === "gate") return !isPlanted("gate-behind-skipped");
   if (isCanary(job)) return true;
+  if (isPlanted("pass-reserved-head"))
+    return (
+      job.longest != null &&
+      !doesDelayHead(job, reserved, worker, running, now, job.longest)
+    );
   const isKeptSlot =
     job.class === "fast" &&
     worker.slots - gateSlotsOf(worker) >= 2 &&
     running.every((other) => other.class !== "fast") &&
     !isPlanted("reserve-kept-slot");
-  if (isKeptSlot)
-    return (
-      freeFor(job, worker, running) - keptFor(job, reserved, worker) >=
-      (fastFloor(job, worker) ?? admitted(job, worker))
-    );
   return (
-    job.longest != null &&
-    !doesDelayHead(job, reserved, worker, running, now, job.longest)
+    isKeptSlot &&
+    beyondReserved(job, reserved, worker, running) >=
+      (fastFloor(job, worker) ?? admitted(job, worker))
   );
 }
 
@@ -2202,6 +2244,79 @@ export function lenderFor(
       canRun(other, worker),
   );
   return isBehindBarred ? { ...worker, lends: false } : worker;
+}
+
+export type Decision = {
+  gate: Job | null;
+  victims: Array<Job>;
+  running: Array<Job>;
+  job: Job | null;
+  host: Worker;
+  memory: number;
+  given: number | null;
+  passed: Array<Job>;
+};
+
+export function decide(
+  worker: Worker,
+  live: Array<Job>,
+  now: number,
+  { releasing, isDrained }: { releasing: Array<Job>; isDrained: boolean },
+): Decision {
+  const queued = live.filter(({ state }) => state === "queued");
+  const gate =
+    queued.find((job) => job.class === "gate" && canRun(job, worker)) ?? null;
+  const lender = { ...worker, lends: gate == null };
+  const onHost = live.filter(
+    (job) => job.worker === worker.name && job.state !== "queued",
+  );
+  const victims =
+    gate == null || isDrained || isPlanted("no-preempt")
+      ? []
+      : victimsFor(gate, lender, onHost, now);
+  const gone = new Set([...victims, ...releasing].map(({ id }) => id));
+  const running = [
+    ...onHost.filter(({ id }) => !gone.has(id)),
+    ...releasing,
+    ...victims.map((job) => ({ ...job, state: "stopping" as const })),
+  ];
+  const job = pick(
+    queued.filter(
+      ({ id, canary }) => !gone.has(id) && (!isDrained || canary === true),
+    ),
+    lender,
+    running,
+    now,
+  );
+  if (job == null)
+    return {
+      gate,
+      victims,
+      running,
+      job,
+      host: lender,
+      memory: 0,
+      given: null,
+      passed: [],
+    };
+  const host = lenderFor(job, lender, queued);
+  const memory = grantOf(job, host, running, reservedOn(queued, host, now));
+  return {
+    gate,
+    victims,
+    running,
+    job,
+    host,
+    memory,
+    given: workersFor(job, host, memory),
+    passed:
+      job.class === "gate" && !isPlanted("gate-keeps-bound")
+        ? queued.filter(
+            (other) =>
+              other.class !== "gate" && !isCanary(other) && canRun(other, host),
+          )
+        : [],
+  };
 }
 
 export function pick(
