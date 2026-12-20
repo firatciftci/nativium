@@ -1,6 +1,7 @@
 import { chmodSync, mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import {
@@ -81,6 +82,36 @@ async function reopenedOnItsPort(
   return { standby: refused, exit, log: log() };
 }
 
+function jobOf(
+  root: string,
+): { state: string; worker: string | null } | undefined {
+  const db = new DatabaseSync(path.join(root, "state", "ledger.db"));
+  const row = db.prepare("SELECT state, worker FROM jobs WHERE id = 1").get();
+  db.close();
+  return row as { state: string; worker: string | null } | undefined;
+}
+
+async function handedToDeadWorker(
+  plant: string,
+): Promise<{ state: string; worker: string | null } | undefined> {
+  const scheduler = await cluster(plant, { scale: 1 });
+  const worker = await scheduler.worker("w1");
+  worker.kill("SIGKILL");
+  await within(
+    new Promise((resolve) => {
+      worker.on("exit", resolve);
+    }),
+    5000,
+  );
+  const run = scheduler.run(["--wait", "30", "--", "true"]);
+  await didHappen(() => jobOf(scheduler.root) != null, 5000);
+  await delay(1000);
+  const job = jobOf(scheduler.root);
+  run.child.kill("SIGKILL");
+  scheduler.stop();
+  return job;
+}
+
 describe("the scheduler", () => {
   it("keeps the socket it answered on while its ledger couldn't open and serves on it once the ledger opens, so no other process can take the port in between, and the control that closes the standby socket first loses the port to a process that grabs it in the gap", async ({
     expect,
@@ -96,6 +127,17 @@ describe("the scheduler", () => {
     expect(kept.exit).toBe(0);
     expect(planted.log).toContain("EADDRINUSE");
     expect(planted.exit).not.toBe(0);
+  }, 60_000);
+
+  it("keeps a job queued when the worker whose long poll is still open was killed, so no job goes to a poll nobody reads and sits as running on a dead worker, as a deploy canary did under load, and the control that dispatches into the closed poll hands it to that worker", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      handedToDeadWorker(""),
+      handedToDeadWorker("dispatch-to-closed-poll"),
+    ]);
+    expect(kept).toEqual({ state: "queued", worker: null });
+    expect(planted?.worker).toBe("w1");
   }, 60_000);
 
   it("stops a job once its worker has lost the coordinator for longer than the job's client waits, and the control without that bound leaves it running", async ({

@@ -947,6 +947,54 @@ function refusalOf(worker: Worker): string | null {
   return refusal;
 }
 
+function isClosed(response: ServerResponse): boolean {
+  return response.destroyed || response.socket?.destroyed !== false;
+}
+
+async function answer(
+  worker: Worker,
+  listed: Map<number, number>,
+  {
+    current,
+    isFirst,
+    accepting,
+  }: {
+    current: { isSuperseded: boolean };
+    isFirst: boolean;
+    accepting: boolean;
+  },
+  response: ServerResponse,
+): Promise<void> {
+  const deadline = worker.seen + HEARTBEAT;
+  for (;;) {
+    if (isClosed(response) && !isPlanted("dispatch-to-closed-poll")) {
+      if (polls.get(worker.name) === current) polls.delete(worker.name);
+      return;
+    }
+    const stop = stale(worker, listed);
+    const isStopping = stop.some(
+      ({ id }) =>
+        isPlanted("unbounded-release") || ledger.job(id)?.preempted == null,
+    );
+    const run =
+      !isStopping && accepting && !current.isSuperseded
+        ? timed(`dispatch on ${worker.name}`, () => dispatch(worker))
+        : [];
+    if (
+      isFirst ||
+      stop.length > 0 ||
+      run.length > 0 ||
+      current.isSuperseded ||
+      Date.now() >= deadline
+    ) {
+      if (polls.get(worker.name) === current) polls.delete(worker.name);
+      send(response, 200, { stop, run, reclaim: reclaimOf(worker) });
+      return;
+    }
+    await changeOrTimeout(deadline - Date.now());
+  }
+}
+
 async function poll(body: Poll, response: ServerResponse): Promise<void> {
   const {
     running,
@@ -997,30 +1045,7 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
   }
   renew(worker, listed);
   released(worker, listed);
-  const deadline = worker.seen + HEARTBEAT;
-  for (;;) {
-    const stop = stale(worker, listed);
-    const isStopping = stop.some(
-      ({ id }) =>
-        isPlanted("unbounded-release") || ledger.job(id)?.preempted == null,
-    );
-    const run =
-      !isStopping && accepting && !current.isSuperseded
-        ? timed(`dispatch on ${worker.name}`, () => dispatch(worker))
-        : [];
-    if (
-      isFirst ||
-      stop.length > 0 ||
-      run.length > 0 ||
-      current.isSuperseded ||
-      Date.now() >= deadline
-    ) {
-      if (polls.get(body.name) === current) polls.delete(body.name);
-      send(response, 200, { stop, run, reclaim: reclaimOf(worker) });
-      return;
-    }
-    await changeOrTimeout(deadline - Date.now());
-  }
+  await answer(worker, listed, { current, isFirst, accepting }, response);
 }
 
 function hasDiverged(

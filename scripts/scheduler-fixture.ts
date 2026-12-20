@@ -593,7 +593,7 @@ export async function cluster(
       return execFileSync(
         process.execPath,
         [path.join(scripts, "cli.ts"), "status"],
-        { cwd: root, env, encoding: "utf8" },
+        { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       );
     },
     stop(): void {
