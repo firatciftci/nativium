@@ -3,6 +3,11 @@
   reason: The simulator tests in scripts/heavy.test.ts run only on macOS, where simctl exists. They skip nothing on the Macs that run pnpm fast.
   track: release
 
+- file: scripts/test-store-concurrency.test.ts
+  match: runIf(process.platform === "linux")
+  kind: environment guard
+  reason: The control that lists the store folder without the latest pointer misses a result only on Linux, where a folder listing beside a rename-over can leave out the renamed entry. macOS lists it every time, so there the control would prove nothing. The linux fast part runs it.
+  track: speed
 - file: packages/cli/test/frameworks/vm.ts
   match: "(hasVm ? it : it.skip)"
   kind: skip

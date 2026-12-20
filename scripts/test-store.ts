@@ -26,6 +26,7 @@ export type Stored = {
 
 const VERSION = 4;
 const KEPT = 16;
+const LATEST = "latest";
 const REQUIRED = ["env:platform", "env:declared", "read:pnpm-lock.yaml"];
 export const GLOBAL = [
   "env:platform",
@@ -229,6 +230,25 @@ export function openStore(
     }
     return found.toSorted((left, right) => right.at - left.at);
   };
+  const latestOf = (file: string): string | undefined => {
+    try {
+      return readFileSync(path.join(folderOf(directory, file), LATEST), "utf8");
+    } catch {
+      return undefined;
+    }
+  };
+  const isHit = (file: string, name: string, stored: Stored): boolean => {
+    if (
+      !isComplete(file, stored.keys) ||
+      `${combined(file, stored.keys)}.json` !== name
+    )
+      return false;
+    const now = new Date();
+    try {
+      utimesSync(path.join(folderOf(directory, file), name), now, now);
+    } catch {}
+    return true;
+  };
   const read = (file: string, name: string): Stored | undefined => {
     try {
       const stored = JSON.parse(
@@ -247,22 +267,18 @@ export function openStore(
       ms?: number | undefined;
       misses: Array<Array<string>>;
     } {
+      const latest = latestOf(file);
+      const pointed = latest == null ? undefined : read(file, latest);
+      if (latest != null && pointed != null && isHit(file, latest, pointed))
+        return { hit: pointed, ms: pointed.ms, misses: [] };
       let ms: number | undefined;
       const misses: Array<Array<string>> = [];
       for (const { name } of entries(file)) {
         const stored = read(file, name);
         if (stored == null) continue;
         ms ??= stored.ms;
-        if (
-          isComplete(file, stored.keys) &&
-          `${combined(file, stored.keys)}.json` === name
-        ) {
-          const now = new Date();
-          try {
-            utimesSync(path.join(folderOf(directory, file), name), now, now);
-          } catch {}
+        if (isHit(file, name, stored))
           return { hit: stored, ms: stored.ms, misses };
-        }
         misses.push(
           Object.entries(stored.prints ?? {})
             .filter(([key, value]) => fingerprint(key) !== value)
@@ -276,21 +292,20 @@ export function openStore(
       const folder = folderOf(directory, file);
       mkdirSync(folder, { recursive: true });
       const sorted = [...new Set(keys)].toSorted(byName);
-      const temporary = path.join(
-        folder,
-        `.${process.pid}-${randomUUID()}.tmp`,
-      );
+      const temporary = () =>
+        path.join(folder, `.${process.pid}-${randomUUID()}.tmp`);
       const prints = Object.fromEntries(
         sorted.map((key) => [key, fingerprint(key)]),
       );
-      writeFileSync(
-        temporary,
-        JSON.stringify({ file, keys: sorted, prints, ms }),
-      );
-      renameSync(
-        temporary,
-        path.join(folder, `${combined(file, sorted)}.json`),
-      );
+      const name = `${combined(file, sorted)}.json`;
+      for (const [target, text] of [
+        [name, JSON.stringify({ file, keys: sorted, prints, ms })],
+        [LATEST, name],
+      ] as const) {
+        const written = temporary();
+        writeFileSync(written, text);
+        renameSync(written, path.join(folder, target));
+      }
       for (const { name } of entries(file).slice(KEPT))
         rmSync(path.join(folder, name), { force: true });
       return true;
