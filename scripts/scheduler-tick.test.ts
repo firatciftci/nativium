@@ -9,9 +9,11 @@ const here = path.join(import.meta.dirname, "scheduler");
 
 const JOBS = 15_000;
 
-function tickMs(plant: string): number {
+type Read = { sql: string; plan: Array<string> };
+
+function tickReads(plant: string): { ms: number; reads: Array<Read> } {
   const state = mkdtempSync(path.join(os.tmpdir(), "scheduler-tick-"));
-  const code = `
+  const code = String.raw`
     const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
     const ledger = new Ledger(${JSON.stringify(state)});
     const now = Date.now();
@@ -36,6 +38,12 @@ function tickMs(plant: string): number {
     worker.run("karger", "karger", JSON.stringify({ os: "darwin" }), 4, 20000, JSON.stringify([{ "fast mac": 9000 }, { hosts: 4000 }]), now);
     worker.run("muktedir", "muktedir", JSON.stringify({ os: "linux" }), 3, 19500, JSON.stringify([{ "fast linux": 12000 }]), now);
     worker.run("serok-gate", "serok", JSON.stringify({ os: "darwin", role: "gate" }), 1, 24576, JSON.stringify([{ "gate batch": 300 }]), now);
+    const seen = new Set();
+    const prepare = ledger.db.prepare.bind(ledger.db);
+    ledger.db.prepare = (sql) => {
+      seen.add(sql);
+      return prepare(sql);
+    };
     const runs = [];
     for (let round = 0; round < 5; round++) {
       const started = performance.now();
@@ -44,22 +52,80 @@ function tickMs(plant: string): number {
       ledger.live();
       runs.push(performance.now() - started);
     }
-    process.stdout.write(String(Math.min(...runs)));`;
-  return Number(
+    ledger.db.prepare = prepare;
+    const reads = [...seen]
+      .filter((sql) => /\bjobs\b/.test(sql))
+      .map((sql) => ({ sql, plan: prepare("EXPLAIN QUERY PLAN " + sql).all().map(({ detail }) => detail) }));
+    process.stdout.write(JSON.stringify({ ms: Math.min(...runs), reads }));`;
+  return JSON.parse(
     execFileSync(process.execPath, ["--input-type=module", "-e", code], {
       encoding: "utf8",
       env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
     }),
-  );
+  ) as { ms: number; reads: Array<Read> };
+}
+
+function faults(reads: Array<Read>): Array<string> {
+  const found: Array<string> = [];
+  for (const { sql, plan } of reads) {
+    if (plan.includes("SCAN jobs"))
+      found.push(`scans every row of jobs: ${sql}`);
+    if (sql.includes("state != 'done'")) continue;
+    if (!/\bLIMIT\b/.test(sql))
+      found.push(`reads history without a LIMIT: ${sql}`);
+    if (plan.some((step) => step.startsWith("USE TEMP B-TREE FOR ORDER BY")))
+      found.push(
+        `sorts history outside its index, so its LIMIT can't stop the read: ${sql}`,
+      );
+  }
+  return found;
+}
+
+function migratedIndexes(): { indexes: Array<string>; plan: Array<string> } {
+  const state = mkdtempSync(path.join(os.tmpdir(), "scheduler-tick-"));
+  const code = `
+    const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const old = new Ledger(${JSON.stringify(state)});
+    old.db.exec("DROP INDEX done_kind; DROP INDEX by_worker; DROP INDEX done_plan; ALTER TABLE jobs DROP COLUMN plan; ALTER TABLE jobs DROP COLUMN killed; ALTER TABLE jobs DROP COLUMN queued; PRAGMA user_version = 10");
+    old.db.close();
+    const ledger = new Ledger(${JSON.stringify(state)});
+    const seen = [];
+    const prepare = ledger.db.prepare.bind(ledger.db);
+    ledger.db.prepare = (sql) => {
+      seen.push(sql);
+      return prepare(sql);
+    };
+    ledger.planOf("fast mac");
+    ledger.db.prepare = prepare;
+    const indexes = prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'jobs' AND sql IS NOT NULL ORDER BY name").all().map(({ name }) => name);
+    const plan = prepare("EXPLAIN QUERY PLAN " + seen[0]).all().map(({ detail }) => detail);
+    process.stdout.write(JSON.stringify({ indexes, plan }));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+    }),
+  ) as { indexes: Array<string>; plan: Array<string> };
 }
 
 describe("the coordinator's tick", () => {
-  it("reads the ledger in well under 100 ms on a ledger ten times today's size, since its history queries go through indexes and stop at their limits, and the control without the indexes scans every row and goes past the bound", ({
+  it("migrates a schema 10 ledger, which has no plan column and none of the history indexes, into one whose plan lookups read through done_plan, since the indexes are built after the migration adds the columns they name", ({
     expect,
   }) => {
-    const kept = tickMs("");
-    const planted = tickMs("unindexed");
-    expect(kept).toBeLessThan(50);
-    expect(planted).toBeGreaterThan(50);
+    const { indexes, plan } = migratedIndexes();
+    expect(indexes).toEqual(["by_worker", "done_kind", "done_plan", "live"]);
+    expect(plan).toEqual([expect.stringMatching(/USING INDEX done_plan/)]);
+  }, 60_000);
+
+  it("reads the ledger on a ledger ten times today's size through indexes alone, every history query stopping at its LIMIT in index order, with a generous wall-clock backstop, and the control without the indexes scans every row", ({
+    expect,
+  }) => {
+    const kept = tickReads("");
+    const planted = tickReads("unindexed");
+    expect(kept.reads.length).toBeGreaterThanOrEqual(5);
+    expect(faults(kept.reads)).toEqual([]);
+    expect(kept.ms).toBeLessThan(1000);
+    expect(faults(planted.reads)).toContainEqual(
+      expect.stringMatching(/^scans every row of jobs: /),
+    );
   }, 120_000);
 });

@@ -303,8 +303,8 @@ export class Ledger {
       CREATE INDEX IF NOT EXISTS live ON jobs (state) WHERE state != 'done';
       ${
         isPlanted("unindexed")
-          ? "DROP INDEX IF EXISTS done_kind; DROP INDEX IF EXISTS by_worker;"
-          : "CREATE INDEX IF NOT EXISTS done_kind ON jobs (json_extract(spec, '$.class'), json_extract(spec, '$.label'), id) WHERE state = 'done'; CREATE INDEX IF NOT EXISTS by_worker ON jobs (worker, id);"
+          ? "DROP INDEX IF EXISTS done_kind; DROP INDEX IF EXISTS by_worker; DROP INDEX IF EXISTS done_plan;"
+          : "CREATE INDEX IF NOT EXISTS done_kind ON jobs (json_extract(spec, '$.class'), json_extract(spec, '$.label'), id) WHERE state = 'done'; CREATE INDEX IF NOT EXISTS by_worker ON jobs (worker, id); CREATE INDEX IF NOT EXISTS done_plan ON jobs (json_extract(spec, '$.label'), id) WHERE state = 'done' AND plan IS NOT NULL;"
       }
       CREATE TABLE IF NOT EXISTS workers (
         name TEXT PRIMARY KEY,
@@ -509,7 +509,9 @@ export class Ledger {
     const durations = new Map<string, number | null>();
     const plans = new Map<string, Array<number> | null>();
     return this.db
-      .prepare("SELECT * FROM jobs WHERE state != 'done' ORDER BY id")
+      .prepare(
+        "SELECT * FROM jobs INDEXED BY live WHERE state != 'done' ORDER BY id",
+      )
       .all()
       .map((row) => {
         const job = toJob(row as Row);
