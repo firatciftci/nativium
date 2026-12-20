@@ -39,6 +39,7 @@ import {
   isProtected,
   keptRefusal,
   Ledger,
+  lenderFor,
   pick,
   reclaimTarget,
   reservedOn,
@@ -734,9 +735,10 @@ function dispatch(worker: Worker): Array<Dispatched> {
     now,
   );
   if (job == null || !isReconciled()) return [];
-  const memory = grantOf(job, lender, running, reservedOn(queued, lender, now));
-  const under = admitted(job, lender) - memory;
-  const given = workersFor(job, lender, memory);
+  const host = lenderFor(job, lender, queued);
+  const memory = grantOf(job, host, running, reservedOn(queued, host, now));
+  const under = admitted(job, host) - memory;
+  const given = workersFor(job, host, memory);
   ledger.assign(job.id, worker.name, now, memory, given);
   workerSeen.set(job.id, performance.now());
   nextReport.delete(job.id);
@@ -746,7 +748,7 @@ function dispatch(worker: Worker): Array<Dispatched> {
     job.id,
     `started on ${worker.host} (attempt ${assigned.attempt}, ${memory} MB${under > 0 ? `, started ${under} MB under its estimate beside fast jobs` : ""}${given == null ? "" : `, ${given} workers`}${waitSplit(job, now)})`,
   );
-  return [{ ...assigned, memory, fit: fitOfPart(lender, job.label) }];
+  return [{ ...assigned, memory, fit: fitOfPart(host, job.label) }];
 }
 
 function renew(worker: Worker, listed: Map<number, number>): void {

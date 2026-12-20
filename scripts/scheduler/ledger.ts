@@ -1977,6 +1977,23 @@ function canPassReserved(
   );
 }
 
+export function lenderFor(
+  job: Job,
+  worker: Worker,
+  queued: Array<Job>,
+): Worker {
+  if (!worker.lends || isPlanted("borrow-ahead-of-barred")) return worker;
+  const isBehindBarred = queued.some(
+    (other) =>
+      other.id !== job.id &&
+      other.class !== "gate" &&
+      other.preempted != null &&
+      other.submitted < job.submitted &&
+      canRun(other, worker),
+  );
+  return isBehindBarred ? { ...worker, lends: false } : worker;
+}
+
 export function pick(
   queued: Array<Job>,
   worker: Worker,
@@ -1993,7 +2010,7 @@ export function pick(
         (job) =>
           (job.id === reserved.id ||
             canPassReserved(job, reserved, worker, running, now)) &&
-          blocker(job, worker, running, now) == null,
+          blocker(job, lenderFor(job, worker, queued), running, now) == null,
       ) ?? null
     );
   let head: Job | null = null;
@@ -2002,7 +2019,8 @@ export function pick(
       head == null ? true : isPassable(job, head, worker, running, now);
     if (passable == null) return null;
     if (!passable) continue;
-    if (blocker(job, worker, running, now) == null) return job;
+    if (blocker(job, lenderFor(job, worker, queued), running, now) == null)
+      return job;
     head ??= job;
   }
   return null;
@@ -2095,8 +2113,9 @@ export function explain(
       );
       continue;
     }
+    const queued = live.filter((other) => other.state === "queued");
     reasons.push(
-      blocker(job, worker, running, now) ??
+      blocker(job, lenderFor(job, worker, queued), running, now) ??
         queuedReason(job, worker, live, running, now),
     );
   }
