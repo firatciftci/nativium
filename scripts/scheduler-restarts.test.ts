@@ -83,6 +83,7 @@ async function survivesCoordinatorDowntime(
 
 async function survivesCoordinatorPause(
   plant: string,
+  isStopped = true,
 ): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
@@ -93,7 +94,7 @@ async function survivesCoordinatorPause(
     `echo started; sleep ${TTL / 1000 + 3}; echo finished`,
   ]);
   await didHappen(() => run.output().includes("started\n"));
-  await scheduler.pause(TTL + 1000);
+  if (isStopped) await scheduler.pause(TTL + 1000);
   const exit = await run.done;
   run.child.kill("SIGKILL");
   scheduler.stop();
@@ -145,23 +146,29 @@ describe("the scheduler", () => {
     );
   }, 90_000);
 
-  it("keeps a running job through a coordinator paused past a lease, running it once, and the control that judges leases by the paused clock lapses a lease and breaks that single run", async ({
+  it("keeps a running job through a coordinator paused past a lease, between ticks or inside one between its stall check and its lease checks, running it once, and the controls that judge leases by the paused clock and that leave the open tick's gap out lapse a lease and break that single run", async ({
     expect,
   }) => {
-    const [kept, planted] = await Promise.all([
+    const [kept, planted, inTick, inTickJudged] = await Promise.all([
       survivesCoordinatorPause(""),
       survivesCoordinatorPause("no-pause-grace"),
+      survivesCoordinatorPause("pause-in-tick", false),
+      survivesCoordinatorPause("pause-in-tick,no-tick-gap", false),
     ]);
-    expect(kept.exit, kept.output).toBe(0);
-    expect(kept.output.split("started\n")).toHaveLength(2);
-    expect(kept.output).toContain("finished");
     const lapsed =
       /the worker's lease expired|its client's link to the coordinator was lost/;
-    expect(kept.output).not.toMatch(lapsed);
-    expect(planted.output).toMatch(lapsed);
-    expect(
-      planted.exit !== 0 || planted.output.split("started\n").length > 2,
-      planted.output,
-    ).toBe(true);
+    for (const survived of [kept, inTick]) {
+      expect(survived.exit, survived.output).toBe(0);
+      expect(survived.output.split("started\n")).toHaveLength(2);
+      expect(survived.output).toContain("finished");
+      expect(survived.output).not.toMatch(lapsed);
+    }
+    for (const broken of [planted, inTickJudged]) {
+      expect(broken.output).toMatch(lapsed);
+      expect(
+        broken.exit !== 0 || broken.output.split("started\n").length > 2,
+        broken.output,
+      ).toBe(true);
+    }
   }, 90_000);
 });

@@ -376,8 +376,15 @@ function noteStall(ticked: number): void {
 function served(elapsed: number): number {
   const now = performance.now();
   const since = now - elapsed;
+  const isOpen =
+    now - clock.ticked > TICK &&
+    !isPlanted("no-tick-gap") &&
+    !isPlanted("no-pause-grace");
   let stalled = 0;
-  for (const { start, end } of stalls)
+  const paused = isOpen
+    ? [...stalls, { start: clock.ticked, end: now }]
+    : stalls;
+  for (const { start, end } of paused)
     stalled += Math.max(0, Math.min(end, now) - Math.max(start, since));
   return elapsed - stalled;
 }
@@ -572,10 +579,29 @@ function queueGates(live: Array<Job>, now: number): void {
   signal();
 }
 
+const tickPause = { isDone: false };
+
+function pauseInTick(): void {
+  if (
+    !isPlanted("pause-in-tick") ||
+    tickPause.isDone ||
+    ledger.live().every(({ state }) => state !== "running")
+  )
+    return;
+  tickPause.isDone = true;
+  Atomics.wait(
+    new Int32Array(new SharedArrayBuffer(4)),
+    0,
+    0,
+    WORKER_TTL + seconds(20),
+  );
+}
+
 function tick(): void {
   const now = Date.now();
   const ticked = performance.now();
   noteStall(ticked);
+  pauseInTick();
   const workers = ledger.workers();
   queueGates(ledger.live(), now);
   const live = ledger.live();
