@@ -10,6 +10,7 @@ import { expect, inject, it } from "vitest";
 import type { DateFormats, DateLocale } from "#date-locale";
 import { dateLocale, EN_US_LOCALE } from "#date-locale";
 import { chooserLabel } from "#temporal";
+import { chromiumTmp } from "./fixtures/chromium-tmp.ts";
 
 const { context: PHONE, args: PHONE_ARGS, meta: PHONE_META } = inject("phone");
 
@@ -104,12 +105,14 @@ async function launch(
   ];
   if (process.platform === "darwin")
     args.push("-AppleLanguages", `(${language})`);
+  const tmp = chromiumTmp(process.env);
   const child = spawn(chromium.executablePath(), args, {
     stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, LANGUAGE: language.replace("-", "_") },
+    env: { ...tmp.env, LANGUAGE: language.replace("-", "_") },
   });
   const exited = new Promise<void>((resolve) => {
     child.once("exit", () => {
+      tmp.remove();
       resolve();
     });
   });

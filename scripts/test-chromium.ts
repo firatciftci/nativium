@@ -8,6 +8,7 @@ import process from "node:process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { chromiumTmp } from "#core-test/fixtures/chromium-tmp";
 import { phone, PHONE_ARGS, PHONE_META } from "#oracle/phone";
 
 if (import.meta.main) {
@@ -24,10 +25,11 @@ if (import.meta.main) {
 type Served = { endpoint: Promise<string>; close: () => Promise<void> };
 
 function serve(options: LaunchOptions): Served {
+  const tmp = chromiumTmp(process.env);
   const server = spawn(
     process.execPath,
     [fileURLToPath(import.meta.url), JSON.stringify(options)],
-    { stdio: ["pipe", "pipe", "pipe"] },
+    { stdio: ["pipe", "pipe", "pipe"], env: tmp.env },
   );
   const said: Array<string> = [];
   server.stderr.on("data", (chunk: Buffer) => {
@@ -35,7 +37,10 @@ function serve(options: LaunchOptions): Served {
     said.push(chunk.toString("utf8"));
   });
   const exited = new Promise<number | null>((resolve) => {
-    server.once("exit", resolve);
+    server.once("exit", (code) => {
+      tmp.remove();
+      resolve(code);
+    });
   });
   const endpoint = (async () => {
     const lines: Array<unknown> = await Promise.race([
