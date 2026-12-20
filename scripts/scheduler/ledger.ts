@@ -32,6 +32,8 @@ const MIGRATIONS: Record<number, string> = {
   9: "ALTER TABLE jobs ADD COLUMN disk INTEGER; ALTER TABLE jobs ADD COLUMN used INTEGER; ALTER TABLE workers ADD COLUMN free INTEGER; ALTER TABLE workers ADD COLUMN total INTEGER; CREATE TABLE IF NOT EXISTS reclaims (worker TEXT NOT NULL, checkout TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (worker, checkout, at));",
 };
 const OVERSIZED_LIMIT = 300;
+const TAIL_DAYS = 7;
+const GATE_SAMPLES = 10;
 const MEASURED_RUNS = 5;
 export const DISK_MARGIN = 10_000;
 export const DISK_FOOTPRINT = 8000;
@@ -611,12 +613,14 @@ export class Ledger {
       );
   }
 
-  planOf(label: string): Array<number> | null {
+  planOf(label: string, klass?: Class): Array<number> | null {
     const row = this.db
       .prepare(
-        "SELECT plan FROM jobs WHERE state = 'done' AND plan IS NOT NULL AND json_extract(spec, '$.label') = ? ORDER BY id DESC LIMIT 1",
+        `SELECT plan FROM jobs WHERE state = 'done' AND plan IS NOT NULL AND json_extract(spec, '$.label') = ?${klass == null ? "" : " AND json_extract(spec, '$.class') = ?"} ORDER BY id DESC LIMIT 1`,
       )
-      .get(label) as { plan: string } | undefined;
+      .get(...(klass == null ? [label] : [label, klass])) as
+      | { plan: string }
+      | undefined;
     return row == null ? null : (JSON.parse(row.plan) as Array<number>);
   }
 
@@ -726,12 +730,15 @@ export class Ledger {
     requests: Map<string, number>;
     peaks: Map<string, Array<number>>;
     points: Map<string, Array<Point>>;
+    recent: Map<string, Array<Point>>;
+    gatePoints: Map<string, Array<Point>>;
+    gateRecent: Map<string, Array<Point>>;
     kills: Map<string, Point>;
     asked: Map<string, number>;
   } {
     const rows = this.db
       .prepare(
-        `SELECT id, json_extract(spec, '$.class') AS class, json_extract(spec, '$.label') AS label, json_extract(spec, '$.memory') AS memory, json_extract(spec, '$.workers') AS asked, state, peak, killed, ${isPlanted("fit-given") ? "given" : "COALESCE(used, given)"} AS given FROM jobs WHERE worker = ? AND json_extract(spec, '$.class') IN ('gate', 'fast') AND json_extract(spec, '$.label') NOT LIKE 'rerun%' ORDER BY id DESC LIMIT 2000`,
+        `SELECT id, json_extract(spec, '$.class') AS class, json_extract(spec, '$.label') AS label, json_extract(spec, '$.memory') AS memory, json_extract(spec, '$.workers') AS asked, state, peak, killed, ended, ${isPlanted("fit-given") ? "given" : "COALESCE(used, given)"} AS given FROM jobs WHERE worker = ? AND json_extract(spec, '$.class') IN ('gate', 'fast') AND json_extract(spec, '$.label') NOT LIKE 'rerun%' ORDER BY id DESC LIMIT 2000`,
       )
       .all(name) as Array<{
       id: number;
@@ -742,6 +749,7 @@ export class Ledger {
       state: State;
       peak: number;
       killed: number | null;
+      ended: number | null;
       given: number | null;
     }>;
     const isPooled = isPlanted("any-request");
@@ -794,7 +802,16 @@ export class Ledger {
         reserve: 0,
         reserveSource: "planted off",
       };
-    const { requests, peaks, points, kills, asked } = this.samples(name);
+    const {
+      requests,
+      peaks,
+      points,
+      recent,
+      gatePoints,
+      gateRecent,
+      kills,
+      asked,
+    } = this.samples(name);
     const estimates: Record<string, number> = {};
     const floors: Record<string, number> = {};
     const fits: Record<string, Fit> = {};
@@ -807,16 +824,31 @@ export class Ledger {
       ...groups.flat(),
     ]);
     for (const label of labels) {
-      const fit = fitOf(points.get(label) ?? [], kills.get(label) ?? null);
+      const fit = fitOf(
+        points.get(label) ?? [],
+        recent.get(label) ?? [],
+        kills.get(label) ?? null,
+      );
       if (fit != null) fits[label] = fit;
+      const gated = gatePoints.get(label) ?? [];
+      const gateFit =
+        gated.length < GATE_SAMPLES || isPlanted("pooled-gate-tail")
+          ? null
+          : fitOf(gated, gateRecent.get(label) ?? [], kills.get(label) ?? null);
+      const sized = gateFit ?? fit;
       const found =
-        fit == null
+        sized == null
           ? estimateOf(label, peaks.get(label) ?? [], {
               seed: seeds[label],
               request: requests.get(label),
               capacity,
             })
-          : fittedOf(label, fit, { capacity, asked: asked.get(label) });
+          : fittedOf(label, sized, {
+              capacity,
+              asked: asked.get(label),
+              critical: criticalOf(this.planOf(label, "gate")),
+              isGate: gateFit != null,
+            });
       if (found == null) continue;
       estimates[label] = found.estimate;
       if (found.peak != null) floors[label] = found.peak;
@@ -1306,14 +1338,22 @@ function pointsOf(
     state: State;
     peak: number;
     killed: number | null;
+    ended: number | null;
     given: number | null;
   }>,
 ): {
   points: Map<string, Array<Point>>;
+  recent: Map<string, Array<Point>>;
+  gatePoints: Map<string, Array<Point>>;
+  gateRecent: Map<string, Array<Point>>;
   kills: Map<string, Point>;
   asked: Map<string, number>;
 } {
+  const since = Date.now() - TAIL_DAYS * 86_400_000;
   const points = new Map<string, Array<Point>>();
+  const recent = new Map<string, Array<Point>>();
+  const gatePoints = new Map<string, Array<Point>>();
+  const gateRecent = new Map<string, Array<Point>>();
   const kills = new Map<string, Point>();
   const asked = new Map<string, number>();
   for (const {
@@ -1324,6 +1364,7 @@ function pointsOf(
     state,
     peak,
     killed,
+    ended,
     given,
   } of rows) {
     const part = partOf(label);
@@ -1331,12 +1372,36 @@ function pointsOf(
       asked.set(part, wanted);
     const fitted = points.get(part) ?? [];
     points.set(part, fitted);
-    if (given == null || state !== "done" || peak <= 0 || fitted.length >= 20)
-      continue;
-    fitted.push({ id, workers: given, peak });
-    if (killed === 1) heaviest(kills, part, { id, workers: given, peak });
+    if (given == null || state !== "done" || peak <= 0) continue;
+    const point = { id, workers: given, peak };
+    const isRecent = (ended ?? 0) >= since;
+    if (isRecent) appended(recent, part, point);
+    if (klass === "gate")
+      sampled(gatePoints, gateRecent, part, point, isRecent);
+    if (fitted.length >= 20) continue;
+    fitted.push(point);
+    if (killed === 1) heaviest(kills, part, point);
   }
-  return { points, kills, asked };
+  return { points, recent, gatePoints, gateRecent, kills, asked };
+}
+
+function appended(
+  points: Map<string, Array<Point>>,
+  part: string,
+  point: Point,
+): void {
+  points.set(part, [...(points.get(part) ?? []), point]);
+}
+
+function sampled(
+  points: Map<string, Array<Point>>,
+  recent: Map<string, Array<Point>>,
+  part: string,
+  point: Point,
+  isRecent: boolean,
+): void {
+  if (isRecent) appended(recent, part, point);
+  if ((points.get(part)?.length ?? 0) < 20) appended(points, part, point);
 }
 
 function heaviest(kills: Map<string, Point>, part: string, point: Point): void {
@@ -1344,18 +1409,43 @@ function heaviest(kills: Map<string, Point>, part: string, point: Point): void {
   if (kill == null || point.peak > kill.peak) kills.set(part, point);
 }
 
-function fitOf(points: Array<Point>, killed: Point | null): Fit | null {
+function fitOf(
+  points: Array<Point>,
+  recent: Array<Point>,
+  killed: Point | null,
+): Fit | null {
   const widths = new Set(points.map(({ workers }) => workers));
   if (points.length < MEASURED_RUNS || isPlanted("pooled-max")) return null;
-  const widest = Math.max(...widths);
-  const known = { widest, count: points.length, widths: widths.size, killed };
-  if (widths.size < 2) {
-    if (isPlanted("fit-extrapolates")) return null;
-    let cost = 0;
-    for (const { workers, peak } of points)
-      cost = Math.max(cost, peak / workers);
-    return { base: 0, cost, tail: 0, tailJob: null, ...known };
+  if (widths.size < 2 && isPlanted("fit-extrapolates")) return null;
+  const { base, cost } = widths.size < 2 ? steepest(points) : lineOf(points);
+  let tail = 0;
+  let tailJob: number | null = null;
+  const sampled = isPlanted("pooled-20") ? points : [...points, ...recent];
+  for (const { id, workers, peak } of sampled) {
+    const above = peak - (base + cost * workers);
+    if (above <= tail) continue;
+    tail = above;
+    tailJob = id;
   }
+  return {
+    base,
+    cost,
+    tail,
+    tailJob,
+    widest: Math.max(...widths),
+    count: points.length,
+    widths: widths.size,
+    killed,
+  };
+}
+
+function steepest(points: Array<Point>): { base: number; cost: number } {
+  let cost = 0;
+  for (const { workers, peak } of points) cost = Math.max(cost, peak / workers);
+  return { base: 0, cost };
+}
+
+function lineOf(points: Array<Point>): { base: number; cost: number } {
   let workerSum = 0;
   let peakSum = 0;
   for (const { workers, peak } of points) {
@@ -1371,16 +1461,7 @@ function fitOf(points: Array<Point>, killed: Point | null): Fit | null {
     covariance += (workers - workerMean) * (peak - peakMean);
   }
   const cost = Math.max(0, covariance / spread);
-  const base = peakMean - cost * workerMean;
-  let tail = 0;
-  let tailJob: number | null = null;
-  for (const { id, workers, peak } of points) {
-    const above = peak - (base + cost * workers);
-    if (above <= tail) continue;
-    tail = above;
-    tailJob = id;
-  }
-  return { base, cost, tail, tailJob, ...known };
+  return { base: peakMean - cost * workerMean, cost };
 }
 
 function margined(fit: Fit): { base: number; cost: number } {
@@ -1456,19 +1537,39 @@ export function workersFor(
   return 1;
 }
 
+function criticalOf(plan: Array<number> | null): number | null {
+  if (plan == null || plan.length === 0 || isPlanted("reserve-at-widest"))
+    return null;
+  let sum = 0;
+  for (const ms of plan) sum += ms;
+  const longest = Math.max(...plan);
+  return longest > 0 ? Math.max(1, Math.ceil(sum / longest)) : null;
+}
+
 function fittedOf(
   label: string,
   fit: Fit,
-  { capacity, asked }: { capacity: number; asked: number | undefined },
+  {
+    capacity,
+    asked,
+    critical,
+    isGate,
+  }: {
+    capacity: number;
+    asked: number | undefined;
+    critical: number | null;
+    isGate: boolean;
+  },
 ): { estimate: number; peak: number; source: string } {
+  const wanted = Math.min(asked ?? fit.widest, critical ?? fit.widest);
   const planned = isPlanted("estimate-at-widest")
     ? fit.widest
-    : widestOf(fit, asked ?? fit.widest);
+    : widestOf(fit, wanted);
   const estimate = Math.min(capacity, need(fit, planned));
   return {
     estimate,
     peak: Math.round(estimate / 1.1),
-    source: `${label} ${estimate} MB, 1.1 × fit base ${Math.round(fit.base)} MB + W × cost ${Math.round(fit.cost)} MB${fit.tail > 0 ? ` + the ${Math.round(fit.tail)} MB job ${fit.tailJob}, its highest sample, sits above that line` : ""} at W = ${planned}, from ${fit.count} samples up to W = ${fit.widest}${fit.widths < 2 ? ", all at one W, so its cost is the largest peak per worker" : ""}${fit.killed == null ? "" : `, above the ${fit.killed.peak} MB peak of a job killed at W = ${fit.killed.workers}`}`,
+    source: `${label} ${estimate} MB, 1.1 × fit base ${Math.round(fit.base)} MB + W × cost ${Math.round(fit.cost)} MB${fit.tail > 0 ? ` + the ${Math.round(fit.tail)} MB job ${fit.tailJob}, the highest of its last 7 days, sits above that line` : ""} at W = ${planned}${critical != null && critical <= (asked ?? fit.widest) ? `, the critical path of its last gate plan` : ""}, from ${fit.count} ${isGate ? "gate " : ""}samples up to W = ${fit.widest}${fit.widths < 2 ? ", all at one W, so its cost is the largest peak per worker" : ""}${fit.killed == null ? "" : `, above the ${fit.killed.peak} MB peak of a job killed at W = ${fit.killed.workers}`}`,
   };
 }
 
