@@ -1926,6 +1926,20 @@ function fastBlocker(
     : null;
 }
 
+function canaryBlocker(
+  job: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): string | null {
+  return (
+    deviceBlocker(job, worker, running, now) ??
+    (worker.level < MINIMUM_LEVEL
+      ? `${worker.host}: its memory level is ${worker.level}, below ${MINIMUM_LEVEL}`
+      : null)
+  );
+}
+
 export function blocker(
   job: Job,
   worker: Worker,
@@ -1935,6 +1949,8 @@ export function blocker(
   const name = worker.host;
   if (running.length >= worker.slots)
     return `${name}: all ${worker.slots} slots are taken by ${running.map((other) => describe(other, now)).join(", ")}`;
+  if (isCanary(job) && !isPlanted("canary-data-blockers"))
+    return canaryBlocker(job, worker, running, now);
   const reserved = gateSlotsOf(worker);
   const agents = running.filter((other) => other.class !== "gate");
   if (

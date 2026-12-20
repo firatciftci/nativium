@@ -1,6 +1,8 @@
 import type { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
@@ -53,23 +55,23 @@ async function deployed(
   fault: "worker" | "migration" | "device",
 ): Promise<{ exit: number | null; said: string; hosts: string; ran: boolean }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker(
-    "w1",
-    fault === "device"
-      ? {
-          devices: "sn-android=android:1",
-          env: fakeDevices(scheduler.root).env,
-        }
-      : {},
-  );
+  const w1 = {
+    child: await scheduler.worker(
+      "w1",
+      fault === "device"
+        ? {
+            devices: "sn-android=android:1",
+            env: fakeDevices(scheduler.root).env,
+          }
+        : {},
+    ),
+  };
   if (fault === "migration") await scheduler.run(["--", "true"]).done;
   const dir = path.join(scheduler.root, "hosts");
   mkdirSync(dir);
   for (const name of ["coordinator", "w1"])
     writeFileSync(path.join(dir, name), "old");
   const state = path.join(scheduler.root, "state");
-  const disk = path.join(scheduler.root, "w1-disk");
-  const free = readFileSync(disk, "utf8");
   const deployer = guarded(
     [
       "--input-type=module",
@@ -110,11 +112,11 @@ async function deployed(
       if (fault === "migration") await restarted(() => restoreLedger(state));
     },
     "w1-apply": async () => {
-      if (fault === "worker") writeFileSync(disk, "0 1000000");
+      if (fault === "worker") w1.child.kill("SIGKILL");
       else if (fault === "device") await holdDevice(scheduler);
     },
     "w1-restore": async () => {
-      writeFileSync(disk, free);
+      if (fault === "worker") w1.child = await scheduler.worker("w1");
     },
   };
   const deadline = Date.now() + 120_000;
@@ -143,6 +145,60 @@ async function deployed(
     hosts,
     ran: job.output().includes("ran\n"),
   };
+}
+
+function holder(
+  id: number,
+  isCanary: boolean,
+): {
+  id: number;
+  label: string;
+  worker: string;
+  state: "running";
+  canary: boolean;
+  devices: Array<string>;
+} {
+  return {
+    id,
+    label: `device ${id}`,
+    worker: "w1",
+    state: "running",
+    canary: isCanary,
+    devices: ["sn-android"],
+  };
+}
+
+function canaryHeld(plant: string): Array<string | null> {
+  const code = `
+    const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const now = Date.now();
+    const job = (id, cls, state, memory, extra = {}) => ({
+      id, class: cls, label: cls + " " + id, state, dims: {}, devices: [], checkout: null, commit: null, tree: null, staged: null,
+      toolchain: {}, limit: 1800, memory, declared: memory, command: ["true"], env: {}, nice: 0, wait: 1800,
+      worker: state === "queued" ? null : "w1", attempt: state === "queued" ? 0 : 1, workers: null, fitted: true, skipped: [],
+      submitted: now, started: state === "queued" ? null : now, exit: null, uploaded: 0, size: 0, cpu: 0,
+      granted: state === "queued" ? null : memory, given: null, preempted: null, lost: null, disk: null, ...extra,
+    });
+    const worker = (extra = {}) => ({
+      name: "w1", host: "w1-host", remote: "", cpus: 12, dims: {}, toolchain: {}, devices: { "sn-android": { platform: "android", count: 1 } },
+      quarantined: {}, slots: 4, capacity: 8000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {},
+      fastKeep: 7000, fits: {}, gateSlots: 3, reserve: 7000, reserveSource: "", lends: true, footprints: {},
+      disk: { free: 0, total: 1000000 }, diskFloor: 50000, diskSource: "planted", ...extra,
+    });
+    const canary = (devices = []) => job(50, "device", "queued", 9000, { canary: true, devices });
+    const running = [job(1, "gate", "running", 7500)];
+    const leased = [job(2, "device", "running", 100, { devices: ["sn-android"] })];
+    process.stdout.write(JSON.stringify([
+      ledger.blocker(canary(), worker(), running, now),
+      ledger.blocker(canary(["sn-android"]), worker(), leased, now),
+      ledger.blocker(canary(), worker({ level: 10 }), [], now),
+    ]));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    }),
+  ) as Array<string | null>;
 }
 
 async function holdDevice(scheduler: Scheduler): Promise<void> {
@@ -276,7 +332,7 @@ describe("the scheduler", () => {
     ]);
     expect(kept.exit, kept.said).not.toBe(0);
     expect(kept.said).toMatch(
-      /deploy of new rolled back to the previous bundle and ledger on coordinator, w1: the canary failed: w1-host \w+ \(job \d+\) didn't start within 300 s, waiting on .*w1-host: 0\.0 GB of disk is free/,
+      /deploy of new rolled back to the previous bundle and ledger on coordinator, w1: the canary failed: w1-host \w+ \(job \d+\) didn't start within 300 s, waiting on .*w1-host: its worker hasn't polled/,
     );
     expect(kept.hosts).toBe("coordinator=old w1=old");
     expect(kept.ran).toBe(true);
@@ -304,6 +360,32 @@ describe("the scheduler", () => {
     );
     expect(planted.hosts).toBe("coordinator=new w1=new");
   }, 180_000);
+
+  it("holds a canary only on a device lease or a low memory level, past the disk floor, memory estimates, the gate's kept slots, and the kept fast floor, and the control that holds canaries to data blockers leaves it blocked", ({
+    expect,
+  }) => {
+    const [free, leased, low] = canaryHeld("");
+    expect(free).toBeNull();
+    expect(leased).toMatch(/^w1-host: device sn-android is leased by job 2/);
+    expect(low).toBe("w1-host: its memory level is 10, below 40");
+    expect(canaryHeld("canary-data-blockers")[0]).not.toBeNull();
+  });
+
+  it("excuses a device canary whose device an agent's job leases, but not one another canary leases, and the control that excuses no lease returns none", async ({
+    expect,
+  }) => {
+    const { leasedBy } = await import("./scheduler/install.ts");
+    const agent = holder(7, false);
+    expect(leasedBy([agent], "w1", "sn-android")).toBe(
+      "sn-android is leased by job 7 (device 7), an agent's run, as a device down before the switch would be",
+    );
+    expect(leasedBy([holder(8, true)], "w1", "sn-android")).toBeNull();
+    expect(leasedBy([agent], "w2", "sn-android")).toBeNull();
+    process.env.NATIVIUM_SCHEDULER_PLANT = "lease-not-excused";
+    const planted = leasedBy([agent], "w1", "sn-android");
+    delete process.env.NATIVIUM_SCHEDULER_PLANT;
+    expect(planted).toBeNull();
+  });
 
   it("excuses a device canary only for a device its host had down or didn't offer before the switch", async ({
     expect,

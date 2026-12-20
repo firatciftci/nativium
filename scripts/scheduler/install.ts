@@ -430,14 +430,42 @@ const CANARY_LIMIT = 60;
 
 async function canaryState(
   id: number,
-): Promise<{ state: string; why: string | null; started: number | null }> {
+  worker: string,
+  device: string | undefined,
+): Promise<{
+  state: string;
+  why: string | null;
+  started: number | null;
+  leased: string | null;
+}> {
   const jobs = (await listed()) as Array<Job & { why?: string | null }>;
   const job = jobs.find((listedJob) => listedJob.id === id);
   return {
     state: job?.state ?? "gone",
     why: job?.why ?? null,
     started: job?.started ?? null,
+    leased: leasedBy(jobs, worker, device),
   };
+}
+
+export function leasedBy(
+  jobs: Array<
+    Pick<Job, "id" | "label" | "worker" | "state" | "canary" | "devices">
+  >,
+  worker: string,
+  device: string | undefined,
+): string | null {
+  if (device == null || isPlanted("lease-not-excused")) return null;
+  const holder = jobs.find(
+    (job) =>
+      job.worker === worker &&
+      job.state !== "queued" &&
+      job.canary !== true &&
+      job.devices.includes(device),
+  );
+  return holder == null
+    ? null
+    : `${device} is leased by job ${holder.id} (${holder.label}), an agent's run, as a device down before the switch would be`;
 }
 
 export function downBefore(
@@ -460,10 +488,15 @@ export function downBefore(
 async function stalled(
   name: string,
   id: number,
-  excuse: string | null,
+  {
+    down,
+    worker,
+    device,
+  }: { down: string | null; worker: string; device: string | undefined },
   queuedUntil: number,
 ): Promise<string | null | undefined> {
-  const { state, why, started } = await canaryState(id);
+  const { state, why, started, leased } = await canaryState(id, worker, device);
+  const excuse = down ?? leased;
   const now = Date.now();
   if (state === "queued" && now > queuedUntil) {
     const waiting = `didn't start within ${CANARY_WAIT / seconds(1)} s, waiting on ${why ?? "an unknown reason"}`;
@@ -522,7 +555,11 @@ async function canaryRun(
     const verdict = await stalled(
       name,
       id,
-      downBefore(before, worker.name, devices[0]),
+      {
+        down: downBefore(before, worker.name, devices[0]),
+        worker: worker.name,
+        device: devices[0],
+      },
       queuedUntil,
     );
     if (verdict !== undefined) return verdict;
