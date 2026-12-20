@@ -166,21 +166,24 @@ function part(
 const PLANS_TWO = 'console.log("test cache plan: [5000,5000]");\n';
 
 describe("a fast part", () => {
-  it("hands the vitest step its planned makespan on the workers it runs, and nothing when the test cache couldn't plan", () => {
-    expect(part(PLANS_TWO, { NATIVIUM_JOB_WORKERS: "6" }).output).toContain(
-      "ran with 2 workers, planned 5000",
+  it("hands the vitest step its planned makespan on the workers it runs, and nothing when the test cache couldn't plan, and prints the limit that sets", () => {
+    const two = part(PLANS_TWO, { NATIVIUM_JOB_WORKERS: "6" }).output;
+    expect(two).toContain("ran with 2 workers, planned 5000");
+    expect(two).toMatch(/^fast: .*, vitest limit 900 s,/m);
+    const long = part(
+      `console.log("test cache plan: " + JSON.stringify(Array.from({ length: 200 }, () => 300_000)));\n`,
+      { NATIVIUM_JOB_WORKERS: "3" },
+    ).output;
+    expect(long).toContain(
+      `ran with 3 workers, planned ${makespan(repeated(300_000, 200), 3)}`,
     );
-    expect(
-      part(
-        `console.log("test cache plan: " + JSON.stringify(Array.from({ length: 200 }, () => 5000)));\n`,
-        { NATIVIUM_JOB_WORKERS: "3" },
-      ).output,
-    ).toContain(
-      `ran with 3 workers, planned ${makespan(repeated(5000, 200), 3)}`,
-    );
-    expect(
-      part('console.error("no plan"); process.exit(1);\n', {}).output,
-    ).toContain("planned none");
+    expect(long).toMatch(/^fast: .*, vitest limit 1800 s,/m);
+    const none = part(
+      'console.error("no plan"); process.exit(1);\n',
+      {},
+    ).output;
+    expect(none).toContain("planned none");
+    expect(none).toMatch(/^fast: .*, vitest limit 1800 s,/m);
   });
 
   it("plans inside the part and runs the fewer of its plan, the scheduler's workers, and what its grant holds, reporting the count it used", () => {

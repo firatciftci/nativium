@@ -134,6 +134,12 @@ function plan(
   return { workers, line, durations };
 }
 
+export function vitestLimit(planned: string | undefined): number {
+  return planned == null
+    ? 1800
+    : Math.min(1800, Math.max(900, Math.ceil((Number(planned) * 1.5) / 1000)));
+}
+
 function refusal(): string | null {
   try {
     parseArgs({});
@@ -183,8 +189,12 @@ async function runPart(part: Part): Promise<void> {
       `workers=${workers}\n${local.durations == null ? "" : `plan=${JSON.stringify(local.durations.map((ms) => Math.round(ms)))}\n`}`,
     );
   const cargoJobs = cargoJobsFor(budget, os.availableParallelism());
+  const plannedMs =
+    local.durations == null
+      ? undefined
+      : String(makespan(local.durations, workers));
   process.stdout.write(
-    `fast: ${budget} MB for the ${part} part: ${note}, ${cargoJobs} Cargo jobs, memory per worker from ${model === PARTS[part] ? "the seed" : "the scheduler's fit"}, ${model.base} MB + ${model.worker} MB a worker\n`,
+    `fast: ${budget} MB for the ${part} part: ${note}, ${cargoJobs} Cargo jobs, vitest limit ${vitestLimit(plannedMs)} s, memory per worker from ${model === PARTS[part] ? "the seed" : "the scheduler's fit"}, ${model.base} MB + ${model.worker} MB a worker\n`,
   );
   const child = spawn(
     process.execPath,
@@ -199,9 +209,7 @@ async function runPart(part: Part): Promise<void> {
       env: {
         ...process.env,
         NATIVIUM_TEST_WORKERS: String(workers),
-        ...(local.durations != null && {
-          NATIVIUM_FAST_PLANNED_MS: String(makespan(local.durations, workers)),
-        }),
+        ...(plannedMs != null && { NATIVIUM_FAST_PLANNED_MS: plannedMs }),
         CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? String(cargoJobs),
       },
     },

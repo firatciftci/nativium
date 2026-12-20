@@ -1,4 +1,5 @@
 import process from "node:process";
+import { vitestLimit } from "./fast-plan.ts";
 
 export type Step = {
   name: string;
@@ -75,14 +76,7 @@ export const VITEST: Step = {
 };
 
 export function vitestStep(planned: string | undefined): Step {
-  const limit =
-    planned == null
-      ? 1800
-      : Math.min(
-          1800,
-          Math.max(900, Math.ceil((Number(planned) * 1.5) / 1000)),
-        );
-  return { ...VITEST, limit };
+  return { ...VITEST, limit: vitestLimit(planned) };
 }
 
 export const COVERAGE: Step = {
