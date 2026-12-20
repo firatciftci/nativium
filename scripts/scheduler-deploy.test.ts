@@ -250,6 +250,46 @@ async function deployedWhileRunning(
   };
 }
 
+async function drainedThroughFault(
+  plant: string,
+  isPaused: boolean,
+): Promise<{ code: number; drained: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const run = scheduler.run([
+    "--class",
+    "background",
+    "--",
+    "sh",
+    "-c",
+    "echo started; sleep 10; echo finished",
+  ]);
+  await didHappen(() => run.output().includes("started\n"), 10_000);
+  const drainer = guarded(
+    [
+      "--input-type=module",
+      "-e",
+      `const { drain } = await import(${JSON.stringify(path.join(here, "install.ts"))}); await drain();`,
+    ],
+    { env: scheduler.env, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let drained = "";
+  drainer.stderr?.on("data", (data: Buffer) => {
+    drained += data.toString();
+  });
+  const closed = new Promise<number>((resolve) => {
+    drainer.on("close", (code) => {
+      resolve(code ?? 1);
+    });
+  });
+  await didHappen(() => drained.includes("the deploy waits for job"), 10_000);
+  if (isPaused) await scheduler.pause(6000);
+  const code = (await within(closed, 30_000)) ?? 1;
+  run.child.kill("SIGKILL");
+  scheduler.stop();
+  return { code, drained };
+}
+
 async function drainedAroundLongJob(
   plant: string,
 ): Promise<{
@@ -570,4 +610,23 @@ describe("the scheduler", () => {
     expect(early.isFinishedFirst, early.drained).toBe(false);
     expect(dropped.second.exit, dropped.second.output).not.toBe(0);
   });
+});
+
+describe("a deploy's drain", () => {
+  it("rides out a connection reset and a coordinator paused past the server's idle timeout, retrying its idempotent calls within their timeouts and keeping connections alive longer than any pause, and the controls without the retry and with a 5 s keep-alive fail on the reset and the pause", async ({
+    expect,
+  }) => {
+    const [reset, paused, resetFails, pausedFails] = await Promise.all([
+      drainedThroughFault("reset-in-drain", false),
+      drainedThroughFault("no-io-retry", true),
+      drainedThroughFault("reset-in-drain,no-io-retry", false),
+      drainedThroughFault("short-keep-alive,no-io-retry", true),
+    ]);
+    expect(reset.code, reset.drained).toBe(0);
+    expect(paused.code, paused.drained).toBe(0);
+    expect(resetFails.code).not.toBe(0);
+    expect(resetFails.drained).toContain("fetch failed");
+    expect(pausedFails.code).not.toBe(0);
+    expect(pausedFails.drained).toContain("fetch failed");
+  }, 90_000);
 });

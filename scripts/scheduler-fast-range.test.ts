@@ -3,7 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
-import { cluster, here, within } from "./scheduler-fixture.ts";
+import { cluster, didHappen, here, within } from "./scheduler-fixture.ts";
 
 function admittedBeside(
   plant: string,
@@ -118,6 +118,56 @@ function passingReserved(plant: string): {
   ) as { first: number | null; grant: number; next: number | null };
 }
 
+async function boundAfterHolderEnds(
+  plant: string,
+): Promise<{ before: string; after: string; state: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { memory: 1000, slots: 3 });
+  const background = (memory: number, limit: number, rest: Array<string>) =>
+    scheduler.run([
+      "--class",
+      "background",
+      "--mem",
+      String(memory),
+      "--limit",
+      String(limit),
+      ...rest,
+    ]);
+  const long = background(400, 600, ["--", "sleep", "3"]);
+  const short = background(400, 400, ["--", "sleep", "15"]);
+  await didHappen(
+    () =>
+      long.output().includes("started on") &&
+      short.output().includes("started on"),
+    10_000,
+  );
+  const reserved = background(700, 60, ["--wait", "40", "--", "true"]);
+  await didHappen(() => /scheduler: job \d+ /.test(reserved.output()), 10_000);
+  const id = /scheduler: job (\d+) /.exec(reserved.output())?.[1];
+  const until = (): string => {
+    const line =
+      scheduler
+        .status()
+        .split("\n")
+        .find((text) => text.startsWith(`job ${id} `)) ?? "";
+    return /at most until (\d{4}-[\d-]+T[\d:.]+Z)/.exec(line)?.[1] ?? "";
+  };
+  await didHappen(() => until() !== "", 10_000);
+  const before = until();
+  await within(long.done, 10_000);
+  await didHappen(() => until() !== before || until() === "", 2000);
+  const after = until();
+  const state =
+    scheduler
+      .status()
+      .split("\n")
+      .find((text) => text.startsWith(`job ${id} `))
+      ?.split(" ", 3)[2] ?? "";
+  for (const run of [short, reserved]) run.child.kill("SIGKILL");
+  scheduler.stop();
+  return { before, after, state };
+}
+
 function reservedBound(plant: string): number | null {
   const code = `
     const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
@@ -170,6 +220,20 @@ async function recordedPlans(plant: string): Promise<Array<unknown>> {
 }
 
 describe("the scheduler", () => {
+  it("keeps a reserved job's bound when the job it waited behind ends and a shorter holder remains, so its deadline never shrinks, and the control that recomputes it each time moves it earlier", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      boundAfterHolderEnds(""),
+      boundAfterHolderEnds("bound-shrinks"),
+    ]);
+    expect(kept.before).not.toBe("");
+    expect(kept.state).toBe("queued");
+    expect(kept.after).toBe(kept.before);
+    expect(planted.before).not.toBe("");
+    expect(planted.after < planted.before).toBe(true);
+  });
+
   it("fixes a reserved job's bound when it takes the reservation, so a job that passes it later doesn't move the bound, and the control that counts later jobs lets the bound slide", ({
     expect,
   }) => {

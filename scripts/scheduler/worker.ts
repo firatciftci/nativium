@@ -46,6 +46,7 @@ import {
   isPlanted,
   OUTAGE,
   quote,
+  RUN_LIMITS,
   scale,
   seconds,
   settings,
@@ -67,7 +68,8 @@ type Local = {
   exit: number | null;
   started: number;
   limit: number;
-  label: string;
+  limitWhy?: string;
+  label: keyof typeof RUN_LIMITS;
   peak: number;
   devices: Array<string>;
   checkout: string | null;
@@ -215,6 +217,14 @@ const quarantine = new Map<
     : [],
 );
 const jobs = path.join(values.root, "jobs");
+const TMP_ROOT = process.platform === "darwin" ? "/private/tmp" : "/var/tmp";
+const TMP_PREFIX = `nvj-${createHash("sha256").update(jobs).digest("hex").slice(0, 6)}-`;
+
+function tmpOf(key: string): string {
+  return isPlanted("long-tmpdir")
+    ? path.join(jobs, key, "tmp")
+    : path.join(TMP_ROOT, `${TMP_PREFIX}${key}`);
+}
 const pidFile = path.join(values.root, "worker.pid");
 const RESTART_GRACE = seconds(30);
 const isSystemd = values.supervisor === "systemd";
@@ -229,6 +239,53 @@ if (jobsSlice !== "")
     `MemoryMax=${sliceMemory > 0 ? `${sliceMemory}M` : "infinity"}`,
     "MemorySwapMax=0",
   ]);
+const EFFECTIVE_ENV = `const { createHash } = require("node:crypto");
+const [sources, dropped] = process.argv.slice(1);
+const drop = new Set(dropped.split(","));
+const tmp = process.env.TMPDIR ?? "";
+const report = process.env.NATIVIUM_JOB_REPORT ?? "";
+const dir = report.slice(0, report.lastIndexOf("/"));
+const kept = [];
+for (const [key, value] of Object.entries(process.env)) {
+  if (drop.has(key)) continue;
+  let normalized = tmp === "" ? value : value.replaceAll(tmp, "<tmp>");
+  if (dir !== "") normalized = normalized.replaceAll(dir, "<job>");
+  kept.push([key, normalized]);
+}
+kept.sort(([a], [b]) => (a < b ? -1 : 1));
+process.stdout.write(createHash("sha256").update(JSON.stringify([sources, kept])).digest("hex").slice(0, 16));`;
+const JOB_SOURCES = isPlanted("job-env-fixed")
+  ? "0".repeat(16)
+  : createHash("sha256")
+      .update(
+        JSON.stringify({
+          tmp: tmpOf("<id>-<attempt>"),
+          supervisor: values.supervisor,
+          slice: jobsSlice,
+          sliceMemory,
+          sources: [tmpOf, jobEnvironment, script, launcher, start].map(String),
+          hash: EFFECTIVE_ENV,
+          launcher: readFileSync(
+            path.join(import.meta.dirname, "job-launcher.sh"),
+            "utf8",
+          ),
+        }),
+      )
+      .digest("hex")
+      .slice(0, 16);
+const PER_JOB_ENV = [
+  ...(isPlanted("job-env-per-job") ? [] : ["NATIVIUM_SCHEDULER_JOB"]),
+  "NATIVIUM_JOB_ENV",
+  "NATIVIUM_JOB_MEMORY_MB",
+  "NATIVIUM_JOB_WORKERS",
+  "NATIVIUM_JOB_FIT",
+  "NATIVIUM_SCHEDULER_PORTS",
+  "NATIVIUM_SCHEDULER_DEVICES",
+  "PWD",
+  "OLDPWD",
+  "SHLVL",
+  "_",
+];
 const UPLOAD = 256 * 1024;
 const STOP_GRACE = seconds(20);
 const locals = new Map<string, Local>();
@@ -386,7 +443,9 @@ function jobEnvironment(
       ? (job.env.NATIVIUM_SCHEDULER_CLASS ?? job.class)
       : job.class,
     ...(isDirect && { NATIVIUM_SCHEDULER_ADMITTED: "1" }),
-    ...(!isPlanted("no-job-tmpdir") && { TMPDIR: path.join(dir, "tmp") }),
+    ...(!isPlanted("no-job-tmpdir") && {
+      TMPDIR: tmpOf(`${job.id}-${job.attempt}`),
+    }),
     NATIVIUM_JOB_CLEANUP: path.join(dir, "cleanup"),
     NATIVIUM_JOB_DEVICES: path.join(dir, "devices"),
     NATIVIUM_JOB_REPORT: path.join(dir, "report"),
@@ -426,6 +485,12 @@ function script(job: Dispatched, dir: string, ports: number | null): string {
   const environment = jobEnvironment(job, dir, ports);
   for (const [key, value] of Object.entries(environment))
     lines.push(`export ${key}=${quote(value)}`);
+  lines.push(
+    isPlanted("job-env-sources")
+      ? `NATIVIUM_JOB_ENV=${JOB_SOURCES}`
+      : `NATIVIUM_JOB_ENV=$(${quote(process.execPath)} -e ${quote(EFFECTIVE_ENV)} ${JOB_SOURCES} ${PER_JOB_ENV.join(",")}) || infra "can't hash job ${job.id}'s environment"`,
+    "export NATIVIUM_JOB_ENV",
+  );
   const nice = job.nice > 0 ? `nice -n ${job.nice} ` : "";
   const command = job.command.map((part) => quote(part)).join(" ");
   if (isDirect) lines.push(`exec ${nice}${command}`);
@@ -565,7 +630,9 @@ function launchOverSsh(dir: string, unit: string): number {
 function start(job: Dispatched): void {
   const key = `${job.id}-${job.attempt}`;
   const dir = path.join(jobs, key);
-  mkdirSync(path.join(dir, "tmp"), { recursive: true });
+  mkdirSync(dir, { recursive: true });
+  rmSync(tmpOf(key), { recursive: true, force: true });
+  mkdirSync(tmpOf(key), { recursive: true, mode: 0o700 });
   const ports = portBlock();
   writeFileSync(path.join(dir, "run.sh"), script(job, dir, ports));
   writeFileSync(path.join(dir, "launch.sh"), launcher());
@@ -1211,6 +1278,10 @@ function forget(local: Local): void {
   unitCpu.delete(local);
   cgroups.delete(local.unit);
   rmSync(local.dir, { recursive: true, force: true });
+  rmSync(tmpOf(`${local.id}-${local.attempt}`), {
+    recursive: true,
+    force: true,
+  });
 }
 
 function restore(): void {
@@ -1251,6 +1322,13 @@ function restore(): void {
       rmSync(path.join(jobs, key), { recursive: true, force: true });
     }
   }
+  if (isPlanted("no-tmp-sweep")) return;
+  for (const entry of readdirSync(TMP_ROOT))
+    if (
+      entry.startsWith(TMP_PREFIX) &&
+      !locals.has(entry.slice(TMP_PREFIX.length))
+    )
+      rmSync(path.join(TMP_ROOT, entry), { recursive: true, force: true });
 }
 
 function query(local: Local, extra = ""): string {
@@ -1294,8 +1372,21 @@ function raiseForPlan(local: Local): void {
       local,
       `scheduler: job ${local.id} planned ${planned} s of tests after ${ran} s of steps, so its run limit rises from ${local.limit} s to ${limit} s (1.5 times its plan past its steps, at most ${PLANNED_CAP} s)\n`,
     );
+  if (limit > local.limit)
+    local.limitWhy = "its run limit raised for its planned tests";
   local.limit = limit;
   writeFileSync(path.join(local.dir, "local.json"), JSON.stringify(local));
+}
+
+function limitName(local: Local): string {
+  const named = `the ${local.label} class's run limit`;
+  if (isPlanted("class-limit-name")) return named;
+  if (local.limitWhy != null) return local.limitWhy;
+  const allowed = RUN_LIMITS[local.label];
+  if (local.limit === allowed) return named;
+  return local.limit > allowed
+    ? "its cold-run limit, since its checkout had no build stamp"
+    : `the run limit it asked for (the ${local.label} class allows ${allowed} s)`;
 }
 
 function enforceLimit(local: Local): void {
@@ -1309,7 +1400,7 @@ function enforceLimit(local: Local): void {
   const steps = runningSteps(local);
   append(
     local,
-    `\nscheduler: job ${local.id} on ${host} timed out after ${local.limit} s, the ${local.label} class's run limit, ${steps.length > 0 ? `in ${steps.join(", ")}` : "in no step it reported"}; stopping it as an infrastructure failure\n`,
+    `\nscheduler: job ${local.id} on ${host} timed out after ${local.limit} s, ${limitName(local)}, ${steps.length > 0 ? `in ${steps.join(", ")}` : "in no step it reported"}; stopping it as an infrastructure failure\n`,
   );
   local.isTimedOut = true;
   stop(local);

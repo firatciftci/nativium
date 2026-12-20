@@ -5,7 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
-import { cluster, didHappen, here } from "./scheduler-fixture.ts";
+import { cluster, didHappen, here, within } from "./scheduler-fixture.ts";
 
 const install = path.join(here, "install.ts");
 
@@ -74,7 +74,7 @@ function rolledBack(plant: string): {
 
 async function submittedDuringDrain(
   plant: string,
-): Promise<{ exit: number; output: string }> {
+): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
   const state = path.join(scheduler.root, "state");
   execFileSync(process.execPath, [
@@ -95,7 +95,8 @@ async function submittedDuringDrain(
   await didHappen(() => run.output().includes("scheduler: waiting"), 30_000);
   await scheduler.restart(300, "SIGKILL", () => restore(state, plant));
   await scheduler.worker("w1", { dims: "pool=later" });
-  const exit = await run.done;
+  const exit = await within(run.done, 15_000);
+  run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: run.output() };
 }
@@ -163,13 +164,15 @@ describe("a rolled-back deploy", () => {
     expect(rolledBack("rolled-back-ledger-dropped").kept).toEqual([]);
   });
 
-  it("runs a job submitted during the drain once the rollback ends, and the control that restores the backup as is loses it, which its client reports at once", async ({
+  it("runs a job submitted during the drain once the rollback ends, and the control that restores the backup as is loses it, which its client reports at once, while the control that retries a gone job leaves its client waiting", async ({
     expect,
   }) => {
-    const [kept, planted] = await Promise.all([
+    const [kept, planted, retried] = await Promise.all([
       submittedDuringDrain(""),
       submittedDuringDrain("restore-as-is"),
+      submittedDuringDrain("restore-as-is,gone-job-retried"),
     ]);
+    expect(retried.exit, retried.output).toBeNull();
     expect(kept.exit).toBe(0);
     expect(kept.output).toContain("survived-2");
     expect(planted.exit).toBe(75);

@@ -245,16 +245,20 @@ async function detachedPeak(plant: string): Promise<number> {
 }
 
 describe("the scheduler", () => {
-  it("runs a job larger than the room outside the gate's reservation while no gate needs that reservation, whatever its run limit, and the control that holds it whenever it's lent refuses a long one", async ({
+  it("runs a job larger than the room outside the gate's reservation while no gate needs that reservation, whatever its run limit, and the control that holds it whenever it's lent refuses a long one, which the control without the oversized rule lets through", async ({
     expect,
   }) => {
     const kept = await oversized("");
     expect(kept.exit, kept.output).toBe(0);
-    const planted = await oversized("oversized-while-lent");
+    const [planted, unheld] = await Promise.all([
+      oversized("oversized-while-lent"),
+      oversized("oversized-while-lent,oversized"),
+    ]);
     expect(planted.exit, planted.output).toBe(75);
     expect(planted.output).toMatch(
       /900 MB is more than the \d+ MB outside the gate's \d+ MB reservation/,
     );
+    expect(unheld.output).not.toMatch(/MB is more than the \d+ MB outside/);
   });
 
   it("admits a job at the memory its last runs measured rather than the memory it declares, and the control that trusts declarations holds the second job", async ({

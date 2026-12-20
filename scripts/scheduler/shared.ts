@@ -4,10 +4,17 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 export const INFRASTRUCTURE = 75;
 export const CANCELED = 125;
+export const RUN_LIMITS = {
+  gate: 900,
+  fast: 1800,
+  device: 1200,
+  background: 3600,
+} as const;
 
 export function strictArgs<T extends ParseArgsConfig>(
   config: T,
@@ -108,6 +115,42 @@ export async function call(
     body,
     signal: AbortSignal.timeout(init.timeout),
   });
+}
+
+const TRANSIENT = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EPIPE",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+]);
+
+function isTransient(error: unknown): boolean {
+  const cause = (error as { cause?: { code?: unknown } }).cause;
+  return error instanceof TypeError && TRANSIENT.has(String(cause?.code));
+}
+
+export async function retried(
+  route: string,
+  init: { method?: string; body?: unknown; timeout: IoTimeout },
+): Promise<Response> {
+  const until = Date.now() + init.timeout;
+  for (let pause = 100; ; pause = Math.min(2 * pause, 2000)) {
+    try {
+      return await call(route, {
+        ...init,
+        timeout: ioTimeout(Math.max(1, until - Date.now())),
+      });
+    } catch (error) {
+      if (
+        isPlanted("no-io-retry") ||
+        !isTransient(error) ||
+        Date.now() + pause >= until
+      )
+        throw error;
+      await delay(pause);
+    }
+  }
 }
 
 export function heavyCapacity(): number {

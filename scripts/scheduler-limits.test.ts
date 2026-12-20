@@ -1,6 +1,8 @@
+import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import {
+  BUSY,
   cluster,
   committedRepo,
   CREDENTIAL,
@@ -91,13 +93,13 @@ async function stoppedCpu(plant: string): Promise<number | null> {
     "--class",
     "background",
     "--limit",
-    "40",
+    "200",
     "--",
-    "sh",
-    "-c",
-    "while :; do :; done",
+    process.execPath,
+    "-e",
+    `${BUSY} setInterval(() => {}, 1000);`,
   ]);
-  await within(run.done, 20_000);
+  await within(run.done, 25_000);
   scheduler.stop();
   const cpu = /, (\d+) CPU seconds/.exec(run.output())?.[1];
   return cpu == null ? null : Number(cpu);
@@ -226,18 +228,24 @@ describe("the scheduler", () => {
     expect(planted.exit, planted.output).toBeNull();
   });
 
-  it("stops a job past its class's run limit as an infrastructure failure naming the job, its host, and the step it reported running, and the controls without the limit, with exit 124, and without steps each show their fault", async ({
+  it("stops a job past its run limit as an infrastructure failure naming the job, its host, the limit it asked for below its class's, and the step it reported running, and the controls without the limit, with exit 124, without steps, and naming the class's limit each show their fault", async ({
     expect,
   }) => {
-    const [kept, unlimited, timedOut, stepless] = await Promise.all([
-      limited(""),
-      limited("run-limit"),
-      limited("limit-exit"),
-      limited("no-step"),
-    ]);
+    const [kept, unlimited, timedOut, stepless, classNamed] = await Promise.all(
+      [
+        limited(""),
+        limited("run-limit"),
+        limited("limit-exit"),
+        limited("no-step"),
+        limited("class-limit-name"),
+      ],
+    );
     expect(kept.exit, kept.output).toBe(75);
     expect(kept.output).toMatch(
-      /scheduler: job \d+ on w1-host timed out after 20 s, the fast class's run limit, in hung; stopping it as an infrastructure failure/,
+      /scheduler: job \d+ on w1-host timed out after 20 s, the run limit it asked for \(the fast class allows 1800 s\), in hung; stopping it as an infrastructure failure/,
+    );
+    expect(classNamed.output).toContain(
+      "timed out after 20 s, the fast class's run limit, in hung",
     );
     expect(unlimited.exit, unlimited.output).toBeNull();
     expect(timedOut.exit, timedOut.output).toBe(124);

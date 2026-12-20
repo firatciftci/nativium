@@ -24,13 +24,14 @@ describe("the scheduler", () => {
     expect(unlogged.output).not.toContain("ran as job");
   }, 60_000);
 
-  it("rolls a deploy back on every host when a canary job can't run on a worker of the new bundle, naming the canary and what it waited on, and the controls without the rollback leaves the bundle and that names the drain hides the cause", async ({
+  it("rolls a deploy back on every host when a canary job can't run on a worker of the new bundle, naming the canary and what it waited on, and the controls without the rollback and without canaries leave the broken bundle, and the one that names the drain hides the cause", async ({
     expect,
   }) => {
-    const [kept, planted, unnamed] = await Promise.all([
+    const [kept, planted, unnamed, uncanaried] = await Promise.all([
       deployed("", "worker"),
       deployed("no-rollback", "worker"),
       deployed("canary-drain-reason", "worker"),
+      deployed("no-canary", "worker"),
     ]);
     expect(kept.exit, kept.said).not.toBe(0);
     expect(kept.said).toMatch(
@@ -39,6 +40,8 @@ describe("the scheduler", () => {
     expect(kept.hosts).toBe("coordinator=old w1=old");
     expect(kept.ran).toBe(true);
     expect(planted.hosts).toBe("coordinator=new w1=new");
+    expect(uncanaried.exit, uncanaried.said).toBe(0);
+    expect(uncanaried.hosts).toBe("coordinator=new w1=new");
     expect(unnamed.said).toContain(
       "waiting on the scheduler is draining for a deploy",
     );

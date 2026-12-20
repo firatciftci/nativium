@@ -23,6 +23,7 @@ import {
   ioTimeout,
   isPlanted,
   LIMIT_GRACE,
+  retried,
   seconds,
   SETTINGS,
   strictArgs,
@@ -187,12 +188,9 @@ function plist(
 `;
 }
 
-async function admit(
-  isDraining: boolean,
-  tries = 2,
-): Promise<Array<Job> | null> {
+async function admit(isDraining: boolean): Promise<Array<Job> | null> {
   try {
-    const response = await call("/drain", {
+    const response = await retried("/drain", {
       body: { drain: isDraining, pid: process.pid },
       timeout: ioTimeout(10_000),
     });
@@ -202,15 +200,13 @@ async function admit(
       `the running coordinator answered ${response.status} to a drain, so the deploy waits for its running jobs while it keeps starting new ones`,
     );
   } catch {
-    if (tries <= 1) return null;
-    await delay(200);
-    return admit(isDraining, tries - 1);
+    return null;
   }
   return listed();
 }
 
 async function listed(): Promise<Array<Job>> {
-  const response = await call("/status", { timeout: ioTimeout(10_000) });
+  const response = await retried("/status", { timeout: ioTimeout(10_000) });
   return ((await response.json()) as { jobs: Array<Job> }).jobs;
 }
 
@@ -406,7 +402,7 @@ type Worked = {
 };
 
 async function workersOnline(): Promise<Array<Worked>> {
-  const response = await call("/status", { timeout: ioTimeout(10_000) });
+  const response = await retried("/status", { timeout: ioTimeout(10_000) });
   if (!response.ok) {
     const text = await response.text();
     throw new Error(
@@ -540,7 +536,7 @@ async function canaryRun(
   let log = "";
   const queuedUntil = Date.now() + CANARY_WAIT;
   for (;;) {
-    const response = await call(
+    const response = await retried(
       `/jobs/${id}/log?offset=${Buffer.byteLength(log)}`,
       { timeout: ioTimeout(60_000) },
     );
@@ -968,10 +964,10 @@ export async function converge(
   }
   for (const target of stale) target.stage();
   const online = await workersOnline();
-  await drain();
   const applied: Array<Target> = [];
   let problem: string | null = null;
   try {
+    await drain();
     try {
       await applyAll(stale, applied);
       problem = await problemOf(targets, online);
@@ -1017,8 +1013,20 @@ async function deploy(): Promise<void> {
   }
 }
 
+function failure(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const code = (error.cause as { code?: unknown } | undefined)?.code;
+  return code == null ? error.message : `${error.message} (${String(code)})`;
+}
+
 if (import.meta.main) {
   if (strictArgs({}, "node scripts/scheduler/install.ts") == null)
     process.exitCode = usageExit();
-  else await deploy();
+  else
+    try {
+      await deploy();
+    } catch (error) {
+      console.warn(`scheduler deploy failed: ${failure(error)}`);
+      process.exitCode = 1;
+    }
 }

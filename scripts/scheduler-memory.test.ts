@@ -234,7 +234,7 @@ const JOB_142 = {
 
 function classified(
   plant: string,
-  recorded: { shown: string; journal: string },
+  recorded: { shown: string; journal: string; slice?: string },
 ): { exit: number; report: string; isOver: boolean } | null {
   const code = `const { classifyKill } = await import(${JSON.stringify(path.join(here, "kills.ts"))}); process.stdout.write(JSON.stringify(classifyKill({ id: 142, host: "muktedir", peak: 5733, memory: 6000, ...${JSON.stringify(recorded)} })));`;
   return JSON.parse(
@@ -361,6 +361,22 @@ describe("the scheduler", () => {
     ).toBeNull();
     expect(classified("swapped-kills", JOB_142)?.isOver).toBe(true);
     expect(classified("swapped-kills", capped)?.isOver).toBe(false);
+  });
+
+  it("classifies a kernel kill below the job's cap inside the jobs slice as the slice's limit, not the job's cap, and the control that reads every kernel kill as the job's cap blames the job", ({
+    expect,
+  }) => {
+    const inSlice = {
+      shown: "MemoryPeak=6442450944\nResult=oom-kill\n",
+      journal: JOB_142.journal.replace(/\n[^\n]*systemd-oomd killed[^\n]*/, ""),
+      slice: "nativium-jobs.slice",
+    };
+    expect(classified("", inSlice)?.report).toContain(
+      "when the jobs there together reached nativium-jobs.slice's memory limit: peak 6144 MB, over its 6000 MB budget",
+    );
+    expect(classified("slice-as-cap", inSlice)?.report).toContain(
+      "job 142 exceeded its memory cap: peak 6144 MB, cap 9000 MB",
+    );
   });
 
   it("kills a job whose summed memory stays above 1.5 times its budget for 5 s under the process-group supervisor, ends its client with an infrastructure exit naming its peak and cap, and records the kill for its label's next grant; the control without the cap lets it finish, and the control that reports the kill as the job's own exit leaves it out of the client's infrastructure failures", async ({

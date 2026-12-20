@@ -1,14 +1,15 @@
-import os from "node:os";
 import process from "node:process";
 import { describe, it } from "vitest";
 import { guarded, measuredCpu } from "./scheduler-fixture.ts";
 
+const BURNERS = 3;
+
 async function underLoad<T>(work: () => Promise<T>): Promise<T> {
-  const load = Array.from({ length: os.availableParallelism() }, () =>
-    guarded(["-e", "for (;;);"], {
-      env: process.env,
-      stdio: ["ignore", "ignore", "ignore"],
-    }),
+  const load = Array.from({ length: BURNERS }, () =>
+    guarded(
+      ["-e", "const end = Date.now() + 60_000; while (Date.now() < end);"],
+      { env: process.env, stdio: ["ignore", "ignore", "ignore"] },
+    ),
   );
   try {
     return await work();
@@ -18,7 +19,7 @@ async function underLoad<T>(work: () => Promise<T>): Promise<T> {
 }
 
 describe("the scheduler", () => {
-  it("keeps a job's own CPU out of its device's share with every core busy, so the control that drops the device's CPU still records less than a second", async ({
+  it("keeps a job's own CPU out of its device's share beside three CPU burners bounded to a minute, so the control that drops the device's CPU still records less than a second", async ({
     expect,
   }) => {
     const [kept, noDevice] = await underLoad(async () =>

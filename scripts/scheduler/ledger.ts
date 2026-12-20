@@ -294,6 +294,11 @@ export class Ledger {
         PRIMARY KEY (job, start)
       );
       CREATE INDEX IF NOT EXISTS live ON jobs (state) WHERE state != 'done';
+      ${
+        isPlanted("unindexed")
+          ? "DROP INDEX IF EXISTS done_kind; DROP INDEX IF EXISTS by_worker;"
+          : "CREATE INDEX IF NOT EXISTS done_kind ON jobs (json_extract(spec, '$.class'), json_extract(spec, '$.label'), id) WHERE state = 'done'; CREATE INDEX IF NOT EXISTS by_worker ON jobs (worker, id);"
+      }
       CREATE TABLE IF NOT EXISTS workers (
         name TEXT PRIMARY KEY,
         host TEXT NOT NULL,

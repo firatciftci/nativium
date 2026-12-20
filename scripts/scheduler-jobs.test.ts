@@ -1,8 +1,16 @@
-import type { Buffer } from "node:buffer";
+import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
@@ -335,7 +343,121 @@ async function tmpdirs(
   }));
 }
 
+const SOCKET = "/org.chromium.Chromium.XXXXXX/SingletonSocket";
+
+async function jobEnvs(plant: string): Promise<Array<string>> {
+  const scheduler = await cluster(plant);
+  const values: Array<string> = [];
+  const setups: Array<[Record<string, string>, number]> = [
+    [{ LANG: "C" }, 2],
+    [{ LANG: "en_US.UTF-8" }, 1],
+    [
+      {
+        LANG: "C",
+        NATIVIUM_SCHEDULER_PLANT: [plant, "long-tmpdir"]
+          .filter(Boolean)
+          .join(","),
+      },
+      1,
+    ],
+  ];
+  for (const [env, jobs] of setups) {
+    const worker = await scheduler.worker("w1", { env });
+    for (let round = 0; round < jobs; round++) {
+      const run = scheduler.run([
+        "--",
+        "sh",
+        "-c",
+        'echo "env=$NATIVIUM_JOB_ENV"',
+      ]);
+      await within(run.done, 20_000);
+      values.push(/^env=(.*)$/m.exec(run.output())?.[1] ?? "");
+    }
+    worker.kill("SIGTERM");
+    await didHappen(
+      () => worker.exitCode != null || worker.signalCode != null,
+      10_000,
+    );
+  }
+  scheduler.stop();
+  return values;
+}
+
+async function longestTmpdir(
+  plant: string,
+): Promise<{ id: number; tmp: string; output: string; stray: boolean }> {
+  const scheduler = await cluster(plant);
+  const db = new DatabaseSync(path.join(scheduler.root, "state", "ledger.db"));
+  db.prepare(
+    "INSERT INTO jobs (id, spec, state, submitted) VALUES (?, '{}', 'done', 0)",
+  ).run(Number.MAX_SAFE_INTEGER - 100);
+  db.close();
+  const prefix = `nvj-${createHash("sha256")
+    .update(path.join(scheduler.root, "w1", "jobs"))
+    .digest("hex")
+    .slice(0, 6)}-`;
+  const stray = path.join(
+    process.platform === "darwin" ? "/private/tmp" : "/var/tmp",
+    `${prefix}1-1`,
+  );
+  mkdirSync(stray, { recursive: true });
+  await scheduler.worker("w1");
+  const run = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    'echo "tmp=$TMPDIR"; ls -ld "$TMPDIR"; touch "$TMPDIR/probe" && echo wrote',
+  ]);
+  await within(run.done, 20_000);
+  const tmp = /^tmp=(.*)$/m.exec(run.output())?.[1] ?? "";
+  await didHappen(() => tmp === "" || !existsSync(tmp), 10_000);
+  scheduler.stop();
+  const isStray = existsSync(stray);
+  rmSync(stray, { recursive: true, force: true });
+  return {
+    id: Number(/scheduler: job (\d+)/.exec(run.output())?.[1]),
+    tmp: existsSync(tmp) ? "" : tmp,
+    output: run.output(),
+    stray: isStray,
+  };
+}
+
 describe("the scheduler", () => {
+  it("gives every job the same 16-hex NATIVIUM_JOB_ENV for the same job setup whatever its id, hashed from the job's effective environment with its per-job values normalized beside the sources that set it up, so a variable the worker passes on or a new TMPDIR scheme changes it, and the controls that add the job id, hash only the sources, and fix the sources each miss one change", async ({
+    expect,
+  }) => {
+    const [kept, perJob, sourced, fixed] = await Promise.all([
+      jobEnvs(""),
+      jobEnvs("job-env-per-job"),
+      jobEnvs("job-env-sources"),
+      jobEnvs("job-env-fixed"),
+    ]);
+    expect(kept[0]).toMatch(/^[0-9a-f]{16}$/);
+    expect(kept[1]).toBe(kept[0]);
+    expect(kept[2]).not.toBe(kept[0]);
+    expect(kept[3]).not.toBe(kept[0]);
+    expect(perJob[1]).not.toBe(perJob[0]);
+    expect(sourced[2]).toBe(sourced[0]);
+    expect(fixed[3]).toBe(fixed[0]);
+  });
+  it("gives a job with the longest id it can hold a short TMPDIR of its own, mode 0700 and removed after it, so a Chromium singleton socket under it stays under 100 bytes, within Linux's 108-byte and macOS's 104-byte socket paths, sweeps one a crash left behind when its worker starts, and the controls that put it in the job directory and skip the sweep go past 100 bytes and leave the stray", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      longestTmpdir(""),
+      longestTmpdir("long-tmpdir,no-tmp-sweep"),
+    ]);
+    expect(kept.id).toBeGreaterThan(Number.MAX_SAFE_INTEGER - 100);
+    expect(kept.output).toContain("wrote");
+    expect(kept.output).toMatch(/^drwx------[.+@]? /m);
+    expect(kept.tmp).not.toBe("");
+    expect(Buffer.byteLength(kept.tmp + SOCKET)).toBeLessThan(100);
+    expect(kept.stray).toBe(false);
+    expect(planted.output).toContain("wrote");
+    expect(Buffer.byteLength(planted.tmp + SOCKET)).toBeGreaterThanOrEqual(100);
+    expect(planted.stray).toBe(true);
+  });
+
   it("gives every job its own writable TMPDIR, removed after the job, and the control without one leaves TMPDIR unset", async ({
     expect,
   }) => {
@@ -355,13 +477,15 @@ describe("the scheduler", () => {
     for (const { output } of planted) expect(output).toMatch(/^tmp=$/m);
   });
 
-  it("cancels a job only for its submitting agent, ends a running one on its worker and removes a queued one, both exiting 125 with who canceled it in the ledger, and the controls that let anyone cancel and only record the cancel leave both jobs alone", async ({
+  it("cancels a job only for its submitting agent, ends a running one on its worker and removes a queued one, both exiting 125 with who canceled it in the ledger, and the controls that let anyone cancel and only record the cancel leave both jobs alone, and the one that drops the cancel's exit code ends the running job with its signal's", async ({
     expect,
   }) => {
-    const [kept, planted] = await Promise.all([
+    const [kept, planted, uncoded] = await Promise.all([
       canceling(""),
       canceling("cancel-anyone,cancel-no-stop"),
+      canceling("cancel-exit"),
     ]);
+    expect(uncoded.running, uncoded.output).not.toBe(125);
     expect(kept.refused, kept.output).toBe(2);
     expect(kept.running, kept.output).toBe(125);
     expect(kept.isLeft).toBe(false);

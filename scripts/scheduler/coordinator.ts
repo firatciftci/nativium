@@ -54,6 +54,7 @@ import {
   INFRASTRUCTURE,
   isPlanted,
   REPORT_EVERY,
+  RUN_LIMITS,
   scale,
   seconds,
   settings,
@@ -159,12 +160,6 @@ const clientSeen = new Map<number, number>();
 const workerSeen = new Map<number, number>();
 const queuedAt = new Map<number, number>();
 const polled = new Set<string>();
-const LIMITS: Record<Class, number> = {
-  gate: 900,
-  fast: 1800,
-  device: 1200,
-  background: 3600,
-};
 const WAITS: Record<Class, number> = {
   gate: 1800,
   fast: 1800,
@@ -225,6 +220,10 @@ const startup = { refusal: null as string | null, isServing: false };
 
 const server = createServer((request, response) => {
   if (startup.isServing) {
+    if (isResetPlanted(request)) {
+      request.socket.destroy();
+      return;
+    }
     void handle(request, response);
     return;
   }
@@ -236,6 +235,22 @@ const server = createServer((request, response) => {
   );
 });
 server.requestTimeout = 0;
+server.keepAliveTimeout = isPlanted("short-keep-alive") ? 5000 : 65_000;
+server.headersTimeout = server.keepAliveTimeout + 1000;
+
+const planted = { resets: 0 };
+
+function isResetPlanted(request: IncomingMessage): boolean {
+  if (
+    !isPlanted("reset-in-drain") ||
+    !isDraining() ||
+    !(request.url ?? "").startsWith("/status") ||
+    planted.resets >= 2
+  )
+    return false;
+  planted.resets += 1;
+  return true;
+}
 
 function listen(note: string): void {
   server.listen(Number(values.port), values.host, () => {
@@ -663,10 +678,10 @@ function validSpec(body: Partial<Spec>, isTrusted: boolean): Spec {
     throw new TypeError("command must be a nonempty array");
   const klass = body.class!;
   checkFastClaim(klass, command, isTrusted);
-  const limit = Number(body.limit ?? LIMITS[klass]);
+  const limit = Number(body.limit ?? RUN_LIMITS[klass]);
   const wait = Number(body.wait ?? Math.min(1800, WAITS[klass]));
   for (const [name, value, ceiling] of [
-    ["run limit", limit, LIMITS[klass]],
+    ["run limit", limit, RUN_LIMITS[klass]],
     ["wait", wait, WAITS[klass]],
   ] as const)
     if (
