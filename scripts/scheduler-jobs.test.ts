@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -23,6 +24,7 @@ import {
   guarded,
   here,
   isAlive,
+  restartedBeside,
   staged,
   within,
 } from "./scheduler-fixture.ts";
@@ -35,6 +37,14 @@ const lock = readFileSync(
   "utf8",
 );
 const managerLock = lock.slice(0, lock.indexOf("\n---\n", 1) + 5);
+
+function heldFolder(jobs: string): () => void {
+  const held = path.join(jobs, "9999-1", "held");
+  mkdirSync(held, { recursive: true });
+  writeFileSync(path.join(held, "file"), "");
+  chmodSync(held, 0o500);
+  return () => chmodSync(held, 0o700);
+}
 
 async function claimedGate(
   plant: string,
@@ -702,4 +712,13 @@ describe("the scheduler", () => {
     const planted = await wrongTree("tree-check");
     expect(planted.exit, planted.log).toBe(0);
   });
+  it("stays up at start beside a dead job's folder it can't remove, logging the folder and carrying on, and the control that lets the removal throw kills the worker at start", async ({
+    expect,
+  }) => {
+    const kept = await restartedBeside("", heldFolder);
+    expect(kept.isUp, kept.log).toBe(true);
+    expect(kept.log).toMatch(/couldn't remove .*9999-1, so it stays/);
+    const planted = await restartedBeside("cleanup-throws", heldFolder);
+    expect(planted.isUp, planted.log).toBe(false);
+  }, 60_000);
 });

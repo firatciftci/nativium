@@ -125,6 +125,70 @@ function bundleLoads(plant: string): Array<string> {
   return failures;
 }
 
+async function bundledWorkerRuns(plant: string): Promise<string> {
+  const code = `const { bundle } = await import(${JSON.stringify(path.join(here, "install.ts"))}); const { dir } = bundle(${JSON.stringify(path.join(here, "..", ".."))}, "HEAD"); process.stdout.write(dir);`;
+  const dir = execFileSync(
+    process.execPath,
+    ["--input-type=module", "-e", code],
+    {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    },
+  );
+  made.push(dir);
+  try {
+    const scheduler = await cluster("", {
+      scripts: path.join(dir, "scripts", "scheduler"),
+    });
+    await scheduler.worker("bundled");
+    const run = scheduler.run(["--", "sh", "-c", "echo ran from the bundle"]);
+    await within(run.done, 20_000);
+    return run.output();
+  } catch (error) {
+    return String(error);
+  }
+}
+
+function bundledFiles(plant: string): Array<string> | string {
+  const repo = mkdtempSync(path.join(os.tmpdir(), "scheduler-files-"));
+  made.push(repo);
+  const write = (file: string, text: string): void => {
+    mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    writeFileSync(path.join(repo, file), text);
+  };
+  write("scripts/fast-plan.ts", "sizing\n");
+  write("scripts/scheduler/worker.ts", "worker\n");
+  write("scripts/scheduler/job-launcher.sh", "launcher\n");
+  write("scripts/scheduler/worker.test.ts", "test\n");
+  write("scripts/scheduler/nested/inner.ts", "inner\n");
+  for (const args of [
+    ["init", "-q"],
+    ["add", "-A"],
+    ["commit", "-qm", "files"],
+  ])
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
+      { cwd: repo, stdio: "ignore" },
+    );
+  const code = `const { bundle } = await import(${JSON.stringify(path.join(here, "install.ts"))}); const { dir, files } = bundle(${JSON.stringify(repo)}, "HEAD"); process.stdout.write(JSON.stringify({ dir, files }));`;
+  const result = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", code],
+    {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    },
+  );
+  if (result.status !== 0) return result.stderr;
+  const { dir, files } = JSON.parse(result.stdout) as {
+    dir: string;
+    files: Array<string>;
+  };
+  made.push(dir);
+  return files;
+}
+
 function deployed(plant: string): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "scheduler-deploy-"));
   const git = (args: Array<string>): void => {
@@ -505,6 +569,26 @@ describe("the scheduler", () => {
     expect(planted.length).toBeGreaterThan(0);
     for (const failure of planted)
       expect(failure).toMatch(/^\w+\.ts: .*ERR_MODULE_NOT_FOUND/s);
+  });
+
+  it("starts the coordinator, a worker, and the client from the deploy bundle of this commit, so the worker reads job-launcher.sh beside its own module, connects, and runs a job, and the control whose bundle ships only TypeScript files leaves the worker failing at start", async ({
+    expect,
+  }) => {
+    expect(await bundledWorkerRuns("")).toContain("ran from the bundle");
+    const planted = await bundledWorkerRuns("bundle-scripts-only");
+    expect(planted).toContain("didn't connect");
+    expect(planted).toContain("job-launcher.sh");
+  }, 120_000);
+
+  it("bundles exactly the files of scripts/scheduler apart from tests, shell scripts included, with no empty name and no folder, and the control that lists folders and the empty name after the listing's last line fails to build the bundle", ({
+    expect,
+  }) => {
+    expect(bundledFiles("")).toEqual([
+      "scripts/fast-plan.ts",
+      "scripts/scheduler/job-launcher.sh",
+      "scripts/scheduler/worker.ts",
+    ]);
+    expect(bundledFiles("bundle-lists-trees")).toMatch(/EISDIR/);
   });
 
   it("deploys the scheduler from the landed commit, not from the checkout it runs in, and the control that deploys the checkout ships unlanded code", ({

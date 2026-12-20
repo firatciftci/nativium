@@ -269,8 +269,10 @@ export async function cluster(
     state?: string;
     scale?: number | undefined;
     isStrict?: boolean;
+    scripts?: string;
   } = {},
 ) {
+  const scripts = options.scripts ?? here;
   const release = await clusterSlot();
   onTestFinished(release);
   const root = mkdtempSync(path.join(os.tmpdir(), "nativium-scheduler-"));
@@ -310,7 +312,7 @@ export async function cluster(
   async function startCoordinator(): Promise<void> {
     const before = logged("coordinator.log").length;
     state.coordinator = launch("coordinator.log", [
-      path.join(here, "coordinator.ts"),
+      path.join(scripts, "coordinator.ts"),
       `--state=${options.state ?? path.join(root, "state")}`,
       `--port=${port}`,
       `--gate-credential=${path.join(root, "gate")}`,
@@ -332,7 +334,7 @@ export async function cluster(
     args: Array<string>,
     extra: Record<string, string> = {},
   ): Run => {
-    const child = guarded([path.join(here, "cli.ts"), ...args], {
+    const child = guarded([path.join(scripts, "cli.ts"), ...args], {
       cwd: extra.CWD ?? root,
       env: { ...env, ...extra },
       stdio: ["ignore", "pipe", "pipe"],
@@ -429,7 +431,7 @@ export async function cluster(
       const child = launch(
         log,
         [
-          path.join(here, "worker.ts"),
+          path.join(scripts, "worker.ts"),
           `--name=${name}`,
           `--host=${name}-host`,
           `--dims=${options.dims ?? "pool=test"}`,
@@ -504,7 +506,7 @@ export async function cluster(
     status(): string {
       return execFileSync(
         process.execPath,
-        [path.join(here, "cli.ts"), "status"],
+        [path.join(scripts, "cli.ts"), "status"],
         { cwd: root, env, encoding: "utf8" },
       );
     },
@@ -517,6 +519,28 @@ export async function cluster(
 }
 
 export type Scheduler = Awaited<ReturnType<typeof cluster>>;
+
+export async function restartedBeside(
+  plant: string,
+  leave: (jobs: string) => () => void,
+): Promise<{ isUp: boolean; log: string }> {
+  const scheduler = await cluster(plant);
+  const first = await scheduler.worker("w1");
+  first.kill("SIGKILL");
+  await didHappen(() => !isAlive(first.pid ?? 0), 5000);
+  const undo = leave(path.join(scheduler.root, "w1", "jobs"));
+  try {
+    const second = await scheduler.worker("w1");
+    const log = (): string =>
+      readFileSync(path.join(scheduler.root, "w1.log"), "utf8");
+    const isUp =
+      (await didHappen(() => log().split("connected").length > 2, 10_000)) &&
+      second.exitCode == null;
+    return { isUp, log: log() };
+  } finally {
+    undo();
+  }
+}
 
 export async function doesTreeOutliveStoppedClient(
   plant: string,

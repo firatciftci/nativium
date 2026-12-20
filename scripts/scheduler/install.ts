@@ -102,19 +102,34 @@ function run(command: string, args: Array<string>, input?: string): string {
 export function bundle(
   repo: string,
   ref: string,
-): { dir: string; digest: string } {
+): { dir: string; digest: string; files: Array<string> } {
   const dir = mkdtempSync(path.join(os.tmpdir(), "scheduler-bundle-"));
   mkdirSync(path.join(dir, "scripts", "scheduler"), { recursive: true });
   const hash = createHash("sha256");
   const git = (args: Array<string>): string =>
     execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
-  const listed = git(["ls-tree", "--name-only", ref, "scripts/scheduler/"])
-    .split("\n")
-    .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"));
+  const listed = (
+    isPlanted("bundle-lists-trees")
+      ? git(["ls-tree", "--name-only", ref, "scripts/scheduler/"]).split("\n")
+      : git([
+          "ls-tree",
+          "--format=%(objecttype) %(path)",
+          ref,
+          "scripts/scheduler/",
+        ])
+          .split("\n")
+          .filter((line) => line.startsWith("blob "))
+          .map((line) => line.slice("blob ".length))
+  ).filter(
+    (file) =>
+      !file.endsWith(".test.ts") &&
+      (file.endsWith(".ts") || !isPlanted("bundle-scripts-only")),
+  );
   const shared = isPlanted("bundle-without-fast-plan")
     ? []
     : ["scripts/fast-plan.ts"];
-  for (const file of [...shared, ...listed]) {
+  const files = [...shared, ...listed];
+  for (const file of files) {
     const text = isPlanted("deploy-worktree")
       ? readFileSync(path.join(repo, file), "utf8")
       : git(["show", `${ref}:${file}`]);
@@ -123,7 +138,11 @@ export function bundle(
   }
   const manifest = `${JSON.stringify({ type: "module", imports: { "#scripts/*": "./scripts/*.ts" } }, null, 2)}\n`;
   writeFileSync(path.join(dir, "package.json"), manifest);
-  return { dir, digest: hash.update(manifest).digest("hex").slice(0, 16) };
+  return {
+    dir,
+    digest: hash.update(manifest).digest("hex").slice(0, 16),
+    files,
+  };
 }
 
 function bootout(label: string): string {

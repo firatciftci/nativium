@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { Buffer } from "node:buffer";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  realpathSync,
   renameSync,
   rmSync,
   statfsSync,
@@ -219,6 +220,52 @@ const quarantine = new Map<
 const jobs = path.join(values.root, "jobs");
 const TMP_ROOT = process.platform === "darwin" ? "/private/tmp" : "/var/tmp";
 const TMP_PREFIX = `nvj-${createHash("sha256").update(jobs).digest("hex").slice(0, 6)}-`;
+
+function mountsUnder(dir: string): Array<string> {
+  let real: string;
+  try {
+    real = realpathSync(dir);
+  } catch {
+    return [];
+  }
+  const listed = spawnSync("mount", [], { encoding: "utf8", timeout: 10_000 });
+  return [...listed.stdout.matchAll(/ on (.+?) (?:\(|type )/g)]
+    .map(([, point = ""]) => point)
+    .filter((point) => point.startsWith(`${real}/`))
+    .toSorted((left, right) => right.length - left.length);
+}
+
+function detach(point: string): void {
+  if (process.platform === "darwin") {
+    spawnSync("hdiutil", ["detach", "-force", point], {
+      stdio: "ignore",
+      timeout: 30_000,
+    });
+    return;
+  }
+  const unmounted = spawnSync("umount", [point], {
+    stdio: "ignore",
+    timeout: 30_000,
+  });
+  if (unmounted.status !== 0)
+    spawnSync("fusermount", ["-u", point], {
+      stdio: "ignore",
+      timeout: 30_000,
+    });
+}
+
+function removeTree(target: string): void {
+  if (!isPlanted("no-detach"))
+    for (const point of mountsUnder(target)) detach(point);
+  try {
+    rmSync(target, { recursive: true, force: true });
+  } catch (error) {
+    if (isPlanted("cleanup-throws")) throw error;
+    console.warn(
+      `worker: couldn't remove ${target}, so it stays: ${String(error)}`,
+    );
+  }
+}
 
 function tmpOf(key: string): string {
   return isPlanted("long-tmpdir")
@@ -631,7 +678,7 @@ function start(job: Dispatched): void {
   const key = `${job.id}-${job.attempt}`;
   const dir = path.join(jobs, key);
   mkdirSync(dir, { recursive: true });
-  rmSync(tmpOf(key), { recursive: true, force: true });
+  removeTree(tmpOf(key));
   mkdirSync(tmpOf(key), { recursive: true, mode: 0o700 });
   const ports = portBlock();
   writeFileSync(path.join(dir, "run.sh"), script(job, dir, ports));
@@ -1277,11 +1324,8 @@ function forget(local: Local): void {
   treeCpu.delete(local);
   unitCpu.delete(local);
   cgroups.delete(local.unit);
-  rmSync(local.dir, { recursive: true, force: true });
-  rmSync(tmpOf(`${local.id}-${local.attempt}`), {
-    recursive: true,
-    force: true,
-  });
+  removeTree(local.dir);
+  removeTree(tmpOf(`${local.id}-${local.attempt}`));
 }
 
 function restore(): void {
@@ -1319,7 +1363,7 @@ function restore(): void {
         isStopping: false,
       });
     } catch {
-      rmSync(path.join(jobs, key), { recursive: true, force: true });
+      removeTree(path.join(jobs, key));
     }
   }
   if (isPlanted("no-tmp-sweep")) return;
@@ -1328,7 +1372,7 @@ function restore(): void {
       entry.startsWith(TMP_PREFIX) &&
       !locals.has(entry.slice(TMP_PREFIX.length))
     )
-      rmSync(path.join(TMP_ROOT, entry), { recursive: true, force: true });
+      removeTree(path.join(TMP_ROOT, entry));
 }
 
 function query(local: Local, extra = ""): string {

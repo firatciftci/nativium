@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeSync,
@@ -14,7 +15,13 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { afterAll, describe, it } from "vitest";
-import { cluster, didHappen, made, within } from "./scheduler-fixture.ts";
+import {
+  cluster,
+  didHappen,
+  made,
+  restartedBeside,
+  within,
+} from "./scheduler-fixture.ts";
 
 const mounts: Array<string> = [];
 
@@ -56,6 +63,67 @@ function smallDisk(): string {
   ]);
   mounts.push(mount);
   return mount;
+}
+
+function imageAt(mount: string): void {
+  const image = `${mount}.dmg`;
+  mkdirSync(mount, { recursive: true });
+  execFileSync("hdiutil", [
+    "create",
+    "-quiet",
+    "-size",
+    "8m",
+    "-fs",
+    "HFS+",
+    "-volname",
+    "scheduler-leak",
+    "-ov",
+    image,
+  ]);
+  execFileSync("hdiutil", [
+    "attach",
+    "-quiet",
+    "-nobrowse",
+    "-noverify",
+    "-noautoopen",
+    "-mountpoint",
+    mount,
+    image,
+  ]);
+  mounts.push(mount);
+}
+
+function isMounted(point: string): boolean {
+  return spawnSync("mount", [], { encoding: "utf8" }).stdout.includes(
+    ` on ${point} `,
+  );
+}
+
+function keepMounted(): void {}
+
+const leaked: Array<string> = [];
+
+function mountedDeadJob(jobs: string): () => void {
+  const point = path.join(jobs, "9999-1", "tmp", "leak");
+  imageAt(point);
+  leaked.push(realpathSync(point));
+  return keepMounted;
+}
+
+async function isLeftMounted(plant: string): Promise<boolean> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const file = path.join(scheduler.root, "leaked");
+  const run = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    `p=$(cd "$TMPDIR" && pwd -P)/leak && mkdir "$p" && hdiutil create -quiet -size 8m -fs HFS+ -volname scheduler-leak -ov "$p.dmg" && hdiutil attach -quiet -nobrowse -noverify -noautoopen -mountpoint "$p" "$p.dmg" && echo "$p" > ${file}`,
+  ]);
+  await within(run.done, 30_000);
+  const point = readFileSync(file, "utf8").trim();
+  mounts.push(point);
+  return !(await didHappen(() => !isMounted(point), 10_000));
 }
 
 function fill(mount: string): void {
@@ -137,4 +205,28 @@ describe("the scheduler on a full ledger disk", () => {
     expect(planted.exit, planted.output).toBeNull();
     expect(planted.refused).not.toMatch(named);
   }, 60_000);
+});
+
+describe("leaked mounts", () => {
+  it("stays up at start beside a dead job's folder holding a mounted image, detaching it before removing the folder, and the control that neither detaches nor survives a failed removal kills the worker at start", async ({
+    expect,
+  }) => {
+    const kept = await restartedBeside("", mountedDeadJob);
+    expect(kept.isUp, kept.log).toBe(true);
+    expect(leaked.filter((point) => isMounted(point))).toEqual([]);
+    detachAll();
+    const planted = await restartedBeside(
+      "no-detach,cleanup-throws",
+      mountedDeadJob,
+    );
+    detachAll();
+    expect(planted.isUp, planted.log).toBe(false);
+  }, 120_000);
+
+  it("detaches an image a job left mounted under its TMPDIR when the job ends, and the control that doesn't detach leaves it mounted", async ({
+    expect,
+  }) => {
+    expect(await isLeftMounted("")).toBe(false);
+    expect(await isLeftMounted("no-detach")).toBe(true);
+  }, 120_000);
 });
