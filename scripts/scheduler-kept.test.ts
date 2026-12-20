@@ -5,7 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
-import { cluster, didHappen, here } from "./scheduler-fixture.ts";
+import { cluster, didHappen, here, within } from "./scheduler-fixture.ts";
 
 type Kept = {
   keep: number;
@@ -59,7 +59,7 @@ function kept(plant: string): Kept {
 
 async function registered(
   plant: string,
-): Promise<{ status: string; worker: string }> {
+): Promise<{ status: string; worker: string; big: string }> {
   const state = mkdtempSync(path.join(os.tmpdir(), "scheduler-clamp-"));
   const seed = `
     const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
@@ -77,7 +77,7 @@ async function registered(
   const scheduler = await cluster(plant, { state });
   await scheduler.worker("w1", {
     memory: 14_000,
-    parts: "fast linux:9000",
+    parts: "fast linux=9000",
     devices: "sn-android=android:1",
   });
   const log = (): string =>
@@ -88,10 +88,34 @@ async function registered(
   );
   await delay(500);
   const worker = log();
-  return { status: scheduler.status(), worker };
+  const big = scheduler.run([
+    "--class",
+    "background",
+    "--mem",
+    "9000",
+    "--wait",
+    "4",
+    "--",
+    "true",
+  ]);
+  await within(big.done, 20_000);
+  return { status: scheduler.status(), worker, big: big.output() };
 }
 
 describe("the memory kept for a fast job", () => {
+  it("refuses at submit a job that can never fit beside the kept floor, naming its request, the floor, and the room, and the control that ignores the floor at submit holds it until its wait runs out", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      registered(""),
+      registered("submit-ignores-kept"),
+    ]);
+    expect(kept.big).toMatch(
+      /exit|infrastructure failure: this background job asks for 9000 MB/,
+    );
+    expect(planted.big).toContain("waited 4 s without starting");
+  });
+
   it("lets a host whose samples raise its kept floor past its device room register, and status names the clamp, while the control that keeps the floor unclamped refuses the host", async ({
     expect,
   }) => {
@@ -103,6 +127,9 @@ describe("the memory kept for a fast job", () => {
     expect(kept.status).toMatch(/worker w1 on w1-host: online/);
     expect(kept.status).toMatch(
       /problem: w1-host: the \d+ MB its fast jobs' samples ask to keep for a fast job's floor is clamped to 6700 MB/,
+    );
+    expect(kept.big).toContain(
+      "this background job asks for 9000 MB, more than any host can ever hold: w1-host holds 7300 MB beside the 6700 MB kept for a fast job's floor",
     );
     expect(planted.worker).toMatch(
       /refused: w1-host: the \d+ MB kept for a fast job's floor would leave \d+ MB of the 14000 MB/,

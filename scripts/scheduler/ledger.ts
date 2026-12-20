@@ -1698,8 +1698,9 @@ export function grantOf(
   return Math.min(wantOf(job, worker), share + Math.max(0, idle));
 }
 
-function agentLimit(job: Job, worker: Worker): number {
-  return worker.lends &&
+function agentLimit(job: Job, worker: Worker, isOver = false): number {
+  return (!isOver || !isPlanted("oversized-while-lent")) &&
+    worker.lends &&
     (job.preempted == null || isPlanted("borrow-after-preempt")) &&
     !isPlanted("no-reserve-borrow")
     ? worker.capacity
@@ -1766,6 +1767,10 @@ export function keptOf(worker: Worker): number {
   return Math.max(0, Math.min(worker.fastKeep, room));
 }
 
+export function keptFloor(worker: Worker): number {
+  return worker.slots - gateSlotsOf(worker) < 2 ? 0 : keptOf(worker);
+}
+
 export function keptClamp(worker: Worker): string | null {
   const kept = keptOf(worker);
   if (kept >= worker.fastKeep) return null;
@@ -1814,6 +1819,26 @@ function keptFor(job: Job, reserved: Job | null, worker: Worker): number {
     : admitted(reserved, worker);
 }
 
+function oversizedBlocker(
+  job: Job,
+  worker: Worker,
+  isOver: boolean,
+): string | null {
+  const name = worker.host;
+  const needed = neededBy(job, worker);
+  if (needed > worker.capacity)
+    return `${name}: ${needed} MB is more than its ${worker.capacity} MB capacity`;
+  const room = worker.capacity - worker.reserve;
+  if (
+    isOver &&
+    job.limit > OVERSIZED_LIMIT &&
+    (!worker.lends || isPlanted("oversized-while-lent")) &&
+    !isPlanted("oversized")
+  )
+    return `${name}: ${needed} MB is more than the ${room} MB outside the gate's ${worker.reserve} MB reservation, and a gate needs that reservation now, so a job that large waits for the gate unless its run limit is at most ${OVERSIZED_LIMIT} s`;
+  return null;
+}
+
 function memoryBlocker(
   job: Job,
   worker: Worker,
@@ -1842,18 +1867,13 @@ function memoryBlocker(
       ? `${name}: ${needed} MB doesn't fit beside ${held} of ${worker.capacity} MB held by ${holders}`
       : null;
   const room = worker.capacity - worker.reserve;
-  const limit = needed > room ? room : agentLimit(job, worker);
+  const limit = agentLimit(job, worker, needed > room);
   const reservation =
     worker.reserve > 0
       ? `, outside the gate's ${worker.reserve} MB reservation,`
       : "";
-  if (
-    held === 0 &&
-    needed > room &&
-    job.limit > OVERSIZED_LIMIT &&
-    !isPlanted("oversized")
-  )
-    return `${name}: ${needed} MB is more than the ${room} MB outside the gate's ${worker.reserve} MB reservation, and a job that large may run alone only with a run limit of at most ${OVERSIZED_LIMIT} s, so a gate never waits longer than that for it; declare less memory or a shorter limit`;
+  const oversized = oversizedBlocker(job, worker, held === 0 && needed > room);
+  if (oversized != null) return oversized;
   if (agents > 0 && agents + needed > limit)
     return `${name}: ${needed} MB doesn't fit beside ${agents} of ${limit} MB${reservation} held by ${holders}`;
   if (held > 0 && held + needed > worker.capacity)

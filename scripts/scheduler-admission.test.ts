@@ -11,9 +11,15 @@ import {
   within,
 } from "./scheduler-fixture.ts";
 
-async function clampedEstimate(plant: string): Promise<string> {
+const CAPACITY = 700;
+const RESERVE = 500;
+
+async function clampedEstimate(
+  plant: string,
+): Promise<{ output: string; estimate: number }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { memory: 700, parts: "probe=500" });
+  await scheduler.worker("w1", { memory: CAPACITY, parts: `probe=${RESERVE}` });
+  const peaks: Array<number> = [];
   for (let round = 0; round < 5; round++) {
     const run = scheduler.run([
       "--mem",
@@ -26,6 +32,7 @@ async function clampedEstimate(plant: string): Promise<string> {
       "const held = Buffer.alloc(300e6, 1); setTimeout(() => held.length, 1500)",
     ]);
     await within(run.done, 20_000);
+    peaks.push(Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? 0));
   }
   const run = scheduler.run([
     "--mem",
@@ -41,7 +48,10 @@ async function clampedEstimate(plant: string): Promise<string> {
   ]);
   await within(run.done, 20_000);
   scheduler.stop();
-  return run.output();
+  return {
+    output: run.output(),
+    estimate: Math.ceil(Math.max(...peaks) * 1.1),
+  };
 }
 
 async function shrunkRoom(plant: string): Promise<string> {
@@ -235,16 +245,16 @@ async function detachedPeak(plant: string): Promise<number> {
 }
 
 describe("the scheduler", () => {
-  it("runs a job larger than the room outside the gate's reservation alone only with a short run limit, and the control lets a long one take the host", async ({
+  it("runs a job larger than the room outside the gate's reservation while no gate needs that reservation, whatever its run limit, and the control that holds it whenever it's lent refuses a long one", async ({
     expect,
   }) => {
     const kept = await oversized("");
-    expect(kept.exit, kept.output).toBe(75);
-    expect(kept.output).toMatch(
-      /900 MB is more than the \d+ MB outside the gate's \d+ MB reservation, and a job that large may run alone only with a run limit of at most 300 s/,
+    expect(kept.exit, kept.output).toBe(0);
+    const planted = await oversized("oversized-while-lent");
+    expect(planted.exit, planted.output).toBe(75);
+    expect(planted.output).toMatch(
+      /900 MB is more than the \d+ MB outside the gate's \d+ MB reservation/,
     );
-    const planted = await oversized("oversized");
-    expect(planted.exit, planted.output).toBe(0);
   });
 
   it("admits a job at the memory its last runs measured rather than the memory it declares, and the control that trusts declarations holds the second job", async ({
@@ -270,19 +280,19 @@ describe("the scheduler", () => {
     expect(planted).toBeLessThan(150);
   });
 
-  it("admits an agent job whose measured estimate is over the room outside the gate's reservation at the room, telling it that budget, and the control that keeps the estimate never starts it", async ({
+  it("admits an agent job whose measured estimate is over the room outside the gate's reservation at the room, telling it that budget, and the control that keeps the estimate starts it at its full estimate while the reservation is lent", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
       clampedEstimate(""),
       clampedEstimate("unclamped"),
     ]);
-    expect(kept).toContain("budget=200\n");
-    expect(planted).not.toContain("budget=");
-    expect(planted).toContain("waited 8 s without starting");
+    expect(kept.estimate).toBeGreaterThan(CAPACITY - RESERVE);
+    expect(kept.output).toContain(`budget=${CAPACITY - RESERVE}\n`);
+    expect(planted.output).toContain(`budget=${planted.estimate}\n`);
   });
 
-  it("admits a queued agent job at the room outside the gate's reservation when the reservation grows past its request after it was submitted, and the control that keeps its request never starts it", async ({
+  it("admits a queued agent job at the room outside the gate's reservation when the reservation grows past its request after it was submitted, and the control that keeps its request starts it at its full request while the reservation is lent", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
@@ -290,8 +300,7 @@ describe("the scheduler", () => {
       shrunkRoom("unclamped-shrunk"),
     ]);
     expect(kept).toContain("budget=2000\n");
-    expect(planted).not.toContain("budget=");
-    expect(planted).toContain("waited 8 s without starting");
+    expect(planted).toContain("budget=3000\n");
   });
 
   it("grants a gate part that asks for more than the worker's capacity at most that capacity, and the control grants a 4000 MB worker's gate part 9000 MB", async ({

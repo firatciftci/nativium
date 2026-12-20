@@ -39,6 +39,7 @@ import {
   isOnline,
   isProtected,
   keptClamp,
+  keptFloor,
   keptRefusal,
   Ledger,
   lenderFor,
@@ -1210,19 +1211,31 @@ function doesFitRoom(spec: Spec, isAlone: boolean): boolean {
     return false;
   const now = Date.now();
   const { memory } = spec;
-  const rooms = ledger
+  const workers = ledger
     .workers()
-    .filter((worker) => isOnline(worker, now) && hasDims(spec, worker))
-    .map((worker) => ({
-      host: worker.host,
-      room: worker.capacity - worker.reserve,
-      reserve: worker.reserve,
-    }));
-  if (rooms.length === 0) return false;
-  if (rooms.some(({ room }) => memory <= room)) return true;
-  throw new RangeError(
-    `infrastructure failure: this ${spec.class} job asks for ${memory} MB, more than will ever fit outside the gate's reservation: ${rooms.map(({ host, room, reserve }) => `${host} has ${room} MB beside its ${reserve} MB reservation`).join(", ")}; ask for at most ${Math.max(...rooms.map(({ room }) => room))} MB (a job reads its budget in NATIVIUM_JOB_MEMORY_MB), or pass --alone to run it alone with a run limit of at most 300 s`,
-  );
+    .filter((worker) => isOnline(worker, now) && hasDims(spec, worker));
+  if (workers.length === 0) return false;
+  if (isPlanted("refuse-past-reserve")) {
+    if (workers.some((worker) => memory <= worker.capacity - worker.reserve))
+      return true;
+    throw new RangeError(
+      `infrastructure failure: this ${spec.class} job asks for ${memory} MB, more than will ever fit outside the gate's reservation`,
+    );
+  }
+  const rooms = workers.map((worker) => {
+    const kept =
+      spec.class === "fast" ||
+      spec.canary === true ||
+      isPlanted("submit-ignores-kept")
+        ? 0
+        : keptFloor(worker);
+    return { host: worker.host, room: worker.capacity - kept, kept };
+  });
+  if (rooms.every(({ room }) => memory > room))
+    throw new RangeError(
+      `infrastructure failure: this ${spec.class} job asks for ${memory} MB, more than any host can ever hold: ${rooms.map(({ host, room, kept }) => `${host} holds ${room} MB${kept > 0 ? ` beside the ${kept} MB kept for a fast job's floor` : ""}`).join(", ")}; ask for at most ${Math.max(...rooms.map(({ room }) => room))} MB (a job reads its budget in NATIVIUM_JOB_MEMORY_MB)`,
+    );
+  return workers.some((worker) => memory <= worker.capacity - worker.reserve);
 }
 
 function submit(
@@ -1241,6 +1254,11 @@ function submit(
   spec.canary = spec.canary === true && isTrusted;
   spec.fitted = doesFitRoom(spec, alone === true);
   const id = ledger.submit(spec, Date.now());
+  if (alone !== true && spec.class !== "gate" && !spec.fitted)
+    note(
+      id,
+      `job ${id} asks for ${spec.memory} MB, more than the room outside the gate's reservation on every host, so it starts only while no gate needs that reservation, and a gate may preempt it`,
+    );
   health.fault = null;
   clientSeen.set(id, performance.now());
   startClock(id);

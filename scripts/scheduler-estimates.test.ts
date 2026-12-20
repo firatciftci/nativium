@@ -13,6 +13,7 @@ import {
 
 async function refusedOversized(
   plant: string,
+  memory: number,
 ): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { memory: 15_720, parts: "fast linux=7860" });
@@ -32,7 +33,7 @@ async function refusedOversized(
     "--class",
     "fast",
     "--mem",
-    "12000",
+    String(memory),
     "--wait",
     "8",
     "--",
@@ -185,20 +186,30 @@ async function besideGate(
 }
 
 describe("the scheduler", () => {
-  it("refuses at submit, with exit 75 naming the request, the host, and the room, a job that can never fit beside the gate's reservation, and the control queues it until its wait runs out", async ({
+  it("queues a job larger than the room outside the gate's reservation, noting it runs while the reservation is lent, and refuses at submit, with exit 75 naming the request, the host, and its capacity, only a job no host can ever hold, while the control that refuses past the reservation refuses the first and the control that queues everything holds the second until its wait runs out", async ({
     expect,
   }) => {
-    const [kept, planted] = await Promise.all([
-      refusedOversized(""),
-      refusedOversized("queue-oversized"),
+    const [lent, refused, planted, queued] = await Promise.all([
+      refusedOversized("", 12_000),
+      refusedOversized("", 16_000),
+      refusedOversized("refuse-past-reserve", 12_000),
+      refusedOversized("queue-oversized", 16_000),
     ]);
-    expect(kept.exit, kept.output).toBe(75);
-    expect(kept.output).toContain(
-      "this fast job asks for 12000 MB, more than will ever fit outside the gate's reservation: w1-host has 7860 MB beside its 7860 MB reservation; ask for at most 7860 MB",
+    expect(lent.exit, lent.output).toBe(0);
+    expect(lent.output).toMatch(
+      /asks for 12000 MB, more than the room outside the gate's reservation on every host, so it starts only while no gate needs that reservation/,
     );
+    expect(refused.exit, refused.output).toBe(75);
+    expect(refused.output).toContain(
+      "this fast job asks for 16000 MB, more than any host can ever hold: w1-host holds 15720 MB; ask for at most 15720 MB",
+    );
+    expect(refused.output).not.toContain("waiting");
     expect(planted.exit, planted.output).toBe(75);
-    expect(planted.output).toContain("waited 8 s without starting");
-    expect(kept.output).not.toContain("waiting");
+    expect(planted.output).toContain(
+      "more than will ever fit outside the gate's reservation",
+    );
+    expect(queued.exit, queued.output).toBe(75);
+    expect(queued.output).toContain("waited 8 s without starting");
   });
 
   it("measures a gate part only at its current request, so a changed request starts from the seed, and the control that pools every request keeps the old measurement", async ({
@@ -216,7 +227,7 @@ describe("the scheduler", () => {
     );
   });
 
-  it("never reserves past the agents' floor, warning in status and throttling the gate parts to what's left, so a 6000 MB agent still runs on a 15720 MB host and an 8000 MB agent beside a 15564 MB fast full estimate on a 20000 MB host, and the control without the floor refuses the agent", async ({
+  it("never reserves past the agents' floor, warning in status and throttling the gate parts to what's left, so a 6000 MB agent still runs on a 15720 MB host and an 8000 MB agent beside a 15564 MB fast full estimate on a 20000 MB host, and the control without the floor grants the parts their whole want", async ({
     expect,
   }) => {
     const muktedir = {
@@ -245,14 +256,12 @@ describe("the scheduler", () => {
     expect(kept.budget).toBe("9720");
     expect(kept.agent).toBe(0);
     expect(planted.budget).toBe("14000");
-    expect(planted.agent).toBe(75);
     expect(keptKarger.status).toContain(
       "warning: the parts want 19564 MB, which would leave agents less than their 8000 MB floor, so each part runs throttled within fast full 9546 MB, hosts 2453 MB",
     );
     expect(keptKarger.budget).toBe("9546");
     expect(keptKarger.agent).toBe(0);
     expect(plantedKarger.budget).toBe("15564");
-    expect(plantedKarger.agent).toBe(75);
   });
   it("grants a gate part the share of each gate part its gate skips, so a gate that skips hosts gives fast full the whole gate share, and the control that ignores the skip keeps fast full at its throttled share", async ({
     expect,

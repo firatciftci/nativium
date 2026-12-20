@@ -777,10 +777,7 @@ async function fast(argv: Array<string>): Promise<never> {
     devices: [],
     checkout,
     ...(await stage(workers)),
-    memory: Math.min(
-      wanted,
-      isGate ? worker.capacity : worker.capacity - worker.reserve,
-    ),
+    memory: Math.min(wanted, worker.capacity),
     workers: cap,
     command: ["pnpm", "fast"],
     env: {
