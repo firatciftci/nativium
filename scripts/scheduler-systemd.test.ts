@@ -1,7 +1,10 @@
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { describe, it } from "vitest";
+import { describe, it, onTestFinished } from "vitest";
+import type { Run } from "./scheduler-fixture.ts";
 import {
   cappedJob,
   cluster,
@@ -48,7 +51,78 @@ const hasSystemd =
   spawnSync("systemd-run", ["--user", "--quiet", "--wait", "true"]).status ===
     0;
 
+async function overshootingPair(
+  plant: string,
+): Promise<{
+  exits: Array<number | null>;
+  output: string;
+  after: number | null;
+  available: number;
+}> {
+  const scheduler = await cluster(plant, { scale: 1 });
+  const slice = `nativium-test${randomBytes(4).toString("hex")}.slice`;
+  onTestFinished(() => {
+    spawnSync("systemctl", ["--user", "stop", slice]);
+    spawnSync("systemctl", ["--user", "revert", slice]);
+  });
+  await scheduler.worker("w1", {
+    supervisor: "systemd",
+    memory: 8000,
+    slice,
+    jobsMemory: 600,
+  });
+  const hog = (): Run =>
+    scheduler.run([
+      "--mem",
+      "400",
+      "--",
+      process.execPath,
+      "-e",
+      "const held = Buffer.alloc(450e6, 1); setTimeout(() => held.length, 6000);",
+    ]);
+  const runs = [hog(), hog()];
+  const exits = await Promise.all(
+    runs.map(async (run) => within(run.done, 60_000)),
+  );
+  const available =
+    Number(
+      /^MemAvailable:\s+(\d+)/m.exec(
+        readFileSync("/proc/meminfo", "utf8"),
+      )?.[1] ?? 0,
+    ) / 1024;
+  const next = scheduler.run(["--mem", "100", "--", "true"]);
+  const after = await within(next.done, 30_000);
+  scheduler.stop();
+  return {
+    exits,
+    output: runs.map((run) => run.output()).join(""),
+    after,
+    available,
+  };
+}
+
 describe("the scheduler", () => {
+  it.runIf(hasSystemd)(
+    "keeps two jobs that both overshoot their budget inside the jobs slice, which kills one when together they reach its limit, while the worker keeps running jobs, and the control without the slice lets both finish",
+    async ({ expect }) => {
+      const [kept, planted] = await Promise.all([
+        overshootingPair(""),
+        overshootingPair("no-jobs-slice"),
+      ]);
+      expect(
+        kept.exits.filter((exit) => exit !== 0).length,
+        kept.output,
+      ).toBeGreaterThanOrEqual(1);
+      expect(kept.output).toMatch(
+        /the kernel killed job \d+ on w1-host when the jobs there together reached nativium-test[0-9a-f]+\.slice's memory limit: peak \d+ MB, (?:over|within) its 400 MB budget \(cap 600 MB\)/,
+      );
+      expect(kept.after, kept.output).toBe(0);
+      expect(kept.available).toBeGreaterThan(2000);
+      expect(planted.exits, planted.output).toEqual([0, 0]);
+    },
+    120_000,
+  );
+
   it.runIf(hasSystemd)(
     "stops a job's whole systemd unit when its client stops, and the control that kills only the unit's main process leaves its child",
     async ({ expect }) => {

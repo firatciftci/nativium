@@ -59,7 +59,7 @@ function isRecoverable(stderr: string): boolean {
   );
 }
 
-const CLONE = /^sn-run-(\d+)$/;
+const CLONE = /^sn-run-(\d+)(?:-job-\d+)?$/;
 const clones = path.join(os.homedir(), ".cache", "nativium", "clones");
 
 function isAlive(pid: number): boolean {
@@ -71,8 +71,13 @@ function isAlive(pid: number): boolean {
   }
 }
 
+export function cloneName(name: string): string {
+  const job = process.env.NATIVIUM_SCHEDULER_JOB;
+  return job == null ? name : `${name}-job-${job}`;
+}
+
 export function cloneSimulator(golden: string, name: string): string {
-  return simctl(["clone", golden, name], 120).trim();
+  return simctl(["clone", golden, cloneName(name)], 120).trim();
 }
 
 export function holdClone(udid: string, pid: number): void {

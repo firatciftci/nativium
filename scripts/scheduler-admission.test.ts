@@ -127,7 +127,7 @@ async function backfilled(plant: string): Promise<Array<string>> {
     "600",
   ]);
   await didHappen(() => lines().includes("holder"), 10_000);
-  const head = job("head", 4500, "true", ["--class", "device"]);
+  const head = job("head", 4500, "true", ["--class", "background"]);
   await didHappen(() => head.output().includes("waiting"), 10_000);
   const isSettled = async (label: string, run: Run): Promise<boolean> =>
     didHappen(

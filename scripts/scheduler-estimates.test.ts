@@ -79,8 +79,14 @@ async function flooredParts(
     floor: number;
     part: string;
     agent: string;
+    skip?: string;
   },
-): Promise<{ status: string; budget: string; agent: number | null }> {
+): Promise<{
+  status: string;
+  budget: string;
+  agent: number | null;
+  line: string;
+}> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", {
     memory: host.memory,
@@ -96,6 +102,7 @@ async function flooredParts(
       "14000",
       "--label",
       host.part,
+      ...(host.skip == null ? [] : ["--skip", host.skip]),
       "--",
       "sh",
       "-c",
@@ -120,6 +127,60 @@ async function flooredParts(
     status: /reserved for the gate \([^)]*\)/.exec(status)?.[0] ?? "",
     budget: readFileSync(file, "utf8").trim(),
     agent: agentExit,
+    line: /job \d+ running gate [^\n]*/.exec(status)?.[0] ?? "",
+  };
+}
+
+async function besideGate(
+  plant: string,
+): Promise<{ during: boolean; output: string; status: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", {
+    memory: 15_720,
+    parts: "fast linux=14000",
+    floor: 6000,
+    devices: "sn-android=android:1",
+  });
+  const running = path.join(scheduler.root, "gate-running");
+  const seen = path.join(scheduler.root, "device-seen");
+  const gate = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "14000",
+      "--label",
+      "fast linux",
+      "--",
+      "sh",
+      "-c",
+      `touch ${running}; sleep 8; rm ${running}`,
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await didHappen(() => existsSync(running), 10_000);
+  const status = scheduler.status();
+  const device = scheduler.run([
+    "--class",
+    "device",
+    "--device",
+    "sn-android",
+    "--mem",
+    "7300",
+    "--wait",
+    "40",
+    "--",
+    "sh",
+    "-c",
+    `[ -e ${running} ] && touch ${seen}; sleep 1`,
+  ]);
+  await within(device.done, 30_000);
+  await within(gate.done, 30_000);
+  scheduler.stop();
+  return {
+    during: existsSync(seen),
+    output: device.output(),
+    status: /reserved for the gate \([^)]*\)/.exec(status)?.[0] ?? "",
   };
 }
 
@@ -192,5 +253,45 @@ describe("the scheduler", () => {
     expect(keptKarger.agent).toBe(0);
     expect(plantedKarger.budget).toBe("15564");
     expect(plantedKarger.agent).toBe(75);
+  });
+  it("grants a gate part the share of each gate part its gate skips, so a gate that skips hosts gives fast full the whole gate share, and the control that ignores the skip keeps fast full at its throttled share", async ({
+    expect,
+  }) => {
+    const karger = {
+      memory: 20_000,
+      parts: "fast mac=6000/fast full=15564,hosts=4000",
+      floor: 8000,
+      part: "fast full",
+      agent: "8000",
+    };
+    const [skipped, whole, planted] = await Promise.all([
+      flooredParts("no-idle-borrow", { ...karger, skip: "hosts" }),
+      flooredParts("no-idle-borrow", karger),
+      flooredParts("no-idle-borrow,skip-ignored", { ...karger, skip: "hosts" }),
+    ]);
+    expect(skipped.budget, skipped.line).toBe("11999");
+    expect(skipped.line).toContain("with hosts skipped");
+    expect(skipped.agent).toBe(0);
+    expect(whole.budget).toBe("9546");
+    expect(planted.budget).toBe("9546");
+  });
+  it("caps a worker's gate reservation so the largest device job it serves fits beside a gate, so an Android device job starts beside a running gate and isn't preempted, the uncapped control makes it wait for the gate or borrow, and the control that keeps device jobs from running beside a gate makes it wait", async ({
+    expect,
+  }) => {
+    const [kept, planted, alone] = await Promise.all([
+      besideGate("no-idle-borrow"),
+      besideGate("no-idle-borrow,uncapped-reserve"),
+      besideGate("no-idle-borrow,no-device-beside"),
+    ]);
+    expect(kept.status).toContain(
+      "less than the largest recent device job here, 7300 MB, so each part runs throttled within fast linux 8420 MB",
+    );
+    expect(kept.during, kept.output).toBe(true);
+    expect(kept.output).not.toContain("preempted");
+    expect(
+      !planted.during || planted.output.includes("preempted"),
+      planted.output,
+    ).toBe(true);
+    expect(alone.during, alone.output).toBe(false);
   });
 });

@@ -43,6 +43,53 @@ function pickedOnKarger(plant: string): {
   ) as { order: Array<number>; picked: number | null };
 }
 
+type Queued = [number, string, string, number];
+
+function pickedAmong(
+  plant: string,
+  {
+    slots,
+    gateSlots,
+    running,
+    queued,
+  }: {
+    slots: number;
+    gateSlots: number;
+    running: Array<Queued>;
+    queued: Array<Queued>;
+  },
+): number | null {
+  const code = `
+    const { pick } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const now = Date.now();
+    const job = ([id, cls, agent, minutesAgo], state) => ({
+      id, class: cls, label: cls, state, dims: { os: "darwin" }, devices: [], checkout: null, commit: null, tree: null, staged: null,
+      toolchain: {}, limit: 900, memory: 1000, declared: 1000, command: ["true"], env: {}, nice: 0, wait: 1800,
+      worker: state === "queued" ? null : "karger", attempt: state === "queued" ? 0 : 1,
+      submitted: now - minutesAgo * 60000, started: state === "queued" ? null : now - minutesAgo * 60000,
+      exit: null, uploaded: 0, size: 0, cpu: 0, origin: { host: "serok", user: "u", pid: id, agent }, skipped: [], fitted: true,
+    });
+    const worker = {
+      name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
+      slots: ${slots}, capacity: 40000, level: 100, seen: now, parts: [], floor: 0, estimates: {}, fits: {}, gateSlots: ${gateSlots}, reserve: 0, reserveSource: "", disk: null, diskFloor: 0,
+    };
+    const picked = pick(${JSON.stringify(queued)}.map((entry) => job(entry, "queued")), worker, ${JSON.stringify(running)}.map((entry) => job(entry, "running")), now);
+    process.stdout.write(JSON.stringify(picked?.id ?? null));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    }),
+  ) as number | null;
+}
+
+const series: Array<Queued> = Array.from({ length: 14 }, (_, index): Queued => [
+  600 + index,
+  "device",
+  "devx",
+  13 - index * 0.1,
+]);
+
 async function besideGate(
   plant: string,
 ): Promise<{ running: number; early: string }> {
@@ -187,5 +234,69 @@ describe("the scheduler", () => {
     ]);
     expect(kept).toEqual({ planClass: "fast", part: "at-once" });
     expect(planted).toEqual({ planClass: "gate", part: "waited" });
+  });
+  it("starts an agent's fast job at the next release behind another agent's aged 15-job device series, since the last agent slot is kept for fast jobs and the series can't take it; the control without the kept slot starts the series' next job", ({
+    expect,
+  }) => {
+    const karger = {
+      slots: 4,
+      gateSlots: 2,
+      running: [[599, "device", "devx", 14]] as Array<Queued>,
+      queued: [...series, [611, "fast", "validation", 0]] as Array<Queued>,
+    };
+    expect(pickedAmong("", karger)).toBe(611);
+    expect(pickedAmong("no-fast-slot", karger)).toBe(600);
+  });
+  it("starts a background job before a device job, since device jobs are long batches, and the control with the old class order starts the device job", ({
+    expect,
+  }) => {
+    const karger = {
+      slots: 4,
+      gateSlots: 0,
+      running: [] as Array<Queued>,
+      queued: [
+        [700, "device", "devx", 2],
+        [701, "background", "speed", 1],
+      ] as Array<Queued>,
+    };
+    expect(pickedAmong("", karger)).toBe(701);
+    expect(pickedAmong("device-before-background", karger)).toBe(700);
+  });
+  it("interleaves one agent's device series with another agent's later device job, and the control without fair share runs the series first", ({
+    expect,
+  }) => {
+    const karger = {
+      slots: 6,
+      gateSlots: 2,
+      running: [[599, "device", "devx", 6]] as Array<Queued>,
+      queued: [
+        ...series
+          .slice(0, 5)
+          .map(([id, cls, agent], index): Queued => [
+            id,
+            cls,
+            agent,
+            5 - index,
+          ]),
+        [800, "device", "validation", 0.5],
+      ] as Array<Queued>,
+    };
+    expect(pickedAmong("", karger)).toBe(800);
+    expect(pickedAmong("no-fair-share", karger)).toBe(600);
+  });
+  it("starts a device job aged past ten minutes before a fresh fast job from another agent, so a device job is never passed over for longer than the aging bound, and the control without aging starts the fast job", ({
+    expect,
+  }) => {
+    const karger = {
+      slots: 4,
+      gateSlots: 2,
+      running: [] as Array<Queued>,
+      queued: [
+        [900, "device", "devx", 11],
+        [901, "fast", "validation", 0],
+      ] as Array<Queued>,
+    };
+    expect(pickedAmong("", karger)).toBe(900);
+    expect(pickedAmong("no-aging", karger)).toBe(901);
   });
 });

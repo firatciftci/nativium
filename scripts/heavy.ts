@@ -16,9 +16,10 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { adb, adbPath, announceEmulator, avdSerial, devices } from "./adb.ts";
-import { heavyCapacity } from "./scheduler/shared.ts";
 import { InfraError } from "./infra.ts";
+import { heavyCapacity } from "./scheduler/shared.ts";
 import {
+  cloneName,
   cloneSimulator,
   discardSimulator,
   holdClone,
@@ -862,7 +863,8 @@ async function run(): Promise<void> {
       ...device?.env,
       ...(udid != null && { SN_SIMULATOR_UDID: udid }),
       ...(deviceName != null && {
-        SN_DEVICE: udid == null ? deviceName : `sn-run-${process.pid}`,
+        SN_DEVICE:
+          udid == null ? deviceName : cloneName(`sn-run-${process.pid}`),
       }),
       SN_HEAVY_LOCK: "held",
       SN_HEAVY_REMOTE: undefined,

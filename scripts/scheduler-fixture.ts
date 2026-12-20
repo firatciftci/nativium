@@ -394,6 +394,10 @@ export async function cluster(
         toolchain?: string;
         hermes?: boolean;
         devices?: string;
+        unit?: string;
+        slice?: string;
+        jobsMemory?: number;
+        emulatorTmp?: string;
         parts?: string;
         floor?: number;
         jobSsh?: string;
@@ -424,6 +428,14 @@ export async function cluster(
           `--toolchain-extra=${options.toolchain ?? ""}`,
           ...(options.hermes === true ? ["--hermes"] : []),
           ...(options.devices == null ? [] : [`--devices=${options.devices}`]),
+          ...(options.unit == null ? [] : [`--device-unit=${options.unit}`]),
+          ...(options.slice == null ? [] : [`--jobs-slice=${options.slice}`]),
+          ...(options.emulatorTmp == null
+            ? []
+            : [`--emulator-tmp=${options.emulatorTmp}`]),
+          ...(options.jobsMemory == null
+            ? []
+            : [`--jobs-memory=${options.jobsMemory}`]),
           ...(options.parts == null ? [] : [`--gate-parts=${options.parts}`]),
           ...(options.floor == null ? [] : [`--agent-floor=${options.floor}`]),
           ...(options.jobSsh == null ? [] : [`--job-ssh=${options.jobSsh}`]),
@@ -605,11 +617,21 @@ case "$1" in
     sep=""
     for file in "$state"/sims/*; do
       [ -e "$file" ] || continue
-      printf '%s{"udid":"%s","state":"%s"}' "$sep" "$(basename "$file")" "$(cat "$file")"
+      udid=$(basename "$file")
+      name=$udid
+      [ -e "$state/names/$udid" ] && name=$(cat "$state/names/$udid")
+      printf '%s{"udid":"%s","name":"%s","state":"%s"}' "$sep" "$udid" "$name" "$(cat "$file")"
       sep=","
     done
     printf ']}}
 ' ;;
+  clone)
+    udid="C$$-$(ls "$state/sims" | wc -l | tr -d ' ')"
+    mkdir -p "$state/names"
+    echo Shutdown > "$state/sims/$udid"
+    echo "$3" > "$state/names/$udid"
+    echo "$udid" ;;
+  boot) [ -e "$state/sims/$2" ] && echo Booted > "$state/sims/$2" ;;
   shutdown) [ ! -e "$state/stuck" ] && [ -e "$state/sims/$2" ] && echo Shutdown > "$state/sims/$2" ;;
   delete) [ ! -e "$state/stuck" ] && rm -f "$state/sims/$2" ;;
   get_app_container) [ -e "$state/sims/$2" ] && [ -e "$state/apps/$2/$3" ] ;;
@@ -638,6 +660,21 @@ case "$1 $2 $3" in
 esac
 `;
 
+const SYSTEMCTL = `#!/bin/sh
+state=STATE
+case "$1 $3" in
+  "--user emu@"*) ;;
+  *) for dir in /usr/bin /bin; do [ -x "$dir/systemctl" ] && exec "$dir/systemctl" "$@"; done; exit 1 ;;
+esac
+mkdir -p "$state/units"
+case "$2" in
+  start) touch "$state/units/$3" ;;
+  stop) [ -e "$state/stuck-unit" ] || rm -f "$state/units/$3" ;;
+  is-active) if [ -e "$state/units/$3" ]; then echo active; else echo inactive; exit 3; fi ;;
+  *) exit 1 ;;
+esac
+`;
+
 export function fakeDevices(root: string): {
   state: string;
   env: { ANDROID_HOME: string; PATH: string };
@@ -656,6 +693,7 @@ export function fakeDevices(root: string): {
   for (const [file, text] of [
     [path.join(bin, "xcrun"), XCRUN],
     [path.join(tools, "adb"), ADB],
+    [path.join(bin, "systemctl"), SYSTEMCTL],
   ] as const)
     writeFileSync(
       file,

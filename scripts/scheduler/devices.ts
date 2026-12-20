@@ -6,6 +6,11 @@ import { isPlanted, quote } from "./shared.ts";
 
 export type Tool = (command: Array<string>) => Promise<string>;
 export type Offer = { platform: string; count: number };
+
+export const DEVICE_MEMORY: Record<string, number> = {
+  android: 7300,
+  ios: 4500,
+};
 export type Phone = {
   platform: "ios" | "android";
   id: string;
@@ -134,7 +139,10 @@ async function packages(tool: Tool, serial: string): Promise<Array<string>> {
   return [...listed.matchAll(/^package:(\S+)$/gm)].map(([, id = ""]) => id);
 }
 
-async function isOk(tool: Tool, command: Array<string>): Promise<boolean> {
+export async function isOk(
+  tool: Tool,
+  command: Array<string>,
+): Promise<boolean> {
   try {
     await tool(command);
     return true;

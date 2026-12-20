@@ -460,11 +460,18 @@ async function changeOrTimeout(ms: number): Promise<void> {
 function originOf(origin: unknown): Origin | null {
   if (origin == null || typeof origin !== "object" || isPlanted("no-origin"))
     return null;
-  const { host, user, pid } = origin as Partial<Record<keyof Origin, unknown>>;
+  const { host, user, pid, agent } = origin as Partial<
+    Record<keyof Origin, unknown>
+  >;
   return typeof host === "string" &&
     typeof user === "string" &&
     Number.isSafeInteger(pid)
-    ? { host, user, pid: Number(pid) }
+    ? {
+        host,
+        user,
+        pid: Number(pid),
+        agent: typeof agent === "string" && agent !== "" ? agent : null,
+      }
     : null;
 }
 
@@ -527,6 +534,7 @@ function validSpec(body: Partial<Spec>): Spec {
     wait,
     origin: originOf(body.origin),
     fitted: false,
+    skipped: Array.isArray(body.skipped) ? body.skipped.map(String) : [],
   };
 }
 
@@ -697,7 +705,7 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     seen: Date.now(),
     lends: true,
     disk,
-    ...ledger.reserve({ ...fields, parts, floor }),
+    ...ledger.reserve({ ...fields, parts, floor, devices }),
     ...ledger.diskOf(fields),
   };
   ledger.saveWorker(worker);

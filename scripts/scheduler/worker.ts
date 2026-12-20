@@ -26,6 +26,7 @@ import type { Job } from "./ledger.ts";
 import {
   adb,
   deviceMarker,
+  isOk,
   parseOffers,
   parsePhones,
   phoneCheck,
@@ -105,6 +106,11 @@ const { values } =
         },
         "toolchain-extra": { type: "string", default: "" },
         devices: { type: "string", default: "" },
+        "device-unit": { type: "string", default: "" },
+        "emulator-tmp": { type: "string", default: "" },
+        capacity: { type: "string", default: "" },
+        "jobs-slice": { type: "string", default: "" },
+        "jobs-memory": { type: "string", default: "0" },
         phones: {
           type: "string",
           default: path.join(home, ".config", "nativium", "phones.json"),
@@ -161,10 +167,13 @@ const offers = {
 };
 const phoneIds = new Set(Object.values(phones).map(({ id }) => id));
 const quarantined = path.join(values.root, "quarantined.json");
-const quarantine = new Map<string, { lines: Array<string>; reason: string }>(
+const quarantine = new Map<
+  string,
+  { lines: Array<string>; reason: string; job?: number }
+>(
   existsSync(quarantined)
     ? (JSON.parse(readFileSync(quarantined, "utf8")) as Array<
-        [string, { lines: Array<string>; reason: string }]
+        [string, { lines: Array<string>; reason: string; job?: number }]
       >)
     : [],
 );
@@ -172,6 +181,17 @@ const jobs = path.join(values.root, "jobs");
 const pidFile = path.join(values.root, "worker.pid");
 const RESTART_GRACE = seconds(30);
 const isSystemd = values.supervisor === "systemd";
+const jobsSlice =
+  isSystemd && !isPlanted("no-jobs-slice") ? values["jobs-slice"] : "";
+if (jobsSlice !== "")
+  execFileSync("systemctl", [
+    "--user",
+    "set-property",
+    "--runtime",
+    jobsSlice,
+    `MemoryMax=${Number(values["jobs-memory"]) > 0 ? `${values["jobs-memory"]}M` : "infinity"}`,
+    "MemorySwapMax=0",
+  ]);
 const UPLOAD = 256 * 1024;
 const STOP_GRACE = seconds(20);
 const locals = new Map<string, Local>();
@@ -417,6 +437,7 @@ function launch(dir: string, unit: string, memory: number): number {
       "--user",
       "--quiet",
       `--unit=${unit}`,
+      ...(jobsSlice === "" ? [] : [`--slice=${jobsSlice}`]),
       `--property=KillMode=${isPlanted("process-tree") ? "process" : "control-group"}`,
       `--property=TimeoutStopSec=${STOP_GRACE}ms`,
       `--property=StandardOutput=append:${log}`,
@@ -1089,6 +1110,7 @@ function oomKill(local: Local): { exit: number; report: string } | null {
       journal,
       peak: local.peak,
       memory: local.memory,
+      slice: jobsSlice,
     });
   } catch {
     return null;
@@ -1263,7 +1285,19 @@ async function idlePhones(): Promise<void> {
 
 async function recheck(): Promise<void> {
   await idlePhones();
-  for (const [device, { lines: registered }] of quarantine) {
+  await sweepOverlays();
+  for (const [device, { lines: registered, job }] of quarantine) {
+    if (job != null) {
+      const { left } = await release(device, job);
+      if (left.length > 0) {
+        quarantine.set(device, {
+          lines: registered,
+          reason: left.join("; "),
+          job,
+        });
+        continue;
+      }
+    }
     const { failed } = await verify(tool, registered, phoneIds);
     if (failed.length === 0) {
       quarantine.delete(device);
@@ -1306,7 +1340,164 @@ async function cleanUp(local: Local): Promise<void> {
       );
     }
   }
+  await releaseDevices(local);
   await verifyDevices(local);
+}
+
+async function isUnitUp(unit: string): Promise<boolean> {
+  try {
+    const { stdout } = await run("systemctl", ["--user", "is-active", unit], {
+      timeout: seconds(20),
+      env: baseEnvironment(),
+    });
+    return ["active", "activating", "deactivating"].includes(stdout.trim());
+  } catch (error) {
+    const out = (error as { stdout?: string }).stdout?.trim() ?? "";
+    return ["active", "activating", "deactivating"].includes(out);
+  }
+}
+
+function overlaysOf(device: string): Array<string> {
+  const root = values["emulator-tmp"];
+  if (root === "") return [];
+  const dir = path.join(root, device);
+  return existsSync(dir)
+    ? readdirSync(dir)
+        .filter((name) => name.startsWith("emulator-"))
+        .map((name) => path.join(dir, name))
+    : [];
+}
+
+function deleteOverlays(device: string): Released {
+  const found = isPlanted("no-overlay-delete") ? [] : overlaysOf(device);
+  for (const file of found) rmSync(file, { force: true });
+  const left = overlaysOf(device).filter((file) => found.includes(file));
+  return {
+    done:
+      found.length > left.length
+        ? [
+            `deleted ${found.length - left.length} emulator overlays of ${device}`,
+          ]
+        : [],
+    left: left.map((file) => `emulator overlay ${file} is still there`),
+  };
+}
+
+async function releaseUnit(unit: string, device: string): Promise<Released> {
+  if (await isUnitUp(unit))
+    try {
+      await run("systemctl", ["--user", "stop", unit], {
+        timeout: seconds(60),
+        env: baseEnvironment(),
+      });
+    } catch {}
+  else return deleteOverlays(device);
+  if (await isUnitUp(unit))
+    return {
+      done: [],
+      left: [`${unit} still runs after systemctl --user stop`],
+    };
+  const overlays = deleteOverlays(device);
+  return { done: [`stopped ${unit}`, ...overlays.done], left: overlays.left };
+}
+
+async function sweepOverlays(): Promise<void> {
+  const prefix = values["device-unit"];
+  if (prefix === "" || isPlanted("no-overlay-scan")) return;
+  for (const [device, offer] of Object.entries(offers)) {
+    if (
+      offer.platform !== "android" ||
+      offer.count !== 1 ||
+      isLeased(device) ||
+      overlaysOf(device).length === 0 ||
+      (await isUnitUp(`${prefix}${device}`))
+    )
+      continue;
+    const { done, left } = deleteOverlays(device);
+    for (const line of [...done, ...left])
+      console.warn(`worker: ${line}, with no emulator running`);
+  }
+}
+
+type Simulator = { udid: string; name: string; state: string };
+
+async function simulators(): Promise<Array<Simulator>> {
+  const { devices } = JSON.parse(
+    await tool(["xcrun", "simctl", "list", "devices", "-j"]),
+  ) as { devices: Record<string, Array<Simulator>> };
+  return Object.values(devices).flat();
+}
+
+async function releaseSimulators(
+  device: string,
+  job: number,
+): Promise<Released> {
+  const isOwned = (simulator: Simulator): boolean =>
+    simulator.name.endsWith(`-job-${job}`) ||
+    (simulator.name === device && simulator.state !== "Shutdown");
+  const before = await simulators();
+  const owned = before.filter((simulator) => isOwned(simulator));
+  for (const { udid, name } of owned) {
+    await isOk(tool, ["xcrun", "simctl", "shutdown", udid]);
+    if (name !== device) await isOk(tool, ["xcrun", "simctl", "delete", udid]);
+  }
+  const listed = await simulators();
+  const after = new Map(listed.map((simulator) => [simulator.udid, simulator]));
+  const released: Released = { done: [], left: [] };
+  for (const { udid, name } of owned) {
+    const now = after.get(udid);
+    if (name === device && now?.state !== "Shutdown")
+      released.left.push(
+        `simulator ${name} is still ${now?.state ?? "missing"} after simctl shutdown`,
+      );
+    else if (name !== device && now != null)
+      released.left.push(
+        `simulator ${name} (${udid}) is still there after simctl delete`,
+      );
+    else
+      released.done.push(
+        name === device
+          ? `shut down simulator ${name}`
+          : `deleted simulator ${name} (${udid})`,
+      );
+  }
+  return released;
+}
+
+type Released = { done: Array<string>; left: Array<string> };
+
+async function release(device: string, job: number): Promise<Released> {
+  const prefix = values["device-unit"];
+  const offer = offers[device];
+  if (offer == null || Object.hasOwn(phones, device))
+    return { done: [], left: [] };
+  if (offer.platform === "ios") return releaseSimulators(device, job);
+  if (prefix !== "" && offer.count === 1)
+    return releaseUnit(`${prefix}${device}`, device);
+  return { done: [], left: [] };
+}
+
+async function releaseDevices(local: Local): Promise<void> {
+  if (isPlanted("no-release")) return;
+  for (const device of local.devices) {
+    const { done, left } = await release(device, local.id);
+    for (const entry of done)
+      append(
+        local,
+        `scheduler: ${entry}, which the job that leased ${device} left behind\n`,
+      );
+    if (left.length === 0) continue;
+    quarantine.set(device, {
+      lines: [],
+      reason: left.join("; "),
+      job: local.id,
+    });
+    saveQuarantine();
+    append(
+      local,
+      `scheduler: infrastructure failure: on ${host}, ${left.join("; ")}, after the job that leased ${device} ended; ${device} stays held back until it passes\n`,
+    );
+  }
 }
 
 async function upload(local: Local): Promise<void> {
@@ -1625,7 +1816,8 @@ async function pollOnce(): Promise<void> {
       parts,
       floor: Number(values["agent-floor"]),
       slots,
-      capacity: heavyCapacity(),
+      capacity:
+        values.capacity === "" ? heavyCapacity() : Number(values.capacity),
       level: level(),
       disk: diskNow(),
       reclaimed: reclaimed.slice(0, sent),
@@ -1709,6 +1901,7 @@ await probe();
 setInterval(() => void probe(), 600_000).unref();
 setInterval(pruneSnapshots, 3_600_000).unref();
 setInterval(() => void recheck(), seconds(60)).unref();
+void sweepOverlays();
 void baseline();
 console.warn(
   `scheduler worker ${name} on ${host} (${values.dims}, ${slots} slots, ${values.supervisor})`,

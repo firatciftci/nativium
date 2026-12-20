@@ -32,6 +32,8 @@ const WORKERS = {
     dims: "",
     parts: "fast linux=9000",
     floor: 6000,
+    extra:
+      "--capacity=19500 --jobs-slice=nativium-jobs.slice --jobs-memory=23800",
     devices:
       "sn-android=android:1,sn-android-2=android:1,sn-android-28=android:1,sn-android-tablet=android:1",
   },
@@ -40,6 +42,7 @@ const WORKERS = {
     dims: "",
     parts: "fast mac=4000/fast full=8000,hosts=8000",
     floor: 8000,
+    extra: "",
     devices:
       "sn-ios=ios:2,sn-ios-2=ios:2,sn-ios-26=ios:2,sn-ipad=ios:2,sn-iphone-duo=ios:2",
   },
@@ -47,6 +50,7 @@ const WORKERS = {
 const WORKER_LABEL = "dev.nativium.worker";
 const DRIVER_LABEL = "dev.nativium.gate-driver";
 const JOB_KEY = ".ssh/nativium-jobs";
+const EMULATOR_UNIT = "nativium-emu@";
 const JOB_LAUNCHER = ".local/share/nativium/job-launcher.sh";
 const JOB_KEY_SETUP = String.raw`set -e
 cd ~/.ssh
@@ -389,12 +393,14 @@ function workerTarget(
     devices,
     parts,
     floor,
+    extra,
   }: {
     slots: number;
     dims: string;
     devices: string;
     parts: string;
     floor: number;
+    extra: string;
   },
 ): Target {
   const system = ssh(host, "uname -s").trim();
@@ -408,7 +414,7 @@ function workerTarget(
     token: (JSON.parse(readFileSync(SETTINGS, "utf8")) as { token: string })
       .token,
   };
-  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --slots=${slots} --devices=${devices} --gate-parts=${JSON.stringify(parts)} --agent-floor=${floor} --deployed${os_ === "darwin" ? ` --hermes --job-ssh=$HOME/${JOB_KEY}` : ""}`;
+  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --slots=${slots} --devices=${devices} --gate-parts=${JSON.stringify(parts)} --agent-floor=${floor}${extra === "" ? "" : ` ${extra}`} --deployed${os_ === "darwin" ? ` --hermes --job-ssh=$HOME/${JOB_KEY}` : ` --device-unit=${EMULATOR_UNIT}`}`;
   if (os_ === "darwin") {
     ssh(
       host,

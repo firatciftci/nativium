@@ -153,6 +153,16 @@ type Request = Omit<Spec, "limit" | "workers" | "origin" | "fitted"> & {
   alone?: boolean;
 };
 
+function agentOf(): string | null {
+  const named = process.env.NATIVIUM_AGENT;
+  if (named != null && named !== "") return named;
+  try {
+    return path.basename(git(["rev-parse", "--show-toplevel"]));
+  } catch {
+    return null;
+  }
+}
+
 async function submit(spec: Request): Promise<number> {
   let body: { id?: number; error?: string };
   let status = 0;
@@ -164,6 +174,7 @@ async function submit(spec: Request): Promise<number> {
           host: os.hostname(),
           user: os.userInfo().username,
           pid: process.pid,
+          agent: agentOf(),
         },
         credential: process.env.NATIVIUM_SCHEDULER_GATE_CREDENTIAL,
       },
@@ -427,6 +438,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
           toolchain: { type: "string", multiple: true },
           limit: { type: "string" },
           alone: { type: "boolean", default: false },
+          skip: { type: "string", multiple: true },
         },
       },
       "node scripts/scheduler/cli.ts run",
@@ -458,6 +470,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
     toolchain: pairs(values.toolchain),
     ...(values.limit != null && { limit: Number(values.limit) }),
     ...(values.alone && { alone: true }),
+    skipped: values.skip ?? [],
   });
 }
 
@@ -470,6 +483,7 @@ async function fast(argv: Array<string>): Promise<never> {
         options: {
           gate: { type: "boolean", default: false },
           checkout: { type: "string" },
+          skip: { type: "string", multiple: true },
         },
       },
       "node scripts/scheduler/cli.ts fast mac|linux|full",
@@ -480,7 +494,7 @@ async function fast(argv: Array<string>): Promise<never> {
     extra.length > 0
   ) {
     process.stderr.write(
-      "usage: node scripts/scheduler/cli.ts fast mac|linux|full [--gate] [--checkout <value>]\n",
+      "usage: node scripts/scheduler/cli.ts fast mac|linux|full [--gate] [--checkout <value>] [--skip <gate part>]...\n",
     );
     process.exit(usageExit());
   }
@@ -525,6 +539,7 @@ async function fast(argv: Array<string>): Promise<never> {
     nice: isGate ? 0 : 10,
     wait: Number(process.env.NATIVIUM_WAIT ?? 1800),
     toolchain: {},
+    skipped: values.skip ?? [],
   });
 }
 
@@ -559,7 +574,9 @@ function jobLine(job: Status["jobs"][number]): string {
     job.origin == null
       ? ""
       : `, submitted by ${job.origin.user}@${job.origin.host} (pid ${job.origin.pid})`;
-  return `job ${job.id} ${job.state} ${job.class} ${job.label}${job.worker == null ? "" : ` on ${job.worker}`}, attempt ${job.attempt}${origin}, ${grant}requested ${job.declared} MB, estimated ${job.memory} MB${preempted}${job.why == null ? "" : `: ${job.why}`}`;
+  const skipped =
+    job.skipped.length === 0 ? "" : `, with ${job.skipped.join(", ")} skipped`;
+  return `job ${job.id} ${job.state} ${job.class} ${job.label}${job.worker == null ? "" : ` on ${job.worker}`}, attempt ${job.attempt}${origin}${skipped}, ${grant}requested ${job.declared} MB, estimated ${job.memory} MB${preempted}${job.why == null ? "" : `: ${job.why}`}`;
 }
 
 function showDisk(

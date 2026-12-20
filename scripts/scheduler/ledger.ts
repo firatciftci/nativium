@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Offer } from "./devices.ts";
+import { DEVICE_MEMORY } from "./devices.ts";
 import { AGING, isPlanted, scale, seconds, WORKER_TTL } from "./shared.ts";
 
 const SCHEMA = 10;
@@ -59,9 +60,15 @@ export type Spec = {
   wait: number;
   origin: Origin | null;
   fitted: boolean;
+  skipped: Array<string>;
 };
 
-export type Origin = { host: string; user: string; pid: number };
+export type Origin = {
+  host: string;
+  user: string;
+  pid: number;
+  agent?: string | null;
+};
 
 export type State = "queued" | "running" | "stopping" | "done";
 
@@ -125,15 +132,17 @@ export const MINIMUM_LEVEL = 40;
 type Row = Record<string, string | number | null>;
 
 function toJob(row: Row): Job {
-  const spec = JSON.parse(String(row.spec)) as Omit<Spec, "devices"> & {
-    devices?: Array<string>;
-  };
+  const spec = JSON.parse(String(row.spec)) as Omit<
+    Spec,
+    "devices" | "skipped"
+  > & { devices?: Array<string>; skipped?: Array<string> };
   return {
     ...spec,
     devices: spec.devices ?? [],
     workers: spec.workers ?? null,
     origin: spec.origin ?? null,
     fitted: spec.fitted,
+    skipped: spec.skipped ?? [],
     id: Number(row.id),
     state: row.state as State,
     worker: row.worker == null ? null : String(row.worker),
@@ -572,7 +581,8 @@ export class Ledger {
     capacity,
     parts,
     floor,
-  }: Pick<Worker, "name" | "capacity" | "parts" | "floor">): Pick<
+    devices,
+  }: Pick<Worker, "name" | "capacity" | "parts" | "floor" | "devices">): Pick<
     Worker,
     "estimates" | "fits" | "gateSlots" | "reserve" | "reserveSource"
   > {
@@ -622,7 +632,13 @@ export class Ledger {
       sources.push(found.source);
     }
     if (choices.length > 0) sources.push(`reserving ${choices.join("; ")}`);
-    return { ...floored(estimates, groups, sources, capacity, floor), fits };
+    return {
+      ...floored(estimates, groups, sources, capacity, {
+        floor,
+        device: largestDevice(devices),
+      }),
+      fits,
+    };
   }
 
   split(): { isSplit: boolean; why: string } {
@@ -770,6 +786,7 @@ export class Ledger {
           wait: limit,
           origin: null,
           fitted: false,
+          skipped: [],
         },
         now,
       );
@@ -834,21 +851,65 @@ export class Ledger {
   }
 }
 
-export function rank(job: Job, now: number): [number, number] {
-  if (isPlanted("priority")) return [0, job.submitted];
-  const index = CLASSES.indexOf(job.class);
-  const isAged = now - job.submitted > AGING;
-  if (!isAged) return [index, job.submitted];
+const PRIORITY: Array<Class> = isPlanted("device-before-background")
+  ? [...CLASSES]
+  : ["gate", "fast", "background", "device"];
+
+type Tier = { running: number; ahead: number };
+
+export function rank(
+  job: Job,
+  now: number,
+  tiers?: Map<number, Tier>,
+): [number, number, number] {
+  const { running, ahead } = tiers?.get(job.id) ?? { running: 0, ahead: 0 };
+  if (isPlanted("priority")) return [0, 0, job.submitted];
+  const index = PRIORITY.indexOf(job.class);
+  const isAged = now - job.submitted > AGING && !isPlanted("no-aging");
+  if (!isAged) return [index, running + ahead, job.submitted];
   return [
-    isPlanted("aged-above-gate") ? 0 : Math.min(index, CLASSES.indexOf("fast")),
+    isPlanted("aged-above-gate")
+      ? 0
+      : Math.min(index, PRIORITY.indexOf("fast")),
+    ahead,
     job.submitted,
   ];
 }
 
-export function byRank(now: number): (left: Job, right: Job) => number {
+export function ownerOf(job: Job): string {
+  return job.origin?.agent ?? job.checkout ?? `job ${job.id}`;
+}
+
+export function tiersOf(
+  queued: Array<Job>,
+  running: Array<Job>,
+): Map<number, Tier> {
+  const tiers = new Map<number, Tier>();
+  if (isPlanted("no-fair-share")) return tiers;
+  const key = (job: Job): string => `${job.class} ${ownerOf(job)}`;
+  const runs = new Map<string, number>();
+  for (const job of running)
+    if (job.class !== "gate") runs.set(key(job), (runs.get(key(job)) ?? 0) + 1);
+  const queues = new Map<string, number>();
+  const order = queued.toSorted(
+    (left, right) => left.submitted - right.submitted || left.id - right.id,
+  );
+  for (const job of order) {
+    if (job.class === "gate") continue;
+    const ahead = queues.get(key(job)) ?? 0;
+    tiers.set(job.id, { running: runs.get(key(job)) ?? 0, ahead });
+    queues.set(key(job), ahead + 1);
+  }
+  return tiers;
+}
+
+export function byRank(
+  now: number,
+  tiers?: Map<number, Tier>,
+): (left: Job, right: Job) => number {
   return (left, right) => {
-    const [a, b] = [rank(left, now), rank(right, now)];
-    return a[0] - b[0] || a[1] - b[1] || left.id - right.id;
+    const [a, b] = [rank(left, now, tiers), rank(right, now, tiers)];
+    return a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || left.id - right.id;
   };
 }
 
@@ -1087,15 +1148,23 @@ function largest(
   return total;
 }
 
+function largestDevice(devices: Record<string, Offer>): number {
+  if (isPlanted("uncapped-reserve")) return 0;
+  let largest = 0;
+  for (const { platform } of Object.values(devices))
+    largest = Math.max(largest, DEVICE_MEMORY[platform] ?? 0);
+  return largest;
+}
+
 function floored(
   estimates: Record<string, number>,
   groups: Array<Array<string>>,
   sources: Array<string>,
   capacity: number,
-  floor: number,
+  { floor, device }: { floor: number; device: number },
 ): Pick<Worker, "estimates" | "gateSlots" | "reserve" | "reserveSource"> {
   const wanted = largest(estimates, groups);
-  const ceiling = Math.max(0, capacity - floor);
+  const ceiling = Math.max(0, capacity - Math.max(floor, device));
   const gateSlots = groups.length;
   if (wanted <= ceiling || isPlanted("no-agent-floor"))
     return {
@@ -1117,7 +1186,7 @@ function floored(
     estimates: throttled,
     gateSlots,
     reserve,
-    reserveSource: `${sources.join("; ")}; warning: the parts want ${wanted} MB, which would leave agents less than their ${floor} MB floor, so each part runs throttled within ${within}`,
+    reserveSource: `${sources.join("; ")}; warning: the parts want ${wanted} MB, which would leave ${device > floor ? `less than the largest recent device job here, ${device} MB` : `agents less than their ${floor} MB floor`}, so each part runs throttled within ${within}`,
   };
 }
 
@@ -1133,18 +1202,28 @@ export function admitted(job: Job, worker: Worker): number {
   }
   if (isPlanted("host-reserve") && worker.reserve > 0)
     return Math.min(job.memory, worker.reserve);
-  return withinCapacity(
-    worker.estimates[partOf(job.label)] ?? job.memory,
-    worker,
-  );
+  return withinCapacity(shareOf(job, worker), worker);
+}
+
+function shareOf(job: Job, worker: Worker): number {
+  const part = partOf(job.label);
+  let share = worker.estimates[part] ?? job.memory;
+  if (isPlanted("skip-ignored")) return share;
+  for (const group of worker.parts) {
+    const labels = Object.keys(group);
+    if (labels.includes(part)) continue;
+    const skipped = labels.filter((label) => job.skipped.includes(label));
+    share += Math.max(
+      0,
+      ...skipped.map((label) => worker.estimates[label] ?? 0),
+    );
+  }
+  return share;
 }
 
 function borrowed(job: Job, worker: Worker): number {
   if (job.class !== "gate") return 0;
-  return Math.max(
-    0,
-    admitted(job, worker) - (worker.estimates[partOf(job.label)] ?? job.memory),
-  );
+  return Math.max(0, admitted(job, worker) - shareOf(job, worker));
 }
 
 export function grantOf(job: Job, worker: Worker, running: Array<Job>): number {
@@ -1262,6 +1341,15 @@ export function blocker(
   const agents = running.filter((other) => other.class !== "gate");
   if (job.class !== "gate" && agents.length >= worker.slots - reserved)
     return `${name}: ${agents.length} of its ${worker.slots} slots are taken by ${agents.map((other) => describe(other, now)).join(", ")}, and ${reserved} are kept for the gate's parts`;
+  const slow = agents.filter((other) => other.class !== "fast");
+  if (
+    job.class !== "gate" &&
+    job.class !== "fast" &&
+    worker.slots - reserved >= 2 &&
+    slow.length >= worker.slots - reserved - 1 &&
+    !isPlanted("no-fast-slot")
+  )
+    return `${name}: ${slow.length} of its ${worker.slots - reserved} agent slots are taken by ${slow.map((other) => describe(other, now)).join(", ")}, and the last is kept for fast jobs`;
   const device = deviceBlocker(job, worker, running, now);
   if (device != null) return device;
   if (worker.level < MINIMUM_LEVEL)
@@ -1271,9 +1359,12 @@ export function blocker(
   const gate = running.find((other) => other.class === "gate");
   const beside = running.find((other) => other.class !== "gate");
   const isBesideAllowed =
-    job.class === "fast" && beside == null && !isPlanted("no-reserve");
+    (job.class === "fast" ||
+      (job.class === "device" && !isPlanted("no-device-beside"))) &&
+    beside == null &&
+    !isPlanted("no-reserve");
   if (!isBesideAllowed && gate != null && job.class !== "gate")
-    return `${name}: a gate runs there, ${describe(gate, now)}, and only one agent fast part runs beside a gate`;
+    return `${name}: a gate runs there, ${describe(gate, now)}, and only one fast part or device job runs beside a gate`;
   return memoryBlocker(job, worker, running, now);
 }
 
@@ -1351,7 +1442,7 @@ export function pick(
 ): Job | null {
   const ordered = queued
     .filter((job) => isEligible(job, worker, running, now))
-    .toSorted(byRank(now));
+    .toSorted(byRank(now, tiersOf(queued, running)));
   let head: Job | null = null;
   for (const job of ordered) {
     const passable =
@@ -1371,15 +1462,22 @@ function queuedReason(
   running: Array<Job>,
   now: number,
 ): string {
+  const order = byRank(
+    now,
+    tiersOf(
+      live.filter((other) => other.state === "queued"),
+      running,
+    ),
+  );
   const ahead = live
     .filter(
       (other) =>
         other.state === "queued" &&
         other.id !== job.id &&
         isEligible(other, worker, running, now) &&
-        byRank(now)(other, job) < 0,
+        order(other, job) < 0,
     )
-    .toSorted(byRank(now));
+    .toSorted(order);
   const head = ahead.find(
     (other) => blocker(other, worker, running, now) != null,
   );
