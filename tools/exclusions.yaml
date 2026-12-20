@@ -162,6 +162,12 @@
   reason: Chromium's own result varies from run to run, so the comparison doesn't require it. The engine still runs the test and must pass it.
   evidence: "On Karger on 2026-12-19, Chromium failed it in 3 of 6 runs without the test sandbox and 4 of 6 with it. A stats probe over 4 rounds at the test's 10 fps canvas source: Chromium reached the 1000 ms target within one poll, but after the target dropped to 0, 2 of the 4 rounds stayed at 140 to 250 ms per frame for the whole 10 s window, against a limit under 100 ms; the other 2 dropped to about 8 ms at once."
   track: speed
+- file: packages/core/test/webaudio-wpt.ts
+  match: currentTime vs currentFrames in Audio Worklet global scope
+  kind: oracle unstable
+  reason: The upstream test compares Math.floor(currentTime * sampleRate) with the worklet's frame, and currentTime is that frame divided by the sample rate, so for some frame counts the product rounds just below the frame. Chromium is right, and whether it fails depends on how many frames it rendered before suspend(). The engine still runs the test and must pass it.
+  evidence: "Chromium on this Mac, the test's steps with suspend() after 1000 to 1300 ms, 62 rounds: 5 failed, each at frame 51712 or 50176 at 48 kHz, where currentTime * sampleRate is 51711.99999999999 or 50175.99999999999. At 48 kHz, 156 of the first 1999 render quantum boundaries round down, none before 50176 (1.045 s), so the case fails only when rendering ran past that, which load makes likelier. Karger: 3 of 5 fast mac parts on 2026-12-19 (jobs 79, 94, and 99) gave PASS, Chromium FAIL."
+  track: speed
 - file: packages/core/test/webrtc-wpt.ts
   match: video passes through untransformed once the sender transform is cleared
   kind: known difference

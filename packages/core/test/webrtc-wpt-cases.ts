@@ -21,8 +21,7 @@ import { wptDifferences } from "./wasm-wpt.ts";
 import {
   hasWebRTCWpt,
   isKnownDifference,
-  isOracleUnstable,
-  isOracleUnstableDifference,
+  WEBRTC_ORACLE_UNSTABLE,
   WEBRTC_SUBSET,
   webrtcBrowser,
   webrtcBundle,
@@ -85,25 +84,11 @@ it.skipIf(!isReady).for(cases)(
       await page.close();
     }
     const [expected, actual] = results;
-    const differences = [
-      ...wptDifferences(actual, expected).filter(
-        (line) => !isKnownDifference(line) && !isOracleUnstableDifference(line),
-      ),
-      ...[
-        ...new Set([...expected.tests, ...actual.tests].map(([test]) => test)),
-      ]
-        .filter(
-          (test) =>
-            isOracleUnstable(test) &&
-            actual.tests.find(([mine]) => mine === test)?.[1] !== 0,
-        )
-        .map((test) => {
-          const mine = actual.tests.find(([name]) => name === test);
-          const detail =
-            mine == null ? "missing" : (mine[2] ?? `status ${mine[1]}`);
-          return `${test}: the engine must pass, and only Chromium's result is oracle-unstable (${detail})`;
-        }),
-    ];
+    const differences = wptDifferences(
+      actual,
+      expected,
+      WEBRTC_ORACLE_UNSTABLE,
+    ).filter((line) => !isKnownDifference(line));
     if (report != null)
       appendFileSync(
         report,

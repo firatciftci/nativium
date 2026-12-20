@@ -27,6 +27,7 @@ export function hasWpt(): boolean {
 export function wptDifferences(
   actual: WptResult,
   expected: WptResult,
+  unstable: ReadonlySet<string> = new Set(),
 ): Array<string> {
   const theirs = new Map(
     expected.tests.map(([name, status]) => [name, status]),
@@ -43,7 +44,12 @@ export function wptDifferences(
   for (const name of names) {
     const mine = ours.get(name);
     const chromium = theirs.get(name);
-    if (mine !== chromium)
+    if (unstable.has(name)) {
+      if (mine !== 0)
+        differences.push(
+          `${name}: the engine must pass, and only Chromium's result is oracle-unstable (${mine == null ? "missing" : (messages.get(name) ?? `status ${mine}`)})`,
+        );
+    } else if (mine !== chromium)
       differences.push(
         `${name}: ${STATUSES[mine ?? -1] ?? "missing"}, Chromium ${STATUSES[chromium ?? -1] ?? "missing"} (${messages.get(name) ?? ""})`,
       );

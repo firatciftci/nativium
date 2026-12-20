@@ -13,6 +13,7 @@ import Counter from "./fixtures/Counter.ts";
 import { wptDifferences } from "./wasm-wpt.ts";
 import {
   hasWebAudioWpt,
+  WEBAUDIO_ORACLE_UNSTABLE,
   WEBAUDIO_SUBSET,
   WEBAUDIO_WPT_ROOT,
   webaudioCases,
@@ -91,7 +92,11 @@ it.skipIf(!isReady).for(cases)(
     } finally {
       await app.destroy();
     }
-    const differences = wptDifferences(actual, expected);
+    const differences = wptDifferences(
+      actual,
+      expected,
+      WEBAUDIO_ORACLE_UNSTABLE,
+    );
     if (report != null)
       appendFileSync(
         report,

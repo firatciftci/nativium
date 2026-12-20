@@ -7,6 +7,9 @@ export const WEBAUDIO_WPT_ROOT =
   process.env.SN_WEBAUDIO_WPT ??
   path.join(os.homedir(), ".cache/nativium/wpt-src/wpt-webaudio");
 export const WEBAUDIO_WPT_FOLDERS = ["webaudio", "resources", "common"];
+export const WEBAUDIO_ORACLE_UNSTABLE: ReadonlySet<string> = new Set([
+  "currentTime vs currentFrames in Audio Worklet global scope",
+]);
 export const WEBAUDIO_SUBSET: Array<string> = JSON.parse(
   readFileSync(
     path.join(import.meta.dirname, "fixtures/webaudio-wpt-subset.json"),
