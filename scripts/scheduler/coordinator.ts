@@ -281,10 +281,45 @@ function startClock(id: number): void {
   drained.delete(id);
 }
 
-const clock = { ticked: performance.now(), resumed: -Infinity };
+const TICK = Math.max(20, seconds(1));
+const clock = { ticked: performance.now() };
+const stalls: Array<{ start: number; end: number }> = [];
+const slowest = { what: "", ms: 0 };
+
+function timed<T>(what: string, run: () => T): T {
+  const started = performance.now();
+  try {
+    return run();
+  } finally {
+    const ms = performance.now() - started;
+    if (ms > slowest.ms) Object.assign(slowest, { what, ms });
+  }
+}
 
 function sinceAlive(seen: Map<number, number>, id: number): number {
-  return Math.min(sinceSeen(seen, id), performance.now() - clock.resumed);
+  return served(sinceSeen(seen, id));
+}
+
+function noteStall(ticked: number): void {
+  const stalled = ticked - clock.ticked - TICK;
+  if (stalled > TICK && !isPlanted("no-pause-grace"))
+    stalls.push({ start: clock.ticked + TICK, end: ticked });
+  if (stalled >= seconds(2))
+    console.warn(
+      `scheduler: problem: the coordinator's loop stalled ${(stalled / 1000 / scale).toFixed(1)} s; its slowest step before that was ${slowest.what === "" ? "none it times, so the stall came from outside its own work" : `${slowest.what} (${Math.round(slowest.ms)} ms)`}`,
+    );
+  Object.assign(slowest, { what: "", ms: 0 });
+  clock.ticked = ticked;
+  while ((stalls[0]?.end ?? ticked) < ticked - 2 * WORKER_TTL) stalls.shift();
+}
+
+function served(elapsed: number): number {
+  const now = performance.now();
+  const since = now - elapsed;
+  let stalled = 0;
+  for (const { start, end } of stalls)
+    stalled += Math.max(0, Math.min(end, now) - Math.max(start, since));
+  return elapsed - stalled;
 }
 
 function sinceSeen(seen: Map<number, number>, id: number): number {
@@ -459,7 +494,7 @@ function lapse(job: Job, now: number): void {
 
 function queueGates(live: Array<Job>, now: number): void {
   for (const head of ledger.heads())
-    if (head.state === "queued" && sinceSeen(headSeen, head.id) > CLIENT_TTL)
+    if (head.state === "queued" && sinceAlive(headSeen, head.id) > CLIENT_TTL)
       ledger.dropHead(
         head.id,
         `infrastructure failure: ${head.head}'s client lost its link to the coordinator for longer than ${counted(CLIENT_TTL)} s, so it left the gate queue; queue it again`,
@@ -478,9 +513,7 @@ function queueGates(live: Array<Job>, now: number): void {
 function tick(): void {
   const now = Date.now();
   const ticked = performance.now();
-  if (ticked - clock.ticked > HEARTBEAT && !isPlanted("no-pause-grace"))
-    clock.resumed = ticked;
-  clock.ticked = ticked;
+  noteStall(ticked);
   const workers = ledger.workers();
   queueGates(ledger.live(), now);
   const live = ledger.live();
@@ -869,7 +902,9 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
         isPlanted("unbounded-release") || ledger.job(id)?.preempted == null,
     );
     const run =
-      !isStopping && accepting && !current.isSuperseded ? dispatch(worker) : [];
+      !isStopping && accepting && !current.isSuperseded
+        ? timed(`dispatch on ${worker.name}`, () => dispatch(worker))
+        : [];
     if (
       isFirst ||
       stop.length > 0 ||
@@ -1155,12 +1190,16 @@ async function jobRoute(
       else if (!isCurrent)
         send(response, 410, { error: "not this attempt's job" });
       else if (route === "POST output")
-        output(job, Number(url.searchParams.get("offset")), body, response);
+        timed(`output of job ${job.id}`, () =>
+          output(job, Number(url.searchParams.get("offset")), body, response),
+        );
       else
-        exited(
-          job,
-          JSON.parse(body.toString()) as { exit: number; size: number },
-          response,
+        timed(`exit of job ${job.id}`, () =>
+          exited(
+            job,
+            JSON.parse(body.toString()) as { exit: number; size: number },
+            response,
+          ),
         );
     }
   }
@@ -1287,9 +1326,13 @@ async function route(
   const key = `${request.method} ${url.pathname}`;
   switch (key) {
     case "POST /jobs": {
-      submit(
-        JSON.parse(body.toString()) as Partial<Spec> & { credential?: string },
-        response,
+      timed("submit", () =>
+        submit(
+          JSON.parse(body.toString()) as Partial<Spec> & {
+            credential?: string;
+          },
+          response,
+        ),
       );
       break;
     }
@@ -1309,7 +1352,7 @@ async function route(
       break;
     }
     case "GET /status": {
-      status(response);
+      timed("status", () => status(response));
       break;
     }
     case "POST /drain": {
@@ -1364,17 +1407,14 @@ server.listen(Number(values.port), values.host, () => {
   const { port } = server.address() as AddressInfo;
   console.warn(`scheduler coordinator listening on ${values.host}:${port}`);
 });
-setInterval(
-  () => {
-    try {
-      tick();
-    } catch (error) {
-      if (fail(error) == null)
-        console.warn(`scheduler: tick failed: ${reason(error)}`);
-    }
-  },
-  Math.max(20, seconds(1)),
-);
+setInterval(() => {
+  try {
+    timed("tick", tick);
+  } catch (error) {
+    if (fail(error) == null)
+      console.warn(`scheduler: tick failed: ${reason(error)}`);
+  }
+}, TICK);
 for (const name of ["SIGINT", "SIGTERM"] as const)
   process.on(name, () => {
     server.close();
