@@ -9,10 +9,20 @@ import { isCovered } from "./areas.ts";
 import { keyOf } from "./device-keys.ts";
 import { classify, needs, plan, shard, worst } from "./device-run.ts";
 import { ownFilesOf, readsOf, SUITES } from "./device-suites.ts";
-import { isEventually } from "./device.ts";
+import { isEventually, suiteExit } from "./device.ts";
 import { differences } from "./toolchain.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
+
+it("fails a suite when any unit's verdict fails, wherever it stands among the others", () => {
+  const units = ["wpt 1/1", "reload", "calls"];
+  expect(suiteExit(units.map((unit) => [unit, true]))).toBe(0);
+  for (const planted of units)
+    expect(
+      suiteExit(units.map((unit) => [unit, unit !== planted])),
+      planted,
+    ).toBe(1);
+});
 
 it("tells a code failure from an infrastructure fault and a missed control", () => {
   expect(classify(0, "", false)).toEqual({ result: "pass" });

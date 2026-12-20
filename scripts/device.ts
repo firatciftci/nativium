@@ -99,6 +99,12 @@ export function listeningPort(pid: number): number {
   return [...ports][0] ?? 0;
 }
 
+export function suiteExit(
+  verdicts: ReadonlyArray<readonly [string, boolean]>,
+): number {
+  return verdicts.every(([, isPassing]) => isPassing) ? 0 : 1;
+}
+
 export async function isEventually(
   isDone: () => Promise<boolean> | boolean,
   timeout = 120_000,

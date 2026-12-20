@@ -3,7 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import { devShell } from "#cli/build";
 import { adb as runAdb } from "./adb.ts";
-import { isEventually, startDev, target } from "./device.ts";
+import { isEventually, startDev, suiteExit, target } from "./device.ts";
 import { simctl } from "./simctl.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -186,4 +186,4 @@ try {
     adb("shell", "wm", "density", "reset");
   }
 }
-process.exitCode = results.every(([, isPassing]) => isPassing) ? 0 : 1;
+process.exitCode = suiteExit(results);

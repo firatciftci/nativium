@@ -41,7 +41,7 @@ import {
   webrtcPage,
 } from "../../packages/core/test/webrtc-wpt.ts";
 import { adb } from "../adb.ts";
-import { startDev, target } from "../device.ts";
+import { startDev, suiteExit, target } from "../device.ts";
 import { expectations } from "../expectations.ts";
 
 const { platform, name: device, serial = "" } = target();
@@ -161,7 +161,8 @@ dev = await startDev(lab, {
   ready: 'typeof RTCPeerConnection === "function"',
   timeout: 600_000,
 });
-const results: Array<[string, boolean]> = [];
+const verdicts: Array<[string, boolean]> = [];
+const checks: Array<[string, boolean]> = [];
 const expected = { replies: ["ping:echo", [2, 4, 6]], state: "connected" };
 const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "webrtc";
 const units = process.argv.slice(2);
@@ -223,7 +224,7 @@ try {
     }
     await wpt.close();
     if (files.length > 0)
-      results.push([
+      verdicts.push([
         `wpt ${matched}/${files.length}`,
         matched === files.length,
       ]);
@@ -259,11 +260,11 @@ try {
               (camera.shades ?? 0) > 1 &&
               (camera.labels ?? []).every((label) => label !== "")
             : camera.state === "prompt";
-        results.push(["camera capture", isCamera]);
+        checks.push(["camera capture", isCamera]);
         if (platform === "android") {
           const crop = await call(cropCamera);
           process.stdout.write(`camera crop\n  ours ${JSON.stringify(crop)}\n`);
-          results.push([
+          checks.push([
             "camera crop",
             isDeepStrictEqual(crop, {
               cropped: [300, 300, "crop-and-scale", 300, 300],
@@ -293,7 +294,7 @@ try {
             process.stdout.write(
               `${name}\n  ours ${JSON.stringify(ours)}\n  chromium ${JSON.stringify(theirs)}\n`,
             );
-          results.push([name, isSame]);
+          checks.push([name, isSame]);
         }
         if (isControl)
           await drive(
@@ -313,7 +314,7 @@ try {
           process.stdout.write(
             `chromium peer\n  ours ${JSON.stringify(echoed)}\n  chromium ${JSON.stringify(await peer.page.evaluate(pairs))}\n`,
           );
-        results.push(["chromium peer", isEchoed]);
+        checks.push(["chromium peer", isEchoed]);
         const sent = await peer.page.evaluate(sendVideo);
         await peer.page.evaluate(
           acceptVideo,
@@ -332,7 +333,7 @@ try {
           process.stdout.write(
             `video playback\n  ours ${JSON.stringify(played)}\n`,
           );
-        results.push(["video playback", isPlayed]);
+        checks.push(["video playback", isPlayed]);
         const captured = (await call(sendCanvas)) as string;
         await call(
           acceptCanvas,
@@ -351,7 +352,7 @@ try {
           process.stdout.write(
             `canvas capture\n  chromium ${JSON.stringify(shown)}\n`,
           );
-        results.push(["canvas capture", isCaptured]);
+        checks.push(["canvas capture", isCaptured]);
       } catch (error) {
         stopped = error instanceof Error ? error.message : String(error);
       }
@@ -364,8 +365,8 @@ try {
 }
 if (isUnit("calls")) {
   const lines = [
-    ...results
-      .filter(([name, isPassing]) => !isPassing && !name.startsWith("wpt "))
+    ...checks
+      .filter(([, isPassing]) => !isPassing)
       .map(([name]) => `${name} differs`),
     ...(stopped === "" ? [] : [`stopped: ${stopped}`]),
   ];
@@ -373,14 +374,13 @@ if (isUnit("calls")) {
   for (const line of counted)
     if (!lines.includes(line)) process.stdout.write(`calls: ${line}\n`);
   if (stopped !== "") process.stdout.write(`calls stopped: ${stopped}\n`);
-  results.push(["calls", counted.length === 0]);
+  verdicts.push(["calls", counted.length === 0]);
 }
 for (const line of known.noted) process.stdout.write(`${line}\n`);
-for (const [name, isPassing] of results)
+for (const [name, isPassing] of checks)
+  process.stdout.write(
+    `calls check ${name}: ${isPassing ? "matches" : "differs"}\n`,
+  );
+for (const [name, isPassing] of verdicts)
   process.stdout.write(`${isPassing ? "pass" : "FAIL"} ${device} ${name}\n`);
-process.exitCode = results.every(
-  ([name, isPassing]) =>
-    isPassing || (name !== "calls" && !name.startsWith("wpt ")),
-)
-  ? 0
-  : 1;
+process.exitCode = suiteExit(verdicts);
