@@ -60,7 +60,22 @@ async function until(
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error("timed out");
+  const trails = await Promise.all(
+    ["headless", "second"].map(async (target) => {
+      let trail: unknown;
+      try {
+        trail = await drive(
+          "eval",
+          [String.raw`__nativium_dev.hot.slice(-40).join('\n')`],
+          target,
+        );
+      } catch (error) {
+        trail = error;
+      }
+      return `${target}'s last hot updates and module fetches:\n${String(trail)}`;
+    }),
+  );
+  throw new Error(`timed out\n${trails.join("\n")}`);
 }
 
 const server = await createServer({

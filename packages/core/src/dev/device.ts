@@ -143,6 +143,7 @@ const inspections: Array<[number, string | undefined]> = [];
 
 export const state: DevState = {
   logs,
+  hot: [],
   clock,
   waiting: [],
   inspect: (session, message) => {

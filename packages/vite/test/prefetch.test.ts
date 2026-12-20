@@ -95,6 +95,51 @@ it("forwards cached requests and drops prefetched code after an update", () => {
   expect(posted.slice(-2).map((sent) => sent.id)).toEqual(["send:2", "send:3"]);
 });
 
+it("fetches a module the runner asks for after an update afresh, though a prefetch of it from before the update is still in flight", async () => {
+  const { posted, delivered, prefetcher, wasHandled } = setup();
+  prefetcher.send(request("1", "/a.js"));
+  wasHandled(posted[0]!);
+  const before = posted.find((sent) => sent.data[0] === "/b.js")!;
+  prefetcher.receive({ type: "update", updates: [] });
+  prefetcher.send(request("2", "/b.js"));
+  expect(posted.at(-1)?.id).toBe("send:2");
+  wasHandled(before);
+  await Promise.resolve();
+  expect(delivered.map((answer) => answer.id)).not.toContain("response:2");
+});
+
+it("refetches and re-evaluates a module whose prefetched code the runner never took, since the server counts that code as served", () => {
+  const { posted, prefetcher, wasHandled } = setup();
+  prefetcher.send(request("1", "/a.js"));
+  wasHandled(posted[0]!);
+  const dropped = posted.find((sent) => sent.data[0] === "/b.js")!;
+  const kept = posted.find((sent) => sent.data[0] === "/c.js")!;
+  wasHandled(kept);
+  prefetcher.receive({ type: "update", updates: [] });
+  wasHandled(dropped);
+  for (const [id, url] of [
+    ["2", "/b.js"],
+    ["3", "/c.js"],
+  ] as const) {
+    prefetcher.send(request(id, url, true));
+    const sent = posted.at(-1)!;
+    expect(sent.id).toBe(`send:${id}`);
+    expect(sent.data[2].cached).toBe(false);
+    const response = {
+      type: "custom" as const,
+      event: "vite:invoke",
+      data: {
+        id: `response:${id}`,
+        data: { result: { code: codeOf(url), invalidate: false } },
+      },
+    };
+    expect(prefetcher.receive(response)).toBe(false);
+    expect(response.data.data.result.invalidate).toBe(true);
+  }
+  prefetcher.send(request("4", "/b.js", true));
+  expect(posted.at(-1)?.id).toBe("send:3");
+});
+
 it("answers cached checks for verified modules until an update arrives", async () => {
   const { posted, delivered, prefetcher, wasHandled } = setup();
   prefetcher.send(request("1", "/a.js"));

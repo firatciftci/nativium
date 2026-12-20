@@ -42,6 +42,8 @@ export class Prefetcher {
   private readonly stale = new Set<string>();
   private readonly verified = new Set<string>();
   private readonly aliases = new Map<string, Answer>();
+  private readonly unconfirmed = new Set<string>();
+  private readonly forced = new Set<string>();
   private nextId = 0;
   private readonly post: (payload: HotPayload) => void;
   private readonly deliver: (payload: HotPayload) => void;
@@ -62,6 +64,7 @@ export class Prefetcher {
 
   private verify(url: string, answer: Answer): void {
     this.verified.add(url);
+    this.unconfirmed.delete(url);
     const result = answer?.result;
     if (typeof result?.url === "string" && result.url !== url)
       this.aliases.set(url, { result: { ...result, invalidate: false } });
@@ -83,7 +86,11 @@ export class Prefetcher {
     const result = answer?.result;
     if (typeof result?.code !== "string") return;
     const imports = result.imports ?? importsOf(result.code);
-    for (const url of imports) {
+    this.warm(imports.map((url) => [url, importer]));
+  }
+
+  private warm(modules: Array<[string, string]>): void {
+    for (const [url, importer] of modules) {
       if (this.seen.has(url) || this.isKnown(url)) continue;
       this.seen.add(url);
       this.queue.push({ url, importer });
@@ -110,6 +117,8 @@ export class Prefetcher {
 
   private reset(): void {
     for (const id of this.inFlight.keys()) this.stale.add(id);
+    for (const url of [...this.answers.keys(), ...this.inFlight.values()])
+      this.unconfirmed.add(url);
     this.answers.clear();
     this.queue.length = 0;
     this.seen.clear();
@@ -124,9 +133,21 @@ export class Prefetcher {
       this.post(payload);
       return;
     }
-    const [url, , options] = args;
+    const [url, importer, options] = args;
     const id = invoke.id.slice("send:".length);
     this.seen.add(url);
+    if (options.cached === true && this.unconfirmed.has(url)) {
+      this.forced.add(id);
+      this.requested.set(id, url);
+      this.post({
+        ...payload,
+        data: {
+          ...invoke,
+          data: [url, importer, { ...options, cached: false }],
+        },
+      } as HotPayload);
+      return;
+    }
     const local =
       options.cached === true
         ? { result: { cache: true as const } }
@@ -140,8 +161,14 @@ export class Prefetcher {
       this.answers.delete(url);
       return;
     }
-    if (options.cached !== true && [...this.inFlight.values()].includes(url)) {
-      this.waiting.set(url, [...(this.waiting.get(url) ?? []), id]);
+    const current =
+      options.cached === true
+        ? undefined
+        : [...this.inFlight].find(
+            ([key, value]) => value === url && !this.stale.has(key),
+          )?.[0];
+    if (current != null) {
+      this.waiting.set(current, [...(this.waiting.get(current) ?? []), id]);
       return;
     }
     const queued = this.queue.findIndex((entry) => entry.url === url);
@@ -156,13 +183,7 @@ export class Prefetcher {
       return false;
     }
     if (payload.type === "custom" && payload.event === WARM) {
-      const modules = payload.data as Array<[string, string]>;
-      for (const [url, importer] of modules) {
-        if (this.seen.has(url) || this.isKnown(url)) continue;
-        this.seen.add(url);
-        this.queue.push({ url, importer });
-      }
-      this.pump();
+      this.warm(payload.data as Array<[string, string]>);
       return true;
     }
     const invoke = invokeOf(payload);
@@ -172,6 +193,8 @@ export class Prefetcher {
     const requested = this.requested.get(id);
     if (requested != null) {
       this.requested.delete(id);
+      if (this.forced.delete(id) && answer?.result != null)
+        answer.result.invalidate = true;
       this.verify(requested, answer);
       this.scan(requested, answer);
       return false;
@@ -179,8 +202,8 @@ export class Prefetcher {
     const url = this.inFlight.get(id);
     if (url == null) return id.startsWith(PREFIX);
     this.inFlight.delete(id);
-    const waiting = this.waiting.get(url) ?? [];
-    this.waiting.delete(url);
+    const waiting = this.waiting.get(id) ?? [];
+    this.waiting.delete(id);
     const isStale = this.stale.delete(id);
     for (const runnerId of waiting) this.answer(runnerId, url, answer);
     if (!isStale && waiting.length === 0) this.answers.set(url, answer);

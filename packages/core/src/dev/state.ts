@@ -11,6 +11,7 @@ export type Clock = {
 
 export type DevState = {
   logs: Array<Log>;
+  hot: Array<string>;
   clock: Clock;
   drive?: (op: Op, args: Array<string>) => Promise<unknown>;
   inspect: (session: number, message: string | undefined) => void;

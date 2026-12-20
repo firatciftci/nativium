@@ -61,9 +61,62 @@ const fetched = new Map<string, string>();
 const vite: { deliver?: (payload: HotPayload) => void; runner?: ModuleRunner } =
   {};
 
+const fetching = new Map<string, string>();
+
+function trace(line: string): void {
+  state.hot.push(line);
+  if (state.hot.length > 200) state.hot.shift();
+}
+
+function outcome(
+  result: { cache?: boolean; invalidate?: boolean } | undefined,
+): string {
+  if (result == null) return "error";
+  if (result.cache === true) return "cache";
+  return result.invalidate === true ? "code, invalidate" : "code";
+}
+
+function traced(payload: HotPayload, via = ""): HotPayload {
+  if (payload.type === "update")
+    trace(
+      `update ${payload.updates.map((update) => `${update.path} accepts ${update.acceptedPath}`).join(", ")}`,
+    );
+  else if (payload.type === "full-reload") trace("full-reload");
+  if (payload.type !== "custom" || payload.event !== "vite:invoke")
+    return payload;
+  const { id, name, data } = payload.data as {
+    id?: unknown;
+    name?: unknown;
+    data?: unknown;
+  };
+  if (typeof id !== "string") return payload;
+  if (id.startsWith("send:")) {
+    if (name !== "fetchModule" || !Array.isArray(data)) return payload;
+    const [url, , options] = data as [
+      string,
+      string,
+      { cached?: boolean } | undefined,
+    ];
+    const key = id.slice("send:".length);
+    if (fetching.has(key)) return payload;
+    fetching.set(key, url);
+    trace(`${id} ${url}${options?.cached === true ? " cached" : ""}`);
+  } else if (id.startsWith("response:")) {
+    const key = id.slice("response:".length);
+    const result = (
+      data as { result?: { cache?: boolean; invalidate?: boolean } } | null
+    )?.result;
+    const url = fetching.get(key);
+    if (url == null) return payload;
+    trace(`${via}${id} ${url} ${outcome(result)}`);
+    fetching.delete(key);
+  }
+  return payload;
+}
+
 const prefetcher = new Prefetcher(
-  (payload) => send({ channel: "vite", payload }),
-  (payload) => vite.deliver?.(payload),
+  (payload) => send({ channel: "vite", payload: traced(payload) }),
+  (payload) => vite.deliver?.(traced(payload, "local ")),
   (url) => vite.runner?.evaluatedModules.getModuleByUrl(url)?.meta != null,
 );
 
@@ -72,7 +125,7 @@ const transport: ModuleRunnerTransport = {
     vite.deliver = onMessage;
   },
   send(payload) {
-    prefetcher.send(payload);
+    prefetcher.send(traced(payload));
   },
 };
 
@@ -124,6 +177,7 @@ function receiveVite(payload: Payload): void {
     showError(payload.err?.message ?? "", payload.err?.frame);
   } else if (payload.type === "update") hideError();
   restore(payload);
+  traced(payload as HotPayload);
   if (prefetcher.receive(payload as HotPayload)) return;
   vite.deliver?.(payload as HotPayload);
 }
@@ -215,7 +269,18 @@ async function boot(
     {
       transport,
       sourcemapInterceptor: false,
-      hmr: { logger: false },
+      hmr: {
+        logger: {
+          debug: (...values) => {
+            trace(`hmr ${values.map(String).join(" ")}`);
+          },
+          error: (error) => {
+            trace(
+              `hmr error ${error instanceof Error ? (error.stack ?? error.message) : error}`,
+            );
+          },
+        },
+      },
       createImportMeta: (path) => ({
         filename: path,
         dirname: path.slice(0, path.lastIndexOf("/")),
