@@ -27,6 +27,7 @@ type Pair = { local: RTCIceCandidate; remote: RTCIceCandidate };
 
 type IceSlot = {
   seq: number;
+  stateSeq: number;
   state: IceState;
   gatheringState: GatheringState;
   candidates: Array<RTCIceCandidate>;
@@ -220,6 +221,7 @@ export function readDtls(
     iceTransport = new RTCIceTransport(TOKEN);
     iceSlots.set(iceTransport, {
       seq,
+      stateSeq: seq,
       state: iceState,
       gatheringState,
       candidates,
@@ -257,6 +259,20 @@ function iceChange(
     slot.seq = seq;
     change(transport, slot);
   };
+}
+
+function iceStateChange(
+  set: TransportSet,
+  id: number,
+  seq: number,
+  state: IceState,
+): void {
+  const transport = set.ice.get(id);
+  if (transport == null) return;
+  const slot = slotOf(iceSlots, transport);
+  if (seq <= slot.stateSeq || slot.isStopped) return;
+  slot.stateSeq = seq;
+  iceStateChanged(transport, slot, state);
 }
 
 function stopIce(slot: IceSlot): void {
@@ -306,10 +322,26 @@ function dtlsChange(
     const slot = slotOf(dtlsSlots, transport);
     if (seq <= slot.seq) return;
     slot.seq = seq;
+    const isChanged = slot.state !== state;
     slot.state = state;
     slot.certificates = keepSame(slot.certificates, certificates);
-    if (!slot.isClosedByOwner) fire(transport, new Event("statechange"));
+    if (isChanged && !slot.isClosedByOwner)
+      fire(transport, new Event("statechange"));
   };
+}
+
+export function transportStates(set: TransportSet, reader: Reader): void {
+  const seq = reader.number();
+  const dtlsCount = reader.number();
+  for (let index = 0; index < dtlsCount; index += 1) {
+    const id = reader.number();
+    dtlsChange(set, id, seq, reader.string() as DtlsState, reader)();
+  }
+  const iceCount = reader.number();
+  for (let index = 0; index < iceCount; index += 1) {
+    const id = reader.number();
+    iceStateChange(set, id, seq, readIceState(reader));
+  }
 }
 
 export function transportEvent(
@@ -327,9 +359,7 @@ export function transportEvent(
     }
     case EVENT.iceState: {
       const state = readIceState(reader);
-      apply = iceChange(set, id, seq, (transport, slot) =>
-        iceStateChanged(transport, slot, state),
-      );
+      apply = () => iceStateChange(set, id, seq, state);
       break;
     }
     case EVENT.iceGathering: {

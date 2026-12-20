@@ -746,11 +746,16 @@ void writeDescriptions(Writer &writer, webrtc::PeerConnectionInterface &pc) {
   writeDescription(writer, pc.current_remote_description());
 }
 
+struct Peer;
+
 class PeerObserver final : public webrtc::PeerConnectionObserver {
  public:
   PeerObserver(uint32_t id, uint32_t runtime) : id_(id), runtime_(runtime) {}
 
-  void attach(webrtc::PeerConnectionInterface *pc) { pc_ = pc; }
+  void attach(Peer *peer, webrtc::PeerConnectionInterface *pc) {
+    peer_ = peer;
+    pc_ = pc;
+  }
 
   void OnSignalingChange(webrtc::PeerConnectionInterface::SignalingState) override {}
 
@@ -762,11 +767,7 @@ class PeerObserver final : public webrtc::PeerConnectionObserver {
     post(runtime_, writer);
   }
 
-  void OnConnectionChange(webrtc::PeerConnectionInterface::PeerConnectionState state) override {
-    Writer writer;
-    writer.number(kConnectionState).number(id_).string(connectionName(state));
-    post(runtime_, writer);
-  }
+  void OnConnectionChange(webrtc::PeerConnectionInterface::PeerConnectionState state) override;
 
   void OnIceGatheringChange(webrtc::PeerConnectionInterface::IceGatheringState state) override {
     Writer writer;
@@ -793,6 +794,7 @@ class PeerObserver final : public webrtc::PeerConnectionObserver {
  private:
   uint32_t id_;
   uint32_t runtime_;
+  Peer *peer_ = nullptr;
   webrtc::PeerConnectionInterface *pc_ = nullptr;
 };
 
@@ -808,6 +810,7 @@ struct Peer {
   webrtc::scoped_refptr<webrtc::SctpTransportInterface> sctp;
   std::unique_ptr<TransportObserver> sctpObserver;
   uint32_t sctpId = 0;
+  std::mutex transportsLock;
   std::vector<std::unique_ptr<DtlsEntry>> dtls;
   std::vector<IceEntry> ice;
 
@@ -973,29 +976,34 @@ void writeDtls(Writer &writer, Peer &peer, const webrtc::scoped_refptr<webrtc::D
     return;
   }
   std::lock_guard<std::recursive_mutex> guard(peer.lock);
-  DtlsEntry *entry = nullptr;
-  for (const std::unique_ptr<DtlsEntry> &known : peer.dtls)
-    if (known->transport == transport) entry = known.get();
-  bool isNew = entry == nullptr;
-  if (isNew) {
-    auto created = std::make_unique<DtlsEntry>();
-    created->id = nextHandle++;
-    created->transport = transport;
-    created->observer = std::make_unique<DtlsObserver>(peer.id, created->id, peer.runtime);
-    entry = created.get();
-    peer.dtls.push_back(std::move(created));
-  }
   webrtc::scoped_refptr<webrtc::IceTransportInterface> ice = transport->ice_transport();
+  DtlsEntry *entry = nullptr;
   std::shared_ptr<IceWatch> watch;
-  for (const IceEntry &known : peer.ice)
-    if (known.transport == ice) watch = known.watch;
-  bool isNewIce = watch == nullptr;
-  if (isNewIce) {
-    watch = std::make_shared<IceWatch>();
-    watch->peer = peer.id;
-    watch->id = nextHandle++;
-    watch->runtime = peer.runtime;
-    peer.ice.push_back(IceEntry{ice, watch});
+  bool isNew = false;
+  bool isNewIce = false;
+  {
+    std::lock_guard<std::mutex> transports(peer.transportsLock);
+    for (const std::unique_ptr<DtlsEntry> &known : peer.dtls)
+      if (known->transport == transport) entry = known.get();
+    isNew = entry == nullptr;
+    if (isNew) {
+      auto created = std::make_unique<DtlsEntry>();
+      created->id = nextHandle++;
+      created->transport = transport;
+      created->observer = std::make_unique<DtlsObserver>(peer.id, created->id, peer.runtime);
+      entry = created.get();
+      peer.dtls.push_back(std::move(created));
+    }
+    for (const IceEntry &known : peer.ice)
+      if (known.transport == ice) watch = known.watch;
+    isNewIce = watch == nullptr;
+    if (isNewIce) {
+      watch = std::make_shared<IceWatch>();
+      watch->peer = peer.id;
+      watch->id = nextHandle++;
+      watch->runtime = peer.runtime;
+      peer.ice.push_back(IceEntry{ice, watch});
+    }
   }
   engine().network()->BlockingCall([&] {
     if (isNew) transport->RegisterObserver(entry->observer.get());
@@ -1011,6 +1019,41 @@ void writeDtls(Writer &writer, Peer &peer, const webrtc::scoped_refptr<webrtc::D
     for (const webrtc::Candidate &candidate : watch->candidates) writeCandidate(writer, candidate);
     writePair(writer, internal);
   });
+}
+
+void writeTransportStates(Writer &writer, Peer &peer) {
+  std::vector<std::pair<uint32_t, webrtc::scoped_refptr<webrtc::DtlsTransportInterface>>> dtls;
+  std::vector<std::pair<uint32_t, webrtc::scoped_refptr<webrtc::IceTransportInterface>>> ice;
+  {
+    std::lock_guard<std::mutex> transports(peer.transportsLock);
+    for (const std::unique_ptr<DtlsEntry> &entry : peer.dtls) dtls.emplace_back(entry->id, entry->transport);
+    for (const IceEntry &entry : peer.ice) ice.emplace_back(entry.watch->id, entry.transport);
+  }
+  engine().network()->BlockingCall([&] {
+    writer.number(static_cast<double>(sequence.load()));
+    writer.number(static_cast<double>(dtls.size()));
+    for (const auto &[id, transport] : dtls) {
+      webrtc::DtlsTransportInformation info = transport->Information();
+      writer.number(id).string(dtlsName(info.state()));
+      writeCertificates(writer, info);
+    }
+    std::vector<std::pair<uint32_t, webrtc::IceTransportInternal *>> live;
+    for (const auto &[id, transport] : ice)
+      if (webrtc::IceTransportInternal *internal = transport != nullptr ? transport->internal() : nullptr)
+        live.emplace_back(id, internal);
+    writer.number(static_cast<double>(live.size()));
+    for (const auto &[id, internal] : live) writer.number(id).string(iceName(internal->GetIceTransportState()));
+  });
+}
+
+void PeerObserver::OnConnectionChange(webrtc::PeerConnectionInterface::PeerConnectionState state) {
+  Writer writer;
+  writer.number(kConnectionState).number(id_).string(connectionName(state));
+  if (state == webrtc::PeerConnectionInterface::PeerConnectionState::kClosed)
+    writer.number(0).number(0).number(0);
+  else
+    writeTransportStates(writer, *peer_);
+  post(runtime_, writer);
 }
 
 void writeTransports(Writer &writer, Peer &peer) {
@@ -1995,7 +2038,7 @@ double createPeer(Reader &reader, void *out, size_t size) {
     return 0;
   }
   peer->pc = result.MoveValue();
-  peer->observer->attach(peer->pc.get());
+  peer->observer->attach(peer.get(), peer->pc.get());
   return engine().add(peer);
 }
 

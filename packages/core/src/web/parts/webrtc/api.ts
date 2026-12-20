@@ -63,6 +63,7 @@ import {
   readDtls,
   transportEvent,
   transportSet,
+  transportStates,
 } from "./transport.ts";
 import { EVENT, OP, Wire } from "./wire.ts";
 
@@ -670,7 +671,8 @@ function peerEvent(
     }
     case EVENT.connectionState: {
       const state = reader.string() as ConnectionState;
-      if (slot.connectionState === state) return;
+      transportStates(slot.rtp.transports, reader);
+      if (peerSlot(peer).isClosed || slot.connectionState === state) return;
       slot.connectionState = state;
       fire(peer, new Event("connectionstatechange"));
       return;
