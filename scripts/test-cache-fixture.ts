@@ -99,7 +99,9 @@ export function cache(
   for (const [name, value] of Object.entries(process.env))
     if (
       value != null &&
-      !/^(?:VITEST|NATIVIUM_TEST_|NATIVIUM_FAST_PART$|NODE_OPTIONS$)/.test(name)
+      !/^(?:VITEST|NATIVIUM_TEST_(?!FORBIDDEN$|COORDINATOR_PORT$)|NATIVIUM_FAST_PART$|NODE_OPTIONS$)/.test(
+        name,
+      )
     )
       env[name] = value;
   const { status, stdout, stderr } = spawnSync(

@@ -1,7 +1,15 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { Run } from "#devices";
 import { launches, nativeDevices } from "#devices";
 import { devBuildSettings } from "#ios";
@@ -17,6 +25,17 @@ import {
   qrCode,
   recordInstall,
 } from "#phones";
+
+const emptyHome = mkdtempSync(path.join(tmpdir(), "nativium-home-"));
+beforeEach(() => {
+  vi.stubEnv("HOME", emptyHome);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+afterAll(() => {
+  rmSync(emptyHome, { recursive: true, force: true });
+});
 
 const CERTIFICATES = readFileSync(
   path.join(import.meta.dirname, "fixtures", "apple-development.pem"),

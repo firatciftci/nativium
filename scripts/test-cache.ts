@@ -19,7 +19,14 @@ import { releaseTooling } from "#cli-test/frameworks/release";
 import type { Entry } from "./test-trace.ts";
 import { diskFullMessage, fullPathIn, isDiskFull } from "./disk-full.ts";
 import { restrictEnvironment } from "./test-environment.ts";
-import { outputsOf, SANDBOX, sandboxed } from "./test-sandbox.ts";
+import {
+  COORDINATOR,
+  FORBIDDEN,
+  forbiddenOf,
+  outputsOf,
+  SANDBOX,
+  sandboxed,
+} from "./test-sandbox.ts";
 import {
   auditsOf,
   isInPart,
@@ -57,9 +64,23 @@ const writable =
     : process.env.NATIVIUM_TEST_OUTPUTS?.split(path.delimiter)) ??
   outputsOf(root, storeRoot);
 process.env.NATIVIUM_TEST_OUTPUTS = writable.join(path.delimiter);
+const forbidden =
+  process.env[FORBIDDEN] == null
+    ? forbiddenOf(os.homedir())
+    : {
+        folders: process.env[FORBIDDEN].split(path.delimiter).filter(Boolean),
+        port:
+          process.env[COORDINATOR] == null
+            ? null
+            : Number(process.env[COORDINATOR]),
+      };
+process.env[FORBIDDEN] = forbidden.folders.join(path.delimiter);
+if (forbidden.port == null) Reflect.deleteProperty(process.env, COORDINATOR);
+else process.env[COORDINATOR] = String(forbidden.port);
+
 const isPlan = process.env.NATIVIUM_TEST_PLAN != null;
 if (!isPlan && process.env[SANDBOX] == null) {
-  const { command, args } = sandboxed(writable, process.execPath, [
+  const { command, args } = sandboxed(writable, forbidden, process.execPath, [
     ...process.execArgv,
     ...process.argv.slice(1),
   ]);

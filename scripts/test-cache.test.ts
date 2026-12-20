@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -7,13 +8,14 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { expect, it } from "vitest";
 import { VITEST } from "./fast-steps.ts";
 import { cache, FILES, project, repo } from "./test-cache-fixture.ts";
-import { outermost } from "./test-sandbox.ts";
+import { COORDINATOR, FORBIDDEN, outermost, SANDBOX } from "./test-sandbox.ts";
 import { GLOBAL, SCHEDULING } from "./test-store.ts";
 
 function copyHalves(root: string): void {
@@ -485,6 +487,8 @@ function plant(root: string, name: string, body: string): void {
     path.join(root, "test", name),
     `import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import os from "node:os";
 import { expect, it } from "vitest";
 it("writes", () => {
@@ -530,6 +534,77 @@ it(
     } finally {
       for (const file of [added, stray, child])
         rmSync(file, { recursive: true, force: true });
+    }
+  },
+);
+
+it(
+  "fails a test file that reads the scheduler's settings or connects to its coordinator, naming each, and the sandbox denies both, a child's too",
+  { timeout: 120_000 },
+  async () => {
+    const isInside = process.env[SANDBOX] != null;
+    let requests = 0;
+    const server = createServer((_, response) => {
+      requests++;
+      response.end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    const fixture = realpathSync(
+      mkdtempSync(path.join(os.tmpdir(), "nativium-forbidden-")),
+    );
+    const folder = isInside
+      ? ((process.env[FORBIDDEN] ?? "").split(path.delimiter)[0] ?? "")
+      : fixture;
+    const port = isInside
+      ? Number(process.env[COORDINATOR])
+      : typeof address === "object" && address != null
+        ? address.port
+        : NaN;
+    const settings = path.join(folder, "scheduler.json");
+    if (!isInside)
+      writeFileSync(
+        settings,
+        JSON.stringify({ url: `http://127.0.0.1:${port}` }),
+      );
+    const root = project();
+    const report = path.join(root, "report.json");
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    writeFileSync(
+      path.join(root, "test", "reach.test.ts"),
+      `import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { expect, it } from "vitest";
+it("reaches", () => {
+  const child = spawnSync(process.execPath, ["-e", ${JSON.stringify(`const { readFileSync } = require("node:fs"); const net = require("node:net"); let read = "read"; try { readFileSync(${JSON.stringify(settings)}); } catch (error) { read = error.code; } const socket = net.connect(${port}, "127.0.0.1"); socket.on("connect", () => { console.log(JSON.stringify({ read, connect: "connected" })); socket.destroy(); }); socket.on("error", (error) => console.log(JSON.stringify({ read, connect: error.code })));`)}], { encoding: "utf8" });
+  writeFileSync(${JSON.stringify(report)}, child.stdout);
+  expect(1).toBe(1);
+});
+`,
+    );
+    try {
+      const { status, output } = cache(root, store, {
+        [FORBIDDEN]: folder,
+        [COORDINATOR]: String(port),
+      });
+      expect(status, output).toBe(1);
+      expect(output).toContain(
+        `test/reach.test.ts reached ${settings}, inside ${folder}, which holds this machine's scheduler settings and installs, so the sandbox denied it`,
+      );
+      expect(output).toContain(
+        `test/reach.test.ts connected to port ${port}, where this machine's scheduler coordinator listens, so the sandbox denied it`,
+      );
+      const { read, connect } = JSON.parse(readFileSync(report, "utf8")) as {
+        read: string;
+        connect: string;
+      };
+      expect(["EPERM", "EACCES"]).toContain(read);
+      expect(["EPERM", "ECONNREFUSED"]).toContain(connect);
+      if (!isInside) expect(requests).toBe(0);
+    } finally {
+      server.close();
+      rmSync(fixture, { recursive: true, force: true });
     }
   },
 );

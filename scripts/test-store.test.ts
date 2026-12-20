@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -62,6 +63,28 @@ function wholeEnvironment(extra: Record<string, string>): string {
 }
 
 describe("the shared test result store", () => {
+  it("fingerprints a file or folder outside the checkout that it may not read, unlike a readable one, without throwing", () => {
+    const outside = mkdtempSync(path.join(os.tmpdir(), "nativium-outside-"));
+    const folder = path.join(outside, "settings");
+    mkdirSync(folder);
+    writeFileSync(path.join(folder, "emulators.json"), "{}");
+    const keys = [
+      `read:${path.join(folder, "emulators.json")}`,
+      `tree:${folder}`,
+    ];
+    const readable = keys.map((key) => fingerprints(checkout(BASE), {})(key));
+    chmodSync(folder, 0o000);
+    try {
+      const denied = keys.map((key) => fingerprints(checkout(BASE), {})(key));
+      expect(denied).toHaveLength(2);
+      for (const [index, print] of denied.entries())
+        expect(print).not.toBe(readable[index]);
+    } finally {
+      chmodSync(folder, 0o700);
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("reuses a result recorded in another checkout with the same inputs", () => {
     const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
     expect(storeFor(checkout(BASE), store).record(FILE, KEYS, 1200)).toBe(true);

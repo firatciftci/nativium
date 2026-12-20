@@ -13,6 +13,17 @@ import {
 import type { Run } from "#devices";
 import { client, launches, nativeDevices, targets } from "#devices";
 
+const emptyHome = mkdtempSync(path.join(tmpdir(), "nativium-home-"));
+beforeEach(() => {
+  vi.stubEnv("HOME", emptyHome);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+afterAll(() => {
+  rmSync(emptyHome, { recursive: true, force: true });
+});
+
 const SIMCTL = JSON.stringify({
   devices: {
     "com.apple.CoreSimulator.SimRuntime.iOS-26-0": [
@@ -72,7 +83,9 @@ describe("nativeDevices", () => {
   });
 });
 
+vi.stubEnv("HOME", emptyHome);
 const devices = await nativeDevices(run);
+vi.unstubAllEnvs();
 
 function ids(found: ReturnType<typeof launches>): Array<string> {
   return found.map((device) => device.id);

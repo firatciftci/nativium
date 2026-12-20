@@ -1,6 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { Check, System } from "#doctor";
 import { doctor, report } from "#doctor";
+
+const emptyHome = mkdtempSync(path.join(tmpdir(), "nativium-home-"));
+beforeEach(() => {
+  vi.stubEnv("HOME", emptyHome);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+afterAll(() => {
+  rmSync(emptyHome, { recursive: true, force: true });
+});
 
 const HOME = "/Users/ada";
 const SDK = `${HOME}/Library/Android/sdk`;

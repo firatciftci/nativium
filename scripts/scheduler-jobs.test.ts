@@ -1,5 +1,5 @@
 import type { Buffer } from "node:buffer";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "vitest";
@@ -12,6 +12,15 @@ import {
   staged,
   within,
 } from "./scheduler-fixture.ts";
+
+const { packageManager } = JSON.parse(
+  readFileSync(path.join(import.meta.dirname, "..", "package.json"), "utf8"),
+) as { packageManager: string };
+const lock = readFileSync(
+  path.join(import.meta.dirname, "..", "pnpm-lock.yaml"),
+  "utf8",
+);
+const managerLock = lock.slice(0, lock.indexOf("\n---\n", 1) + 5);
 
 async function claimedGate(
   plant: string,
@@ -65,11 +74,13 @@ async function fullFast(plant: string, isGate = false): Promise<string> {
   ]);
   const repo = committedRepo(scheduler.root, {
     ".gitignore": "node_modules\n",
-    "pnpm-lock.yaml":
-      "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n",
+    "pnpm-lock.yaml": `${
+      managerLock
+    }lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n`,
     "package.json": JSON.stringify({
       name: "full",
       private: true,
+      packageManager,
       scripts: { fast: "sh fast.sh" },
     }),
     "fast.sh":

@@ -12,6 +12,10 @@ import path from "node:path";
 import process from "node:process";
 
 export const SANDBOX = "NATIVIUM_SANDBOX";
+export const FORBIDDEN = "NATIVIUM_TEST_FORBIDDEN";
+export const COORDINATOR = "NATIVIUM_TEST_COORDINATOR_PORT";
+
+export type Forbidden = { folders: Array<string>; port: number | null };
 
 const AUDIO = ["com.apple.audio.audiohald", "com.apple.audio.coreaudiod"];
 const UNSANDBOXED = ["/bin/ps"];
@@ -82,6 +86,36 @@ export function outputsOf(root: string, store: string): Array<string> {
   return outermost([...outputs]);
 }
 
+function real(folder: string): string {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return folder;
+  }
+}
+
+export function forbiddenOf(home: string): Forbidden {
+  const folders = [
+    ".config/nativium",
+    ".local/share/nativium/scheduler",
+    ".cache/nativium/scheduler",
+  ].map((name) => real(path.join(home, name)));
+  try {
+    const { url } = JSON.parse(
+      readFileSync(path.join(home, ".config/nativium/scheduler.json"), "utf8"),
+    ) as { url: string };
+    const address = new URL(url);
+    const port = Number(
+      address.port === ""
+        ? { "http:": 80, "https:": 443 }[address.protocol]
+        : address.port,
+    );
+    return { folders, port: Number.isSafeInteger(port) ? port : null };
+  } catch {
+    return { folders, port: null };
+  }
+}
+
 export function outermost(folders: Array<string>): Array<string> {
   return folders.filter((folder) =>
     folders.every((other) => !folder.startsWith(`${other}${path.sep}`)),
@@ -90,6 +124,7 @@ export function outermost(folders: Array<string>): Array<string> {
 
 export function sandboxed(
   outputs: Array<string>,
+  forbidden: Forbidden,
   command: string,
   args: Array<string>,
 ): { command: string; args: Array<string> } {
@@ -100,14 +135,17 @@ export function sandboxed(
     const tools = UNSANDBOXED.map(
       (tool) => `(literal ${JSON.stringify(tool)})`,
     ).join(" ");
-    const allowed = [...outputs, "/dev"]
-      .map((folder) => `(subpath ${JSON.stringify(folder)})`)
-      .join(" ");
+    const subpaths = (folders: Array<string>) =>
+      folders.map((folder) => `(subpath ${JSON.stringify(folder)})`).join(" ");
+    const network =
+      forbidden.port == null
+        ? ""
+        : `(deny network-outbound (remote tcp "*:${forbidden.port}"))`;
     return {
       command: "/usr/bin/sandbox-exec",
       args: [
         "-p",
-        `(version 1)(allow default)(deny file-write*)(allow file-write* ${allowed})(deny mach-lookup ${services})(allow process-exec ${tools} (with no-sandbox))`,
+        `(version 1)(allow default)(deny file-write*)(allow file-write* ${subpaths([...outputs, "/dev"])})(deny file-read* file-write* ${subpaths(forbidden.folders)})${network}(deny mach-lookup ${services})(allow process-exec ${tools} (with no-sandbox))`,
         command,
         ...args,
       ],
@@ -126,6 +164,12 @@ export function sandboxed(
       "/proc",
       "/proc",
       ...outputs.flatMap((folder) => ["--bind", folder, folder]),
+      ...forbidden.folders.flatMap((folder) =>
+        existsSync(folder)
+          ? ["--tmpfs", folder, "--chmod", "0000", folder]
+          : [],
+      ),
+      ...(forbidden.port == null ? [] : ["--unshare-net"]),
       "--",
       command,
       ...args,

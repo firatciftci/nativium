@@ -79,13 +79,19 @@ export function treeHash(root: string, paths: Array<string>): string {
 }
 
 function outsidePrint(kind: string, name: string): string {
-  const stat = statSync(name, { throwIfNoEntry: false });
-  if (stat == null) return "absent";
-  if (!stat.isDirectory())
-    return `${stat.isFile() ? "file" : "other"} ${stat.size} ${stat.mtimeMs}`;
-  return kind === "tree"
-    ? `dir ${digest(readdirSync(name).toSorted(byName).join("\n"))}`
-    : "dir";
+  try {
+    const stat = statSync(name, { throwIfNoEntry: false });
+    if (stat == null) return "absent";
+    if (!stat.isDirectory())
+      return `${stat.isFile() ? "file" : "other"} ${stat.size} ${stat.mtimeMs}`;
+    return kind === "tree"
+      ? `dir ${digest(readdirSync(name).toSorted(byName).join("\n"))}`
+      : "dir";
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EACCES" || code === "EPERM") return `unreadable ${code}`;
+    throw error;
+  }
 }
 
 function manifestPrint(file: string): string {

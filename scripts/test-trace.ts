@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import module from "node:module";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -104,6 +105,11 @@ const linkStatOf = fs.lstatSync;
 const outputs = (process.env.NATIVIUM_TEST_OUTPUTS ?? "")
   .split(path.delimiter)
   .filter(Boolean);
+const forbidden = (process.env.NATIVIUM_TEST_FORBIDDEN ?? "")
+  .split(path.delimiter)
+  .filter(Boolean)
+  .map((folder) => resolved(folder));
+const coordinator = Number(process.env.NATIVIUM_TEST_COORDINATOR_PORT);
 const seen = new Set<string>();
 const declared = declaredPrograms();
 const state = { file: process.env.NATIVIUM_TEST_TRACE_FILE ?? "", fd: -1 };
@@ -271,7 +277,25 @@ function checkWrite(target: unknown): void {
     emit({ kind: "denied", path: file });
 }
 
+function checkForbidden(target: unknown): void {
+  const given = pathOf(target);
+  if (given == null || forbidden.length === 0 || given.includes("\0")) return;
+  if (!given.startsWith("file:") && /^[a-z][\w+.-]*:/i.test(given)) return;
+  const file = resolved(
+    path.resolve(given.startsWith("file:") ? fileURLToPath(given) : given),
+  );
+  const folder = forbidden.find(
+    (entry) => file === entry || file.startsWith(`${entry}${path.sep}`),
+  );
+  if (folder != null)
+    emit({
+      kind: "refused",
+      reason: `reached ${file}, inside ${folder}, which holds this machine's scheduler settings and installs, so the sandbox denied it: give the test its own HOME, or a fixture coordinator through NATIVIUM_SCHEDULER_URL and NATIVIUM_SCHEDULER_TOKEN`,
+    });
+}
+
 function note(kind: Access, target: unknown, canDeny = true): void {
+  checkForbidden(target);
   if (kind === "write" && canDeny) checkWrite(target);
   const relative = inside(target) ?? outside(target);
   if (relative != null) emit({ kind, path: relative });
@@ -731,6 +755,22 @@ function guard(table: object, name: string): void {
   }
 }
 
+function patchNetwork(): void {
+  if (!Number.isSafeInteger(coordinator)) return;
+  wrap(net.Socket.prototype, "connect", (args) => {
+    const first: unknown = Array.isArray(args[0]) ? args[0][0] : args[0];
+    const port: unknown =
+      typeof first === "object" && first != null
+        ? Reflect.get(first, "port")
+        : first;
+    if (port == null || Number(port) !== coordinator) return;
+    emit({
+      kind: "refused",
+      reason: `connected to port ${coordinator}, where this machine's scheduler coordinator listens, so the sandbox denied it: give the test a fixture coordinator through NATIVIUM_SCHEDULER_URL and NATIVIUM_SCHEDULER_TOKEN`,
+    });
+  });
+}
+
 function patchAddons(): void {
   const dlopen = process.dlopen.bind(process);
   process.dlopen = (target: { exports: object }, filename, ...rest) => {
@@ -750,6 +790,7 @@ if (directory != null) {
   for (const name of SPAWNS) patchSpawn(name);
   patchFork();
   patchThreads();
+  patchNetwork();
   patchAddons();
   module.registerHooks({
     load(url, context, next) {
