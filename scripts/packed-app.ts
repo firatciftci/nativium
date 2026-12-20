@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   cpSync,
   mkdirSync,
@@ -22,23 +22,43 @@ export function packedCli(project: string): string {
   return path.join(project, "node_modules", "nativium", "src", "cli.js");
 }
 
-function pnpm(directory: string, args: Array<string>): void {
-  execFileSync("pnpm", ["--dir", directory, ...args], {
+function tail(text: string): string {
+  return text.trim().split("\n").slice(-15).join("\n");
+}
+
+export function run(command: string, args: Array<string>): void {
+  const { status, signal, stdout, stderr, error } = spawnSync(command, args, {
     cwd: path.resolve(import.meta.dirname, ".."),
-    stdio: "ignore",
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
   });
+  if (error != null) throw error;
+  if (status === 0) return;
+  throw new Error(
+    `${path.basename(command)} ${args.join(" ")} exited with ${status ?? signal}\nstderr:\n${tail(stderr)}\nstdout:\n${tail(stdout)}`,
+  );
+}
+
+export function pinnedPnpm(): void {
+  const pinned = String(read(root).packageManager ?? "").replace(/^pnpm@/, "");
+  const { stdout } = spawnSync("pnpm", ["--version"], { encoding: "utf8" });
+  const running = stdout.trim();
+  if (running !== pinned)
+    throw new Error(
+      `pnpm ${running === "" ? "(none)" : running} runs here, but package.json pins pnpm@${pinned}, so the packed app would not install the way a user's does`,
+    );
+}
+
+function pnpm(directory: string, args: Array<string>): void {
+  run("pnpm", ["--dir", directory, ...args]);
 }
 
 function scaffoldModule(project: string, module: string): void {
-  execFileSync(
-    process.execPath,
-    [
-      path.join(`${project}.create`, "package", "src", "bin.js"),
-      "module",
-      module,
-    ],
-    { stdio: "ignore" },
-  );
+  run(process.execPath, [
+    path.join(`${project}.create`, "package", "src", "bin.js"),
+    "module",
+    module,
+  ]);
 }
 
 function addModules(directory: string, project: string): void {
@@ -82,6 +102,7 @@ function addModules(directory: string, project: string): void {
 export function packedApp(directory: string): string {
   const packages = path.join(directory, "packages");
   const project = path.join(directory, "app");
+  pinnedPnpm();
   rmSync(directory, { recursive: true, force: true });
   mkdirSync(packages, { recursive: true });
   const versions = versionsOf([...PACKED, ...NATIVE]);

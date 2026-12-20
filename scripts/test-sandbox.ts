@@ -19,6 +19,31 @@ export type Forbidden = { folders: Array<string>; port: number | null };
 
 const AUDIO = ["com.apple.audio.audiohald", "com.apple.audio.coreaudiod"];
 const UNSANDBOXED = ["/bin/ps"];
+const LANDLOCK = `
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+port = int(sys.argv[1])
+abi = libc.syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint32(1))
+if abi < 4:
+    print("infrastructure failure: the test sandbox denies the scheduler coordinator's port %d with Landlock TCP rules, which need Landlock ABI 4 (Linux 6.7), and this kernel offers ABI %d" % (port, max(abi, 0)), flush=True)
+    sys.exit(75)
+def check(result, name):
+    if result < 0:
+        error = ctypes.get_errno()
+        raise OSError(error, "%s: %s" % (name, os.strerror(error)))
+    return result
+ruleset = (ctypes.c_uint64 * 2)(0, 2)
+fd = check(libc.syscall(444, ctypes.byref(ruleset), ctypes.c_size_t(16), ctypes.c_uint32(0)), "landlock_create_ruleset")
+rule = (ctypes.c_uint64 * 2)(2, 0)
+for allowed in range(1, 65536):
+    if allowed != port:
+        rule[1] = allowed
+        check(libc.syscall(445, fd, 2, ctypes.byref(rule), ctypes.c_uint32(0)), "landlock_add_rule")
+check(libc.prctl(38, 1, 0, 0, 0), "prctl")
+check(libc.syscall(446, fd, ctypes.c_uint32(0)), "landlock_restrict_self")
+os.execvp(sys.argv[2], sys.argv[2:])
+`;
 
 function workspaceModules(root: string): Array<string> {
   const manifests = execFileSync(
@@ -151,28 +176,28 @@ export function sandboxed(
       ],
     };
   }
+  const bwrap = [
+    "bwrap",
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev-bind",
+    "/dev",
+    "/dev",
+    "--bind",
+    "/proc",
+    "/proc",
+    ...outputs.flatMap((folder) => ["--bind", folder, folder]),
+    ...forbidden.folders.flatMap((folder) =>
+      existsSync(folder) ? ["--tmpfs", folder, "--chmod", "0000", folder] : [],
+    ),
+    "--",
+    command,
+    ...args,
+  ];
+  if (forbidden.port == null) return { command: "bwrap", args: bwrap.slice(1) };
   return {
-    command: "bwrap",
-    args: [
-      "--ro-bind",
-      "/",
-      "/",
-      "--dev-bind",
-      "/dev",
-      "/dev",
-      "--bind",
-      "/proc",
-      "/proc",
-      ...outputs.flatMap((folder) => ["--bind", folder, folder]),
-      ...forbidden.folders.flatMap((folder) =>
-        existsSync(folder)
-          ? ["--tmpfs", folder, "--chmod", "0000", folder]
-          : [],
-      ),
-      ...(forbidden.port == null ? [] : ["--unshare-net"]),
-      "--",
-      command,
-      ...args,
-    ],
+    command: "python3",
+    args: ["-c", LANDLOCK, String(forbidden.port), ...bwrap],
   };
 }

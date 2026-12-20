@@ -539,7 +539,7 @@ it(
 );
 
 it(
-  "fails a test file that reads the scheduler's settings or connects to its coordinator, naming each, and the sandbox denies both, a child's too",
+  "fails a test file that reads the scheduler's settings or connects to its coordinator, naming each, and the sandbox denies both, a child's too, while the host's network and every other port stay reachable",
   { timeout: 120_000 },
   async () => {
     const isInside = process.env[SANDBOX] != null;
@@ -549,8 +549,13 @@ it(
       response.end();
     });
     server.listen(0, "127.0.0.1");
-    await once(server, "listening");
+    const open = createServer((_, response) => response.end());
+    open.listen(0, "127.0.0.1");
+    await Promise.all([once(server, "listening"), once(open, "listening")]);
     const address = server.address();
+    const reachable = open.address();
+    const other =
+      typeof reachable === "object" && reachable != null ? reachable.port : NaN;
     const fixture = realpathSync(
       mkdtempSync(path.join(os.tmpdir(), "nativium-forbidden-")),
     );
@@ -577,7 +582,7 @@ it(
 import { writeFileSync } from "node:fs";
 import { expect, it } from "vitest";
 it("reaches", () => {
-  const child = spawnSync(process.execPath, ["-e", ${JSON.stringify(`const { readFileSync } = require("node:fs"); const net = require("node:net"); let read = "read"; try { readFileSync(${JSON.stringify(settings)}); } catch (error) { read = error.code; } const socket = net.connect(${port}, "127.0.0.1"); socket.on("connect", () => { console.log(JSON.stringify({ read, connect: "connected" })); socket.destroy(); }); socket.on("error", (error) => console.log(JSON.stringify({ read, connect: error.code })));`)}], { encoding: "utf8" });
+  const child = spawnSync(process.execPath, ["-e", ${JSON.stringify(`const { readFileSync } = require("node:fs"); const net = require("node:net"); let read = "read"; try { readFileSync(${JSON.stringify(settings)}); } catch (error) { read = error.code; } const reach = (port) => new Promise((resolve) => { const socket = net.connect(port, "127.0.0.1"); socket.on("connect", () => { socket.destroy(); resolve("connected"); }); socket.on("error", (error) => resolve(error.code)); }); const external = Object.values(require("node:os").networkInterfaces()).flat().some((entry) => !entry.internal); Promise.all([reach(${port}), reach(${other})]).then(([connect, open]) => console.log(JSON.stringify({ read, connect, open, external })));`)}], { encoding: "utf8" });
   writeFileSync(${JSON.stringify(report)}, child.stdout);
   expect(1).toBe(1);
 });
@@ -595,15 +600,17 @@ it("reaches", () => {
       expect(output).toContain(
         `test/reach.test.ts connected to port ${port}, where this machine's scheduler coordinator listens, so the sandbox denied it`,
       );
-      const { read, connect } = JSON.parse(readFileSync(report, "utf8")) as {
-        read: string;
-        connect: string;
-      };
+      const { read, connect, open, external } = JSON.parse(
+        readFileSync(report, "utf8"),
+      ) as { read: string; connect: string; open: string; external: boolean };
       expect(["EPERM", "EACCES"]).toContain(read);
-      expect(["EPERM", "ECONNREFUSED"]).toContain(connect);
+      expect(["EPERM", "EACCES", "ECONNREFUSED"]).toContain(connect);
+      expect(open).toBe("connected");
+      expect(external).toBe(true);
       if (!isInside) expect(requests).toBe(0);
     } finally {
       server.close();
+      open.close();
       rmSync(fixture, { recursive: true, force: true });
     }
   },
