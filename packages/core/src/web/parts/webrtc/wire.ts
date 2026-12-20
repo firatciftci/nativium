@@ -55,6 +55,7 @@ export const OP = {
   setFrameData: 40,
   keyFrameRequest: 41,
   transferChannel: 42,
+  livePeers: 43,
 } as const;
 
 export const EVENT = {

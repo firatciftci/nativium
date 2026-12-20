@@ -5,6 +5,8 @@
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <thread>
 #include <optional>
@@ -102,6 +104,7 @@ enum Op : uint32_t {
   kSetFrameData = 40,
   kKeyFrameRequest = 41,
   kTransferChannel = 42,
+  kLivePeers = 43,
 };
 
 enum Event : uint32_t {
@@ -800,7 +803,10 @@ class PeerObserver final : public webrtc::PeerConnectionObserver {
 
 struct Transceiver;
 
+std::atomic<int> livePeers{0};
+
 struct Peer {
+  Peer() { ++livePeers; }
   uint32_t id;
   uint32_t runtime = 0;
   std::recursive_mutex lock;
@@ -815,6 +821,11 @@ struct Peer {
   std::vector<IceEntry> ice;
 
   ~Peer();
+};
+
+struct ClosedPeer {
+  uint32_t runtime = 0;
+  webrtc::scoped_refptr<const webrtc::RTCStatsReport> report;
 };
 
 class Engine {
@@ -887,7 +898,21 @@ class Engine {
         channels_.erase(foundChannel);
       }
       certificates_.erase(id);
+      closed_.erase(id);
     }
+  }
+
+  void close(uint32_t id, ClosedPeer closed) {
+    release(id);
+    std::lock_guard<std::mutex> lock(mutex_);
+    closed_[id] = std::move(closed);
+  }
+
+  std::optional<ClosedPeer> closedPeer(uint32_t id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = closed_.find(id);
+    if (found == closed_.end()) return std::nullopt;
+    return found->second;
   }
 
   uint32_t addCertificate(webrtc::scoped_refptr<webrtc::RTCCertificate> certificate) {
@@ -927,11 +952,13 @@ class Engine {
   std::unordered_map<uint32_t, std::shared_ptr<Peer>> peers_;
   std::unordered_map<uint32_t, std::shared_ptr<Channel>> channels_;
   std::unordered_map<uint32_t, webrtc::scoped_refptr<webrtc::RTCCertificate>> certificates_;
+  std::unordered_map<uint32_t, ClosedPeer> closed_;
 };
 
 Engine *instance = nullptr;
 
 Peer::~Peer() {
+  --livePeers;
   if (sctp != nullptr || !dtls.empty())
     instance->network()->BlockingCall([this] {
       if (sctp != nullptr) sctp->UnregisterObserver();
@@ -1897,13 +1924,10 @@ struct WriteValue {
   }
 };
 
-class StatsObserver : public webrtc::RTCStatsCollectorCallback {
- public:
-  StatsObserver(uint32_t request, uint32_t runtime) : request_(request), runtime_(runtime) {}
-
-  void OnStatsDelivered(const webrtc::scoped_refptr<const webrtc::RTCStatsReport> &report) override {
-    Writer writer;
-    writer.number(kResult).number(request_).flag(true).number(static_cast<double>(report->size()));
+void postReport(uint32_t request, uint32_t runtime, const webrtc::RTCStatsReport *report) {
+  Writer writer;
+  writer.number(kResult).number(request).flag(true).number(report == nullptr ? 0 : static_cast<double>(report->size()));
+  if (report != nullptr)
     for (const webrtc::RTCStats &stats : *report) {
       std::vector<webrtc::Attribute> attributes = stats.Attributes();
       writer.string(stats.type()).string(stats.id()).number(stats.timestamp().us() / 1000.0);
@@ -1915,13 +1939,58 @@ class StatsObserver : public webrtc::RTCStatsCollectorCallback {
         std::visit(WriteValue{writer}, attribute.as_variant());
       }
     }
-    post(runtime_, writer);
+  post(runtime, writer);
+}
+
+class StatsObserver : public webrtc::RTCStatsCollectorCallback {
+ public:
+  StatsObserver(uint32_t request, uint32_t runtime) : request_(request), runtime_(runtime) {}
+
+  void OnStatsDelivered(const webrtc::scoped_refptr<const webrtc::RTCStatsReport> &report) override {
+    postReport(request_, runtime_, report.get());
   }
 
  private:
   uint32_t request_;
   uint32_t runtime_;
 };
+
+class FinalStats : public webrtc::RTCStatsCollectorCallback {
+ public:
+  void OnStatsDelivered(const webrtc::scoped_refptr<const webrtc::RTCStatsReport> &report) override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    report_ = report;
+    isDone_ = true;
+    done_.notify_all();
+  }
+
+  webrtc::scoped_refptr<const webrtc::RTCStatsReport> wait() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    done_.wait_for(lock, std::chrono::seconds(2), [this] { return isDone_; });
+    return report_;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable done_;
+  bool isDone_ = false;
+  webrtc::scoped_refptr<const webrtc::RTCStatsReport> report_;
+};
+
+void closePeer(Peer &peer) {
+  peer.pc->Close();
+  auto final = webrtc::make_ref_counted<FinalStats>();
+  peer.pc->GetStats(final.get());
+  engine().close(peer.id, ClosedPeer{peer.runtime, final->wait()});
+}
+
+double closedStats(uint32_t id, Reader &reader) {
+  std::optional<ClosedPeer> closed = engine().closedPeer(id);
+  if (!closed.has_value()) return 0;
+  uint32_t request = static_cast<uint32_t>(reader.number());
+  postReport(request, closed->runtime, reader.integer() == 0 ? closed->report.get() : nullptr);
+  return 1;
+}
 
 double dtmf(Peer &peer, uint32_t op, Reader &reader) {
   std::shared_ptr<Transceiver> entry = findTransceiver(peer, static_cast<uint32_t>(reader.number()));
@@ -2199,6 +2268,7 @@ double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data
   if (op == kGenerateCertificate) return generateCertificate(reader);
   if (op == kCapabilities) return capabilities(reader, out, size);
   if (op == kOutputLevel) return speakerLevel();
+  if (op == kLivePeers) return livePeers.load();
   if (op == kSend || op == kCloseChannel || op == kChannelInfo) {
     std::shared_ptr<Channel> channel = engine().channel(static_cast<uint32_t>(reader.number()));
     if (channel == nullptr) return 0;
@@ -2213,10 +2283,11 @@ double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data
     writer.copy(out, size);
     return 1;
   }
-  std::shared_ptr<Peer> peer = engine().peer(static_cast<uint32_t>(reader.number()));
-  if (peer == nullptr) return 0;
+  uint32_t id = static_cast<uint32_t>(reader.number());
+  std::shared_ptr<Peer> peer = engine().peer(id);
+  if (peer == nullptr) return op == kGetStats ? closedStats(id, reader) : 0;
   switch (op) {
-    case kClosePeer: peer->pc->Close(); return 1;
+    case kClosePeer: closePeer(*peer); return 1;
     case kCreateOffer:
     case kCreateAnswer: {
       uint32_t request = static_cast<uint32_t>(reader.number());

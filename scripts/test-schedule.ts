@@ -43,6 +43,7 @@ const MAC = [
   "packages/core/test/webrtc-wpt.*.test.ts",
   "packages/core/test/webrtc-encoded-wpt.*.test.ts",
   "packages/core/test/webrtc-state-order.test.ts",
+  "packages/core/test/webrtc-close-release.test.ts",
 ];
 const OPT_IN = new Map([
   [

@@ -146,6 +146,11 @@
   kind: environment guard
   reason: Needs the libwebrtc build (pnpm webrtc:build).
   track: webrtc
+- file: packages/core/test/webrtc-close-release.test.ts
+  match: describe.runIf(host != null)
+  kind: environment guard
+  reason: Needs the libwebrtc build (pnpm webrtc:build).
+  track: webrtc
 - file: packages/core/test/webrtc-state-order.test.ts
   match: describe.runIf(host != null)
   kind: environment guard
