@@ -47,8 +47,11 @@ function checkout(root: string, folders: Array<string>): void {
   }
   if (git(["sparse-checkout", "list"]) !== folders.toSorted(byName).join("\n"))
     git(["sparse-checkout", "set", ...folders]);
-  if (git(["rev-parse", "HEAD"]) === WPT_COMMIT) return;
-
-  git(["fetch", "--depth", "1", "origin", WPT_COMMIT]);
-  git(["checkout", "--detach", WPT_COMMIT]);
+  if (git(["rev-parse", "HEAD"]) !== WPT_COMMIT)
+    git(["fetch", "--depth", "1", "origin", WPT_COMMIT]);
+  if (
+    git(["rev-parse", "HEAD"]) !== WPT_COMMIT ||
+    git(["status", "--porcelain", "--untracked-files=no"]) !== ""
+  )
+    git(["checkout", "--force", "--detach", WPT_COMMIT]);
 }

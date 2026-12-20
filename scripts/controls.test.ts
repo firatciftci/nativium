@@ -837,7 +837,7 @@ control(
 
 control(
   ["KIT_SYNC"],
-  "kit sync generates SvelteKit's types for both SvelteKit apps, and fails on a config it can't load",
+  "kit sync generates SvelteKit's types for both SvelteKit apps, regenerates them once a route is added, and fails on a config it can't load",
   () => {
     const apps = [
       ["apps/kit", "kit"],
@@ -879,6 +879,19 @@ control(
         ),
         folder,
       ).toBe(true);
+    const added = path.join(root, "apps/kit/src/routes/added");
+    mkdirSync(added);
+    writeFileSync(path.join(added, "+page.svelte"), "<p>added</p>\n");
+    const resynced = step(root, steps.KIT_SYNC);
+    expect(resynced.status, resynced.output).toBe(0);
+    expect(
+      existsSync(
+        path.join(
+          root,
+          "apps/kit/.svelte-kit/types/src/routes/added/$types.d.ts",
+        ),
+      ),
+    ).toBe(true);
     writeFileSync(
       path.join(root, "frameworks/sveltekit/vite.config.js"),
       "export default { plugins: [ };\n",
@@ -908,7 +921,7 @@ function plantedCommit(checkout: string, tree: string): string {
 
 control(
   ["WPT_CHECKOUTS"],
-  "wpt checkouts restore each checkout's pinned commit and folders, and fail when origin lacks the commit",
+  "wpt checkouts restore each checkout's pinned commit, folders, and edited files, and fail when origin lacks the commit",
   () => {
     const root = scratch({});
     const roots = {
@@ -960,6 +973,12 @@ control(
       for (const folder of list.split("\n"))
         expect(existsSync(path.join(checkout, folder)), folder).toBe(true);
     }
+    const edited = path.join(root, "wpt/resources/testharness.js");
+    const original = readFileSync(edited, "utf8");
+    writeFileSync(edited, "planted\n");
+    const cleaned = step(repo, steps.WPT_CHECKOUTS, env);
+    expect(cleaned.status, cleaned.output).toBe(0);
+    expect(readFileSync(edited, "utf8")).toBe(original);
     const empty = path.join(root, "empty.git");
     git(root, ["init", "-q", "--bare", empty]);
     const stranded = path.join(root, "stranded");
