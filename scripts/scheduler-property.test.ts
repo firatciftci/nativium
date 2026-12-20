@@ -309,10 +309,11 @@ function passing(
   started: Job,
   worker: Worker,
   queued: Array<Job>,
+  running: Array<Job>,
   decision: Decision,
   now: number,
 ): string | null {
-  const reserved = reservedOn(queued, worker, now);
+  const reserved = reservedOn(queued, worker, running, now);
   if (
     reserved != null &&
     reserved.id !== started.id &&
@@ -380,7 +381,14 @@ function dispatch(
       return `${name(waiting)} waited on ${worker.name}'s free slot`;
   }
   if (started != null) {
-    const found = passing(started, worker, queued, decision, now);
+    const found = passing(
+      started,
+      worker,
+      queued,
+      current.filter(({ state }) => state === "running"),
+      decision,
+      now,
+    );
     if (found != null) return found;
   }
   requeue(jobs, decision, now);

@@ -1,7 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { makespan } from "#scripts/fast-plan";
+import {
+  partOf as fastPart,
+  makespan,
+  workersFor as partWorkers,
+} from "#scripts/fast-plan";
 import type { Offer } from "./devices.ts";
 import { DEVICE_MEMORY } from "./devices.ts";
 import {
@@ -543,19 +547,24 @@ export class Ledger {
     if (isPlanted("declared")) return null;
     const rows = this.db
       .prepare(
-        `SELECT peak, used FROM jobs WHERE state = 'done' AND peak > 0 AND json_extract(spec, '$.class') = ? AND json_extract(spec, '$.label') = ?${worker == null ? "" : " AND worker = ?"} ORDER BY id DESC LIMIT 200`,
+        `SELECT peak, used, killed FROM jobs WHERE state = 'done' AND peak > 0 AND json_extract(spec, '$.class') = ? AND json_extract(spec, '$.label') = ?${worker == null ? "" : " AND worker = ?"} ORDER BY id DESC LIMIT 200`,
       )
       .all(
         ...(worker == null ? [klass, label] : [klass, label, worker]),
-      ) as Array<{ peak: number; used: number | null }>;
+      ) as Array<{ peak: number; used: number | null; killed: number | null }>;
     const latest = isPlanted("any-workers") ? undefined : rows[0]?.used;
     const peaks: Array<number> = [];
-    for (const { peak, used } of rows)
-      if (peaks.length < 20 && (latest == null || used === latest))
-        peaks.push(peak);
-    return peaks.length < MEASURED_RUNS
-      ? null
-      : Math.ceil(Math.max(...peaks) * 1.1);
+    let kill = 0;
+    for (const { peak, used, killed } of rows) {
+      if (peaks.length >= 20 || (latest != null && used !== latest)) continue;
+      peaks.push(peak);
+      if (killed === 1) kill = Math.max(kill, peak);
+    }
+    if (peaks.length >= MEASURED_RUNS)
+      return Math.ceil(Math.max(...peaks) * 1.1);
+    return kill > 0 && !isPlanted("capped-peak-as-is")
+      ? Math.ceil(kill * 1.1)
+      : null;
   }
 
   longest(klass: Class, label: string): number | null {
@@ -1562,12 +1571,12 @@ function margined(fit: Fit): { base: number; cost: number } {
   return { base: (11 * fit.base) / 10, cost: (11 * fit.cost) / 10 };
 }
 
-function need(fit: Fit, workers: number): number {
+function need(fit: Fit, workers: number, tail = fit.tail): number {
   const { base, cost } = margined(fit);
-  const tail = isPlanted("fit-mean") ? 0 : fit.tail;
+  const above = isPlanted("fit-mean") ? 0 : tail;
   const linear = Math.max(
     Math.ceil(base + workers * cost),
-    Math.ceil(fit.base + workers * fit.cost + tail),
+    Math.ceil(fit.base + workers * fit.cost + above),
   );
   const { killed } = fit;
   if (killed == null || workers < killed.workers || isPlanted("kill-ignored"))
@@ -2024,10 +2033,31 @@ export function regrantOf(
       ? Math.min(free, Math.max(share, current))
       : free;
   let workers = Math.min(widest, critical ?? widest);
+  if (!isGate && !isPlanted("grant-for-planned-workers")) {
+    const left = room - gatesQueuedFor(worker, queued);
+    while (workers > 1 && need(fit, workers, 0) > left) workers--;
+    const ran = partWorkers(
+      fastPart(job.label.replace(/^fast /, "")),
+      sized,
+      worker.cpus,
+      workers,
+    );
+    const memory = need(fit, ran, 0);
+    return { memory, workers: ran, critical, reserved: 0, borrowed: memory };
+  }
   while (workers > 1 && need(fit, workers) > Math.max(room, current)) workers--;
   const memory = Math.max(current, need(fit, workers));
   const reserved = Math.min(memory, share);
   return { memory, workers, critical, reserved, borrowed: memory - reserved };
+}
+
+function gatesQueuedFor(worker: Worker, queued: Array<Job>): number {
+  if (isPlanted("regrant-over-queued-gate")) return 0;
+  let needed = 0;
+  for (const gate of queued)
+    if (gate.class === "gate" && canRun(gate, worker))
+      needed += gateFloor(gate, worker);
+  return needed;
 }
 
 export function canBorrow(
@@ -2513,6 +2543,7 @@ export function gateSlotsOf(worker: Worker): number {
 function reservationLine(
   queued: Array<Job>,
   worker: Worker,
+  running: Array<Job>,
   now: number,
 ): Array<Job> {
   if (isPlanted("no-reservation")) return [];
@@ -2521,7 +2552,9 @@ function reservationLine(
       (job) =>
         job.class !== "gate" &&
         !isCanary(job) &&
-        canRun(job, worker) &&
+        (isPlanted("reserve-any-blocker")
+          ? canRun(job, worker)
+          : isEligible(job, worker, running, now)) &&
         now - job.submitted >= seconds(job.wait) / 2,
     )
     .toSorted(
@@ -2532,9 +2565,10 @@ function reservationLine(
 export function reservedOn(
   queued: Array<Job>,
   worker: Worker,
+  running: Array<Job>,
   now: number,
 ): Job | null {
-  return reservationLine(queued, worker, now)[0] ?? null;
+  return reservationLine(queued, worker, running, now)[0] ?? null;
 }
 
 function doesHold(
@@ -2567,7 +2601,12 @@ export function reservedUntil(
   if (isPlanted("reserved-expires")) return null;
   const queued = live.filter(({ state }) => state === "queued");
   for (const worker of workers) {
-    const line = reservationLine(queued, worker, now).slice(0, 2);
+    const line = reservationLine(
+      queued,
+      worker,
+      live.filter(({ state }) => state !== "queued"),
+      now,
+    ).slice(0, 2);
     if (line.every(({ id }) => id !== job.id)) continue;
     const since = isPlanted("bound-from-submit")
       ? job.submitted
@@ -2691,7 +2730,7 @@ export function decide(
     job,
     host,
     running,
-    reservedOn(queued, host, now),
+    reservedOn(queued, host, running, now),
     canBorrow(job, host, [...queued, ...victims]),
   );
   return {
@@ -2722,7 +2761,7 @@ export function pick(
   const ordered = queued
     .filter((job) => isEligible(job, worker, running, now))
     .toSorted(byRank(now, tiersOf(queued, running)));
-  const reserved = reservedOn(queued, worker, now);
+  const reserved = reservedOn(queued, worker, running, now);
   if (reserved != null)
     return (
       ordered.find(
@@ -2762,6 +2801,7 @@ function queuedReason(
   const reserved = reservedOn(
     live.filter((other) => other.state === "queued"),
     worker,
+    running,
     now,
   );
   if (

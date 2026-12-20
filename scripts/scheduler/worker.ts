@@ -2029,11 +2029,16 @@ function regrantLine(local: Local, granted: Regranted): string {
     : `${sized}\n`;
 }
 
+function isStarted(local: Local): boolean {
+  return usedWorkers(local) != null && !isPlanted("regrant-after-start");
+}
+
 async function regrantFrom(local: Local): Promise<void> {
   if (local.regrant !== "pending" || local.exit != null) return;
   const plan = plannedDurations(local);
   if (plan == null) return;
   local.regrant = "asked";
+  if (isStarted(local)) return;
   try {
     const response = await call("/regrant", {
       body: { name, id: local.id, attempt: local.attempt, plan },

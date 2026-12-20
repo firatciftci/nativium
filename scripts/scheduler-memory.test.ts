@@ -223,6 +223,31 @@ async function regranted(plant: string): Promise<string> {
   return existsSync(file) ? readFileSync(file, "utf8").trim() : run.output();
 }
 
+async function regrantedAfterStart(plant: string): Promise<string> {
+  const scheduler = await fittedCluster(plant, null, false, "[1000]");
+  const file = path.join(scheduler.root, "regranted");
+  const run = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "2500",
+      "--workers",
+      "8",
+      "--label",
+      "fast mac",
+      "--",
+      "sh",
+      "-c",
+      `echo 'workers=1' >> "$NATIVIUM_JOB_REPORT"; echo 'plan=[1000,1000,1000,1000,1000,1000,1000,1000]' >> "$NATIVIUM_JOB_REPORT"; sleep 2; if [ -f "$NATIVIUM_JOB_REGRANT" ]; then echo regranted; else echo kept; fi > ${file}`,
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await within(run.done, 30_000);
+  scheduler.stop();
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : run.output();
+}
+
 async function fittedGrants(
   plant: string,
   given: number | null = null,
@@ -490,4 +515,14 @@ describe("the scheduler", () => {
       /^given=1 memory=(\d+) workers=8 cap=(\d+)$/.exec(early) ?? [];
     expect(Number(held), early).toBeLessThan(Number(wanted));
   }, 120_000);
+  it("doesn't regrant a part that started its tests on its first grant, since a regrant can't add Vitest workers to a running part and its memory would sit unused, as job 1822's regrant to 14528 MB and 10 workers came after Vitest started with 2, and the control that regrants after the start writes the regrant", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      regrantedAfterStart(""),
+      regrantedAfterStart("regrant-after-start"),
+    ]);
+    expect(kept).toBe("kept");
+    expect(planted).toBe("regranted");
+  }, 60_000);
 });

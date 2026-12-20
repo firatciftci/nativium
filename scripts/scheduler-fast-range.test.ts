@@ -106,7 +106,7 @@ function passingReserved(plant: string): {
     const fast = job(982, "fast", "fast mac", "queued", 14622, { submitted: now - 1000, declared: 10345, workers: 11, plan: [100000, ...Array.from({ length: 11 }, () => 40000)] });
     const holder = job(950, "background", "other", "running", 1000);
     const first = ledger.pick([reserved, fast], worker, [holder], now);
-    const grant = ledger.grantOf(fast, worker, [holder], ledger.reservedOn([reserved, fast], worker, now));
+    const grant = ledger.grantOf(fast, worker, [holder], ledger.reservedOn([reserved, fast], worker, [holder], now));
     const running = { ...fast, state: "running", worker: "karger", attempt: 1, started: now, granted: grant };
     const next = ledger.pick([reserved], worker, [running], now);
     process.stdout.write(JSON.stringify({ first: first?.id ?? null, grant, next: next?.id ?? null }));`;
