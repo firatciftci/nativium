@@ -547,6 +547,25 @@ async function selfDeploy(plant: string): Promise<string> {
   return gate.output().includes("drained\n") ? "drained" : "waited on itself";
 }
 
+function resolvedRuntime(plant: string, isPinning: boolean): string {
+  const bin = mkdtempSync(path.join(os.tmpdir(), "nv-runtime-"));
+  const pinned = isPinning ? "$(cat .node-version)" : "24.21.0";
+  writeFileSync(
+    path.join(bin, "node"),
+    `#!/bin/sh\necho /fake/js_runtime/node/${pinned}/bin/node\n`,
+    { mode: 0o755 },
+  );
+  const code = `const { pinnedRuntime } = await import(${JSON.stringify(path.join(here, "install.ts"))}); const { execFileSync } = await import("node:child_process"); try { process.stdout.write(pinnedRuntime("26.15.1", (command) => execFileSync("/bin/sh", ["-c", command], { encoding: "utf8", env: { PATH: ${JSON.stringify(`${bin}:/usr/bin:/bin`)} } }))); } catch (error) { process.stdout.write(String(error)); }`;
+  try {
+    return execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    });
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+}
+
 describe("the scheduler", () => {
   it("refuses an unknown argument to fast-plan.ts, cli.ts, coordinator.ts, worker.ts, and install.ts with exit 2 and a usage line before starting anything, and the lenient control exits 0", ({
     expect,
@@ -559,6 +578,18 @@ describe("the scheduler", () => {
     }
     for (const { call, status } of refusedArguments("lenient-args"))
       expect(status, call).toBe(0);
+  });
+
+  it("starts a worker on the absolute path of the Node its checkout pins, resolved through the host's version manager, refuses a host whose node ignores the pin, naming both versions, and the control that starts it on whatever node the host resolves keeps the bare name", ({
+    expect,
+  }) => {
+    expect(resolvedRuntime("", true)).toBe(
+      "/fake/js_runtime/node/26.15.1/bin/node",
+    );
+    expect(resolvedRuntime("", false)).toMatch(
+      /node there resolves to \/fake\/js_runtime\/node\/24\.21\.0\/bin\/node, not the pinned Node 26\.15\.1/,
+    );
+    expect(resolvedRuntime("unpinned-worker-runtime", true)).toBe("node");
   });
 
   it("loads every entry point of the deploy bundle install.ts builds, and the control whose bundle leaves out fast-plan.ts can't load the entry points that import it", ({

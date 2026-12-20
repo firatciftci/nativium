@@ -807,6 +807,21 @@ function ssh(host: string, command: string, input?: string): string {
   return run("ssh", [...SSH, host, command], input);
 }
 
+export function pinnedRuntime(
+  version: string,
+  resolve: (command: string) => string,
+): string {
+  if (isPlanted("unpinned-worker-runtime")) return "node";
+  const runtime = resolve(
+    `dir=$(mktemp -d) && cd "$dir" && echo ${version} > .node-version && node -p process.execPath; code=$?; cd / && rm -rf "$dir"; exit $code`,
+  ).trim();
+  if (!runtime.includes(`/${version}/`))
+    throw new Error(
+      `node there resolves to ${runtime}, not the pinned Node ${version}`,
+    );
+  return runtime;
+}
+
 function systemdUnit(program: string): string {
   return `[Unit]
 Description=Nativium scheduler worker
@@ -839,6 +854,7 @@ function workerTarget(
     floor: number;
     extra: string;
   },
+  version: string,
 ): Target {
   const system = ssh(host, "uname -s").trim();
   const os_ = system === "Darwin" ? "darwin" : "linux";
@@ -851,7 +867,10 @@ function workerTarget(
     token: (JSON.parse(readFileSync(SETTINGS, "utf8")) as { token: string })
       .token,
   };
-  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --baseline=${baseline} --devices=${devices} --gate-parts=${JSON.stringify(parts)} --agent-floor=${floor}${extra === "" ? "" : ` ${extra}`} --deployed${os_ === "darwin" ? ` --hermes --job-ssh=$HOME/${JOB_KEY}` : ` --device-unit=${EMULATOR_UNIT}`}`;
+  const runtime = pinnedRuntime(version, (command) =>
+    ssh(host, `. $HOME/.local/share/nativium/env.sh && (${command})`),
+  );
+  const program = `${runtime} $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --baseline=${baseline} --devices=${devices} --gate-parts=${JSON.stringify(parts)} --agent-floor=${floor}${extra === "" ? "" : ` ${extra}`} --deployed${os_ === "darwin" ? ` --hermes --job-ssh=$HOME/${JOB_KEY}` : ` --device-unit=${EMULATOR_UNIT}`}`;
   if (os_ === "darwin") {
     ssh(
       host,
@@ -1015,13 +1034,18 @@ async function deploy(): Promise<void> {
     stdio: "inherit",
   });
   const built = bundle(repo, "origin/main");
+  const version = execFileSync(
+    "git",
+    ["-C", repo, "show", "origin/main:.node-version"],
+    { encoding: "utf8" },
+  ).trim();
   try {
     await converge(
       [
         coordinatorTarget(built),
         driverTarget(built.digest),
         ...Object.entries(WORKERS).map(([host, options]) =>
-          workerTarget(built, host, options),
+          workerTarget(built, host, options, version),
         ),
       ],
       built.digest,
