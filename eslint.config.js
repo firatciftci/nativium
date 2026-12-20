@@ -181,6 +181,7 @@ export default antfu(
       "tools/store-check/check.ts",
       "tools/dev-check/check.ts",
       "packages/core/test/date-locales.test.ts",
+      "packages/core/test/push-chromium.test.ts",
       "packages/core/test/khronos.test.ts",
       "packages/core/test/wasm-wpt.ts",
       "packages/core/test/wasm-wpt.test.ts",

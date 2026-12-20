@@ -7,9 +7,11 @@ import { createServer } from "node:http";
 import { createServer as createHttp2Server } from "node:http2";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { chromium } from "playwright-core";
 import { afterAll, expect, it } from "vitest";
 import { launch } from "@nativium/core/headless";
+import { chromiumTmp } from "./fixtures/chromium-tmp.ts";
 import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -51,9 +53,12 @@ await new Promise<void>((resolve) => {
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
 const profile = mkdtempSync(path.join(tmpdir(), "nativium-push-"));
+const tmp = chromiumTmp(process.env);
 const persistent = await chromium.launchPersistentContext(profile, {
+  env: tmp.env,
   channel: "chromium",
 });
+persistent.once("close", tmp.remove);
 
 afterAll(async () => {
   server.close();
