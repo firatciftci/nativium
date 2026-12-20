@@ -1890,11 +1890,29 @@ function borrowed(job: Job, worker: Worker): number {
   return Math.max(0, admitted(job, worker) - shareOf(job, worker));
 }
 
+export function canBorrow(
+  gate: Job,
+  worker: Worker,
+  queued: Array<Job>,
+): boolean {
+  return (
+    isPlanted("borrow-over-queued") ||
+    queued.every(
+      (other) =>
+        other.id === gate.id ||
+        other.class === "gate" ||
+        isCanary(other) ||
+        !canRun(other, worker),
+    )
+  );
+}
+
 export function grantOf(
   job: Job,
   worker: Worker,
   running: Array<Job>,
   reserved: Job | null = null,
+  canTakeIdle = true,
 ): number {
   const floor = fastFloor(job, worker);
   if (floor != null)
@@ -1908,7 +1926,8 @@ export function grantOf(
   const share = admitted(job, worker);
   const left = besideFast(job, worker, running);
   if (left != null && left < share) return left;
-  if (job.class !== "gate" || isPlanted("no-idle-borrow")) return share;
+  if (!canTakeIdle || job.class !== "gate" || isPlanted("no-idle-borrow"))
+    return share;
   let agents = 0;
   for (const other of running)
     agents +=
@@ -2510,7 +2529,13 @@ export function decide(
       passed: [],
     };
   const host = lenderFor(job, lender, queued);
-  const memory = grantOf(job, host, running, reservedOn(queued, host, now));
+  const memory = grantOf(
+    job,
+    host,
+    running,
+    reservedOn(queued, host, now),
+    canBorrow(job, host, [...queued, ...victims]),
+  );
   return {
     gate,
     victims,

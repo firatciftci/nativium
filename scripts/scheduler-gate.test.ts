@@ -212,7 +212,7 @@ function preemptedAmong(
     const victims = ledger.victimsFor(gate, worker, running, now);
     const left = running.filter((other) => !victims.includes(other));
     const blocked = ledger.blocker(gate, worker, left, now);
-    process.stdout.write(JSON.stringify({ victims: victims.map(({ id }) => id), grant: blocked == null ? ledger.grantOf(gate, worker, left) : null }));`,
+    process.stdout.write(JSON.stringify({ victims: victims.map(({ id }) => id), grant: blocked == null ? ledger.grantOf(gate, worker, left, null, ledger.canBorrow(gate, worker, [...queued, ...victims])) : null }));`,
   );
 }
 
@@ -525,7 +525,7 @@ describe("the scheduler", () => {
     expect(pickedAmong("no-fast-memory", queuedDevice(8500))).toBe(700);
     expect(pickedAmong("", queuedDevice(6500))).toBe(700);
   });
-  it("replays gate part 1495 on muktedir, where preempting fast job 1491 alone frees the part's share, so it keeps background job 1439 and its 397 s of work, and the control that takes victims in class order preempts both", ({
+  it("replays gate part 1495 on muktedir, where preempting fast job 1491 alone frees the part's share, so it keeps background job 1439 and its 397 s of work and takes only its 12200 MB share while 1491 waits, and the controls that take victims in class order and borrow over a waiting job preempt both and take 14500 MB", ({
     expect,
   }) => {
     const moment = {
@@ -550,11 +550,52 @@ describe("the scheduler", () => {
     const granted = { 1439: { granted: 5000 }, 1491: { granted: 9514 } };
     expect(preemptedAmong("", moment, granted)).toEqual({
       victims: [1491],
-      grant: 14_500,
+      grant: 12_200,
     });
+    expect(preemptedAmong("borrow-over-queued", moment, granted).grant).toBe(
+      14_500,
+    );
     expect(
       preemptedAmong("class-order-victims", moment, granted).victims,
     ).toEqual([1439, 1491]);
+  });
+  it("replays gate part 1645 on muktedir, where four agent jobs held 13962 MB of its 16028 MB reservation and no two of them free that much, so it preempts the three that lose the least work and takes its 16661 MB share, not the 2701 MB its preemption freed beyond it, and the control that borrows over the jobs it preempted takes that too", ({
+    expect,
+  }) => {
+    const moment = {
+      slots: 5,
+      gateSlots: 1,
+      running: [
+        [1617, "background", "scheduler", 0.77, 5000],
+        [1638, "background", "validation", 0.85, 6000],
+        [1641, "fast", "validation", 0.7, 5663, "fast linux"],
+        [1639, "fast", "speed", 0.865, 5663, "fast linux"],
+      ] as Array<Queued>,
+      queued: [
+        [1645, "gate", "gate", 0, 24_392, "fast linux"],
+      ] as Array<Queued>,
+      worker: {
+        capacity: 24_392,
+        reserve: 16_028,
+        floor: 6000,
+        parts: [{ "fast linux": 9000 }],
+        estimates: { "fast linux": 16_661 },
+        floors: { "fast linux": 15_146 },
+      },
+    };
+    const granted = {
+      1617: { granted: 5000 },
+      1638: { granted: 6000 },
+      1641: { granted: 5663 },
+      1639: { granted: 5663 },
+    };
+    expect(preemptedAmong("", moment, granted)).toEqual({
+      victims: [1617, 1638, 1641],
+      grant: 16_661,
+    });
+    expect(preemptedAmong("borrow-over-queued", moment, granted).grant).toBe(
+      19_362,
+    );
   });
   it("breaks a tie in lost work by preempting the fewest jobs, then by class order, background before device before fast", ({
     expect,
