@@ -309,7 +309,52 @@ async function canceling(
   };
 }
 
+async function tmpdirs(
+  plant: string,
+): Promise<Array<{ output: string; isGone: boolean }>> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const runs = [0, 1].map(() =>
+    scheduler.run([
+      "--",
+      "sh",
+      "-c",
+      'echo "tmp=$TMPDIR"; touch "$TMPDIR/probe" && echo wrote',
+    ]),
+  );
+  await Promise.all(runs.map(async (run) => within(run.done, 20_000)));
+  const dirs = runs.map((run) => /^tmp=(.*)$/m.exec(run.output())?.[1] ?? "");
+  await didHappen(
+    () => dirs.every((dir) => dir === "" || !existsSync(dir)),
+    10_000,
+  );
+  scheduler.stop();
+  return runs.map((run, index) => ({
+    output: run.output(),
+    isGone: dirs[index] !== "" && !existsSync(dirs[index] ?? ""),
+  }));
+}
+
 describe("the scheduler", () => {
+  it("gives every job its own writable TMPDIR, removed after the job, and the control without one leaves TMPDIR unset", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      tmpdirs(""),
+      tmpdirs("no-job-tmpdir"),
+    ]);
+    const [first, second] = kept.map(
+      ({ output }) => /^tmp=(.*)$/m.exec(output)?.[1] ?? "",
+    );
+    expect(first).not.toBe("");
+    expect(first).not.toBe(second);
+    for (const { output, isGone } of kept) {
+      expect(output).toContain("wrote");
+      expect(isGone).toBe(true);
+    }
+    for (const { output } of planted) expect(output).toMatch(/^tmp=$/m);
+  });
+
   it("cancels a job only for its submitting agent, ends a running one on its worker and removes a queued one, both exiting 125 with who canceled it in the ledger, and the controls that let anyone cancel and only record the cancel leave both jobs alone", async ({
     expect,
   }) => {

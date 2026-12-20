@@ -354,6 +354,7 @@ function jobEnvironment(
       ? (job.env.NATIVIUM_SCHEDULER_CLASS ?? job.class)
       : job.class,
     ...(isDirect && { NATIVIUM_SCHEDULER_ADMITTED: "1" }),
+    ...(!isPlanted("no-job-tmpdir") && { TMPDIR: path.join(dir, "tmp") }),
     NATIVIUM_JOB_CLEANUP: path.join(dir, "cleanup"),
     NATIVIUM_JOB_DEVICES: path.join(dir, "devices"),
     NATIVIUM_JOB_REPORT: path.join(dir, "report"),
@@ -530,7 +531,7 @@ function launchOverSsh(dir: string, unit: string): number {
 function start(job: Dispatched): void {
   const key = `${job.id}-${job.attempt}`;
   const dir = path.join(jobs, key);
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(path.join(dir, "tmp"), { recursive: true });
   const ports = portBlock();
   writeFileSync(path.join(dir, "run.sh"), script(job, dir, ports));
   writeFileSync(path.join(dir, "launch.sh"), launcher());
