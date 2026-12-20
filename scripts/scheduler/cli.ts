@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import os from "node:os";
@@ -12,6 +13,7 @@ import {
   call,
   CANCELED,
   CLIENT_HEARTBEAT,
+  digestOf,
   INFRASTRUCTURE,
   isPlanted,
   OUTAGE,
@@ -19,6 +21,7 @@ import {
   seconds,
   settings,
   strictArgs,
+  TAIL,
   usageExit,
   WORKER_TTL,
 } from "./shared.ts";
@@ -337,8 +340,16 @@ async function heartbeat(id: number, isRelease = false): Promise<void> {
 async function chunk(
   id: number,
   offset: number,
-): Promise<{ bytes: Uint8Array; exit: number | null; fault: string | null }> {
-  const response = await call(`/jobs/${id}/log?offset=${offset}`, {
+  tail: string | null,
+): Promise<{
+  bytes: Uint8Array;
+  exit: number | null;
+  fault: string | null;
+  size: number;
+  hasDiverged: boolean;
+}> {
+  const query = tail == null ? "" : `&tail=${tail}`;
+  const response = await call(`/jobs/${id}/log?offset=${offset}${query}`, {
     timeout: seconds(40),
   });
   if (response.status === 404 && !isPlanted("gone-job-retried"))
@@ -351,7 +362,21 @@ async function chunk(
     bytes: new Uint8Array(await response.arrayBuffer()),
     exit: exit == null ? null : Number(exit),
     fault: response.headers.get("x-fault"),
+    size: Number(response.headers.get("x-size") ?? 0),
+    hasDiverged: response.headers.has("x-diverged"),
   };
+}
+
+async function commonPrefix(id: number, printed: Buffer): Promise<number> {
+  let at = 0;
+  for (;;) {
+    const { bytes, size } = await chunk(id, at, null);
+    const limit = Math.min(bytes.length, printed.length - at);
+    for (let index = 0; index < limit; index++)
+      if (bytes[index] !== printed[at + index]) return at + index;
+    at += limit;
+    if (at >= printed.length || at >= size || bytes.length === 0) return at;
+  }
 }
 
 function watchFault(
@@ -377,13 +402,29 @@ function watchFault(
 
 async function follow(id: number): Promise<number> {
   let offset = 0;
+  let printed = Buffer.alloc(0);
   let contact = Date.now();
   const since = { at: null as number | null };
   for (;;) {
     try {
-      const { bytes, exit, fault } = await chunk(id, offset);
+      const tail = digestOf(printed.subarray(Math.max(0, offset - TAIL)));
+      const { bytes, exit, fault, hasDiverged } = await chunk(
+        id,
+        offset,
+        offset === 0 ? null : tail,
+      );
       contact = Date.now();
+      if (hasDiverged) {
+        const kept = await commonPrefix(id, printed);
+        process.stderr.write(
+          `scheduler: job ${id}'s log on the coordinator differs from the ${offset} bytes printed after byte ${kept}, as when a deploy rolls its ledger back, so the client prints the coordinator's log from there\n`,
+        );
+        offset = kept;
+        printed = printed.subarray(0, kept);
+        continue;
+      }
       process.stdout.write(bytes);
+      printed = Buffer.concat([printed, bytes]);
       offset += bytes.length;
       if (exit != null) return exit;
       watchFault(id, fault, since);

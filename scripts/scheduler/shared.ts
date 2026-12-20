@@ -1,4 +1,5 @@
 import type { ParseArgsConfig } from "node:util";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -52,6 +53,12 @@ export const SETTINGS = path.join(
   "nativium",
   "scheduler.json",
 );
+
+export const TAIL = 64;
+
+export function digestOf(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
 
 export function isPlanted(name: string): boolean {
   return (process.env.NATIVIUM_SCHEDULER_PLANT ?? "").split(",").includes(name);

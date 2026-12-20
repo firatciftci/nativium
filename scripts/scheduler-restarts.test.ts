@@ -1,5 +1,48 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import process from "node:process";
 import { describe, it } from "vitest";
-import { cluster, didHappen, TTL, within } from "./scheduler-fixture.ts";
+import { cluster, didHappen, here, TTL, within } from "./scheduler-fixture.ts";
+import { backupLedger } from "./scheduler/install.ts";
+
+function restoredAsIs(state: string): void {
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      "const { restoreLedger } = await import(process.argv[1]); restoreLedger(process.argv[2]);",
+      path.join(here, "install.ts"),
+      state,
+    ],
+    { env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: "restore-as-is" } },
+  );
+}
+
+async function rolledBackFollow(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  const state = path.join(scheduler.root, "state");
+  const run = scheduler.run([
+    "--dim",
+    "pool=later",
+    "--wait",
+    "600",
+    "--",
+    "sh",
+    "-c",
+    "echo start-$((40 + 2)); echo end-$((40 + 2))",
+  ]);
+  const waits = (): number => run.output().split("scheduler: waiting").length;
+  await didHappen(() => waits() > 1, 30_000);
+  backupLedger(state);
+  const before = waits();
+  await didHappen(() => waits() > before + 2, 30_000);
+  await scheduler.restart(300, "SIGKILL", () => restoredAsIs(state));
+  await scheduler.worker("w1", { dims: "pool=later" });
+  await within(run.done, 30_000);
+  scheduler.stop();
+  return run.output();
+}
 
 async function droppedFollow(
   plant: string,
@@ -58,6 +101,17 @@ async function survivesCoordinatorPause(
 }
 
 describe("the scheduler", () => {
+  it("prints a job's output whole after a rollback restored a ledger without log lines its client already printed, resuming where the two logs agree, and the control that follows past the shorter log loses the start of the output", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      rolledBackFollow(""),
+      rolledBackFollow("follow-ahead"),
+    ]);
+    expect(kept).toContain("start-42\nend-42\n");
+    expect(planted).not.toContain("start-42");
+  });
+
   it("follows a job's log across a coordinator restart without losing or repeating a line, and the control that reconnects at offset zero repeats lines", async ({
     expect,
   }) => {

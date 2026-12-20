@@ -50,6 +50,7 @@ import {
 import {
   CANCELED,
   CLIENT_TTL,
+  digestOf,
   GATE_CREDENTIAL,
   HEARTBEAT,
   INFRASTRUCTURE,
@@ -59,6 +60,7 @@ import {
   seconds,
   settings,
   strictArgs,
+  TAIL,
   usageExit,
   WORKER_TTL,
 } from "./shared.ts";
@@ -866,9 +868,22 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
   }
 }
 
+function hasDiverged(
+  id: number,
+  size: number,
+  offset: number,
+  tail: string | null,
+): boolean {
+  if (tail == null || offset === 0 || isPlanted("follow-ahead")) return false;
+  if (offset > size) return true;
+  const length = Math.min(TAIL, offset);
+  return digestOf(ledger.read(id, offset - length, length)) !== tail;
+}
+
 async function follow(
   id: number,
   offset: number,
+  tail: string | null,
   response: ServerResponse,
 ): Promise<void> {
   const deadline = Date.now() + LOG_WAIT;
@@ -880,6 +895,10 @@ async function follow(
       "x-size": String(job.size),
       ...(health.fault != null && { "x-fault": health.fault }),
     };
+    if (hasDiverged(id, job.size, offset, tail)) {
+      send(response, 200, new Uint8Array(), { ...headers, "x-diverged": "1" });
+      return;
+    }
     if (offset < job.size) {
       send(response, 200, ledger.read(id, offset, CHUNK), headers);
       return;
@@ -1091,6 +1110,7 @@ async function jobRoute(
       await follow(
         job.id,
         Number(url.searchParams.get("offset") ?? 0),
+        url.searchParams.get("tail"),
         response,
       );
       break;
