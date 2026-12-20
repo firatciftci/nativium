@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
@@ -19,12 +20,16 @@ function restoredAsIs(state: string): void {
   );
 }
 
-async function rolledBackFollow(plant: string): Promise<string> {
+async function rolledBackFollow(
+  plant: string,
+): Promise<{ output: string; log: string }> {
   const scheduler = await cluster(plant);
   const state = path.join(scheduler.root, "state");
   const run = scheduler.run([
     "--dim",
     "pool=later",
+    "--mem",
+    "1500",
     "--wait",
     "600",
     "--",
@@ -32,16 +37,52 @@ async function rolledBackFollow(plant: string): Promise<string> {
     "-c",
     "echo start-$((40 + 2)); echo end-$((40 + 2))",
   ]);
-  const waits = (): number => run.output().split("scheduler: waiting").length;
-  await didHappen(() => waits() > 1);
+  await didHappen(() => run.output().includes("scheduler: waiting"));
   backupLedger(state);
-  const before = waits();
-  await didHappen(() => waits() > before + 2);
+  const small = await scheduler.worker("small", {
+    dims: "pool=later",
+    memory: 1000,
+  });
+  await didHappen(() => /waiting \d+ s: .*small-host/.test(run.output()));
+  small.kill("SIGKILL");
   await scheduler.restart(300, "SIGKILL", () => restoredAsIs(state));
   await scheduler.worker("w1", { dims: "pool=later" });
   await run.done;
+  const headers = {
+    authorization: `Bearer ${scheduler.env.NATIVIUM_SCHEDULER_TOKEN}`,
+  };
+  let log = "";
+  for (;;) {
+    const response = await fetch(
+      `${scheduler.env.NATIVIUM_SCHEDULER_URL}/jobs/1/log?offset=${Buffer.byteLength(log)}`,
+      { headers },
+    );
+    log += await response.text();
+    if (response.headers.has("x-exit")) break;
+  }
   scheduler.stop();
-  return run.output();
+  return { output: run.output(), log };
+}
+
+function doesResumeWhereLogsDiffer({
+  output,
+  log,
+}: {
+  output: string;
+  log: string;
+}): boolean {
+  const printed = output
+    .split(/(?<=\n)/)
+    .filter(
+      (line) =>
+        !/^scheduler: job \d+ \(|^scheduler: job \d+'s log on the coordinator differs/.test(
+          line,
+        ),
+    )
+    .join("");
+  let agreed = 0;
+  while (agreed < log.length && log[agreed] === printed[agreed]) agreed += 1;
+  return printed.endsWith(log.slice(agreed));
 }
 
 async function droppedFollow(
@@ -102,15 +143,16 @@ async function survivesCoordinatorPause(
 }
 
 describe("the scheduler", () => {
-  it("prints a job's output whole after a rollback restored a ledger without log lines its client already printed, resuming where the two logs agree, and the control that follows past the shorter log loses the start of the output", async ({
+  it("prints the coordinator's log from where it differs from the printed output after a rollback restored a ledger without log lines its client already printed, and the control that follows past the shorter log never does", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
       rolledBackFollow(""),
       rolledBackFollow("follow-ahead"),
     ]);
-    expect(kept).toContain("start-42\nend-42\n");
-    expect(planted).not.toContain("start-42");
+    expect(kept.output).toContain("start-42\nend-42\n");
+    expect(doesResumeWhereLogsDiffer(kept), kept.output).toBe(true);
+    expect(doesResumeWhereLogsDiffer(planted), planted.output).toBe(false);
   });
 
   it("follows a job's log across a coordinator restart without losing or repeating a line, and the control that reconnects at offset zero repeats lines", async ({
