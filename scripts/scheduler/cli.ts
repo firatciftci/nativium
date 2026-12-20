@@ -29,7 +29,9 @@ import {
 
 type Status = {
   heads: Array<Head>;
-  workers: Array<Worker & { online: boolean; loads: Array<number> }>;
+  workers: Array<
+    Worker & { online: boolean; loads: Array<number>; clamp: string | null }
+  >;
   jobs: Array<Job & { grant: number | null; why: string | null }>;
   recent: Array<Job>;
   preemptions: Preemptions;
@@ -866,6 +868,7 @@ async function show(): Promise<void> {
     line(
       `worker ${worker.name} on ${worker.host}: ${worker.online ? "online" : "offline"}, ${dims}, ${worker.slots} slots, ${worker.capacity} MB with ${worker.reserve} MB reserved for the gate (${worker.reserveSource}), memory level ${worker.level}`,
     );
+    if (worker.clamp != null) line(`  problem: ${worker.clamp}`);
     showLoads(worker.loads);
     showDisk(
       worker,

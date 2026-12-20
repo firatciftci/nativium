@@ -1648,16 +1648,26 @@ function kneeFloor(
 }
 
 export function keptRefusal(worker: Worker): string | null {
+  if (!isPlanted("unclamped-kept")) return null;
   const device = largestDevice(worker.devices);
   const room = agentRoom(worker);
-  if (
-    device === 0 ||
+  return device === 0 ||
     worker.fastKeep <= 0 ||
-    room - worker.fastKeep >= device ||
-    isPlanted("no-kept-refusal")
-  )
-    return null;
-  return `${worker.host}: the ${worker.fastKeep} MB kept for a fast job's floor would leave ${Math.max(0, room - worker.fastKeep)} MB of the ${room} MB agents may use there, ${roomSource(worker)}, less than its largest device job's ${device} MB`;
+    room - worker.fastKeep >= device
+    ? null
+    : `${worker.host}: the ${worker.fastKeep} MB kept for a fast job's floor would leave ${Math.max(0, room - worker.fastKeep)} MB of the ${room} MB agents may use there, ${roomSource(worker)}, less than its largest device job's ${device} MB`;
+}
+
+export function keptOf(worker: Worker): number {
+  if (isPlanted("unclamped-kept")) return worker.fastKeep;
+  const room = agentRoom(worker) - largestDevice(worker.devices);
+  return Math.max(0, Math.min(worker.fastKeep, room));
+}
+
+export function keptClamp(worker: Worker): string | null {
+  const kept = keptOf(worker);
+  if (kept >= worker.fastKeep) return null;
+  return `${worker.host}: the ${worker.fastKeep} MB its fast jobs' samples ask to keep for a fast job's floor is clamped to ${kept} MB, so the ${agentRoom(worker)} MB agents may use there, ${roomSource(worker)}, still holds its largest device job's ${largestDevice(worker.devices)} MB`;
 }
 
 function agentRoom(worker: Worker): number {
@@ -1797,7 +1807,7 @@ function fastBlocker(
   if (slow.length >= worker.slots - reserved - 1 && !isPlanted("no-fast-slot"))
     return `${name}: ${slow.length} of its ${worker.slots - reserved} agent slots are taken by ${slow.map((other) => describe(other, now)).join(", ")}, and the last is kept for fast jobs`;
   if (
-    worker.fastKeep <= 0 ||
+    keptOf(worker) <= 0 ||
     agents.some((other) => other.class === "fast") ||
     isPlanted("no-fast-memory")
   )
@@ -1809,8 +1819,8 @@ function fastBlocker(
       ? agentRoom(worker)
       : worker.capacity - worker.reserve;
   const needed = admitted(job, worker);
-  return held + needed + worker.fastKeep > room
-    ? `${name}: ${needed} MB beside ${held} MB would leave less than the ${worker.fastKeep} MB kept for a fast job's floor, of the ${room} MB agents may use there, ${roomSource(worker)}`
+  return held + needed + keptOf(worker) > room
+    ? `${name}: ${needed} MB beside ${held} MB would leave less than the ${keptOf(worker)} MB kept for a fast job's floor, of the ${room} MB agents may use there, ${roomSource(worker)}`
     : null;
 }
 

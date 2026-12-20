@@ -1,15 +1,18 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
-import { here } from "./scheduler-fixture.ts";
+import { cluster, didHappen, here } from "./scheduler-fixture.ts";
 
 type Kept = {
   keep: number;
   device: string | null;
   refusal: string | null;
+  clamp: string | null;
+  clampedDevice: string | null;
   canary: number | null;
 };
 
@@ -45,7 +48,7 @@ function kept(plant: string): Kept {
     const reserved = job(1044, "background", "queued", 8000, { submitted: now - 1000000 });
     const canary = job(1092, "background", "queued", 100, { canary: true, wait: 300 });
     const picked = ledger.pick([reserved, canary], worker, [job(900, "device", "running", 12000)], now);
-    process.stdout.write(JSON.stringify({ keep: worker.fastKeep, device, refusal: ledger.keptRefusal(at(14000)), canary: picked?.id ?? null }));`;
+    process.stdout.write(JSON.stringify({ keep: worker.fastKeep, device, refusal: ledger.keptRefusal(at(14000)), clamp: ledger.keptClamp(at(14000)), clampedDevice: ledger.blocker(job(1071, "device", "queued", 7300), at(14000), [], now), canary: picked?.id ?? null }));`;
   return JSON.parse(
     execFileSync(process.execPath, ["--input-type=module", "-e", code], {
       encoding: "utf8",
@@ -54,26 +57,87 @@ function kept(plant: string): Kept {
   ) as Kept;
 }
 
+async function registered(
+  plant: string,
+): Promise<{ status: string; worker: string }> {
+  const state = mkdtempSync(path.join(os.tmpdir(), "scheduler-clamp-"));
+  const seed = `
+    const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const book = new Ledger(${JSON.stringify(state)});
+    const now = Date.now();
+    const insert = book.db.prepare("INSERT INTO jobs (spec, state, worker, submitted, started, ended, exit, peak, given, used, plan) VALUES (?, 'done', 'w1', ?, ?, ?, 0, ?, ?, ?, ?)");
+    for (let index = 0; index < 20; index++) {
+      const workers = index % 2 === 0 ? 6 : 10;
+      insert.run(JSON.stringify({ class: "gate", label: "fast linux", memory: 9000 }), now, now, now + 1000, Math.round(1916 + 619 * workers), workers, workers, null);
+    }
+    for (let index = 0; index < 6; index++)
+      insert.run(JSON.stringify({ class: "fast", label: "fast linux", memory: 9000 }), now, now, now + 1000, 12457, 10, 10, JSON.stringify(Array.from({ length: 40 }, () => 30000)));
+    book.db.close();`;
+  execFileSync(process.execPath, ["--input-type=module", "-e", seed]);
+  const scheduler = await cluster(plant, { state });
+  await scheduler.worker("w1", {
+    memory: 14_000,
+    parts: "fast linux:9000",
+    devices: "sn-android=android:1",
+  });
+  const log = (): string =>
+    readFileSync(path.join(scheduler.root, "w1.log"), "utf8");
+  await didHappen(
+    () => log().includes("refused") || scheduler.status().includes("problem:"),
+    10_000,
+  );
+  await delay(500);
+  const worker = log();
+  return { status: scheduler.status(), worker };
+}
+
 describe("the memory kept for a fast job", () => {
+  it("lets a host whose samples raise its kept floor past its device room register, and status names the clamp, while the control that keeps the floor unclamped refuses the host", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      registered(""),
+      registered("unclamped-kept"),
+    ]);
+    expect(kept.worker).not.toContain("refused");
+    expect(kept.status).toMatch(/worker w1 on w1-host: online/);
+    expect(kept.status).toMatch(
+      /problem: w1-host: the \d+ MB its fast jobs' samples ask to keep for a fast job's floor is clamped to 6700 MB/,
+    );
+    expect(planted.worker).toMatch(
+      /refused: w1-host: the \d+ MB kept for a fast job's floor would leave \d+ MB of the 14000 MB/,
+    );
+  });
+
   it("is the fast job's floor, which leaves an idle host room for its largest device job, and the controls that keep the estimate or count only the room outside the lent reservation block it", ({
     expect,
   }) => {
     const ok = kept("");
     expect(ok.keep).toBeLessThan(19_500 - 7300);
     expect(ok.device).toBeNull();
-    for (const plant of ["kept-estimate", "kept-beside-reservation"])
+    for (const plant of [
+      "kept-estimate,unclamped-kept",
+      "kept-beside-reservation,unclamped-kept",
+    ])
       expect(kept(plant).device).toMatch(
         /^muktedir: 7300 MB beside 0 MB would leave less than the \d+ MB kept for a fast job's floor/,
       );
   });
 
-  it("refuses a host whose kept floor leaves less than its largest device job, naming the numbers, and the control that skips the check accepts it", ({
+  it("clamps a kept floor its samples raise past what leaves room for the largest device job, naming the clamp, never refuses the host, and the control that keeps the floor unclamped refuses the host as the 10:28 outage did", ({
     expect,
   }) => {
-    expect(kept("").refusal).toMatch(
+    const ok = kept("");
+    expect(ok.refusal).toBeNull();
+    expect(ok.clamp).toMatch(
+      /^muktedir: the \d+ MB its fast jobs' samples ask to keep for a fast job's floor is clamped to 6700 MB, so the 14000 MB agents may use there, .*still holds its largest device job's 7300 MB$/,
+    );
+    expect(ok.clampedDevice).toBeNull();
+    const planted = kept("unclamped-kept");
+    expect(planted.refusal).toMatch(
       /^muktedir: the \d+ MB kept for a fast job's floor would leave \d+ MB of the 14000 MB agents may use there, .*less than its largest device job's 7300 MB$/,
     );
-    expect(kept("no-kept-refusal").refusal).toBeNull();
+    expect(planted.clamp).toBeNull();
   });
 
   it("starts a deploy canary beside a reservation another job holds, and the control that holds canaries to reservations leaves it queued", ({

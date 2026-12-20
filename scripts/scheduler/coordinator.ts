@@ -38,6 +38,7 @@ import {
   hasDims,
   isOnline,
   isProtected,
+  keptClamp,
   keptRefusal,
   Ledger,
   lenderFor,
@@ -787,6 +788,17 @@ function claimPoll(name: string): { isSuperseded: boolean } {
   return current;
 }
 
+const clamps = new Map<string, string | null>();
+
+function noteClamp(worker: Worker): void {
+  const clamp = keptClamp(worker);
+  if (clamp != null && clamps.get(worker.name) !== clamp)
+    console.warn(
+      `scheduler: problem: ${clamp}; its fast jobs' memory samples outgrow the host, so fix the fit that set the floor`,
+    );
+  clamps.set(worker.name, clamp);
+}
+
 function refusalOf(worker: Worker): string | null {
   const config = JSON.stringify([
     worker.capacity,
@@ -834,6 +846,7 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     send(response, 200, { refused: refusal, stop: [], run: [] });
     return;
   }
+  noteClamp(worker);
   const current = claimPoll(body.name);
   ledger.saveWorker(worker);
   ledger.reclaimed(worker.name, reclaimed);
@@ -952,6 +965,7 @@ function status(response: ServerResponse): void {
     workers: workers.map((worker) => ({
       ...worker,
       online: isOnline(worker, now),
+      clamp: keptClamp(worker),
       loads: ledger.loads(worker.name, now - RECENT_LOAD),
     })),
     jobs: live.map((job) => {
