@@ -1817,7 +1817,12 @@ async function pollOnce(): Promise<void> {
       disk: diskNow(),
       reclaimed: reclaimed.slice(0, sent),
       measured: measured.slice(0, samples),
-      running: active.map(({ id, attempt, peak }) => ({ id, attempt, peak })),
+      running: active.map(({ id, attempt, peak, limit }) => ({
+        id,
+        attempt,
+        peak,
+        limit,
+      })),
       accepting: active.length < slots,
     },
     timeout: HEARTBEAT + seconds(20),

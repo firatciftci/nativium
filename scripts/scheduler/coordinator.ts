@@ -43,6 +43,7 @@ import {
   workersFor,
 } from "./ledger.ts";
 import {
+  CANCELED,
   CLIENT_TTL,
   GATE_CREDENTIAL,
   HEARTBEAT,
@@ -75,7 +76,12 @@ type Poll = {
   disk?: Disk;
   reclaimed?: Array<{ checkout: string; size: number; at: number }>;
   measured?: Array<{ id: number; disk: number }>;
-  running: Array<{ id: number; attempt: number; peak?: number }>;
+  running: Array<{
+    id: number;
+    attempt: number;
+    peak?: number;
+    limit?: number;
+  }>;
   accepting: boolean;
 };
 type Orders = { stop: Array<{ id: number; attempt: number }>; run: Array<Job> };
@@ -111,7 +117,9 @@ const CHUNK = 1024 * 1024;
 
 const booted = performance.now();
 const drainFile = path.join(state, "draining");
-const admission: { deployer: number | null } = {
+const drained = new Map<number, number>();
+const admission: { deployer: number | null; since: number } = {
+  since: booted,
   deployer:
     existsSync(drainFile) && !isPlanted("drain-in-memory")
       ? Number(
@@ -141,11 +149,6 @@ function isAlive(pid: number): boolean {
   }
 }
 
-function setDrain(deployer: number | null): void {
-  admission.deployer = deployer;
-  if (deployer == null) rmSync(drainFile, { force: true });
-  else writeFileSync(drainFile, JSON.stringify({ pid: deployer }));
-}
 const clientSeen = new Map<number, number>();
 const workerSeen = new Map<number, number>();
 const queuedAt = new Map<number, number>();
@@ -242,6 +245,31 @@ async function openOrWait(): Promise<Ledger> {
 
 const ledger = await openOrWait();
 
+function drainOverlap(id: number, now: number): number {
+  if (admission.deployer == null || isPlanted("drain-counts")) return 0;
+  return now - Math.max(queuedAt.get(id) ?? booted, admission.since);
+}
+
+function setDrain(deployer: number | null): void {
+  const now = performance.now();
+  if (deployer == null && admission.deployer != null)
+    for (const job of ledger.live())
+      if (job.state === "queued")
+        drained.set(
+          job.id,
+          (drained.get(job.id) ?? 0) + drainOverlap(job.id, now),
+        );
+  if (admission.deployer == null) admission.since = now;
+  admission.deployer = deployer;
+  if (deployer == null) rmSync(drainFile, { force: true });
+  else writeFileSync(drainFile, JSON.stringify({ pid: deployer }));
+}
+
+function startClock(id: number): void {
+  queuedAt.set(id, performance.now());
+  drained.delete(id);
+}
+
 function sinceSeen(seen: Map<number, number>, id: number): number {
   const fallback = isPlanted("no-grace") ? -Infinity : booted;
   return performance.now() - (seen.get(id) ?? fallback);
@@ -310,6 +338,7 @@ function finish(job: Job, exit: number, text?: string): void {
   clientSeen.delete(job.id);
   workerSeen.delete(job.id);
   queuedAt.delete(job.id);
+  drained.delete(job.id);
   signal();
 }
 
@@ -340,7 +369,7 @@ function lose(job: Job, reason: string): void {
     `infrastructure failure: ${where}, attempt ${job.attempt}: ${reason}; retrying once`,
   );
   ledger.requeue(job.id);
-  queuedAt.set(job.id, performance.now());
+  startClock(job.id);
   nextReport.delete(job.id);
   signal();
 }
@@ -373,7 +402,11 @@ function review(
     return;
   }
   const waited = sinceSeen(queuedAt, job.id);
-  if (!isPlanted("wait-bound") && waited > seconds(job.wait)) {
+  const counts =
+    waited -
+    (drained.get(job.id) ?? 0) -
+    drainOverlap(job.id, performance.now());
+  if (!isPlanted("wait-bound") && counts > seconds(job.wait)) {
     finish(
       job,
       INFRASTRUCTURE,
@@ -416,7 +449,7 @@ function queueGates(live: Array<Job>, now: number): void {
   const id = ledger.takeBatch(now, BATCH_LIMIT);
   if (id == null) return;
   clientSeen.set(id, performance.now());
-  queuedAt.set(id, performance.now());
+  startClock(id);
   signal();
 }
 
@@ -600,7 +633,7 @@ function preemptFor(
       job.id,
       `preempted by gate job ${gate.id} (${gate.label}) on ${worker.host} after ${lost} s: requeued, and it won't borrow the gate's reservation again`,
     );
-    queuedAt.set(job.id, performance.now());
+    startClock(job.id);
     nextReport.delete(job.id);
     left = left.filter((other) => other.id !== job.id);
   }
@@ -712,7 +745,11 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
   const isFirst = !polled.has(worker.name);
   polled.add(worker.name);
   const listed = new Map(running.map(({ id, attempt }) => [id, attempt]));
-  for (const { id, peak = 0 } of running) ledger.recordPeak(id, peak);
+  for (const { id, peak = 0, limit } of running) {
+    ledger.recordPeak(id, peak);
+    if (limit != null && !isPlanted("unreported-limit"))
+      ledger.recordLimit(id, limit);
+  }
   renew(worker, listed);
   released(worker, listed);
   const deadline = worker.seen + HEARTBEAT;
@@ -783,6 +820,7 @@ function why(
     : explain(job, workers, live, now);
 }
 
+const STARTED = Date.now();
 const RECENT_LOAD = 3_600_000;
 const RECENT_PREEMPTIONS = 86_400_000;
 
@@ -791,6 +829,7 @@ function status(response: ServerResponse): void {
   const workers = ledger.workers();
   const live = ledger.live();
   send(response, 200, {
+    since: STARTED,
     heads: ledger.heads(),
     isDraining: isDraining(),
     workers: workers.map((worker) => ({
@@ -861,7 +900,12 @@ function exited(
     load,
     Number.isSafeInteger(used) && Number(used) > 0 ? used : null,
   );
-  const code = exit !== 0 && lapsed.has(job.id) ? INFRASTRUCTURE : exit;
+  const code =
+    job.canceled != null && !isPlanted("cancel-exit")
+      ? CANCELED
+      : exit !== 0 && lapsed.has(job.id)
+        ? INFRASTRUCTURE
+        : exit;
   const recoveries = recovered + job.attempt - 1;
   finish(
     job,
@@ -869,6 +913,51 @@ function exited(
     `peak memory ${Math.round(peak)} MB, ${Math.round(cpu)} CPU seconds${load == null ? "" : `, host load ${load.toFixed(1)} at its end`}, ${recoveries} ${recoveries === 1 ? "recovery" : "recoveries"}`,
   );
   send(response, 200, { exit: code });
+}
+
+type Canceler = {
+  user?: string;
+  host?: string;
+  agent?: string | null;
+  reason?: string;
+};
+
+function canceled(
+  job: Job,
+  { user, host, agent, reason }: Canceler,
+  response: ServerResponse,
+): void {
+  const { origin } = job;
+  const isSubmitter =
+    origin != null &&
+    origin.user === user &&
+    origin.host === host &&
+    origin.agent != null &&
+    origin.agent === agent;
+  if (!isSubmitter && !isPlanted("cancel-anyone")) {
+    send(response, 403, {
+      error: `job ${job.id} was submitted by ${origin?.agent ?? "an unnamed agent"} as ${origin?.user ?? "?"}@${origin?.host ?? "?"}, and only its submitter may cancel it`,
+    });
+    return;
+  }
+  if (job.state === "done") {
+    send(response, 409, {
+      error: `job ${job.id} already ended with exit ${job.exit}`,
+    });
+    return;
+  }
+  const by = `${agent ?? "?"} (${user ?? "?"}@${host ?? "?"})`;
+  const why = reason == null || reason === "" ? "no reason given" : reason;
+  ledger.recordCancel(job.id, by, why);
+  if (isPlanted("cancel-no-stop")) note(job.id, `canceled by ${by}: ${why}`);
+  else if (job.state === "queued")
+    finish(job, CANCELED, `canceled by ${by} while queued: ${why}`);
+  else {
+    note(job.id, `canceling: by ${by}: ${why}; stopping it on ${job.worker}`);
+    ledger.stopping(job.id);
+    signal();
+  }
+  send(response, 200, { state: job.state });
 }
 
 async function jobRoute(
@@ -890,24 +979,42 @@ async function jobRoute(
     url.searchParams.get("worker") === job.worker &&
     (job.state === "running" || job.state === "stopping");
   const route = `${request.method} ${action}`;
-  if (route === "GET log")
-    await follow(job.id, Number(url.searchParams.get("offset") ?? 0), response);
-  else if (route === "POST client") {
-    if (url.searchParams.get("release") === "1")
-      cancel(job, "its client stopped");
-    else clientSeen.set(job.id, performance.now());
-    send(response, 200, { state: job.state });
-  } else if (route !== "POST output" && route !== "POST exit")
-    send(response, 404, { error: "not found" });
-  else if (!isCurrent) send(response, 410, { error: "not this attempt's job" });
-  else if (route === "POST output")
-    output(job, Number(url.searchParams.get("offset")), body, response);
-  else
-    exited(
-      job,
-      JSON.parse(body.toString()) as { exit: number; size: number },
-      response,
-    );
+  switch (route) {
+    case "GET log": {
+      await follow(
+        job.id,
+        Number(url.searchParams.get("offset") ?? 0),
+        response,
+      );
+      break;
+    }
+    case "POST client": {
+      if (url.searchParams.get("release") === "1")
+        cancel(job, "its client stopped");
+      else clientSeen.set(job.id, performance.now());
+      send(response, 200, { state: job.state });
+
+      break;
+    }
+    case "POST cancel": {
+      canceled(job, JSON.parse(body.toString()) as Canceler, response);
+      break;
+    }
+    default: {
+      if (route !== "POST output" && route !== "POST exit")
+        send(response, 404, { error: "not found" });
+      else if (!isCurrent)
+        send(response, 410, { error: "not this attempt's job" });
+      else if (route === "POST output")
+        output(job, Number(url.searchParams.get("offset")), body, response);
+      else
+        exited(
+          job,
+          JSON.parse(body.toString()) as { exit: number; size: number },
+          response,
+        );
+    }
+  }
 }
 
 function doesFitRoom(spec: Spec, isAlone: boolean): boolean {
@@ -948,7 +1055,7 @@ function submit(
   const id = ledger.submit(spec, Date.now());
   health.fault = null;
   clientSeen.set(id, performance.now());
-  queuedAt.set(id, performance.now());
+  startClock(id);
   if (isClaimed)
     note(
       id,

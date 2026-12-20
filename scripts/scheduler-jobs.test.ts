@@ -1,14 +1,19 @@
 import type { Buffer } from "node:buffer";
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import {
   cluster,
   committedRepo,
   CREDENTIAL,
+  didHappen,
   guarded,
   here,
+  isAlive,
   staged,
   within,
 } from "./scheduler-fixture.ts";
@@ -142,7 +147,152 @@ async function hereOutput(plant: string): Promise<string> {
   return run.output();
 }
 
+async function submittedBeforeWorkers(
+  plant: string,
+): Promise<{ exit: number; output: string }> {
+  const scheduler = await cluster(plant);
+  const repo = committedRepo(scheduler.root);
+  const run = scheduler.run(
+    ["--dim", "pool=test", "--checkout", "repo", "--", "sh", "-c", "echo ran"],
+    { CWD: repo },
+  );
+  await delay(1000);
+  await scheduler.worker("w1");
+  const exit = await run.done;
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
+function cancelAs(
+  env: Record<string, string>,
+  agent: string,
+  id: number,
+): { code: number; output: string } {
+  try {
+    const output = execFileSync(
+      process.execPath,
+      [
+        path.join(here, "cli.ts"),
+        "cancel",
+        String(id),
+        "--reason",
+        "superseded",
+      ],
+      {
+        env: { ...env, NATIVIUM_AGENT: agent },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    return { code: 0, output };
+  } catch (error) {
+    const { status, stderr } = error as { status: number; stderr: string };
+    return { code: status, output: stderr };
+  }
+}
+
+async function canceling(
+  plant: string,
+): Promise<{
+  refused: number;
+  running: number | null;
+  isLeft: boolean;
+  queued: number | null;
+  output: string;
+  by: Array<string>;
+}> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const pidFile = path.join(scheduler.root, "held.pid");
+  const held = scheduler.run(
+    ["--", "sh", "-c", `echo $$ > ${pidFile}; exec sleep 60`],
+    { NATIVIUM_AGENT: "speed" },
+  );
+  const waiting = scheduler.run(["--dim", "pool=none", "--", "echo", "never"], {
+    NATIVIUM_AGENT: "speed",
+  });
+  const idOf = (output: string): number =>
+    Number(/scheduler: job (\d+)/.exec(output)?.[1] ?? 0);
+  await didHappen(
+    () =>
+      existsSync(pidFile) &&
+      idOf(held.output()) > 0 &&
+      idOf(waiting.output()) > 0,
+    10_000,
+  );
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  const refused = cancelAs(scheduler.env, "devx", idOf(held.output())).code;
+  cancelAs(scheduler.env, "speed", idOf(held.output()));
+  cancelAs(scheduler.env, "speed", idOf(waiting.output()));
+  const running = await within(held.done, 5000);
+  const queued = await within(waiting.done, 5000);
+  const isLeft = isAlive(pid);
+  held.child.kill("SIGKILL");
+  waiting.child.kill("SIGKILL");
+  scheduler.stop();
+  const db = new DatabaseSync(path.join(scheduler.root, "state", "ledger.db"), {
+    readOnly: true,
+  });
+  const by = (
+    db
+      .prepare(
+        "SELECT json_extract(spec, '$.canceled.by') AS by FROM jobs WHERE json_extract(spec, '$.canceled') IS NOT NULL ORDER BY id",
+      )
+      .all() as Array<{ by: string }>
+  ).map((row) => row.by);
+  db.close();
+  return {
+    refused,
+    running,
+    isLeft,
+    queued,
+    output: held.output() + waiting.output(),
+    by,
+  };
+}
+
 describe("the scheduler", () => {
+  it("cancels a job only for its submitting agent, ends a running one on its worker and removes a queued one, both exiting 125 with who canceled it in the ledger, and the controls that let anyone cancel and only record the cancel leave both jobs alone", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      canceling(""),
+      canceling("cancel-anyone,cancel-no-stop"),
+    ]);
+    expect(kept.refused, kept.output).toBe(2);
+    expect(kept.running, kept.output).toBe(125);
+    expect(kept.isLeft).toBe(false);
+    expect(kept.queued, kept.output).toBe(125);
+    expect(kept.output).toContain("canceled by speed");
+    expect(kept.output).toContain("was canceled by its submitter");
+    expect(kept.by).toEqual([
+      `speed (${os.userInfo().username}@${os.hostname()})`,
+      `speed (${os.userInfo().username}@${os.hostname()})`,
+    ]);
+    expect(planted.refused).toBe(0);
+    expect(planted.running).toBeNull();
+    expect(planted.isLeft).toBe(true);
+    expect(planted.queued).toBeNull();
+  });
+
+  it("holds a job submitted right after the coordinator restarted, before any worker registered, until a worker registers, and the control without the wait fails it at once as infrastructure", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      submittedBeforeWorkers(""),
+      submittedBeforeWorkers("no-reconnect-wait"),
+    ]);
+    expect(kept.exit, kept.output).toBe(0);
+    expect(kept.output).toMatch(
+      /scheduler: the scheduler coordinator restarted \d+ s ago, and no worker with pool=test has registered since; waiting up to \d+ s for one/,
+    );
+    expect(kept.output).toContain("ran");
+    expect(planted.exit, planted.output).toBe(75);
+    expect(planted.output).toContain(
+      "no online scheduler worker has pool=test: the coordinator restarted, and none registered within",
+    );
+  });
+
   it("runs a job on a snapshot of the client's worktree, uncommitted changes included, and passes its output and exit code through", async ({
     expect,
   }) => {

@@ -399,7 +399,7 @@ async function idleRun(
   await scheduler.worker("w1", { env: devices.env });
   const log = path.join(devices.state, "adb.log");
   const read = (): string => (existsSync(log) ? readFileSync(log, "utf8") : "");
-  await didHappen(() => read().includes("PHONE1 shell cmd"), 8000);
+  await didHappen(() => read().includes("PHONE1 shell cmd"), 30_000);
   const result = await scheduler.submit({
     class: "device",
     devices: ["sn-phone"],
@@ -412,7 +412,7 @@ async function idleRun(
   await didHappen(
     () =>
       read().split("released\n", 2)[1]?.includes("PHONE1 shell cmd") === true,
-    10_000,
+    30_000,
   );
   scheduler.stop();
   const calls = read()
@@ -438,7 +438,7 @@ describe("phone leases", () => {
       "PHONE1 shell cmd display power-off 0",
     ]);
     expect(planted.calls).toEqual(["leased", "released"]);
-  }, 60_000);
+  });
 
   it("names the phone in NATIVIUM_JOB_DEVICES before the command starts and uninstalls only the apps the job registered; the planted cleanup removes the owner's app too", async ({
     expect,

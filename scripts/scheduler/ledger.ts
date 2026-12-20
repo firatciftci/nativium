@@ -70,6 +70,7 @@ export type Spec = {
   origin: Origin | null;
   fitted: boolean;
   skipped: Array<string>;
+  canceled?: { by: string; reason: string };
 };
 
 export type Origin = {
@@ -98,6 +99,7 @@ export type Job = Spec & {
   preempted: number | null;
   lost: number | null;
   disk: number | null;
+  longest?: number | null;
 };
 
 export type Dispatched = Job & { fit?: string };
@@ -291,6 +293,35 @@ export class Ledger {
         exit INTEGER
       );
     `);
+    this.carryWorkers();
+  }
+
+  carryWorkers(): void {
+    const columns = (table: string): Array<string> =>
+      (
+        this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+          name: string;
+        }>
+      ).map(({ name }) => name);
+    const before = columns("workers_before");
+    if (before.length === 0) return;
+    const kept = columns("workers").filter((name) => before.includes(name));
+    this.db.exec(
+      `INSERT OR IGNORE INTO workers (${kept.join(", ")}) SELECT ${kept.join(", ")} FROM workers_before; DROP TABLE workers_before;`,
+    );
+  }
+
+  keptWorkers(): string {
+    const hasWorkers =
+      this.db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'workers'",
+        )
+        .get() != null;
+    if (!hasWorkers) return "";
+    return isPlanted("drop-workers")
+      ? "DROP TABLE workers;"
+      : "DROP TABLE IF EXISTS workers_before; ALTER TABLE workers RENAME TO workers_before;";
   }
 
   migrate(version: number): void {
@@ -315,7 +346,7 @@ export class Ledger {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.exec(
-        `${steps.join("\n")}\nDROP TABLE IF EXISTS workers;\nPRAGMA user_version = ${SCHEMA};`,
+        `${steps.join("\n")}\n${this.keptWorkers()}\nPRAGMA user_version = ${SCHEMA};`,
       );
       this.db.exec("COMMIT");
     } catch (error) {
@@ -411,6 +442,7 @@ export class Ledger {
 
   live(): Array<Job> {
     const sizes = new Map<string, number | null>();
+    const durations = new Map<string, number | null>();
     return this.db
       .prepare("SELECT * FROM jobs WHERE state != 'done' ORDER BY id")
       .all()
@@ -420,8 +452,11 @@ export class Ledger {
         if (!sizes.has(key))
           sizes.set(key, this.measured(job.class, job.label));
         const measured = sizes.get(key) ?? job.memory;
+        if (!durations.has(key))
+          durations.set(key, this.longest(job.class, job.label));
         return {
           ...job,
+          longest: durations.get(key) ?? null,
           memory: Math.max(measured, Number((row as Row).peak)),
         };
       });
@@ -444,6 +479,17 @@ export class Ledger {
     return peaks.length < MEASURED_RUNS
       ? null
       : Math.ceil(Math.max(...peaks) * 1.1);
+  }
+
+  longest(klass: Class, label: string): number | null {
+    const rows = this.db
+      .prepare(
+        "SELECT ended - started AS took FROM jobs WHERE state = 'done' AND started IS NOT NULL AND ended IS NOT NULL AND json_extract(spec, '$.class') = ? AND json_extract(spec, '$.label') = ? ORDER BY id DESC LIMIT 20",
+      )
+      .all(klass, label) as Array<{ took: number }>;
+    return rows.length < MEASURED_RUNS
+      ? null
+      : Math.max(...rows.map(({ took }) => Number(took)));
   }
 
   fastKeep(name: string): number {
@@ -567,6 +613,22 @@ export class Ledger {
       )
       .all(worker, since)
       .map((row) => Number((row as Row).load));
+  }
+
+  recordLimit(id: number, limit: number): void {
+    this.db
+      .prepare(
+        "UPDATE jobs SET spec = json_set(spec, '$.limit', ?) WHERE id = ? AND json_extract(spec, '$.limit') IS NOT ?",
+      )
+      .run(limit, id, limit);
+  }
+
+  recordCancel(id: number, by: string, reason: string): void {
+    this.db
+      .prepare(
+        "UPDATE jobs SET spec = json_set(spec, '$.canceled', json(?)) WHERE id = ?",
+      )
+      .run(JSON.stringify({ by, reason }), id);
   }
 
   recordPeak(id: number, peak: number): void {
@@ -1554,9 +1616,7 @@ export function blocker(
   const name = worker.host;
   if (running.length >= worker.slots)
     return `${name}: all ${worker.slots} slots are taken by ${running.map((other) => describe(other, now)).join(", ")}`;
-  const reserved = isPlanted("no-gate-slots")
-    ? 0
-    : Math.min(worker.gateSlots, worker.slots - 1);
+  const reserved = gateSlotsOf(worker);
   const agents = running.filter((other) => other.class !== "gate");
   if (job.class !== "gate" && agents.length >= worker.slots - reserved)
     return `${name}: ${agents.length} of its ${worker.slots} slots are taken by ${agents.map((other) => describe(other, now)).join(", ")}, and ${reserved} are kept for the gate's parts`;
@@ -1607,10 +1667,11 @@ export function doesDelayHead(
   worker: Worker,
   running: Array<Job>,
   now: number,
+  duration = seconds(job.limit),
 ): boolean {
   if (isPlanted("greedy-backfill")) return false;
   const start = headStart(head, worker, running, now);
-  if (start == null || now + seconds(job.limit) <= start.at) return false;
+  if (start == null || now + duration <= start.at) return false;
   const passer: Job = {
     ...job,
     state: "running",
@@ -1646,6 +1707,51 @@ function isPassable(
   return !doesDelayHead(job, head, worker, running, now);
 }
 
+function gateSlotsOf(worker: Worker): number {
+  return isPlanted("no-gate-slots")
+    ? 0
+    : Math.min(worker.gateSlots, worker.slots - 1);
+}
+
+export function reservedOn(
+  queued: Array<Job>,
+  worker: Worker,
+  now: number,
+): Job | null {
+  if (isPlanted("no-reservation")) return null;
+  const [oldest] = queued
+    .filter(
+      (job) =>
+        job.class !== "gate" &&
+        canRun(job, worker) &&
+        now - job.submitted >= seconds(job.wait) / 2,
+    )
+    .toSorted(
+      (left, right) => left.submitted - right.submitted || left.id - right.id,
+    );
+  return oldest ?? null;
+}
+
+function canPassReserved(
+  job: Job,
+  reserved: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): boolean {
+  if (job.class === "gate") return !isPlanted("gate-behind-skipped");
+  const isKeptSlot =
+    job.class === "fast" &&
+    worker.slots - gateSlotsOf(worker) >= 2 &&
+    running.every((other) => other.class !== "fast") &&
+    !isPlanted("reserve-kept-slot");
+  if (isKeptSlot) return true;
+  return (
+    job.longest != null &&
+    !doesDelayHead(job, reserved, worker, running, now, job.longest)
+  );
+}
+
 export function pick(
   queued: Array<Job>,
   worker: Worker,
@@ -1655,6 +1761,16 @@ export function pick(
   const ordered = queued
     .filter((job) => isEligible(job, worker, running, now))
     .toSorted(byRank(now, tiersOf(queued, running)));
+  const reserved = reservedOn(queued, worker, now);
+  if (reserved != null)
+    return (
+      ordered.find(
+        (job) =>
+          (job.id === reserved.id ||
+            canPassReserved(job, reserved, worker, running, now)) &&
+          blocker(job, worker, running, now) == null,
+      ) ?? null
+    );
   let head: Job | null = null;
   for (const job of ordered) {
     const passable =
@@ -1681,6 +1797,17 @@ function queuedReason(
       running,
     ),
   );
+  const reserved = reservedOn(
+    live.filter((other) => other.state === "queued"),
+    worker,
+    now,
+  );
+  if (
+    reserved != null &&
+    reserved.id !== job.id &&
+    !canPassReserved(job, reserved, worker, running, now)
+  )
+    return `${worker.host}: ${describe(reserved, now)} has waited half its ${reserved.wait} s queue limit, so it holds the host's next slot and memory`;
   const ahead = live
     .filter(
       (other) =>

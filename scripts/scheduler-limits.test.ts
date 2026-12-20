@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import {
   cluster,
@@ -62,6 +63,63 @@ async function coldRuns(plant: string): Promise<Array<string>> {
   return outputs;
 }
 
+async function coldLimitSeen(plant: string): Promise<number | null> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const repo = committedRepo(scheduler.root);
+  const run = scheduler.run(
+    ["--here", "--limit", "20", "--", "sh", "-c", "sleep 30"],
+    { CWD: repo },
+  );
+  const limitNow = async (): Promise<number | null> => {
+    const response = await fetch(
+      `${scheduler.env.NATIVIUM_SCHEDULER_URL}/status`,
+      {
+        headers: {
+          authorization: `Bearer ${scheduler.env.NATIVIUM_SCHEDULER_TOKEN}`,
+        },
+      },
+    );
+    const { jobs } = (await response.json()) as {
+      jobs: Array<{ state: string; limit: number }>;
+    };
+    return jobs.find(({ state }) => state === "running")?.limit ?? null;
+  };
+  const deadline = Date.now() + 15_000;
+  let seen = await limitNow();
+  while ((seen == null || seen === 20) && Date.now() < deadline) {
+    await delay(200);
+    seen = await limitNow();
+  }
+  run.child.kill("SIGTERM");
+  scheduler.stop();
+  return seen;
+}
+
+async function throughDrain(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const drain = async (isDraining: boolean): Promise<void> => {
+    await fetch(`${scheduler.env.NATIVIUM_SCHEDULER_URL}/drain`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${scheduler.env.NATIVIUM_SCHEDULER_TOKEN}`,
+      },
+      body: JSON.stringify({ drain: isDraining, pid: process.pid }),
+    });
+  };
+  await drain(true);
+  const run = scheduler.run(["--wait", "60", "--", "echo", "ran"]);
+  await delay(6000);
+  await drain(false);
+  const exit = await within(run.done, 10_000);
+  run.child.kill("SIGKILL");
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
 describe("the scheduler", () => {
   it("ends a wait past its bound as an infrastructure failure that names what holds the host, and the control without the bound waits on", async ({
     expect,
@@ -97,5 +155,31 @@ describe("the scheduler", () => {
     ]);
     expect(kept).toEqual(["0 built", "124 stopped"]);
     expect(planted[0]).toBe("124 stopped");
+  });
+
+  it("doesn't count time a deploy's drain holds admission toward a queued job's wait bound, so a job queued through a drain longer than its bound starts once the drain ends, and the control that counts it fails the job", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      throughDrain(""),
+      throughDrain("drain-counts"),
+    ]);
+    expect(kept.exit, kept.output).toBe(0);
+    expect(kept.output).toContain("ran\n");
+    expect(planted.exit, planted.output).toBe(75);
+    expect(planted.output).toContain(
+      "waited 60 s without starting: the scheduler is draining for a deploy",
+    );
+  });
+
+  it("reports a cold run's longer limit to the coordinator, so a deploy's drain waits on the limit the worker enforces, and the control that keeps the requested limit shows the class's", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      coldLimitSeen(""),
+      coldLimitSeen("unreported-limit"),
+    ]);
+    expect(kept).toBe(1800);
+    expect(planted).toBe(20);
   });
 });

@@ -89,6 +89,67 @@ function among<T>(plant: string, code: string): T {
   ) as T;
 }
 
+function deviceStartUnderFast(plant: string): number | null {
+  const code = `
+    const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const t0 = Date.now();
+    const job = (id, cls, at, state = "queued") => ({
+      id, class: cls, label: cls === "fast" ? "fast mac" : "sn-ios apps", state, dims: { os: "darwin" }, devices: [], checkout: null, commit: null, tree: null, staged: null,
+      toolchain: {}, limit: 1800, memory: 4000, declared: 4000, command: ["true"], env: {}, nice: 0, wait: 1800,
+      worker: state === "queued" ? null : "karger", attempt: state === "queued" ? 0 : 1, submitted: t0 + at * 1000, started: state === "queued" ? null : t0 + at * 1000,
+      exit: null, uploaded: 0, size: 0, cpu: 0, origin: { host: "serok", user: "u", pid: id, agent: cls === "fast" ? "agent" + (id % 3) : "devx" }, skipped: [], fitted: true,
+      granted: null, given: null, preempted: null, lost: null, disk: null, longest: null,
+    });
+    const worker = {
+      name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
+      slots: 4, capacity: 40000, level: 100, seen: t0, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0, fits: {}, gateSlots: 2, reserve: 0, reserveSource: "", disk: null, diskFloor: 0,
+    };
+    let queued = [job(1, "device", 0)];
+    let running = [job(2, "fast", -30, "running"), job(3, "fast", -10, "running")];
+    const ends = new Map([[2, t0 + 40000], [3, t0 + 60000]]);
+    let next = 100;
+    let started = null;
+    for (let t = 0; t <= 1800 && started == null; t += 10) {
+      const now = t0 + t * 1000;
+      if (t % 30 === 0) queued.push(job(next++, "fast", t));
+      running = running.filter((other) => ends.get(other.id) > now);
+      for (let picked = ledger.pick(queued, worker, running, now); picked != null; picked = ledger.pick(queued, worker, running, now)) {
+        queued = queued.filter((other) => other.id !== picked.id);
+        running.push({ ...picked, state: "running", worker: "karger", attempt: 1, started: now });
+        ends.set(picked.id, now + (picked.class === "fast" ? 70000 : 100000));
+        if (picked.id === 1) started = t;
+      }
+    }
+    process.stdout.write(JSON.stringify(started));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        NATIVIUM_SCHEDULER_PLANT: plant,
+        NATIVIUM_SCHEDULER_SCALE: "1",
+      },
+    }),
+  ) as number | null;
+}
+
+function workersAfterMigration(plant: string): Array<string> {
+  const state = mkdtempSync(path.join(tmpdir(), "nativium-workers-"));
+  try {
+    const code = `
+      const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+      const old = new Ledger(${JSON.stringify(state)});
+      old.saveWorker({ name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {}, slots: 4, capacity: 20000, parts: [], optional: [], floor: 0, level: 100, seen: Date.now(), disk: null });
+      old.db.exec("PRAGMA user_version = 10");
+      old.db.close();
+      const ledger = new Ledger(${JSON.stringify(state)});
+      process.stdout.write(JSON.stringify(ledger.workers().map(({ name }) => name)));`;
+    return among(plant, code);
+  } finally {
+    rmSync(state, { recursive: true, force: true });
+  }
+}
+
 function migratedEstimate(plant: string): number | null {
   const state = mkdtempSync(path.join(tmpdir(), "nativium-unsampled-"));
   try {
@@ -477,5 +538,36 @@ describe("the scheduler", () => {
   }) => {
     expect(migratedEstimate("")).toBe(Math.ceil(3000 * 1.1));
     expect(migratedEstimate("keep-unsampled")).toBe(12_787);
+  });
+  it("keeps the registered workers when a deploy migrates the ledger, so a job submitted during the restart still finds them, and the control that drops them leaves none", ({
+    expect,
+  }) => {
+    expect(workersAfterMigration("")).toEqual(["karger"]);
+    expect(workersAfterMigration("drop-workers")).toEqual([]);
+  });
+  it("reserves a host's next slot and memory for a job that waited half its queue limit, so a device job starts before its limit while fast jobs arrive every 30 s, and the control without the reservation starves it", ({
+    expect,
+  }) => {
+    const kept = deviceStartUnderFast("");
+    expect(kept).not.toBeNull();
+    expect(kept).toBeGreaterThanOrEqual(900);
+    expect(kept).toBeLessThan(1800);
+    expect(deviceStartUnderFast("no-reservation")).toBeNull();
+  });
+
+  it("starts a fast job in the kept fast slot while a device job holds the host's reservation, and the control that reserves the kept slot too holds it back", ({
+    expect,
+  }) => {
+    const setup = {
+      slots: 4,
+      gateSlots: 2,
+      running: [[901, "device", "other", 5]] as Array<Queued>,
+      queued: [
+        [902, "device", "devx", 20],
+        [903, "fast", "speed", 0],
+      ] as Array<Queued>,
+    };
+    expect(pickedAmong("", setup)).toBe(903);
+    expect(pickedAmong("reserve-kept-slot", setup)).toBeNull();
   });
 });

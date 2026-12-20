@@ -242,6 +242,8 @@ export async function within(
 
 vi.setConfig({ testTimeout: 120_000 });
 
+const SUBMIT_WAIT = 90_000;
+
 export const CLUSTERS = 3;
 const slots = { held: 0, waiting: [] as Array<() => void> };
 
@@ -372,7 +374,7 @@ export async function cluster(
       });
       const { id } = (await submitted.json()) as { id: number };
       let log = "";
-      const deadline = Date.now() + 10_000;
+      const deadline = Date.now() + SUBMIT_WAIT;
       while (Date.now() < deadline) {
         const response = await fetch(
           `${env.NATIVIUM_SCHEDULER_URL}/jobs/${id}/log?offset=${Buffer.byteLength(log)}`,

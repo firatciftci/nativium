@@ -104,10 +104,11 @@ async function reportedWorkers(plant: string): Promise<Array<unknown>> {
   return rows.map(({ used }) => used);
 }
 
-async function fittedGrants(
+async function fittedCluster(
   plant: string,
-  given: number | null = null,
-): Promise<Array<string>> {
+  given: number | null,
+  isRaced: boolean,
+): Promise<Awaited<ReturnType<typeof cluster>>> {
   const scheduler = await cluster(plant);
   await scheduler.restart(300, "SIGKILL", () => {
     const db = new DatabaseSync(
@@ -117,7 +118,12 @@ async function fittedGrants(
       "INSERT INTO jobs (spec, state, worker, attempt, submitted, started, ended, exit, peak, given, used) VALUES (?, 'done', 'w1', 1, ?, ?, ?, 0, ?, ?, ?)",
     );
     const now = Date.now();
-    for (const workers of [2, 8, 2, 8, 2, 8])
+    const samples = [2, 8, 2, 8, 2, 8].map((workers) => ({
+      workers,
+      peak: 1000 + workers * 250,
+    }));
+    if (isRaced) samples.push({ workers: 2, peak: 40 });
+    for (const { workers, peak } of samples)
       insert.run(
         JSON.stringify({
           label: "fast mac",
@@ -140,17 +146,31 @@ async function fittedGrants(
         now,
         now,
         now,
-        1000 + workers * 250,
+        peak,
         given ?? workers,
         given == null ? null : workers,
       );
     db.close();
   });
   await scheduler.worker("w1", { memory: 8000, parts: "fast mac=1000" });
-  const status = scheduler.status();
-  const reserved = /fast mac \d+ MB, [^;)]*/.exec(status)?.[0] ?? status;
+  return scheduler;
+}
+
+async function fittedGrants(
+  plant: string,
+  given: number | null = null,
+  isRaced = false,
+): Promise<Array<string>> {
   const grants: Array<string> = [];
+  let reserved = "";
   for (const workers of ["2", "8"]) {
+    const scheduler = await fittedCluster(
+      plant,
+      given,
+      isRaced && workers === "8",
+    );
+    const status = scheduler.status();
+    reserved ||= /fast mac \d+ MB, [^;)]*/.exec(status)?.[0] ?? status;
     const file = path.join(scheduler.root, `granted-${workers}`);
     const run = scheduler.run(
       [
@@ -173,8 +193,8 @@ async function fittedGrants(
     grants.push(
       existsSync(file) ? readFileSync(file, "utf8").trim() : run.output(),
     );
+    scheduler.stop();
   }
-  scheduler.stop();
   grants.push(reserved);
   return grants;
 }
@@ -262,10 +282,11 @@ describe("the scheduler", () => {
   it("fits a gate part's memory to its workers from runs at 2 and 8 workers, so each run's need follows its own workers and its job carries the fit with the same margin, and the control that pools every run's peak gives both the same and carries the seed", async ({
     expect,
   }) => {
-    const [kept, planted, unexported] = await Promise.all([
+    const [kept, planted, unexported, raced] = await Promise.all([
       fittedGrants(""),
       fittedGrants("pooled-max"),
       fittedGrants("no-fit-env"),
+      fittedGrants("", null, true),
     ]);
     expect(kept).toEqual([
       "1650 base=1100 worker=275",
@@ -275,6 +296,7 @@ describe("the scheduler", () => {
     expect(planted[0]).toBe(planted[1]);
     expect(planted[0]).toMatch(/^\d+ seed$/);
     expect(unexported.slice(0, 2)).toEqual(["1650 seed", "3300 seed"]);
+    expect(raced[1]).not.toBe("3300 base=1100 worker=275");
   });
 
   it("records the worker count a job writes as workers=N to NATIVIUM_JOB_REPORT, ignores one that isn't a positive whole number, and the control that never reads the file records none", async ({

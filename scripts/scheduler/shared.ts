@@ -6,6 +6,7 @@ import process from "node:process";
 import { parseArgs } from "node:util";
 
 export const INFRASTRUCTURE = 75;
+export const CANCELED = 125;
 
 export function strictArgs<T extends ParseArgsConfig>(
   config: T,

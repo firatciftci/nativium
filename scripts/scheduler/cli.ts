@@ -10,6 +10,7 @@ import type { Class, Head, Job, Preemptions, Spec, Worker } from "./ledger.ts";
 import { isOffered } from "./ledger.ts";
 import {
   call,
+  CANCELED,
   CLIENT_HEARTBEAT,
   INFRASTRUCTURE,
   isPlanted,
@@ -19,6 +20,7 @@ import {
   settings,
   strictArgs,
   usageExit,
+  WORKER_TTL,
 } from "./shared.ts";
 
 type Status = {
@@ -28,7 +30,10 @@ type Status = {
   recent: Array<Job>;
   preemptions: Preemptions;
   reclaims: Array<{ worker: string; count: number; size: number }>;
+  since?: number;
 };
+
+const RECONNECT = WORKER_TTL + seconds(30);
 
 const SSH =
   "ssh -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4";
@@ -52,18 +57,95 @@ function refusal(body: { error?: string }): string | null {
     : null;
 }
 
-async function status(): Promise<Status> {
+async function reachable(): Promise<Status | string> {
   try {
     const response = await call("/status", { timeout: seconds(20) });
     const body = (await response.json()) as Status & { error?: string };
     const infrastructure = refusal(body);
-    if (infrastructure != null) return infra(infrastructure);
+    if (infrastructure != null) return infrastructure;
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return body;
   } catch (error) {
-    return infra(
-      `the scheduler coordinator at ${settings().url} doesn't answer (${reason(error)}); ${COORDINATOR_CHECK}`,
-    );
+    return `the scheduler coordinator at ${settings().url} doesn't answer (${reason(error)}); ${COORDINATOR_CHECK}`;
+  }
+}
+
+async function status(): Promise<Status> {
+  const got = await reachable();
+  return typeof got === "string" ? infra(got) : got;
+}
+
+function absence(
+  got: Status,
+  dims: Record<string, string>,
+  devices: Array<string>,
+): { waiting: string; gone: string } | null {
+  const now = Date.now();
+  const wanted = Object.entries(dims)
+    .map(([key, value]) => `${key}=${value}`)
+    .join(" ");
+  const known = got.workers.filter(
+    (worker) =>
+      now - worker.seen <= RECONNECT &&
+      candidates(
+        { ...got, workers: [{ ...worker, online: true }] },
+        dims,
+        devices,
+      ).length > 0,
+  );
+  const wait = Math.round(RECONNECT / seconds(1));
+  if (known.length > 0) {
+    const names = known
+      .map(
+        (worker) =>
+          `${worker.name}, last seen ${Math.round((now - worker.seen) / seconds(1))} s ago`,
+      )
+      .join("; ");
+    return {
+      waiting: `the scheduler worker with ${wanted} isn't online (${names}); waiting up to ${wait} s for it to reconnect`,
+      gone: `no online scheduler worker has ${wanted}: ${names}, and it didn't reconnect within ${wait} s; check the workers with node scripts/scheduler/cli.ts status`,
+    };
+  }
+  if (got.since != null && now - got.since < WORKER_TTL) {
+    const ago = Math.round((now - got.since) / seconds(1));
+    return {
+      waiting: `the scheduler coordinator restarted ${ago} s ago, and no worker with ${wanted} has registered since; waiting up to ${wait} s for one`,
+      gone: `no online scheduler worker has ${wanted}: the coordinator restarted, and none registered within ${wait} s; ${COORDINATOR_CHECK}`,
+    };
+  }
+  return null;
+}
+
+async function online(
+  dims: Record<string, string>,
+  devices: Array<string> = [],
+): Promise<Array<Worker>> {
+  const deadline = Date.now() + RECONNECT;
+  let isTold = false;
+  for (;;) {
+    const got = await reachable();
+    const workers =
+      typeof got === "string" ? [] : candidates(got, dims, devices);
+    if (workers.length > 0) return workers;
+    const missing =
+      typeof got === "string"
+        ? {
+            waiting: `${got}; waiting up to ${Math.round(RECONNECT / seconds(1))} s for it`,
+            gone: got,
+          }
+        : absence(got, dims, devices);
+    const wanted = Object.entries(dims)
+      .map(([key, value]) => `${key}=${value}`)
+      .join(" ");
+    if (missing == null)
+      return infra(
+        `no online scheduler worker has ${wanted}, and none is registered; check the workers with node scripts/scheduler/cli.ts status`,
+      );
+    if (Date.now() >= deadline || isPlanted("no-reconnect-wait"))
+      return infra(missing.gone);
+    if (!isTold) process.stderr.write(`scheduler: ${missing.waiting}\n`);
+    isTold = true;
+    await delay(Math.max(50, seconds(2)));
   }
 }
 
@@ -280,7 +362,56 @@ async function run(spec: Request): Promise<never> {
     });
   const exit = await follow(id);
   clearInterval(timer);
+  if (exit === CANCELED)
+    process.stderr.write(
+      `scheduler: job ${id} was canceled by its submitter, so this client exits ${CANCELED}\n`,
+    );
   process.exit(exit);
+}
+
+async function cancel(argv: Array<string>): Promise<never> {
+  const usage = "node scripts/scheduler/cli.ts cancel <job> [--reason <text>]";
+  const { values, positionals } =
+    strictArgs(
+      {
+        args: argv,
+        allowPositionals: true,
+        options: { reason: { type: "string" } },
+      },
+      usage,
+    ) ?? process.exit(usageExit());
+  const [id, ...extra] = positionals;
+  if (id == null || !/^\d+$/.test(id) || extra.length > 0) {
+    process.stderr.write(`usage: ${usage}\n`);
+    return process.exit(usageExit());
+  }
+  let answer: { state?: string; error?: string };
+  try {
+    const response = await call(`/jobs/${id}/cancel`, {
+      body: {
+        user: os.userInfo().username,
+        host: os.hostname(),
+        agent: agentOf(),
+        reason: values.reason,
+      },
+      timeout: seconds(20),
+    });
+    answer = (await response.json()) as typeof answer;
+  } catch (error) {
+    return infra(
+      `canceling job ${id} at ${settings().url} failed (${reason(error)}); ${COORDINATOR_CHECK}`,
+    );
+  }
+  if (answer.error != null) {
+    process.stderr.write(`scheduler: refused: ${answer.error}\n`);
+    return process.exit(2);
+  }
+  process.stderr.write(
+    answer.state === "queued"
+      ? `scheduler: job ${id} was queued and is removed\n`
+      : `scheduler: job ${id} is stopping on its worker\n`,
+  );
+  return process.exit(0);
 }
 
 type Queued = Head & {
@@ -453,7 +584,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
   const staging =
     checkout == null
       ? { commit: null, tree: null, staged: null }
-      : await stage(candidates(await status(), dims, devices));
+      : await stage(await online(dims, devices));
   return run({
     label: values.label ?? positionals.join(" "),
     class: values.class as Class,
@@ -500,12 +631,10 @@ async function fast(argv: Array<string>): Promise<never> {
   }
   const isGate = values.gate;
   const dims = { os: part === "linux" ? "linux" : "darwin" };
-  const workers = candidates(await status(), dims);
+  const workers = await online(dims);
   const [worker] = workers;
   if (worker == null)
-    return infra(
-      `no online scheduler worker has os=${dims.os}; check the workers with node scripts/scheduler/cli.ts status`,
-    );
+    return infra(`no online scheduler worker has os=${dims.os}`);
   const sized = partOf(
     part === "full" && isPlanted("full-partitioned") ? "mac" : part,
   );
@@ -651,9 +780,13 @@ switch (command) {
     await gate(rest);
     break;
   }
+  case "cancel": {
+    await cancel(rest);
+    break;
+  }
   default: {
     process.stderr.write(
-      "usage: node scripts/scheduler/cli.ts run [--class gate|fast|device|background] [--dim k=v] [--device name] [--checkout name | --here] [--mem MB] [--limit s] [--label text] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux|full [--gate]\n       node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n       node scripts/scheduler/cli.ts status\n",
+      "usage: node scripts/scheduler/cli.ts run [--class gate|fast|device|background] [--dim k=v] [--device name] [--checkout name | --here] [--mem MB] [--limit s] [--label text] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux|full [--gate]\n       node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n       node scripts/scheduler/cli.ts status\n       node scripts/scheduler/cli.ts cancel <job> [--reason <text>]\n",
     );
     process.exitCode = 2;
   }
