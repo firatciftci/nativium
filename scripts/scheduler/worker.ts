@@ -994,28 +994,50 @@ function warnCap(local: Local, used: number): void {
 
 const unitCpu = new Map<Local, number>();
 
-function sampleUnits(): void {
-  for (const local of locals.values()) {
-    const group = cgroups.get(local.unit);
-    if (group == null || local.exit != null) continue;
-    const used = unitMemory(local.unit) + (deviceUse.get(local) ?? 0);
-    local.peak = Math.max(local.peak, Math.round(used));
-    warnCap(local, used);
-    try {
-      const usage = /^usage_usec (\d+)$/m.exec(
-        readFileSync(path.join("/sys/fs/cgroup", group, "cpu.stat"), "utf8"),
-      )?.[1];
-      if (usage != null)
-        unitCpu.set(
-          local,
-          Math.max(unitCpu.get(local) ?? 0, Number(usage) / 1e6),
-        );
-    } catch {}
-  }
+function sampleUnit(local: Local): void {
+  const group = cgroups.get(local.unit);
+  if (group == null || local.exit != null) return;
+  const used = unitMemory(local.unit) + (deviceUse.get(local) ?? 0);
+  local.peak = Math.max(local.peak, Math.round(used));
+  warnCap(local, used);
+  try {
+    const usage = /^usage_usec (\d+)$/m.exec(
+      readFileSync(path.join("/sys/fs/cgroup", group, "cpu.stat"), "utf8"),
+    )?.[1];
+    if (usage != null)
+      unitCpu.set(
+        local,
+        Math.max(unitCpu.get(local) ?? 0, Number(usage) / 1e6),
+      );
+  } catch {}
 }
 
-if (isSystemd && !isPlanted("slow-peak")) setInterval(sampleUnits, 50).unref();
-if (!isPlanted("poll-sample"))
+function sampleUnits(): void {
+  for (const local of locals.values()) sampleUnit(local);
+}
+
+function finalSample(local: Local): void {
+  if (isPlanted("stop-unsampled")) return;
+  if (isSystemd) {
+    sampleUnit(local);
+    return;
+  }
+  const processes = physical(listProcesses());
+  if (!isPlanted("no-tree-cpu"))
+    trackCpu(treeCpu, local, treeOf(local.pid, processes), true);
+  const owned = deviceGroups(local, processes);
+  trackCpu(
+    deviceCpu,
+    local,
+    processes.filter(({ group }) => owned.has(group)),
+    false,
+  );
+}
+
+const isSampled = !isPlanted("no-periodic-sample");
+if (isSystemd && isSampled && !isPlanted("slow-peak"))
+  setInterval(sampleUnits, 50).unref();
+if (isSampled && !isPlanted("poll-sample"))
   setInterval(sample, Math.max(200, seconds(1))).unref();
 
 function isTreeAlive(local: Local): boolean {
@@ -1027,6 +1049,7 @@ function isTreeAlive(local: Local): boolean {
 function stop(local: Local): void {
   if (local.isStopping) return;
   local.isStopping = true;
+  finalSample(local);
   if (isSystemd) {
     spawn("systemctl", ["--user", "stop", local.unit], { stdio: "ignore" }).on(
       "error",

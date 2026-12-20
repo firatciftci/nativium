@@ -84,6 +84,25 @@ async function plannedGates(
   }));
 }
 
+async function stoppedCpu(plant: string): Promise<number | null> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const run = scheduler.run([
+    "--class",
+    "background",
+    "--limit",
+    "40",
+    "--",
+    "sh",
+    "-c",
+    "while :; do :; done",
+  ]);
+  await within(run.done, 20_000);
+  scheduler.stop();
+  const cpu = /, (\d+) CPU seconds/.exec(run.output())?.[1];
+  return cpu == null ? null : Number(cpu);
+}
+
 async function coldRuns(plant: string): Promise<Array<string>> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
@@ -161,6 +180,17 @@ async function throughDrain(
 }
 
 describe("the scheduler", () => {
+  it("samples a stopped job's CPU once more as it stops it, so a job that burns CPU up to its run limit records what it used even with no periodic sample, and the control that stops it unsampled records none", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      stoppedCpu("no-periodic-sample"),
+      stoppedCpu("no-periodic-sample,stop-unsampled"),
+    ]);
+    expect(kept).toBeGreaterThanOrEqual(1);
+    expect(planted).toBe(0);
+  });
+
   it("raises a gate job's run limit once, when its plan appears, to 1.5 times the planned makespan past its steps, never below the class's limit and at most 1800 s, so a part planned for 1300 s runs past 900 s while a warm plan keeps the class's limit, and the control that keeps the class's limit stops the long part", async ({
     expect,
   }) => {
