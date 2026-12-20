@@ -2,11 +2,20 @@ import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
+import { parseArgs } from "node:util";
+import { diskFullMessage, fullest, isFullDiskText } from "./disk-full.ts";
 import { INFRA, infrastructureOf } from "./step-outcome.ts";
 
-const [command, ...args] = process.argv.slice(2);
+const { values, positionals } = parseArgs({
+  options: { writes: { type: "string", multiple: true, default: [] } },
+  allowPositionals: true,
+});
+const writes = values.writes.map((folder) => path.resolve(folder));
+const [command, ...args] = positionals;
 if (command == null)
-  throw new Error("usage: node scripts/infra-exit.ts <command> [args...]");
+  throw new Error(
+    "usage: node scripts/infra-exit.ts [--writes <folder>]... -- <command> [args...]",
+  );
 const child = spawn(command, args, { stdio: ["inherit", "pipe", "pipe"] });
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
   process.on(signal, () => child.kill(signal));
@@ -26,7 +35,11 @@ child.on("close", (exit, signal) => {
     args.find((arg) => arg.endsWith(".ts")) ?? command,
   );
   const output = Buffer.concat(chunks).toString("utf8");
-  const infra = infrastructureOf({ name, code, signal, output });
+  const folder = isFullDiskText(output) ? fullest(writes) : null;
+  const infra =
+    folder == null
+      ? infrastructureOf({ name, code, signal, output })
+      : diskFullMessage(folder);
   if (infra != null) process.stderr.write(`${infra}\n`);
   process.exitCode = infra == null ? code : INFRA;
 });

@@ -11,5 +11,8 @@
     "echo": "prints the lines the test's fixture scripts write, and reads no file",
     "nice": "lowers the priority of the du a worker runs to measure a test's temporary checkouts, and reads no file itself",
     "du": "measures the size of the temporary checkouts and build output folders a test writes"
+  },
+  "scripts/infra-exit.test.ts": {
+    "hdiutil": "creates, attaches, and detaches a 5 MB disk image in a temporary folder, so a command can fill a real disk"
   }
 }

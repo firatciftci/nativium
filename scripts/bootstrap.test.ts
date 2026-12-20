@@ -63,7 +63,7 @@ it.each(["compile-hosts", "dev-app:ios", "dev-app:android"])(
       ),
     ) as { scripts: Record<string, string> };
     expect(scripts[name]).toMatch(
-      /^node (?:scripts\/infra-exit\.ts node )?scripts\/binding\.ts && /,
+      /^node (?:scripts\/infra-exit\.ts (?:--writes \S+ )*-- node )?scripts\/binding\.ts && /,
     );
   },
 );

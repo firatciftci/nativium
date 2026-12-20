@@ -22,13 +22,26 @@ export function fullPathIn(output: string): string | null {
   return null;
 }
 
-function freeSpace(file: string): string {
+export function isFullDiskText(output: string): boolean {
+  return FULL.test(output);
+}
+
+function freeBytes(file: string): number {
   let at = path.resolve(file);
   while (!existsSync(at) && path.dirname(at) !== at) at = path.dirname(at);
   const { bavail, bsize } = statfsSync(at);
-  return `${((bavail * bsize) / 1024 / 1024).toFixed(1)} MB`;
+  return bavail * bsize;
+}
+
+export function fullest(folders: Array<string>): string | null {
+  let found: { folder: string; free: number } | null = null;
+  for (const folder of folders) {
+    const free = freeBytes(folder);
+    if (found == null || free < found.free) found = { folder, free };
+  }
+  return found?.folder ?? null;
 }
 
 export function diskFullMessage(file: string): string {
-  return `infrastructure failure: the disk that holds ${file} is full (${freeSpace(file)} free); free space there, then rerun`;
+  return `infrastructure failure: the disk that holds ${file} is full (${(freeBytes(file) / 1024 / 1024).toFixed(1)} MB free); free space there, then rerun`;
 }
