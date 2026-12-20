@@ -2,13 +2,31 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "vitest";
 import type { Run } from "./scheduler-fixture.ts";
-import {
-  cluster,
-  CREDENTIAL,
-  didHappen,
-  placed,
-  within,
-} from "./scheduler-fixture.ts";
+import { cluster, CREDENTIAL, didHappen, within } from "./scheduler-fixture.ts";
+
+async function slotted(
+  scheduler: { status: () => string },
+  runs: Array<Run>,
+): Promise<number> {
+  let started = 0;
+  const isSlotted = (): boolean => {
+    const lines = scheduler.status().split("\n");
+    started = 0;
+    for (const run of runs) {
+      const id = /^scheduler: job (\d+) /m.exec(run.output())?.[1];
+      const line = lines.find((text) => text.startsWith(`job ${id} `));
+      if (id == null || line == null) return false;
+      if (/^job \d+ running /.test(line)) started += 1;
+      else if (!line.includes("slots are taken")) return false;
+    }
+    return true;
+  };
+  if (!(await didHappen(isSlotted, 20_000)))
+    throw new Error(
+      `the agents never settled as running or waiting on a slot:\n${scheduler.status()}`,
+    );
+  return started;
+}
 
 async function partsBesideAgent(
   plant: string,
@@ -93,7 +111,7 @@ async function partsBesideFullSlots(
       `echo ${klass} >> ${agentFile}; sleep 8; touch ${ended}`,
     ]),
   );
-  const running = await placed(scheduler, agents);
+  const running = await slotted(scheduler, agents);
   const parts = ["fast mac", "compile-hosts ios"].map((label) => {
     const file = path.join(scheduler.root, label.replaceAll(" ", "-"));
     const run = scheduler.run(
