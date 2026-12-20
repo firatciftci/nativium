@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import {
   cluster,
@@ -249,6 +250,57 @@ async function deployedWhileRunning(
   };
 }
 
+async function drainedAroundLongJob(
+  plant: string,
+): Promise<{
+  seconds: number;
+  drained: string;
+  exit: number | null;
+  output: string;
+}> {
+  const scheduler = await cluster(plant);
+  const worker = await scheduler.worker("w1");
+  const run = scheduler.run([
+    "--class",
+    "background",
+    "--limit",
+    "3600",
+    "--",
+    "sh",
+    "-c",
+    "echo started; sleep 14; echo finished",
+  ]);
+  await didHappen(() => run.output().includes("started\n"), 10_000);
+  const started = performance.now();
+  const drainer = guarded(
+    [
+      "--input-type=module",
+      "-e",
+      `const { drain } = await import(${JSON.stringify(path.join(here, "install.ts"))}); await drain();`,
+    ],
+    { env: scheduler.env, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let drained = "";
+  drainer.stderr?.on("data", (data: Buffer) => {
+    drained += data.toString();
+  });
+  await within(
+    new Promise<number>((resolve) => {
+      drainer.on("close", (code) => {
+        resolve(code ?? 1);
+      });
+    }),
+    30_000,
+  );
+  const seconds = (performance.now() - started) / 1000;
+  worker.kill("SIGTERM");
+  await delay(500);
+  await scheduler.worker("w1");
+  const exit = await within(run.done, 30_000);
+  scheduler.stop();
+  return { seconds, drained, exit, output: run.output() };
+}
+
 const CONVERGE = [
   'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
   'import path from "node:path";',
@@ -482,6 +534,22 @@ describe("the scheduler", () => {
     expect(kept).toBe("drained");
     expect(planted).toBe("waited on itself");
   });
+
+  it("stops a deploy's drain at its 120 s bound and goes on around a job with an hour's limit, which survives the worker's restart and finishes, and the control that drains without a bound waits for the job to end", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      drainedAroundLongJob(""),
+      drainedAroundLongJob("drain-unbounded"),
+    ]);
+    expect(kept.seconds).toBeLessThan(11);
+    expect(kept.drained).toMatch(
+      /the deploy stopped waiting after 120 s and goes on around 1 running job, which its worker re-adopts after the restart: job 1 \(.*\) on w1/,
+    );
+    expect(kept.exit, kept.output).toBe(0);
+    expect(kept.output).toMatch(/started\nfinished\n/);
+    expect(planted.seconds).toBeGreaterThan(12);
+  }, 90_000);
 
   it("drains a deploy until its running job ends, then migrates the ledger keeping the job queued meanwhile, and the controls deploy at once and drop the queued job", async ({
     expect,

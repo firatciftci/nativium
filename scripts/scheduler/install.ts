@@ -226,6 +226,15 @@ function awaited(job: Job, now: number, waited: Set<number>): void {
   waited.add(job.id);
 }
 
+const DRAIN_BOUND = 120;
+
+function goOnAround(running: Array<Job>): void {
+  const isOne = running.length === 1;
+  console.warn(
+    `the deploy stopped waiting after ${DRAIN_BOUND} s and goes on around ${running.length} running job${isOne ? "" : "s"}, which ${isOne ? "its worker re-adopts" : "their workers re-adopt"} after the restart: ${running.map(({ id, label, worker }) => `job ${id} (${label}) on ${worker}`).join(", ")}`,
+  );
+}
+
 export async function drain(): Promise<void> {
   if (isPlanted("no-drain")) return;
   let jobs = await admit(true);
@@ -237,6 +246,7 @@ export async function drain(): Promise<void> {
     );
   const waited = new Set<number>();
   const own = Number(process.env.NATIVIUM_SCHEDULER_JOB);
+  const until = Date.now() + seconds(DRAIN_BOUND);
   for (;;) {
     const running = jobs.filter(
       ({ state, id, class: kind }) =>
@@ -245,6 +255,10 @@ export async function drain(): Promise<void> {
     );
     if (running.length === 0) return;
     const now = Date.now();
+    if (now >= until && !isPlanted("drain-unbounded")) {
+      goOnAround(running);
+      return;
+    }
     for (const job of running) awaited(job, now, waited);
     await delay(seconds(2));
     jobs = await listed();
