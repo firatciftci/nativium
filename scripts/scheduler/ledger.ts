@@ -1746,15 +1746,22 @@ export function gateFloor(job: Job, worker: Worker): number {
   return Math.max(0, share - Math.max(0, estimate - floor));
 }
 
-function besideFast(
+function isKeptBeside(job: Job): boolean {
+  return (
+    job.class === "gate" ||
+    job.class === "fast" ||
+    (job.state === "running" &&
+      job.preempted != null &&
+      !isPlanted("gate-waits-for-protected"))
+  );
+}
+
+function besideKept(
   job: Job,
   worker: Worker,
   running: Array<Job>,
 ): number | null {
-  if (
-    job.class !== "gate" ||
-    running.some((other) => other.class !== "gate" && other.class !== "fast")
-  )
+  if (job.class !== "gate" || running.some((other) => !isKeptBeside(other)))
     return null;
   let held = 0;
   for (const other of running) held += admitted(other, worker);
@@ -1924,7 +1931,7 @@ export function grantOf(
       ),
     );
   const share = admitted(job, worker);
-  const left = besideFast(job, worker, running);
+  const left = besideKept(job, worker, running);
   if (left != null && left < share) return left;
   if (!canTakeIdle || job.class !== "gate" || isPlanted("no-idle-borrow"))
     return share;
@@ -1941,7 +1948,7 @@ export function grantOf(
 function agentLimit(job: Job, worker: Worker, isOver = false): number {
   return (!isOver || !isPlanted("oversized-while-lent")) &&
     worker.lends &&
-    (job.preempted == null || isPlanted("borrow-after-preempt")) &&
+    (job.preempted == null || !isPlanted("no-reborrow")) &&
     !isPlanted("no-reserve-borrow")
     ? worker.capacity
     : worker.capacity - worker.reserve;
@@ -2060,10 +2067,7 @@ function beyondReserved(
     isPlanted("fast-ignores-reservation")
   )
     return free;
-  const room = isPlanted("kept-at-fast-limit")
-    ? free
-    : Math.min(free, freeFor(reserved, worker, running));
-  return room - admitted(reserved, worker);
+  return free - admitted(reserved, worker);
 }
 
 function oversizedBlocker(
@@ -2110,7 +2114,7 @@ function memoryBlocker(
     return held > 0 &&
       held + needed > worker.capacity &&
       (needed > admitted(job, worker) ||
-        besideFast(job, worker, running) == null)
+        besideKept(job, worker, running) == null)
       ? `${name}: ${needed} MB doesn't fit beside ${held} of ${worker.capacity} MB held by ${holders}`
       : null;
   const room = worker.capacity - worker.reserve;
@@ -2212,9 +2216,9 @@ function fastBlocker(
   let held = 0;
   for (const other of agents) held += admitted(other, worker);
   const room =
-    job.preempted == null
-      ? agentRoom(worker)
-      : worker.capacity - worker.reserve;
+    job.preempted != null && isPlanted("no-reborrow")
+      ? worker.capacity - worker.reserve
+      : agentRoom(worker);
   const needed = admitted(job, worker);
   return held + needed + keptOf(worker) > room
     ? `${name}: ${needed} MB beside ${held} MB would leave less than the ${keptOf(worker)} MB kept for a fast job's floor, of the ${room} MB agents may use there, ${roomSource(worker)}`
@@ -2460,7 +2464,7 @@ export function lenderFor(
   worker: Worker,
   queued: Array<Job>,
 ): Worker {
-  if (!worker.lends || isPlanted("borrow-ahead-of-barred")) return worker;
+  if (!worker.lends || !isPlanted("hold-behind-preempted")) return worker;
   const isBehindBarred = queued.some(
     (other) =>
       other.id !== job.id &&

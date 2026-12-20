@@ -187,10 +187,12 @@ function reservedOnKarger(plant: string): { reserve: number; source: string } {
 function pickedAmong(
   plant: string,
   setup: Parameters<typeof amongCode>[0],
+  extras: Record<number, { given?: number; preempted?: number }> = {},
 ): number | null {
   return among(
     plant,
     `${amongCode(setup)}
+    for (const other of [...running, ...queued]) Object.assign(other, ${JSON.stringify(extras)}[other.id] ?? {});
     const picked = ledger.pick(queued, worker, running, now);
     process.stdout.write(JSON.stringify(picked?.id ?? null));`,
   );
@@ -596,6 +598,51 @@ describe("the scheduler", () => {
     expect(preemptedAmong("borrow-over-queued", moment, granted).grant).toBe(
       19_362,
     );
+  });
+  it("starts a gate part with fewer workers beside a job it preempted before, which it may not preempt again, in the memory left above its floor, and the control that waits for the protected job makes the part wait", ({
+    expect,
+  }) => {
+    const moment = {
+      slots: 4,
+      gateSlots: 1,
+      running: [[950, "background", "speed", 3, 10_000]] as Array<Queued>,
+      queued: [[951, "gate", "gate", 0, 12_000, "fast mac"]] as Array<Queued>,
+      worker: {
+        capacity: 20_000,
+        reserve: 12_000,
+        parts: [{ "fast mac": 4000 }],
+        estimates: { "fast mac": 12_000 },
+        floors: { "fast mac": 9000 },
+      },
+    };
+    const spared = { 950: { preempted: 900, granted: 10_000 } };
+    expect(preemptedAmong("", moment, spared)).toEqual({
+      victims: [],
+      grant: 10_000,
+    });
+    expect(preemptedAmong("gate-waits-for-protected", moment, spared)).toEqual({
+      victims: [],
+      grant: null,
+    });
+  });
+  it("sizes a preempted job's room beside the fast floor with the gate's idle reservation lent, as for any agent job, so it starts while no gate part is queued, and the control that never lends to a preempted job again holds it", ({
+    expect,
+  }) => {
+    const moment = {
+      slots: 4,
+      gateSlots: 1,
+      running: [] as Array<Queued>,
+      queued: [[960, "background", "speed", 1, 10_000]] as Array<Queued>,
+      worker: {
+        capacity: 20_000,
+        reserve: 12_000,
+        lends: true,
+        fastKeep: 4000,
+      },
+    };
+    const preempted = { 960: { preempted: 959 } };
+    expect(pickedAmong("", moment, preempted)).toBe(960);
+    expect(pickedAmong("no-reborrow", moment, preempted)).toBeNull();
   });
   it("breaks a tie in lost work by preempting the fewest jobs, then by class order, background before device before fast", ({
     expect,

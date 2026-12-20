@@ -157,16 +157,16 @@ describe("the scheduler", () => {
     expect(planted.gate).toBe("at-once");
   });
 
-  it("lends the gate's idle reservation to an agent job, preempts the newest borrower when a gate part arrives so the part starts at once, requeues the borrower once without failing its client and never lends to it again, and reports the preemption; the controls that never lend, never preempt, or lend again each fail", async ({
+  it("lends the gate's idle reservation to an agent job, preempts the newest borrower when a gate part arrives so the part starts at once, requeues the borrower once without failing its client, lends to it again once the part ends, and reports the preemption; the controls that never lend, never preempt, or never lend to a preempted job again each fail", async ({
     expect,
   }) => {
     const [kept, unlent, unpreempted, relent] = await Promise.all([
       lentReservation(""),
       lentReservation("no-reserve-borrow"),
       lentReservation("no-preempt"),
-      lentReservation("borrow-after-preempt"),
+      lentReservation("no-reborrow"),
     ]);
-    expect(kept.starts).toEqual(["before-first", "after-first"]);
+    expect(kept.starts).toEqual(["before-first", "before-first"]);
     expect(kept.gate).toBe("at-once");
     expect(kept.borrower.exit, kept.borrower.output).toBe(0);
     expect(kept.borrower.output).toMatch(
@@ -180,6 +180,6 @@ describe("the scheduler", () => {
     );
     expect(unlent.starts).toEqual(["after-first"]);
     expect(unpreempted.gate).toBe("waited");
-    expect(relent.starts).toEqual(["before-first", "before-first"]);
+    expect(relent.starts).toEqual(["before-first", "after-first"]);
   });
 });

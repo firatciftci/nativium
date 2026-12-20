@@ -318,21 +318,7 @@ function passing(
     !isKeptFastStart(started, worker, decision.running)
   )
     return `${name(started)} started on ${worker.name} ahead of reserved ${name(reserved)}`;
-  let agents = decision.memory;
-  for (const other of decision.running)
-    if (other.class !== "gate") agents += other.granted ?? 0;
-  const barred = queued.find(
-    (other) =>
-      other.preempted != null &&
-      other.class !== "gate" &&
-      other.submitted < started.submitted &&
-      other.dims.os === worker.dims.os,
-  );
-  return barred != null &&
-    started.class !== "gate" &&
-    agents > worker.capacity - worker.reserve
-    ? `${name(started)} borrowed ${worker.name}'s gate reservation ahead of preempted ${name(barred)}`
-    : null;
+  return null;
 }
 
 function costlierVictims(
@@ -469,18 +455,16 @@ function firstViolation(plant: string): string | null {
 }
 
 describe("the scheduler", () => {
-  it("starts every reserved job by its bound, lets no later job pass a reserved one outside the slot rule or borrow the gate's reservation ahead of a preempted one, preempts for a gate part the set of agent jobs that loses the least work, keeps at least one slot gate parts can't hold on every host and two on a host with three or more, while a one-slot role=gate host runs only gate batches, each at once when its slot is free, across 2000 seeded mixes of gate bursts, fast parts, device leases, and background jobs on Karger's and muktedir's configs, with measured and inflated data, and each control that breaks one of those rules is caught", ({
+  it("starts every reserved job by its bound, lets no later job pass a reserved one outside the slot rule, preempts for a gate part the set of agent jobs that loses the least work, keeps at least one slot gate parts can't hold on every host and two on a host with three or more, while a one-slot role=gate host runs only gate batches, each at once when its slot is free, across 2000 seeded mixes of gate bursts, fast parts, device leases, and background jobs on Karger's and muktedir's configs, with measured and inflated data, and each control that breaks one of those rules is caught", ({
     expect,
   }) => {
     expect(firstViolation("")).toBeNull();
     for (const plant of [
       "pass-reserved-head",
       "one-agent-slot",
-      "borrow-ahead-of-barred",
       "gate-keeps-bound",
       "bound-from-submit",
       "ahead-ends-bound",
-      "kept-at-fast-limit",
       "kept-holds-reserved",
       "last-slot-to-gate",
       "shared-role",
