@@ -512,6 +512,24 @@ function harnessEnvironment(): Record<string, string> {
   };
 }
 
+function environmentLines(
+  job: Dispatched,
+  dir: string,
+  ports: number | null,
+): Array<string> {
+  const environment = Object.entries(jobEnvironment(job, dir, ports));
+  return [
+    ...environment.map(([key, value]) => `export ${key}=${quote(value)}`),
+    isPlanted("job-env-sources")
+      ? `NATIVIUM_JOB_ENV=${JOB_SOURCES}`
+      : `NATIVIUM_JOB_ENV=$(${quote(process.execPath)} -e ${quote(EFFECTIVE_ENV)} ${JOB_SOURCES} ${PER_JOB_ENV.join(",")}) || infra "can't hash job ${job.id}'s environment"`,
+    "export NATIVIUM_JOB_ENV",
+    isPlanted("unchecked-node")
+      ? ""
+      : `[ ! -f .node-version ] || [ "$(node -p process.versions.node 2>/dev/null)" = "$(cat .node-version)" ] || infra "node on PATH ($(command -v node)) is $(node -p process.versions.node 2>/dev/null || echo missing), but .node-version pins $(cat .node-version)"`,
+  ];
+}
+
 function script(job: Dispatched, dir: string, ports: number | null): string {
   const base = Number(values["port-base"]);
   const lines = [
@@ -528,16 +546,7 @@ function script(job: Dispatched, dir: string, ports: number | null): string {
     );
   if (job.checkout != null && job.commit != null)
     lines.push(...checkoutLines(job, job.checkout, job.commit));
-  lines.push(...treeLines(job));
-  const environment = jobEnvironment(job, dir, ports);
-  for (const [key, value] of Object.entries(environment))
-    lines.push(`export ${key}=${quote(value)}`);
-  lines.push(
-    isPlanted("job-env-sources")
-      ? `NATIVIUM_JOB_ENV=${JOB_SOURCES}`
-      : `NATIVIUM_JOB_ENV=$(${quote(process.execPath)} -e ${quote(EFFECTIVE_ENV)} ${JOB_SOURCES} ${PER_JOB_ENV.join(",")}) || infra "can't hash job ${job.id}'s environment"`,
-    "export NATIVIUM_JOB_ENV",
-  );
+  lines.push(...treeLines(job), ...environmentLines(job, dir, ports));
   const nice = job.nice > 0 ? `nice -n ${job.nice} ` : "";
   const command = job.command.map((part) => quote(part)).join(" ");
   if (isDirect) lines.push(`exec ${nice}${command}`);

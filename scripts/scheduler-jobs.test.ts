@@ -223,6 +223,29 @@ async function hereOutput(plant: string): Promise<string> {
   return run.output();
 }
 
+async function nodeChecked(plant: string): Promise<Array<string>> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const repo = committedRepo(scheduler.root, {
+    ".node-version": `${process.versions.node}\n`,
+  });
+  const bin = path.join(scheduler.root, "old-node");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "node"), "#!/bin/sh\necho 20.10.0\n", {
+    mode: 0o755,
+  });
+  const outputs: Array<string> = [];
+  for (const env of [[], ["--env", `PATH=${bin}:/usr/bin:/bin`]]) {
+    const run = scheduler.run(
+      ["--here", ...env, "--", "sh", "-c", "echo ran"],
+      { CWD: repo },
+    );
+    outputs.push(`${await run.done} ${run.output()}`);
+  }
+  scheduler.stop();
+  return outputs;
+}
+
 async function submittedBeforeWorkers(
   plant: string,
 ): Promise<{ exit: number; output: string }> {
@@ -589,6 +612,21 @@ describe("the scheduler", () => {
     }
   });
 
+  it("refuses a job whose node on PATH isn't the version its checkout's .node-version pins with an infrastructure failure naming both, runs one whose node matches, and the control without the check runs the mismatched one", async ({
+    expect,
+  }) => {
+    const [[matched, old], [, unchecked]] = await Promise.all([
+      nodeChecked(""),
+      nodeChecked("unchecked-node"),
+    ]);
+    expect(matched).toMatch(/^0 [\s\S]*\nran\n/);
+    expect(old).toMatch(
+      new RegExp(
+        String.raw`^75 [\s\S]*infrastructure failure: node on PATH \(\S+/old-node/node\) is 20\.10\.0, but \.node-version pins ${process.versions.node.replaceAll(".", String.raw`\.`)}`,
+      ),
+    );
+    expect(unchecked).toMatch(/^0 [\s\S]*\nran\n/);
+  });
   it("runs a job with --here on a snapshot of the client's worktree in a checkout named for the worktree and the class, and the control that drops --here runs it outside any checkout", async ({
     expect,
   }) => {
