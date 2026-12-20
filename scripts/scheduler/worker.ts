@@ -93,7 +93,7 @@ const { values } =
         name: { type: "string", default: os.hostname() },
         host: { type: "string", default: os.hostname() },
         dims: { type: "string", default: `os=${process.platform}` },
-        slots: { type: "string", default: "3" },
+        slots: { type: "string", default: "" },
         "port-base": { type: "string", default: "20000" },
         root: {
           type: "string",
@@ -117,8 +117,9 @@ const { values } =
         "device-unit": { type: "string", default: "" },
         "emulator-tmp": { type: "string", default: "" },
         capacity: { type: "string", default: "" },
+        baseline: { type: "string", default: "0" },
         "jobs-slice": { type: "string", default: "" },
-        "jobs-memory": { type: "string", default: "0" },
+        "jobs-memory": { type: "string", default: "" },
         phones: {
           type: "string",
           default: path.join(home, ".config", "nativium", "phones.json"),
@@ -145,6 +146,10 @@ if (values.harness && process.env.NATIVIUM_SCHEDULER_TEST_RUN == null)
     "worker: --harness is for the scheduler's own tests, which mark the worker with NATIVIUM_SCHEDULER_TEST_RUN",
   );
 const isPrivate = !values.deployed && !values.harness;
+const MIN_AGENT_SLOTS = 3;
+const CORES_PER_AGENT = 6;
+const CAPACITY_MARGIN = 2048;
+const SLICE_HEADROOM = 1024;
 const parts: Array<Record<string, number>> = [];
 const groups = values["gate-parts"].split(",").filter(Boolean);
 for (const group of groups) {
@@ -162,7 +167,29 @@ const dims = Object.fromEntries(
     .filter(Boolean)
     .map((pair) => pair.split("=", 2) as [string, string]),
 );
-const slots = Number(values.slots);
+const slots =
+  values.slots === "" && !isPlanted("fixed-slots")
+    ? parts.length +
+      Math.max(
+        MIN_AGENT_SLOTS,
+        Math.floor(os.availableParallelism() / CORES_PER_AGENT),
+      )
+    : Number(values.slots || "3");
+const hostBaseline = isPlanted("capacity-ignores-baseline")
+  ? 0
+  : Number(values.baseline);
+const capacity =
+  values.capacity !== ""
+    ? Number(values.capacity)
+    : hostBaseline > 0
+      ? Math.floor(os.totalmem() / 2 ** 20) - hostBaseline - CAPACITY_MARGIN
+      : heavyCapacity();
+const sliceMemory =
+  values["jobs-memory"] !== ""
+    ? Number(values["jobs-memory"])
+    : hostBaseline > 0
+      ? capacity + SLICE_HEADROOM
+      : 0;
 const phones: Record<string, Phone> = existsSync(values.phones)
   ? parsePhones(readFileSync(values.phones, "utf8"))
   : {};
@@ -199,7 +226,7 @@ if (jobsSlice !== "")
     "set-property",
     "--runtime",
     jobsSlice,
-    `MemoryMax=${Number(values["jobs-memory"]) > 0 ? `${values["jobs-memory"]}M` : "infinity"}`,
+    `MemoryMax=${sliceMemory > 0 ? `${sliceMemory}M` : "infinity"}`,
     "MemorySwapMax=0",
   ]);
 const UPLOAD = 256 * 1024;
@@ -2013,8 +2040,7 @@ async function pollOnce(): Promise<void> {
       optional: values["gate-optional"].split(",").filter(Boolean),
       floor: Number(values["agent-floor"]),
       slots,
-      capacity:
-        values.capacity === "" ? heavyCapacity() : Number(values.capacity),
+      capacity,
       level: level(),
       disk: diskNow(),
       reclaimed: reclaimed.slice(0, sent),
@@ -2113,6 +2139,6 @@ setInterval(() => void recheck(), seconds(60)).unref();
 void sweepOverlays();
 void baseline();
 console.warn(
-  `scheduler worker ${name} on ${host} (${values.dims}, ${slots} slots, ${values.supervisor})`,
+  `scheduler worker ${name} on ${host} (${values.dims}, ${slots} slots, ${capacity} MB, ${values.supervisor})`,
 );
 await Promise.all([polls(), uploads()]);

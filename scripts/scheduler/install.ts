@@ -34,17 +34,16 @@ const TAILNET_PORT = 8444;
 const LABEL = "dev.nativium.scheduler";
 const WORKERS = {
   muktedir: {
-    slots: 3,
+    baseline: 5000,
     dims: "",
     parts: "fast linux=9000",
     floor: 6000,
-    extra:
-      "--capacity=19500 --jobs-slice=nativium-jobs.slice --jobs-memory=23800",
+    extra: "--jobs-slice=nativium-jobs.slice",
     devices:
       "sn-android=android:1,sn-android-2=android:1,sn-android-28=android:1,sn-android-tablet=android:1",
   },
   karger: {
-    slots: 4,
+    baseline: 10_720,
     dims: "",
     parts: "fast mac=4000/fast full=8000,hosts=8000",
     floor: 8000,
@@ -811,14 +810,14 @@ function workerTarget(
   { dir, digest }: Built,
   host: string,
   {
-    slots,
+    baseline,
     dims: extraDims,
     devices,
     parts,
     floor,
     extra,
   }: {
-    slots: number;
+    baseline: number;
     dims: string;
     devices: string;
     parts: string;
@@ -837,7 +836,7 @@ function workerTarget(
     token: (JSON.parse(readFileSync(SETTINGS, "utf8")) as { token: string })
       .token,
   };
-  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --slots=${slots} --devices=${devices} --gate-parts=${JSON.stringify(parts)} --agent-floor=${floor}${extra === "" ? "" : ` ${extra}`} --deployed${os_ === "darwin" ? ` --hermes --job-ssh=$HOME/${JOB_KEY}` : ` --device-unit=${EMULATOR_UNIT}`}`;
+  const program = `node $HOME/${remoteInstalled}/scripts/scheduler/worker.ts --name=${host} --host=${host} --dims=${dims} --baseline=${baseline} --devices=${devices} --gate-parts=${JSON.stringify(parts)} --agent-floor=${floor}${extra === "" ? "" : ` ${extra}`} --deployed${os_ === "darwin" ? ` --hermes --job-ssh=$HOME/${JOB_KEY}` : ` --device-unit=${EMULATOR_UNIT}`}`;
   if (os_ === "darwin") {
     ssh(
       host,

@@ -401,7 +401,7 @@ export async function cluster(
       name: string,
       options: {
         dims?: string;
-        slots?: number;
+        slots?: number | "";
         memory?: number;
         supervisor?: string;
         toolchain?: string;
@@ -410,6 +410,7 @@ export async function cluster(
         unit?: string;
         slice?: string;
         jobsMemory?: number;
+        baseline?: number;
         emulatorTmp?: string;
         parts?: string;
         optional?: string;
@@ -433,6 +434,7 @@ export async function cluster(
           `--host=${name}-host`,
           `--dims=${options.dims ?? "pool=test"}`,
           `--slots=${options.slots ?? 3}`,
+          `--baseline=${options.baseline ?? 0}`,
           `--root=${dir}`,
           `--checkouts=${path.join(dir, "checkouts")}`,
           `--mirror=${path.join(dir, "mirror.git")}`,

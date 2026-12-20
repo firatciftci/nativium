@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -46,6 +47,46 @@ async function refusedOversized(
   if (agent != null) await within(agent.done, 15_000);
   scheduler.stop();
   return { exit, output: run.output() };
+}
+
+async function derivedHost(
+  plant: string,
+): Promise<{
+  slots: number;
+  capacity: number;
+  exit: number | null;
+  output: string;
+}> {
+  const scheduler = await cluster(plant);
+  const total = Math.floor(os.totalmem() / 2 ** 20);
+  await scheduler.worker("w1", {
+    memory: 4000,
+    baseline: total - 2048 - 3000,
+    slots: "",
+    parts: "fast linux=1000",
+  });
+  const started =
+    /(\d+) slots, (\d+) MB/.exec(
+      readFileSync(path.join(scheduler.root, "w1.log"), "utf8"),
+    ) ?? [];
+  const run = scheduler.run([
+    "--class",
+    "background",
+    "--mem",
+    "3500",
+    "--wait",
+    "8",
+    "--",
+    "true",
+  ]);
+  const exit = await within(run.done, 15_000);
+  scheduler.stop();
+  return {
+    slots: Number(started[1]),
+    capacity: Number(started[2]),
+    exit,
+    output: run.output(),
+  };
 }
 
 async function changedRequest(plant: string): Promise<string> {
@@ -213,6 +254,27 @@ describe("the scheduler", () => {
     );
     expect(queued.exit, queued.output).toBe(75);
     expect(queued.output).toContain("waited 8 s without starting");
+  });
+
+  it("offers a host's memory less its measured baseline and a 2048 MB margin, takes its slots from its gate parts plus one agent slot per 6 cores and never fewer than 3, and still refuses at submit a job larger than that offer, while the control that ignores the baseline admits the job and the control that keeps 3 slots keeps 3", async ({
+    expect,
+  }) => {
+    const [derived, ignored, fixed] = await Promise.all([
+      derivedHost(""),
+      derivedHost("capacity-ignores-baseline"),
+      derivedHost("fixed-slots"),
+    ]);
+    expect(derived.capacity).toBe(3000);
+    expect(derived.slots).toBe(
+      1 + Math.max(3, Math.floor(os.availableParallelism() / 6)),
+    );
+    expect(derived.exit, derived.output).toBe(75);
+    expect(derived.output).toContain(
+      "more than any host can ever hold: w1-host holds 3000 MB",
+    );
+    expect(ignored.capacity).toBe(4000);
+    expect(ignored.exit, ignored.output).toBe(0);
+    expect(fixed.slots).toBe(3);
   });
 
   it("measures a gate part only at its current request, so a changed request starts from the seed, and the control that pools every request keeps the old measurement", async ({
