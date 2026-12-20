@@ -27,6 +27,22 @@ export type Stored = {
 const VERSION = 4;
 const KEPT = 16;
 const REQUIRED = ["env:platform", "env:declared", "read:pnpm-lock.yaml"];
+export const GLOBAL = [
+  "env:platform",
+  "env:declared",
+  "read:tools/test-environment.json",
+  "read:tools/test-programs.json",
+  "read:pnpm-lock.yaml",
+  "read:vitest.config.ts",
+  "read:scripts/test-cache.ts",
+  "read:scripts/disk-full.ts",
+  "read:scripts/test-environment.ts",
+  "read:scripts/test-sandbox.ts",
+  "read:scripts/test-store.ts",
+  "read:scripts/test-trace.ts",
+  "read:scripts/test-trace-setup.ts",
+];
+export const SCHEDULING = ["scripts/test-schedule.ts"];
 const BUILT = /^crates\/node\/npm\/[^/]+\/[^/]+\.(?:node|dylib|so|dll)$/;
 const byName = (left: string, right: string) => left.localeCompare(right);
 
@@ -174,12 +190,14 @@ export function fingerprints(
   return fingerprint;
 }
 
+export function folderOf(directory: string, file: string): string {
+  return path.join(directory, `v${VERSION}`, digest(file));
+}
+
 export function openStore(
   directory: string,
   fingerprint: (key: string) => string,
 ) {
-  const folderOf = (file: string) =>
-    path.join(directory, `v${VERSION}`, digest(file));
   const combined = (file: string, keys: Array<string>) =>
     digest(
       [
@@ -189,7 +207,7 @@ export function openStore(
       ].join("\n"),
     );
   const entries = (file: string): Array<{ name: string; at: number }> => {
-    const folder = folderOf(file);
+    const folder = folderOf(directory, file);
     let names: Array<string>;
     try {
       names = readdirSync(folder).filter((name) => name.endsWith(".json"));
@@ -208,7 +226,7 @@ export function openStore(
   const read = (file: string, name: string): Stored | undefined => {
     try {
       const stored = JSON.parse(
-        readFileSync(path.join(folderOf(file), name), "utf8"),
+        readFileSync(path.join(folderOf(directory, file), name), "utf8"),
       ) as Stored;
       return stored.file === file && Array.isArray(stored.keys)
         ? stored
@@ -239,7 +257,7 @@ export function openStore(
           continue;
         const now = new Date();
         try {
-          utimesSync(path.join(folderOf(file), name), now, now);
+          utimesSync(path.join(folderOf(directory, file), name), now, now);
         } catch {}
         return { hit: stored, ms: stored.ms };
       }
@@ -247,7 +265,7 @@ export function openStore(
     },
     record(file: string, keys: Array<string>, ms: number): boolean {
       if (!isComplete(file, keys)) return false;
-      const folder = folderOf(file);
+      const folder = folderOf(directory, file);
       mkdirSync(folder, { recursive: true });
       const sorted = [...new Set(keys)].toSorted(byName);
       const temporary = path.join(
@@ -269,58 +287,5 @@ export function openStore(
         rmSync(path.join(folder, name), { force: true });
       return true;
     },
-    auditedAt(file: string): number {
-      return (
-        statSync(path.join(folderOf(file), "audited"), {
-          throwIfNoEntry: false,
-        })?.mtimeMs ?? 0
-      );
-    },
-    wall(file: string): number | undefined {
-      try {
-        const ms = Number(
-          readFileSync(path.join(folderOf(file), "wall"), "utf8"),
-        );
-        return Number.isFinite(ms) && ms > 0 ? ms : undefined;
-      } catch {
-        return undefined;
-      }
-    },
-    recordWall(file: string, ms: number): void {
-      const folder = folderOf(file);
-      mkdirSync(folder, { recursive: true });
-      const temporary = path.join(
-        folder,
-        `.${process.pid}-${randomUUID()}.tmp`,
-      );
-      writeFileSync(temporary, String(Math.round(ms)));
-      renameSync(temporary, path.join(folder, "wall"));
-    },
-    markAudited(file: string): void {
-      const folder = folderOf(file);
-      mkdirSync(folder, { recursive: true });
-      writeFileSync(path.join(folder, "audited"), "");
-    },
   };
-}
-
-export function pickAudits(
-  hits: Array<{ file: string; ms: number; auditedAt: number }>,
-  selected: Array<number>,
-  workers: number,
-  floor = 10_000,
-): Set<string> {
-  const ceiling = Math.max(floor, ...selected);
-  let room = workers * ceiling;
-  for (const ms of selected) room -= ms;
-  const picked = new Set<string>();
-  const oldest = hits.toSorted(
-    (left, right) => left.auditedAt - right.auditedAt,
-  );
-  for (const hit of oldest) {
-    if (hit.ms > ceiling || hit.ms > room) continue;
-    picked.add(hit.file);
-    room -= hit.ms;
-  }
-  return picked;
 }

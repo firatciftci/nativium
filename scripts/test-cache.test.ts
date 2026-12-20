@@ -14,6 +14,16 @@ import { expect, it } from "vitest";
 import { VITEST } from "./fast-steps.ts";
 import { cache, FILES, project, repo } from "./test-cache-fixture.ts";
 import { outermost } from "./test-sandbox.ts";
+import { GLOBAL, SCHEDULING } from "./test-store.ts";
+
+function copyHalves(root: string): void {
+  mkdirSync(path.join(root, "scripts"));
+  for (const name of ["test-schedule.ts", "test-store.ts"])
+    writeFileSync(
+      path.join(root, "scripts", name),
+      readFileSync(path.join(repo, "scripts", name), "utf8"),
+    );
+}
 
 function run(root: string, store: string, flag = "on"): Array<string> {
   const { status, output } = cache(root, store, { FIXTURE_FLAG: flag });
@@ -23,6 +33,26 @@ function run(root: string, store: string, flag = "on"): Array<string> {
   ) as { ran: Array<string> };
   return ran.toSorted((left, right) => left.localeCompare(right));
 }
+
+it("keys every module the test cache runs on, except the ones that only schedule and report", () => {
+  const seen = new Set<string>();
+  const pending = [
+    "scripts/test-cache.ts",
+    "scripts/test-trace.ts",
+    "scripts/test-trace-setup.ts",
+  ];
+  for (let name = pending.pop(); name != null; name = pending.pop()) {
+    if (seen.has(name) || SCHEDULING.includes(name)) continue;
+    seen.add(name);
+    const text = readFileSync(path.join(repo, name), "utf8");
+    for (const [, local] of text.matchAll(/from "\.\/([\w-]+\.ts)"/g))
+      pending.push(`scripts/${local}`);
+  }
+  expect([...seen].filter((name) => !GLOBAL.includes(`read:${name}`))).toEqual(
+    [],
+  );
+  for (const name of SCHEDULING) expect(GLOBAL).not.toContain(`read:${name}`);
+});
 
 it(
   "reruns exactly the tests whose inputs a planted change touched",
@@ -34,6 +64,7 @@ it(
       .filter((name) => name.startsWith("test/"))
       .toSorted((left, right) => left.localeCompare(right));
     const always = ["test/inject.test.ts"];
+    copyHalves(root);
     expect(run(root, store)).toEqual(all);
     expect(run(root, store)).toEqual(always);
     const planted: Array<[string, () => void, Array<string>]> = [
@@ -89,6 +120,24 @@ it(
         all,
       ],
       [
+        "the half of the test cache that schedules runs and reports them",
+        () =>
+          writeFileSync(
+            path.join(root, "scripts/test-schedule.ts"),
+            `${readFileSync(path.join(repo, "scripts/test-schedule.ts"), "utf8")}\n`,
+          ),
+        [],
+      ],
+      [
+        "the half of the test cache that decides what a result means",
+        () =>
+          writeFileSync(
+            path.join(root, "scripts/test-store.ts"),
+            `${readFileSync(path.join(repo, "scripts/test-store.ts"), "utf8")}\n`,
+          ),
+        all,
+      ],
+      [
         "the vitest config",
         () =>
           writeFileSync(
@@ -107,6 +156,7 @@ it(
       );
     }
     const elsewhere = project();
+    copyHalves(elsewhere);
     expect(run(elsewhere, store)).not.toContain("test/plain.test.ts");
     expect(run(root, store, "off")).toEqual(all);
   },

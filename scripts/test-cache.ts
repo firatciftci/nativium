@@ -1,15 +1,13 @@
 #!/usr/bin/env node
 import type { TestModule, TestSpecification } from "vitest/node";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
-  appendFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,7 +20,17 @@ import type { Entry } from "./test-trace.ts";
 import { diskFullMessage, fullPathIn, isDiskFull } from "./disk-full.ts";
 import { restrictEnvironment } from "./test-environment.ts";
 import { outputsOf, SANDBOX, sandboxed } from "./test-sandbox.ts";
-import { fingerprints, openStore, pickAudits } from "./test-store.ts";
+import {
+  auditsOf,
+  isInPart,
+  planLine,
+  recordUpkeep,
+  report,
+  unrunOf,
+  wall,
+  writeLastRun,
+} from "./test-schedule.ts";
+import { fingerprints, GLOBAL, openStore } from "./test-store.ts";
 
 type Recorded = {
   modules: Array<string>;
@@ -37,97 +45,8 @@ const PROVIDED: Record<string, (() => string) | null> = {
   phone: null,
   releaseTooling: () => JSON.stringify(releaseTooling()),
 };
-const GLOBAL = [
-  "env:platform",
-  "env:declared",
-  "read:tools/test-environment.json",
-  "read:tools/test-programs.json",
-  "read:pnpm-lock.yaml",
-  "read:vitest.config.ts",
-  "read:scripts/test-cache.ts",
-  "read:scripts/disk-full.ts",
-  "read:scripts/test-environment.ts",
-  "read:scripts/test-sandbox.ts",
-  "read:scripts/test-store.ts",
-  "read:scripts/test-trace.ts",
-  "read:scripts/test-trace-setup.ts",
-];
-const MAC = [
-  "tools/oracle/**",
-  "**/*-chromium.test.ts",
-  "**/*-chromium.*.test.ts",
-  "packages/core/test/editing.test.ts",
-  "packages/core/test/editor.test.ts",
-  "packages/core/test/dom.test.ts",
-  "packages/cli/test/build.*.test.ts",
-  "packages/cli/test/head.test.ts",
-  "packages/cli/test/computed-worker.test.ts",
-  "packages/cli/test/discard.test.ts",
-  "packages/cli/test/navigation-documents.test.ts",
-  "packages/cli/test/navigation-transitions.test.ts",
-  "packages/cli/test/xcode-project.test.ts",
-  "packages/cli/test/ios-package.test.ts",
-  "packages/cli/test/licenses.test.ts",
-  "packages/cli/test/vm.test.ts",
-  "packages/cli/test/symbolicate.test.ts",
-  "scripts/disk-full.test.ts",
-  "scripts/test-cache-audio.test.ts",
-  "scripts/scheduler-disk.test.ts",
-  "scripts/scheduler-mac.test.ts",
-  "packages/core/test/stack.test.ts",
-  "packages/core/test/resource-management.test.ts",
-  "packages/core/test/reference-error.test.ts",
-  "packages/core/test/webaudio-wpt.test.ts",
-  "packages/core/test/webrtc-wpt.*.test.ts",
-  "packages/core/test/webrtc-encoded-wpt.*.test.ts",
-];
-const OPT_IN = new Map([
-  [
-    "packages/core/test/khronos.test.ts",
-    "runs only when SN_KHRONOS names a Khronos WebGL conformance checkout (pnpm gpu:khronos)",
-  ],
-  [
-    "packages/core/test/cts.test.ts",
-    "runs only when SN_CTS names a WebGPU CTS checkout (pnpm gpu:cts)",
-  ],
-]);
 const root = process.cwd();
 
-function auditFailure(
-  file: string,
-  at: string,
-  testModule: TestModule | undefined,
-): string {
-  const lines = [
-    `${file} failed an audit rerun at ${at} in ${root}`,
-    `head: ${spawnSync("git", ["rev-parse", "-q", "--verify", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim() || "none"}`,
-    `part: ${process.env.NATIVIUM_FAST_PART ?? "whole"}`,
-    `load average: ${os
-      .loadavg()
-      .map((load) => load.toFixed(2))
-      .join(" ")}`,
-  ];
-  const errors = (
-    title: string,
-    list: ReadonlyArray<{ message?: string; stack?: string; diff?: unknown }>,
-  ) => {
-    for (const error of list)
-      lines.push(
-        "",
-        title,
-        error.stack ?? error.message ?? "",
-        ...(typeof error.diff === "string" ? [error.diff] : []),
-      );
-  };
-  if (testModule == null)
-    lines.push("", "no module result: the file never reported");
-  else {
-    errors("module", testModule.errors());
-    for (const test of testModule.children.allTests("failed"))
-      errors(test.fullName, test.result().errors ?? []);
-  }
-  return `${lines.join("\n")}\n`;
-}
 const traces = path.join(root, ".nativium", "test-cache", "trace");
 const storeRoot =
   process.env.NATIVIUM_TEST_STORE ??
@@ -166,10 +85,6 @@ if (!isPlan && process.env[SANDBOX] == null) {
   }
 }
 const store = openStore(storeRoot, fingerprints(root, PROVIDED));
-const workers = Number(
-  process.env.NATIVIUM_TEST_WORKERS ??
-    Math.max(1, os.availableParallelism() - 1),
-);
 const byName = (left: string, right: string) => left.localeCompare(right);
 
 function relative(file: string): string | undefined {
@@ -275,8 +190,6 @@ function inputsOf(
   return [...keys].toSorted(byName);
 }
 
-const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-
 rmSync(traces, { recursive: true, force: true });
 mkdirSync(traces, { recursive: true });
 const pnpmBin =
@@ -306,20 +219,18 @@ await vitest.standalone();
 const fileOf = (specification: TestSpecification) =>
   relative(specification.moduleId) ?? specification.moduleId;
 const part = process.env.NATIVIUM_FAST_PART;
-const isInPart = (specification: TestSpecification) =>
-  part == null ||
-  MAC.some((pattern) => path.matchesGlob(fileOf(specification), pattern)) ===
-    (part === "mac");
 const named = process.argv.slice(2);
 const globbed = await vitest.globTestSpecifications(named);
 const specifications = globbed.filter((specification) =>
-  isInPart(specification),
+  isInPart(fileOf(specification), part),
 );
 const unselected: Array<string> = [];
 for (const filter of named) {
   const matched = await vitest.globTestSpecifications([filter]);
   if (matched.length === 0) unselected.push(`${filter}: selects no test file`);
-  else if (matched.every((specification) => !isInPart(specification)))
+  else if (
+    matched.every((specification) => !isInPart(fileOf(specification), part))
+  )
     unselected.push(
       `${filter}: selects only ${matched.map((specification) => fileOf(specification)).join(", ")}, which the ${part} part leaves to the ${part === "mac" ? "linux" : "mac"} part`,
     );
@@ -341,40 +252,24 @@ for (const specification of specifications) {
     hits.set(file, hit.ms);
     continue;
   }
-  expected.set(file, store.wall(file) ?? ms ?? 5000);
+  expected.set(file, wall(storeRoot, file) ?? ms ?? 5000);
   const reason =
     why ?? (ms == null ? "no result yet" : "no recorded fingerprints");
   reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
 }
 if (isPlan) {
-  process.stdout.write(
-    `test cache plan: ${JSON.stringify([...expected.values()])}\n`,
-  );
+  process.stdout.write(planLine([...expected.values()]));
   process.exit(0);
 }
-const share = process.env.NATIVIUM_TEST_AUDIT;
-const audited =
-  share == null
-    ? pickAudits(
-        [...hits].map(([file, ms]) => ({
-          file,
-          ms,
-          auditedAt: store.auditedAt(file),
-        })),
-        [...expected.values()],
-        workers,
-      )
-    : new Set([...hits.keys()].filter(() => Math.random() < Number(share)));
+const audited = auditsOf(storeRoot, hits, [...expected.values()]);
 const selected = specifications.filter((specification) => {
   const file = fileOf(specification);
   return !hits.has(file) || audited.has(file);
 });
-writeFileSync(
-  path.join(root, ".nativium", "test-cache", "last-run.json"),
-  JSON.stringify({
-    ran: selected.map((specification) => fileOf(specification)),
-    audited: [...audited],
-  }),
+writeLastRun(
+  root,
+  selected.map((specification) => fileOf(specification)),
+  audited,
 );
 const result =
   selected.length > 0
@@ -463,7 +358,7 @@ const isOutput = (name: string) =>
   );
 
 let count = 0;
-const disagreements: Array<string> = [];
+let disagreements: Array<string> = [];
 const full: { path: string | null } = { path: null };
 try {
   if (result.unhandledErrors.length === 0 && recorded.global.length > 0) {
@@ -477,56 +372,33 @@ try {
       if (keys != null && store.record(file, [...global, ...keys], ms)) count++;
     }
   }
-  for (const [file, ms] of walls) store.recordWall(file, ms);
-  for (const file of audited) {
-    if (failed.has(file)) disagreements.push(file);
-    else store.markAudited(file);
-  }
-  const at = new Date().toISOString();
-  const kept: Record<string, string> = {};
-  const folder = path.join(storeRoot, "audits");
-  mkdirSync(folder, { recursive: true });
-  for (const [index, file] of disagreements.entries()) {
-    const name = path.join(
-      folder,
-      `${at.replaceAll(":", "-")}-${process.pid}-${index}.txt`,
-    );
-    writeFileSync(name, auditFailure(file, at, modules.get(file)));
-    kept[file] = name;
-  }
-  appendFileSync(
-    path.join(storeRoot, "audits.jsonl"),
-    `${JSON.stringify({ at, checkout: root, reused: hits.size - audited.size, audited: audited.size, failed: disagreements, outputs: kept })}\n`,
-  );
+  disagreements = recordUpkeep({
+    root,
+    store: storeRoot,
+    walls,
+    audited,
+    failed,
+    hits,
+    modules,
+  });
 } catch (error) {
   if (!isDiskFull(error)) throw error;
   full.path = error.path ?? storeRoot;
 }
-const failures =
-  disagreements.length > 0 ? ` (${disagreements.join(", ")} failed)` : "";
-const slowest = [...passed]
-  .toSorted(([, left], [, right]) => right - left)
-  .slice(0, 5)
-  .map(([file, ms]) => `${file} ${seconds(ms)}`)
-  .join(", ");
+const unrun = unrunOf(skipped, part);
 process.stdout.write(
-  `test cache: reused ${hits.size - audited.size} of ${specifications.length} files, audited ${audited.size}${failures}, recorded ${count}\n`,
+  report({
+    hits,
+    audited,
+    disagreements,
+    total: specifications.length,
+    count,
+    passed,
+    reasons,
+    unrun,
+    part,
+  }),
 );
-if (slowest !== "") process.stdout.write(`slowest: ${slowest}\n`);
-const why = [...reasons]
-  .toSorted(([, left], [, right]) => right - left)
-  .slice(0, 5)
-  .map(([reason, count]) => `${reason} (${count})`)
-  .join(", ");
-if (why !== "") process.stdout.write(`rerun because: ${why}\n`);
-const unrun =
-  part == null
-    ? []
-    : skipped.filter((file) => !OPT_IN.has(file)).toSorted(byName);
-for (const file of unrun)
-  process.stdout.write(
-    `skipped file: ${file} skipped every test in the ${part} part, so no part runs it; move it to the part that can (MAC in scripts/test-cache.ts) or make the part able to run it\n`,
-  );
 for (const error of result.unhandledErrors)
   full.path ??= fullPathIn(
     error instanceof Error
