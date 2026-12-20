@@ -297,7 +297,7 @@ async function deployedWhileRunning(
       path.join(scheduler.root, "state", "ledger.db"),
     );
     db.exec(
-      "DROP INDEX done_plan; ALTER TABLE jobs DROP COLUMN peak; ALTER TABLE jobs DROP COLUMN cpu; ALTER TABLE jobs DROP COLUMN load; ALTER TABLE jobs DROP COLUMN granted; ALTER TABLE jobs DROP COLUMN given; ALTER TABLE jobs DROP COLUMN preempted; ALTER TABLE jobs DROP COLUMN lost; ALTER TABLE jobs DROP COLUMN disk; ALTER TABLE jobs DROP COLUMN used; ALTER TABLE jobs DROP COLUMN plan; ALTER TABLE jobs DROP COLUMN killed; ALTER TABLE jobs DROP COLUMN queued; ALTER TABLE workers DROP COLUMN free; ALTER TABLE workers DROP COLUMN total; DROP TABLE reclaims; PRAGMA user_version = 2;",
+      "DROP INDEX done_plan; ALTER TABLE jobs DROP COLUMN peak; ALTER TABLE jobs DROP COLUMN cpu; ALTER TABLE jobs DROP COLUMN load; ALTER TABLE jobs DROP COLUMN granted; ALTER TABLE jobs DROP COLUMN given; ALTER TABLE jobs DROP COLUMN preempted; ALTER TABLE jobs DROP COLUMN lost; ALTER TABLE jobs DROP COLUMN disk; ALTER TABLE jobs DROP COLUMN used; ALTER TABLE jobs DROP COLUMN plan; ALTER TABLE jobs DROP COLUMN killed; ALTER TABLE jobs DROP COLUMN queued; ALTER TABLE jobs DROP COLUMN live; ALTER TABLE workers DROP COLUMN free; ALTER TABLE workers DROP COLUMN total; DROP TABLE reclaims; PRAGMA user_version = 2;",
     );
     db.close();
   });

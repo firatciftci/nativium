@@ -13,6 +13,45 @@ import {
   within,
 } from "./scheduler-fixture.ts";
 
+async function besideLiveUse(
+  plant: string,
+): Promise<{ started: number; ended: number; output: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { supervisor: "group", memory: 700 });
+  const holder = scheduler.run([
+    "--mem",
+    "300",
+    "--",
+    process.execPath,
+    "-e",
+    "const held = []; for (let i = 0; i < 8; i++) held.push(Buffer.alloc(40e6, 1)); setTimeout(() => held.length, 8000)",
+  ]);
+  const db = new DatabaseSync(path.join(scheduler.root, "state", "ledger.db"), {
+    readOnly: true,
+  });
+  const live = (): number =>
+    Number(
+      (
+        db.prepare("SELECT live FROM jobs WHERE id = 1").get() as
+          | { live: number | null }
+          | undefined
+      )?.live ?? 0,
+    );
+  await didHappen(() => live() > 330, 20_000);
+  const beside = scheduler.run(["--mem", "380", "--", "true"]);
+  await Promise.all([holder.done, beside.done]);
+  scheduler.stop();
+  const times = db
+    .prepare("SELECT id, started, ended FROM jobs ORDER BY id")
+    .all() as Array<{ id: number; started: number; ended: number }>;
+  db.close();
+  return {
+    ended: times[0]?.ended ?? 0,
+    started: times[1]?.started ?? 0,
+    output: `${holder.output()}\n${beside.output()}`,
+  };
+}
+
 async function shownMemory(plant: string): Promise<string> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { memory: 8000, parts: "fast mac=1000" });
@@ -424,6 +463,16 @@ describe("the scheduler", () => {
     expect(planted.killed).toBe(false);
     expect(unnamed.exit, unnamed.output).toBe(137);
     expect(unnamed.output).not.toContain("scheduler: infrastructure failure");
+  });
+  it("counts a running job sampled above its grant at its live use, so on a 700 MB worker a 380 MB job waits beside a 300 MB job holding over 330 MB until it ends, though it fits beside the grant, and the control that counts the grant only starts it beside", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      besideLiveUse(""),
+      besideLiveUse("grant-only"),
+    ]);
+    expect(kept.started, kept.output).toBeGreaterThanOrEqual(kept.ended);
+    expect(planted.started, planted.output).toBeLessThan(planted.ended);
   });
   it("regrants a gate part from its own plan once it reports one: a cold 8-file part after a warm 1-file part starts at 1 worker and is regranted 8 workers and their memory, which the worker raises its cap to before it writes the regrant file, and the controls that size from the last part's plan and that write the file before raising the cap each show", async ({
     expect,

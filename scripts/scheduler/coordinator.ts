@@ -87,6 +87,7 @@ type Poll = {
     id: number;
     attempt: number;
     peak?: number;
+    live?: number;
     limit?: number;
   }>;
   accepting: boolean;
@@ -989,8 +990,8 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
   const isFirst = !polled.has(worker.name);
   polled.add(worker.name);
   const listed = new Map(running.map(({ id, attempt }) => [id, attempt]));
-  for (const { id, peak = 0, limit } of running) {
-    ledger.recordPeak(id, peak);
+  for (const { id, peak = 0, live, limit } of running) {
+    ledger.recordPeak(id, peak, live ?? null);
     if (limit != null && !isPlanted("unreported-limit"))
       ledger.recordLimit(id, limit);
   }

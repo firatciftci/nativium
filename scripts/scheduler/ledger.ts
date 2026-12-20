@@ -14,8 +14,9 @@ import {
   WORKER_TTL,
 } from "./shared.ts";
 
-const SCHEMA = 14;
+const SCHEMA = 15;
 const MIGRATIONS: Record<number, string> = {
+  14: "ALTER TABLE jobs ADD COLUMN live INTEGER;",
   13: "ALTER TABLE jobs ADD COLUMN queued INTEGER;",
   12: "ALTER TABLE jobs ADD COLUMN killed INTEGER;",
   11: "ALTER TABLE jobs ADD COLUMN plan TEXT;",
@@ -122,6 +123,7 @@ export type Job = Spec & {
   lost: number | null;
   disk: number | null;
   queued: number | null;
+  live: number | null;
   longest?: number | null;
   plan?: Array<number> | null;
 };
@@ -213,6 +215,7 @@ function toJob(row: Row): Job {
     lost: row.lost == null ? null : Number(row.lost),
     disk: row.disk == null ? null : Number(row.disk),
     queued: row.queued == null ? null : Number(row.queued),
+    live: row.live == null ? null : Number(row.live),
   };
 }
 
@@ -292,7 +295,8 @@ export class Ledger {
         lost INTEGER,
         disk INTEGER,
         killed INTEGER,
-        queued INTEGER
+        queued INTEGER,
+        live INTEGER
       );
       CREATE TABLE IF NOT EXISTS chunks (
         job INTEGER NOT NULL,
@@ -797,10 +801,12 @@ export class Ledger {
     this.db.prepare("UPDATE jobs SET killed = 1 WHERE id = ?").run(id);
   }
 
-  recordPeak(id: number, peak: number): void {
+  recordPeak(id: number, peak: number, live: number | null = null): void {
     this.db
-      .prepare("UPDATE jobs SET peak = MAX(peak, ?) WHERE id = ?")
-      .run(Math.round(peak), id);
+      .prepare(
+        "UPDATE jobs SET peak = MAX(peak, ?), live = COALESCE(?, live) WHERE id = ?",
+      )
+      .run(Math.round(peak), live == null ? null : Math.round(live), id);
   }
 
   samples(name: string): {
@@ -1816,6 +1822,13 @@ function shareOf(job: Job, worker: Worker): number {
   return share;
 }
 
+export function heldBy(job: Job, worker: Worker): number {
+  const grant = admitted(job, worker);
+  if (job.state === "queued" || job.live == null || isPlanted("grant-only"))
+    return grant;
+  return Math.max(grant, job.live);
+}
+
 export function gateFloor(job: Job, worker: Worker): number {
   const share = admitted(job, worker);
   const part = partOf(job.label);
@@ -1844,7 +1857,7 @@ function besideKept(
   if (job.class !== "gate" || running.some((other) => !isKeptBeside(other)))
     return null;
   let held = 0;
-  for (const other of running) held += admitted(other, worker);
+  for (const other of running) held += heldBy(other, worker);
   const left = worker.capacity - held;
   return left >= gateFloor(job, worker) ? left : null;
 }
@@ -1876,7 +1889,7 @@ function heldBeside(
   let agents = 0;
   for (const job of running)
     if (job.class === "gate") room -= unreserved(job);
-    else agents += admitted(job, worker);
+    else agents += heldBy(job, worker);
   return { room, agents };
 }
 
@@ -1889,7 +1902,7 @@ export function doesFreeEnough(
 ): boolean {
   const { room, agents } = heldBeside(gate, worker, running);
   let held = agents;
-  for (const job of chosen) held -= admitted(job, worker);
+  for (const job of chosen) held -= heldBy(job, worker);
   if (held <= room) return true;
   const gone = new Set(chosen.map(({ id }) => id));
   return (
@@ -1974,7 +1987,7 @@ export function victimChoice(
 
 function borrowed(job: Job, worker: Worker): number {
   if (job.class !== "gate") return 0;
-  return Math.max(0, admitted(job, worker) - shareOf(job, worker));
+  return Math.max(0, heldBy(job, worker) - shareOf(job, worker));
 }
 
 export function regrantOf(
@@ -1991,7 +2004,7 @@ export function regrantOf(
   const widest = widestOf(fit, job.workers, sized.length);
   const critical = criticalOf(sized);
   let held = 0;
-  for (const other of others) held += admitted(other, worker);
+  for (const other of others) held += heldBy(other, worker);
   const isGate = job.class === "gate";
   const share = isGate ? withinCapacity(shareOf(job, worker), worker) : 0;
   const free = (isGate ? worker.capacity : agentLimit(job, worker)) - held;
@@ -2047,9 +2060,7 @@ export function grantOf(
   let agents = 0;
   for (const other of running)
     agents +=
-      other.class === "gate"
-        ? borrowed(other, worker)
-        : admitted(other, worker);
+      other.class === "gate" ? borrowed(other, worker) : heldBy(other, worker);
   const idle = worker.capacity - worker.reserve - agents;
   return Math.min(wantOf(job, worker), share + Math.max(0, idle));
 }
@@ -2151,7 +2162,7 @@ function freeFor(job: Job, worker: Worker, running: Array<Job>): number {
   let held = 0;
   let agents = 0;
   for (const other of running) {
-    const memory = admitted(other, worker);
+    const memory = heldBy(other, worker);
     held += memory;
     agents += other.class === "gate" ? borrowed(other, worker) : memory;
   }
@@ -2209,15 +2220,13 @@ function memoryBlocker(
   let held = 0;
   let agents = 0;
   for (const other of running) {
-    const memory = admitted(other, worker);
+    const memory = heldBy(other, worker);
     held += memory;
     agents += other.class === "gate" ? borrowed(other, worker) : memory;
   }
   const needed = neededBy(job, worker);
   const holders = running
-    .map(
-      (other) => `${describe(other, now)} with ${admitted(other, worker)} MB`,
-    )
+    .map((other) => `${describe(other, now)} with ${heldBy(other, worker)} MB`)
     .join(", ");
   if (job.class === "gate")
     return held > 0 &&
@@ -2324,7 +2333,7 @@ function fastBlocker(
   )
     return null;
   let held = 0;
-  for (const other of agents) held += admitted(other, worker);
+  for (const other of agents) held += heldBy(other, worker);
   const room =
     job.preempted != null && isPlanted("no-reborrow")
       ? worker.capacity - worker.reserve

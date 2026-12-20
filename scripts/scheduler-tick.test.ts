@@ -86,7 +86,7 @@ function migratedIndexes(): { indexes: Array<string>; plan: Array<string> } {
   const code = `
     const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
     const old = new Ledger(${JSON.stringify(state)});
-    old.db.exec("DROP INDEX done_kind; DROP INDEX by_worker; DROP INDEX done_plan; ALTER TABLE jobs DROP COLUMN plan; ALTER TABLE jobs DROP COLUMN killed; ALTER TABLE jobs DROP COLUMN queued; PRAGMA user_version = 10");
+    old.db.exec("DROP INDEX done_kind; DROP INDEX by_worker; DROP INDEX done_plan; ALTER TABLE jobs DROP COLUMN plan; ALTER TABLE jobs DROP COLUMN killed; ALTER TABLE jobs DROP COLUMN queued; ALTER TABLE jobs DROP COLUMN live; PRAGMA user_version = 10");
     old.db.close();
     const ledger = new Ledger(${JSON.stringify(state)});
     const seen = [];

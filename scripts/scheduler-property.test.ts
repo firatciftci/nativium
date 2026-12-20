@@ -164,6 +164,7 @@ function job(
     lost: null,
     disk: null,
     queued: null,
+    live: null,
     longest: seconds(1800),
     plan: isPlanned ? PLAN : null,
     duration: seconds(duration),

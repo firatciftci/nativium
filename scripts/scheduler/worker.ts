@@ -73,6 +73,7 @@ type Local = {
   regrant?: "pending" | "asked" | null;
   label: keyof typeof RUN_LIMITS;
   peak: number;
+  live?: number;
   devices: Array<string>;
   checkout: string | null;
   memory: number;
@@ -1138,7 +1139,8 @@ function sample(): void {
       );
     const device = deviceMemory(owned, groups);
     deviceUse.set(local, device);
-    local.peak = Math.max(local.peak, Math.round(own + device));
+    local.live = Math.round(own + device);
+    local.peak = Math.max(local.peak, local.live);
     if (!isSystemd) enforceCap(local, own + device);
   }
 }
@@ -1177,7 +1179,8 @@ function sampleUnit(local: Local): void {
   const group = cgroups.get(local.unit);
   if (group == null || local.exit != null) return;
   const used = unitMemory(local.unit) + (deviceUse.get(local) ?? 0);
-  local.peak = Math.max(local.peak, Math.round(used));
+  local.live = Math.round(used);
+  local.peak = Math.max(local.peak, local.live);
   warnCap(local, used);
   try {
     const usage = /^usage_usec (\d+)$/m.exec(
@@ -2296,10 +2299,11 @@ async function pollOnce(): Promise<void> {
       disk: diskNow(),
       reclaimed: reclaimed.slice(0, sent),
       measured: measured.slice(0, samples),
-      running: active.map(({ id, attempt, peak, limit }) => ({
+      running: active.map(({ id, attempt, peak, live, limit }) => ({
         id,
         attempt,
         peak,
+        live,
         limit,
       })),
       accepting: active.length < slots,
