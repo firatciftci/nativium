@@ -18,6 +18,7 @@ import {
   webaudioCases,
 } from "./webaudio-wpt.ts";
 import { webrtcBundle } from "./webrtc-wpt.ts";
+import { inPage } from "./wpt-page.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html",
@@ -86,7 +87,7 @@ it.skipIf(!isReady).for(cases)(
       if (/^[A-Z]/u.test(key)) Reflect.set(globalThis, key, value);
     let actual: WptResult;
     try {
-      actual = (await evaluate(bundle)) as WptResult;
+      actual = await inPage(async () => evaluate(bundle) as Promise<WptResult>);
     } finally {
       await app.destroy();
     }

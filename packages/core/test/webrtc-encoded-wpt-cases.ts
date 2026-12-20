@@ -21,6 +21,7 @@ import {
   webrtcCases,
   webrtcPage,
 } from "./webrtc-wpt.ts";
+import { inPage } from "./wpt-page.ts";
 
 const evaluate = Reflect.get(globalThis, "eval") as (source: string) => unknown;
 const WORKER_ONLY = new Set(["RTCRtpScriptTransformer", "RTCTransformEvent"]);
@@ -71,7 +72,7 @@ it.skipIf(!isReady).for(cases)(
       try {
         results = await Promise.all([
           inChromium,
-          evaluate(bundle) as Promise<WptResult>,
+          inPage(async () => evaluate(bundle) as Promise<WptResult>),
         ]);
       } finally {
         await page.close();

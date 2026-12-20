@@ -29,6 +29,7 @@ import {
   webrtcCases,
   webrtcPage,
 } from "./webrtc-wpt.ts";
+import { inPage } from "./wpt-page.ts";
 
 installWindow();
 Reflect.set(globalThis, "__nativium", {
@@ -78,7 +79,7 @@ it.skipIf(!isReady).for(cases)(
     try {
       results = await Promise.all([
         inChromium,
-        vm.runInThisContext(bundle) as Promise<WptResult>,
+        inPage(async () => vm.runInThisContext(bundle) as Promise<WptResult>),
       ]);
     } finally {
       await page.close();
