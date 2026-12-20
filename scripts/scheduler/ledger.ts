@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { makespan } from "#scripts/fast-plan";
@@ -72,6 +72,7 @@ export type Spec = {
   toolchain: Record<string, string>;
   pins?: Record<string, string>;
   canary?: boolean;
+  token?: string;
   limit: number;
   memory: number;
   workers: number | null;
@@ -228,10 +229,12 @@ function toWorker(row: Row): Worker {
 
 export class Ledger {
   readonly db: DatabaseSync;
+  readonly idsFile: string;
   splitFlag: string | null = null;
 
   constructor(state: string) {
     mkdirSync(state, { recursive: true });
+    this.idsFile = path.join(state, "job-ids");
     this.db = new DatabaseSync(path.join(state, "ledger.db"));
     const { user_version: version } = this.db
       .prepare("PRAGMA user_version")
@@ -308,6 +311,15 @@ export class Ledger {
       );
     `);
     this.carryWorkers();
+  }
+
+  private issued(): number {
+    if (isPlanted("ids-in-ledger")) return 0;
+    try {
+      return Number(readFileSync(this.idsFile, "utf8")) || 0;
+    } catch {
+      return 0;
+    }
   }
 
   carryWorkers(): void {
@@ -441,12 +453,17 @@ export class Ledger {
   }
 
   submit(spec: Spec, now: number): number {
-    const { lastInsertRowid } = this.db
+    const { highest } = this.db
+      .prepare("SELECT COALESCE(MAX(id), 0) AS highest FROM jobs")
+      .get() as { highest: number };
+    const id = Math.max(highest, this.issued()) + 1;
+    this.db
       .prepare(
-        "INSERT INTO jobs (spec, state, submitted) VALUES (?, 'queued', ?)",
+        "INSERT INTO jobs (id, spec, state, submitted) VALUES (?, ?, 'queued', ?)",
       )
-      .run(JSON.stringify(spec), now);
-    return Number(lastInsertRowid);
+      .run(id, JSON.stringify(spec), now);
+    writeFileSync(this.idsFile, String(id));
+    return id;
   }
 
   job(id: number): Job | null {

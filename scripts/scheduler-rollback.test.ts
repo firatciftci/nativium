@@ -100,6 +100,57 @@ async function submittedDuringDrain(
   return { exit, output: run.output() };
 }
 
+async function strangerAfterRollback(
+  plant: string,
+): Promise<{ exit: number; output: string; stranger: number }> {
+  const scheduler = await cluster(plant);
+  const state = path.join(scheduler.root, "state");
+  execFileSync(process.execPath, [
+    "--input-type=module",
+    "-e",
+    "const { backupLedger } = await import(process.argv[1]); backupLedger(process.argv[2]);",
+    install,
+    state,
+  ]);
+  const run = scheduler.run([
+    "--dim",
+    "pool=later",
+    "--",
+    "sh",
+    "-c",
+    "echo own-job",
+  ]);
+  await didHappen(() => run.output().includes("scheduler: waiting"), 30_000);
+  const stranger = { id: 0 };
+  await scheduler.restart(300, "SIGKILL", () => {
+    restore(state, plant);
+    stranger.id = Number(
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `const { Ledger } = await import(process.argv[1]);
+            const spec = { label: "stranger", class: "background", dims: { pool: "later" }, devices: [], checkout: null, commit: null, tree: null, staged: null,
+              toolchain: {}, limit: 600, memory: 100, workers: null, command: ["sh", "-c", "echo stranger-job"], env: {}, nice: 0, wait: 600,
+              origin: null, fitted: true, skipped: [], token: "stranger" };
+            process.stdout.write(String(new Ledger(process.argv[2]).submit(spec, Date.now())));`,
+          path.join(here, "ledger.ts"),
+          state,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+        },
+      ),
+    );
+  });
+  await scheduler.worker("w1", { dims: "pool=later" });
+  const exit = await run.done;
+  scheduler.stop();
+  return { exit, output: run.output(), stranger: stranger.id };
+}
+
 describe("a rolled-back deploy", () => {
   it("restores the backup with every job submitted or changed since carried over, leaving what the new bundle's migration rewrote behind and keeping the replaced ledger beside it; the controls that restore the backup as is or drop the replaced ledger lose them", ({
     expect,
@@ -125,5 +176,27 @@ describe("a rolled-back deploy", () => {
     expect(planted.output).toMatch(
       /infrastructure failure: job 1 is gone from the scheduler coordinator's ledger/,
     );
+  });
+
+  it("never issues a job's id again after a rollback restores a ledger without it, so a client whose job is gone reports that, the control that numbers from the restored ledger hands its id to another client's job, which the submission token catches, and the control without the token check reports that job's result as its own", async ({
+    expect,
+  }) => {
+    const [kept, reused, unchecked] = await Promise.all([
+      strangerAfterRollback("restore-as-is"),
+      strangerAfterRollback("restore-as-is,ids-in-ledger"),
+      strangerAfterRollback("restore-as-is,ids-in-ledger,job-token-ignored"),
+    ]);
+    expect(kept.stranger).toBe(2);
+    expect(kept.exit, kept.output).toBe(75);
+    expect(kept.output).toMatch(
+      /job 1 is gone from the scheduler coordinator's ledger/,
+    );
+    expect(reused.stranger).toBe(1);
+    expect(reused.exit, reused.output).toBe(75);
+    expect(reused.output).toMatch(
+      /infrastructure failure: job 1 on the scheduler coordinator is another client's job/,
+    );
+    expect(unchecked.exit, unchecked.output).toBe(0);
+    expect(unchecked.output).toContain("stranger-job");
   });
 });

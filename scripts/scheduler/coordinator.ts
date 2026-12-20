@@ -619,6 +619,7 @@ function validSpec(body: Partial<Spec>, isTrusted: boolean): Spec {
     toolchain: body.toolchain ?? {},
     pins: body.pins ?? {},
     canary: body.canary === true,
+    ...(typeof body.token === "string" && { token: body.token.slice(0, 64) }),
     limit,
     memory: Number(body.memory ?? 0),
     workers,
@@ -896,6 +897,7 @@ async function follow(
     if (job == null) return;
     const headers: Record<string, string> = {
       "x-size": String(job.size),
+      ...(job.token != null && { "x-token": job.token }),
       ...(health.fault != null && { "x-fault": health.fault }),
     };
     if (hasDiverged(id, job.size, offset, tail)) {

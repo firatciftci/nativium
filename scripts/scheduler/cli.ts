@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -295,13 +296,17 @@ function agentOf(): string | null {
   }
 }
 
+const tokens = new Map<number, string>();
+
 async function submit(spec: Request): Promise<number> {
   let body: { id?: number; error?: string };
   let status = 0;
+  const token = randomUUID();
   try {
     const response = await call("/jobs", {
       body: {
         ...spec,
+        token,
         origin: {
           host: os.hostname(),
           user: os.userInfo().username,
@@ -321,7 +326,10 @@ async function submit(spec: Request): Promise<number> {
   }
   const infrastructure = refusal(body);
   if (infrastructure != null) return infra(infrastructure);
-  if (body.id != null) return body.id;
+  if (body.id != null) {
+    tokens.set(body.id, token);
+    return body.id;
+  }
   process.stderr.write(
     `scheduler: refused: ${body.error ?? `HTTP ${status}`}\n`,
   );
@@ -357,6 +365,17 @@ async function chunk(
       `job ${id} is gone from the scheduler coordinator's ledger, as when a deploy rolls the ledger back to before the job was submitted; submit it again`,
     );
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const token = response.headers.get("x-token");
+  const own = tokens.get(id);
+  if (
+    own != null &&
+    token != null &&
+    token !== own &&
+    !isPlanted("job-token-ignored")
+  )
+    return infra(
+      `job ${id} on the scheduler coordinator is another client's job, not the one this client submitted (its submission token differs), as when a ledger rolled back by a deploy issues the id again; submit it again`,
+    );
   const exit = response.headers.get("x-exit");
   return {
     bytes: new Uint8Array(await response.arrayBuffer()),
