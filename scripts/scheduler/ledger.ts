@@ -33,6 +33,7 @@ const OVERSIZED_LIMIT = 300;
 const MEASURED_RUNS = 5;
 export const DISK_MARGIN = 10_000;
 export const DISK_FOOTPRINT = 8000;
+const DISK_SHARE = 0.25;
 
 export function partOf(label: string): string {
   return label.startsWith("compile-hosts") ? "hosts" : label;
@@ -623,7 +624,8 @@ export class Ledger {
   diskOf({
     name,
     slots,
-  }: Pick<Worker, "name" | "slots">): Pick<
+    disk,
+  }: Pick<Worker, "name" | "slots" | "disk">): Pick<
     Worker,
     "footprints" | "diskFloor" | "diskSource"
   > {
@@ -632,30 +634,24 @@ export class Ledger {
         "SELECT json_extract(spec, '$.label') AS label, disk FROM jobs WHERE worker = ? AND state = 'done' AND disk IS NOT NULL ORDER BY id DESC LIMIT 2000",
       )
       .all(name) as Array<{ label: string; disk: number }>;
-    const samples = new Map<string, Array<number>>();
-    for (const { label, disk } of rows) {
-      const list = samples.get(partOf(label)) ?? [];
-      if (list.length < 20) list.push(disk);
-      samples.set(partOf(label), list);
-    }
-    const footprints: Record<string, number> = {};
-    let largest = { label: "", size: 0, count: 0 };
-    if (!isPlanted("static-disk-floor"))
-      for (const [label, list] of samples) {
-        if (list.length < MEASURED_RUNS) continue;
-        const size = Math.max(...list);
-        footprints[label] = size;
-        if (size > largest.size) largest = { label, size, count: list.length };
-      }
+    const { footprints, largest } = footprintsOf(rows);
     const each = Math.max(DISK_FOOTPRINT, largest.size);
     const measured =
       largest.count === 0
         ? "no label has 5 measured jobs yet"
         : `the largest measured is ${largest.label} at ${largest.size} MB from ${largest.count} jobs`;
+    if (isPlanted("slots-disk-floor"))
+      return {
+        footprints,
+        diskFloor: DISK_MARGIN + slots * each,
+        diskSource: `${DISK_MARGIN} MB margin + ${slots} slots × ${each} MB, the larger of ${DISK_FOOTPRINT} MB and the most a checkout grew in one job (${measured})`,
+      };
+    const floor = DISK_MARGIN + each;
+    const share = disk == null ? floor : Math.round(disk.total * DISK_SHARE);
     return {
       footprints,
-      diskFloor: DISK_MARGIN + slots * each,
-      diskSource: `${DISK_MARGIN} MB margin + ${slots} slots × ${each} MB, the larger of ${DISK_FOOTPRINT} MB and the most a checkout grew in one job (${measured})`,
+      diskFloor: Math.min(floor, share),
+      diskSource: `${DISK_MARGIN} MB margin + the job's own checkout growth, at most ${each} MB, the larger of ${DISK_FOOTPRINT} MB and the most a checkout grew in one job (${measured})${floor > share ? `; problem: clamped to ${share} MB, a quarter of the disk, since no job's growth can ask more` : ""}`,
     };
   }
 
@@ -1895,10 +1891,34 @@ function gigabytes(megabytes: number): string {
   return `${(megabytes / 1000).toFixed(1)} GB`;
 }
 
+function footprintsOf(rows: Array<{ label: string; disk: number }>): {
+  footprints: Record<string, number>;
+  largest: { label: string; size: number; count: number };
+} {
+  const samples = new Map<string, Array<number>>();
+  for (const { label, disk } of rows) {
+    const list = samples.get(partOf(label)) ?? [];
+    if (list.length < 20) list.push(disk);
+    samples.set(partOf(label), list);
+  }
+  const footprints: Record<string, number> = {};
+  let largest = { label: "", size: 0, count: 0 };
+  if (isPlanted("static-disk-floor")) return { footprints, largest };
+  for (const [label, list] of samples) {
+    if (list.length < MEASURED_RUNS) continue;
+    const size = Math.max(...list);
+    footprints[label] = size;
+    if (size > largest.size) largest = { label, size, count: list.length };
+  }
+  return { footprints, largest };
+}
+
 function diskNeed(job: Job, worker: Worker): number {
-  return job.class === "gate"
-    ? DISK_MARGIN + (worker.footprints[partOf(job.label)] ?? DISK_FOOTPRINT)
-    : worker.diskFloor;
+  if (job.class !== "gate" && isPlanted("slots-disk-floor"))
+    return worker.diskFloor;
+  const need =
+    DISK_MARGIN + (worker.footprints[partOf(job.label)] ?? DISK_FOOTPRINT);
+  return job.class === "gate" ? need : Math.min(need, worker.diskFloor);
 }
 
 function diskBlocker(job: Job, worker: Worker): string | null {

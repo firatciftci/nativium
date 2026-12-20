@@ -873,7 +873,7 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     lends: true,
     disk,
     ...ledger.reserve({ ...fields, parts, optional, floor, devices }),
-    ...ledger.diskOf(fields),
+    ...ledger.diskOf({ ...fields, disk }),
   };
   const refusal = refusalOf(worker);
   if (refusal != null) {

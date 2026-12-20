@@ -79,7 +79,7 @@ async function floorCheck(
   const marker = path.join(scheduler.root, "ran");
   const { body } = await post(scheduler, {
     class: "fast",
-    label: "agent",
+    label: seeded == null ? "agent" : "grower",
     command: ["sh", "-c", `touch ${marker}`],
     wait: 1800,
   });
@@ -105,7 +105,7 @@ describe("disk admission", () => {
       floorCheck("no-disk-floor", 17_000, null),
     ]);
     expect(kept.queued).toContain(
-      "w1-host: 17.0 GB of disk is free, below the 18.0 GB agent floor (10000 MB margin + 1 slots × 8000 MB",
+      "w1-host: 17.0 GB of disk is free, below the 18.0 GB agent floor (10000 MB margin + the job's own checkout growth, at most 8000 MB",
     );
     expect(kept.status).toContain(
       "disk: 17.0 GB free of 1000.0 GB; agents need 18.0 GB free",
@@ -114,7 +114,7 @@ describe("disk admission", () => {
     expect(planted.queued).toBe("ran");
   });
 
-  it("raises the floor once a label's checkout grew more than the static footprint in 5 jobs; the planted static floor admits the job", async ({
+  it("raises a label's floor once its checkout grew more than the static footprint in 5 jobs; the planted static floor admits the job", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
