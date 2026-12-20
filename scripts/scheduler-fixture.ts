@@ -573,7 +573,8 @@ export async function measuredGates(
   existing?: Scheduler,
 ): Promise<Scheduler> {
   const scheduler = existing ?? (await cluster(plant));
-  if (existing == null) await scheduler.worker("w1", { memory: 1000 });
+  if (existing == null)
+    await scheduler.worker("w1", { memory: 1000, parts: "probe=100" });
   const gates = Array.from({ length: 5 }, () =>
     scheduler.run(
       [

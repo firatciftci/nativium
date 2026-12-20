@@ -16,6 +16,7 @@ function kept(plant: string): { slots: number; blocked: string | null } {
     for (let index = 0; index < 8; index++) {
       insert.run(JSON.stringify({ class: "gate", label: "fast mac", memory: 4000 }), now, now, now + 1000, 3500, 4, 4);
       insert.run(JSON.stringify({ class: "gate", label: "deploy canary gate", memory: 50, canary: true }), now, now, now + 1000, 2, null, null);
+      insert.run(JSON.stringify({ class: "gate", label: "speed probe", memory: 900 }), now, now, now + 1000, 800, null, null);
     }
     const fields = { name: "karger", capacity: 20000, parts: [{ "fast mac": 4000 }], optional: [], floor: 8000, devices: {} };
     const worker = {
@@ -40,14 +41,14 @@ function kept(plant: string): { slots: number; blocked: string | null } {
 }
 
 describe("the slots kept for a gate's parts", () => {
-  it("count only the parts a gate runs, not a deploy's canary gate job, so an agent takes a slot the canary would have kept, and the control that counts the canary as a part keeps it", ({
+  it("count only the parts the worker declares, not a deploy's canary gate job or any other gate-class label that ran often, so an agent takes a slot either would have kept, and the control that counts every measured gate label as a part keeps both", ({
     expect,
   }) => {
     expect(kept("")).toEqual({ slots: 1, blocked: null });
-    const planted = kept("canary-gate-part");
-    expect(planted.slots).toBe(2);
+    const planted = kept("measured-groups");
+    expect(planted.slots).toBe(3);
     expect(planted.blocked).toMatch(
-      /karger: 1 of its 2 agent slots are taken by job 1 .*, and the last is kept for fast jobs/,
+      /karger: 1 of its 4 slots are taken by job 1 .*, and 3 are kept for the gate's parts/,
     );
   });
 });
