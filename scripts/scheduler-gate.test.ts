@@ -199,10 +199,12 @@ function pickedAmong(
 function preemptedAmong(
   plant: string,
   setup: Parameters<typeof amongCode>[0],
+  extras: Record<number, { preempted?: number; longest?: number }> = {},
 ): { victims: Array<number>; grant: number | null } {
   return among(
     plant,
     `${amongCode(setup)}
+    for (const other of running) Object.assign(other, ${JSON.stringify(extras)}[other.id] ?? {});
     const [gate] = queued;
     const victims = ledger.victimsFor(gate, worker, running, now);
     const left = running.filter((other) => !victims.includes(other));
@@ -210,6 +212,17 @@ function preemptedAmong(
     process.stdout.write(JSON.stringify({ victims: victims.map(({ id }) => id), grant: blocked == null ? ledger.grantOf(gate, worker, left) : null }));`,
   );
 }
+
+const TWO_DEVICES: Parameters<typeof amongCode>[0] = {
+  slots: 6,
+  gateSlots: 0,
+  running: [
+    [901, "device", "devx", 30, 6500],
+    [902, "device", "devx", 5, 6500],
+  ] as Array<Queued>,
+  queued: [[904, "gate", "gate", 0, 12_000, "fast mac"]] as Array<Queued>,
+  worker: { capacity: 20_000, reserve: 12_000 },
+};
 
 function queuedDevice(memory: number): Parameters<typeof amongCode>[0] {
   return {
@@ -508,6 +521,23 @@ describe("the scheduler", () => {
     expect(preemptedAmong("", karger).victims).toEqual([703, 702]);
     expect(preemptedAmong("fast-before-device", karger).victims).toEqual([
       701, 703,
+    ]);
+  });
+  it("preempts the youngest of two device jobs that each free enough, spares a job past half its measured longest run and one preempted before, and lets the gate wait when only those could free its memory; the controls that take the oldest, preempt late jobs, and preempt again each pick the spared job", ({
+    expect,
+  }) => {
+    expect(preemptedAmong("", TWO_DEVICES).victims).toEqual([902]);
+    expect(preemptedAmong("oldest-first", TWO_DEVICES).victims).toEqual([901]);
+    const late = { 902: { longest: 8 * 60_000 } };
+    expect(preemptedAmong("", TWO_DEVICES, late).victims).toEqual([901]);
+    expect(preemptedAmong("preempt-late", TWO_DEVICES, late).victims).toEqual([
+      902,
+    ]);
+    const spared = { 901: { preempted: 900 }, 902: { longest: 8 * 60_000 } };
+    const waiting = preemptedAmong("", TWO_DEVICES, spared);
+    expect(waiting).toEqual({ victims: [], grant: null });
+    expect(preemptedAmong("repreempt", TWO_DEVICES, spared).victims).toEqual([
+      901,
     ]);
   });
   it("starts a hosts part beside a fast job without preempting it when what is left covers the part's measured largest peak, giving up only its margin, preempts the fast job when it doesn't, and the control that always preempts takes the fast job", ({

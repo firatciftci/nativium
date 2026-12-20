@@ -1,9 +1,12 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import {
   batches,
   cluster,
+  committedRepo,
   didHappen,
   gateDriver,
   within,
@@ -35,7 +38,98 @@ async function driverKilled(
   return { exit, output: run.output(), batches: batches(scheduler.root) };
 }
 
+async function clientGone(
+  plant: string,
+): Promise<{ exit: number | null; results: Array<string> }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("d1", { dims: "role=gate", slots: 1 });
+  const driver = gateDriver(scheduler.root, { seconds: 6 });
+  const run = scheduler.gate("h1", driver, 300);
+  await didHappen(
+    () => existsSync(path.join(scheduler.root, "started")),
+    10_000,
+  );
+  run.child.kill("SIGKILL");
+  const read = (): Array<{
+    state: string;
+    exit: number | null;
+    result: string | null;
+  }> => {
+    const db = new DatabaseSync(
+      path.join(scheduler.root, "state", "ledger.db"),
+      { readOnly: true },
+    );
+    const rows = db
+      .prepare("SELECT state, exit, result FROM heads ORDER BY id")
+      .all() as Array<{
+      state: string;
+      exit: number | null;
+      result: string | null;
+    }>;
+    db.close();
+    return rows;
+  };
+  const deadline = Date.now() + 20_000;
+  let results = read();
+  while (
+    Date.now() < deadline &&
+    results.some(({ state }) => state !== "done")
+  ) {
+    await delay(200);
+    results = read();
+  }
+  scheduler.stop();
+  return {
+    exit: results[0]?.exit ?? null,
+    results: results.map(({ result }) => result ?? ""),
+  };
+}
+
+async function stagedPast(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("driver", { dims: "role=gate", slots: 1 });
+  await scheduler.worker("w1");
+  for (const name of ["driver", "w1"])
+    rmSync(path.join(scheduler.root, name, "mirror.git"), {
+      recursive: true,
+      force: true,
+    });
+  const repo = committedRepo(scheduler.root);
+  const run = scheduler.run(["--checkout", "repo", "--", "true"], {
+    CWD: repo,
+  });
+  await within(run.done, 30_000);
+  scheduler.stop();
+  return run.output();
+}
+
 describe("the scheduler", () => {
+  it("never stages an agent job's snapshot to a role=gate worker, and names git's own error when a push fails, and the controls that stage to the gate worker and keep only git's last lines show both", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      stagedPast(""),
+      stagedPast("stage-role,push-tail"),
+    ]);
+    expect(kept).toContain("pushing the snapshot");
+    expect(kept).toMatch(/w1-host: fatal: .*mirror\.git/);
+    expect(kept).not.toContain("driver-host");
+    expect(planted).toContain("driver-host");
+    expect(planted).not.toMatch(/w1-host: fatal: .*mirror\.git/);
+  });
+
+  it("keeps a running gate batch through its client's death, so its heads land and their results stay in the ledger, and the control that lets the batch lapse with its client stops it", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      clientGone(""),
+      clientGone("batch-lapses"),
+    ]);
+    expect(kept.exit).toBe(0);
+    expect(kept.results).toEqual(["landed h1"]);
+    expect(planted.results[0]).not.toBe("landed h1");
+  });
+
   it("puts a killed gate driver's heads back in the queue once its lease lapses, and the next batch tests them, and the control that doesn't requeue leaves the head waiting", async ({
     expect,
   }) => {

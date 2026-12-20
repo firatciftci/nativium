@@ -1,6 +1,6 @@
 import { spawn } from "cross-spawn";
 import { Buffer } from "node:buffer";
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -60,6 +60,11 @@ function detailsOf({
   return summary == null ? "" : `: ${summary}`;
 }
 
+function report(line: string): void {
+  const file = process.env.NATIVIUM_JOB_REPORT;
+  if (file != null) appendFileSync(file, `${line}\n`);
+}
+
 async function didPass({
   name,
   command,
@@ -68,6 +73,7 @@ async function didPass({
   summary,
 }: Step): Promise<boolean> {
   const started = performance.now();
+  report(`step=${name}`);
   const chunks: Array<Buffer> = [];
   const child = spawn(command, args, {
     stdio: ["ignore", "pipe", "pipe"],
@@ -93,6 +99,7 @@ async function didPass({
     );
   });
   clearTimeout(timer);
+  report(`done=${name}`);
   if (pid != null) {
     stop(pid);
     running.delete(pid);

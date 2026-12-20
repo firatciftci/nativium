@@ -256,7 +256,7 @@ const CONVERGE = [
   "const { converge } = await import(install);",
   "const pause = new Int32Array(new SharedArrayBuffer(4));",
   "const file = (name) => path.join(dir, name);",
-  'const target = (name, apply) => ({ name, wanted: "new", read: () => readFileSync(file(name), "utf8"), stage: () => {}, apply: () => { apply(); writeFileSync(file(name), "new"); } });',
+  'const target = (name, apply) => ({ name, wanted: "new", read: () => readFileSync(file(name), "utf8"), stage: () => {}, save: () => {}, restore: () => {}, apply: () => { apply(); writeFileSync(file(name), "new"); } });',
   'const coordinator = target("coordinator", () => { writeFileSync(file("restart"), ""); while (!existsSync(file("restarted"))) Atomics.wait(pause, 0, 0, 50); });',
   "const slow = (name) => target(name, () => Atomics.wait(pause, 0, 0, 600));",
   'await converge([coordinator, slow("gate"), slow("karger"), slow("muktedir")], "new");',
@@ -271,7 +271,10 @@ async function convergedBeforeAdmit(plant: string): Promise<string> {
   for (const name of names) writeFileSync(path.join(dir, name), "old");
   const deployer = guarded(
     ["--input-type=module", "-e", CONVERGE, path.join(here, "install.ts"), dir],
-    { env: scheduler.env, stdio: ["ignore", "ignore", "pipe"] },
+    {
+      env: { ...scheduler.env, NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+      stdio: ["ignore", "ignore", "pipe"],
+    },
   );
   let said = "";
   deployer.stderr?.on("data", (data: Buffer) => {

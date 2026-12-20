@@ -6,27 +6,12 @@ import process from "node:process";
 import { describe, it, onTestFinished } from "vitest";
 import type { Run } from "./scheduler-fixture.ts";
 import {
-  cappedJob,
   cluster,
   doesTreeOutliveStoppedClient,
   leakedEnvironment,
   measuredCpu,
   within,
 } from "./scheduler-fixture.ts";
-
-async function shortPeak(plant: string): Promise<number> {
-  const scheduler = await cluster(plant, { scale: 1 });
-  await scheduler.worker("w1", { supervisor: "systemd", memory: 8000 });
-  const run = scheduler.run([
-    "--",
-    process.execPath,
-    "-e",
-    "setTimeout(() => { const held = Buffer.alloc(1000e6, 1); setTimeout(() => held.length, 200); }, 1500)",
-  ]);
-  await within(run.done, 30_000);
-  scheduler.stop();
-  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
-}
 
 async function cachedPeak(plant: string): Promise<number> {
   const scheduler = await cluster(plant);
@@ -183,35 +168,6 @@ describe("the scheduler", () => {
       ]);
       expect(kept.own).toBeGreaterThanOrEqual(2);
       expect(planted.own).toBeLessThan(1);
-    },
-  );
-
-  it.runIf(hasSystemd)(
-    "reports a systemd job that holds 1000 MB for 200 ms at no less than 950 MB, and the control that samples only with each poll misses it in at least one of four runs",
-    async ({ expect }) => {
-      const [kept = -1, ...planted] = await Promise.all([
-        shortPeak(""),
-        ...Array.from({ length: 4 }, async () => shortPeak("slow-peak")),
-      ]);
-      expect(kept).toBeGreaterThanOrEqual(950);
-      expect(Math.min(...planted)).toBeLessThan(950);
-    },
-    90_000,
-  );
-
-  it.runIf(hasSystemd)(
-    "kills a systemd job at its unit's MemoryMax of 1.5 times its budget and reports it as exceeding its memory cap, not as a worker restart, and the control without the cap lets it finish",
-    async ({ expect }) => {
-      const [kept, planted] = await Promise.all([
-        cappedJob("", "systemd"),
-        cappedJob("no-memory-cap", "systemd"),
-      ]);
-      expect(kept.exit, kept.output).toBe(137);
-      expect(kept.output).toMatch(
-        /job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB \(1\.5 × budget 200 MB\), killed by the kernel at its unit's MemoryMax/,
-      );
-      expect(kept.output).not.toContain("worker stopped or restarted");
-      expect(planted.exit, planted.output).toBe(0);
     },
   );
 

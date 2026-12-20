@@ -34,6 +34,7 @@ export type Preemptions = {
   count: number;
   lost: number;
   kinds: Array<{ class: Class; part: string; count: number; lost: number }>;
+  jobs: Array<{ id: number; label: string; gate: number; lost: number }>;
 };
 
 export type Head = {
@@ -60,6 +61,8 @@ export type Spec = {
   tree: string | null;
   staged: Array<string> | null;
   toolchain: Record<string, string>;
+  pins?: Record<string, string>;
+  canary?: boolean;
   limit: number;
   memory: number;
   workers: number | null;
@@ -813,7 +816,7 @@ export class Ledger {
   preempt(id: number, gate: number, lost: number): void {
     this.db
       .prepare(
-        "UPDATE jobs SET state = 'queued', worker = NULL, started = NULL, granted = NULL, given = NULL, preempted = ?, lost = ? WHERE id = ?",
+        "UPDATE jobs SET state = 'queued', worker = NULL, started = NULL, granted = NULL, given = NULL, preempted = ?, lost = COALESCE(lost, 0) + ? WHERE id = ?",
       )
       .run(gate, lost, id);
   }
@@ -842,7 +845,19 @@ export class Ledger {
         lost: row.lost,
       });
     }
-    return { count, lost, kinds };
+    const jobs = (
+      this.db
+        .prepare(
+          "SELECT id, json_extract(spec, '$.label') AS label, preempted AS gate, lost FROM jobs WHERE preempted IS NOT NULL AND submitted >= ? ORDER BY lost DESC",
+        )
+        .all(since) as Array<{
+        id: number;
+        label: string;
+        gate: number;
+        lost: number | null;
+      }>
+    ).map((row) => ({ ...row, lost: row.lost ?? 0 }));
+    return { count, lost, kinds, jobs };
   }
 
   requeue(id: number): void {
@@ -1126,6 +1141,12 @@ export function toolchainMismatch(job: Job, worker: Worker): string | null {
   const differing = Object.entries(job.toolchain).filter(
     ([key, value]) => worker.toolchain[key] !== value,
   );
+  const pins = isPlanted("toolchain-pins") ? {} : (job.pins ?? {});
+  for (const [key, value] of Object.entries(pins)) {
+    const reported = worker.toolchain[key];
+    if (reported != null && !reported.split(/\s+/).includes(value))
+      differing.push([key, value]);
+  }
   if (differing.length === 0) return null;
   const wanted = differing.map(([key, value]) => `${key} ${value}`).join(", ");
   const found = differing
@@ -1431,6 +1452,15 @@ function besideFast(
   return left >= gateFloor(job, worker) ? left : null;
 }
 
+export function isProtected(job: Job, now: number): boolean {
+  if (job.preempted != null && !isPlanted("repreempt")) return true;
+  return (
+    job.longest != null &&
+    !isPlanted("preempt-late") &&
+    now - (job.started ?? now) > job.longest / 2
+  );
+}
+
 export function victimsFor(
   gate: Job,
   worker: Worker,
@@ -1448,11 +1478,17 @@ export function victimsFor(
     if (job.class === "gate") room -= unreserved(job);
     else agents += admitted(job, worker);
   const borrowers = running
-    .filter((job) => job.class !== "gate" && job.state === "running")
+    .filter(
+      (job) =>
+        job.class !== "gate" &&
+        job.state === "running" &&
+        !isProtected(job, now),
+    )
     .toSorted(
       (left, right) =>
         order.indexOf(left.class) - order.indexOf(right.class) ||
-        (right.started ?? 0) - (left.started ?? 0),
+        ((right.started ?? 0) - (left.started ?? 0)) *
+          (isPlanted("oldest-first") ? -1 : 1),
     );
   const victims: Array<Job> = [];
   let left = running;

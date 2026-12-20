@@ -27,6 +27,7 @@ import type {
 import {
   admitted,
   BATCH,
+  blocker,
   canRun,
   CLASSES,
   describe,
@@ -35,6 +36,7 @@ import {
   grantOf,
   hasDims,
   isOnline,
+  isProtected,
   Ledger,
   pick,
   reclaimTarget,
@@ -95,6 +97,7 @@ const { values } =
         port: { type: "string", default: "0" },
         host: { type: "string", default: "127.0.0.1" },
         "gate-credential": { type: "string", default: GATE_CREDENTIAL },
+        "trust-classes": { type: "boolean", default: false },
         "split-flag": {
           type: "string",
           default: path.join(os.homedir(), ".config", "nativium", "muktedir"),
@@ -268,6 +271,12 @@ function setDrain(deployer: number | null): void {
 function startClock(id: number): void {
   queuedAt.set(id, performance.now());
   drained.delete(id);
+}
+
+const clock = { ticked: performance.now(), resumed: -Infinity };
+
+function sinceAlive(seen: Map<number, number>, id: number): number {
+  return Math.min(sinceSeen(seen, id), performance.now() - clock.resumed);
 }
 
 function sinceSeen(seen: Map<number, number>, id: number): number {
@@ -455,17 +464,27 @@ function queueGates(live: Array<Job>, now: number): void {
 
 function tick(): void {
   const now = Date.now();
+  const ticked = performance.now();
+  if (ticked - clock.ticked > HEARTBEAT && !isPlanted("no-pause-grace"))
+    clock.resumed = ticked;
+  clock.ticked = ticked;
   const workers = ledger.workers();
   queueGates(ledger.live(), now);
   const live = ledger.live();
   for (const job of live) {
+    const isDriving =
+      job.label === BATCH &&
+      job.state !== "queued" &&
+      !isPlanted("batch-lapses");
     const isLapsed =
-      !isPlanted("client-lease") && sinceSeen(clientSeen, job.id) > CLIENT_TTL;
+      !isDriving &&
+      !isPlanted("client-lease") &&
+      sinceAlive(clientSeen, job.id) > CLIENT_TTL;
     if (isLapsed && job.state !== "stopping") lapse(job, now);
     else if (job.state === "queued") review(job, workers, live, now);
     else if (
       !isPlanted("worker-lease") &&
-      sinceSeen(workerSeen, job.id) > WORKER_TTL
+      sinceAlive(workerSeen, job.id) > WORKER_TTL
     )
       lose(
         job,
@@ -518,13 +537,31 @@ function originOf(origin: unknown): Origin | null {
     : null;
 }
 
-function validSpec(body: Partial<Spec>): Spec {
+function checkFastClaim(
+  klass: Class,
+  command: Array<string>,
+  isTrusted: boolean,
+): void {
+  if (
+    klass === "fast" &&
+    !isTrusted &&
+    command.join(" ") !== "pnpm fast" &&
+    !values["trust-classes"] &&
+    !isPlanted("fast-by-claim")
+  )
+    throw new RangeError(
+      "only pnpm fast's own parts run in the fast class (node scripts/scheduler/cli.ts fast mac|linux|full); run this job with --class background, or with --device for a device job",
+    );
+}
+
+function validSpec(body: Partial<Spec>, isTrusted: boolean): Spec {
   const { command, devices = [] } = body;
   if (!CLASSES.includes(body.class!))
     throw new TypeError(`class must be one of ${CLASSES.join(", ")}`);
   if (!Array.isArray(command) || command.length === 0)
     throw new TypeError("command must be a nonempty array");
   const klass = body.class!;
+  checkFastClaim(klass, command, isTrusted);
   const limit = Number(body.limit ?? LIMITS[klass]);
   const wait = Number(body.wait ?? Math.min(1800, WAITS[klass]));
   for (const [name, value, ceiling] of [
@@ -568,6 +605,8 @@ function validSpec(body: Partial<Spec>): Spec {
     tree: body.tree ?? null,
     staged: body.staged ?? null,
     toolchain: body.toolchain ?? {},
+    pins: body.pins ?? {},
+    canary: body.canary === true,
     limit,
     memory: Number(body.memory ?? 0),
     workers,
@@ -601,6 +640,7 @@ const releasing = new Map<
   { job: Job; worker: string; since: number }
 >();
 const preemptedFor = new Map<number, number>();
+const protectedFor = new Map<number, number>();
 
 function released(worker: Worker, listed: Map<number, number>): void {
   const now = Date.now();
@@ -637,14 +677,26 @@ function preemptFor(
     nextReport.delete(job.id);
     left = left.filter((other) => other.id !== job.id);
   }
+  if (
+    !protectedFor.has(gate.id) &&
+    blocker(gate, worker, left, now) != null &&
+    left.some((job) => job.class !== "gate" && isProtected(job, now))
+  )
+    protectedFor.set(gate.id, now);
   return left;
 }
 
 function waitSplit(job: Job, now: number): string {
+  const waited = protectedFor.get(job.id);
+  protectedFor.delete(job.id);
+  const protection =
+    waited == null
+      ? ""
+      : `, waited for a protected job, ${Math.round((now - waited) / seconds(1))} s`;
   const since = preemptedFor.get(job.id);
-  if (since == null) return "";
+  if (since == null) return protection;
   preemptedFor.delete(job.id);
-  return `, after ${Math.round((since - job.submitted) / seconds(1))} s in the queue and ${Math.round((now - since) / seconds(1))} s for preempted jobs to release their memory`;
+  return `, after ${Math.round((since - job.submitted) / seconds(1))} s in the queue and ${Math.round((now - since) / seconds(1))} s for preempted jobs to release their memory${protection}`;
 }
 
 function dispatch(worker: Worker): Array<Dispatched> {
@@ -662,13 +714,16 @@ function dispatch(worker: Worker): Array<Dispatched> {
     running = preemptFor(gate, lender, running, now);
   for (const { job, worker: name } of releasing.values())
     if (name === worker.name) running.push(job);
+  const isDrained = isDraining();
   const job = pick(
-    queued.filter(({ id }) => !releasing.has(id)),
+    queued.filter(
+      ({ id, canary }) => !releasing.has(id) && (!isDrained || canary === true),
+    ),
     lender,
     running,
     now,
   );
-  if (job == null || isDraining() || !isReconciled()) return [];
+  if (job == null || !isReconciled()) return [];
   const memory = grantOf(job, lender, running);
   const under = admitted(job, lender) - memory;
   const given = workersFor(job, lender, memory);
@@ -1045,12 +1100,12 @@ function submit(
   }: Partial<Spec> & { credential?: string; alone?: boolean },
   response: ServerResponse,
 ): void {
-  const spec = validSpec(body);
+  const isTrusted = gateCredential != null && credential === gateCredential;
+  const spec = validSpec(body, isTrusted);
   const isClaimed =
-    spec.class === "gate" &&
-    !isPlanted("gate-identity") &&
-    (gateCredential == null || credential !== gateCredential);
-  if (isClaimed) spec.class = "fast";
+    spec.class === "gate" && !isPlanted("gate-identity") && !isTrusted;
+  if (isClaimed) spec.class = "background";
+  spec.canary = spec.canary === true && isTrusted;
   spec.fitted = doesFitRoom(spec, alone === true);
   const id = ledger.submit(spec, Date.now());
   health.fault = null;
@@ -1059,7 +1114,7 @@ function submit(
   if (isClaimed)
     note(
       id,
-      `job ${id} asked for the gate class without the gate's credential, so it runs in the fast class`,
+      `job ${id} asked for the gate class without the gate's credential, so it runs in the background class`,
     );
   signal();
   send(response, 200, { id });

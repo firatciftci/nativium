@@ -1,6 +1,6 @@
 import type { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -51,6 +51,45 @@ async function claimedGate(
   };
 }
 
+async function claimedFast(
+  plant: string,
+): Promise<{ claimed: string; part: string; plain: string }> {
+  const scheduler = await cluster(plant, { isStrict: true });
+  await scheduler.worker("w1");
+  const submitted = async (args: Array<string>): Promise<string> => {
+    const run = scheduler.run([
+      ...args,
+      "--",
+      "sh",
+      "-c",
+      "echo class=$NATIVIUM_SCHEDULER_CLASS",
+    ]);
+    await within(run.done, 10_000);
+    return run.output();
+  };
+  const claimed = await submitted(["--class", "fast"]);
+  const plain = await submitted(["--class", "background"]);
+  const part = path.join(scheduler.root, "bin");
+  mkdirSync(part);
+  writeFileSync(
+    path.join(part, "pnpm"),
+    "#!/bin/sh\necho class=$NATIVIUM_SCHEDULER_CLASS\n",
+    { mode: 0o755 },
+  );
+  const fast = scheduler.run([
+    "--class",
+    "fast",
+    "--env",
+    `PATH=${part}:/usr/bin:/bin`,
+    "--",
+    "pnpm",
+    "fast",
+  ]);
+  await within(fast.done, 10_000);
+  scheduler.stop();
+  return { claimed, part: fast.output(), plain };
+}
+
 async function mismatchedToolchain(
   plant: string,
 ): Promise<{ exit: number | null; output: string }> {
@@ -59,6 +98,24 @@ async function mismatchedToolchain(
   const run = scheduler.run(["--toolchain", "fake=b", "--", "echo", "ran"]);
   const exit = await within(run.done, 6000);
   run.child.kill("SIGKILL");
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
+async function pinnedToolchain(
+  plant: string,
+  reported: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { toolchain: reported });
+  const repo = committedRepo(scheduler.root, {
+    ".xcode-version": "27.3\n",
+    "rust-toolchain.toml": '[toolchain]\nchannel = "1.99.1"\n',
+  });
+  const run = scheduler.run(["--checkout", "repo", "--", "echo", "ran"], {
+    CWD: repo,
+  });
+  const exit = await within(run.done, 30_000);
   scheduler.stop();
   return { exit, output: run.output() };
 }
@@ -358,17 +415,33 @@ describe("the scheduler", () => {
     expect(planted).not.toContain("committed");
   });
 
-  it("runs a job that claims the gate class without the gate's credential in the fast class, with a line saying so, and the control that trusts the claim runs it as a gate", async ({
+  it("runs a job that claims the gate class without the gate's credential in the background class, with a line saying so, and the control that trusts the claim runs it as a gate", async ({
     expect,
   }) => {
     const kept = await claimedGate("");
     expect(kept.output).toMatch(
-      /job \d+ asked for the gate class without the gate's credential, so it runs in the fast class/,
+      /job \d+ asked for the gate class without the gate's credential, so it runs in the background class/,
     );
-    expect(kept.environment).toBe("class=fast");
+    expect(kept.environment).toBe("class=background");
     const planted = await claimedGate("gate-identity");
     expect(planted.output).not.toContain("without the gate's credential");
     expect(planted.environment).toBe("class=gate");
+  });
+
+  it("refuses the fast class to a job that isn't one of pnpm fast's parts, naming the rule, while a pnpm fast part and a background job run in their classes, and the control that takes the claim runs it as fast", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      claimedFast(""),
+      claimedFast("fast-by-claim"),
+    ]);
+    expect(kept.claimed).toContain(
+      "only pnpm fast's own parts run in the fast class (node scripts/scheduler/cli.ts fast mac|linux|full)",
+    );
+    expect(kept.claimed).not.toContain("class=");
+    expect(kept.part, kept.part).toContain("class=fast");
+    expect(kept.plain).toContain("class=background");
+    expect(planted.claimed).toContain("class=fast");
   });
 
   it("gives a job its own class in NATIVIUM_SCHEDULER_CLASS over a stray one in its environment, and the control lets the stray one through", async ({
@@ -420,6 +493,26 @@ describe("the scheduler", () => {
       "w1-host has fake a, and the job needs fake b",
     );
     const planted = await mismatchedToolchain("toolchain");
+    expect(planted.exit, planted.output).toBe(0);
+  });
+
+  it("refuses a job on a worker whose Xcode or Rust isn't the one the job's checkout pins, naming both, runs it on a worker that has the pins, and the control that ignores pins runs it anyway", async ({
+    expect,
+  }) => {
+    const drifted = "xcode=Xcode 26.0 Build version 17A1,rust=1.98.0";
+    const [kept, matching, planted] = await Promise.all([
+      pinnedToolchain("", drifted),
+      pinnedToolchain(
+        "",
+        "xcode=Xcode 27.3 Build version 27C47,rust=1.99.1 stable",
+      ),
+      pinnedToolchain("toolchain-pins", drifted),
+    ]);
+    expect(kept.exit, kept.output).toBe(75);
+    expect(kept.output).toContain(
+      "w1-host has xcode Xcode 26.0 Build version 17A1, rust 1.98.0, and the job needs xcode 27.3, rust 1.99.1",
+    );
+    expect(matching.exit, matching.output).toBe(0);
     expect(planted.exit, planted.output).toBe(0);
   });
 

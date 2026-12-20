@@ -7,7 +7,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { ceiling, modelOf, need, partOf } from "#scripts/fast-plan";
 import type { Class, Head, Job, Preemptions, Spec, Worker } from "./ledger.ts";
-import { isOffered } from "./ledger.ts";
+import { hasDims, isOffered } from "./ledger.ts";
 import {
   call,
   CANCELED,
@@ -157,10 +157,11 @@ function candidates(
   return workers.filter(
     (worker) =>
       worker.online &&
-      Object.entries(dims).every(
-        ([key, value]) => worker.dims[key] === value,
-      ) &&
-      devices.every((device) => isOffered(worker, device)),
+      (isPlanted("stage-role")
+        ? Object.entries(dims).every(
+            ([key, value]) => worker.dims[key] === value,
+          ) && devices.every((device) => isOffered(worker, device))
+        : hasDims({ staged: null, dims, devices }, worker)),
   );
 }
 
@@ -203,16 +204,49 @@ async function push(worker: Worker, commit: string): Promise<string | null> {
       );
       return null;
     } catch (error) {
-      failure = reason(error).split("\n").slice(-2).join(" ");
+      const lines = reason(error).split("\n");
+      const named = lines.filter((line) =>
+        /^(?:fatal|error|remote):/.test(line),
+      );
+      failure = (
+        named.length > 0 && !isPlanted("push-tail") ? named : lines.slice(-2)
+      ).join(" ");
       await delay(seconds(2));
     }
   }
   return `${worker.host}: ${failure}`;
 }
 
+function pinsOf(commit: string): Record<string, string> {
+  const read = (file: string): string => {
+    try {
+      return git(["show", `${commit}:${file}`]);
+    } catch {
+      return "";
+    }
+  };
+  const found = {
+    xcode: read(".xcode-version"),
+    rust: /^channel\s*=\s*"([^"]+)"/m.exec(read("rust-toolchain.toml"))?.[1],
+    ndk: /ndkVersion\s*=\s*"([^"]+)"/.exec(
+      read("hosts/android/build.gradle.kts"),
+    )?.[1],
+  };
+  return Object.fromEntries(
+    Object.entries(found).filter(
+      (entry): entry is [string, string] => entry[1] != null && entry[1] !== "",
+    ),
+  );
+}
+
 async function stage(
   workers: Array<Worker>,
-): Promise<{ commit: string; tree: string; staged: Array<string> }> {
+): Promise<{
+  commit: string;
+  tree: string;
+  staged: Array<string>;
+  pins: Record<string, string>;
+}> {
   const commit = snapshot();
   const tree = git(["show", "-s", "--format=%T", commit]);
   const staged: Array<string> = [];
@@ -226,7 +260,7 @@ async function stage(
     infra(
       `pushing the snapshot ${commit.slice(0, 12)} failed on every matching host (${failures.join("; ") || "no online worker matches"}); check ssh to them and their disks`,
     );
-  return { commit, tree, staged };
+  return { commit, tree, staged, pins: pinsOf(commit) };
 }
 
 type Request = Omit<Spec, "limit" | "workers" | "origin" | "fitted"> & {
@@ -552,7 +586,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
         args: argv,
         allowPositionals: true,
         options: {
-          class: { type: "string", default: "fast" },
+          class: { type: "string" },
           dim: { type: "string", multiple: true },
           device: { type: "string", multiple: true },
           checkout: { type: "string" },
@@ -577,9 +611,10 @@ async function runCommand(argv: Array<string>): Promise<never> {
     ) ?? process.exit(usageExit());
   const dims = pairs(values.dim);
   const devices = values.device ?? [];
+  const klass = values.class ?? (devices.length > 0 ? "device" : "background");
   const checkout =
     values.here && !isPlanted("here")
-      ? `${path.basename(git(["rev-parse", "--show-toplevel"]))}-${values.class}`
+      ? `${path.basename(git(["rev-parse", "--show-toplevel"]))}-${klass}`
       : (values.checkout ?? null);
   const staging =
     checkout == null
@@ -587,7 +622,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
       : await stage(await online(dims, devices));
   return run({
     label: values.label ?? positionals.join(" "),
-    class: values.class as Class,
+    class: klass as Class,
     dims,
     devices,
     checkout,
@@ -737,7 +772,7 @@ async function show(): Promise<void> {
   showHeads(heads);
   if (preemptions.count > 0)
     line(
-      `preempted for the gate in the last 24 h: ${preemptions.count} agent job${preemptions.count === 1 ? "" : "s"}, losing ${preemptions.lost} s of their work (${preemptions.kinds.map((kind) => `${kind.count} ${kind.class} for ${kind.part}, ${kind.lost} s`).join("; ")})`,
+      `preempted for the gate in the last 24 h: ${preemptions.count} agent job${preemptions.count === 1 ? "" : "s"}, losing ${preemptions.lost} s of their work (${preemptions.kinds.map((kind) => `${kind.count} ${kind.class} for ${kind.part}, ${kind.lost} s`).join("; ")}); by job: ${preemptions.jobs.map((job) => `${job.id} (${job.label}) lost ${job.lost} s to gate ${job.gate}`).join(", ")}`,
     );
   for (const worker of workers) {
     const dims = Object.entries(worker.dims)
@@ -786,7 +821,7 @@ switch (command) {
   }
   default: {
     process.stderr.write(
-      "usage: node scripts/scheduler/cli.ts run [--class gate|fast|device|background] [--dim k=v] [--device name] [--checkout name | --here] [--mem MB] [--limit s] [--label text] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux|full [--gate]\n       node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n       node scripts/scheduler/cli.ts status\n       node scripts/scheduler/cli.ts cancel <job> [--reason <text>]\n",
+      "usage: node scripts/scheduler/cli.ts run [--class background|device|gate] [--dim k=v] [--device name] [--checkout name | --here] [--mem MB] [--limit s] [--label text] [--wait s] [--env K=V] [--nice n] -- command...\n       node scripts/scheduler/cli.ts fast mac|linux|full [--gate]\n       node scripts/scheduler/cli.ts gate <head> --driver <path> [--wait s]\n       node scripts/scheduler/cli.ts status\n       node scripts/scheduler/cli.ts cancel <job> [--reason <text>]\n",
     );
     process.exitCode = 2;
   }

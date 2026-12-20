@@ -77,7 +77,86 @@ async function lentReservation(
   };
 }
 
+async function preemptedTwice(
+  plant: string,
+): Promise<{
+  starts: Array<string>;
+  gate: string;
+  gateOutput: string;
+  victim: { exit: number | null; output: string };
+}> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", {
+    memory: 8000,
+    slots: 4,
+    parts: "fast mac=2000,hosts=4000",
+    optional: "hosts",
+  });
+  const starts = path.join(scheduler.root, "starts");
+  const ended = path.join(scheduler.root, "ended");
+  const victim = scheduler.run([
+    "--class",
+    "background",
+    "--mem",
+    "5000",
+    "--label",
+    "victim",
+    "--",
+    "sh",
+    "-c",
+    `echo start >> ${starts}; sleep 6; touch ${ended}`,
+  ]);
+  const hosts = (script: string): ReturnType<typeof scheduler.run> =>
+    scheduler.run(
+      [
+        "--class",
+        "gate",
+        "--mem",
+        "4000",
+        "--label",
+        "compile-hosts ios",
+        "--",
+        "sh",
+        "-c",
+        script,
+      ],
+      { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+    );
+  await didHappen(() => lines(starts).length === 1, 15_000);
+  const first = hosts("sleep 1");
+  await within(first.done, 20_000);
+  await didHappen(() => lines(starts).length === 2, 20_000);
+  const gateFile = path.join(scheduler.root, "gate");
+  const second = hosts(
+    `[ -e ${ended} ] && echo waited > ${gateFile} || echo at-once > ${gateFile}`,
+  );
+  await within(second.done, 30_000);
+  const exit = await within(victim.done, 30_000);
+  scheduler.stop();
+  return {
+    starts: lines(starts),
+    gate: lines(gateFile).join(""),
+    gateOutput: second.output(),
+    victim: { exit, output: victim.output() },
+  };
+}
+
 describe("the scheduler", () => {
+  it("never preempts a job a second time: the next gate part waits for it to end and says so, and the control that preempts it again restarts it twice", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      preemptedTwice(""),
+      preemptedTwice("repreempt"),
+    ]);
+    expect(kept.victim.exit, kept.victim.output).toBe(0);
+    expect(kept.starts).toEqual(["start", "start"]);
+    expect(kept.gate, kept.gateOutput).toBe("waited");
+    expect(kept.gateOutput).toMatch(/waited for a protected job, \d+ s/);
+    expect(planted.starts).toEqual(["start", "start", "start"]);
+    expect(planted.gate).toBe("at-once");
+  });
+
   it("lends the gate's idle reservation to an agent job, preempts the newest borrower when a gate part arrives so the part starts at once, requeues the borrower once without failing its client and never lends to it again, and reports the preemption; the controls that never lend, never preempt, or lend again each fail", async ({
     expect,
   }) => {

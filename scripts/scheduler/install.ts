@@ -1,6 +1,8 @@
+import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -11,6 +13,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Job } from "./ledger.ts";
 import {
@@ -120,9 +123,13 @@ export function bundle(
   return { dir, digest: hash.update(manifest).digest("hex").slice(0, 16) };
 }
 
-function reload(label: string, file: string): string {
+function bootout(label: string): string {
   const service = `gui/$(id -u)/${label}`;
-  return `launchctl bootout ${service} 2>/dev/null; for i in $(seq 100); do launchctl print ${service} > /dev/null 2>&1 || break; sleep 0.2; done; launchctl bootstrap gui/$(id -u) ${file}`;
+  return `launchctl bootout ${service} 2>/dev/null; for i in $(seq 100); do launchctl print ${service} > /dev/null 2>&1 || break; sleep 0.2; done`;
+}
+
+function reload(label: string, file: string): string {
+  return `${bootout(label)}; launchctl bootstrap gui/$(id -u) ${file}`;
 }
 
 function isLoaded(label: string): boolean {
@@ -178,7 +185,10 @@ function plist(
 `;
 }
 
-async function admit(isDraining: boolean): Promise<Array<Job> | null> {
+async function admit(
+  isDraining: boolean,
+  tries = 2,
+): Promise<Array<Job> | null> {
   try {
     const response = await call("/drain", {
       body: { drain: isDraining, pid: process.pid },
@@ -190,7 +200,9 @@ async function admit(isDraining: boolean): Promise<Array<Job> | null> {
       `the running coordinator answered ${response.status} to a drain, so the deploy waits for its running jobs while it keeps starting new ones`,
     );
   } catch {
-    return null;
+    if (tries <= 1) return null;
+    await delay(200);
+    return admit(isDraining, tries - 1);
   }
   return listed();
 }
@@ -245,8 +257,172 @@ export type Target = {
   wanted: string;
   read: () => string;
   stage: () => void;
+  save: () => void;
   apply: () => void;
+  restore: () => void;
 };
+
+const STATE = path.join(home, ".cache", "nativium", "scheduler");
+const CANARY_WAIT = seconds(300);
+
+export function backupLedger(state: string): void {
+  const file = path.join(state, "ledger.db");
+  if (!existsSync(file)) return;
+  rmSync(`${file}.before-deploy`, { force: true });
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare("VACUUM INTO ?").run(`${file}.before-deploy`);
+  } finally {
+    db.close();
+  }
+}
+
+export function restoreLedger(state: string): void {
+  const file = path.join(state, "ledger.db");
+  if (!existsSync(`${file}.before-deploy`)) return;
+  for (const suffix of ["-wal", "-shm"])
+    rmSync(`${file}${suffix}`, { force: true });
+  cpSync(`${file}.before-deploy`, file);
+}
+
+type Worked = {
+  name: string;
+  host: string;
+  online: boolean;
+  slots: number;
+  dims: Record<string, string>;
+  devices: Record<string, unknown>;
+  quarantined: Record<string, string>;
+};
+
+async function workersOnline(): Promise<Array<Worked>> {
+  const response = await call("/status", { timeout: seconds(10) });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(
+      `the coordinator's status answered ${response.status}: ${text.slice(0, 200)}`,
+    );
+  }
+  const { workers } = (await response.json()) as { workers: Array<Worked> };
+  return workers.filter(({ online }) => online);
+}
+
+function credential(): string {
+  const given = process.env.NATIVIUM_SCHEDULER_GATE_CREDENTIAL;
+  if (given != null && given !== "") return given;
+  if (process.env.NATIVIUM_SCHEDULER_TEST_RUN != null)
+    throw new Error(
+      "a scheduler test run passes the gate's credential in NATIVIUM_SCHEDULER_GATE_CREDENTIAL",
+    );
+  return secret(GATE_CREDENTIAL);
+}
+
+async function canaryRun(
+  worker: Worked,
+  klass: string,
+  devices: Array<string>,
+): Promise<string | null> {
+  const name = `${worker.host} ${klass}${devices.length > 0 ? ` on ${devices.join(", ")}` : ""}`;
+  const submitted = await call("/jobs", {
+    body: {
+      class: klass,
+      label: `deploy canary ${klass}`,
+      dims: worker.dims,
+      devices,
+      command: ["true"],
+      memory: 50,
+      limit: 60,
+      wait: CANARY_WAIT / seconds(1),
+      canary: true,
+      credential: credential(),
+    },
+    timeout: seconds(10),
+  });
+  const answer = await submitted.text();
+  if (!submitted.ok) return `${name}: refused (${answer.slice(0, 200)})`;
+  const { id } = JSON.parse(answer) as { id: number };
+  let log = "";
+  const deadline = Date.now() + CANARY_WAIT;
+  while (Date.now() < deadline) {
+    const response = await call(
+      `/jobs/${id}/log?offset=${Buffer.byteLength(log)}`,
+      { timeout: seconds(60) },
+    );
+    log += await response.text();
+    const exit = response.headers.get("x-exit");
+    if (exit != null)
+      return exit === "0"
+        ? null
+        : `${name} (job ${id}) exited ${exit}: ${log.trim().split("\n").at(-1) ?? ""}`;
+    await delay(seconds(1) / 4);
+  }
+  return `${name} (job ${id}) didn't end within ${CANARY_WAIT / seconds(1)} s`;
+}
+
+function statusFailure(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.startsWith("the coordinator's status")
+    ? text
+    : `the coordinator's status failed: ${text}`;
+}
+
+async function returned(
+  expected: Array<string>,
+): Promise<Array<Worked> | string> {
+  const deadline = Date.now() + seconds(180);
+  let workers: Array<Worked> = [];
+  let missing = expected;
+  let failure = "";
+  while (missing.length > 0) {
+    if (Date.now() > deadline)
+      return failure === ""
+        ? `${missing.join(", ")} didn't come back online within ${seconds(180) / seconds(1)} s`
+        : failure;
+    try {
+      workers = await workersOnline();
+      failure = "";
+    } catch (error) {
+      failure = statusFailure(error);
+    }
+    missing = expected.filter((name) =>
+      workers.every((worker) => worker.name !== name),
+    );
+    if (missing.length > 0) await delay(seconds(2));
+  }
+  return workers.filter(({ name }) => expected.includes(name));
+}
+
+export async function canary(expected: Array<string>): Promise<Array<string>> {
+  if (isPlanted("no-canary")) return [];
+  const workers = await returned(expected);
+  if (typeof workers === "string") return [workers];
+  const own = Number(process.env.NATIVIUM_SCHEDULER_JOB);
+  const jobs = await listed();
+  const holder = jobs.find(({ id, state }) => id === own && state !== "queued");
+  const runs: Array<Promise<string | null>> = [];
+  for (const worker of workers) {
+    if (
+      holder?.worker === worker.name &&
+      worker.slots <= 1 &&
+      !isPlanted("canary-own-slot")
+    ) {
+      runs.push(Promise.resolve(null));
+      continue;
+    }
+    if (worker.dims.role === "gate") {
+      runs.push(canaryRun(worker, "gate", []));
+      continue;
+    }
+    for (const klass of ["background", "fast", "gate"])
+      runs.push(canaryRun(worker, klass, []));
+    const device = Object.keys(worker.devices).find(
+      (name) => worker.quarantined[name] == null,
+    );
+    if (device != null) runs.push(canaryRun(worker, "device", [device]));
+  }
+  const results = await Promise.all(runs);
+  return results.filter((failed): failed is string => failed != null);
+}
 
 function coordinatorTarget({ dir, digest }: Built): Target {
   const token = JSON.parse(
@@ -271,6 +447,8 @@ function coordinatorTarget({ dir, digest }: Built): Target {
   );
   const stamp = path.join(installed, "INSTALLED");
   const next = `${installed}.next`;
+  const previous = `${installed}.previous`;
+  const saved = { plist: "" };
   return {
     name: "coordinator",
     wanted: digest,
@@ -285,6 +463,22 @@ function coordinatorTarget({ dir, digest }: Built): Target {
       rmSync(next, { recursive: true, force: true });
       mkdirSync(path.dirname(next), { recursive: true });
       run("cp", ["-R", dir, next]);
+    },
+    save: () => {
+      rmSync(previous, { recursive: true, force: true });
+      if (existsSync(installed)) run("cp", ["-R", installed, previous]);
+      saved.plist = existsSync(file) ? readFileSync(file, "utf8") : "";
+      backupLedger(STATE);
+    },
+    restore: () => {
+      run("/bin/sh", ["-c", bootout(LABEL)]);
+      restoreLedger(STATE);
+      if (existsSync(previous)) {
+        rmSync(installed, { recursive: true, force: true });
+        run("mv", [previous, installed]);
+      }
+      if (saved.plist !== "") writeFileSync(file, saved.plist);
+      run("/bin/sh", ["-c", reload(LABEL, file)]);
     },
     apply: () => {
       mkdirSync(path.dirname(SETTINGS), { recursive: true });
@@ -350,6 +544,7 @@ function driverTarget(digest: string): Target {
   );
   const stamp = path.join(home, ".cache", "nativium", "gate-driver.installed");
   const wanted = `${digest} ${createHash("sha256").update(text).digest("hex")}`;
+  const saved = { plist: "", stamp: "" };
   return {
     name: `${host}-gate`,
     wanted,
@@ -358,10 +553,20 @@ function driverTarget(digest: string): Target {
         ? readFileSync(stamp, "utf8")
         : "",
     stage: () => {},
+    save: () => {
+      saved.plist = existsSync(file) ? readFileSync(file, "utf8") : "";
+      saved.stamp = existsSync(stamp) ? readFileSync(stamp, "utf8") : "";
+    },
     apply: () => {
       writeFileSync(file, text);
       run("/bin/sh", ["-c", reload(DRIVER_LABEL, file)]);
       writeFileSync(stamp, wanted);
+    },
+    restore: () => {
+      if (saved.plist === "") return;
+      writeFileSync(file, saved.plist);
+      run("/bin/sh", ["-c", reload(DRIVER_LABEL, file)]);
+      writeFileSync(stamp, saved.stamp);
     },
   };
 }
@@ -442,6 +647,20 @@ function workerTarget(
     .digest("hex")
     .slice(0, 16);
   const next = `${remoteInstalled}.next`;
+  const previous = `${remoteInstalled}.previous`;
+  const unit =
+    os_ === "linux"
+      ? ".config/systemd/user/nativium-worker.service"
+      : `Library/LaunchAgents/${WORKER_LABEL}.plist`;
+  const saved = { service: "" };
+  const restart = (): void => {
+    ssh(
+      host,
+      os_ === "linux"
+        ? "systemctl --user daemon-reload && systemctl --user enable -q nativium-worker && systemctl --user restart nativium-worker"
+        : reload(WORKER_LABEL, unit),
+    );
+  };
   return {
     name: host,
     wanted: stamp,
@@ -460,6 +679,21 @@ function workerTarget(
         `${host}:${next}/`,
       ]);
     },
+    save: () => {
+      ssh(
+        host,
+        `rm -rf ${previous} && { [ ! -d ${remoteInstalled} ] || cp -a ${remoteInstalled} ${previous}; }`,
+      );
+      saved.service = ssh(host, `cat ${unit} 2>/dev/null || true`);
+    },
+    restore: () => {
+      ssh(
+        host,
+        `[ ! -d ${previous} ] || { rm -rf ${remoteInstalled} && mv ${previous} ${remoteInstalled}; }`,
+      );
+      if (saved.service !== "") ssh(host, `cat > ${unit}`, saved.service);
+      restart();
+    },
     apply: () => {
       ssh(host, `rm -rf ${remoteInstalled} && mv ${next} ${remoteInstalled}`);
       ssh(
@@ -467,28 +701,38 @@ function workerTarget(
         "mkdir -p .config/nativium && umask 077 && cat > .config/nativium/scheduler.json",
         JSON.stringify(settings),
       );
-      if (os_ === "linux") {
-        ssh(
-          host,
-          "mkdir -p .config/systemd/user && cat > .config/systemd/user/nativium-worker.service",
-          service,
-        );
-        ssh(
-          host,
-          "systemctl --user daemon-reload && systemctl --user enable -q nativium-worker && systemctl --user restart nativium-worker",
-        );
-      } else {
-        const file = `Library/LaunchAgents/${WORKER_LABEL}.plist`;
-        ssh(
-          host,
-          `mkdir -p Library/Logs/nativium-worker && cat > ${file}`,
-          service,
-        );
-        ssh(host, reload(WORKER_LABEL, file));
-      }
+      ssh(
+        host,
+        `mkdir -p $(dirname ${unit}) Library/Logs/nativium-worker && cat > ${unit}`,
+        service,
+      );
+      restart();
       ssh(host, `echo ${stamp} > ${remoteInstalled}/INSTALLED`);
     },
   };
+}
+
+async function applyAll(
+  stale: Array<Target>,
+  applied: Array<Target>,
+): Promise<void> {
+  for (const [index, target] of stale.entries()) {
+    target.save();
+    applied.push(target);
+    target.apply();
+    if (index === 0 && isPlanted("admit-early")) await admit(false);
+  }
+}
+
+async function problemOf(
+  targets: Array<Target>,
+  expected: Array<string>,
+): Promise<string | null> {
+  const wrong = targets.filter((target) => target.read() !== target.wanted);
+  if (wrong.length > 0)
+    return `it didn't verify: ${wrong.map((target) => `${target.name} reads ${target.read() || "nothing"}, not ${target.wanted}`).join("; ")}`;
+  const failed = await canary(expected);
+  return failed.length > 0 ? `the canary failed: ${failed.join("; ")}` : null;
 }
 
 export async function converge(
@@ -503,20 +747,29 @@ export async function converge(
     return;
   }
   for (const target of stale) target.stage();
+  const online = await workersOnline();
+  const expected = online.map(({ name }) => name);
   await drain();
+  const applied: Array<Target> = [];
+  let problem: string | null = null;
   try {
-    for (const [index, target] of stale.entries()) {
-      target.apply();
-      if (index === 0 && isPlanted("admit-early")) await admit(false);
+    try {
+      await applyAll(stale, applied);
+      problem = await problemOf(targets, expected);
+    } catch (error) {
+      problem = `applying it failed: ${error instanceof Error ? error.message : String(error)}`;
     }
-    const wrong = targets.filter((target) => target.read() !== target.wanted);
-    if (wrong.length > 0)
-      throw new Error(
-        `deploy of ${digest} didn't verify: ${wrong.map((target) => `${target.name} reads ${target.read() || "nothing"}, not ${target.wanted}`).join("; ")}`,
-      );
+    if (problem != null && !isPlanted("no-rollback"))
+      for (const target of applied.toReversed()) target.restore();
   } finally {
     await admit(false);
   }
+  if (problem != null)
+    throw new Error(
+      isPlanted("no-rollback")
+        ? `deploy of ${digest} failed: ${problem}`
+        : `deploy of ${digest} rolled back to the previous bundle and ledger on ${applied.map(({ name }) => name).join(", ")}: ${problem}`,
+    );
   console.warn(
     `scheduler deployed ${digest}, verified on ${targets.map((target) => `${target.name} (${target.wanted})`).join(", ")}`,
   );

@@ -264,7 +264,11 @@ export async function clusterSlot(): Promise<() => void> {
 
 export async function cluster(
   plant = "",
-  options: { state?: string; scale?: number | undefined } = {},
+  options: {
+    state?: string;
+    scale?: number | undefined;
+    isStrict?: boolean;
+  } = {},
 ) {
   const release = await clusterSlot();
   onTestFinished(release);
@@ -310,6 +314,7 @@ export async function cluster(
       `--port=${port}`,
       `--gate-credential=${path.join(root, "gate")}`,
       `--split-flag=${path.join(root, "muktedir")}`,
+      ...(options.isStrict === true ? [] : ["--trust-classes"]),
     ]);
     const hasStarted = await didHappen(
       () => logged("coordinator.log").slice(before).includes("listening"),
@@ -350,6 +355,11 @@ export async function cluster(
     env,
     stopCoordinator(): void {
       state.coordinator?.kill("SIGTERM");
+    },
+    async pause(downtime: number): Promise<void> {
+      state.coordinator?.kill("SIGSTOP");
+      await delay(downtime);
+      state.coordinator?.kill("SIGCONT");
     },
     async restart(
       downtime = 300,
@@ -401,6 +411,7 @@ export async function cluster(
         jobsMemory?: number;
         emulatorTmp?: string;
         parts?: string;
+        optional?: string;
         floor?: number;
         jobSsh?: string;
         isPrivate?: boolean;
@@ -439,6 +450,9 @@ export async function cluster(
             ? []
             : [`--jobs-memory=${options.jobsMemory}`]),
           ...(options.parts == null ? [] : [`--gate-parts=${options.parts}`]),
+          ...(options.optional == null
+            ? []
+            : [`--gate-optional=${options.optional}`]),
           ...(options.floor == null ? [] : [`--agent-floor=${options.floor}`]),
           ...(options.jobSsh == null ? [] : [`--job-ssh=${options.jobSsh}`]),
           ...(options.portBase == null
@@ -462,6 +476,8 @@ export async function cluster(
       return client(
         [
           "run",
+          "--class",
+          "fast",
           "--env",
           `NATIVIUM_SCHEDULER_TEST_RUN=${marker(root)}`,
           ...args,
@@ -520,7 +536,13 @@ export async function order(plant: string): Promise<string> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { slots: 1 });
   const file = path.join(scheduler.root, "order");
-  const blocker = scheduler.run(["--", "sh", "-c", "echo started; sleep 1"]);
+  const release = path.join(scheduler.root, "release");
+  const blocker = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    `echo started; while [ ! -e ${release} ]; do sleep 0.1; done`,
+  ]);
   await didHappen(() => blocker.output().includes("started\n"), 10_000);
   const background = scheduler.run([
     "--class",
@@ -535,6 +557,11 @@ export async function order(plant: string): Promise<string> {
     ["--class", "gate", "--", "sh", "-c", `echo gate >> ${file}`],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
+  await didHappen(
+    () => scheduler.status().split(" queued ").length > 2,
+    SUBMIT_WAIT,
+  );
+  writeFileSync(release, "");
   await Promise.all([blocker.done, background.done, gate.done]);
   scheduler.stop();
   return readFileSync(file, "utf8");

@@ -39,6 +39,7 @@ import {
   CLIENT_TTL,
   HEARTBEAT,
   heavyCapacity,
+  INFRASTRUCTURE,
   isPlanted,
   OUTAGE,
   quote,
@@ -202,7 +203,11 @@ const machine: { toolchain: Record<string, string> } = { toolchain: {} };
 const run = promisify(execFile);
 const PROBES = {
   node: "node --version",
-  rust: "rustc --version",
+  rust: `{ rustup toolchain list 2>/dev/null | awk '{ sub(/-.*/, "", $1); print $1 }'; rustc --version 2>/dev/null | awk '{ print $2 }'; } | sort -u | tr '
+' ' '`,
+  updates: `if command -v softwareupdate >/dev/null; then softwareupdate --schedule 2>/dev/null | tr '
+' ' '; else for unit in dnf-automatic.timer dnf5-automatic.timer unattended-upgrades.service; do echo "$unit $(systemctl is-enabled $unit 2>/dev/null || echo absent)"; done | tr '
+' ' '; fi`,
   xcode: String.raw`xcodebuild -version 2>/dev/null | head -2 | tr '\n' ' '`,
   runtimes: String.raw`xcrun simctl list runtimes 2>/dev/null | awk '/^iOS/ { print $2 }' | tr '\n' ' '`,
 };
@@ -543,6 +548,7 @@ function start(job: Dispatched): void {
   const budget = isPlanted("granted-cap")
     ? job.memory
     : Math.max(job.memory, job.declared);
+  const services = isPlanted("late-services") ? null : serviceIds();
   const local: Local = {
     id: job.id,
     attempt: job.attempt,
@@ -569,7 +575,7 @@ function start(job: Dispatched): void {
     ports,
     recovered: 0,
     commit: job.commit,
-    services: serviceIds(),
+    services: services ?? laterServiceIds(),
   };
   writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
   locals.set(key, local);
@@ -587,6 +593,11 @@ const heldUntil = new Map<string, number>();
 
 function unknown(): string | null {
   return isPlanted("probe-as-stopped") ? "" : null;
+}
+
+function laterServiceIds(): Record<string, string | null> {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+  return serviceIds();
 }
 
 function serviceIds(): Record<string, string | null> {
@@ -1036,7 +1047,7 @@ function hasEnded(local: Local): boolean {
   local.cpu = ownCpu(local) + usedCpu(deviceCpu.get(local));
   local.load = isPlanted("no-end-load") ? null : (os.loadavg()[0] ?? null);
   if (local.isTimedOut) {
-    local.exit = 124;
+    local.exit = isPlanted("limit-exit") ? 124 : INFRASTRUCTURE;
     return true;
   }
   if (existsSync(exitFile)) {
@@ -1186,9 +1197,10 @@ function enforceLimit(local: Local): void {
     Date.now() - local.started <= seconds(local.limit)
   )
     return;
+  const steps = runningSteps(local);
   append(
     local,
-    `\nscheduler: timed out after ${local.limit} s, the ${local.label} class's run limit; stopping job ${local.id}\n`,
+    `\nscheduler: job ${local.id} on ${host} timed out after ${local.limit} s, the ${local.label} class's run limit, ${steps.length > 0 ? `in ${steps.join(", ")}` : "in no step it reported"}; stopping it as an infrastructure failure\n`,
   );
   local.isTimedOut = true;
   stop(local);
@@ -1535,6 +1547,18 @@ async function upload(local: Local): Promise<void> {
     void measureCheckout(local);
     forget(local);
   }
+}
+
+function runningSteps(local: Local): Array<string> {
+  const file = path.join(local.dir, "report");
+  if (!existsSync(file) || isPlanted("no-step")) return [];
+  const running = new Set<string>();
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    const [key, value = ""] = line.trim().split("=", 2);
+    if (key === "step") running.add(value);
+    else if (key === "done") running.delete(value);
+  }
+  return [...running];
 }
 
 function usedWorkers(local: Local): number | null {

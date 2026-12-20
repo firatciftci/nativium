@@ -37,7 +37,14 @@ async function limited(
 ): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
-  const run = scheduler.run(["--limit", "20", "--", "sleep", "30"]);
+  const run = scheduler.run([
+    "--limit",
+    "20",
+    "--",
+    "sh",
+    "-c",
+    'echo step=build >> "$NATIVIUM_JOB_REPORT"; echo done=build >> "$NATIVIUM_JOB_REPORT"; echo step=hung >> "$NATIVIUM_JOB_REPORT"; sleep 30',
+  ]);
   const exit = await within(run.done, 5000);
   run.child.kill("SIGKILL");
   scheduler.stop();
@@ -136,14 +143,22 @@ describe("the scheduler", () => {
     expect(planted.exit, planted.output).toBeNull();
   });
 
-  it("stops a job past its class's run limit and reports it as timed out, and the control without the limit lets it run on", async ({
+  it("stops a job past its class's run limit as an infrastructure failure naming the job, its host, and the step it reported running, and the controls without the limit, with exit 124, and without steps each show their fault", async ({
     expect,
   }) => {
-    const kept = await limited("");
-    expect(kept.exit, kept.output).toBe(124);
-    expect(kept.output).toContain("timed out after 20 s");
-    const planted = await limited("run-limit");
-    expect(planted.exit, planted.output).toBeNull();
+    const [kept, unlimited, timedOut, stepless] = await Promise.all([
+      limited(""),
+      limited("run-limit"),
+      limited("limit-exit"),
+      limited("no-step"),
+    ]);
+    expect(kept.exit, kept.output).toBe(75);
+    expect(kept.output).toMatch(
+      /scheduler: job \d+ on w1-host timed out after 20 s, the fast class's run limit, in hung; stopping it as an infrastructure failure/,
+    );
+    expect(unlimited.exit, unlimited.output).toBeNull();
+    expect(timedOut.exit, timedOut.output).toBe(124);
+    expect(stepless.output).toContain("in no step it reported");
   });
 
   it("gives a run in a checkout with no build stamp a cold run limit once, then the class's limit, and the control without the cold limit stops the cold run", async ({
@@ -153,8 +168,8 @@ describe("the scheduler", () => {
       coldRuns(""),
       coldRuns("no-cold-limit"),
     ]);
-    expect(kept).toEqual(["0 built", "124 stopped"]);
-    expect(planted[0]).toBe("124 stopped");
+    expect(kept).toEqual(["0 built", "75 stopped"]);
+    expect(planted[0]).toBe("75 stopped");
   });
 
   it("doesn't count time a deploy's drain holds admission toward a queued job's wait bound, so a job queued through a drain longer than its bound starts once the drain ends, and the control that counts it fails the job", async ({
