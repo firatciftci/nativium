@@ -30,6 +30,15 @@ export function cappedKill(
   );
 }
 
+export function capWarning(
+  id: number,
+  used: number,
+  memory: number,
+  slice: string,
+): string {
+  return `\nscheduler: problem: job ${id} passed its memory cap: ${used} MB, over its ${capOf(memory)} MB cap (${CAP} × budget ${memory} MB); ${slice} holds the host, so it runs on, and its peak raises its label's next grant\n`;
+}
+
 export function classifyKill({
   id,
   host,
@@ -60,7 +69,11 @@ export function classifyKill({
       `systemd-oomd killed job ${id} on ${host} under host-wide memory pressure, below its cap: peak ${peak} MB of its ${memory} MB budget (cap ${capOf(memory)} MB); the pressure came from the host, so rerun it once the host is quieter`,
       false,
     );
-  if (slice !== "" && peak < capOf(memory) && !isPlanted("slice-as-cap")) {
+  if (
+    slice !== "" &&
+    !isPlanted("slice-as-cap") &&
+    (peak < capOf(memory) || !isPlanted("slice-job-cap"))
+  ) {
     const isOver = peak > memory;
     return killed(
       `the kernel killed job ${id} on ${host} when the jobs there together reached ${slice}'s memory limit: peak ${peak} MB, ${isOver ? "over" : "within"} its ${memory} MB budget (cap ${capOf(memory)} MB); ${isOver ? "its label's next grant is above that peak, so rerun it" : "another job's overshoot filled the slice, so rerun it"}`,

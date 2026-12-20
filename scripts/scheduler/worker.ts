@@ -34,7 +34,7 @@ import {
   phoneCheck,
   verify,
 } from "./devices.ts";
-import { capOf, cappedKill, classifyKill } from "./kills.ts";
+import { capOf, cappedKill, capWarning, classifyKill } from "./kills.ts";
 import {
   call,
   CLIENT_TTL,
@@ -72,6 +72,7 @@ type Local = {
   memory: number;
   overSince: number | null;
   capped: boolean;
+  warned: boolean;
   killed: boolean;
   cpu: number;
   load: number | null;
@@ -438,7 +439,9 @@ function launch(dir: string, unit: string, memory: number): number {
           ),
         ];
     const cap =
-      memory > 0 && !isPlanted("no-memory-cap")
+      memory > 0 &&
+      !isPlanted("no-memory-cap") &&
+      (jobsSlice === "" || isPlanted("slice-job-cap"))
         ? [
             `--property=MemoryMax=${capOf(memory)}M`,
             "--property=MemorySwapMax=0",
@@ -573,6 +576,7 @@ function start(job: Dispatched): void {
     memory: budget,
     overSince: null,
     capped: false,
+    warned: false,
     killed: false,
     cpu: 0,
     load: null,
@@ -969,6 +973,21 @@ function enforceCap(local: Local, used: number): void {
   stop(local);
 }
 
+function warnCap(local: Local, used: number): void {
+  if (
+    jobsSlice === "" ||
+    local.warned ||
+    local.memory <= 0 ||
+    used <= capOf(local.memory)
+  )
+    return;
+  local.warned = true;
+  append(
+    local,
+    capWarning(local.id, Math.round(used), local.memory, jobsSlice),
+  );
+}
+
 const unitCpu = new Map<Local, number>();
 
 function sampleUnits(): void {
@@ -977,6 +996,7 @@ function sampleUnits(): void {
     if (group == null || local.exit != null) continue;
     const used = unitMemory(local.unit) + (deviceUse.get(local) ?? 0);
     local.peak = Math.max(local.peak, Math.round(used));
+    warnCap(local, used);
     try {
       const usage = /^usage_usec (\d+)$/m.exec(
         readFileSync(path.join("/sys/fs/cgroup", group, "cpu.stat"), "utf8"),
@@ -1163,6 +1183,7 @@ function restore(): void {
         memory: local.memory ?? 0,
         overSince: null,
         capped: false,
+        warned: false,
         killed: false,
         cpu: local.cpu ?? 0,
         load: local.load ?? null,

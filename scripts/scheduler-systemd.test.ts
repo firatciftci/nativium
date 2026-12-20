@@ -87,6 +87,34 @@ async function overshootingPair(
   };
 }
 
+async function pastCap(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant, { scale: 1 });
+  const slice = `nativium-test${randomBytes(4).toString("hex")}.slice`;
+  onTestFinished(() => {
+    spawnSync("systemctl", ["--user", "stop", slice]);
+    spawnSync("systemctl", ["--user", "revert", slice]);
+  });
+  await scheduler.worker("w1", {
+    supervisor: "systemd",
+    memory: 8000,
+    slice,
+    jobsMemory: 2000,
+  });
+  const run = scheduler.run([
+    "--mem",
+    "200",
+    "--",
+    process.execPath,
+    "-e",
+    "const held = Buffer.alloc(450e6, 1); setTimeout(() => held.length, 4000);",
+  ]);
+  const exit = await within(run.done, 60_000);
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
 function cgroupMemoryOf(plant: string, group: string): number {
   const code = `const { cgroupMemory } = await import(${JSON.stringify(path.join(process.cwd(), "scripts", "scheduler", "cgroups.ts"))}); process.stdout.write(String(cgroupMemory(${JSON.stringify(group)})));`;
   return Number(
@@ -134,6 +162,25 @@ describe("the scheduler", () => {
       expect(planted.exits, planted.output).toEqual([0, 0]);
     },
     120_000,
+  );
+
+  it.runIf(hasSystemd)(
+    "lets a job inside the jobs slice run past its 1.5 times budget cap with a problem line, since the slice holds the host, and the control that keeps the per-job cap there kills it as infrastructure",
+    async ({ expect }) => {
+      const [kept, planted] = await Promise.all([
+        pastCap(""),
+        pastCap("slice-job-cap"),
+      ]);
+      expect(kept.exit, kept.output).toBe(0);
+      expect(kept.output).toMatch(
+        /scheduler: problem: job \d+ passed its memory cap: \d+ MB, over its 300 MB cap \(1\.5 × budget 200 MB\); nativium-test[0-9a-f]+\.slice holds the host, so it runs on/,
+      );
+      expect(planted.exit, planted.output).toBe(75);
+      expect(planted.output).toMatch(
+        /scheduler: infrastructure failure: job \d+ exceeded its memory cap: peak \d+ MB, cap 300 MB/,
+      );
+    },
+    90_000,
   );
 
   it.runIf(hasSystemd)(
