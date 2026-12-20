@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { expect, inject, it } from "vitest";
+import { afterAll, beforeAll, expect, inject, it } from "vitest";
 import { releaseCopy } from "./frameworks/release.ts";
 
 const counter = fileURLToPath(
@@ -38,6 +38,18 @@ async function settled(read: () => Promise<unknown>): Promise<Array<unknown>> {
   return state;
 }
 
+const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
+const built = { bundle: "" };
+
+beforeAll(async () => {
+  built.bundle = await releaseCopy(counter, out);
+  appendFileSync(path.join(built.bundle, "main.js"), `\n${SOURCE}`);
+}, 300_000);
+
+afterAll(() => {
+  rmSync(out, { recursive: true, force: true });
+});
+
 it("restores the URL, session storage, and scroll position after the system discards the app", async () => {
   const browser = await chromium.connect(inject("chromium"));
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -54,9 +66,7 @@ it("restores the URL, session storage, and scroll position after the system disc
   await browser.close();
   expect(reloaded).toEqual([false, "/notes?page=2", "kept", "reload", 700]);
 
-  const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
-  const bundle = await releaseCopy(counter, out);
-  appendFileSync(path.join(bundle, "main.js"), `\n${SOURCE}`);
+  const { bundle } = built;
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     const file = path.join(bundle, url.pathname);
@@ -84,6 +94,5 @@ it("restores the URL, session storage, and scroll position after the system disc
   } finally {
     host.close();
     server.close();
-    rmSync(out, { recursive: true, force: true });
   }
 }, 30_000);
