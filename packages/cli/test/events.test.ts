@@ -37,11 +37,14 @@ const url = server.resolvedUrls?.local[0] ?? "";
 const forget = recordServer(root, url);
 const controller = await Controller.connect(url);
 const events: Array<DevEvent> = [];
+const thrown = Promise.withResolvers<void>();
 controller.subscribe((event) => {
   events.push(event);
+  if (isUncaught(event)) thrown.resolve();
 });
 const device = new HeadlessHost(url, { name: "phone" });
 await device.start();
+await thrown.promise;
 
 afterAll(async () => {
   device.close();
@@ -55,12 +58,11 @@ function seen(type: DevEvent["type"]): Array<DevEvent> {
   return events.filter((event) => event.type === type);
 }
 
-function uncaught(): DevEvent | undefined {
-  return seen("log").find(
-    (event) =>
-      event.type === "log" &&
-      event.level === "error" &&
-      event.text.includes("Uncaught Error: boom!"),
+function isUncaught(event: DevEvent): boolean {
+  return (
+    event.type === "log" &&
+    event.level === "error" &&
+    event.text.includes("Uncaught Error: boom!")
   );
 }
 
@@ -68,7 +70,7 @@ it("streams device connections, errors, and hot updates to subscribers", async (
   await expect
     .poll(() => seen("connect").map((event) => event.device.name))
     .toEqual(["phone"]);
-  await expect.poll(uncaught, { timeout: 15_000 }).toBeDefined();
+  expect(events.some((event) => isUncaught(event))).toBe(true);
   const file = `${root}/fail.ts`;
   writeFileSync(file, readFileSync(file, "utf8").replace('"!"', '"?"'));
   await expect
