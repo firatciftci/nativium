@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -16,7 +16,7 @@ export const GLOBAL = [
   "tsconfig.json",
 ];
 
-const PACKAGED = [
+export const PACKAGED = [
   "apps",
   "crates",
   "frameworks",
@@ -29,6 +29,7 @@ const PACKAGED = [
 function packaged(): Record<string, Array<string>> {
   const found: Record<string, Array<string>> = {};
   for (const folder of PACKAGED) {
+    if (!existsSync(path.join(root, folder))) continue;
     const entries = readdirSync(path.join(root, folder), {
       withFileTypes: true,
     });

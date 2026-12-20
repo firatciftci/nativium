@@ -15,6 +15,7 @@
     "dev-app:android": "node scripts/binding.ts && node scripts/heavy.ts node scripts/build-dev-android.ts",
     "compile-hosts": "node scripts/infra-exit.ts --writes \"${CARGO_TARGET_DIR:-target}\" -- node scripts/binding.ts && node scripts/infra-exit.ts --writes .nativium --writes ~/Library/Developer/Xcode/DerivedData --writes ~/.gradle -- node scripts/heavy.ts node scripts/compile-hosts.ts",
     "infra-exit:control": "node scripts/heavy.ts node scripts/infra-exit-control.ts",
+    "compile-hosts:control": "node scripts/heavy.ts node scripts/compile-hosts-control.ts",
     "push:check": "node tools/push-check/check.ts",
     "store:check": "node tools/store-check/check.ts",
     "dev:check": "node tools/dev-check/check.ts",

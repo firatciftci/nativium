@@ -245,29 +245,31 @@ export function openStore(
     find(file: string): {
       hit?: Stored;
       ms?: number | undefined;
-      why?: string | undefined;
+      misses: Array<Array<string>>;
     } {
       let ms: number | undefined;
-      let why: string | undefined;
+      const misses: Array<Array<string>> = [];
       for (const { name } of entries(file)) {
         const stored = read(file, name);
         if (stored == null) continue;
         ms ??= stored.ms;
-        why ??= Object.entries(stored.prints ?? {}).find(
-          ([key, value]) => fingerprint(key) !== value,
-        )?.[0];
         if (
-          !isComplete(file, stored.keys) ||
-          `${combined(file, stored.keys)}.json` !== name
-        )
-          continue;
-        const now = new Date();
-        try {
-          utimesSync(path.join(folderOf(directory, file), name), now, now);
-        } catch {}
-        return { hit: stored, ms: stored.ms };
+          isComplete(file, stored.keys) &&
+          `${combined(file, stored.keys)}.json` === name
+        ) {
+          const now = new Date();
+          try {
+            utimesSync(path.join(folderOf(directory, file), name), now, now);
+          } catch {}
+          return { hit: stored, ms: stored.ms, misses };
+        }
+        misses.push(
+          Object.entries(stored.prints ?? {})
+            .filter(([key, value]) => fingerprint(key) !== value)
+            .map(([key]) => key),
+        );
       }
-      return { ms, why };
+      return { ms, misses };
     },
     record(file: string, keys: Array<string>, ms: number): boolean {
       if (!isComplete(file, keys)) return false;

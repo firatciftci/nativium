@@ -5,13 +5,14 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { describe, expect, it } from "vitest";
-import { pickAudits } from "./test-schedule.ts";
+import { pickAudits, reasonsOf } from "./test-schedule.ts";
 import { digest, fingerprints, openStore } from "./test-store.ts";
 
 const FILE = "test/a.test.ts";
@@ -102,21 +103,61 @@ describe("the shared test result store", () => {
     [
       "a module's source",
       { "src/module.ts": "export const a = 2;" },
-      "read:src/module.ts",
+      ["read:src/module.ts"],
     ],
-    ["a file the test read", { "fixtures/one.txt": "uno" }, "tree:fixtures"],
+    ["a file the test read", { "fixtures/one.txt": "uno" }, ["tree:fixtures"]],
     [
       "a file added to a folder the test listed",
       { "fixtures/two.txt": "two" },
-      "read:fixtures",
+      ["read:fixtures", "tree:fixtures"],
     ],
-    ["the lockfile", { "pnpm-lock.yaml": "lock 2" }, "read:pnpm-lock.yaml"],
-  ])("reruns a test when %s changes, and names the key", (_, change, why) => {
+    ["the lockfile", { "pnpm-lock.yaml": "lock 2" }, ["read:pnpm-lock.yaml"]],
+  ])(
+    "reruns a test when %s changes, and names every key that differs",
+    (_, change, why) => {
+      const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+      storeFor(checkout(BASE), store).record(FILE, KEYS, 1);
+      const found = storeFor(checkout({ ...BASE, ...change }), store).find(
+        FILE,
+      );
+      expect(found.hit).toBeUndefined();
+      expect(reasonsOf(found.misses, found.ms)).toEqual(why);
+    },
+  );
+
+  it("names the inputs that differ from the result closest to this tree, not the newest result's first difference", () => {
     const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
-    storeFor(checkout(BASE), store).record(FILE, KEYS, 1);
-    const found = storeFor(checkout({ ...BASE, ...change }), store).find(FILE);
+    const tree = {
+      ...BASE,
+      "package.json": "{}",
+      "src/renderer.ts": "export const r = 1;",
+    };
+    const keys = [...KEYS, "read:package.json", "read:src/renderer.ts"];
+    storeFor(checkout(tree), store).record(FILE, keys, 1);
+    const folder = path.join(store, "v4", digest(FILE));
+    const [closest = ""] = readdirSync(folder);
+    const past = new Date(Date.now() - 3_600_000);
+    utimesSync(path.join(folder, closest), past, past);
+    storeFor(
+      checkout({
+        ...tree,
+        "package.json": '{"name":"other"}',
+        "src/module.ts": "export const a = 3;",
+      }),
+      store,
+    ).record(FILE, keys, 1);
+    const found = storeFor(
+      checkout({ ...tree, "src/renderer.ts": "export const r = 2;" }),
+      store,
+    ).find(FILE);
     expect(found.hit).toBeUndefined();
-    expect(found.why).toBe(why);
+    expect(found.misses).toEqual([
+      ["read:package.json", "read:src/module.ts", "read:src/renderer.ts"],
+      ["read:src/renderer.ts"],
+    ]);
+    expect(reasonsOf(found.misses, found.ms)).toEqual(["read:src/renderer.ts"]);
+    expect(reasonsOf([], undefined)).toEqual(["no result yet"]);
+    expect(reasonsOf([[]], 5)).toEqual(["no recorded fingerprints"]);
   });
 
   it("reruns a test when a file it read stops existing", () => {

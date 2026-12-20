@@ -269,6 +269,18 @@ export function report({
   return `${lines.join("\n")}\n`;
 }
 
+export function reasonsOf(
+  misses: Array<Array<string>>,
+  ms: number | undefined,
+): Array<string> {
+  let closest: Array<string> | undefined;
+  for (const keys of misses)
+    if (keys.length > 0 && (closest == null || keys.length < closest.length))
+      closest = keys;
+  if (closest != null) return closest;
+  return [ms == null ? "no result yet" : "no recorded fingerprints"];
+}
+
 export function planLine(expected: Array<number>): string {
   return `test cache plan: ${JSON.stringify(expected)}\n`;
 }

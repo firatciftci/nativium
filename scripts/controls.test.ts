@@ -23,6 +23,7 @@ import {
   CARGO_TEST,
   CHECK,
   CLIPPY,
+  COVERAGE,
   cryptoHeader,
   ENTRY_POINTS,
   EXCLUSIONS,
@@ -57,6 +58,7 @@ const steps = {
   CARGO_TEST: weakened("CARGO_TEST", CARGO_TEST),
   CHECK: weakened("CHECK", CHECK),
   CLIPPY: weakened("CLIPPY", CLIPPY),
+  COVERAGE: weakened("COVERAGE", COVERAGE),
   ENTRY_POINTS: weakened("ENTRY_POINTS", ENTRY_POINTS),
   EXCLUSIONS: weakened("EXCLUSIONS", EXCLUSIONS),
   GL_GLUE: weakened("GL_GLUE", GL_GLUE),
@@ -105,7 +107,14 @@ function step(
     cwd: root,
     encoding: "utf8",
     timeout: 300_000,
-    env: { ...process.env, ...env },
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => name !== "NATIVIUM_FAST_PART",
+        ),
+      ),
+      ...env,
+    },
   });
   return { status, output: `${stdout}${stderr}` };
 }
@@ -115,7 +124,7 @@ function project(files: Record<string, string>): string {
   made.push(root);
   mkdirSync(path.join(root, "scripts"));
   mkdirSync(path.join(root, "tools"));
-  for (const script of ["exclusions.ts", "entry-points.ts"])
+  for (const script of ["exclusions.ts", "entry-points.ts", "tracks.ts"])
     copyFileSync(
       path.join(repo, "scripts", script),
       path.join(root, "scripts", script),
@@ -194,6 +203,131 @@ control(
     );
     expect(listed.status, listed.output).toBe(0);
     expect(listed.output).toContain("oracle unstable: planted case");
+  },
+);
+
+const COPIED = [
+  "scripts/areas.ts",
+  "scripts/coverage.ts",
+  "scripts/entry-points.ts",
+  "scripts/exclusions.ts",
+  "scripts/tracks.ts",
+];
+
+function covered(files: Record<string, string>): string {
+  return project({
+    "package.json": JSON.stringify({ type: "module", imports: {} }),
+    ...Object.fromEntries(
+      ["areas.ts", "coverage.ts"].map((script) => [
+        `scripts/${script}`,
+        readFileSync(path.join(repo, "scripts", script), "utf8"),
+      ]),
+    ),
+    "Cargo.toml": '[workspace]\nresolver = "3"\nmembers = ["crates/one"]\n',
+    "rust-toolchain.toml": readFileSync(
+      path.join(repo, "rust-toolchain.toml"),
+      "utf8",
+    ),
+    "crates/one/Cargo.toml":
+      '[package]\nname = "one"\nversion = "0.0.0"\nedition = "2024"\n',
+    "crates/one/src/lib.rs": "pub fn one() -> i32 {\n    1\n}\n",
+    "packages/a/src/used.ts": "export const used = 1;\n",
+    ".nativium/test-cache/reads.json": JSON.stringify({
+      "packages/a/test/used.test.ts": ["packages/a/src/used.ts", ...COPIED],
+    }),
+    "tools/coverage-gaps.yaml": "[]\n",
+    ...files,
+  });
+}
+
+const PLANTED_SOURCE = { "packages/b/src/planted.ts": "export {};\n" };
+const PLANTED_GAP =
+  "- area: packages/b\n  track: speed\n  item: val-s4-map\n  reason: Planted.\n";
+
+control(
+  ["COVERAGE"],
+  "coverage fails naming a new source area no check exercises, passes once a gap owns it, and fails on a stale gap",
+  () => {
+    const planted = step(covered(PLANTED_SOURCE), steps.COVERAGE);
+    expect(planted.status, planted.output).toBe(1);
+    expect(planted.output).toContain(
+      "packages/b: no check exercises any of its source files",
+    );
+    expect(planted.output).not.toContain("packages/a:");
+    expect(planted.output).not.toContain("crates/one:");
+    const owned = covered({
+      ...PLANTED_SOURCE,
+      "tools/coverage-gaps.yaml": PLANTED_GAP,
+    });
+    const first = step(owned, steps.COVERAGE);
+    expect(first.status, first.output).toBe(1);
+    expect(first.output).toContain("tools/coverage.json changed");
+    const second = step(owned, steps.COVERAGE);
+    expect(second.status, second.output).toBe(0);
+    const map = path.join(owned, "tools/coverage.json");
+    const written = JSON.parse(readFileSync(map, "utf8")) as unknown;
+    expect(written).toEqual({
+      "crates/one": ["cargo"],
+      "packages/a": ["headless"],
+      "packages/b": ["gap speed val-s4-map"],
+      scripts: ["headless"],
+    });
+    writeFileSync(map, `${JSON.stringify(written)}\n`);
+    const formatted = step(owned, steps.COVERAGE);
+    expect(formatted.status, formatted.output).toBe(0);
+    const stale = step(
+      covered({ "tools/coverage-gaps.yaml": PLANTED_GAP }),
+      steps.COVERAGE,
+    );
+    expect(stale.status, stale.output).toBe(1);
+    expect(stale.output).toContain("the gap for packages/b is stale");
+  },
+);
+
+control(
+  ["COVERAGE"],
+  "coverage in a fast part fails without the test cache's reads, and the parts' lines together cover what either part read",
+  () => {
+    const part = { NATIVIUM_FAST_PART: "linux" };
+    const missing = step(
+      covered({ ".nativium/test-cache/reads.json": "" }),
+      steps.COVERAGE,
+      part,
+    );
+    expect(missing.status, missing.output).not.toBe(0);
+    const root = covered({
+      ...PLANTED_SOURCE,
+      ".nativium/test-cache/reads.json": JSON.stringify({
+        "packages/a/test/planted.test.ts": [
+          ...COPIED,
+          "packages/a/src/used.ts",
+          "packages/b/src/planted.ts",
+          "crates/one/npm/x.node",
+        ],
+      }),
+    });
+    const line = step(root, steps.COVERAGE, part);
+    expect(line.status, line.output).toBe(0);
+    const summary = steps.COVERAGE.summary?.(line.output) ?? "";
+    expect(summary).toMatch(/^coverage [\da-f]{24} \S+ \S*$/);
+    const other = path.join(root, "other.log");
+    writeFileSync(other, summary.replace(/ \S+ (\S*)$/, " AAA= $1"));
+    const mine = path.join(root, "mine.log");
+    writeFileSync(mine, `ok coverage 0.4 s: ${summary}\n`);
+    const merged = step(root, {
+      ...steps.COVERAGE,
+      args: [...steps.COVERAGE.args, mine, other],
+    });
+    expect(merged.output).not.toContain("no check exercises");
+    expect(merged.output).toContain("tools/coverage.json changed");
+    expect(
+      JSON.parse(readFileSync(path.join(root, "tools/coverage.json"), "utf8")),
+    ).toEqual({
+      "crates/one": ["cargo", "headless"],
+      "packages/a": ["headless"],
+      "packages/b": ["headless"],
+      scripts: ["headless"],
+    });
   },
 );
 

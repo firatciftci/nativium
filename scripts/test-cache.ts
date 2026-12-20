@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,6 +32,7 @@ import {
   auditsOf,
   isInPart,
   planLine,
+  reasonsOf,
   recordUpkeep,
   report,
   unrunOf,
@@ -213,6 +215,9 @@ function inputsOf(
 
 rmSync(traces, { recursive: true, force: true });
 mkdirSync(traces, { recursive: true });
+rmSync(path.join(root, ".nativium", "test-cache", "reads.json"), {
+  force: true,
+});
 const pnpmBin =
   process.env.npm_execpath == null
     ? undefined
@@ -264,19 +269,22 @@ if (unselected.length > 0) {
   process.exit(1);
 }
 const hits = new Map<string, number>();
+const reads = new Map<string, Array<string>>();
+const readsOf = (keys: Array<string>) =>
+  keys.filter((key) => key.startsWith("read:")).map((key) => key.slice(5));
 const expected = new Map<string, number>();
 const reasons = new Map<string, number>();
 for (const specification of specifications) {
   const file = fileOf(specification);
-  const { hit, ms, why } = store.find(file);
+  const { hit, ms, misses } = store.find(file);
   if (hit != null) {
     hits.set(file, hit.ms);
+    reads.set(file, readsOf(hit.keys));
     continue;
   }
   expected.set(file, wall(storeRoot, file) ?? ms ?? 5000);
-  const reason =
-    why ?? (ms == null ? "no result yet" : "no recorded fingerprints");
-  reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  for (const reason of reasonsOf(misses, ms))
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
 }
 if (isPlan) {
   process.stdout.write(planLine([...expected.values()]));
@@ -390,7 +398,9 @@ try {
         modules == null
           ? undefined
           : inputsOf(modules, traced.get(file) ?? [], isOutput);
-      if (keys != null && store.record(file, [...global, ...keys], ms)) count++;
+      if (keys == null) continue;
+      reads.set(file, readsOf([...global, ...keys]));
+      if (store.record(file, [...global, ...keys], ms)) count++;
     }
   }
   disagreements = recordUpkeep({
@@ -420,6 +430,11 @@ process.stdout.write(
     part,
   }),
 );
+if (process.argv.length === 2)
+  writeFileSync(
+    path.join(root, ".nativium", "test-cache", "reads.json"),
+    JSON.stringify(Object.fromEntries(reads)),
+  );
 for (const error of result.unhandledErrors)
   full.path ??= fullPathIn(
     error instanceof Error

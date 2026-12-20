@@ -72,6 +72,13 @@ export const VITEST: Step = {
   summary: vitestSummary,
 };
 
+export const COVERAGE: Step = {
+  name: "coverage",
+  command: "node",
+  args: ["scripts/coverage.ts"],
+  summary: (output) => output.trim(),
+};
+
 export function header(output: string): Step {
   return {
     name: "header",

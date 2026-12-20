@@ -10,6 +10,7 @@ import {
   CARGO_TEST,
   CHECK,
   CLIPPY,
+  COVERAGE,
   cryptoHeader,
   ENTRY_POINTS,
   EXCLUSIONS,
@@ -170,7 +171,7 @@ const results = hasToolchain
         ]);
         const done = await Promise.all([
           isReady && (isMacPart || didPass(CHECK)),
-          isReady && didPass(VITEST),
+          isReady && didPassInOrder([VITEST, COVERAGE]),
           isMacPart || didPassInOrder([CLIPPY, CARGO_TEST]),
         ]);
         return done.every(Boolean);

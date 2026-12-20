@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { parse } from "yaml";
+import { TRACKS } from "./tracks.ts";
 
 const KINDS = [
   "skip",
@@ -31,28 +32,6 @@ type Found = { file: string; line: number; context: string; kind: Kind };
 
 const root = path.resolve(import.meta.dirname, "..");
 const LIST = path.join(root, "tools/exclusions.yaml");
-const TRACKS = new Set([
-  "a11y",
-  "corpus",
-  "css",
-  "devx",
-  "docs",
-  "frameworks",
-  "gpu",
-  "hermes",
-  "intl",
-  "media",
-  "native",
-  "perf",
-  "platform",
-  "release",
-  "scheduler",
-  "speed",
-  "ui",
-  "wasm",
-  "webapi",
-  "webrtc",
-]);
 const TEST_FILE =
   /^(?:packages\/[^/]+\/test\/|tools\/[^/]+\/(?:test|src)\/|apps\/[^/]+\/src\/.*\.test\.|frameworks\/[^/]+\/.*\.test\.|scripts\/).*\.(?:[cm]?[jt]sx?|svelte)$/;
 const RUST_FILE = /^crates\/.*\.rs$/;

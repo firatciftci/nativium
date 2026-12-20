@@ -1,0 +1,36 @@
+- area: apps/corpus
+  track: corpus
+  item: s4-gap-corpus-app
+  reason: no headless test, oracle fixture, compile-hosts source, or device suite reads its sources
+- area: apps/examples
+  track: docs
+  item: s4-gap-examples-app
+  reason: no headless test, oracle fixture, compile-hosts source, or device suite reads its sources
+- area: documentation
+  track: docs
+  item: s4-gap-documentation
+  reason: no headless test, oracle fixture, compile-hosts source, or device suite reads its sources
+- area: frameworks/nuxt
+  track: frameworks
+  item: s4-gap-nuxt-app
+  reason: no headless test, oracle fixture, compile-hosts source, or device suite reads its sources
+- area: tools/long-tasks
+  track: perf
+  item: s4-gap-long-tasks
+  reason: no headless test, oracle fixture, compile-hosts source, or device suite reads its sources
+- area: tools/route-transition
+  track: perf
+  item: s4-gap-route-transition
+  reason: no headless test, oracle fixture, compile-hosts source, or device suite reads its sources
+- area: tools/store-check
+  track: native
+  item: s4-gap-store-check
+  reason: no headless test, oracle fixture, compile-hosts source, or device suite reads its sources
+- area: tools/system-taps
+  track: devx
+  item: s4-gap-system-taps
+  reason: no headless test, oracle fixture, compile-hosts source, or device suite reads its sources
+- area: tools/twins
+  track: perf
+  item: s4-gap-twins
+  reason: the native twins build only for a performance comparison, which runs when a rung raises one
