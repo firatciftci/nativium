@@ -1,3 +1,5 @@
+import { chmodSync, mkdtempSync, readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
@@ -49,7 +51,53 @@ async function doesTreeOutliveLostCoordinator(plant: string): Promise<boolean> {
   return !isGone;
 }
 
+async function reopenedOnItsPort(
+  plant: string,
+): Promise<{ standby: string; exit: number | null; log: string }> {
+  const state = mkdtempSync(path.join(os.tmpdir(), "scheduler-standby-"));
+  chmodSync(state, 0o555);
+  const scheduler = await cluster(plant, { state: path.join(state, "state") });
+  const standby = scheduler.status.bind(scheduler);
+  let refused = "";
+  try {
+    refused = standby();
+  } catch (error) {
+    refused = String(error);
+  }
+  chmodSync(state, 0o755);
+  const log = (): string =>
+    readFileSync(path.join(scheduler.root, "coordinator.log"), "utf8");
+  await didHappen(
+    () => log().includes("its ledger opened") || log().includes("EADDRINUSE"),
+    10_000,
+  );
+  try {
+    await scheduler.worker("w1");
+  } catch {}
+  const run = scheduler.run(["--wait", "5", "--", "true"]);
+  const exit = await within(run.done, 10_000);
+  run.child.kill("SIGKILL");
+  scheduler.stop();
+  return { standby: refused, exit, log: log() };
+}
+
 describe("the scheduler", () => {
+  it("keeps the socket it answered on while its ledger couldn't open and serves on it once the ledger opens, so no other process can take the port in between, and the control that closes the standby socket first loses the port to a process that grabs it in the gap", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      reopenedOnItsPort("grab-port-in-gap"),
+      reopenedOnItsPort("grab-port-in-gap,standby-closes"),
+    ]);
+    expect(kept.standby).toMatch(/can't be written/);
+    expect(kept.log).toContain(
+      "its ledger opened, so it takes work on the socket it held",
+    );
+    expect(kept.exit).toBe(0);
+    expect(planted.log).toContain("EADDRINUSE");
+    expect(planted.exit).not.toBe(0);
+  }, 60_000);
+
   it("stops a job once its worker has lost the coordinator for longer than the job's client waits, and the control without that bound leaves it running", async ({
     expect,
   }) => {

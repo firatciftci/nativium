@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -220,29 +221,60 @@ function open(): Ledger {
   return opened;
 }
 
+const startup = { refusal: null as string | null, isServing: false };
+
+const server = createServer((request, response) => {
+  if (startup.isServing) {
+    void handle(request, response);
+    return;
+  }
+  response.writeHead(507, { "content-type": "application/json" });
+  response.end(
+    JSON.stringify({
+      error: startup.refusal ?? "the scheduler coordinator is starting",
+    }),
+  );
+});
+server.requestTimeout = 0;
+
+function listen(note: string): void {
+  server.listen(Number(values.port), values.host, () => {
+    const { port } = server.address() as AddressInfo;
+    console.warn(
+      `scheduler coordinator listening on ${values.host}:${port}${note}`,
+    );
+  });
+}
+
+function grabPort(): void {
+  if (!isPlanted("grab-port-in-gap")) return;
+  const grabber = createNetServer();
+  grabber.on("error", () => {});
+  grabber.listen(Number(values.port), values.host);
+}
+
+async function reopen(): Promise<Ledger> {
+  const opened = open();
+  if (isPlanted("standby-closes")) {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  grabPort();
+  return opened;
+}
+
 async function openOrWait(): Promise<Ledger> {
   try {
     return open();
   } catch (error) {
     if (isPlanted("ledger-crash")) throw error;
-    const message = diskFault(error);
-    console.warn(`scheduler: ${message}`);
-    const standby = createServer((_, response) => {
-      response.writeHead(507, { "content-type": "application/json" });
-      response.end(JSON.stringify({ error: message }));
-    });
-    standby.listen(Number(values.port), values.host, () => {
-      console.warn(
-        `scheduler coordinator listening on ${values.host}:${values.port}, refusing work until its ledger opens`,
-      );
-    });
+    startup.refusal = diskFault(error);
+    console.warn(`scheduler: ${startup.refusal}`);
+    listen(", refusing work until its ledger opens");
     for (;;) {
       await changeOrTimeout(seconds(5));
       try {
-        const opened = open();
-        standby.closeAllConnections();
-        await new Promise((resolve) => standby.close(resolve));
-        return opened;
+        return await reopen();
       } catch {}
     }
   }
@@ -1505,15 +1537,13 @@ async function handle(
   }
 }
 
-const server = createServer((request, response) => {
-  void handle(request, response);
-});
-server.requestTimeout = 0;
 tick();
-server.listen(Number(values.port), values.host, () => {
-  const { port } = server.address() as AddressInfo;
-  console.warn(`scheduler coordinator listening on ${values.host}:${port}`);
-});
+startup.isServing = true;
+if (server.listening)
+  console.warn(
+    `scheduler coordinator listening on ${values.host}:${values.port}: its ledger opened, so it takes work on the socket it held`,
+  );
+else listen("");
 setInterval(() => {
   try {
     timed("tick", tick);
