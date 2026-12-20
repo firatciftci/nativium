@@ -48,4 +48,7 @@ native.audioCall(oscillator, "connect", [destination, 0, 0]);
 native.audioCall(oscillator, "param:frequency", []);
 native.audioCall(oscillator, "start", [0]);
 native.audioCall(context, "resume", []);
+parentPort?.on("message", () => {
+  parentPort?.postMessage("alive");
+});
 parentPort?.postMessage("ready");

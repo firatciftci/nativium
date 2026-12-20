@@ -51,11 +51,22 @@ describe.runIf(webrtc != null && audio != null && recorder != null)(
     it("releases the capture sources, recorders, audio contexts, and peer connections a runtime created when the runtime is torn down, without close() or stop()", async () => {
       const before = live();
       const worker = new Worker(FIXTURE);
-      const ready = new Promise<unknown>((resolve, reject) => {
-        worker.once("message", resolve);
-        worker.once("error", reject);
+      const exited = new Promise<string>((resolve) => {
+        worker.once("exit", () => {
+          resolve("exited");
+        });
       });
-      expect(await ready).toBe("ready");
+      const reply = async (): Promise<unknown> =>
+        Promise.race([
+          new Promise<unknown>((resolve, reject) => {
+            worker.once("message", resolve);
+            worker.once("error", reject);
+          }),
+          exited,
+        ]);
+      expect(await reply()).toBe("ready");
+      worker.postMessage("ping");
+      expect(await reply()).toBe("alive");
       const running = live();
       expect(running.tracks).toBeGreaterThan(before.tracks);
       expect(running.audio).toBeGreaterThan(before.audio);
