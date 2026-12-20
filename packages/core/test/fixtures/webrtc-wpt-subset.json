@@ -96,7 +96,6 @@
   "webrtc/RTCPeerConnection-generateCertificate.html",
   "webrtc/RTCPeerConnection-getTransceivers.html",
   "webrtc/RTCPeerConnection-helper-test.html",
-  "webrtc/RTCPeerConnection-iceConnectionState-disconnected.https.html",
   "webrtc/RTCPeerConnection-iceConnectionState.https.html",
   "webrtc/RTCPeerConnection-iceGatheringState.html",
   "webrtc/RTCPeerConnection-ondatachannel.html",

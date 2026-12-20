@@ -324,6 +324,12 @@
   track: css
 
 - file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCPeerConnection-iceConnectionState-disconnected.https.html
+  kind: dropped WPT file
+  reason: "The second test attaches its listener after an await that can let 'connected' fire first (line 67, await caller.setRemoteDescription, then line 68, nextIceConnectionState(caller)). libwebrtc queues the ICE state change from the network thread and the setRemoteDescription completion from the signaling thread, in Chromium and in the engine alike, so when the completion comes later the file hangs to the 60 s harness timeout. Chromium's own TestExpectations lists the file as [ Skip Timeout ] on Mac (crbug.com/356930166). Upstream issue drafted in the tracking repo."
+  evidence: "Job 977 (Karger fast mac, load 29.4): harness timeout, case 2 missing. Delaying the resolution of the caller's answer setRemoteDescription by 150 ms gives the same diff every time. Without a delay the completion comes 43 to 95 ms before 'connected' (12 Karger rounds at load 5 to 28 and 14 local rounds up to load 58, none hung), so load only narrows a gap the test's structure leaves open."
+  track: speed
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
   match: webrtc-encoded-transform/sframe-keys.https.html
   kind: dropped WPT file
   reason: SFrame isn't in Chromium, so the harness errors there.
