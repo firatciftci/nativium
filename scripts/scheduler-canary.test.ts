@@ -126,8 +126,6 @@ async function canaryInside(
       "gate",
       "--dim",
       "role=gate",
-      "--limit",
-      "20",
       "--",
       "env",
       `NATIVIUM_SCHEDULER_PLANT=${plant}`,
@@ -139,11 +137,34 @@ async function canaryInside(
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await within(gate.done, 40_000);
+  const watch = { isOn: true };
+  const waited = (async (): Promise<boolean> => {
+    while (watch.isOn) {
+      if (
+        /queued gate deploy canary gate[^\n]*g-host: all 1 slots are taken by job 1 /.test(
+          scheduler.status(),
+        )
+      )
+        return true;
+      await delay(100);
+    }
+    return false;
+  })();
+  const ended = (async (): Promise<boolean> => {
+    await gate.done;
+    return false;
+  })();
+  const isWaiting = await Promise.race([ended, waited]);
+  watch.isOn = false;
+  await waited;
   scheduler.stop();
   const output = gate.output();
   return {
-    result: output.includes("canary []") ? "passed" : "waited on itself",
+    result: isWaiting
+      ? "waited on itself"
+      : output.includes("canary []")
+        ? "passed"
+        : "failed",
     output,
   };
 }
