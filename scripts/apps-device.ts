@@ -5,6 +5,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -1161,10 +1162,12 @@ async function isWorkingHeadless(
   app: App,
   cwd: string,
 ): Promise<boolean> {
+  const outDir = mkdtempSync(path.join(tmpdir(), `nativium-${name}-release-`));
+  say(`${name} release bundle: ${outDir}`);
   process.chdir(cwd);
   let bundle = "";
   try {
-    ({ bundle } = await bundleApp(cwd, { hasBytecode: false }));
+    ({ bundle } = await bundleApp(cwd, { hasBytecode: false, outDir }));
   } finally {
     process.chdir(root);
   }
@@ -1194,6 +1197,7 @@ async function isWorkingHeadless(
     process.off("uncaughtException", onError);
     host.close();
     await server.close();
+    rmSync(outDir, { recursive: true, force: true });
   }
 }
 

@@ -34,14 +34,20 @@ async function suite(): Promise<string> {
   }
 }
 
-it("runs two copies of a suite at once on one host", async () => {
+it("runs two copies of a suite at once on one host, each building its release bundle in its own folder, so one copy's build never replaces files the other is serving", async () => {
   const first = suite();
   await delay(2000);
   const outputs = await Promise.all([first, suite()]);
+  const bundles = outputs.map(
+    (output) => /^counter release bundle: (.+)$/m.exec(output)?.[1],
+  );
   for (const output of outputs) {
     expect(output).toContain("counter dev ok");
     expect(output).toContain("counter release ok");
   }
+  expect(new Set(bundles).size, bundles.join(", ")).toBe(2);
+  for (const bundle of bundles)
+    expect(bundle).not.toContain(path.join(root, "apps/counter"));
 }, 240_000);
 
 it("starts two dev servers for one app at once, each on a port the system chose", async () => {
