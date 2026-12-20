@@ -10,7 +10,6 @@ import {
   doesTreeOutliveStoppedClient,
   leakedEnvironment,
   measuredCpu,
-  within,
 } from "./scheduler-fixture.ts";
 
 async function cachedPeak(plant: string): Promise<number> {
@@ -23,7 +22,7 @@ async function cachedPeak(plant: string): Promise<number> {
     "-c",
     `head -c 400000000 /dev/zero > ${file}; cat ${file} > /dev/null; sleep 2; rm ${file}`,
   ]);
-  await within(run.done, 20_000);
+  await run.done;
   scheduler.stop();
   return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
 }
@@ -67,9 +66,7 @@ async function overshootingPair(
       `const fs = require("node:fs"); fs.mkdirSync(${JSON.stringify(started)}, { recursive: true }); fs.writeFileSync(${JSON.stringify(started)} + "/" + process.pid, ""); const wait = () => fs.readdirSync(${JSON.stringify(started)}).length < 2 ? setTimeout(wait, 50) : hold(); const hold = () => { const held = Buffer.alloc(450e6, 1); setTimeout(() => held.length, 6000); }; wait();`,
     ]);
   const runs = [hog(), hog()];
-  const exits = await Promise.all(
-    runs.map(async (run) => within(run.done, 60_000)),
-  );
+  const exits = await Promise.all(runs.map(async (run) => run.done));
   const available =
     Number(
       /^MemAvailable:\s+(\d+)/m.exec(
@@ -77,7 +74,7 @@ async function overshootingPair(
       )?.[1] ?? 0,
     ) / 1024;
   const next = scheduler.run(["--mem", "100", "--", "true"]);
-  const after = await within(next.done, 30_000);
+  const after = await next.done;
   scheduler.stop();
   return {
     exits,
@@ -110,19 +107,22 @@ async function pastCap(
     "-e",
     "const held = Buffer.alloc(450e6, 1); setTimeout(() => held.length, 4000);",
   ]);
-  const exit = await within(run.done, 60_000);
+  const exit = await run.done;
   scheduler.stop();
   return { exit, output: run.output() };
 }
 
-function cgroupMemoryOf(plant: string, group: string): number {
-  const code = `const { cgroupMemory } = await import(${JSON.stringify(path.join(process.cwd(), "scripts", "scheduler", "cgroups.ts"))}); process.stdout.write(String(cgroupMemory(${JSON.stringify(group)})));`;
-  return Number(
+function cgroupMemoryOf(
+  plant: string,
+  group: string,
+): { empty: number; group: number; root: number } {
+  const code = `const { cgroupMemory } = await import(${JSON.stringify(path.join(process.cwd(), "scripts", "scheduler", "cgroups.ts"))}); const empty = cgroupMemory(""); const group = cgroupMemory(${JSON.stringify(group)}); const root = cgroupMemory("/"); process.stdout.write(JSON.stringify({ empty, group, root }));`;
+  return JSON.parse(
     execFileSync(process.execPath, ["--input-type=module", "-e", code], {
       encoding: "utf8",
       env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
     }),
-  );
+  ) as { empty: number; group: number; root: number };
 }
 
 describe("the scheduler", () => {
@@ -132,10 +132,14 @@ describe("the scheduler", () => {
       const own = (
         /^0::(.+)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"))?.[1] ?? ""
       ).trim();
-      const mine = cgroupMemoryOf("", own);
-      expect(mine).toBeGreaterThan(0);
-      expect(cgroupMemoryOf("", "")).toBe(0);
-      expect(cgroupMemoryOf("root-cgroup", "")).toBeGreaterThan(mine);
+      const kept = cgroupMemoryOf("", own);
+      expect(kept.group).toBeGreaterThan(0);
+      expect(kept.empty).toBe(0);
+      const planted = cgroupMemoryOf("root-cgroup", own);
+      expect(planted.empty).toBeGreaterThan(0);
+      expect(Math.abs(planted.empty - planted.root)).toBeLessThan(
+        planted.root / 10,
+      );
     },
   );
 

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { describe, it } from "vitest";
-import { cappedJob, cluster, within } from "./scheduler-fixture.ts";
+import { cappedJob, cluster } from "./scheduler-fixture.ts";
 
 async function shortPeak(plant: string): Promise<number> {
   const scheduler = await cluster(plant, { scale: 1 });
@@ -12,7 +12,7 @@ async function shortPeak(plant: string): Promise<number> {
     "-e",
     "setTimeout(() => { const held = Buffer.alloc(1000e6, 1); setTimeout(() => held.length, 200); }, 1500)",
   ]);
-  await within(run.done, 30_000);
+  await run.done;
   scheduler.stop();
   return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
 }
@@ -27,14 +27,17 @@ const hasSystemd =
 
 describe("the scheduler", () => {
   it.runIf(hasSystemd)(
-    "reports a systemd job that holds 1000 MB for 200 ms at no less than 950 MB, and the control that samples only with each poll misses it in at least one of four runs",
+    "reports a systemd job that holds 1000 MB for 200 ms at no less than 950 MB, as the unit sampler alone does, and the control without either sampler misses it",
     async ({ expect }) => {
-      const [kept = -1, ...planted] = await Promise.all([
+      const [kept, alone, planted] = await Promise.all([
         shortPeak(""),
-        ...Array.from({ length: 4 }, async () => shortPeak("slow-peak")),
+        shortPeak("poll-sample"),
+        shortPeak("slow-peak,poll-sample"),
       ]);
       expect(kept).toBeGreaterThanOrEqual(950);
-      expect(Math.min(...planted)).toBeLessThan(950);
+      expect(alone).toBeGreaterThanOrEqual(950);
+      expect(planted).toBeGreaterThanOrEqual(0);
+      expect(planted).toBeLessThan(950);
     },
     90_000,
   );

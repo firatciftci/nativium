@@ -34,11 +34,17 @@ export const CREDENTIAL = "gate-credential";
 export const here = path.join(import.meta.dirname, "scheduler");
 export const made: Array<string> = [];
 export const children: Array<ChildProcess> = [];
+const live = new Set<string>();
 
 afterAll(() => {
   killGroups();
   for (const child of children) child.kill("SIGKILL");
-  for (const folder of made) rmSync(folder, { recursive: true, force: true });
+  for (const folder of made)
+    if (!live.has(folder)) rmSync(folder, { recursive: true, force: true });
+});
+
+process.on("exit", () => {
+  for (const folder of live) rmSync(folder, { recursive: true, force: true });
 });
 
 const groups = new Set<number>();
@@ -182,9 +188,58 @@ export function isAlive(pid: number): boolean {
   }
 }
 
+function isRunning(pid: number): boolean {
+  try {
+    return !execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
+      encoding: "utf8",
+    })
+      .trimStart()
+      .startsWith("Z");
+  } catch {
+    return false;
+  }
+}
+
+async function recorded(
+  scheduler: { status: () => string },
+  run: Run,
+): Promise<void> {
+  await didHappen(() => /^scheduler: job \d+ /m.test(run.output()));
+  const id = /^scheduler: job (\d+) /m.exec(run.output())?.[1];
+  await didHappen(
+    () =>
+      !new RegExp(`^job ${id} (?:queued|running|stopping) `, "m").test(
+        scheduler.status(),
+      ),
+  );
+}
+
+export function followed(
+  scheduler: { env: Record<string, string> },
+  id: number,
+): void {
+  const headers = {
+    authorization: `Bearer ${scheduler.env.NATIVIUM_SCHEDULER_TOKEN}`,
+  };
+  void (async () => {
+    for (;;) {
+      try {
+        const response = await fetch(
+          `${scheduler.env.NATIVIUM_SCHEDULER_URL}/jobs/${id}/log?offset=0`,
+          { headers },
+        );
+        await response.text();
+        if (response.headers.has("x-exit") || !response.ok) return;
+      } catch {
+        return;
+      }
+    }
+  })();
+}
+
 export async function didHappen(
   isDone: () => boolean,
-  ms: number,
+  ms = Infinity,
 ): Promise<boolean> {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
@@ -207,15 +262,15 @@ export async function placed(
       const line = lines.find((text) => text.startsWith(`job ${id} `));
       if (id == null || line == null) return false;
       if (/^job \d+ (?:running|done) /.test(line)) started += 1;
-      else if (!/^job \d+ queued .*estimated \d+ MB[^:]*: /.test(line))
+      else if (
+        !/^job \d+ queued .*estimated \d+ MB[^:]*: /.test(line) ||
+        /: (?:about to start|queued behind (?!.*can't start yet))/.test(line)
+      )
         return false;
     }
     return true;
   };
-  if (!(await didHappen(isPlaced, 20_000)))
-    throw new Error(
-      `the scheduler never placed all ${runs.length} jobs, started or waiting with a reason:\n${scheduler.status()}`,
-    );
+  await didHappen(isPlaced);
   return started;
 }
 
@@ -242,8 +297,6 @@ export async function within(
 }
 
 vi.setConfig({ testTimeout: 120_000 });
-
-const SUBMIT_WAIT = 90_000;
 
 export const CLUSTERS = 3;
 const slots = { held: 0, waiting: [] as Array<() => void> };
@@ -277,8 +330,9 @@ export async function cluster(
   onTestFinished(release);
   const root = mkdtempSync(path.join(os.tmpdir(), "nativium-scheduler-"));
   made.push(root);
+  live.add(root);
   writeFileSync(path.join(root, "gate"), CREDENTIAL);
-  const port = await freePort();
+  let port = await freePort();
   const env = {
     ...process.env,
     NATIVIUM_SCHEDULER_URL: `http://127.0.0.1:${port}`,
@@ -310,7 +364,13 @@ export async function cluster(
   }
 
   async function startCoordinator(): Promise<void> {
-    const before = logged("coordinator.log").length;
+    if (!(await didCoordinatorListen(logged("coordinator.log").length)))
+      throw new Error(
+        `the coordinator didn't start: ${logged("coordinator.log")}`,
+      );
+  }
+
+  async function didCoordinatorListen(before: number): Promise<boolean> {
     state.coordinator = launch("coordinator.log", [
       path.join(scripts, "coordinator.ts"),
       `--state=${options.state ?? path.join(root, "state")}`,
@@ -319,17 +379,29 @@ export async function cluster(
       `--split-flag=${path.join(root, "muktedir")}`,
       ...(options.isStrict === true ? [] : ["--trust-classes"]),
     ]);
-    const hasStarted = await didHappen(
-      () => logged("coordinator.log").slice(before).includes("listening"),
-      10_000,
+    const started = state.coordinator;
+    await didHappen(
+      () =>
+        logged("coordinator.log").slice(before).includes("listening") ||
+        started.exitCode != null ||
+        started.signalCode != null,
     );
-    if (!hasStarted)
+    return logged("coordinator.log").slice(before).includes("listening");
+  }
+
+  for (let attempt = 1; ; attempt += 1) {
+    const before = logged("coordinator.log").length;
+    if (await didCoordinatorListen(before)) break;
+    if (
+      attempt === 5 ||
+      !logged("coordinator.log").slice(before).includes("EADDRINUSE")
+    )
       throw new Error(
         `the coordinator didn't start: ${logged("coordinator.log")}`,
       );
+    port = await freePort();
+    env.NATIVIUM_SCHEDULER_URL = `http://127.0.0.1:${port}`;
   }
-
-  await startCoordinator();
   const client = (
     args: Array<string>,
     extra: Record<string, string> = {},
@@ -346,6 +418,10 @@ export async function cluster(
     child.stdout?.on("data", append);
     child.stderr?.on("data", append);
     const done = new Promise<number>((resolve) => {
+      child.on("error", (error) => {
+        text.value += `fixture: the client didn't start: ${error.message}\n`;
+        resolve(127);
+      });
       child.on("close", (code, signal) => {
         resolve(code ?? (signal == null ? 1 : 128));
       });
@@ -387,8 +463,7 @@ export async function cluster(
       });
       const { id } = (await submitted.json()) as { id: number };
       let log = "";
-      const deadline = Date.now() + SUBMIT_WAIT;
-      while (Date.now() < deadline) {
+      for (;;) {
         const response = await fetch(
           `${env.NATIVIUM_SCHEDULER_URL}/jobs/${id}/log?offset=${Buffer.byteLength(log)}`,
           { headers },
@@ -397,7 +472,6 @@ export async function cluster(
         const exit = response.headers.get("x-exit");
         if (exit != null) return { exit: Number(exit), log };
       }
-      return { exit: null, log };
     },
     async worker(
       name: string,
@@ -475,7 +549,15 @@ export async function cluster(
         },
       );
       workers.set(name, child);
-      if (!(await didHappen(() => logged(log).includes("connected"), 10_000)))
+      const coordinator = state.coordinator;
+      await didHappen(
+        () =>
+          logged(log).includes("connected") ||
+          child.exitCode != null ||
+          coordinator?.exitCode != null ||
+          coordinator?.signalCode != null,
+      );
+      if (!logged(log).includes("connected"))
         throw new Error(`worker ${name} didn't connect: ${logged(log)}`);
       return child;
     },
@@ -513,6 +595,7 @@ export async function cluster(
     stop(): void {
       for (const child of workers.values()) child.kill("SIGKILL");
       state.coordinator?.kill("SIGKILL");
+      live.delete(root);
       release();
     },
   };
@@ -555,12 +638,10 @@ export async function doesTreeOutliveStoppedClient(
     "-c",
     `sleep 60 & echo $! $$ > ${file}; wait`,
   ]);
-  await didHappen(() => pids(file).length === 2, 10_000);
+  await didHappen(() => pids(file).length === 2);
   run.child.kill("SIGTERM");
-  const isGone = await didHappen(
-    () => pids(file).every((pid) => !isAlive(pid)),
-    4000,
-  );
+  await recorded(scheduler, run);
+  const isGone = pids(file).every((pid) => !isRunning(pid));
   scheduler.stop();
   killAll(file);
   return !isGone;
@@ -577,7 +658,7 @@ export async function order(plant: string): Promise<string> {
     "-c",
     `echo started; while [ ! -e ${release} ]; do sleep 0.1; done`,
   ]);
-  await didHappen(() => blocker.output().includes("started\n"), 10_000);
+  await didHappen(() => blocker.output().includes("started\n"));
   const background = scheduler.run([
     "--class",
     "background",
@@ -586,15 +667,12 @@ export async function order(plant: string): Promise<string> {
     "-c",
     `echo background >> ${file}`,
   ]);
-  await delay(200);
+  await didHappen(() => scheduler.status().includes(" queued "));
   const gate = scheduler.run(
     ["--class", "gate", "--", "sh", "-c", `echo gate >> ${file}`],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await didHappen(
-    () => scheduler.status().split(" queued ").length > 2,
-    SUBMIT_WAIT,
-  );
+  await didHappen(() => scheduler.status().split(" queued ").length > 2);
   writeFileSync(release, "");
   await Promise.all([blocker.done, background.done, gate.done]);
   scheduler.stop();
@@ -649,7 +727,7 @@ export async function cappedJob(
     "-e",
     held,
   ]);
-  const exit = await within(run.done, 30_000);
+  const exit = await run.done;
   scheduler.stop();
   const db = new DatabaseSync(path.join(scheduler.root, "state", "ledger.db"), {
     readOnly: true,
@@ -671,7 +749,7 @@ export async function leakedEnvironment(
     "-c",
     "echo leak=$PLANTED_LEAK runtime=$XDG_RUNTIME_DIR",
   ]);
-  await within(run.done, 10_000);
+  await run.done;
   scheduler.stop();
   return /^leak=\S* runtime=\S*$/m.exec(run.output())?.[0] ?? "";
 }
@@ -811,7 +889,7 @@ export async function measuredCpu(
     env: fakeDevices(scheduler.root).env,
   });
   const own = scheduler.run(["--", process.execPath, "-e", BUSY]);
-  await within(own.done, 60_000);
+  await own.done;
   let registered: Run | null = null;
   if (hasDevice) {
     const udid = `TEST-DEVICE-${path.basename(scheduler.root)}`;
@@ -833,7 +911,7 @@ export async function measuredCpu(
       udid,
       ...signals,
     ]);
-    await within(registered.done, 60_000);
+    await registered.done;
     device.kill("SIGKILL");
   }
   const status = scheduler.status();

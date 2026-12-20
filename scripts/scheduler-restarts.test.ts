@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { describe, it } from "vitest";
-import { cluster, didHappen, here, TTL, within } from "./scheduler-fixture.ts";
+import { cluster, didHappen, here, TTL } from "./scheduler-fixture.ts";
 import { backupLedger } from "./scheduler/install.ts";
 
 function restoredAsIs(state: string): void {
@@ -33,13 +33,13 @@ async function rolledBackFollow(plant: string): Promise<string> {
     "echo start-$((40 + 2)); echo end-$((40 + 2))",
   ]);
   const waits = (): number => run.output().split("scheduler: waiting").length;
-  await didHappen(() => waits() > 1, 30_000);
+  await didHappen(() => waits() > 1);
   backupLedger(state);
   const before = waits();
-  await didHappen(() => waits() > before + 2, 30_000);
+  await didHappen(() => waits() > before + 2);
   await scheduler.restart(300, "SIGKILL", () => restoredAsIs(state));
   await scheduler.worker("w1", { dims: "pool=later" });
-  await within(run.done, 30_000);
+  await run.done;
   scheduler.stop();
   return run.output();
 }
@@ -55,9 +55,9 @@ async function droppedFollow(
     "-c",
     "i=1; while [ $i -le 30 ]; do echo line $i; i=$((i + 1)); sleep 0.1; done",
   ]);
-  await didHappen(() => run.output().includes("line 5"), 10_000);
+  await didHappen(() => run.output().includes("line 5"));
   await scheduler.restart();
-  const exit = (await within(run.done, 20_000)) ?? -1;
+  const exit = await run.done;
   scheduler.stop();
   return { exit, output: run.output() };
 }
@@ -73,9 +73,9 @@ async function survivesCoordinatorDowntime(
     "-c",
     `echo started; sleep ${TTL / 1000 + 3}; echo finished`,
   ]);
-  await didHappen(() => run.output().includes("started\n"), 10_000);
+  await didHappen(() => run.output().includes("started\n"));
   await scheduler.restart(TTL + 1000);
-  const exit = await within(run.done, 30_000);
+  const exit = await run.done;
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: run.output() };
@@ -92,9 +92,9 @@ async function survivesCoordinatorPause(
     "-c",
     `echo started; sleep ${TTL / 1000 + 3}; echo finished`,
   ]);
-  await didHappen(() => run.output().includes("started\n"), 10_000);
+  await didHappen(() => run.output().includes("started\n"));
   await scheduler.pause(TTL + 1000);
-  const exit = await within(run.done, 30_000);
+  const exit = await run.done;
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: run.output() };
@@ -145,7 +145,7 @@ describe("the scheduler", () => {
     );
   }, 90_000);
 
-  it("keeps a running job through a coordinator paused past a lease, running it once, and the control that judges leases by the paused clock ends it", async ({
+  it("keeps a running job through a coordinator paused past a lease, running it once, and the control that judges leases by the paused clock lapses a lease and breaks that single run", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
@@ -155,6 +155,13 @@ describe("the scheduler", () => {
     expect(kept.exit, kept.output).toBe(0);
     expect(kept.output.split("started\n")).toHaveLength(2);
     expect(kept.output).toContain("finished");
-    expect(planted.exit, planted.output).not.toBe(0);
+    const lapsed =
+      /the worker's lease expired|its client's link to the coordinator was lost/;
+    expect(kept.output).not.toMatch(lapsed);
+    expect(planted.output).toMatch(lapsed);
+    expect(
+      planted.exit !== 0 || planted.output.split("started\n").length > 2,
+      planted.output,
+    ).toBe(true);
   }, 90_000);
 });

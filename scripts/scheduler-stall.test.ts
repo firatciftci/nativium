@@ -30,15 +30,28 @@ async function stalledWithClients(
       gone.output().includes("scheduler: waiting"),
     30_000,
   );
+  const file = path.join(scheduler.root, "coordinator.log");
+  const stalls = (): number =>
+    (existsSync(file) ? readFileSync(file, "utf8") : "").split("loop stalled")
+      .length;
+  const before = stalls();
+  const shown = live.output().length;
+  await didHappen(() => live.output().length > shown);
   gone.child.kill("SIGKILL");
+  live.child.kill("SIGSTOP");
+  await fetch(`${scheduler.env.NATIVIUM_SCHEDULER_URL}/status`, {
+    headers: {
+      authorization: `Bearer ${scheduler.env.NATIVIUM_SCHEDULER_TOKEN}`,
+    },
+  });
   await scheduler.pause(2000);
-  await didHappen(() => stateOf(gone) === "done", 30_000);
+  await didHappen(() => stalls() > before);
+  live.child.kill("SIGCONT");
+  await didHappen(() => stateOf(gone) === "done");
   const seen = live.output().length;
   await didHappen(
     () => live.output().length > seen || stateOf(live) === "done",
-    30_000,
   );
-  const file = path.join(scheduler.root, "coordinator.log");
   const result = {
     live: stateOf(live),
     gone: stateOf(gone),

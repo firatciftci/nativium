@@ -1,8 +1,9 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import {
-  BUSY,
   cluster,
   committedRepo,
   CREDENTIAL,
@@ -89,20 +90,28 @@ async function plannedGates(
 async function stoppedCpu(plant: string): Promise<number | null> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
-  const run = scheduler.run([
-    "--class",
-    "background",
-    "--limit",
-    "200",
-    "--",
-    process.execPath,
-    "-e",
-    `${BUSY} setInterval(() => {}, 1000);`,
-  ]);
-  await within(run.done, 25_000);
-  scheduler.stop();
-  const cpu = /, (\d+) CPU seconds/.exec(run.output())?.[1];
-  return cpu == null ? null : Number(cpu);
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const burned = path.join(scheduler.root, `burned-${attempt}`);
+    const run = scheduler.run([
+      "--class",
+      "background",
+      "--limit",
+      "40",
+      "--",
+      process.execPath,
+      "-e",
+      `for (let marked = false; ; ) { const { user, system } = process.cpuUsage(); if (!marked && user + system >= 1.1e6) { require("node:fs").writeFileSync(${JSON.stringify(burned)}, ""); marked = true; } }`,
+    ]);
+    await run.done;
+    if (existsSync(burned)) {
+      scheduler.stop();
+      const cpu = /, (\d+) CPU seconds/.exec(run.output())?.[1];
+      return cpu == null ? null : Number(cpu);
+    }
+  }
+  throw new Error(
+    "no job burned 1.1 CPU seconds before its run limit in 5 runs",
+  );
 }
 
 async function coldRuns(plant: string): Promise<Array<string>> {

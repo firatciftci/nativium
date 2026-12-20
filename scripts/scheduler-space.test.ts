@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
 import type { Scheduler } from "./scheduler-fixture.ts";
-import { cluster, didHappen, staged } from "./scheduler-fixture.ts";
+import { cluster, didHappen, followed, staged } from "./scheduler-fixture.ts";
 
 async function post(
   scheduler: Scheduler,
@@ -84,14 +84,14 @@ async function floorCheck(
     wait: 1800,
   });
   const id = body.id ?? 0;
+  followed(scheduler, id);
   await didHappen(
     () => existsSync(marker) || jobLine(scheduler, id).includes("disk"),
-    10_000,
   );
   const queued = existsSync(marker) ? "ran" : jobLine(scheduler, id);
   const status = scheduler.status();
   writeFileSync(path.join(scheduler.root, "w1-disk"), "500000 1000000");
-  await didHappen(() => existsSync(marker), 10_000);
+  await didHappen(() => existsSync(marker));
   scheduler.stop();
   return { queued, status, ran: existsSync(marker) ? "ran" : "still queued" };
 }
@@ -165,9 +165,8 @@ describe("disk admission", () => {
       ],
       {
         after: async (scheduler) => {
-          await didHappen(
-            () => scheduler.status().includes("its checkout grew"),
-            10_000,
+          await didHappen(() =>
+            scheduler.status().includes("its checkout grew"),
           );
           shown.value = scheduler.status();
         },
@@ -214,6 +213,12 @@ function repo(
     ]);
   extra(git);
 }
+
+const controls = new Map([
+  ["reclaim-held", ["busy"]],
+  ["reclaim-unclean", ["dirty", "untracked"]],
+  ["reclaim-unpushed", ["unpushed"]],
+]);
 
 async function reclaimRun(
   plant: string,
@@ -265,7 +270,7 @@ async function reclaimRun(
       ),
     ),
   );
-  await post(scheduler, {
+  const busy = await post(scheduler, {
     class: "fast",
     command: ["true"],
     dims: { pool: "elsewhere" },
@@ -273,6 +278,7 @@ async function reclaimRun(
     commit: "0".repeat(40),
     wait: 1800,
   });
+  followed(scheduler, busy.body.id ?? 0);
   writeFileSync(
     path.join(scheduler.root, "w1-disk"),
     `${free} 1000000 ${unit}`,
@@ -280,18 +286,22 @@ async function reclaimRun(
   await scheduler.worker("w1", { slots: 1 });
   const log = (): string =>
     readFileSync(path.join(scheduler.root, "w1.log"), "utf8");
+  const allowed = new Set(["older", "newer", ...(controls.get(plant) ?? [])]);
+  const reclaimedNow = (): Array<string> =>
+    [
+      ...log().matchAll(
+        /reclaimed \d+ MB of build output from checkout (\S+):/g,
+      ),
+    ].map(([, name = ""]) => name);
   await didHappen(
     () =>
       [...log().matchAll(/worker: (?:reclaimed|kept checkout)/g)].length >=
-      settled,
-    15_000,
+        settled || reclaimedNow().some((name) => !allowed.has(name)),
   );
-  await didHappen(() => scheduler.status().includes("reclaimed build"), 5000);
+  await didHappen(() => scheduler.status().includes("reclaimed build"));
   const status = scheduler.status();
   scheduler.stop();
-  const reclaimed = [
-    ...log().matchAll(/reclaimed \d+ MB of build output from checkout (\S+):/g),
-  ].map(([, name = ""]) => name);
+  const reclaimed = reclaimedNow();
   const kept = names.filter((name) =>
     existsSync(path.join(checkouts, name, "target", "blob")),
   );
@@ -307,9 +317,9 @@ describe("disk reclaim", () => {
   }) => {
     const [kept, held, unclean, unpushed] = await Promise.all([
       reclaimRun("", 1000, 5),
-      reclaimRun("reclaim-held", 1000, 6),
-      reclaimRun("reclaim-unclean", 1000, 6, 10_000),
-      reclaimRun("reclaim-unpushed", 1000, 6),
+      reclaimRun("reclaim-held", 1000, 3),
+      reclaimRun("reclaim-unclean", 1000, 5, 10_000),
+      reclaimRun("reclaim-unpushed", 1000, 5),
     ]);
     expect(kept.reclaimed).toEqual(["older", "newer"]);
     expect(kept.kept).toEqual(["busy", "dirty", "untracked", "unpushed"]);

@@ -11,6 +11,7 @@ import {
   CREDENTIAL,
   didHappen,
   fakeDevices,
+  followed,
   guarded,
   here,
   within,
@@ -133,7 +134,9 @@ export async function deployed(
     await delay(50);
   }
   const job = scheduler.run(["--wait", "60", "--", "echo", "ran"]);
-  await within(job.done, 30_000);
+  await (fault === "migration" && plant === "no-rollback"
+    ? within(job.done, 30_000)
+    : job.done);
   const hosts = ["coordinator", "w1"]
     .map((name) => `${name}=${readFileSync(path.join(dir, name), "utf8")}`)
     .join(" ");
@@ -223,23 +226,9 @@ export async function holdDevice(scheduler: Scheduler): Promise<void> {
     },
   );
   const { id } = (await submitted.json()) as { id: number };
-  void (async () => {
-    for (;;) {
-      try {
-        const response = await fetch(
-          `${scheduler.env.NATIVIUM_SCHEDULER_URL}/jobs/${id}/log?offset=0`,
-          { headers },
-        );
-        await response.text();
-        if (response.headers.has("x-exit")) return;
-      } catch {
-        return;
-      }
-    }
-  })();
-  await didHappen(
-    () => /^job \d+ running device held device /m.test(scheduler.status()),
-    30_000,
+  followed(scheduler, id);
+  await didHappen(() =>
+    /^job \d+ running device held device /m.test(scheduler.status()),
   );
 }
 

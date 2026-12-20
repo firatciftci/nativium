@@ -105,7 +105,9 @@ async function oversizedGate(plant: string): Promise<string> {
   return run.output();
 }
 
-async function backfilled(plant: string): Promise<Array<string>> {
+async function backfilled(
+  plant: string,
+): Promise<{ started: Array<string>; order: Array<string> }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { memory: 8000, slots: 6 });
   const order = path.join(scheduler.root, "order");
@@ -162,12 +164,13 @@ async function backfilled(plant: string): Promise<Array<string>> {
     "20",
   ]);
   await isSettled("short", short);
+  const started = lines();
   writeFileSync(release, "");
   await Promise.all(
     [holder, head, delays, short].map(async ({ done }) => within(done, 20_000)),
   );
   scheduler.stop();
-  return lines();
+  return { started, order: lines() };
 }
 
 async function oversized(
@@ -326,8 +329,10 @@ describe("the scheduler", () => {
       backfilled("no-backfill"),
       backfilled("greedy-backfill"),
     ]);
-    expect(kept).toEqual(["holder", "fits", "short", "head", "delays"]);
-    expect(held.slice(0, 2)).toEqual(["holder", "head"]);
-    expect(greedy.indexOf("delays")).toBeLessThan(greedy.indexOf("head"));
+    expect(kept.order).toEqual(["holder", "fits", "short", "head", "delays"]);
+    expect(held.started).toEqual(["holder"]);
+    expect(greedy.order.indexOf("delays")).toBeLessThan(
+      greedy.order.indexOf("head"),
+    );
   });
 });

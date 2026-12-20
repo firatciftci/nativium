@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "vitest";
 import {
@@ -82,16 +82,36 @@ async function reservedBehind(
 ): Promise<{ exit: number | null; output: string; status: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { slots: 1 });
-  const holder = scheduler.run(["--limit", "200", "--", "sleep", "4"]);
-  await didHappen(() => scheduler.status().includes(" running "), 10_000);
+  const release = path.join(scheduler.root, "release");
+  const holder = scheduler.run([
+    "--limit",
+    "200",
+    "--",
+    "sh",
+    "-c",
+    `while [ ! -e '${release}' ]; do sleep 0.05; done`,
+  ]);
+  await didHappen(() => scheduler.status().includes(" running "));
   const reserved = scheduler.run(["--wait", "40", "--", "echo", "ran"]);
+  const ended = { value: false };
+  void reserved.done.then(() => {
+    ended.value = true;
+  });
   let status = "";
   await didHappen(() => {
     status = scheduler.status();
-    return status.includes("reserved; waits for job");
-  }, 2500);
-  const exit = await within(reserved.done, 20_000);
-  await within(holder.done, 20_000);
+    return status.includes("reserved; waits for job") || ended.value;
+  });
+  await didHappen(() => {
+    for (const [, waited] of reserved
+      .output()
+      .matchAll(/scheduler: waiting (\d+) s/g))
+      if (Number(waited) > 40) return true;
+    return ended.value;
+  });
+  writeFileSync(release, "");
+  const exit = await reserved.done;
+  await holder.done;
   scheduler.stop();
   return { exit, output: reserved.output(), status };
 }

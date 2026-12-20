@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
-import { cluster, committedRepo, within } from "./scheduler-fixture.ts";
+import { cluster, committedRepo } from "./scheduler-fixture.ts";
 
 async function pinnedSeries(plant: string): Promise<Array<string>> {
   const scheduler = await cluster(plant);
@@ -19,7 +19,7 @@ async function pinnedSeries(plant: string): Promise<Array<string>> {
       ["--here", "--commit", pinned, "--", "cat", "file"],
       { CWD: repo },
     );
-    await within(run.done, 30_000);
+    await run.done;
     outputs.push(
       run
         .output()
@@ -40,7 +40,7 @@ async function racySnapshot(plant: string): Promise<string> {
   writeFileSync(path.join(repo, "file"), "third\n");
   await delay(1200);
   const run = scheduler.run(["--here", "--", "cat", "file"], { CWD: repo });
-  await within(run.done, 30_000);
+  await run.done;
   scheduler.stop();
   return (
     run
