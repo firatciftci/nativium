@@ -131,17 +131,19 @@ async function denied(): Promise<Record<string, unknown>> {
       seen.push("success");
     },
     (error) => {
-      seen.push(["one", ...describe(error)]);
+      seen.push(["zero", ...describe(error)]);
     },
+    { timeout: 0 },
   );
+  const end = performance.now() + 50;
+  while (performance.now() < end);
   geolocation.getCurrentPosition(
     () => {
       seen.push("success");
     },
     (error) => {
-      seen.push(["zero", ...describe(error)]);
+      seen.push(["one", ...describe(error)]);
     },
-    { timeout: 0 },
   );
   const id = geolocation.watchPosition(
     () => {
@@ -210,7 +212,8 @@ it("exposes Geolocation like Chromium on a phone", async () => {
 });
 
 it("reports a refused permission and a zero timeout like Chromium", async () => {
-  const expected = await prompting.evaluate(`(${denied.toString()})()`);
+  const refusing = await open({});
+  const expected = await refusing.evaluate(`(${denied.toString()})()`);
   const app = launch(Counter);
   app.permissions.set("geolocation", "denied");
   expect(await denied()).toEqual(expected);
