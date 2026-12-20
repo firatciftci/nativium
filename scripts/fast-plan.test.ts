@@ -74,16 +74,25 @@ describe("the fast suite's plan", () => {
   });
 
   it("seeds each part's memory above every cold peak measured for it", () => {
-    const peaks: Record<"mac" | "linux", Record<number, number>> = {
+    const peaks: Record<"mac" | "linux" | "full", Record<number, number>> = {
       mac: { 2: 6854, 4: 5223, 6: 9098, 8: 7470, 12: 10_562 },
       linux: { 3: 7528, 5: 7157, 6: 10_702 },
+      full: { 1: 6945, 2: 4176, 3: 11_282, 5: 7753 },
     };
     for (const [name, measured] of Object.entries(peaks))
       for (const [workers, peak] of Object.entries(measured))
         expect(
-          need(modelOf(name as "mac" | "linux"), Number(workers)),
+          need(modelOf(name as "mac" | "linux" | "full"), Number(workers)),
           `${name} on ${workers} workers`,
         ).toBeGreaterThanOrEqual(peak);
+  });
+
+  it("fits 5 full-part workers in the 12000 MB a gate's full part is reserved on Karger with muktedir off, since 2 workers on 8000 MB ran 309 cold files past the gate's 900 s limit", () => {
+    expect(fitted(modelOf("full"), 11, 12_000)).toBe(5);
+    const cold = Array.from({ length: 309 }, (_, index) =>
+      index === 0 ? 50_000 : 6218,
+    );
+    expect(makespan(cold, 5)).toBeLessThan(450_000);
   });
 
   it("runs a part granted too little for its floor at the floor, saying so with the memory the floor needs, and the mac seed holds 2 workers in its share of the reservation", () => {

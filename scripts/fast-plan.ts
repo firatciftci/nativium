@@ -12,7 +12,7 @@ const STEP_LIMIT =
 const PARTS = {
   mac: { base: 7650, worker: 245, floor: 2, why: STEP_LIMIT },
   linux: { base: 4360, worker: 1060, floor: 2, why: STEP_LIMIT },
-  full: { base: 5200, worker: 1800, floor: 2, why: STEP_LIMIT },
+  full: { base: 10_220, worker: 356, floor: 2, why: STEP_LIMIT },
 };
 
 export const HOSTS_REQUEST = 8000;

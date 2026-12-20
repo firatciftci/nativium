@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
+import { ceiling, modelOf, need } from "./fast-plan.ts";
 import {
   cluster,
   committedRepo,
@@ -396,7 +397,12 @@ describe("the scheduler", () => {
     for (const output of outputs) {
       expect(output.match(/^scheduler: job /gm), output).toHaveLength(1);
       const given = Number(/workers=(\d+) /.exec(output)?.[1]);
-      expect(Number(/memory=(\d+)/.exec(output)?.[1])).toBe(20_000);
+      expect(Number(/memory=(\d+)/.exec(output)?.[1])).toBe(
+        Math.min(
+          20_000,
+          need(modelOf("full"), ceiling("full", os.availableParallelism())),
+        ),
+      );
       expect(given).toBeGreaterThanOrEqual(1);
       expect(given).toBeLessThanOrEqual(
         Math.max(2, os.availableParallelism() - 1),
