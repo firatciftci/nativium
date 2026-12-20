@@ -20,6 +20,7 @@ import {
   TARGET,
   workersFor,
 } from "./fast-plan.ts";
+import { vitestStep } from "./fast-steps.ts";
 
 function repeated(ms: number, count: number): Array<number> {
   const list: Array<number> = [];
@@ -95,6 +96,14 @@ describe("the fast suite's plan", () => {
     expect(makespan(cold, 5)).toBeLessThan(450_000);
   });
 
+  it("limits the vitest step to 1.5 times its planned makespan, never under the 900 s it had before and never over 1800 s, and to 1800 s when nothing was planned, so job 1267's 982 s plan gets room to finish", () => {
+    expect(vitestStep("982000").limit).toBe(1473);
+    expect(vitestStep("40000").limit).toBe(900);
+    expect(vitestStep("1500000").limit).toBe(1800);
+    expect(vitestStep(undefined).limit).toBe(1800);
+    expect(vitestStep("982000").args).toEqual(["scripts/test-cache.ts"]);
+  });
+
   it("runs a part granted too little for its floor at the floor, saying so with the memory the floor needs, and the mac seed holds 2 workers in its share of the reservation", () => {
     expect(fitted(modelOf("mac"), 11, 8462)).toBeGreaterThanOrEqual(2);
     const short = granted(
@@ -128,7 +137,7 @@ function part(
   writeFileSync(path.join(root, "scripts", "test-cache.ts"), testCache);
   writeFileSync(
     path.join(root, "scripts", "heavy.ts"),
-    'console.log("ran with", process.env.NATIVIUM_TEST_WORKERS, "workers");\n',
+    'console.log("ran with", process.env.NATIVIUM_TEST_WORKERS, "workers, planned", process.env.NATIVIUM_FAST_PLANNED_MS ?? "none");\n',
   );
   const report = path.join(root, "report");
   writeFileSync(report, "");
@@ -157,6 +166,23 @@ function part(
 const PLANS_TWO = 'console.log("test cache plan: [5000,5000]");\n';
 
 describe("a fast part", () => {
+  it("hands the vitest step its planned makespan on the workers it runs, and nothing when the test cache couldn't plan", () => {
+    expect(part(PLANS_TWO, { NATIVIUM_JOB_WORKERS: "6" }).output).toContain(
+      "ran with 2 workers, planned 5000",
+    );
+    expect(
+      part(
+        `console.log("test cache plan: " + JSON.stringify(Array.from({ length: 200 }, () => 5000)));\n`,
+        { NATIVIUM_JOB_WORKERS: "3" },
+      ).output,
+    ).toContain(
+      `ran with 3 workers, planned ${makespan(repeated(5000, 200), 3)}`,
+    );
+    expect(
+      part('console.error("no plan"); process.exit(1);\n', {}).output,
+    ).toContain("planned none");
+  });
+
   it("plans inside the part and runs the fewer of its plan, the scheduler's workers, and what its grant holds, reporting the count it used", () => {
     const inPart = part(PLANS_TWO, { NATIVIUM_JOB_WORKERS: "6" });
     expect(inPart.output).toMatch(/^fast plan: 2 workers/m);

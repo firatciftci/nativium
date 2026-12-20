@@ -1,3 +1,5 @@
+import process from "node:process";
+
 export type Step = {
   name: string;
   command: string;
@@ -72,6 +74,17 @@ export const VITEST: Step = {
   summary: vitestSummary,
 };
 
+export function vitestStep(planned: string | undefined): Step {
+  const limit =
+    planned == null
+      ? 1800
+      : Math.min(
+          1800,
+          Math.max(900, Math.ceil((Number(planned) * 1.5) / 1000)),
+        );
+  return { ...VITEST, limit };
+}
+
 export const COVERAGE: Step = {
   name: "coverage",
   command: "node",
@@ -83,7 +96,9 @@ export async function didTestThenCover(
   didPass: (step: Step) => Promise<boolean>,
   hasReads: () => boolean,
 ): Promise<boolean> {
-  const isTested = await didPass(VITEST);
+  const isTested = await didPass(
+    vitestStep(process.env.NATIVIUM_FAST_PLANNED_MS),
+  );
   if (!isTested && !hasReads()) return false;
   return (await didPass(COVERAGE)) && isTested;
 }

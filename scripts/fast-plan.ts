@@ -199,6 +199,9 @@ async function runPart(part: Part): Promise<void> {
       env: {
         ...process.env,
         NATIVIUM_TEST_WORKERS: String(workers),
+        ...(local.durations != null && {
+          NATIVIUM_FAST_PLANNED_MS: String(makespan(local.durations, workers)),
+        }),
         CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? String(cargoJobs),
       },
     },

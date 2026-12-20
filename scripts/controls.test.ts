@@ -1043,12 +1043,31 @@ async function coverAfter(
   const isPassed = await didTestThenCover(
     async (step) => {
       ran.push(step.name);
-      return step === VITEST ? didTest : hasReads;
+      return step.name === VITEST.name ? didTest : hasReads;
     },
     () => hasReads,
   );
   return { passed: isPassed, ran };
 }
+
+it("fast runs its vitest step under the limit its planned makespan sets, so a part planned past 900 s isn't stopped at 900 s", async () => {
+  const limits: Array<number | undefined> = [];
+  const planned = process.env.NATIVIUM_FAST_PLANNED_MS;
+  process.env.NATIVIUM_FAST_PLANNED_MS = "982000";
+  try {
+    await didTestThenCover(
+      async (step) => {
+        limits.push(step.limit);
+        return true;
+      },
+      () => true,
+    );
+  } finally {
+    if (planned == null) delete process.env.NATIVIUM_FAST_PLANNED_MS;
+    else process.env.NATIVIUM_FAST_PLANNED_MS = planned;
+  }
+  expect(limits[0]).toBe(1473);
+});
 
 it("fast checks coverage after a failed test run that wrote its reads, so a part that passes on a rerun still has its coverage line, and never without the reads unless the tests passed", async () => {
   expect(await coverAfter(true, true)).toEqual({
