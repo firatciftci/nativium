@@ -12,6 +12,7 @@ import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { stripVTControlCharacters } from "node:util";
 import { expect, it } from "vitest";
 import { VITEST } from "./fast-steps.ts";
 import { cache, FILES, project, repo } from "./test-cache-fixture.ts";
@@ -302,6 +303,81 @@ it("reads", () => {
     );
     expect(random.output).toMatch(
       /^shuffled: files and tests ran in the order of seed \d+; NATIVIUM_TEST_SHUFFLE=\d+ repeats it$/m,
+    );
+  },
+);
+
+const FILES_SEED = "1";
+
+it(
+  "runs files in a recorded seeded order and tests in declared order when NATIVIUM_TEST_SHUFFLE names files:<seed>, so a file that passes only after another fails while a file whose tests depend on each other passes",
+  { timeout: 240_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    copyHalves(root);
+    writeFileSync(
+      path.join(root, "vitest.config.ts"),
+      FILES["vitest.config.ts"]?.replace(
+        "  test: {",
+        () => "  test: {\n    fileParallelism: false,",
+      ) ?? "",
+    );
+    writeFileSync(
+      path.join(root, "test/writes.test.ts"),
+      `import { writeFileSync } from "node:fs";
+import { it } from "vitest";
+const PADDING = "${"x".repeat(4000)}";
+it("leaves a marker", () => {
+  writeFileSync(${JSON.stringify(`${root}.marker`)}, PADDING);
+});
+`,
+    );
+    writeFileSync(
+      path.join(root, "test/reads.test.ts"),
+      `import { existsSync, rmSync } from "node:fs";
+import { expect, it } from "vitest";
+it("finds the marker", () => {
+  expect(existsSync(${JSON.stringify(`${root}.marker`)})).toBe(true);
+  rmSync(${JSON.stringify(`${root}.marker`)});
+});
+`,
+    );
+    writeFileSync(
+      path.join(root, "test/order.test.ts"),
+      `import { expect, it } from "vitest";
+let steps = 0;
+for (const step of [1, 2, 3, 4, 5])
+  it(\`takes step \${step}\`, () => {
+    steps++;
+    expect(steps).toBe(step);
+  });
+`,
+    );
+    const step = named(
+      "test/writes.test.ts",
+      "test/reads.test.ts",
+      "test/order.test.ts",
+    );
+    const declared = cache(root, store, { NATIVIUM_TEST_AUDIT: "1" }, step);
+    expect(declared.status, declared.output).toBe(0);
+    expect(declared.output).not.toContain("shuffled:");
+    rmSync(path.join(root, ".vite"), { recursive: true, force: true });
+    const shuffled = cache(
+      root,
+      store,
+      {
+        NATIVIUM_TEST_AUDIT: "1",
+        NATIVIUM_TEST_SHUFFLE: `files:${FILES_SEED}`,
+      },
+      step,
+    );
+    expect(shuffled.status, shuffled.output).not.toBe(0);
+    const plain = stripVTControlCharacters(shuffled.output);
+    expect(plain).toContain("test/reads.test.ts > finds the marker");
+    expect(plain).not.toContain("test/order.test.ts > takes step");
+    expect(shuffled.output).toContain(
+      `shuffled: files ran in the order of seed ${FILES_SEED}, tests in declared order; NATIVIUM_TEST_SHUFFLE=files:${FILES_SEED} repeats it`,
     );
   },
 );

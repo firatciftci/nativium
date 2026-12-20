@@ -235,7 +235,7 @@ export function report({
   reasons,
   unrun,
   part,
-  seed,
+  shuffle,
 }: {
   hits: Map<string, number>;
   audited: Set<string>;
@@ -246,7 +246,7 @@ export function report({
   reasons: Map<string, number>;
   unrun: Array<string>;
   part: string | undefined;
-  seed: number | null;
+  shuffle: Shuffle | null;
 }): string {
   const failures =
     disagreements.length > 0 ? ` (${disagreements.join(", ")} failed)` : "";
@@ -265,9 +265,11 @@ export function report({
     .map(([reason, times]) => `${reason} (${times})`)
     .join(", ");
   if (why !== "") lines.push(`rerun because: ${why}`);
-  if (seed != null)
+  if (shuffle != null)
     lines.push(
-      `shuffled: files and tests ran in the order of seed ${seed}; NATIVIUM_TEST_SHUFFLE=${seed} repeats it`,
+      shuffle.files
+        ? `shuffled: files ran in the order of seed ${shuffle.seed}, tests in declared order; NATIVIUM_TEST_SHUFFLE=files:${shuffle.seed} repeats it`
+        : `shuffled: files and tests ran in the order of seed ${shuffle.seed}; NATIVIUM_TEST_SHUFFLE=${shuffle.seed} repeats it`,
     );
   for (const file of unrun)
     lines.push(
@@ -276,9 +278,16 @@ export function report({
   return `${lines.join("\n")}\n`;
 }
 
-export function seedOf(value: string | undefined): number | null {
+export type Shuffle = { seed: number; files: boolean };
+
+export function shuffleOf(value: string | undefined): Shuffle | null {
   if (value == null || value === "") return null;
-  return /^\d+$/.test(value) ? Number(value) : randomInt(1, 2 ** 31);
+  const isFiles = value.startsWith("files:");
+  const given = isFiles ? value.slice("files:".length) : value;
+  return {
+    seed: /^\d+$/.test(given) ? Number(given) : randomInt(1, 2 ** 31),
+    files: isFiles,
+  };
 }
 
 export function reasonsOf(
