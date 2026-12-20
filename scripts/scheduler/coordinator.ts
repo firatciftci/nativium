@@ -15,7 +15,15 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import type { Offer } from "./devices.ts";
-import type { Class, Disk, Job, Origin, Spec, Worker } from "./ledger.ts";
+import type {
+  Class,
+  Disk,
+  Dispatched,
+  Job,
+  Origin,
+  Spec,
+  Worker,
+} from "./ledger.ts";
 import {
   admitted,
   BATCH,
@@ -23,6 +31,7 @@ import {
   CLASSES,
   describe,
   explain,
+  fitOfPart,
   grantOf,
   hasDims,
   isOnline,
@@ -605,7 +614,7 @@ function waitSplit(job: Job, now: number): string {
   return `, after ${Math.round((since - job.submitted) / seconds(1))} s in the queue and ${Math.round((now - since) / seconds(1))} s for preempted jobs to release their memory`;
 }
 
-function dispatch(worker: Worker): Array<Job> {
+function dispatch(worker: Worker): Array<Dispatched> {
   const now = Date.now();
   const live = ledger.live();
   const queued = live.filter(({ state }) => state === "queued");
@@ -639,7 +648,7 @@ function dispatch(worker: Worker): Array<Job> {
     job.id,
     `started on ${worker.host} (attempt ${assigned.attempt}, ${memory} MB${under > 0 ? `, started ${under} MB under its estimate beside fast jobs` : ""}${given == null ? "" : `, ${given} workers`}${waitSplit(job, now)})`,
   );
-  return [{ ...assigned, memory }];
+  return [{ ...assigned, memory, fit: fitOfPart(lender, job.label) }];
 }
 
 function renew(worker: Worker, listed: Map<number, number>): void {

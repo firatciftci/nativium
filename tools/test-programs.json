@@ -12,6 +12,41 @@
     "nice": "lowers the priority of the du a worker runs to measure a test's temporary checkouts, and reads no file itself",
     "du": "measures the size of the temporary checkouts and build output folders a test writes"
   },
+  "scripts/adb.test.ts": {
+    "adb": "the fake adb the test writes into a temporary SDK, a shell script that prints fixed lines, touches a marker beside itself, and reads no other file"
+  },
+  "scripts/simctl.test.ts": {
+    "xcrun": "the fake xcrun the test writes, a shell script that sleeps or logs its arguments to a file in the test's temporary folder"
+  },
+  "packages/cli/test/xcode-output.test.ts": {
+    "env": "runs the fake xcodebuild the test writes first on PATH, a shell script that prints the lines the test gives it and reads no file"
+  },
+  "packages/cli/test/servers.test.ts": {
+    "lsof": "finds the process listening on a port the test opened, and reads no file",
+    "ps": "prints that process's command, and reads no file"
+  },
+  "scripts/heavy.test.ts": {
+    "xcrun": "the fake xcrun the test writes, a shell script that reads and writes only the state and log files in the test's temporary HOME",
+    "adb": "the fake adb the test writes into a temporary SDK, a shell script that prints fixed lines",
+    "emulator": "the fake emulator the test writes into a temporary SDK, a shell script that prints a fixed name",
+    "runner": "the fake remote runner the test writes, a shell script that logs its arguments to the test's temporary folder",
+    "rsync": "the fake rsync the test writes, a shell script that logs its arguments to the test's temporary folder",
+    "ssh": "the fake ssh the test writes, a shell script that logs its arguments to the test's temporary folder",
+    "sh": "runs the command lines the test passes to heavy.ts, which echo and read only the files the test writes",
+    "echo": "the command heavy.ts runs for the test, and reads no file",
+    "true": "the command heavy.ts runs for the test, and reads no file",
+    "sleep": "holds a slot or a device for the test, and reads no file",
+    "lsof": "heavy.ts lists the processes that hold its locks, and reads no file",
+    "ps": "heavy.ts lists running processes to follow a holder's process tree, and reads no file"
+  },
+  "scripts/test-store.test.ts": {
+    "git": "builds the repositories the test writes in temporary folders",
+    "rustc": "prints its version for the store's toolchain key, which the test only compares with itself within one run"
+  },
+  "scripts/test-cache.test.ts": {
+    "git": "builds, lists, and checks ignores in the fixture repositories the test writes in temporary folders",
+    "getconf": "prints the Mac's per-user temporary folder for the sandbox profile, and reads no file"
+  },
   "scripts/infra-exit.test.ts": {
     "hdiutil": "creates, attaches, and detaches a 5 MB disk image in a temporary folder, so a command can fill a real disk"
   }

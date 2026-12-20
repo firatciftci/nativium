@@ -15,6 +15,7 @@ import {
   fitted,
   granted,
   makespan,
+  modelOf,
   need,
   TARGET,
   workersFor,
@@ -43,7 +44,7 @@ describe("the fast suite's plan", () => {
     expect(makespan(COLD_MAC, cold)).toBeLessThanOrEqual(TARGET);
     expect(makespan(COLD_MAC, cold - 1)).toBeGreaterThan(TARGET);
     expect(workersFor("mac", WARM_MAC, 12)).toBe(2);
-    expect(need("mac", cold)).toBeGreaterThan(need("mac", 2));
+    expect(need(modelOf("mac"), cold)).toBeGreaterThan(need(modelOf("mac"), 2));
   });
 
   it("takes the longest file as the floor when it alone passes the target, and never more workers than the host's cores allow", () => {
@@ -51,6 +52,25 @@ describe("the fast suite's plan", () => {
     expect(workersFor("linux", [200_000, 200_000, 200_000], 24)).toBe(3);
     expect(workersFor("mac", COLD_MAC, 4)).toBe(3);
     expect(workersFor("mac", COLD_MAC, 1)).toBe(2);
+  });
+
+  it("gives a gate part the fewest workers that reach the shortest wall time within the workers it was given, not the cheapest plan under the target", () => {
+    const warm = [
+      53_000,
+      38_000,
+      36_000,
+      21_000,
+      20_000,
+      ...repeated(3000, 16),
+    ];
+    expect(workersFor("linux", warm, 24)).toBe(2);
+    const gate = workersFor("linux", warm, 24, 8);
+    expect(gate).toBeGreaterThan(2);
+    expect(gate).toBeLessThanOrEqual(8);
+    expect(makespan(warm, gate)).toBe(makespan(warm, 8));
+    expect(makespan(warm, gate - 1)).toBeGreaterThan(makespan(warm, 8));
+    expect(workersFor("linux", [53_000, 5000, 5000], 24, 8)).toBe(2);
+    expect(workersFor("linux", warm, 4, 8)).toBe(3);
   });
 
   it("seeds each part's memory above every cold peak measured for it", () => {
@@ -61,19 +81,24 @@ describe("the fast suite's plan", () => {
     for (const [name, measured] of Object.entries(peaks))
       for (const [workers, peak] of Object.entries(measured))
         expect(
-          need(name as "mac" | "linux", Number(workers)),
+          need(modelOf(name as "mac" | "linux"), Number(workers)),
           `${name} on ${workers} workers`,
         ).toBeGreaterThanOrEqual(peak);
   });
 
   it("runs a part granted too little for its floor at the floor, saying so with the memory the floor needs, and the mac seed holds 2 workers in its share of the reservation", () => {
-    expect(fitted("mac", 11, 8462)).toBeGreaterThanOrEqual(2);
-    const short = granted("mac", fitted("mac", 11, 5000), 5000);
+    expect(fitted(modelOf("mac"), 11, 8462)).toBeGreaterThanOrEqual(2);
+    const short = granted(
+      "mac",
+      modelOf("mac"),
+      fitted(modelOf("mac"), 11, 5000),
+      5000,
+    );
     expect(short.workers).toBe(2);
     expect(short.note).toMatch(
       /^2 workers \(floor\) need ~\d+ MB against a grant of 5000 MB, since .*900 s step limit/,
     );
-    expect(granted("mac", 6, 8000)).toEqual({
+    expect(granted("mac", modelOf("mac"), 6, 8000)).toEqual({
       workers: 6,
       note: "6 Vitest workers",
     });
@@ -107,7 +132,7 @@ function part(
       env: {
         ...Object.fromEntries(
           Object.entries(process.env).filter(
-            ([key]) => !/^NATIVIUM_(?:FAST_|JOB_)/.test(key),
+            ([key]) => !/^NATIVIUM_(?:FAST_|JOB_|SCHEDULER_CLASS$)/.test(key),
           ),
         ),
         NATIVIUM_FAST_PART: "mac",
@@ -138,22 +163,79 @@ describe("a fast part", () => {
       `console.log("test cache plan: " + JSON.stringify(Array.from({ length: 200 }, () => 5000)));\n`,
       {
         NATIVIUM_JOB_WORKERS: "9",
-        NATIVIUM_JOB_MEMORY_MB: String(need("mac", 4)),
+        NATIVIUM_JOB_MEMORY_MB: String(need(modelOf("mac"), 4)),
       },
     );
     expect(held.output).toContain("ran with 4 workers");
     expect(held.report).toBe("workers=4\n");
   });
 
+  it("runs a gate part on every worker it was given that shortens its wall time, within what its grant holds", () => {
+    const files = `console.log("test cache plan: " + JSON.stringify([53000, 38000, 36000, 21000, 20000, ...Array.from({ length: 16 }, () => 3000)]));\n`;
+    const gate = part(files, {
+      NATIVIUM_SCHEDULER_CLASS: "gate",
+      NATIVIUM_JOB_WORKERS: "8",
+      NATIVIUM_JOB_MEMORY_MB: String(need(modelOf("mac"), 8)),
+    });
+    const used = Number(/ran with (\d+) workers/.exec(gate.output)?.[1]);
+    expect(used).toBeGreaterThan(2);
+    expect(gate.report).toBe(`workers=${used}\n`);
+    const agent = part(files, {
+      NATIVIUM_SCHEDULER_CLASS: "fast",
+      NATIVIUM_JOB_WORKERS: "8",
+      NATIVIUM_JOB_MEMORY_MB: String(need(modelOf("mac"), 8)),
+    });
+    expect(agent.output).toContain("ran with 2 workers");
+    const held = part(files, {
+      NATIVIUM_SCHEDULER_CLASS: "gate",
+      NATIVIUM_JOB_WORKERS: "8",
+      NATIVIUM_JOB_MEMORY_MB: String(need(modelOf("mac"), 3)),
+    });
+    expect(held.output).toContain("ran with 3 workers");
+  });
+
+  it("sizes its workers by the scheduler's measured fit when the job carries one, and by its seed when the job carries none or says seed", () => {
+    expect(modelOf("linux", "base=2000 worker=600")).toEqual({
+      base: 2000,
+      worker: 600,
+    });
+    expect(fitted(modelOf("linux", "base=2000 worker=600"), 12, 9320)).toBe(12);
+    expect(fitted(modelOf("linux", "seed"), 12, 9320)).toBe(4);
+    expect(fitted(modelOf("linux"), 12, 9320)).toBe(4);
+    const files = `console.log("test cache plan: " + JSON.stringify(Array.from({ length: 12 }, () => 20000)));\n`;
+    const gate = {
+      NATIVIUM_FAST_PART: "linux",
+      NATIVIUM_SCHEDULER_CLASS: "gate",
+      NATIVIUM_JOB_WORKERS: "12",
+      NATIVIUM_JOB_MEMORY_MB: "9320",
+    };
+    const measured = part(files, {
+      ...gate,
+      NATIVIUM_JOB_FIT: "base=2000 worker=600",
+    });
+    expect(
+      Number(/ran with (\d+) workers/.exec(measured.output)?.[1]),
+      measured.output,
+    ).toBeGreaterThan(4);
+    expect(measured.output).toContain(
+      "memory per worker from the scheduler's fit, 2000 MB + 600 MB a worker",
+    );
+    const seeded = part(files, gate);
+    expect(seeded.output).toContain("ran with 4 workers");
+    expect(seeded.output).toContain(
+      "memory per worker from the seed, 4360 MB + 1060 MB a worker",
+    );
+  });
+
   it("plans for a cold part, at its ceiling of workers, when the test cache can't plan", () => {
     const { output } = part(
-      'console.error("Error: no prebuilt core"); process.exit(1);\n',
+      'console.error("file:///x/scripts/binding.ts:12\\n  throw new Error(\\n  ^\\n\\nError: no prebuilt core\\n    at x"); process.exit(1);\n',
       {},
     );
     const workers = ceiling("mac", os.availableParallelism());
     expect(output).toContain(`ran with ${workers} workers`);
     expect(output).toContain(
-      `fast plan: ${workers} workers, ${need("mac", workers)} MB, as for a cold part, since the test cache couldn't plan: Error: no prebuilt core`,
+      `fast plan: ${workers} workers, ${need(modelOf("mac"), workers)} MB, as for a cold part, since the test cache couldn't plan: Error: no prebuilt core`,
     );
   });
 });

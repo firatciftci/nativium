@@ -165,7 +165,7 @@ async function fittedGrants(
         "--",
         "sh",
         "-c",
-        `echo $NATIVIUM_JOB_MEMORY_MB > ${file}`,
+        `echo $NATIVIUM_JOB_MEMORY_MB $NATIVIUM_JOB_FIT > ${file}`,
       ],
       { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
     );
@@ -259,19 +259,22 @@ describe("the scheduler", () => {
     ]);
   });
 
-  it("fits a gate part's memory to its workers from runs at 2 and 8 workers, so each run's need follows its own workers, and the control that pools every run's peak gives both the same", async ({
+  it("fits a gate part's memory to its workers from runs at 2 and 8 workers, so each run's need follows its own workers and its job carries the fit with the same margin, and the control that pools every run's peak gives both the same and carries the seed", async ({
     expect,
   }) => {
-    const [kept, planted] = await Promise.all([
+    const [kept, planted, unexported] = await Promise.all([
       fittedGrants(""),
       fittedGrants("pooled-max"),
+      fittedGrants("no-fit-env"),
     ]);
     expect(kept).toEqual([
-      "1650",
-      "3300",
+      "1650 base=1100 worker=275",
+      "3300 base=1100 worker=275",
       "fast mac 3300 MB, 1.1 × fit base 1000 MB + W × cost 250 MB from 6 samples at W = 8",
     ]);
     expect(planted[0]).toBe(planted[1]);
+    expect(planted[0]).toMatch(/^\d+ seed$/);
+    expect(unexported.slice(0, 2)).toEqual(["1650 seed", "3300 seed"]);
   });
 
   it("records the worker count a job writes as workers=N to NATIVIUM_JOB_REPORT, ignores one that isn't a positive whole number, and the control that never reads the file records none", async ({
@@ -293,8 +296,8 @@ describe("the scheduler", () => {
       fittedGrants("fit-given", 11),
     ]);
     expect(kept).toEqual([
-      "1650",
-      "3300",
+      "1650 base=1100 worker=275",
+      "3300 base=1100 worker=275",
       "fast mac 3300 MB, 1.1 × fit base 1000 MB + W × cost 250 MB from 6 samples at W = 8",
     ]);
     expect(planted[2]).not.toContain("fit base");

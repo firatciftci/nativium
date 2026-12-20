@@ -22,7 +22,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { Phone } from "./devices.ts";
-import type { Job } from "./ledger.ts";
+import type { Dispatched, Job } from "./ledger.ts";
 import { cgroupMemory } from "./cgroups.ts";
 import {
   adb,
@@ -327,7 +327,7 @@ function portBlock(): number | null {
 }
 
 function jobEnvironment(
-  job: Job,
+  job: Dispatched,
   dir: string,
   ports: number | null,
 ): Record<string, string> {
@@ -342,6 +342,7 @@ function jobEnvironment(
     NATIVIUM_SCHEDULER_JOB: String(job.id),
     NATIVIUM_JOB_MEMORY_MB: String(job.memory),
     ...(job.given != null && { NATIVIUM_JOB_WORKERS: String(job.given) }),
+    ...(job.fit != null && { NATIVIUM_JOB_FIT: job.fit }),
     NATIVIUM_SCHEDULER_CLASS: isPlanted("class-env")
       ? (job.env.NATIVIUM_SCHEDULER_CLASS ?? job.class)
       : job.class,
@@ -365,7 +366,7 @@ function harnessEnvironment(): Record<string, string> {
   };
 }
 
-function script(job: Job, dir: string, ports: number | null): string {
+function script(job: Dispatched, dir: string, ports: number | null): string {
   const base = Number(values["port-base"]);
   const lines = [
     `[ -f ${quote(values.profile)} ] && . ${quote(values.profile)}`,
@@ -519,7 +520,7 @@ function launchOverSsh(dir: string, unit: string): number {
   return pid;
 }
 
-function start(job: Job): void {
+function start(job: Dispatched): void {
   const key = `${job.id}-${job.attempt}`;
   const dir = path.join(jobs, key);
   mkdirSync(dir, { recursive: true });
@@ -1831,7 +1832,7 @@ async function pollOnce(): Promise<void> {
     reclaim: order,
   } = (await response.json()) as {
     stop: Array<{ id: number; attempt: number }>;
-    run: Array<Job>;
+    run: Array<Dispatched>;
     reclaim?: { target: number; held: Array<string> } | null;
   };
   reclaimed.splice(0, sent);

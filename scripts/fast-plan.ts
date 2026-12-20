@@ -36,10 +36,15 @@ export function workersFor(
   part: Part,
   durations: Array<number>,
   cores: number,
+  given: number | null = null,
 ): number {
   const fewest = PARTS[part].floor;
-  const most = ceiling(part, cores);
-  const goal = Math.max(TARGET, ...durations);
+  const most =
+    given == null
+      ? ceiling(part, cores)
+      : Math.max(fewest, Math.min(given, ceiling(part, cores)));
+  const goal =
+    given == null ? Math.max(TARGET, ...durations) : makespan(durations, most);
   const counts = Array.from(
     { length: most - fewest },
     (_, index) => fewest + index,
@@ -53,17 +58,28 @@ export function ceiling(part: Part, cores: number): number {
   return Math.max(PARTS[part].floor, cores - 1);
 }
 
-export function need(part: Part, workers: number): number {
-  return PARTS[part].base + workers * PARTS[part].worker;
+type Model = { base: number; worker: number };
+
+export function modelOf(part: Part, fit = ""): Model {
+  const found = /^base=(\d+) worker=(\d+)$/.exec(fit);
+  if (found == null) return PARTS[part];
+  return { base: Number(found[1]), worker: Number(found[2]) };
 }
 
-export function fitted(part: Part, workers: number, budget: number): number {
-  const { base, worker } = PARTS[part];
-  return Math.max(1, Math.min(workers, Math.floor((budget - base) / worker)));
+export function need(model: Model, workers: number): number {
+  return model.base + workers * model.worker;
+}
+
+export function fitted(model: Model, workers: number, budget: number): number {
+  return Math.max(
+    1,
+    Math.min(workers, Math.floor((budget - model.base) / model.worker)),
+  );
 }
 
 export function granted(
   part: Part,
+  model: Model,
   workers: number,
   budget: number,
 ): { workers: number; note: string } {
@@ -71,7 +87,7 @@ export function granted(
   if (workers >= floor) return { workers, note: `${workers} Vitest workers` };
   return {
     workers: floor,
-    note: `${floor} workers (floor) need ~${need(part, floor)} MB against a grant of ${budget} MB, since ${why}`,
+    note: `${floor} workers (floor) need ~${need(model, floor)} MB against a grant of ${budget} MB, since ${why}`,
   };
 }
 
@@ -79,7 +95,11 @@ export function cargoJobsFor(budget: number, cpus: number): number {
   return Math.max(1, Math.min(cpus, Math.floor(budget / 3000)));
 }
 
-function plan(part: Part): { workers: number; line: string } {
+function plan(
+  part: Part,
+  model: Model,
+  given: number | null,
+): { workers: number; line: string } {
   const started = performance.now();
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
@@ -97,18 +117,18 @@ function plan(part: Part): { workers: number; line: string } {
       `${stdout}${stderr}`
         .trim()
         .split("\n")
-        .find((text) => /error/i.test(text)) ?? `exit ${status}`;
+        .find((text) => /^\w*Error\b/.test(text.trim())) ?? `exit ${status}`;
     return {
       workers,
-      line: `fast plan: ${workers} workers, ${need(part, workers)} MB, as for a cold part, since the test cache couldn't plan: ${reason.trim().slice(0, 200)}`,
+      line: `fast plan: ${workers} workers, ${need(model, workers)} MB, as for a cold part, since the test cache couldn't plan: ${reason.trim().slice(0, 200)}`,
     };
   }
   const durations = JSON.parse(found) as Array<number>;
-  const workers = workersFor(part, durations, os.availableParallelism());
+  const workers = workersFor(part, durations, os.availableParallelism(), given);
   let work = 0;
   for (const ms of durations) work += ms;
   const longest = Math.max(0, ...durations);
-  const line = `fast plan: ${workers} workers, ${need(part, workers)} MB for ${durations.length} files, ${Math.round(work / 1000)} s of work, the longest ${Math.round(longest / 1000)} s, ${Math.round(makespan(durations, workers) / 1000)} s planned, planned in ${((performance.now() - started) / 1000).toFixed(1)} s`;
+  const line = `fast plan: ${workers} workers, ${need(model, workers)} MB for ${durations.length} files, ${Math.round(work / 1000)} s of work, the longest ${Math.round(longest / 1000)} s, ${Math.round(makespan(durations, workers) / 1000)} s planned, planned in ${((performance.now() - started) / 1000).toFixed(1)} s`;
   return { workers, line };
 }
 
@@ -126,7 +146,16 @@ async function runPart(part: Part): Promise<void> {
     process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
   );
   const scheduled = process.env.NATIVIUM_JOB_WORKERS;
-  const local = plan(part);
+  const model = modelOf(part, process.env.NATIVIUM_JOB_FIT);
+  const given =
+    scheduled != null && process.env.NATIVIUM_SCHEDULER_CLASS === "gate"
+      ? fitted(
+          model,
+          Number(scheduled),
+          Number(process.env.NATIVIUM_JOB_MEMORY_MB ?? capacity),
+        )
+      : null;
+  const local = plan(part, model, given);
   process.stdout.write(`${local.line}\n`);
   const planned = Math.min(
     local.workers,
@@ -134,18 +163,19 @@ async function runPart(part: Part): Promise<void> {
   );
   const budget = Number(
     process.env.NATIVIUM_JOB_MEMORY_MB ??
-      Math.min(need(part, planned), capacity),
+      Math.min(need(model, planned), capacity),
   );
   const { workers, note } = granted(
     part,
-    fitted(part, planned, budget),
+    model,
+    fitted(model, planned, budget),
     budget,
   );
   const report = process.env.NATIVIUM_JOB_REPORT;
   if (report != null) appendFileSync(report, `workers=${workers}\n`);
   const cargoJobs = cargoJobsFor(budget, os.availableParallelism());
   process.stdout.write(
-    `fast: ${budget} MB for the ${part} part: ${note}, ${cargoJobs} Cargo jobs\n`,
+    `fast: ${budget} MB for the ${part} part: ${note}, ${cargoJobs} Cargo jobs, memory per worker from ${model === PARTS[part] ? "the seed" : "the scheduler's fit"}, ${model.base} MB + ${model.worker} MB a worker\n`,
   );
   const child = spawn(
     process.execPath,

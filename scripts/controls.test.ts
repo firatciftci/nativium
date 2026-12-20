@@ -804,3 +804,19 @@ it("the commit hook refuses a staged conflict marker and a staged debugger state
   );
   expect(clean.status, clean.output).toBe(0);
 });
+
+it(
+  "pnpm infra-exit:control fills a small disk with a real cargo build and names that disk",
+  { timeout: 600_000 },
+  () => {
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      ["scripts/infra-exit-control.ts"],
+      { cwd: repo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    );
+    expect(status, `${stdout}${stderr}`).toBe(0);
+    expect(stdout).toMatch(
+      /^infra-exit control: cargo filling a 23 MB disk exited 75, naming it: infrastructure failure: the disk that holds \S+\/mount\/target is full/m,
+    );
+  },
+);

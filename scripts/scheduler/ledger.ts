@@ -100,6 +100,8 @@ export type Job = Spec & {
   disk: number | null;
 };
 
+export type Dispatched = Job & { fit?: string };
+
 export type Disk = { free: number; total: number };
 
 export type Worker = {
@@ -1119,8 +1121,20 @@ function fitOf(points: Array<{ workers: number; peak: number }>): Fit | null {
   };
 }
 
+function margined(fit: Fit): { base: number; cost: number } {
+  return { base: (11 * fit.base) / 10, cost: (11 * fit.cost) / 10 };
+}
+
 function need(fit: Fit, workers: number): number {
-  return Math.ceil((11 * (fit.base + workers * fit.cost)) / 10);
+  const { base, cost } = margined(fit);
+  return Math.ceil(base + workers * cost);
+}
+
+export function fitOfPart(worker: Worker, label: string): string {
+  const fit = worker.fits[partOf(label)];
+  if (fit == null || isPlanted("no-fit-env")) return "seed";
+  const { base, cost } = margined(fit);
+  return `base=${Math.max(0, Math.ceil(base))} worker=${Math.ceil(cost)}`;
 }
 
 export function wantOf(job: Job, worker: Worker): number {

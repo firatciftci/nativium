@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { ceiling, need, partOf } from "#scripts/fast-plan";
+import { ceiling, modelOf, need, partOf } from "#scripts/fast-plan";
 import type { Class, Head, Job, Preemptions, Spec, Worker } from "./ledger.ts";
 import { isOffered } from "./ledger.ts";
 import {
@@ -510,7 +510,7 @@ async function fast(argv: Array<string>): Promise<never> {
     part === "full" && isPlanted("full-partitioned") ? "mac" : part,
   );
   const cap = ceiling(sized, worker.cpus);
-  const wanted = need(sized, cap);
+  const wanted = need(modelOf(sized), cap);
   const root = git(["rev-parse", "--show-toplevel"]);
   const checkout =
     values.checkout ??
