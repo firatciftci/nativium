@@ -27,7 +27,8 @@ export const MAP = "tools/coverage.json";
 export const GAPS = "tools/coverage-gaps.json";
 
 type Traced = "headless" | "oracle";
-type Line = { sources: string } & Record<Traced, string>;
+const COMPLETE = [["full"], ["linux", "mac"]];
+type Line = { part: string; sources: string } & Record<Traced, string>;
 type Gap = { area: string; track: string; item: string; reason: string };
 type Suites = Record<string, { covers: Array<string> }>;
 
@@ -154,17 +155,18 @@ export function coverageLine(checkout: string): string {
     list,
     new Map(Object.entries(reads)),
   );
-  return `coverage ${digest(list)} ${encode(list, headless)} ${encode(list, oracle)}`;
+  return `coverage ${process.env.NATIVIUM_FAST_PART ?? "full"} ${digest(list)} ${encode(list, headless)} ${encode(list, oracle)}`;
 }
 
 export function parseLines(text: string): Array<Line> {
-  return [...text.matchAll(/coverage ([\da-f]{24}) (\S*) (\S*)$/gm)].map(
-    (match) => ({
-      sources: match[1] ?? "",
-      headless: match[2] ?? "",
-      oracle: match[3] ?? "",
-    }),
-  );
+  return [
+    ...text.matchAll(/coverage (mac|linux|full) ([\da-f]{24}) (\S*) (\S*)$/gm),
+  ].map((match) => ({
+    part: match[1] ?? "",
+    sources: match[2] ?? "",
+    headless: match[3] ?? "",
+    oracle: match[4] ?? "",
+  }));
 }
 
 function kindsOf(
@@ -205,16 +207,13 @@ function readGaps(checkout: string): Array<Gap> {
   return JSON.parse(readFileSync(file, "utf8")) as Array<Gap>;
 }
 
-function lineErrors(
-  list: Array<string>,
-  lines: Array<Line>,
-  parts: number,
-): Array<string> {
+function lineErrors(list: Array<string>, lines: Array<Line>): Array<string> {
   const expected = digest(list);
   const errors: Array<string> = [];
-  if (lines.length !== parts)
+  const parts = [...new Set(lines.map((line) => line.part))].toSorted(byName);
+  if (COMPLETE.every((complete) => !isDeepStrictEqual(complete, parts)))
     errors.push(
-      `infrastructure failure: expected ${parts} coverage lines, one per fast part, and found ${lines.length}`,
+      `infrastructure failure: the coverage lines came from ${parts.length === 0 ? "no fast part" : `the ${parts.join(" and ")} ${parts.length === 1 ? "part" : "parts"}`}, and a complete check needs the full part alone or the linux and mac parts together`,
     );
   if (lines.some((line) => line.sources !== expected))
     errors.push(
@@ -226,11 +225,10 @@ function lineErrors(
 export function report(
   checkout: string,
   lines: Array<Line>,
-  parts: number,
   suites: Suites,
 ): { errors: Array<string>; map: Record<string, Array<string>> } {
   const list = sources(checkout);
-  const errors = lineErrors(list, lines, parts);
+  const errors = lineErrors(list, lines);
   if (errors.length > 0) return { errors, map: {} };
   const kinds = kindsOf(checkout, list, lines, suites);
   const map = new Map<string, Set<string>>();
@@ -269,12 +267,12 @@ export function report(
   };
 }
 
-async function check(lines: Array<Line>, parts: number): Promise<number> {
+async function check(lines: Array<Line>): Promise<number> {
   const loaded = existsSync(path.join(import.meta.dirname, "device-suites.ts"))
     ? await import("./device-suites.ts")
     : null;
   const suites = loaded?.SUITES ?? {};
-  const { errors, map } = report(root, lines, parts, suites);
+  const { errors, map } = report(root, lines, suites);
   const target = path.join(root, MAP);
   if (
     errors.length === 0 &&
@@ -289,7 +287,7 @@ async function check(lines: Array<Line>, parts: number): Promise<number> {
   for (const error of errors) process.stdout.write(`${error}\n`);
   process.stdout.write(
     errors.length === 0
-      ? `coverage: every source file has a check or an owned gap, across ${Object.keys(map).length} areas\n`
+      ? `coverage: every source area has a check or an owned gap, across ${Object.keys(map).length} areas\n`
       : `coverage: ${errors.length} problems\n`,
   );
   if (errors.some((error) => error.startsWith("infrastructure failure")))
@@ -299,12 +297,9 @@ async function check(lines: Array<Line>, parts: number): Promise<number> {
 
 async function main(logs: Array<string>): Promise<number> {
   if (logs.length > 0)
-    return check(
-      logs.flatMap((log) => parseLines(readFileSync(log, "utf8"))),
-      logs.length,
-    );
+    return check(logs.flatMap((log) => parseLines(readFileSync(log, "utf8"))));
   if (process.env.NATIVIUM_FAST_PART == null)
-    return check(parseLines(coverageLine(root)), 1);
+    return check(parseLines(coverageLine(root)));
   process.stdout.write(`${coverageLine(root)}\n`);
   return 0;
 }

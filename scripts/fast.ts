@@ -1,6 +1,6 @@
 import { spawn } from "cross-spawn";
 import { Buffer } from "node:buffer";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -10,8 +10,8 @@ import {
   CARGO_TEST,
   CHECK,
   CLIPPY,
-  COVERAGE,
   cryptoHeader,
+  didTestThenCover,
   ENTRY_POINTS,
   EXCLUSIONS,
   GL_GLUE,
@@ -22,7 +22,6 @@ import {
   NODE,
   RUST,
   schema,
-  VITEST,
   WPT_CHECKOUTS,
 } from "./fast-steps.ts";
 import { INFRA, infrastructureOf, killedBy } from "./step-outcome.ts";
@@ -178,7 +177,16 @@ const results = hasToolchain
         ]);
         const done = await Promise.all([
           isReady && (isMacPart || didPass(CHECK)),
-          isReady && didPassInOrder([VITEST, COVERAGE]),
+          isReady &&
+            didTestThenCover(didPass, () =>
+              existsSync(
+                path.join(
+                  import.meta.dirname,
+                  "..",
+                  ".nativium/test-cache/reads.json",
+                ),
+              ),
+            ),
           isMacPart || didPassInOrder([CLIPPY, CARGO_TEST]),
         ]);
         return done.every(Boolean);

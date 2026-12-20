@@ -430,11 +430,10 @@ process.stdout.write(
     part,
   }),
 );
-if (process.argv.length === 2)
-  writeFileSync(
-    path.join(root, ".nativium", "test-cache", "reads.json"),
-    JSON.stringify(Object.fromEntries(reads)),
-  );
+writeFileSync(
+  path.join(root, ".nativium", "test-cache", "reads.json"),
+  JSON.stringify(Object.fromEntries(reads)),
+);
 for (const error of result.unhandledErrors)
   full.path ??= fullPathIn(
     error instanceof Error

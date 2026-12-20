@@ -79,6 +79,15 @@ export const COVERAGE: Step = {
   summary: (output) => output.trim(),
 };
 
+export async function didTestThenCover(
+  didPass: (step: Step) => Promise<boolean>,
+  hasReads: () => boolean,
+): Promise<boolean> {
+  const isTested = await didPass(VITEST);
+  if (!isTested && !hasReads()) return false;
+  return (await didPass(COVERAGE)) && isTested;
+}
+
 export function header(output: string): Step {
   return {
     name: "header",

@@ -25,6 +25,7 @@ import {
   CLIPPY,
   COVERAGE,
   cryptoHeader,
+  didTestThenCover,
   ENTRY_POINTS,
   EXCLUSIONS,
   GL_GLUE,
@@ -292,7 +293,7 @@ control(
 
 control(
   ["COVERAGE"],
-  "coverage in a fast part fails without the test cache's reads, and the parts' lines together cover what either part read",
+  "coverage in a fast part fails without the test cache's reads, the mac and linux parts' lines, a rerun's included, together cover what any of them read, and a set missing a part ends with exit 2, naming the parts it got",
   () => {
     const part = { NATIVIUM_FAST_PART: "linux" };
     const missing = step(
@@ -315,16 +316,40 @@ control(
     const line = step(root, steps.COVERAGE, part);
     expect(line.status, line.output).toBe(0);
     const summary = steps.COVERAGE.summary?.(line.output) ?? "";
-    expect(summary).toMatch(/^coverage [\da-f]{24} \S+ \S*$/);
+    expect(summary).toMatch(/^coverage linux [\da-f]{24} \S+ \S*$/);
     const other = path.join(root, "other.log");
-    writeFileSync(other, summary.replace(/ \S+ (\S*)$/, " AAA= $1"));
+    writeFileSync(
+      other,
+      summary
+        .replace(/^coverage linux /, "coverage mac ")
+        .replace(/ \S+ (\S*)$/, " AAA= $1"),
+    );
+    const first = path.join(root, "first.log");
+    writeFileSync(
+      first,
+      `ok coverage 0.4 s: ${summary.replace(/ \S+ (\S*)$/, " AAA= $1")}\n`,
+    );
     const mine = path.join(root, "mine.log");
-    writeFileSync(mine, `ok coverage 0.4 s: ${summary}\n`);
+    writeFileSync(mine, `flaky (passed when rerun): x\n${summary}\n`);
     const merged = step(root, {
       ...steps.COVERAGE,
-      args: [...steps.COVERAGE.args, mine, other],
+      args: [...steps.COVERAGE.args, first, mine, other],
     });
     expect(merged.output).not.toContain("no check exercises");
+    for (const [logs, from] of [
+      [[first, mine], "the linux part"],
+      [[path.join(root, "empty.log")], "no fast part"],
+    ] as const) {
+      writeFileSync(path.join(root, "empty.log"), "");
+      const partial = step(root, {
+        ...steps.COVERAGE,
+        args: [...steps.COVERAGE.args, ...logs],
+      });
+      expect(partial.output).toContain(
+        `infrastructure failure: the coverage lines came from ${from}, and a complete check needs the full part alone or the linux and mac parts together`,
+      );
+      expect(partial.status, partial.output).toBe(2);
+    }
     expect(merged.output).toContain("tools/coverage.json changed");
     expect(
       JSON.parse(readFileSync(path.join(root, "tools/coverage.json"), "utf8")),
@@ -378,7 +403,7 @@ control(
         ]),
       ),
       "tools/coverage-gaps.json": "[]\n",
-      "other.log": `ok coverage 0.4 s: coverage ${"0".repeat(24)} AAA= AAA=\n`,
+      "other.log": `ok coverage 0.4 s: coverage mac ${"0".repeat(24)} AAA= AAA=\nok coverage 0.2 s: coverage linux ${"0".repeat(24)} AAA= AAA=\n`,
     });
     execFileSync("git", ["init", "-q"], { cwd: root });
     execFileSync("git", ["add", "-A"], { cwd: root });
@@ -799,6 +824,40 @@ control(
       ).toBe(true);
   },
 );
+
+async function coverAfter(
+  didTest: boolean,
+  hasReads: boolean,
+): Promise<{ passed: boolean; ran: Array<string> }> {
+  const ran: Array<string> = [];
+  const isPassed = await didTestThenCover(
+    async (step) => {
+      ran.push(step.name);
+      return step === VITEST ? didTest : hasReads;
+    },
+    () => hasReads,
+  );
+  return { passed: isPassed, ran };
+}
+
+it("fast checks coverage after a failed test run that wrote its reads, so a part that passes on a rerun still has its coverage line, and never without the reads unless the tests passed", async () => {
+  expect(await coverAfter(true, true)).toEqual({
+    passed: true,
+    ran: ["vitest", "coverage"],
+  });
+  expect(await coverAfter(false, true)).toEqual({
+    passed: false,
+    ran: ["vitest", "coverage"],
+  });
+  expect(await coverAfter(false, false)).toEqual({
+    passed: false,
+    ran: ["vitest"],
+  });
+  expect(await coverAfter(true, false)).toEqual({
+    passed: false,
+    ran: ["vitest", "coverage"],
+  });
+});
 
 it("every step fast.ts runs comes from fast-steps.ts and has a control here", () => {
   const sources = {
