@@ -5,7 +5,6 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { isDeepStrictEqual } from "node:util";
-import { parse } from "yaml";
 import { PACKAGED } from "./areas.ts";
 import { TRACKS } from "./tracks.ts";
 
@@ -25,7 +24,7 @@ const digest = (list: Array<string>) =>
 const byName = (left: string, right: string) => left.localeCompare(right);
 export const READS = ".nativium/test-cache/reads.json";
 export const MAP = "tools/coverage.json";
-export const GAPS = "tools/coverage-gaps.yaml";
+export const GAPS = "tools/coverage-gaps.json";
 
 type Traced = "headless" | "oracle";
 type Line = { sources: string } & Record<Traced, string>;
@@ -203,7 +202,7 @@ function kindsOf(
 function readGaps(checkout: string): Array<Gap> {
   const file = path.join(checkout, GAPS);
   if (!existsSync(file)) return [];
-  return (parse(readFileSync(file, "utf8")) as Array<Gap> | null) ?? [];
+  return JSON.parse(readFileSync(file, "utf8")) as Array<Gap>;
 }
 
 function lineErrors(
@@ -293,17 +292,30 @@ async function check(lines: Array<Line>, parts: number): Promise<number> {
       ? `coverage: every source file has a check or an owned gap, across ${Object.keys(map).length} areas\n`
       : `coverage: ${errors.length} problems\n`,
   );
+  if (errors.some((error) => error.startsWith("infrastructure failure")))
+    return 2;
   return errors.length === 0 ? 0 : 1;
 }
 
-if (import.meta.main) {
-  const logs = process.argv.slice(2);
+async function main(logs: Array<string>): Promise<number> {
   if (logs.length > 0)
-    process.exitCode = await check(
+    return check(
       logs.flatMap((log) => parseLines(readFileSync(log, "utf8"))),
       logs.length,
     );
-  else if (process.env.NATIVIUM_FAST_PART == null)
-    process.exitCode = await check(parseLines(coverageLine(root)), 1);
-  else process.stdout.write(`${coverageLine(root)}\n`);
+  if (process.env.NATIVIUM_FAST_PART == null)
+    return check(parseLines(coverageLine(root)), 1);
+  process.stdout.write(`${coverageLine(root)}\n`);
+  return 0;
+}
+
+if (import.meta.main) {
+  try {
+    process.exitCode = await main(process.argv.slice(2));
+  } catch (error) {
+    process.stdout.write(
+      `infrastructure failure: the coverage check could not finish: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    process.exitCode = 2;
+  }
 }

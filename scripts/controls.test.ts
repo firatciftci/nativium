@@ -235,14 +235,20 @@ function covered(files: Record<string, string>): string {
     ".nativium/test-cache/reads.json": JSON.stringify({
       "packages/a/test/used.test.ts": ["packages/a/src/used.ts", ...COPIED],
     }),
-    "tools/coverage-gaps.yaml": "[]\n",
+    "tools/coverage-gaps.json": "[]\n",
     ...files,
   });
 }
 
 const PLANTED_SOURCE = { "packages/b/src/planted.ts": "export {};\n" };
-const PLANTED_GAP =
-  "- area: packages/b\n  track: speed\n  item: val-s4-map\n  reason: Planted.\n";
+const PLANTED_GAP = JSON.stringify([
+  {
+    area: "packages/b",
+    track: "speed",
+    item: "val-s4-map",
+    reason: "Planted.",
+  },
+]);
 
 control(
   ["COVERAGE"],
@@ -257,7 +263,7 @@ control(
     expect(planted.output).not.toContain("crates/one:");
     const owned = covered({
       ...PLANTED_SOURCE,
-      "tools/coverage-gaps.yaml": PLANTED_GAP,
+      "tools/coverage-gaps.json": PLANTED_GAP,
     });
     const first = step(owned, steps.COVERAGE);
     expect(first.status, first.output).toBe(1);
@@ -276,7 +282,7 @@ control(
     const formatted = step(owned, steps.COVERAGE);
     expect(formatted.status, formatted.output).toBe(0);
     const stale = step(
-      covered({ "tools/coverage-gaps.yaml": PLANTED_GAP }),
+      covered({ "tools/coverage-gaps.json": PLANTED_GAP }),
       steps.COVERAGE,
     );
     expect(stale.status, stale.output).toBe(1);
@@ -328,6 +334,71 @@ control(
       "packages/b": ["headless"],
       scripts: ["headless"],
     });
+  },
+);
+
+function closureOf(entry: string): Array<string> {
+  const { imports } = JSON.parse(
+    readFileSync(path.join(repo, "package.json"), "utf8"),
+  ) as { imports: Record<string, string> };
+  const seen = new Set<string>();
+  const pending = [entry];
+  for (let file = pending.pop(); file != null; file = pending.pop()) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const text = readFileSync(path.join(repo, file), "utf8");
+    for (const [, specifier = ""] of text.matchAll(
+      /(?:from|import)\s*(?:\(\s*)?"([^"]+)"/g,
+    )) {
+      if (specifier.startsWith("."))
+        pending.push(path.join(path.dirname(file), specifier));
+      for (const [key, target] of Object.entries(imports))
+        if (specifier.startsWith(key.replace("*", "")))
+          pending.push(
+            path.normalize(
+              target.replace("*", () => specifier.slice(key.length - 1)),
+            ),
+          );
+    }
+  }
+  return [...seen];
+}
+
+control(
+  ["COVERAGE"],
+  "coverage runs in a checkout without node_modules, as the gate's worktree is, and ends anything but a found gap with exit 2",
+  () => {
+    const files = closureOf("scripts/coverage.ts");
+    expect(files).toContain("scripts/device-suites.ts");
+    const root = scratch({
+      ...Object.fromEntries(
+        [...files, "package.json"].map((file) => [
+          file,
+          readFileSync(path.join(repo, file), "utf8"),
+        ]),
+      ),
+      "tools/coverage-gaps.json": "[]\n",
+      "other.log": `ok coverage 0.4 s: coverage ${"0".repeat(24)} AAA= AAA=\n`,
+    });
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    const loaded = step(root, {
+      ...steps.COVERAGE,
+      args: [...steps.COVERAGE.args, "other.log"],
+    });
+    expect(loaded.output).not.toContain("ERR_MODULE_NOT_FOUND");
+    expect(loaded.output).toContain(
+      "infrastructure failure: a fast part listed different source files",
+    );
+    expect(loaded.status, loaded.output).toBe(2);
+    const crashed = step(root, {
+      ...steps.COVERAGE,
+      args: [...steps.COVERAGE.args, "missing.log"],
+    });
+    expect(crashed.output).toContain(
+      "infrastructure failure: the coverage check could not finish: ENOENT",
+    );
+    expect(crashed.status, crashed.output).toBe(2);
   },
 );
 
