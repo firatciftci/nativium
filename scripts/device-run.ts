@@ -29,6 +29,7 @@ import {
   EXPECTATIONS,
   unstableEntries,
 } from "./expectations.ts";
+import { isPlanted, LIMIT_CEILINGS, RUN_LIMITS } from "./scheduler/shared.ts";
 
 type Result = "pass" | "fail" | "infra";
 type Platform = "ios" | "android";
@@ -319,6 +320,77 @@ function printNeeds(revision: string): number {
 
 type Step = { suite: string; args: Array<string> };
 
+function byText(left: string, right: string): number {
+  return left.localeCompare(right);
+}
+
+function haveSameArgs(left: Array<string>, right: Array<string>): boolean {
+  return left.toSorted(byText).join(" ") === right.toSorted(byText).join(" ");
+}
+
+function secondsLike(
+  run: Pick<Outcome, "suite" | "platform" | "control" | "args">,
+  records: Array<Entry>,
+): Array<number> {
+  return records
+    .filter(
+      (record) =>
+        record.suite === run.suite &&
+        record.platform === run.platform &&
+        record.control === run.control &&
+        record.result !== "infra" &&
+        haveSameArgs(record.args, run.args),
+    )
+    .map((record) => record.seconds);
+}
+
+export function limitOf(
+  steps: Array<Step>,
+  platform: Platform,
+  isControl: boolean,
+  records: Array<Entry>,
+): { seconds: number; why: string } {
+  const parts: Array<string> = [];
+  let total = 0;
+  for (const { suite, args } of steps) {
+    const took = median(
+      secondsLike({ suite, platform, control: isControl, args }, records),
+    );
+    const seconds = took ?? (SUITES[suite]?.minutes ?? 0) * 60;
+    total += seconds;
+    parts.push(
+      `${suite}${args.length > 0 ? ` (${args.length} units)` : ""} ${seconds} s ${took == null ? "declared" : "measured"}`,
+    );
+  }
+  let tail = 0;
+  const recent = records
+    .filter(
+      (record) => record.platform === platform && record.result !== "infra",
+    )
+    .slice(-20);
+  for (const record of recent)
+    tail = Math.max(
+      tail,
+      record.seconds - (median(secondsLike(record, records)) ?? record.seconds),
+    );
+  const derived = Math.ceil(1.5 * total) + tail;
+  const floor = RUN_LIMITS.device;
+  const ceiling = LIMIT_CEILINGS.device;
+  const seconds = Math.min(ceiling, Math.max(floor, derived));
+  const bound =
+    derived > ceiling
+      ? `, held to the device class's ceiling of ${ceiling} s`
+      : derived < floor
+        ? `, raised to the device class's default of ${floor} s`
+        : "";
+  return {
+    seconds,
+    why: `1.5 times ${parts.join(" + ")}, plus ${tail} s, the most one of the last 20 ${platform} runs took above its median: ${derived} s${bound}`,
+  };
+}
+
+const ANDROID = /^sn-(?:android|pixel)/;
+
 export function shard(
   units: Array<string>,
   inputs: Record<string, Array<string>>,
@@ -424,6 +496,15 @@ async function runDevice(
 ): Promise<Run> {
   let minutes = 15;
   for (const { suite } of steps) minutes += SUITES[suite]?.minutes ?? 0;
+  const limit = limitOf(
+    steps,
+    ANDROID.test(device) ? "android" : "ios",
+    isControl,
+    readRecords(),
+  );
+  process.stdout.write(
+    `${device}: a scheduled run's limit is ${limit.seconds} s: ${limit.why}\n`,
+  );
   const child = spawn(
     process.execPath,
     [
@@ -440,6 +521,7 @@ async function runDevice(
       env: {
         ...process.env,
         SN_HEAVY_RUN_SECONDS: String(minutes * 60),
+        SN_DEVICE_LIMIT: String(limit.seconds),
         SN_DEVICE_PLAN: JSON.stringify(steps),
         SN_SLOT: String(slot),
       },
@@ -447,6 +529,7 @@ async function runDevice(
   );
   forwardSignals([child]);
   let failure = "";
+  const stopped = /^scheduler: job \d+ on \S+ timed out after/;
   child.stderr.on("data", (chunk: Uint8Array) => {
     process.stderr.write(chunk);
     failure = (failure + String(chunk)).slice(-16_384);
@@ -460,7 +543,10 @@ async function runDevice(
     for (const line of lines)
       if (line.startsWith(MARK))
         outcomes.push(JSON.parse(line.slice(MARK.length)) as Outcome);
-      else process.stdout.write(`${line}\n`);
+      else {
+        if (stopped.test(line)) failure = `${failure}${line}\n`.slice(-16_384);
+        process.stdout.write(`${line}\n`);
+      }
   });
   const code = await new Promise<number | null>((resolve) => {
     child.on("close", resolve);
@@ -476,18 +562,37 @@ function keysOf(outcome: Outcome, tree: string): Record<string, string> {
   return keys;
 }
 
-function record(
+export function unfinished(
   device: string,
   names: Array<string>,
   { outcomes, code, failure }: Run,
+): Array<string> {
+  if (isPlanted("unnamed-unfinished-suites")) return [];
+  const missing = names.filter((name) =>
+    outcomes.every((outcome) => outcome.suite !== name),
+  );
+  const why =
+    /InfraError: (.*)/.exec(failure)?.[1] ??
+    /scheduler: (job \d+ on \S+ timed out after \d+ s)/.exec(failure)?.[1] ??
+    `heavy.ts exited ${code}`;
+  return missing.map(
+    (name) => `suite ${name} on ${device}: INFRASTRUCTURE (no result: ${why})`,
+  );
+}
+
+function record(
+  device: string,
+  names: Array<string>,
+  run: Run,
   head: string,
 ): Result {
-  const missing = names.filter((name) =>
+  const { outcomes } = run;
+  const isUnfinished = names.some((name) =>
     outcomes.every((outcome) => outcome.suite !== name),
   );
   const result = worst([
     ...outcomes.map((outcome) => outcome.result),
-    ...(missing.length > 0 ? ["infra" as const] : []),
+    ...(isUnfinished ? ["infra" as const] : []),
   ]);
   const at = new Date().toISOString();
   for (const outcome of outcomes)
@@ -498,17 +603,15 @@ function record(
       );
   const trees = new Set(outcomes.map((outcome) => outcome.tree));
   const label = { pass: "ok", fail: "FAILED", infra: "INFRASTRUCTURE" }[result];
-  const lost =
-    missing.length > 0
-      ? ` (no result from ${missing.join(", ")}: ${/InfraError: (.*)/.exec(failure)?.[1] ?? `heavy.ts exited ${code}`})`
-      : "";
+  for (const line of unfinished(device, names, run))
+    process.stdout.write(`${line}\n`);
   const where =
     outcomes.length === 0
       ? ""
       : trees.has(null)
         ? "; the worktree changed during a suite, so that suite's result was not recorded"
         : ` on tree ${[...trees].map((tree) => String(tree).slice(0, 12)).join(", ")}`;
-  process.stdout.write(`${device}: ${label}${lost}${where}\n`);
+  process.stdout.write(`${device}: ${label}${where}\n`);
   return result;
 }
 

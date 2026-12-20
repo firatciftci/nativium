@@ -16,6 +16,8 @@ export const RUN_LIMITS = {
   background: 3600,
 } as const;
 
+export const LIMIT_CEILINGS = { ...RUN_LIMITS, device: 14_400 } as const;
+
 export function strictArgs<T extends ParseArgsConfig>(
   config: T,
   command: string,

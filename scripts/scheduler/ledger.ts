@@ -1002,12 +1002,13 @@ export class Ledger {
     now: number,
     granted: number,
     given: number | null,
+    checkout: string | null = null,
   ): void {
     this.db
       .prepare(
-        "UPDATE jobs SET state = 'running', worker = ?, attempt = attempt + 1, started = ?, uploaded = 0, granted = ?, given = ? WHERE id = ?",
+        "UPDATE jobs SET state = 'running', worker = ?, attempt = attempt + 1, started = ?, uploaded = 0, granted = ?, given = ?, spec = CASE WHEN ? IS NULL THEN spec ELSE json_set(spec, '$.checkout', ?) END WHERE id = ?",
       )
-      .run(worker, now, granted, given, id);
+      .run(worker, now, granted, given, checkout, checkout, id);
   }
 
   preempt(id: number, gate: number, lost: number): void {
@@ -1396,8 +1397,18 @@ export function describe(job: Job, now: number): string {
 }
 
 function checkoutHolder(job: Job, running: Array<Job>): Job | undefined {
-  if (job.checkout == null) return undefined;
+  if (job.checkout == null || !isPlanted("one-checkout")) return undefined;
   return running.find((other) => other.checkout === job.checkout);
+}
+
+export function checkoutFor(job: Job, running: Array<Job>): string | null {
+  if (job.checkout == null) return null;
+  const held = new Set(running.map((other) => other.checkout));
+  if (!held.has(job.checkout)) return job.checkout;
+  const base = job.checkout.replace(/\.\d+$/, "");
+  let sibling = 2;
+  while (held.has(`${base}.${sibling}`)) sibling++;
+  return `${base}.${sibling}`;
 }
 
 function measuredGroups(

@@ -29,6 +29,7 @@ import {
   admitted,
   BATCH,
   blocker,
+  checkoutFor,
   CLASSES,
   decide,
   describe,
@@ -54,6 +55,7 @@ import {
   HEARTBEAT,
   INFRASTRUCTURE,
   isPlanted,
+  LIMIT_CEILINGS,
   REPORT_EVERY,
   RUN_LIMITS,
   scale,
@@ -698,6 +700,12 @@ function checkFastClaim(
     );
 }
 
+function limitCeiling(klass: Spec["class"]): number {
+  return isPlanted("device-default-ceiling")
+    ? RUN_LIMITS[klass]
+    : LIMIT_CEILINGS[klass];
+}
+
 function validSpec(body: Partial<Spec>, isTrusted: boolean): Spec {
   const { command, devices = [] } = body;
   if (!CLASSES.includes(body.class!))
@@ -709,7 +717,7 @@ function validSpec(body: Partial<Spec>, isTrusted: boolean): Spec {
   const limit = Number(body.limit ?? RUN_LIMITS[klass]);
   const wait = Number(body.wait ?? Math.min(1800, WAITS[klass]));
   for (const [name, value, ceiling] of [
-    ["run limit", limit, RUN_LIMITS[klass]],
+    ["run limit", limit, limitCeiling(klass)],
     ["wait", wait, WAITS[klass]],
   ] as const)
     if (
@@ -866,7 +874,13 @@ function dispatch(worker: Worker): Array<Dispatched> {
     );
   if (job == null || !isReconciled()) return [];
   const under = admitted(job, host) - memory;
-  ledger.assign(job.id, worker.name, now, memory, given);
+  const checkout = checkoutFor(job, running);
+  ledger.assign(job.id, worker.name, now, memory, given, checkout);
+  if (checkout !== job.checkout)
+    note(
+      job.id,
+      `checkout ${job.checkout} is in use on ${worker.host}, so it runs in checkout ${checkout} there`,
+    );
   bounds.delete(job.id);
   for (const held of passed) {
     ledger.restartBound(held.id, now);

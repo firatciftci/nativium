@@ -2,12 +2,20 @@ import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { appFlows } from "#oracle/a11y-pages";
 import type { Keyed, Listing } from "./device-keys.ts";
 import { isCovered } from "./areas.ts";
 import { keyOf } from "./device-keys.ts";
-import { classify, needs, plan, shard, worst } from "./device-run.ts";
+import {
+  classify,
+  limitOf,
+  needs,
+  plan,
+  shard,
+  unfinished,
+  worst,
+} from "./device-run.ts";
 import { ownFilesOf, readsOf, SUITES } from "./device-suites.ts";
 import { isEventually, suiteExit } from "./device.ts";
 import { differences } from "./toolchain.ts";
@@ -333,4 +341,73 @@ it("exits 2 for an unknown suite, apart from infrastructure's 75", () => {
     status = (error as { status: number }).status;
   }
   expect(status).toBe(2);
+});
+
+function ran(suite: string, seconds: number) {
+  return {
+    suite,
+    device: "sn-ios",
+    platform: "ios" as const,
+    result: "pass" as const,
+    control: false,
+    args: [],
+    seconds,
+    toolchain: {},
+    env: {},
+    tree: "t",
+    head: "h",
+    at: "",
+  };
+}
+
+it("gives a scheduled device run a limit of 1.5 times each suite's measured median, or its declared minutes, plus the most a recent run on that platform took above its median, within the device class's default and ceiling, so job 1299's four suites on sn-ios get more than 2400 s", () => {
+  const records = [
+    ...[2274, 2200, 2300].map((seconds) => ran("apps", seconds)),
+    ...[1016, 1062].map((seconds) => ran("a11y-apps", seconds)),
+    ...[97, 81, 627].map((seconds) => ran("selection", seconds)),
+  ];
+  const steps = ["apps", "a11y-apps", "webrtc", "selection"].map((suite) => ({
+    suite,
+    args: [],
+  }));
+  const job1299 = limitOf(steps, "ios", false, records);
+  expect(job1299.seconds).toBe(
+    Math.ceil(1.5 * (2274 + 1016 + 1800 + 97)) + 530,
+  );
+  expect(job1299.why).toContain("webrtc 1800 s declared");
+  expect(job1299.why).toContain("selection 97 s measured");
+  expect(job1299.why).toContain("plus 530 s");
+  expect(
+    limitOf([{ suite: "selection", args: [] }], "ios", false, records.slice(6))
+      .seconds,
+  ).toBe(1200);
+  expect(
+    limitOf([...steps, ...steps, ...steps, ...steps], "ios", false, records)
+      .seconds,
+  ).toBe(14_400);
+  expect(limitOf(steps, "android", false, records).seconds).toBe(
+    Math.ceil(1.5 * (60 + 40 + 30 + 30) * 60),
+  );
+});
+
+it("names each suite a device run left without a result as INFRASTRUCTURE, with the scheduler's timeout as its reason, and the control that leaves them unnamed shows none", () => {
+  const run = {
+    outcomes: [{ ...ran("apps", 2274), args: [] }],
+    code: 75,
+    failure:
+      "scheduler: job 1299 on karger timed out after 2400 s, its cold-run limit, since its checkout had no build stamp, in apps; stopping it as an infrastructure failure\n",
+  };
+  const names = ["apps", "a11y-apps", "webrtc", "selection"];
+  expect(unfinished("sn-ios", names, run)).toEqual(
+    ["a11y-apps", "webrtc", "selection"].map(
+      (name) =>
+        `suite ${name} on sn-ios: INFRASTRUCTURE (no result: job 1299 on karger timed out after 2400 s)`,
+    ),
+  );
+  vi.stubEnv("NATIVIUM_SCHEDULER_PLANT", "unnamed-unfinished-suites");
+  try {
+    expect(unfinished("sn-ios", names, run)).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

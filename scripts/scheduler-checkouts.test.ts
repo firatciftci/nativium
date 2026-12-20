@@ -15,11 +15,11 @@ import {
 
 async function overCeiling(
   plant: string,
-  option: string,
+  args: Array<string>,
 ): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
-  const run = scheduler.run([option, "999999", "--", "true"]);
+  const run = scheduler.run([...args, "--", "true"]);
   const exit = await within(run.done, 10_000);
   scheduler.stop();
   return { exit, output: run.output() };
@@ -198,14 +198,26 @@ describe("the scheduler", () => {
     ]);
   });
 
-  it("refuses a run limit or wait above its class's ceiling, naming the ceiling, and the control without ceilings accepts them", async ({
+  it("refuses a run limit or wait above its class's ceiling, naming the ceiling, lets a device job ask past its class's default up to 14400 s, as a multi-suite device run derives its limit from what it runs, and the controls without ceilings and with the device default as its ceiling each show", async ({
     expect,
   }) => {
-    const [limit, wait, planted] = await Promise.all([
-      overCeiling("", "--limit"),
-      overCeiling("", "--wait"),
-      overCeiling("no-ceiling", "--limit"),
-    ]);
+    const device = ["--class", "device", "--limit", "5000"];
+    const [limit, wait, planted, derived, pastDevice, defaultCeiling] =
+      await Promise.all([
+        overCeiling("", ["--limit", "999999"]),
+        overCeiling("", ["--wait", "999999"]),
+        overCeiling("no-ceiling", ["--limit", "999999"]),
+        overCeiling("", device),
+        overCeiling("", ["--class", "device", "--limit", "14401"]),
+        overCeiling("device-default-ceiling", device),
+      ]);
+    expect(derived.exit, derived.output).toBe(0);
+    expect(pastDevice.output).toContain(
+      "refused: a device job's run limit is at most 14400 s, and this one asked for 14401 s",
+    );
+    expect(defaultCeiling.output).toContain(
+      "refused: a device job's run limit is at most 1200 s, and this one asked for 5000 s",
+    );
     expect(limit.exit, limit.output).toBe(2);
     expect(limit.output).toContain(
       "refused: a fast job's run limit is at most 1800 s, and this one asked for 999999 s",

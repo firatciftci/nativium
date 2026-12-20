@@ -566,7 +566,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "runs a run on a simulator host's device there with the caller's SN_ and NATIVIUM_ variables and copies its temporary files back",
+  "runs a run on a simulator host's device there with the caller's SN_ and NATIVIUM_ variables and copies its temporary files back, asking the scheduler for the limit device-run derived, and the control that asks for none leaves the device class's default",
   async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
     const bin = path.join(home, "bin");
@@ -642,6 +642,25 @@ it.skipIf(process.platform === "win32")(
     expect(here.stderr).toContain(
       "no simulator or Android Virtual Device is named sn-far",
     );
+    writeFileSync(
+      path.join(home, ".config", "nativium", "simulators.json"),
+      JSON.stringify({
+        host: "far",
+        run: [path.join(bin, "runner"), "--label", "ios", "--"],
+        devices: ["sn-far"],
+      }),
+    );
+    await heavy({ SN_DEVICE_LIMIT: "8311" });
+    await heavy({
+      SN_DEVICE_LIMIT: "8311",
+      NATIVIUM_SCHEDULER_PLANT: "device-default-limit",
+    });
+    const [limited = "", planted = ""] = readFileSync(log, "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("runner "))
+      .slice(-2);
+    expect(limited).toMatch(/^runner --label ios --limit 8311 -- env /);
+    expect(planted).toMatch(/^runner --label ios -- env /);
   },
 );
 

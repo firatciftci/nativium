@@ -251,7 +251,7 @@ describe("the scheduler", () => {
     );
     expect(kept.exit, kept.output).toBe(75);
     expect(kept.output).toMatch(
-      /scheduler: job \d+ on w1-host timed out after 20 s, the run limit it asked for \(the fast class allows 1800 s\), in hung; stopping it as an infrastructure failure/,
+      /scheduler: job \d+ on w1-host timed out after 20 s, the run limit it asked for \(the fast class's default is 1800 s\), in hung; stopping it as an infrastructure failure/,
     );
     expect(classNamed.output).toContain(
       "timed out after 20 s, the fast class's run limit, in hung",

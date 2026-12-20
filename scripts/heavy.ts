@@ -710,7 +710,12 @@ async function runOn(simulatorHost: {
     "remote",
     `${path.basename(process.cwd())}-${process.pid}`,
   );
-  const [runner = "", ...runnerArgs] = simulatorHost.run;
+  const run = [...simulatorHost.run];
+  const separator = run.lastIndexOf("--");
+  const limit = process.env.SN_DEVICE_LIMIT;
+  if (limit != null && separator !== -1 && !isPlanted("device-default-limit"))
+    run.splice(separator, 0, "--limit", limit);
+  const [runner = "", ...runnerArgs] = run;
   const child = spawn(
     runner,
     [

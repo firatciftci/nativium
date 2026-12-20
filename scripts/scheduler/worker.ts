@@ -764,7 +764,7 @@ function start(job: Dispatched): void {
     isCleaned: false,
     exit: null,
     started: Date.now(),
-    limit: limitFor(job, dir),
+    ...limitFor(job, dir),
     label: job.class,
     peak: 0,
     devices: job.devices,
@@ -1263,20 +1263,23 @@ function warmStamp(checkout: string): string {
   return path.join(values.checkouts, ".warm", checkout);
 }
 
-function limitFor(job: Job, dir: string): number {
+function limitFor(job: Job, dir: string): { limit: number; limitWhy?: string } {
   if (
     job.checkout == null ||
     existsSync(warmStamp(job.checkout)) ||
     isPlanted("no-cold-limit")
   )
-    return job.limit;
+    return { limit: job.limit };
   const limit = Math.max(2 * job.limit, COLD_LIMIT);
   writeFileSync(
     path.join(dir, "log"),
     `scheduler: checkout ${job.checkout} on ${host} has no build stamp yet, so this cold run gets a limit of ${limit} s instead of ${job.limit} s\n`,
     { flag: "a" },
   );
-  return limit;
+  return {
+    limit,
+    limitWhy: "its cold-run limit, since its checkout had no build stamp",
+  };
 }
 
 function markWarm(local: Local): void {
@@ -1482,9 +1485,7 @@ function limitName(local: Local): string {
   if (local.limitWhy != null) return local.limitWhy;
   const allowed = RUN_LIMITS[local.label];
   if (local.limit === allowed) return named;
-  return local.limit > allowed
-    ? "its cold-run limit, since its checkout had no build stamp"
-    : `the run limit it asked for (the ${local.label} class allows ${allowed} s)`;
+  return `the run limit it asked for (the ${local.label} class's default is ${allowed} s)`;
 }
 
 function enforceLimit(local: Local): void {
