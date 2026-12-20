@@ -619,7 +619,7 @@ it("sees no ambient variable", () => {
 );
 
 it(
-  "reruns every file when NATIVIUM_JOB_ENV, the scheduler's hash of how it sets up a job, changes, and reuses them while it stays the same",
+  "reruns every file when NATIVIUM_JOB_ENV, the scheduler's hash of how it sets up a job, changes, names that variable as the reason, and reuses them while it stays the same",
   { timeout: 120_000 },
   () => {
     const root = project();
@@ -630,23 +630,26 @@ it(
         NATIVIUM_JOB_ENV: jobEnv,
       });
       expect(status, output).toBe(0);
-      return (
-        JSON.parse(
-          readFileSync(
-            path.join(root, ".nativium/test-cache/last-run.json"),
-            "utf8",
-          ),
-        ) as { ran: Array<string> }
-      ).ran;
+      return {
+        output,
+        ran: (
+          JSON.parse(
+            readFileSync(
+              path.join(root, ".nativium/test-cache/last-run.json"),
+              "utf8",
+            ),
+          ) as { ran: Array<string> }
+        ).ran.toSorted((left, right) => left.localeCompare(right)),
+      };
     };
-    const all = ran("before").toSorted((left, right) =>
-      left.localeCompare(right),
+    const all = ran("before").ran;
+    expect(ran("before").ran.length).toBeLessThan(all.length);
+    const after = ran("after");
+    expect(after.ran).toEqual(all);
+    expect(after.output).toMatch(
+      /^rerun because: env:NATIVIUM_JOB_ENV \(\d+\)/m,
     );
-    const again = ran("before");
-    expect(again.length).toBeLessThan(all.length);
-    expect(
-      ran("after").toSorted((left, right) => left.localeCompare(right)),
-    ).toEqual(all);
+    expect(after.output).not.toContain("env:declared");
   },
 );
 

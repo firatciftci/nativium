@@ -25,12 +25,20 @@ export function restrictEnvironment(root: string): void {
       Reflect.deleteProperty(process.env, name);
 }
 
-export function declaredPrint(root: string): string {
+export function declaredLines(root: string): Array<[string, string]> {
   return declarationOf(root)
     .declared.toSorted((left, right) => left.localeCompare(right))
     .map((name) => {
       const value = process.env[name];
-      return `${name}${value == null ? " unset" : `=${value.replaceAll(root, "<root>")}`}`;
-    })
+      return [
+        name,
+        `${name}${value == null ? " unset" : `=${value.replaceAll(root, "<root>")}`}`,
+      ];
+    });
+}
+
+export function declaredPrint(root: string): string {
+  return declaredLines(root)
+    .map(([, line]) => line)
     .join("\n");
 }

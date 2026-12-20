@@ -41,7 +41,12 @@ import {
   wall,
   writeLastRun,
 } from "./test-schedule.ts";
-import { fingerprints, GLOBAL, openStore } from "./test-store.ts";
+import {
+  fingerprints,
+  GLOBAL,
+  openStore,
+  variablePrints,
+} from "./test-store.ts";
 
 type Recorded = {
   modules: Array<string>;
@@ -121,7 +126,9 @@ if (!isPlan && process.env[SANDBOX] == null) {
     process.exit(75);
   }
 }
-const store = openStore(storeRoot, fingerprints(root, PROVIDED));
+const store = openStore(storeRoot, fingerprints(root, PROVIDED), () =>
+  variablePrints(root),
+);
 const byName = (left: string, right: string) => left.localeCompare(right);
 
 function relative(file: string): string | undefined {

@@ -15,12 +15,13 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { declaredPrint } from "./test-environment.ts";
+import { declaredLines, declaredPrint } from "./test-environment.ts";
 
 export type Stored = {
   file: string;
   keys: Array<string>;
   prints?: Record<string, string>;
+  variables?: Record<string, string>;
   ms: number;
 };
 
@@ -202,10 +203,38 @@ export function folderOf(directory: string, file: string): string {
   return path.join(directory, `v${VERSION}`, digest(file));
 }
 
+export function variablePrints(root: string): Record<string, string> {
+  return Object.fromEntries(
+    declaredLines(root).map(([name, line]) => [name, digest(line)]),
+  );
+}
+
+function namedOf(
+  keys: Array<string>,
+  stored: Record<string, string> | undefined,
+  current: Record<string, string>,
+): Array<string> {
+  if (stored == null || !keys.includes("env:declared")) return keys;
+  const changed = [
+    ...new Set([...Object.keys(stored), ...Object.keys(current)]),
+  ]
+    .filter((name) => stored[name] !== current[name])
+    .map((name) => `env:${name}`);
+  if (changed.length === 0) return keys;
+  const named: Array<string> = [];
+  for (const key of keys)
+    if (key === "env:declared") named.push(...changed);
+    else named.push(key);
+  return named;
+}
+
 export function openStore(
   directory: string,
   fingerprint: (key: string) => string,
+  variables: () => Record<string, string> = () => ({}),
 ) {
+  let current: Record<string, string> | undefined;
+  const variablesNow = () => (current ??= variables());
   const combined = (file: string, keys: Array<string>) =>
     digest(
       [
@@ -281,9 +310,13 @@ export function openStore(
         if (isHit(file, name, stored))
           return { hit: stored, ms: stored.ms, misses };
         misses.push(
-          Object.entries(stored.prints ?? {})
-            .filter(([key, value]) => fingerprint(key) !== value)
-            .map(([key]) => key),
+          namedOf(
+            Object.entries(stored.prints ?? {})
+              .filter(([key, value]) => fingerprint(key) !== value)
+              .map(([key]) => key),
+            stored.variables,
+            variablesNow(),
+          ),
         );
       }
       return { ms, misses };
@@ -300,7 +333,16 @@ export function openStore(
       );
       const name = `${combined(file, sorted)}.json`;
       for (const [target, text] of [
-        [name, JSON.stringify({ file, keys: sorted, prints, ms })],
+        [
+          name,
+          JSON.stringify({
+            file,
+            keys: sorted,
+            prints,
+            variables: variablesNow(),
+            ms,
+          }),
+        ],
         [LATEST, name],
       ] as const) {
         const written = temporary();
