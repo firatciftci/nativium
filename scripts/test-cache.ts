@@ -61,6 +61,18 @@ const traces = path.join(root, ".nativium", "test-cache", "trace");
 const storeRoot =
   process.env.NATIVIUM_TEST_STORE ??
   path.join(os.homedir(), ".cache", "nativium", "test-results");
+try {
+  mkdirSync(storeRoot, { recursive: true });
+} catch (error) {
+  const named =
+    process.env.NATIVIUM_TEST_STORE == null
+      ? ""
+      : " that NATIVIUM_TEST_STORE names";
+  process.stdout.write(
+    `infrastructure failure: ${os.hostname()} can't create ${storeRoot}, the test-results store${named} (${(error as NodeJS.ErrnoException).code ?? String(error)})\n`,
+  );
+  process.exit(75);
+}
 const writable =
   (process.env[SANDBOX] == null
     ? undefined

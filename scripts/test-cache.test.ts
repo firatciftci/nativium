@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -379,6 +380,30 @@ for (const step of [1, 2, 3, 4, 5])
     expect(shuffled.output).toContain(
       `shuffled: files ran in the order of seed ${FILES_SEED}, tests in declared order; NATIVIUM_TEST_SHUFFLE=files:${FILES_SEED} repeats it`,
     );
+  },
+);
+
+it(
+  "exits 75 naming NATIVIUM_TEST_STORE when the store it names can't be created, as a scheduler job without TMPDIR found when its store resolved under the root folder",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const locked = mkdtempSync(
+      path.join(os.tmpdir(), "nativium-cache-locked-"),
+    );
+    chmodSync(locked, 0o500);
+    try {
+      const store = path.join(locked, "store");
+      const run = cache(root, store);
+      expect(run.status, run.output).toBe(75);
+      expect(run.output).toContain(
+        `infrastructure failure: ${os.hostname()} can't create ${store}, the test-results store that NATIVIUM_TEST_STORE names (EACCES)`,
+      );
+      expect(run.output).not.toContain("reused");
+    } finally {
+      chmodSync(locked, 0o700);
+      rmSync(locked, { recursive: true, force: true });
+    }
   },
 );
 
