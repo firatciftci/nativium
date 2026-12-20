@@ -70,6 +70,7 @@ type Local = {
   started: number;
   limit: number;
   limitWhy?: string;
+  regrant?: "pending" | "asked" | null;
   label: keyof typeof RUN_LIMITS;
   peak: number;
   devices: Array<string>;
@@ -326,6 +327,7 @@ const PER_JOB_ENV = [
   "NATIVIUM_JOB_MEMORY_MB",
   "NATIVIUM_JOB_WORKERS",
   "NATIVIUM_JOB_FIT",
+  "NATIVIUM_JOB_REGRANT",
   "NATIVIUM_SCHEDULER_PORTS",
   "NATIVIUM_SCHEDULER_DEVICES",
   "PWD",
@@ -486,6 +488,9 @@ function jobEnvironment(
     NATIVIUM_JOB_MEMORY_MB: String(job.memory),
     ...(job.given != null && { NATIVIUM_JOB_WORKERS: String(job.given) }),
     ...(job.fit != null && { NATIVIUM_JOB_FIT: job.fit }),
+    ...(isRegranted(job) && {
+      NATIVIUM_JOB_REGRANT: path.join(dir, "regrant"),
+    }),
     NATIVIUM_SCHEDULER_CLASS: isPlanted("class-env")
       ? (job.env.NATIVIUM_SCHEDULER_CLASS ?? job.class)
       : job.class,
@@ -501,6 +506,14 @@ function jobEnvironment(
       ports == null ? "" : `${ports}-${ports + PORT_BLOCK - 1}`,
     ...(values.harness && !isPlanted("harness-env") && harnessEnvironment()),
   };
+}
+
+function isRegranted(job: Dispatched): boolean {
+  return (
+    (job.class === "gate" || job.class === "fast") &&
+    job.fit != null &&
+    job.given != null
+  );
 }
 
 function harnessEnvironment(): Record<string, string> {
@@ -753,6 +766,7 @@ function start(job: Dispatched): void {
     recovered: 0,
     commit: job.commit,
     services: services ?? laterServiceIds(),
+    regrant: isRegranted(job) ? "pending" : null,
   };
   writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
   locals.set(key, local);
@@ -1955,10 +1969,88 @@ function abandon(): void {
   }
 }
 
+interface Regranted {
+  memory: number;
+  workers: number;
+  critical: number | null;
+  reserved: number;
+  borrowed: number;
+}
+
+function raise(local: Local, memory: number): void {
+  if (memory <= local.memory) return;
+  local.memory = memory;
+  if (
+    isSystemd &&
+    (jobsSlice === "" || isPlanted("slice-job-cap")) &&
+    !isPlanted("no-memory-cap")
+  )
+    spawnSync(
+      "systemctl",
+      [
+        "--user",
+        "set-property",
+        "--runtime",
+        local.unit,
+        `MemoryMax=${capOf(memory)}M`,
+      ],
+      { stdio: "ignore" },
+    );
+  writeFileSync(path.join(local.dir, "local.json"), JSON.stringify(local));
+}
+
+function offer(local: Local, { memory, workers }: Regranted): void {
+  const file = path.join(local.dir, "regrant");
+  writeFileSync(`${file}.next`, `memory=${memory} workers=${workers}\n`);
+  renameSync(`${file}.next`, file);
+}
+
+function regrantLine(local: Local, granted: Regranted): string {
+  const sized = `scheduler: job ${local.id} regranted ${granted.memory} MB, ${granted.workers} workers, from its plan (critical ${granted.critical ?? "unknown"})`;
+  return local.label === "gate"
+    ? `${sized}: ${granted.reserved} MB from the reservation, ${granted.borrowed} MB borrowed\n`
+    : `${sized}\n`;
+}
+
+async function regrantFrom(local: Local): Promise<void> {
+  if (local.regrant !== "pending" || local.exit != null) return;
+  const plan = plannedDurations(local);
+  if (plan == null) return;
+  local.regrant = "asked";
+  try {
+    const response = await call("/regrant", {
+      body: { name, id: local.id, attempt: local.attempt, plan },
+      timeout: ioTimeout(20_000),
+    });
+    if (!response.ok) {
+      append(
+        local,
+        `scheduler: job ${local.id} runs on its first grant: the coordinator answered its regrant with HTTP ${response.status}\n`,
+      );
+      return;
+    }
+    const granted = (await response.json()) as Regranted;
+    if (isPlanted("regrant-before-raise")) {
+      offer(local, granted);
+      setTimeout(raise, 1000, local, granted.memory);
+    } else {
+      raise(local, granted.memory);
+      offer(local, granted);
+    }
+    append(local, regrantLine(local, granted));
+  } catch (error) {
+    append(
+      local,
+      `scheduler: job ${local.id} runs on its first grant: asking the coordinator to regrant failed: ${String(error)}\n`,
+    );
+  }
+}
+
 async function uploads(): Promise<void> {
   for (;;) {
     abandon();
     for (const local of locals.values()) {
+      void regrantFrom(local);
       try {
         await upload(local);
       } catch {}

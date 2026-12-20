@@ -80,6 +80,45 @@ function amongCode({
     const running = ${JSON.stringify(running)}.map((entry) => job(entry, "running"));`;
 }
 
+function regrantOf1679(plant: string): Record<string, number> {
+  const own = `[1000${",100".repeat(307)}]`;
+  const last = `[1000${",208".repeat(24)}]`;
+  const setup = amongCode({
+    slots: 5,
+    gateSlots: 1,
+    running: [
+      [1672, "fast", "speed", 5, 6250, "fast linux"],
+      [1677, "background", "scheduler", 5, 6000, "sched-coexist-d"],
+    ],
+    queued: [],
+    worker: {
+      name: "muktedir",
+      host: "muktedir",
+      capacity: 24_392,
+      reserve: 7490,
+      estimates: { "fast linux": 7490 },
+      fits: {
+        "fast linux": {
+          base: 3911,
+          cost: 483,
+          widest: 17,
+          count: 20,
+          widths: 5,
+          killed: null,
+          tail: 0,
+          tailJob: null,
+        },
+      },
+    },
+  });
+  return among(
+    plant,
+    `${setup}
+    const part = Object.assign(job([1679, "gate", "gate", 1, 7490, "fast linux"], "running"), { granted: 12142, given: 4, workers: 23, plan: ${last} });
+    process.stdout.write(JSON.stringify(ledger.regrantOf(part, ${own}, worker, running, queued)));`,
+  );
+}
+
 function among<T>(plant: string, code: string): T {
   return JSON.parse(
     execFileSync(process.execPath, ["--input-type=module", "-e", code], {
@@ -721,6 +760,19 @@ describe("the scheduler", () => {
     );
     expect(isFastIdleOnMuktedir("", { ...idle, queued: "linux" })).toBe(false);
     expect(isFastIdleOnMuktedir("fast-floor-always", idle)).toBe(false);
+  });
+  it("replays gate part 1679 on muktedir, a cold 308-file part (critical path 32) that started with 1661's warm plan (critical path 6) and ran 4 workers in 12142 MB: regranted from its own plan, capped by the 23 workers it was submitted with and never by the 4 it started with, it keeps its 12142 MB, 7490 from the reservation and 4652 borrowed, and runs the 14 workers that fit, and the control that sizes from the last part's plan runs 6", ({
+    expect,
+  }) => {
+    expect(regrantOf1679("")).toEqual({
+      memory: 12_142,
+      workers: 14,
+      critical: 32,
+      reserved: 7490,
+      borrowed: 4652,
+    });
+    expect(regrantOf1679("").workers).toBeGreaterThan(4);
+    expect(regrantOf1679("last-plan-sizing").workers).toBe(6);
   });
   it("breaks a tie in lost work by preempting the fewest jobs, then by class order, background before device before fast", ({
     expect,

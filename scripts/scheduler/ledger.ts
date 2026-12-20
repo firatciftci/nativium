@@ -769,6 +769,12 @@ export class Ledger {
       .map((row) => Number((row as Row).load));
   }
 
+  recordRegrant(id: number, memory: number, workers: number): void {
+    this.db
+      .prepare("UPDATE jobs SET granted = ?, given = ? WHERE id = ?")
+      .run(memory, workers, id);
+  }
+
   recordLimit(id: number, limit: number): void {
     this.db
       .prepare(
@@ -1765,6 +1771,14 @@ function floored(
   };
 }
 
+export interface Regrant {
+  memory: number;
+  workers: number;
+  critical: number | null;
+  reserved: number;
+  borrowed: number;
+}
+
 export function admitted(job: Job, worker: Worker): number {
   if (job.state !== "queued" && job.granted != null) return job.granted;
   if (job.class !== "gate") {
@@ -1959,6 +1973,35 @@ export function victimChoice(
 function borrowed(job: Job, worker: Worker): number {
   if (job.class !== "gate") return 0;
   return Math.max(0, admitted(job, worker) - shareOf(job, worker));
+}
+
+export function regrantOf(
+  job: Job,
+  plan: Array<number>,
+  worker: Worker,
+  others: Array<Job>,
+  queued: Array<Job>,
+): Regrant | null {
+  const fit = worker.fits[partOf(job.label)];
+  if (fit == null || job.workers == null) return null;
+  const current = admitted(job, worker);
+  const sized = isPlanted("last-plan-sizing") ? (job.plan ?? []) : plan;
+  const widest = widestOf(fit, job.workers, sized.length);
+  const critical = criticalOf(sized);
+  let held = 0;
+  for (const other of others) held += admitted(other, worker);
+  const isGate = job.class === "gate";
+  const share = isGate ? withinCapacity(shareOf(job, worker), worker) : 0;
+  const free = (isGate ? worker.capacity : agentLimit(job, worker)) - held;
+  const room =
+    isGate && !canBorrow(job, worker, queued)
+      ? Math.min(free, Math.max(share, current))
+      : free;
+  let workers = Math.min(widest, critical ?? widest);
+  while (workers > 1 && need(fit, workers) > Math.max(room, current)) workers--;
+  const memory = Math.max(current, need(fit, workers));
+  const reserved = Math.min(memory, share);
+  return { memory, workers, critical, reserved, borrowed: memory - reserved };
 }
 
 export function canBorrow(

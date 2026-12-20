@@ -42,6 +42,7 @@ import {
   keptRefusal,
   Ledger,
   reclaimTarget,
+  regrantOf,
   reservedUntil,
   toolchainMismatch,
 } from "./ledger.ts";
@@ -1486,6 +1487,60 @@ function withdrawHead(
   send(response, 200, { batches: [...batches] });
 }
 
+interface Asked {
+  name: string;
+  id: number;
+  attempt: number;
+  plan: Array<number>;
+}
+
+function regrant(asked: Asked, response: ServerResponse): void {
+  const live = ledger.live();
+  const job = live.find(({ id }) => id === asked.id);
+  if (
+    job?.state !== "running" ||
+    job.worker !== asked.name ||
+    job.attempt !== asked.attempt
+  ) {
+    send(response, 410, { error: "not this attempt's running job" });
+    return;
+  }
+  const worker = ledger.workers().find(({ name }) => name === asked.name);
+  const isPlan =
+    Array.isArray(asked.plan) &&
+    asked.plan.length > 0 &&
+    asked.plan.every((ms) => Number.isFinite(ms) && ms >= 0);
+  if (worker == null || !isPlan) {
+    send(response, 400, {
+      error: `job ${job.id} sent no plan of test durations to regrant from`,
+    });
+    return;
+  }
+  const found = regrantOf(
+    job,
+    asked.plan,
+    worker,
+    live.filter(
+      (other) =>
+        other.worker === worker.name &&
+        other.state !== "queued" &&
+        other.id !== job.id,
+    ),
+    live.filter((other) => other.state === "queued"),
+  );
+  const memory = found?.memory ?? admitted(job, worker);
+  const workers = found?.workers ?? job.given ?? 1;
+  ledger.recordRegrant(job.id, memory, workers);
+  signal();
+  send(response, 200, {
+    memory,
+    workers,
+    critical: found?.critical ?? null,
+    reserved: found?.reserved ?? 0,
+    borrowed: found?.borrowed ?? 0,
+  });
+}
+
 async function route(
   request: IncomingMessage,
   response: ServerResponse,
@@ -1533,6 +1588,10 @@ async function route(
     }
     case "POST /poll": {
       await poll(JSON.parse(body.toString()) as Poll, response);
+      break;
+    }
+    case "POST /regrant": {
+      regrant(JSON.parse(body.toString()) as Asked, response);
       break;
     }
     case "GET /status": {

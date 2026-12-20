@@ -108,6 +108,7 @@ async function fittedCluster(
   plant: string,
   given: number | null,
   isRaced: boolean,
+  plan: string | null = null,
 ): Promise<Awaited<ReturnType<typeof cluster>>> {
   const scheduler = await cluster(plant);
   await scheduler.restart(300, "SIGKILL", () => {
@@ -115,7 +116,7 @@ async function fittedCluster(
       path.join(scheduler.root, "state", "ledger.db"),
     );
     const insert = db.prepare(
-      "INSERT INTO jobs (spec, state, worker, attempt, submitted, started, ended, exit, peak, given, used) VALUES (?, 'done', 'w1', 1, ?, ?, ?, 0, ?, ?, ?)",
+      "INSERT INTO jobs (spec, state, worker, attempt, submitted, started, ended, exit, peak, given, used, plan) VALUES (?, 'done', 'w1', 1, ?, ?, ?, 0, ?, ?, ?, ?)",
     );
     const now = Date.now();
     const samples = [2, 8, 2, 8, 2, 8].map((workers) => ({
@@ -149,11 +150,38 @@ async function fittedCluster(
         peak,
         given ?? workers,
         given == null ? null : workers,
+        plan,
       );
     db.close();
   });
   await scheduler.worker("w1", { memory: 8000, parts: "fast mac=1000" });
   return scheduler;
+}
+
+async function regranted(plant: string): Promise<string> {
+  const scheduler = await fittedCluster(plant, null, false, "[1000]");
+  const file = path.join(scheduler.root, "regranted");
+  const plan = "[1000,1000,1000,1000,1000,1000,1000,1000]";
+  const run = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "2500",
+      "--workers",
+      "8",
+      "--label",
+      "fast mac",
+      "--",
+      "sh",
+      "-c",
+      `d=$(dirname "$NATIVIUM_JOB_REGRANT"); echo 'plan=${plan}' >> "$NATIVIUM_JOB_REPORT"; i=0; while [ ! -f "$NATIVIUM_JOB_REGRANT" ] && [ $i -lt 500 ]; do sleep 0.02; i=$((i+1)); done; echo "given=$NATIVIUM_JOB_WORKERS $(cat "$NATIVIUM_JOB_REGRANT" 2>/dev/null) cap=$(node -p "JSON.parse(require('fs').readFileSync('$d/local.json', 'utf8')).memory")" > ${file}`,
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await within(run.done, 30_000);
+  scheduler.stop();
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : run.output();
 }
 
 async function fittedGrants(
@@ -397,4 +425,20 @@ describe("the scheduler", () => {
     expect(unnamed.exit, unnamed.output).toBe(137);
     expect(unnamed.output).not.toContain("scheduler: infrastructure failure");
   });
+  it("regrants a gate part from its own plan once it reports one: a cold 8-file part after a warm 1-file part starts at 1 worker and is regranted 8 workers and their memory, which the worker raises its cap to before it writes the regrant file, and the controls that size from the last part's plan and that write the file before raising the cap each show", async ({
+    expect,
+  }) => {
+    const kept = await regranted("");
+    const [, memory, cap] =
+      /^given=1 memory=(\d+) workers=8 cap=(\d+)$/.exec(kept) ?? [];
+    expect(memory, kept).toBeDefined();
+    expect(Number(cap)).toBe(Number(memory));
+    expect(await regranted("last-plan-sizing")).toMatch(
+      /^given=1 memory=\d+ workers=1 cap=\d+$/,
+    );
+    const early = await regranted("regrant-before-raise");
+    const [, wanted, held] =
+      /^given=1 memory=(\d+) workers=8 cap=(\d+)$/.exec(early) ?? [];
+    expect(Number(held), early).toBeLessThan(Number(wanted));
+  }, 120_000);
 });
