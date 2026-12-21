@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head 0da516945cf9c5dd765b58dd368321b5688e83b6), oldest first:
+
+commit fbe1686908c18982774c0d318f54246ea2b3568f
+fix(core): a runtime's teardown releases every capture track, audio context, recorder, peer connection, data channel, script transform, and encoded frame it created, as a browser does at unload, so a reload no longer leaves capture and audio threads running, and each unit reports how many it holds, with a test that tears a worker runtime down and finds every registry empty
+
+commit 0da516945cf9c5dd765b58dd368321b5688e83b6
+fix(cli): the dev app's source stamp covers every crate the hosts link and every path dependency they reach, including the audio, recorder, WebP, Wasm, WebRTC, and layer units, vendored Wasmtime, and their build scripts, so a change to one rebuilds the dev app instead of reusing a stale one, with a test that fails when a new crate or path dependency isn't stamped; device suites declare those reads, the license files a build reads, create-nativium and the starter files the CLI scaffolds from, each app's workspace dependencies derived from its package.json, and the docs examples the examples app imports, the workspace packages the repository root depends on, and every module a suite's script imports; and a folder's reads cover its dotfiles
