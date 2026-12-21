@@ -1,0 +1,13 @@
+Squashed from 4 commits (gate head 2e42c415057f56f7addb4a2888ea1efa2e5dbccf), oldest first:
+
+commit 138af798eec41e29d5bbad378c5056e68a0ff131
+fix(scheduler): a gate part preempts the set of agent jobs that loses the least work among those that free its share, enumerated exactly, ties broken by fewest victims and then class order, and notes the MB needed, the victims, and the lost seconds beside the class-order choice's, so replaying gate part 1495 on muktedir preempts fast job 1491 alone and keeps background job 1439's 397 s, with a control that takes victims in class order, caught by the replay and by a property that no sufficient set loses less work than the chosen one
+
+commit 7340dfbbd3f5d9c5095dcfec605d08e2b0c08b29
+fix(scheduler): a lease is judged net of the coordinator's own open gap, the monotonic time since the tick it runs in began, so a pause between the tick's stall check and its lease checks (a SIGSTOP or a host sleep) no longer counts against a client or worker the way flakes' restarts run lost a job for 140 s behind a 7 s tick, with a planted pause inside the tick that the restarts pause test survives and a control that leaves the open gap out
+
+commit 667ddc88587e83ed532f47b020405f0b34b6dd97
+fix(scheduler): a gate part borrows memory above its share only while no agent job that could run on that host is waiting, its own preempted jobs included, so it never takes back what its preemption freed beyond its share; on the replay of gate part 1645 on muktedir, where four agent jobs held 13962 MB of its 16028 MB reservation and no two free that much, it preempts the three that lose the least work and takes its 16661 MB share instead of 19362 MB, with a control that borrows over waiting jobs
+
+commit 2e42c415057f56f7addb4a2888ea1efa2e5dbccf
+fix(scheduler): install starts each worker on the absolute path of the Node the landed commit's .node-version pins, resolved through the host's version manager at deploy, and refuses a host whose node ignores the pin, naming both versions, so muktedir's worker runs on 26.15.1 instead of the 24.21.0 its version manager falls back to in a home folder with no pin, with a control that keeps the bare node
