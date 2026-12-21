@@ -1,5 +1,3 @@
-import { spawn } from "cross-spawn";
-import { Buffer } from "node:buffer";
 import { appendFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,6 +22,7 @@ import {
   schema,
   WPT_CHECKOUTS,
 } from "./fast-steps.ts";
+import { runGroup } from "./step-group.ts";
 import { INFRA, infrastructureOf, killedBy } from "./step-outcome.ts";
 
 const RED = 3;
@@ -31,19 +30,6 @@ const RED = 3;
 const failures: Array<string> = [];
 const reds: Array<string> = [];
 const infrastructure: Array<string> = [];
-const running = new Set<number>();
-
-function stop(pid: number): void {
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch {}
-}
-
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-  process.on(signal, () => {
-    for (const pid of running) stop(pid);
-    process.exit(1);
-  });
 
 function detailsOf({
   limit,
@@ -73,41 +59,16 @@ async function didPass({
 }: Step): Promise<boolean> {
   const started = performance.now();
   report(`step=${name}`);
-  const chunks: Array<Buffer> = [];
-  const child = spawn(command, args, {
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
-  for (const stream of [child.stdout, child.stderr])
-    stream.on("data", (chunk: Buffer) => {
-      chunks.push(chunk);
-    });
-  const { pid } = child;
-  if (pid != null) running.add(pid);
-  const timing = { isOverdue: false };
-  const timer = setTimeout(() => {
-    timing.isOverdue = true;
-    if (pid != null) stop(pid);
-  }, limit * 1000);
-  const { code, signal } = await new Promise<{
-    code: number;
-    signal: string | null;
-  }>((resolve) => {
-    child.on("close", (exit, killer) =>
-      resolve({ code: exit ?? 1, signal: killer }),
-    );
-  });
-  clearTimeout(timer);
+  const { code, signal, output, isOverdue } = await runGroup(
+    command,
+    args,
+    limit * 1000,
+  );
   report(`done=${name}`);
-  if (pid != null) {
-    stop(pid);
-    running.delete(pid);
-  }
-  const output = Buffer.concat(chunks).toString("utf8");
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
-  const killer = timing.isOverdue ? null : killedBy(code, signal);
+  const killer = isOverdue ? null : killedBy(code, signal);
   const details = detailsOf({
-    limit: timing.isOverdue ? limit : null,
+    limit: isOverdue ? limit : null,
     killer,
     summary: code === 0 ? summary?.(output) : undefined,
   });

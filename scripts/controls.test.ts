@@ -1137,8 +1137,8 @@ it("every step fast.ts runs comes from fast-steps.ts and has a control here", ()
     ),
   ).toEqual([expect.stringMatching(/: uses processes outside didPass/)]);
   expect(
-    planted(`${sources.fast}\nconst launch = spawn;\nlaunch("true");\n`),
-  ).toEqual([expect.stringMatching(/: uses spawn outside didPass/)]);
+    planted(`${sources.fast}\nconst launch = runGroup;\nlaunch("true");\n`),
+  ).toEqual([expect.stringMatching(/: uses runGroup outside didPass/)]);
   expect(
     planted(`import { run } from "./planted.ts";\n${sources.fast}\nrun();\n`),
   ).toEqual([expect.stringMatching(/: imports \.\/planted\.ts, which/)]);

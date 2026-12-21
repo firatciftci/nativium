@@ -7,6 +7,7 @@ const PROCESS_MODULES = new Set([
   "cross-spawn",
   "execa",
   "tinyexec",
+  "./step-group.ts",
 ]);
 const MODULES = new Set([
   ...PROCESS_MODULES,
