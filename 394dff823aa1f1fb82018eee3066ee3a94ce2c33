@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head 7340dfbbd3f5d9c5095dcfec605d08e2b0c08b29), oldest first:
+
+commit 138af798eec41e29d5bbad378c5056e68a0ff131
+fix(scheduler): a gate part preempts the set of agent jobs that loses the least work among those that free its share, enumerated exactly, ties broken by fewest victims and then class order, and notes the MB needed, the victims, and the lost seconds beside the class-order choice's, so replaying gate part 1495 on muktedir preempts fast job 1491 alone and keeps background job 1439's 397 s, with a control that takes victims in class order, caught by the replay and by a property that no sufficient set loses less work than the chosen one
+
+commit 7340dfbbd3f5d9c5095dcfec605d08e2b0c08b29
+fix(scheduler): a lease is judged net of the coordinator's own open gap, the monotonic time since the tick it runs in began, so a pause between the tick's stall check and its lease checks (a SIGSTOP or a host sleep) no longer counts against a client or worker the way flakes' restarts run lost a job for 140 s behind a 7 s tick, with a planted pause inside the tick that the restarts pause test survives and a control that leaves the open gap out
