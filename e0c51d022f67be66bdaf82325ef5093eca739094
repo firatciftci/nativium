@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head 4aec959ad8aae4f189a8773b5ae6f7a0351cd764), oldest first:
+
+commit 844cf9092360000187cc58a2ebcc21d1254ed443
+fix(scheduler): the deploy bundle ships every file in scripts/scheduler apart from tests, as git lists its blobs, not only its TypeScript, so a worker started from it finds job-launcher.sh, which it hashes into NATIVIUM_JOB_ENV at start; 6f84597fa's deploy rolled back because muktedir's new worker exited on that missing file, and the bundle test only loaded each entry point up to argument parsing, so a test now starts the coordinator, a worker, and the client from this commit's bundle, has the worker connect, and runs a job through them, and another checks the bundle's exact file list, with controls whose bundle ships only TypeScript files and that lists folders and the empty name after the listing's last line
+
+commit 4aec959ad8aae4f189a8773b5ae6f7a0351cd764
+fix(scheduler): a worker's job cleanup detaches every image mounted under the folder it removes (hdiutil detach on macOS, umount or fusermount on Linux) and logs a folder it still can't remove instead of throwing, at start, at a job's start, and when a job ends or is stopped, so a preempted job that leaked a mount no longer crash-loops the worker at restore, as job 1651's two leaked test images did on Karger from 18:36Z, with controls that neither detach nor survive a failed removal and that skip the detach
