@@ -34,6 +34,7 @@ const MAC = [
   "packages/cli/test/symbolicate.test.ts",
   "scripts/disk-full.test.ts",
   "scripts/test-cache-audio.test.ts",
+  "scripts/test-store-seal-mac.test.ts",
   "scripts/scheduler-disk.test.ts",
   "scripts/scheduler-mount-boundary.test.ts",
   "scripts/scheduler-mac.test.ts",
@@ -86,6 +87,14 @@ function auditedAt(store: string, file: string): number {
       throwIfNoEntry: false,
     })?.mtimeMs ?? 0
   );
+}
+
+export function longestFirst<T>(
+  items: Array<T>,
+  msOf: (item: T) => number | undefined,
+): Array<T> {
+  const orderOf = (item: T) => msOf(item) ?? Number.MAX_SAFE_INTEGER;
+  return items.toSorted((left, right) => orderOf(right) - orderOf(left));
 }
 
 export function pickAudits(
@@ -178,47 +187,57 @@ function writeAtomically(folder: string, name: string, text: string): void {
   renameSync(temporary, path.join(folder, name));
 }
 
+export function disagreementsOf(
+  root: string,
+  at: string,
+  audited: Set<string>,
+  failed: Set<string>,
+  modules: Map<string, TestModule>,
+): Map<string, string> {
+  return new Map(
+    [...audited]
+      .filter((file) => failed.has(file))
+      .map((file) => [file, auditFailure(root, file, at, modules.get(file))]),
+  );
+}
+
 export function recordUpkeep({
   root,
   store,
+  at,
   walls,
   audited,
-  failed,
-  hits,
-  modules,
+  disagreements,
+  reused,
 }: {
   root: string;
   store: string;
+  at: string;
   walls: Map<string, number>;
   audited: Set<string>;
-  failed: Set<string>;
-  hits: Map<string, number>;
-  modules: Map<string, TestModule>;
-}): Array<string> {
+  disagreements: Map<string, string>;
+  reused: number;
+}): void {
   for (const [file, ms] of walls)
     writeAtomically(folderOf(store, file), "wall", String(Math.round(ms)));
-  const disagreements: Array<string> = [];
-  for (const file of audited) {
-    if (failed.has(file)) disagreements.push(file);
-    else writeAtomically(folderOf(store, file), "audited", "");
-  }
-  const at = new Date().toISOString();
+  for (const file of audited)
+    if (!disagreements.has(file))
+      writeAtomically(folderOf(store, file), "audited", "");
   const kept: Record<string, string> = {};
   const folder = path.join(store, "audits");
   mkdirSync(folder, { recursive: true });
-  for (const [index, file] of disagreements.entries()) {
+  for (const [index, [file, text]] of [...disagreements].entries()) {
     const name = path.join(
       folder,
       `${at.replaceAll(":", "-")}-${process.pid}-${index}.txt`,
     );
-    writeFileSync(name, auditFailure(root, file, at, modules.get(file)));
+    writeFileSync(name, text);
     kept[file] = name;
   }
   appendFileSync(
     path.join(store, "audits.jsonl"),
-    `${JSON.stringify({ at, checkout: root, reused: hits.size - audited.size, audited: audited.size, failed: disagreements, outputs: kept })}\n`,
+    `${JSON.stringify({ at, checkout: root, reused, audited: audited.size, failed: [...disagreements.keys()], outputs: kept })}\n`,
   );
-  return disagreements;
 }
 
 export function unrunOf(
@@ -231,7 +250,7 @@ export function unrunOf(
 }
 
 export function report({
-  hits,
+  reused,
   audited,
   disagreements,
   total,
@@ -242,8 +261,8 @@ export function report({
   part,
   shuffle,
 }: {
-  hits: Map<string, number>;
-  audited: Set<string>;
+  reused: number;
+  audited: number;
   disagreements: Array<string>;
   total: number;
   count: number;
@@ -256,7 +275,7 @@ export function report({
   const failures =
     disagreements.length > 0 ? ` (${disagreements.join(", ")} failed)` : "";
   const lines = [
-    `test cache: reused ${hits.size - audited.size} of ${total} files, audited ${audited.size}${failures}, recorded ${count}`,
+    `test cache: reused ${reused} of ${total} files, audited ${audited}${failures}, recorded ${count}`,
   ];
   const slowest = [...passed]
     .toSorted(([, left], [, right]) => right - left)

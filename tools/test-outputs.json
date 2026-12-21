@@ -43,8 +43,7 @@
     ".vitest-cache": "Vitest's cache"
   },
   "home": {
-    ".cache/nativium/test-outside": "the test cache's own tests of reads outside the checkout",
-    ".cache/nativium/test-results": "the shared test results store"
+    ".cache/nativium/test-outside": "the test cache's own tests of reads outside the checkout"
   },
   "darwin": {
     "Library/Developer/Xcode/DerivedData": "Xcode's build products and logs",

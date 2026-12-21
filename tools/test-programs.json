@@ -41,6 +41,14 @@
     "git": "builds, lists, and checks ignores in the fixture repositories the test writes in temporary folders",
     "getconf": "prints the Mac's per-user temporary folder for the sandbox profile, and reads no file"
   },
+  "scripts/test-outcome.test.ts": {
+    "git": "builds, lists, and checks ignores in the fixture repositories the test writes in temporary folders",
+    "getconf": "prints the Mac's per-user temporary folder for the sandbox profile, and reads no file"
+  },
+  "scripts/test-store-seal*.test.ts": {
+    "git": "builds, lists, and checks ignores in the fixture repositories the test writes in temporary folders",
+    "getconf": "prints the Mac's per-user temporary folder for the sandbox profile, and reads no file"
+  },
   "scripts/infra-exit.test.ts": {
     "hdiutil": "creates, attaches, and detaches a 5 MB disk image in a temporary folder, so a command can fill a real disk"
   },

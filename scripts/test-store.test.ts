@@ -15,7 +15,13 @@ import process from "node:process";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildTools } from "./host-versions.ts";
 import { pickAudits, reasonsOf } from "./test-schedule.ts";
-import { digest, fingerprints, openStore } from "./test-store.ts";
+import {
+  digest,
+  fingerprints,
+  keep,
+  markUsed,
+  openStore,
+} from "./test-store.ts";
 
 const FILE = "test/a.test.ts";
 const GLOBAL = ["env:platform", "env:declared", "read:pnpm-lock.yaml"];
@@ -48,6 +54,18 @@ const KEYS = [
   "tree:fixtures",
   "read:fixtures",
 ];
+
+function opened(store: string, fingerprint: (key: string) => string) {
+  const found = openStore(store, fingerprint);
+  return {
+    ...found,
+    record(file: string, keys: Array<string>, ms: number): boolean {
+      const entry = found.entryOf(file, keys, ms);
+      if (entry != null) keep(store, entry);
+      return entry != null;
+    },
+  };
+}
 
 const saved = Object.fromEntries(
   ["DEVELOPER_DIR", "NATIVIUM_SCHEDULER_PLANT", "PATH"].map((name) => [
@@ -111,7 +129,7 @@ function mac(files: Record<string, string>, selected: string): string {
 function isReusedOn(before: string, after: string): boolean {
   const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
   const on = (prefix: string) =>
-    openStore(
+    opened(
       store,
       fingerprints(checkout(BASE), {}, { platform: "darwin", prefix }),
     );
@@ -145,7 +163,7 @@ function withCompilers<T>(bin: string, use: () => T): T {
 }
 
 function storeFor(root: string, store: string, provided = {}) {
-  return openStore(store, fingerprints(root, provided));
+  return opened(store, fingerprints(root, provided));
 }
 
 function wholeEnvironment(extra: Record<string, string>): string {
@@ -158,6 +176,30 @@ function wholeEnvironment(extra: Record<string, string>): string {
       if (saved[name] == null) Reflect.deleteProperty(process.env, name);
       else process.env[name] = saved[name];
   }
+}
+
+function isKept(isMarked: boolean): boolean {
+  const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+  const root = checkout({ ...BASE, "src/module.ts": "reused" });
+  const add = (from: string, ageSeconds: number) => {
+    const entry = openStore(store, fingerprints(from, {})).entryOf(
+      FILE,
+      KEYS,
+      1,
+    );
+    if (entry == null) throw new Error("no entry");
+    keep(store, entry);
+    const at = Date.now() / 1000 - ageSeconds;
+    utimesSync(path.join(store, "v4", digest(FILE), entry.name), at, at);
+  };
+  add(root, 1000);
+  for (let index = 0; index < 15; index++)
+    add(checkout({ ...BASE, "src/module.ts": String(index) }), 900 - index);
+  const { hit } = storeFor(root, store).find(FILE);
+  if (hit == null) throw new Error("no hit");
+  if (isMarked) markUsed(store, { file: FILE, name: hit.name });
+  add(checkout({ ...BASE, "src/module.ts": "last" }), 0);
+  return storeFor(root, store).find(FILE).hit != null;
 }
 
 describe("the shared test result store", () => {
@@ -377,7 +419,7 @@ describe("the shared test result store", () => {
       Reflect.deleteProperty(process.env, "DEVELOPER_DIR");
       const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
       const on = (files: Record<string, string>) =>
-        openStore(
+        opened(
           store,
           fingerprints(
             checkout(BASE),
@@ -387,10 +429,10 @@ describe("the shared test result store", () => {
         );
       const unread = { ...MAC, [file]: "<plist></plist>" };
       expect(on(MAC).record(FILE, KEYS, 1)).toBe(true);
-      const opened = on(unread);
-      expect(opened.find(FILE).hit).toBeUndefined();
-      expect(opened.record(FILE, KEYS, 1)).toBe(false);
-      expect([...opened.unread]).toEqual([
+      const reopened = on(unread);
+      expect(reopened.find(FILE).hit).toBeUndefined();
+      expect(reopened.record(FILE, KEYS, 1)).toBe(false);
+      expect([...reopened.unread]).toEqual([
         expect.stringContaining(`${file} names no ProductBuildVersion`),
       ]);
       expect(on(unread).find(FILE).hit).toBeUndefined();
@@ -425,7 +467,7 @@ describe("the shared test result store", () => {
               key === "env:declared" ? "" : fingerprint(key),
             ),
           );
-          return openStore(store, (key) =>
+          return opened(store, (key) =>
             key === "env:declared" ? "same" : fingerprint(key),
           );
         };
@@ -483,8 +525,8 @@ describe("the shared test result store", () => {
   it("refuses an entry that lacks the test file or the global keys", () => {
     const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
     const root = checkout(BASE);
-    const opened = storeFor(root, store);
-    expect(opened.record(FILE, ["read:src/module.ts"], 1)).toBe(false);
+    const results = storeFor(root, store);
+    expect(results.record(FILE, ["read:src/module.ts"], 1)).toBe(false);
     const folder = path.join(store, "v4", digest(FILE));
     mkdirSync(folder, { recursive: true });
     writeFileSync(
@@ -492,7 +534,7 @@ describe("the shared test result store", () => {
       JSON.stringify({ file: FILE, keys: [], ms: 1 }),
     );
     writeFileSync(path.join(folder, "broken.json"), "{");
-    expect(opened.find(FILE).hit).toBeUndefined();
+    expect(results.find(FILE).hit).toBeUndefined();
   });
 
   it("keeps the 16 newest results of a file", () => {
@@ -507,6 +549,11 @@ describe("the shared test result store", () => {
         name.endsWith(".json"),
       ),
     ).toHaveLength(16);
+  });
+
+  it("keeps a result that a run reused over newer ones that none did, once the run marks it used, and evicts it when nothing marks it", () => {
+    expect(isKept(true)).toBe(true);
+    expect(isKept(false)).toBe(false);
   });
 });
 

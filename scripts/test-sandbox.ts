@@ -13,6 +13,7 @@ import process from "node:process";
 
 export const SANDBOX = "NATIVIUM_SANDBOX";
 export const FORBIDDEN = "NATIVIUM_TEST_FORBIDDEN";
+export const SEALED = "NATIVIUM_TEST_SEALED";
 export const COORDINATOR = "NATIVIUM_TEST_COORDINATOR_PORT";
 
 export type Forbidden = { folders: Array<string>; port: number | null };
@@ -70,7 +71,7 @@ function expanded(root: string, name: string): Array<string> {
     .map((entry) => path.join(parent, entry.name, after));
 }
 
-export function outputsOf(root: string, store: string): Array<string> {
+export function outputsOf(root: string): Array<string> {
   const declared = JSON.parse(
     readFileSync(path.join(root, "tools", "test-outputs.json"), "utf8"),
   ) as Record<string, Record<string, string> | undefined>;
@@ -86,7 +87,6 @@ export function outputsOf(root: string, store: string): Array<string> {
           ),
         ]
       : ["/tmp", "/var/tmp"]),
-    store,
     ...[...names("home"), ...names(process.platform)].map((name) =>
       path.join(os.homedir(), name),
     ),
@@ -150,6 +150,7 @@ export function outermost(folders: Array<string>): Array<string> {
 export function sandboxed(
   outputs: Array<string>,
   forbidden: Forbidden,
+  sealed: string | null,
   command: string,
   args: Array<string>,
 ): { command: string; args: Array<string> } {
@@ -166,11 +167,13 @@ export function sandboxed(
       forbidden.port == null
         ? ""
         : `(deny network-outbound (remote tcp "*:${forbidden.port}"))`;
+    const seal =
+      sealed == null ? "" : `(deny file-write* ${subpaths([sealed])})`;
     return {
       command: "/usr/bin/sandbox-exec",
       args: [
         "-p",
-        `(version 1)(allow default)(deny file-write*)(allow file-write* ${subpaths([...outputs, "/dev"])})(deny file-read* file-write* ${subpaths(forbidden.folders)})${network}(deny mach-lookup ${services})(allow process-exec ${tools} (with no-sandbox))`,
+        `(version 1)(allow default)(deny file-write*)(allow file-write* ${subpaths([...outputs, "/dev"])})${seal}(deny file-read* file-write* ${subpaths(forbidden.folders)})${network}(deny mach-lookup ${services})(allow process-exec ${tools} (with no-sandbox))`,
         command,
         ...args,
       ],
@@ -188,6 +191,7 @@ export function sandboxed(
     "/proc",
     "/proc",
     ...outputs.flatMap((folder) => ["--bind", folder, folder]),
+    ...(sealed == null ? [] : ["--ro-bind", sealed, sealed]),
     ...forbidden.folders.flatMap((folder) =>
       existsSync(folder) ? ["--tmpfs", folder, "--chmod", "0000", folder] : [],
     ),

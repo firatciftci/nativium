@@ -31,6 +31,9 @@ export type Stored = {
   ms: number;
 };
 
+export type Named = { file: string; name: string };
+export type Kept = Named & { text: string };
+
 const VERSION = 4;
 const KEPT = 16;
 const LATEST = "latest";
@@ -48,6 +51,7 @@ export const GLOBAL = [
   "read:scripts/scheduler/plant.ts",
   "read:scripts/test-empty-run.ts",
   "read:scripts/test-environment.ts",
+  "read:scripts/test-outcome.ts",
   "read:scripts/test-sandbox.ts",
   "read:scripts/test-store.ts",
   "read:scripts/test-trace.ts",
@@ -247,6 +251,49 @@ function namedOf(
   return named;
 }
 
+function entriesOf(
+  directory: string,
+  file: string,
+): Array<{ name: string; at: number }> {
+  const folder = folderOf(directory, file);
+  let names: Array<string>;
+  try {
+    names = readdirSync(folder).filter((name) => name.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  const found: Array<{ name: string; at: number }> = [];
+  for (const name of names) {
+    const at = statSync(path.join(folder, name), {
+      throwIfNoEntry: false,
+    })?.mtimeMs;
+    if (at != null) found.push({ name, at });
+  }
+  return found.toSorted((left, right) => right.at - left.at);
+}
+
+export function keep(directory: string, { file, name, text }: Kept): void {
+  const folder = folderOf(directory, file);
+  mkdirSync(folder, { recursive: true });
+  for (const [target, content] of [
+    [name, text],
+    [LATEST, name],
+  ] as const) {
+    const written = path.join(folder, `.${process.pid}-${randomUUID()}.tmp`);
+    writeFileSync(written, content);
+    renameSync(written, path.join(folder, target));
+  }
+  for (const { name } of entriesOf(directory, file).slice(KEPT))
+    rmSync(path.join(folder, name), { force: true });
+}
+
+export function markUsed(directory: string, { file, name }: Named): void {
+  const now = new Date();
+  try {
+    utimesSync(path.join(folderOf(directory, file), name), now, now);
+  } catch {}
+}
+
 export function openStore(
   directory: string,
   fingerprint: (key: string) => string,
@@ -263,23 +310,6 @@ export function openStore(
         ...keys.map((key) => `${key}=${fingerprint(key)}`),
       ].join("\n"),
     );
-  const entries = (file: string): Array<{ name: string; at: number }> => {
-    const folder = folderOf(directory, file);
-    let names: Array<string>;
-    try {
-      names = readdirSync(folder).filter((name) => name.endsWith(".json"));
-    } catch {
-      return [];
-    }
-    const found: Array<{ name: string; at: number }> = [];
-    for (const name of names) {
-      const at = statSync(path.join(folder, name), {
-        throwIfNoEntry: false,
-      })?.mtimeMs;
-      if (at != null) found.push({ name, at });
-    }
-    return found.toSorted((left, right) => right.at - left.at);
-  };
   const latestOf = (file: string): string | undefined => {
     try {
       return readFileSync(path.join(folderOf(directory, file), LATEST), "utf8");
@@ -287,18 +317,9 @@ export function openStore(
       return undefined;
     }
   };
-  const isHit = (file: string, name: string, stored: Stored): boolean => {
-    if (
-      !isComplete(file, stored.keys) ||
-      `${combined(file, stored.keys)}.json` !== name
-    )
-      return false;
-    const now = new Date();
-    try {
-      utimesSync(path.join(folderOf(directory, file), name), now, now);
-    } catch {}
-    return true;
-  };
+  const isHit = (file: string, name: string, stored: Stored): boolean =>
+    isComplete(file, stored.keys) &&
+    `${combined(file, stored.keys)}.json` === name;
   const read = (file: string, name: string): Stored | undefined => {
     try {
       const stored = JSON.parse(
@@ -314,22 +335,26 @@ export function openStore(
   return {
     unread,
     find(file: string): {
-      hit?: Stored;
+      hit?: Stored & { name: string };
       ms?: number | undefined;
       misses: Array<Array<string>>;
     } {
       const latest = latestOf(file);
       const pointed = latest == null ? undefined : read(file, latest);
       if (latest != null && pointed != null && isHit(file, latest, pointed))
-        return { hit: pointed, ms: pointed.ms, misses: [] };
+        return {
+          hit: { ...pointed, name: latest },
+          ms: pointed.ms,
+          misses: [],
+        };
       let ms: number | undefined;
       const misses: Array<Array<string>> = [];
-      for (const { name } of entries(file)) {
+      for (const { name } of entriesOf(directory, file)) {
         const stored = read(file, name);
         if (stored == null) continue;
         ms ??= stored.ms;
         if (isHit(file, name, stored))
-          return { hit: stored, ms: stored.ms, misses };
+          return { hit: { ...stored, name }, ms: stored.ms, misses };
         misses.push(
           namedOf(
             Object.entries(stored.prints ?? {})
@@ -342,40 +367,26 @@ export function openStore(
       }
       return { ms, misses };
     },
-    record(file: string, keys: Array<string>, ms: number): boolean {
-      if (!isComplete(file, keys)) return false;
+    entryOf(file: string, keys: Array<string>, ms: number): Kept | null {
+      if (!isComplete(file, keys)) return null;
       const sorted = [...new Set(keys)].toSorted(byName);
       const missing = sorted.flatMap((key) => unreadIn(fingerprint(key)) ?? []);
       for (const reason of missing) unread.add(reason);
-      if (missing.length > 0) return false;
-      const folder = folderOf(directory, file);
-      mkdirSync(folder, { recursive: true });
-      const temporary = () =>
-        path.join(folder, `.${process.pid}-${randomUUID()}.tmp`);
+      if (missing.length > 0) return null;
       const prints = Object.fromEntries(
         sorted.map((key) => [key, fingerprint(key)]),
       );
-      const name = `${combined(file, sorted)}.json`;
-      for (const [target, text] of [
-        [
-          name,
-          JSON.stringify({
-            file,
-            keys: sorted,
-            prints,
-            variables: variablesNow(),
-            ms,
-          }),
-        ],
-        [LATEST, name],
-      ] as const) {
-        const written = temporary();
-        writeFileSync(written, text);
-        renameSync(written, path.join(folder, target));
-      }
-      for (const { name } of entries(file).slice(KEPT))
-        rmSync(path.join(folder, name), { force: true });
-      return true;
+      return {
+        file,
+        name: `${combined(file, sorted)}.json`,
+        text: JSON.stringify({
+          file,
+          keys: sorted,
+          prints,
+          variables: variablesNow(),
+          ms,
+        }),
+      };
     },
   };
 }

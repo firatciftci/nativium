@@ -19,7 +19,8 @@ import { expect, it } from "vitest";
 import { VITEST } from "./fast-steps.ts";
 import { cache, FILES, project, repo } from "./test-cache-fixture.ts";
 import { COORDINATOR, FORBIDDEN, outermost, SANDBOX } from "./test-sandbox.ts";
-import { GLOBAL, SCHEDULING } from "./test-store.ts";
+import { wall } from "./test-schedule.ts";
+import { folderOf, GLOBAL, SCHEDULING } from "./test-store.ts";
 
 function copyHalves(root: string): void {
   mkdirSync(path.join(root, "scripts"));
@@ -1069,5 +1070,64 @@ it("waits on a tool the tracer can't see into", () => { expect(spawnSync("sleep"
     for (const ms of half) shared += ms;
     expect(shared).toBeLessThan(all);
     expect(shared).toBeGreaterThan(Math.max(...warm));
+  },
+);
+
+const LONG = "test/long.test.ts";
+
+it(
+  "starts the longest file first by the times in the store, and a file with no time before every other, while the control vitest-order starts a long file that is small and new to the checkout last",
+  { timeout: 240_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const log = `${root}.log`;
+    const starts = (name: string, ms: number, padding: number) =>
+      writeFileSync(
+        path.join(root, `test/${name}.test.ts`),
+        String.raw`import { appendFileSync } from "node:fs";
+import { it } from "vitest";
+it("starts", async () => {
+  appendFileSync(${JSON.stringify(log)}, "${name}\n");
+  await new Promise((resolve) => setTimeout(resolve, ${ms}));
+});
+// ${"x".repeat(padding)}
+`,
+      );
+    writeFileSync(
+      path.join(root, "vitest.config.ts"),
+      FILES["vitest.config.ts"]?.replace(
+        "  test: {",
+        () => "  test: {\n    fileParallelism: false,",
+      ) ?? "",
+    );
+    const order = (names: Array<string>, plant = "") => {
+      rmSync(log, { force: true });
+      const { status, output } = cache(
+        root,
+        store,
+        { NATIVIUM_TEST_AUDIT: "1", NATIVIUM_SCHEDULER_PLANT: plant },
+        named(...names.map((name) => `test/${name}.test.ts`)),
+      );
+      expect(status, output).toBe(0);
+      return readFileSync(log, "utf8").trim().split("\n");
+    };
+    const forget = () =>
+      rmSync(path.join(root, ".vite"), { recursive: true, force: true });
+    starts("short", 0, 4000);
+    starts("middle", 600, 2000);
+    starts("long", 1500, 0);
+    order(["short", "middle"]);
+    const all = ["short", "middle", "long"];
+    expect(wall(store, LONG)).toBeUndefined();
+    expect(order(all, "vitest-order").at(-1)).toBe("long");
+    rmSync(folderOf(store, LONG), { recursive: true });
+    forget();
+    expect(order(all)).toEqual(["long", "middle", "short"]);
+    expect(wall(store, LONG)).toBeGreaterThan(1500);
+    forget();
+    expect(order(all, "vitest-order")).toEqual(["short", "middle", "long"]);
+    forget();
+    expect(order(all)).toEqual(["long", "middle", "short"]);
   },
 );

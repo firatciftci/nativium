@@ -132,7 +132,25 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 ### 2026-12-19: Tests run in an OS sandbox that allows writes only to the declared outputs, and the node_modules guard is deleted
 
 - Prior art checked: Bazel's sandboxing (`sandbox-exec` on macOS, Linux namespaces with bind mounts) makes inputs read-only and lets each action write only its declared outputs. Turborepo and Nx cache by declared outputs but don't enforce them. bubblewrap (`bwrap`), which Flatpak uses, gives the same mount layout on Linux without root.
-- `scripts/test-cache.ts` reruns itself under `scripts/test-sandbox.ts`: `sandbox-exec` on macOS and `bwrap` on Linux. Tests can write only to the system temp folders (on macOS, also the per-user temp and cache folders that `getconf` names), the shared results store, and the outputs that `tools/test-outputs.json` declares. Each declared output has a reason and is one of four kinds: checkout folders (a `*` segment expands over subfolders), checkout files, caches in each workspace `node_modules`, or per-platform folders under the home directory. On macOS the profile still denies the audio services and starts `/bin/ps` outside the sandbox.
+- `scripts/test-cache.ts` runs the tests in a second process under `scripts/test-sandbox.ts`, which uses `sandbox-exec` on macOS and `bwrap` on Linux. Tests can write only to the system temp folders and to the outputs that `tools/test-outputs.json` declares. On macOS, the per-user temp and cache folders that `getconf` names are writable too. Each declared output has a reason and is one of four kinds: checkout folders (a `*` segment expands over subfolders), checkout files, caches in each workspace `node_modules`, or per-platform folders under the home directory. On macOS the profile still denies the audio services and starts `/bin/ps` outside the sandbox. The results store is readable but never writable there, even when `NATIVIUM_TEST_STORE` puts it in a temp folder.
+
+  The process inside hands its records, times, and audits to the process outside over a pipe on file descriptor 3 (`scripts/test-outcome.ts`), and only the process outside writes the store. The process outside takes the message only when:
+
+  - it is exactly one frame holding one JSON value;
+  - it names the exit code that the process inside ended with; and
+  - it names only entries that stay inside the store folders of their files, with no link on the way.
+
+  Anything else voids the whole message. So a red run still records its passing files, and a run that is killed or cut off records nothing.
+
+  The pipe is safe only in Vitest's forks pool, whose workers are separate processes that don't inherit it. If any project resolves to another pool, the process inside closes the pipe before a test runs, records nothing, and says why.
+
+  **Known limits:**
+
+  - A test can still write its own trace files in `.nativium/test-cache/trace`, and those decide what its result is keyed on.
+  - Code in Vitest's config, plugins, and global setup runs in the process inside, and it could write the pipe.
+  - In a test of the cache itself, which already runs in a sandbox, the inner cache's own store is guarded only by the tracer. The tracer names the write and fails the file, but it can't stop the write.
+
+- `scripts/test-cache.ts` sets its own file order, longest first, using the wall times in the shared results store. A file with no time there goes before every other file, and those untimed files run largest first. Vitest's own order reads the results in the checkout and compares a file without one by size, so a long test file that was small and new to the gate's checkout started last. In job 3294, a gate part planned at 85 s took 164.5 s that way. A shuffled run (`NATIVIUM_TEST_SHUFFLE`) keeps its seeded order.
 - The tracer checks each write a test makes against the same outputs, so a denied write fails its test file with every path named, instead of an `EPERM` error later in the run. Removing a path that doesn't exist and running `mkdir` on an existing folder don't count as writes.
 - `bwrap` can't remove a folder it mounted, so no output is declared inside another, and tests empty a mounted output instead of removing it (the reoptimize fixture's `node_modules` and the build test's `dist`). In-tree temporary projects moved under declared `.scratch` folders, and the toolchain control sets its rustup override in a private `RUSTUP_HOME`, since `~/.rustup` isn't an output.
 - `sandbox-exec` can't nest, so tools that sandbox themselves run inside the profile with their own sandbox turned off: `-IDEPackageSupportDisableManifestSandbox=YES` for `xcodebuild` and `--disable-sandbox` for `swift package`. Their writes are still checked. A test that fails with `sandbox_apply: Operation not permitted` fails its file with a line naming those flags.

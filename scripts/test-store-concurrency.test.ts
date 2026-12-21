@@ -17,17 +17,18 @@ type Round = { role: string; rounds: number; misses: number };
 
 const LOOP = `
   const [module, directory, role] = process.argv.slice(1);
-  const { openStore } = await import(module);
+  const { keep, openStore } = await import(module);
   const store = openStore(directory, (key) => "print " + key);
   const file = "scripts/shared.test.ts";
   const keys = ["read:" + file, "env:platform", "env:declared", "read:pnpm-lock.yaml", ...Array.from({ length: 400 }, (_, index) => "read:scripts/module-" + index + ".ts")];
-  store.record(file, keys, 1000);
+  const record = () => keep(directory, store.entryOf(file, keys, 1000));
+  record();
   let misses = 0;
   let rounds = 0;
   const until = Date.now() + 2000;
   while (Date.now() < until) {
     rounds++;
-    if (role === "writer") store.record(file, keys, 1000);
+    if (role === "writer") record();
     else if (store.find(file).hit == null) misses++;
   }
   process.stdout.write(JSON.stringify({ role, rounds, misses }));

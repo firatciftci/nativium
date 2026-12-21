@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import type { TestModule, TestSpecification } from "vitest/node";
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -15,12 +15,15 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
-import { createVitest } from "vitest/node";
-import { releaseTooling } from "#cli-test/frameworks/release";
+import type { Outcome } from "./test-outcome.ts";
+import type { Forbidden } from "./test-sandbox.ts";
+import type { Kept, Named } from "./test-store.ts";
 import type { Entry } from "./test-trace.ts";
 import { diskFullMessage, fullPathIn, isDiskFull } from "./disk-full.ts";
+import { isPlanted } from "./scheduler/plant.ts";
 import { emptyRun, guardedOf, TEST_CACHE_RUN } from "./test-empty-run.ts";
 import { restrictEnvironment } from "./test-environment.ts";
+import { closeChannel, INNER, runInner, sendOutcome } from "./test-outcome.ts";
 import {
   recordingRefusal,
   SHARED_STORE,
@@ -33,10 +36,13 @@ import {
   outputsOf,
   SANDBOX,
   sandboxed,
+  SEALED,
 } from "./test-sandbox.ts";
 import {
   auditsOf,
+  disagreementsOf,
   isInPart,
+  longestFirst,
   planLine,
   reasonsOf,
   recordUpkeep,
@@ -49,6 +55,8 @@ import {
 import {
   fingerprints,
   GLOBAL,
+  keep,
+  markUsed,
   openStore,
   variablePrints,
 } from "./test-store.ts";
@@ -60,75 +68,135 @@ type Recorded = {
   files: Record<string, { deps: Array<number> }>;
 };
 
+const root = process.cwd();
+
+const traces = path.join(root, ".nativium", "test-cache", "trace");
+const storeRoot = process.env.NATIVIUM_TEST_STORE ?? SHARED_STORE;
+
+function createStore(): void {
+  try {
+    mkdirSync(storeRoot, { recursive: true });
+  } catch (error) {
+    const named =
+      process.env.NATIVIUM_TEST_STORE == null
+        ? ""
+        : " that NATIVIUM_TEST_STORE names";
+    process.stdout.write(
+      `infrastructure failure: ${os.hostname()} can't create ${storeRoot}, the test-results store${named} (${(error as NodeJS.ErrnoException).code ?? String(error)})\n`,
+    );
+    process.exit(75);
+  }
+}
+
+function forbiddenNow(): Forbidden {
+  const folders = process.env[FORBIDDEN];
+  const port = process.env[COORDINATOR];
+  return folders == null
+    ? forbiddenOf(os.homedir())
+    : {
+        folders: folders.split(path.delimiter).filter(Boolean),
+        port: port == null ? null : Number(port),
+      };
+}
+
+function record(outcome: Outcome): { count: number; fullPath: string | null } {
+  let count = 0;
+  try {
+    for (const kept of outcome.kept) {
+      keep(storeRoot, kept);
+      count++;
+    }
+    for (const used of outcome.used) markUsed(storeRoot, used);
+    recordUpkeep({ store: storeRoot, ...outcome.upkeep });
+  } catch (error) {
+    if (!isDiskFull(error)) throw error;
+    return { count, fullPath: error.path ?? storeRoot };
+  }
+  return { count, fullPath: outcome.fullPath };
+}
+
+function summarize(
+  { recording, unread, summary, lines }: Outcome,
+  count: number,
+): string {
+  const { refusal } = recording;
+  const silence = silentRecording({ ...recording, recorded: count });
+  const notes: Array<string> = [];
+  if (silence != null) notes.push(`recorded nothing inside a job: ${silence}`);
+  else if (refusal != null) notes.push(`recording nothing: ${refusal}`);
+  for (const reason of unread)
+    notes.push(
+      `recorded no file that depends on a version it can't read: ${reason}`,
+    );
+  return `${notes.map((note) => `test cache: ${note}\n`).join("")}${report({ ...summary, count })}${lines}`;
+}
+
+async function runOutside(): Promise<number> {
+  createStore();
+  const sealed = isPlanted("unsealed-store") ? null : realpathSync(storeRoot);
+  const writable = outputsOf(root);
+  const forbidden = forbiddenNow();
+  const inner = [...process.execArgv, ...process.argv.slice(1)];
+  const { command, args } =
+    process.env[SANDBOX] == null
+      ? sandboxed(writable, forbidden, sealed, process.execPath, inner)
+      : { command: process.execPath, args: inner };
+  let ended: Awaited<ReturnType<typeof runInner>>;
+  try {
+    ended = await runInner(
+      command,
+      args,
+      {
+        ...process.env,
+        [INNER]: JSON.stringify({
+          NATIVIUM_TEST_OUTPUTS: writable.join(path.delimiter),
+          ...(sealed != null && { [SEALED]: sealed }),
+        }),
+        [FORBIDDEN]: forbidden.folders.join(path.delimiter),
+        [COORDINATOR]:
+          forbidden.port == null ? undefined : String(forbidden.port),
+        [SANDBOX]: "1",
+      },
+      storeRoot,
+    );
+  } catch (error) {
+    process.stdout.write(
+      `infrastructure failure: ${os.hostname()} can't start ${command} to sandbox the tests (${String(error)})\n`,
+    );
+    return 75;
+  }
+  const { code, outcome } = ended;
+  if (outcome != null && "refused" in outcome) {
+    process.stdout.write(`test cache: recording nothing: ${outcome.refused}\n`);
+    return code;
+  }
+  if (outcome == null) {
+    process.stdout.write(
+      `test cache: recorded nothing: the process that ran the tests ended with ${code} and handed over no complete result that says so\n`,
+    );
+    return code === 0 && !isPlanted("pass-without-outcome") ? 75 : code;
+  }
+  const { count, fullPath } = record(outcome);
+  process.stdout.write(summarize(outcome, count));
+  if (fullPath == null) return code;
+  process.stdout.write(`${diskFullMessage(fullPath)}\n`);
+  return 75;
+}
+
+const isPlan = process.env.NATIVIUM_TEST_PLAN != null;
+const handed = process.env[INNER];
+Reflect.deleteProperty(process.env, INNER);
+if (!isPlan && handed == null) process.exit(await runOutside());
+Object.assign(process.env, JSON.parse(handed ?? "{}"));
+
+const { BaseSequencer, createVitest } = await import("vitest/node");
+const { releaseTooling } = await import("#cli-test/frameworks/release");
 const PROVIDED: Record<string, (() => string) | null> = {
   chromium: null,
   chromiumLauncher: null,
   phone: null,
   releaseTooling: () => JSON.stringify(releaseTooling()),
 };
-const root = process.cwd();
-
-const traces = path.join(root, ".nativium", "test-cache", "trace");
-const storeRoot = process.env.NATIVIUM_TEST_STORE ?? SHARED_STORE;
-try {
-  mkdirSync(storeRoot, { recursive: true });
-} catch (error) {
-  const named =
-    process.env.NATIVIUM_TEST_STORE == null
-      ? ""
-      : " that NATIVIUM_TEST_STORE names";
-  process.stdout.write(
-    `infrastructure failure: ${os.hostname()} can't create ${storeRoot}, the test-results store${named} (${(error as NodeJS.ErrnoException).code ?? String(error)})\n`,
-  );
-  process.exit(75);
-}
-const writable =
-  (process.env[SANDBOX] == null
-    ? undefined
-    : process.env.NATIVIUM_TEST_OUTPUTS?.split(path.delimiter)) ??
-  outputsOf(root, storeRoot);
-process.env.NATIVIUM_TEST_OUTPUTS = writable.join(path.delimiter);
-const forbidden =
-  process.env[FORBIDDEN] == null
-    ? forbiddenOf(os.homedir())
-    : {
-        folders: process.env[FORBIDDEN].split(path.delimiter).filter(Boolean),
-        port:
-          process.env[COORDINATOR] == null
-            ? null
-            : Number(process.env[COORDINATOR]),
-      };
-process.env[FORBIDDEN] = forbidden.folders.join(path.delimiter);
-if (forbidden.port == null) Reflect.deleteProperty(process.env, COORDINATOR);
-else process.env[COORDINATOR] = String(forbidden.port);
-
-const isPlan = process.env.NATIVIUM_TEST_PLAN != null;
-if (!isPlan && process.env[SANDBOX] == null) {
-  const { command, args } = sandboxed(writable, forbidden, process.execPath, [
-    ...process.execArgv,
-    ...process.argv.slice(1),
-  ]);
-  const child = spawn(command, args, {
-    stdio: "inherit",
-    env: { ...process.env, [SANDBOX]: "1" },
-  });
-  for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const)
-    process.on(signal, () => child.kill(signal));
-  try {
-    const [code, signal] = (await once(child, "exit")) as [
-      number | null,
-      NodeJS.Signals | null,
-    ];
-    process.exit(
-      code ?? 128 + (signal == null ? 0 : os.constants.signals[signal]),
-    );
-  } catch (error) {
-    process.stdout.write(
-      `infrastructure failure: ${os.hostname()} can't start ${command} to sandbox the tests (${String(error)})\n`,
-    );
-    process.exit(75);
-  }
-}
 const refusal = isPlan
   ? null
   : recordingRefusal(process.env, import.meta.dirname);
@@ -251,6 +319,22 @@ const pnpmBin =
     ? undefined
     : path.dirname(process.env.npm_execpath);
 const shuffle = shuffleOf(process.env.NATIVIUM_TEST_SHUFFLE);
+const isVitestOrder = isPlanted("vitest-order");
+const isAnyPool = isPlanted("any-pool");
+const times = new Map<string, number>();
+const fileOf = (specification: TestSpecification) =>
+  relative(specification.moduleId) ?? specification.moduleId;
+
+class LongestFirst extends BaseSequencer {
+  override async sort(
+    files: Array<TestSpecification>,
+  ): Promise<Array<TestSpecification>> {
+    const sorted = await super.sort(files);
+    return isVitestOrder
+      ? sorted
+      : longestFirst(sorted, (file) => times.get(fileOf(file)));
+  }
+}
 restrictEnvironment(root);
 process.env.PATH = (process.env.PATH ?? "")
   .split(path.delimiter)
@@ -270,16 +354,30 @@ process.env[TEST_CACHE_RUN] = "1";
 const vitest = await createVitest({
   watch: false,
   experimental: { recordDependencies: true },
-  ...(shuffle != null && {
-    sequence: {
-      shuffle: shuffle.files ? { files: true, tests: false } : true,
-      seed: shuffle.seed,
-    },
-  }),
+  sequence:
+    shuffle == null
+      ? { sequencer: LongestFirst }
+      : {
+          shuffle: shuffle.files ? { files: true, tests: false } : true,
+          seed: shuffle.seed,
+        },
 });
 await vitest.standalone();
-const fileOf = (specification: TestSpecification) =>
-  relative(specification.moduleId) ?? specification.moduleId;
+const unforked = vitest.projects
+  .map(({ name, config }) => ({
+    name: name === "" ? "the root project" : `the project ${name}`,
+    pool: config.browser.enabled ? "browser" : config.pool,
+  }))
+  .filter(({ pool }) => pool !== "forks");
+const poolRefusal =
+  isAnyPool || unforked.length === 0
+    ? null
+    : `${unforked.map(({ name, pool }) => `${name} runs its tests in the ${pool} pool`).join(", ")}, and only the forks pool keeps the result pipe away from tests`;
+const isChannelOpen = !isPlan && poolRefusal == null;
+if (!isPlan && poolRefusal != null) {
+  sendOutcome({ refused: poolRefusal });
+  closeChannel();
+}
 const part = process.env.NATIVIUM_FAST_PART;
 const named = process.argv.slice(2);
 const globbed = await vitest.globTestSpecifications(named);
@@ -305,6 +403,7 @@ if (unselected.length > 0) {
   process.exit(1);
 }
 const hits = new Map<string, number>();
+const used: Array<Named> = [];
 const reads = new Map<string, Array<string>>();
 const readsOf = (keys: Array<string>) =>
   keys.filter((key) => key.startsWith("read:")).map((key) => key.slice(5));
@@ -313,12 +412,15 @@ const reasons = new Map<string, number>();
 for (const specification of specifications) {
   const file = fileOf(specification);
   const { hit, ms, misses } = store.find(file);
+  const known = wall(storeRoot, file) ?? ms;
+  if (known != null) times.set(file, known);
   if (hit != null) {
     hits.set(file, hit.ms);
+    used.push({ file, name: hit.name });
     reads.set(file, readsOf(hit.keys));
     continue;
   }
-  expected.set(file, wall(storeRoot, file) ?? ms ?? 5000);
+  expected.set(file, known ?? 5000);
   for (const reason of reasonsOf(misses, ms))
     reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
 }
@@ -327,7 +429,7 @@ if (isPlan) {
   const planned = [...expected.values()];
   if (share > 0)
     for (const [file, ms] of hits)
-      planned.push(Math.min(1, share) * (wall(storeRoot, file) ?? ms));
+      planned.push(Math.min(1, share) * (times.get(file) ?? ms));
   process.stdout.write(planLine(planned));
   process.exit(0);
 }
@@ -427,91 +529,80 @@ const isOutput = (name: string) =>
     (output) => name === output || name.startsWith(`${output}${path.sep}`),
   );
 
-let count = 0;
+const kept: Array<Kept> = [];
 let recordable = 0;
-let disagreements: Array<string> = [];
-const full: { path: string | null } = { path: null };
-try {
-  if (result.unhandledErrors.length === 0 && recorded.global.length > 0) {
-    const global = [...GLOBAL, ...configFiles(), ...recorded.global];
-    for (const [file, ms] of passed) {
-      const modules = recorded.files.get(file);
-      const keys =
-        modules == null
-          ? undefined
-          : inputsOf(modules, traced.get(file) ?? [], isOutput);
-      if (keys == null) continue;
-      recordable++;
-      reads.set(file, readsOf([...global, ...keys]));
-      if (refusal == null && store.record(file, [...global, ...keys], ms))
-        count++;
-    }
+if (result.unhandledErrors.length === 0 && recorded.global.length > 0) {
+  const global = [...GLOBAL, ...configFiles(), ...recorded.global];
+  for (const [file, ms] of passed) {
+    const modules = recorded.files.get(file);
+    const keys =
+      modules == null
+        ? undefined
+        : inputsOf(modules, traced.get(file) ?? [], isOutput);
+    if (keys == null) continue;
+    recordable++;
+    reads.set(file, readsOf([...global, ...keys]));
+    const entry =
+      refusal == null && poolRefusal == null
+        ? store.entryOf(file, [...global, ...keys], ms)
+        : null;
+    if (entry != null) kept.push(entry);
   }
-  disagreements = recordUpkeep({
-    root,
-    store: storeRoot,
-    walls,
-    audited,
-    failed,
-    hits,
-    modules,
-  });
-} catch (error) {
-  if (!isDiskFull(error)) throw error;
-  full.path = error.path ?? storeRoot;
 }
+const at = new Date().toISOString();
+const disagreements = disagreementsOf(root, at, audited, failed, modules);
+const reused = hits.size - audited.size;
 const unrun = unrunOf(skipped, part);
-const silence = silentRecording({
-  isJob,
-  passes: passed.size,
-  recordable,
-  recorded: count,
-  refusal,
-  unhandled: result.unhandledErrors.length,
-});
-if (silence != null)
-  process.stdout.write(
-    `test cache: recorded nothing inside a job: ${silence}\n`,
-  );
-else if (refusal != null)
-  process.stdout.write(`test cache: recording nothing: ${refusal}\n`);
-for (const reason of store.unread)
-  process.stdout.write(
-    `test cache: recorded no file that depends on a version it can't read: ${reason}\n`,
-  );
-process.stdout.write(
-  report({
-    hits,
-    audited,
-    disagreements,
-    total: specifications.length,
-    count,
-    passed,
-    reasons,
-    unrun,
-    part,
-    shuffle,
-  }),
-);
 writeFileSync(
   path.join(root, ".nativium", "test-cache", "reads.json"),
   JSON.stringify(Object.fromEntries(reads)),
 );
+let fullPath: string | null = null;
 for (const error of result.unhandledErrors)
-  full.path ??= fullPathIn(
+  fullPath ??= fullPathIn(
     error instanceof Error
       ? `${error.message}\n${error.stack ?? ""}`
       : inspect(error),
   );
-for (const message of denials) process.stdout.write(`${message}\n`);
 const guarded =
   passed.size === 0 && failed.size === 0 ? guardedOf(skipped) : [];
 const isEmpty = guarded.length > 0;
-if (isEmpty) process.stdout.write(emptyRun(root, guarded));
 const isRed =
   failed.size > 0 ||
   unrun.length > 0 ||
   isEmpty ||
   result.unhandledErrors.length > 0;
-if (full.path != null) process.stdout.write(`${diskFullMessage(full.path)}\n`);
-process.exit(full.path != null ? 75 : isRed ? 1 : 0);
+const code = fullPath != null ? 75 : isRed ? 1 : 0;
+const outcome: Outcome = {
+  code,
+  fullPath,
+  kept,
+  used,
+  unread: store.unread,
+  upkeep: { root, at, walls, audited, disagreements, reused },
+  recording: {
+    isJob,
+    passes: passed.size,
+    recordable,
+    refusal,
+    unhandled: result.unhandledErrors.length,
+  },
+  summary: {
+    reused,
+    audited: audited.size,
+    disagreements: [...disagreements.keys()],
+    total: specifications.length,
+    passed,
+    reasons,
+    unrun,
+    part,
+    shuffle,
+  },
+  lines: `${denials.map((line) => `${line}\n`).join("")}${isEmpty ? emptyRun(root, guarded) : ""}`,
+};
+if (isChannelOpen) sendOutcome(outcome);
+else
+  process.stdout.write(
+    `${report({ ...outcome.summary, count: 0 })}${outcome.lines}`,
+  );
+process.exit(code);

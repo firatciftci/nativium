@@ -110,6 +110,7 @@ const forbidden = (process.env.NATIVIUM_TEST_FORBIDDEN ?? "")
   .split(path.delimiter)
   .filter(Boolean)
   .map((folder) => resolved(folder));
+const sealed = process.env.NATIVIUM_TEST_SEALED;
 const coordinator = Number(process.env.NATIVIUM_TEST_COORDINATOR_PORT);
 const seen = new Set<string>();
 const declared = declaredPrograms();
@@ -270,11 +271,14 @@ function checkWrite(target: unknown): void {
   const file = resolved(
     path.resolve(given.startsWith("file:") ? fileURLToPath(given) : given),
   );
-  if (
-    [...outputs, "/dev"].every(
-      (output) => file !== output && !file.startsWith(`${output}${path.sep}`),
-    )
-  )
+  const isIn = (folder: string) =>
+    file === folder || file.startsWith(`${folder}${path.sep}`);
+  if (sealed != null && isIn(sealed))
+    emit({
+      kind: "refused",
+      reason: `wrote ${file}, inside the test results store, which only the process outside the test sandbox writes: a test that needs a store names its own folder in NATIVIUM_TEST_STORE`,
+    });
+  else if ([...outputs, "/dev"].every((output) => !isIn(output)))
     emit({ kind: "denied", path: file });
 }
 
