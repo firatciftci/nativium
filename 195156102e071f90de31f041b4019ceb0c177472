@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head 5d50d9d2ad9271948c929b8aa596626ed71d85b0), oldest first:
+
+commit 2bb017d3fc3b6d38c6e9d3c765dc2f743e5f2af0
+fix(scheduler): a submission is refused only when no host can ever hold it, its request above every host's capacity less the kept fast floor where that floor applies, naming the request, the floor, and the room, so a data-derived reservation never refuses a job: one larger than the room outside the reservation queues with a note, runs while the reservation is lent, beside other agents up to the host's capacity, and a gate may preempt it, and the fast client no longer clamps its request to a reservation it read, with controls
+
+commit 5d50d9d2ad9271948c929b8aa596626ed71d85b0
+fix(scheduler): the gate's kept slots and reservation come only from the parts a worker declares, so neither a deploy's canary gate job nor any other gate-class label that runs often takes a slot from agents, replacing the canary-only exclusion, with a control
