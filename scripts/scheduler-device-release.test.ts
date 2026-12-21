@@ -75,21 +75,13 @@ async function leftBehind(
   const held = scheduler.run([
     "--device",
     "sn-c",
-    "--wait",
-    "40",
+    ...(plant === "no-release" ? [] : ["--wait", "40"]),
     "--",
     "true",
   ]);
   const heldExit = await within(held.done, 6000);
   rmSync(stuckFile);
-  const released = scheduler.run([
-    "--device",
-    "sn-c",
-    "--wait",
-    "200",
-    "--",
-    "true",
-  ]);
+  const released = scheduler.run(["--device", "sn-c", "--", "true"]);
   const releasedExit = await within(released.done, 15_000);
   const units = path.join(state, "units");
   const left =

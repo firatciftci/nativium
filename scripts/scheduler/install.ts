@@ -530,6 +530,16 @@ async function stalled(
   return undefined;
 }
 
+async function withdraw(id: number): Promise<void> {
+  if (isPlanted("overdue-canary-queued")) return;
+  try {
+    await call(`/jobs/${id}/client?release=1`, {
+      method: "POST",
+      timeout: ioTimeout(5000),
+    });
+  } catch {}
+}
+
 async function canaryRun(
   worker: Worked,
   klass: string,
@@ -546,7 +556,8 @@ async function canaryRun(
       command: ["true"],
       memory: 50,
       limit: CANARY_LIMIT,
-      wait: CANARY_WAIT / seconds(1),
+      wait:
+        (isPlanted("canary-ends-first") ? 0.5 : 2) * (CANARY_WAIT / seconds(1)),
       canary: true,
       credential: credential(),
     },
@@ -581,7 +592,10 @@ async function canaryRun(
       },
       queuedUntil,
     );
-    if (verdict !== undefined) return verdict;
+    if (verdict !== undefined) {
+      await withdraw(id);
+      return verdict;
+    }
     await delay(seconds(1) / 4);
   }
 }

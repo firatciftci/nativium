@@ -442,8 +442,6 @@ async function convergedBeforeAdmit(plant: string): Promise<string> {
   await didHappen(() => existsSync(path.join(dir, "restart")), 10_000);
   const seen = path.join(scheduler.root, "seen");
   const job = scheduler.run([
-    "--wait",
-    "400",
     "--",
     "sh",
     "-c",
@@ -472,7 +470,7 @@ async function isAdmittedAfterStaleDrain(plant: string): Promise<boolean> {
     { env: scheduler.env, stdio: ["ignore", "ignore", "ignore"] },
   );
   await new Promise((resolve) => deployer.on("exit", resolve));
-  const job = scheduler.run(["--wait", "6", "--", "echo", "ran"]);
+  const job = scheduler.run(["--", "echo", "ran"]);
   await within(job.done, 20_000);
   scheduler.stop();
   return job.output().includes("ran\n");

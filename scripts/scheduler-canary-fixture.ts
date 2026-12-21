@@ -53,7 +53,13 @@ export function offered(quarantined: Record<string, string>): {
 export async function deployed(
   plant: string,
   fault: "worker" | "migration" | "device",
-): Promise<{ exit: number | null; said: string; hosts: string; ran: boolean }> {
+): Promise<{
+  exit: number | null;
+  said: string;
+  hosts: string;
+  ran: boolean;
+  canary: number | null;
+}> {
   const scheduler = await cluster(plant);
   const w1 = {
     child: await scheduler.worker(
@@ -141,7 +147,15 @@ export async function deployed(
     .map((name) => `${name}=${readFileSync(path.join(dir, name), "utf8")}`)
     .join(" ");
   scheduler.stop();
+  const db = new DatabaseSync(path.join(state, "ledger.db"));
+  const canary = db
+    .prepare(
+      "SELECT exit FROM jobs WHERE json_extract(spec, '$.label') = 'deploy canary device'",
+    )
+    .get() as { exit: number | null } | undefined;
+  db.close();
   return {
+    canary: canary?.exit ?? null,
     exit: deploy.exit ?? null,
     said,
     hosts,

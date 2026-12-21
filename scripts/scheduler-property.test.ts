@@ -1,18 +1,31 @@
 import process from "node:process";
 import { describe, it } from "vitest";
-import type { Class, Decision, Job, Worker } from "./scheduler/ledger.ts";
+import type {
+  Class,
+  Decision,
+  Job,
+  Reservation,
+  Worker,
+} from "./scheduler/ledger.ts";
 import {
+  creditGate,
   decide,
   doesFreeEnough,
   gateSlotsOf,
   isOnline,
+  isPastWait,
   isProtected,
+  newReservation,
+  renewReservation,
   reservedOn,
-  reservedUntil,
 } from "./scheduler/ledger.ts";
 import { seconds } from "./scheduler/shared.ts";
 
 const SEEDS = 300;
+const LATE_CONTROLS: Partial<Record<string, number>> = {
+  "ahead-ends-bound": 102,
+  "rejoin-keeps-join": 248,
+};
 const TICK = 30;
 const ARRIVALS = 3 * 3600;
 const HORIZON = 8 * 3600;
@@ -40,6 +53,11 @@ function fit(base: number, cost: number, widest: number) {
     tail: 0,
     tailJob: null,
   };
+}
+
+function isPhoneAway(now: number): boolean {
+  const at = (now / seconds(1)) % 1500;
+  return at >= 900 && at < 1200;
 }
 
 function hosts(now: number, isInflated: boolean): Array<Worker> {
@@ -70,7 +88,9 @@ function hosts(now: number, isInflated: boolean): Array<Worker> {
       dims: { os: "darwin", host: "karger" },
       devices: {
         "sn-ios": { platform: "ios", count: 2 },
-        "sn-pixel-6a": { platform: "android", count: 1 },
+        ...(!isPhoneAway(now) && {
+          "sn-pixel-6a": { platform: "android", count: 1 },
+        }),
       },
       slots: 4,
       capacity: 20_000,
@@ -114,7 +134,11 @@ function hosts(now: number, isInflated: boolean): Array<Worker> {
   ];
 }
 
-type Sim = Job & { duration: number; bound: number | null };
+type Sim = Job & {
+  duration: number;
+  reservation: Reservation;
+  requeued: number;
+};
 
 function job(
   id: number,
@@ -168,7 +192,8 @@ function job(
     longest: seconds(1800),
     plan: isPlanned ? PLAN : null,
     duration: seconds(duration),
-    bound: null,
+    reservation: newReservation(),
+    requeued: 0,
   };
 }
 
@@ -268,6 +293,39 @@ function name(job: Job): string {
   return `job ${job.id} (${job.class} ${job.label})`;
 }
 
+function checkWait(waiting: Sim, now: number): string | null {
+  const since = Math.max(waiting.submitted, waiting.requeued);
+  if (isPastWait(waiting, now)) {
+    waiting.state = "done";
+    waiting.exit = 75;
+    return now - since <= seconds(waiting.wait)
+      ? `${name(waiting)} failed at ${now / seconds(1)} s, before its ${waiting.wait} s wait from ${since / seconds(1)} s`
+      : null;
+  }
+  return now - since > seconds(waiting.wait) + seconds(TICK)
+    ? `${name(waiting)} was still queued at ${now / seconds(1)} s, past its ${waiting.wait} s wait from ${since / seconds(1)} s`
+    : null;
+}
+
+function passedBound(
+  waiting: Sim,
+  workers: Array<Worker>,
+  live: Array<Sim>,
+  now: number,
+): string | null {
+  const held = renewReservation(
+    waiting.reservation,
+    waiting,
+    workers,
+    live,
+    now,
+  );
+  if (held == null) return null;
+  return now > held.until && held.until < held.ceiling
+    ? `${name(waiting)} passed its bound at ${now / seconds(1)} s without starting, submitted at ${waiting.submitted / seconds(1)} s`
+    : null;
+}
+
 function checkBounds(
   jobs: Array<Sim>,
   workers: Array<Worker>,
@@ -276,33 +334,38 @@ function checkBounds(
   const live = jobs.filter(({ state }) => state !== "done");
   for (const waiting of live) {
     if (waiting.state !== "queued" || waiting.class === "gate") continue;
-    const held = reservedUntil(waiting, workers, live, now);
-    waiting.bound =
-      held == null ? null : Math.max(held.until, waiting.bound ?? 0);
-    const since = Math.max(waiting.submitted, waiting.queued ?? 0);
-    if (waiting.bound == null && now - since > seconds(waiting.wait)) {
-      waiting.state = "done";
-      waiting.exit = 75;
-    } else if (waiting.bound != null && now > waiting.bound)
-      return `${name(waiting)} passed its bound at ${now / seconds(1)} s without starting, submitted at ${waiting.submitted / seconds(1)} s`;
+    const found =
+      checkWait(waiting, now) ??
+      (waiting.exit == null ? passedBound(waiting, workers, live, now) : null);
+    if (found != null) return found;
+    creditGate(waiting.reservation, waiting, workers, live, now, seconds(TICK));
   }
   return null;
 }
 
-function requeue(jobs: Array<Sim>, decision: Decision, now: number): void {
+function requeue(
+  jobs: Array<Sim>,
+  decision: Decision,
+  now: number,
+): string | null {
   for (const victim of decision.victims) {
     const held = jobs.find(({ id }) => id === victim.id);
     if (held == null) continue;
+    if (held.preempted != null)
+      return `${name(held)} was preempted a second time`;
     held.state = "queued";
     held.worker = null;
     held.started = null;
-    held.preempted = decision.gate?.id ?? 0;
+    held.preempted = decision.reserved?.id ?? decision.gate?.id ?? 0;
     held.queued = now;
+    held.requeued = now;
+    held.reservation = newReservation();
   }
   for (const passed of decision.passed) {
     const held = jobs.find(({ id }) => id === passed.id);
     if (held != null) held.queued = now;
   }
+  return null;
 }
 
 function passing(
@@ -391,15 +454,36 @@ function dispatch(
     );
     if (found != null) return found;
   }
-  requeue(jobs, decision, now);
+  const again = requeue(jobs, decision, now);
+  if (again != null) return again;
   if (started == null) return null;
-  started.bound = null;
   started.state = "running";
   started.worker = worker.name;
   started.started = now;
   started.attempt += 1;
   started.granted = decision.memory;
   started.given = decision.given;
+  return null;
+}
+
+function movesOf(jobs: Array<Sim>): number {
+  let moves = 0;
+  for (const { attempt, preempted } of jobs)
+    moves += attempt + (preempted == null ? 0 : 1);
+  return moves;
+}
+
+function dispatchAll(
+  jobs: Array<Sim>,
+  worker: Worker,
+  now: number,
+): string | null {
+  let before = -1;
+  while (movesOf(jobs) !== before) {
+    before = movesOf(jobs);
+    const found = dispatch(jobs, worker, now);
+    if (found != null) return found;
+  }
   return null;
 }
 
@@ -415,22 +499,37 @@ function step(
     )
       done.state = "done";
   const workers = hosts(now, isInflated);
-  const missed = checkBounds(jobs, workers, now);
-  if (missed != null) return missed;
   for (const worker of workers) {
     if (!isOnline(worker, now)) continue;
-    const found = dispatch(jobs, worker, now);
+    const found = dispatchAll(jobs, worker, now);
     if (found != null) return found;
   }
-  return null;
+  return checkBounds(jobs, workers, now);
+}
+
+function streamPart(next: () => number, id: number, now: number): Sim {
+  const isMac = next() < 0.5;
+  return job(
+    id,
+    now,
+    "gate",
+    isMac ? "fast mac" : "fast linux",
+    isMac ? "darwin" : "linux",
+    isMac ? 8000 : 13_000,
+    between(next, 90, 400),
+  );
 }
 
 function simulate(seed: number, isInflated: boolean): string | null {
   const next = random(seed);
+  const streamNext = random(seed ^ 0x5b_d1_e9_95);
+  const every = streamNext() < 0.5 ? between(streamNext, 120, 420) : 0;
   const jobs: Array<Sim> = [];
   for (let tick = 0; tick <= HORIZON; tick += TICK) {
     const now = seconds(tick);
     if (tick <= ARRIVALS) jobs.push(...arrivals(next, jobs.length + 1, now));
+    if (every > 0 && tick <= ARRIVALS && tick % every < TICK)
+      jobs.push(streamPart(streamNext, jobs.length + 1, now));
     const found = step(jobs, isInflated, now);
     if (found != null) return `seed ${seed} at ${tick} s: ${found}`;
   }
@@ -454,7 +553,8 @@ function firstViolation(plant: string): string | null {
   try {
     const slot = slotViolation();
     if (slot != null) return slot;
-    for (let seed = 1; seed <= SEEDS; seed++) {
+    for (let tried = 0; tried < SEEDS; tried++) {
+      const seed = (((LATE_CONTROLS[plant] ?? 1) - 1 + tried) % SEEDS) + 1;
       const found = simulate(seed, false) ?? simulate(seed, true);
       if (found != null) return found;
     }
@@ -466,15 +566,22 @@ function firstViolation(plant: string): string | null {
 }
 
 describe("the scheduler", () => {
-  it("starts every reserved job by its bound, lets no later job pass a reserved one outside the slot rule, preempts for a gate part the set of agent jobs that loses the least work, keeps at least one slot gate parts can't hold on every host and two on a host with three or more, while a one-slot role=gate host runs only gate batches, each at once when its slot is free, across 300 seeded mixes of gate bursts, fast parts, device leases, and background jobs on Karger's and muktedir's configs, with measured and inflated data, and each control that breaks one of those rules is caught, every one by seed 12; 300 seeds, at 44 ms of CPU each on muktedir, fit a third of the timeout at load 60 on Karger", ({
+  it("starts every reserved job by its bound, which a gate extends only by the time it holds the room the job needs and which never passes the job's wait from submission, ends every job still queued at that ceiling and none before it, preempts a background job that holds a reserved job's room, lets no later job pass a reserved one outside the slot rule, preempts for a gate part the set of agent jobs that loses the least work, keeps at least one slot gate parts can't hold on every host and two on a host with three or more, while a one-slot role=gate host runs only gate batches, each at once when its slot is free, across 300 seeded mixes of gate bursts, fast parts, device leases, and background jobs on Karger's and muktedir's configs, half of them under a stream of gate parts every 2 to 7 minutes and all with a phone that keeps disconnecting, with measured and inflated data, and each control that breaks one of those rules is caught", ({
     expect,
   }) => {
     expect(firstViolation("")).toBeNull();
     for (const plant of [
       "pass-reserved-head",
       "one-agent-slot",
-      "gate-keeps-bound",
+      "gate-restarts-wait",
+      "wait-bound",
+      "no-gate-extension",
+      "no-reserved-preempt",
       "bound-from-submit",
+      "queued-gate-defers",
+      "gate-over-current",
+      "repreempt",
+      "rejoin-keeps-join",
       "ahead-ends-bound",
       "kept-holds-reserved,no-keep-aging",
       "last-slot-to-gate",

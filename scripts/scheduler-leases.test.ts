@@ -2,6 +2,7 @@ import path from "node:path";
 import { describe, it } from "vitest";
 import {
   cluster,
+  CREDENTIAL,
   didHappen,
   isAlive,
   killAll,
@@ -35,6 +36,62 @@ async function expiredOnce(
   scheduler.stop();
   killAll(file);
   return { exit, output: run.output(), left };
+}
+
+async function threeWaits(
+  plant: string,
+): Promise<{ exit: number | null; output: string; starts: number }> {
+  const scheduler = await cluster(plant);
+  const first = await scheduler.worker("w1", {
+    memory: 8000,
+    slots: 4,
+    parts: "fast mac=2000,hosts=4000",
+    optional: "hosts",
+  });
+  const file = path.join(scheduler.root, "pids");
+  const run = scheduler.run([
+    "--class",
+    "background",
+    "--mem",
+    "5000",
+    "--",
+    "sh",
+    "-c",
+    `echo $$ >> ${file}; sleep 90`,
+  ]);
+  await didHappen(() => pids(file).length === 1, 15_000);
+  const gate = scheduler.run(
+    [
+      "--class",
+      "gate",
+      "--mem",
+      "4000",
+      "--label",
+      "compile-hosts ios",
+      "--",
+      "sleep",
+      "1",
+    ],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await within(gate.done, 20_000);
+  await didHappen(() => pids(file).length === 2, 15_000);
+  first.kill("SIGSTOP");
+  const second = await scheduler.worker("w2", { memory: 8000 });
+  await didHappen(() => pids(file).length === 3, TTL + 10_000);
+  second.kill("SIGSTOP");
+  const third = await scheduler.worker("w3", { memory: 8000 });
+  await didHappen(
+    () => run.child.exitCode != null || pids(file).length === 4,
+    TTL + 10_000,
+  );
+  const exit = run.child.exitCode;
+  const starts = pids(file).length;
+  for (const worker of [first, second, third]) worker.kill("SIGCONT");
+  run.child.kill("SIGKILL");
+  scheduler.stop();
+  killAll(file);
+  return { exit, output: run.output(), starts };
 }
 
 describe("the scheduler", () => {
@@ -91,4 +148,20 @@ describe("the scheduler", () => {
     scheduler.stop();
     killAll(file);
   });
+
+  it("gives a job at most three waits, one from submission, one after a preemption, and one after its worker is lost, so a second loss ends it as an infrastructure failure, and the control that retries twice starts it a fourth time", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      threeWaits(""),
+      threeWaits("retry-twice"),
+    ]);
+    expect(kept.exit, kept.output).toBe(75);
+    expect(kept.output).toContain("preempted by gate job");
+    expect(kept.output).toMatch(/attempt 2: .*; retrying once/);
+    expect(kept.output).toContain("on both attempts");
+    expect(kept.starts).toBe(3);
+    expect(planted.exit, planted.output).toBeNull();
+    expect(planted.starts).toBe(4);
+  }, 120_000);
 });

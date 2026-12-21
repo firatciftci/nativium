@@ -39,8 +39,6 @@ async function clampedEstimate(
     "100",
     "--label",
     "measured",
-    "--wait",
-    "8",
     "--",
     "sh",
     "-c",
@@ -66,8 +64,6 @@ async function shrunkRoom(plant: string): Promise<string> {
     "3000",
     "--label",
     "shrunk",
-    "--wait",
-    "8",
     "--",
     "sh",
     "-c",
@@ -91,8 +87,6 @@ async function oversizedGate(plant: string): Promise<string> {
       "9000",
       "--label",
       "fast unseeded",
-      "--wait",
-      "8",
       "--",
       "sh",
       "-c",
@@ -175,6 +169,7 @@ async function backfilled(
 
 async function oversized(
   plant: string,
+  wait: Array<string> = [],
 ): Promise<{ exit: number | null; output: string }> {
   const scheduler = await measuredGates(plant);
   const run = scheduler.run([
@@ -183,8 +178,7 @@ async function oversized(
     "--mem",
     "900",
     "--alone",
-    "--wait",
-    "40",
+    ...wait,
     "--",
     "true",
   ]);
@@ -254,7 +248,7 @@ describe("the scheduler", () => {
     const kept = await oversized("");
     expect(kept.exit, kept.output).toBe(0);
     const [planted, unheld] = await Promise.all([
-      oversized("oversized-while-lent"),
+      oversized("oversized-while-lent", ["--wait", "40"]),
       oversized("oversized-while-lent,oversized"),
     ]);
     expect(planted.exit, planted.output).toBe(75);

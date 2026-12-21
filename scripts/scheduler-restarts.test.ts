@@ -31,8 +31,6 @@ async function rolledBackFollow(
     "pool=later",
     "--mem",
     "1500",
-    "--wait",
-    "600",
     "--",
     "sh",
     "-c",

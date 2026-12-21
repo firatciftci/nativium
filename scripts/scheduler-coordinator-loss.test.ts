@@ -75,7 +75,7 @@ async function reopenedOnItsPort(
   try {
     await scheduler.worker("w1");
   } catch {}
-  const run = scheduler.run(["--wait", "5", "--", "true"]);
+  const run = scheduler.run(["--", "true"]);
   const exit = await within(run.done, 10_000);
   run.child.kill("SIGKILL");
   scheduler.stop();

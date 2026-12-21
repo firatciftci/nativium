@@ -902,7 +902,7 @@ async function show(): Promise<void> {
   showHeads(heads);
   if (preemptions.count > 0)
     line(
-      `preempted for the gate in the last 24 h: ${preemptions.count} agent job${preemptions.count === 1 ? "" : "s"}, losing ${preemptions.lost} s of their work (${preemptions.kinds.map((kind) => `${kind.count} ${kind.class} for ${kind.part}, ${kind.lost} s`).join("; ")}); by job: ${preemptions.jobs.map((job) => `${job.id} (${job.label}) lost ${job.lost} s to gate ${job.gate}`).join(", ")}`,
+      `preempted in the last 24 h: ${preemptions.count} agent job${preemptions.count === 1 ? "" : "s"}, losing ${preemptions.lost} s of their work (${preemptions.kinds.map((kind) => `${kind.count} ${kind.class} for ${kind.part}, ${kind.lost} s`).join("; ")}); by job: ${preemptions.jobs.map((job) => `${job.id} (${job.label}) lost ${job.lost} s to job ${job.gate}`).join(", ")}`,
     );
   for (const worker of workers) {
     const dims = Object.entries(worker.dims)

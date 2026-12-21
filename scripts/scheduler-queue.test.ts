@@ -116,6 +116,42 @@ async function reservedBehind(
   return { exit, output: reserved.output(), status };
 }
 
+async function heldByBackground(
+  plant: string,
+  { slots, held }: { slots: number; held: number },
+): Promise<{ exit: number | null; output: string; holder: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { slots, memory: 1000 });
+  const holder = scheduler.run([
+    "--class",
+    "background",
+    "--mem",
+    String(held),
+    "--label",
+    "holder",
+    "--",
+    "sh",
+    "-c",
+    "echo started; sleep 60",
+  ]);
+  await didHappen(() => holder.output().includes("started\n"), 10_000);
+  const reserved = scheduler.run([
+    "--mem",
+    "500",
+    "--wait",
+    "100",
+    "--",
+    "echo",
+    "ran",
+  ]);
+  const exit = await within(reserved.done, 20_000);
+  reserved.child.kill("SIGKILL");
+  holder.child.kill("SIGTERM");
+  await holder.done;
+  scheduler.stop();
+  return { exit, output: reserved.output(), holder: holder.output() };
+}
+
 async function withdrawn(
   plant: string,
 ): Promise<{
@@ -191,20 +227,67 @@ describe("the scheduler", () => {
     expect(planted.exits).toEqual([0, 0, 0, 0, 0]);
   }, 120_000);
 
-  it("keeps a job that holds its host's reservation queued past its queue limit until the job it waits on reaches its run limit, so it starts when that job ends, and the control that expires it at the queue limit fails it", async ({
+  it("ends a reserved job at its wait from submission while the job it waits on still runs within its run limit, as an infrastructure failure naming that job and how long it held, and the control without the ceiling keeps it queued until it starts", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
       reservedBehind(""),
-      reservedBehind("reserved-expires"),
+      reservedBehind("wait-bound"),
     ]);
-    expect(kept.exit, kept.output).toBe(0);
-    expect(kept.output).toContain("ran\n");
+    expect(kept.exit, kept.output).toBe(75);
+    expect(kept.output).toMatch(
+      /waited 40 s without starting: reserved; waits for job 1, at most until \d{4}-.*; held by job 1 \(fast sh -c .*\) for \d+ s; rerun later/,
+    );
     expect(kept.status).toMatch(
       /reserved; waits for job 1, at most until \d{4}-/,
     );
-    expect(planted.exit).toBe(75);
-    expect(planted.output).toContain("waited 40 s without starting");
+    expect(planted.exit, planted.output).toBe(0);
+    expect(planted.output).toContain("ran\n");
+  });
+
+  it.for([
+    {
+      room: "memory",
+      slots: 3,
+      held: 800,
+      blocked: /500 MB doesn't fit beside 800 of /,
+    },
+    {
+      room: "only slot, with memory to spare",
+      slots: 1,
+      held: 100,
+      blocked: /all 1 slots are taken by job 1/,
+    },
+  ])(
+    "preempts a background job that holds a reserved job's $room once the job has waited half its wait, so the reserved job starts, and the control that leaves the background job running fails the reserved job at its wait naming it",
+    async ({ slots, held, blocked }, { expect }) => {
+      const [kept, planted] = await Promise.all([
+        heldByBackground("", { slots, held }),
+        heldByBackground("no-reserved-preempt", { slots, held }),
+      ]);
+      expect(planted.output).toMatch(blocked);
+      expect(kept.exit, kept.output).toBe(0);
+      expect(kept.output).toContain("ran\n");
+      expect(kept.holder).toMatch(
+        /preempted on w1-host after \d+ s for job \d+ \(fast echo ran\), which has waited past half its 100 s wait and needs the room it held: requeued/,
+      );
+      expect(planted.exit, planted.output).toBe(75);
+      expect(planted.output).toMatch(
+        /waited 100 s without starting: .*; held by job 1 \(background holder\) for \d+ s/,
+      );
+    },
+  );
+
+  it("preempts for a reserved job on a host whose worker reports every slot taken, and the control that asks only a worker with a free slot leaves the background job running until the reserved job's wait ends", async ({
+    expect,
+  }) => {
+    const planted = await heldByBackground("preempt-needs-free-slot", {
+      slots: 1,
+      held: 100,
+    });
+    expect(planted.exit, planted.output).toBe(75);
+    expect(planted.output).toMatch(/all 1 slots are taken by job 1/);
+    expect(planted.holder).not.toContain("preempted");
   });
 
   it("batches every head queued while a gate batch runs into the next batch, and the control that batches one head at a time runs three batches", async ({

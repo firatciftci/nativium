@@ -175,7 +175,7 @@ async function registered(
     "--mem",
     "9000",
     "--wait",
-    "4",
+    "200",
     "--",
     "true",
   ]);

@@ -22,6 +22,7 @@ import type {
   Dispatched,
   Job,
   Origin,
+  Reservation,
   Spec,
   Worker,
 } from "./ledger.ts";
@@ -29,8 +30,10 @@ import {
   admitted,
   BATCH,
   blocker,
+  canRun,
   checkoutFor,
   CLASSES,
+  creditGate,
   decide,
   describe,
   explain,
@@ -38,14 +41,16 @@ import {
   fitOfPart,
   hasDims,
   isOnline,
+  isPastWait,
   isProtected,
   keepOutgrown,
   keptClamp,
   keptRefusal,
   Ledger,
+  newReservation,
   reclaimTarget,
   regrantOf,
-  reservedUntil,
+  renewReservation,
   toolchainMismatch,
 } from "./ledger.ts";
 import {
@@ -129,9 +134,7 @@ const CHUNK = 1024 * 1024;
 
 const booted = performance.now();
 const drainFile = path.join(state, "draining");
-const drained = new Map<number, number>();
-const admission: { deployer: number | null; since: number } = {
-  since: booted,
+const admission: { deployer: number | null } = {
   deployer:
     existsSync(drainFile) && !isPlanted("drain-in-memory")
       ? Number(
@@ -302,40 +305,37 @@ async function openOrWait(): Promise<Ledger> {
 
 const ledger = await openOrWait();
 
-const bounds = new Map<number, number>();
+type Waiting = Reservation & {
+  at: number;
+  warned: boolean;
+  holders: Map<number, { text: string; held: number }>;
+};
+
+const waits = new Map<number, Waiting>();
+
+function waitingOf(id: number, now: number): Waiting {
+  const found = waits.get(id);
+  if (found != null) return found;
+  const created = {
+    ...newReservation(),
+    at: now,
+    warned: false,
+    holders: new Map(),
+  };
+  waits.set(id, created);
+  return created;
+}
 
 function boundOf(
   job: Job,
   workers: Array<Worker>,
   live: Array<Job>,
   now: number,
-): ReturnType<typeof reservedUntil> {
-  const reserved = reservedUntil(job, workers, live, now, pausedFor(job.id));
-  if (reserved == null || isPlanted("bound-shrinks")) return reserved;
-  const until = Math.max(reserved.until, bounds.get(job.id) ?? 0);
-  bounds.set(job.id, until);
-  return { ...reserved, until };
-}
-
-function pausedFor(id: number): number {
-  return (drained.get(id) ?? 0) + drainOverlap(id, performance.now());
-}
-
-function drainOverlap(id: number, now: number): number {
-  if (admission.deployer == null || isPlanted("drain-counts")) return 0;
-  return now - Math.max(queuedAt.get(id) ?? booted, admission.since);
+): ReturnType<typeof renewReservation> {
+  return renewReservation(waitingOf(job.id, now), job, workers, live, now);
 }
 
 function setDrain(deployer: number | null): void {
-  const now = performance.now();
-  if (deployer == null && admission.deployer != null)
-    for (const job of ledger.live())
-      if (job.state === "queued")
-        drained.set(
-          job.id,
-          (drained.get(job.id) ?? 0) + drainOverlap(job.id, now),
-        );
-  if (admission.deployer == null) admission.since = now;
   admission.deployer = deployer;
   if (deployer == null) rmSync(drainFile, { force: true });
   else writeFileSync(drainFile, JSON.stringify({ pid: deployer }));
@@ -343,11 +343,11 @@ function setDrain(deployer: number | null): void {
 
 function startClock(id: number): void {
   queuedAt.set(id, performance.now());
-  drained.delete(id);
+  waits.delete(id);
 }
 
 const TICK = Math.max(20, seconds(1));
-const clock = { ticked: performance.now() };
+const clock = { ticked: performance.now(), drained: 0 };
 const stalls: Array<{ start: number; end: number }> = [];
 const slowest = { what: "", ms: 0 };
 
@@ -367,6 +367,8 @@ function sinceAlive(seen: Map<number, number>, id: number): number {
 
 function noteStall(ticked: number): void {
   const stalled = ticked - clock.ticked - TICK;
+  if (isPlanted("drain-extends-wait") && isDraining())
+    clock.drained += ticked - clock.ticked;
   if (stalled > TICK && !isPlanted("no-pause-grace"))
     stalls.push({ start: clock.ticked + TICK, end: ticked });
   if (stalled >= seconds(2))
@@ -453,7 +455,7 @@ function finish(job: Job, exit: number, text?: string): void {
   if (job.preempted != null)
     note(
       job.id,
-      `preempted once by gate job ${job.preempted}, losing ${job.lost ?? 0} s of work`,
+      `preempted once by job ${job.preempted}, losing ${job.lost ?? 0} s of work`,
     );
   ledger.finish(job.id, exit, Date.now());
   if (job.label === BATCH) ledger.settleBatch(job.id, batchResults(job.id));
@@ -462,8 +464,7 @@ function finish(job: Job, exit: number, text?: string): void {
   clientSeen.delete(job.id);
   workerSeen.delete(job.id);
   queuedAt.delete(job.id);
-  drained.delete(job.id);
-  bounds.delete(job.id);
+  waits.delete(job.id);
   signal();
 }
 
@@ -479,7 +480,8 @@ function lose(job: Job, reason: string): void {
     return;
   }
   if (
-    job.attempt - (job.preempted == null ? 0 : 1) >= 2 ||
+    job.attempt - (job.preempted == null ? 0 : 1) >=
+      (isPlanted("retry-twice") ? 3 : 2) ||
     job.label === BATCH
   ) {
     finish(
@@ -527,27 +529,62 @@ function review(
     return;
   }
   const waited = sinceSeen(queuedAt, job.id);
-  const counts = waited - pausedFor(job.id);
+  credit(job, workers, live, now);
   const reserved = boundOf(job, workers, live, now);
-  const isPastBound = reserved != null && now > reserved.until;
-  if (
-    !isPlanted("wait-bound") &&
-    (reserved == null ? counts > seconds(job.wait) : isPastBound)
-  ) {
-    if (isPastBound)
-      console.warn(
-        `scheduler: problem: ${describe(job, now)} passed its fixed bound, ${new Date(reserved.until).toISOString()}, without starting: ${why(job, workers, live, now)}`,
-      );
+  if (isPastWait(job, now - clock.drained)) {
     finish(
       job,
       INFRASTRUCTURE,
-      `infrastructure failure: ${describe(job, now)} waited ${job.wait} s without starting: ${why(job, workers, live, now)}; rerun later, or stop what holds it`,
+      `infrastructure failure: ${describe(job, now)} waited ${job.wait} s without starting: ${why(job, workers, live, now)}${heldBy(job.id)}; rerun later, or stop what holds it`,
     );
     return;
+  }
+  const waiting = waitingOf(job.id, now);
+  if (reserved != null && now > reserved.until && !waiting.warned) {
+    waiting.warned = true;
+    console.warn(
+      `scheduler: problem: ${describe(job, now)} passed its reserved bound, ${new Date(reserved.until).toISOString()}, without starting: ${why(job, workers, live, now)}`,
+    );
   }
   if (waited < (nextReport.get(job.id) ?? REPORT_EVERY / 6)) return;
   nextReport.set(job.id, waited + REPORT_EVERY);
   note(job.id, `waiting ${counted(waited)} s: ${why(job, workers, live, now)}`);
+}
+
+function credit(
+  job: Job,
+  workers: Array<Worker>,
+  live: Array<Job>,
+  now: number,
+): void {
+  const waiting = waitingOf(job.id, now);
+  const elapsed = now - waiting.at;
+  waiting.at = now;
+  for (const worker of workers) {
+    if (!isOnline(worker, now) || !canRun(job, worker)) continue;
+    const running = live.filter(
+      (other) => other.worker === worker.name && other.state !== "queued",
+    );
+    if (blocker(job, worker, running, now) == null) continue;
+    for (const other of running) {
+      const holder = waiting.holders.get(other.id) ?? {
+        text: `job ${other.id} (${other.class} ${other.label})`,
+        held: 0,
+      };
+      holder.held += elapsed;
+      waiting.holders.set(other.id, holder);
+    }
+  }
+  creditGate(waiting, job, workers, live, now, elapsed);
+}
+
+function heldBy(id: number): string {
+  const holders = [...(waits.get(id)?.holders.values() ?? [])]
+    .toSorted((left, right) => right.held - left.held)
+    .slice(0, 5);
+  return holders.length === 0
+    ? ""
+    : `; held by ${holders.map(({ text, held }) => `${text} for ${counted(held)} s`).join(", ")}`;
 }
 
 function lapse(job: Job, now: number): void {
@@ -808,7 +845,7 @@ function released(worker: Worker, listed: Map<number, number>): void {
 }
 
 function preempted(
-  gate: Job,
+  by: Job,
   worker: Worker,
   victims: Array<Job>,
   left: Array<Job>,
@@ -816,26 +853,28 @@ function preempted(
 ): void {
   for (const job of victims) {
     const lost = Math.round((now - (job.started ?? now)) / seconds(1));
-    ledger.preempt(job.id, gate.id, lost);
+    ledger.preempt(job.id, by.id, lost);
     releasing.set(job.id, {
       job: { ...job, state: "stopping" },
       worker: worker.name,
       since: now,
     });
-    if (!preemptedFor.has(gate.id)) preemptedFor.set(gate.id, now);
+    if (!preemptedFor.has(by.id)) preemptedFor.set(by.id, now);
     note(
       job.id,
-      `preempted by gate job ${gate.id} (${gate.label}) on ${worker.host} after ${lost} s: requeued, and it won't borrow the gate's reservation again`,
+      by.class === "gate"
+        ? `preempted by gate job ${by.id} (${by.label}) on ${worker.host} after ${lost} s: requeued, and it won't borrow the gate's reservation again`
+        : `preempted on ${worker.host} after ${lost} s for job ${by.id} (${by.class} ${by.label}), which has waited past half its ${by.wait} s wait and needs the room it held: requeued`,
     );
     startClock(job.id);
     nextReport.delete(job.id);
   }
   if (
-    !protectedFor.has(gate.id) &&
-    blocker(gate, worker, left, now) != null &&
+    !protectedFor.has(by.id) &&
+    blocker(by, worker, left, now) != null &&
     left.some((job) => job.class !== "gate" && isProtected(job, now))
   )
-    protectedFor.set(gate.id, now);
+    protectedFor.set(by.id, now);
 }
 
 function waitSplit(job: Job, now: number): string {
@@ -851,29 +890,41 @@ function waitSplit(job: Job, now: number): string {
   return `, after ${Math.round((since - job.submitted) / seconds(1))} s in the queue and ${Math.round((now - since) / seconds(1))} s for preempted jobs to release their memory${protection}`;
 }
 
-function dispatch(worker: Worker): Array<Dispatched> {
+function dispatch(worker: Worker, isAccepting: boolean): Array<Dispatched> {
+  if (!isAccepting && isPlanted("preempt-needs-free-slot")) return [];
   const now = Date.now();
-  const { gate, victims, choice, running, job, host, memory, given, passed } =
-    decide(worker, ledger.live(), now, {
-      releasing: [...releasing.values()]
-        .filter(({ worker: name }) => name === worker.name)
-        .map(({ job: held }) => held),
-      isDrained: isDraining(),
-    });
-  if (gate != null && choice != null && victims.length > 0)
+  const {
+    gate,
+    victims,
+    choice,
+    running,
+    job,
+    host,
+    memory,
+    given,
+    passed,
+    reserved,
+  } = decide(worker, ledger.live(), now, {
+    releasing: [...releasing.values()]
+      .filter(({ worker: name }) => name === worker.name)
+      .map(({ job: held }) => held),
+    isDrained: isDraining(),
+  });
+  if (gate != null && reserved == null && choice != null && victims.length > 0)
     note(
       gate.id,
       `preempting ${victims.map(({ id }) => `job ${id}`).join(", ")} on ${host.host} for the ${choice.needed} MB the agents hold past the room outside the reservation: ${Math.round(choice.lost / seconds(1))} s of their work lost, against ${Math.round(choice.classLost / seconds(1))} s for the class-order choice`,
     );
-  if (gate != null)
+  const preemptor = reserved ?? gate;
+  if (preemptor != null)
     preempted(
-      gate,
+      preemptor,
       host,
       victims,
       running.filter(({ id }) => victims.every((victim) => victim.id !== id)),
       now,
     );
-  if (job == null || !isReconciled()) return [];
+  if (job == null || !isAccepting || !isReconciled()) return [];
   const under = admitted(job, host) - memory;
   const checkout = checkoutFor(job, running);
   ledger.assign(job.id, worker.name, now, memory, given, checkout);
@@ -882,7 +933,7 @@ function dispatch(worker: Worker): Array<Dispatched> {
       job.id,
       `checkout ${job.checkout} is in use on ${worker.host}, so it runs in checkout ${checkout} there`,
     );
-  bounds.delete(job.id);
+  waits.delete(job.id);
   for (const held of passed) {
     ledger.restartBound(held.id, now);
     startClock(held.id);
@@ -992,8 +1043,8 @@ async function answer(
         isPlanted("unbounded-release") || ledger.job(id)?.preempted == null,
     );
     const run =
-      !isStopping && accepting && !current.isSuperseded
-        ? timed(`dispatch on ${worker.name}`, () => dispatch(worker))
+      !isStopping && !current.isSuperseded
+        ? timed(`dispatch on ${worker.name}`, () => dispatch(worker, accepting))
         : [];
     if (
       isFirst ||

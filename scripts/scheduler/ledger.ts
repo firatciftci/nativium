@@ -2058,11 +2058,6 @@ export function victimChoice(
         order.indexOf(left.class) - order.indexOf(right.class) ||
         (right.started ?? 0) - (left.started ?? 0),
     );
-  const lostOf = (jobs: Array<Job>): number => {
-    let lost = 0;
-    for (const job of jobs) lost += now - (job.started ?? now);
-    return lost;
-  };
   const isEnough = (chosen: Array<Job>): boolean =>
     doesFreeEnough(gate, worker, running, chosen, now);
   const inOrder: Array<Job> = [];
@@ -2073,20 +2068,32 @@ export function victimChoice(
   const choice = (victims: Array<Job>): VictimChoice => ({
     victims,
     needed: Math.max(0, agents - room),
-    lost: lostOf(victims),
-    classLost: lostOf(inOrder),
+    lost: lostOf(victims, now),
+    classLost: lostOf(inOrder, now),
   });
-  if (
-    isPlanted("class-order-victims") ||
-    borrowers.length > 12 ||
-    !isEnough(inOrder)
-  )
+  if (isPlanted("class-order-victims") || !isEnough(inOrder))
     return choice(inOrder);
-  let best = inOrder;
-  let bestLost = lostOf(inOrder);
+  return choice(cheapest(borrowers, inOrder, isEnough, now));
+}
+
+function lostOf(jobs: Array<Job>, now: number): number {
+  let lost = 0;
+  for (const job of jobs) lost += now - (job.started ?? now);
+  return lost;
+}
+
+function cheapest(
+  borrowers: Array<Job>,
+  start: Array<Job>,
+  isEnough: (chosen: Array<Job>) => boolean,
+  now: number,
+): Array<Job> {
+  if (borrowers.length > 12) return start;
+  let best = start;
+  let bestLost = lostOf(start, now);
   for (let mask = 0; mask < 2 ** borrowers.length; mask++) {
     const chosen = borrowers.filter((_, index) => (mask & (1 << index)) !== 0);
-    const lost = lostOf(chosen);
+    const lost = lostOf(chosen, now);
     if (
       lost > bestLost ||
       (lost === bestLost && chosen.length >= best.length) ||
@@ -2096,7 +2103,48 @@ export function victimChoice(
     best = chosen;
     bestLost = lost;
   }
-  return choice(best);
+  return best;
+}
+
+function isPreemptable(other: Job, job: Job, now: number): boolean {
+  return (
+    other.class === "background" &&
+    !isProtected(other, now) &&
+    ((other.started ?? now) <= ceilingOf(job) - seconds(job.wait) / 2 ||
+      other.submitted > job.submitted)
+  );
+}
+
+function reservedVictims(
+  job: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): Array<Job> {
+  if (
+    isPlanted("no-reserved-preempt") ||
+    blocker(job, worker, running, now) == null
+  )
+    return [];
+  const borrowers = running
+    .filter(
+      (other) => other.state === "running" && isPreemptable(other, job, now),
+    )
+    .toSorted((left, right) => (right.started ?? 0) - (left.started ?? 0));
+  const isEnough = (chosen: Array<Job>): boolean => {
+    const gone = new Set(chosen.map(({ id }) => id));
+    return (
+      blocker(
+        job,
+        worker,
+        running.filter(({ id }) => !gone.has(id)),
+        now,
+      ) == null
+    );
+  };
+  return isEnough(borrowers)
+    ? cheapest(borrowers, borrowers, isEnough, now)
+    : [];
 }
 
 function borrowed(job: Job, worker: Worker): number {
@@ -2784,12 +2832,14 @@ function doesHold(
   job: Job,
   worker: Worker,
   reservedAt: number,
+  now: number,
 ): boolean {
   if (
     other.worker !== worker.name ||
     other.state === "queued" ||
     other.class === "gate" ||
-    other.started == null
+    other.started == null ||
+    isPreemptable(other, job, now)
   )
     return false;
   return (
@@ -2799,39 +2849,165 @@ function doesHold(
   );
 }
 
+export function ceilingOf(job: Job): number {
+  const since = isPlanted("bound-from-submit")
+    ? job.submitted
+    : Math.max(job.submitted, job.queued ?? 0);
+  return since + seconds(job.wait);
+}
+
+export function isPastWait(job: Job, now: number): boolean {
+  return !isPlanted("wait-bound") && now > ceilingOf(job);
+}
+
+function lastHolder(
+  job: Job,
+  worker: Worker,
+  live: Array<Job>,
+  reservedAt: number,
+  now: number,
+): { until: number; behind: Job | null } {
+  let bound: { until: number; behind: Job | null } = {
+    until: reservedAt + LIMIT_GRACE,
+    behind: null,
+  };
+  for (const other of live) {
+    if (!doesHold(other, job, worker, reservedAt, now)) continue;
+    const until = (other.started ?? 0) + seconds(other.limit) + LIMIT_GRACE;
+    if (until > bound.until) bound = { until, behind: other };
+  }
+  return bound;
+}
+
 export function reservedUntil(
   job: Job,
   workers: Array<Worker>,
   live: Array<Job>,
   now: number,
-  paused = 0,
-): { until: number; behind: Job | null } | null {
+  { joined = 0, held = 0, promised = 0 } = {},
+): {
+  until: number;
+  promised: number;
+  behind: Job | null;
+  ceiling: number;
+} | null {
   if (isPlanted("reserved-expires")) return null;
   const queued = live.filter(({ state }) => state === "queued");
   for (const worker of workers) {
     const line = reservationLine(
       queued,
       worker,
-      live.filter(({ state }) => state !== "queued"),
+      live.filter(
+        ({ state, worker: name }) =>
+          state !== "queued" &&
+          (name === worker.name || isPlanted("line-from-every-host")),
+      ),
       now,
     ).slice(0, 2);
     if (line.every(({ id }) => id !== job.id)) continue;
-    const since = isPlanted("bound-from-submit")
-      ? job.submitted
-      : Math.max(job.submitted, job.queued ?? 0);
-    let held: { until: number; behind: Job | null } = {
-      until: since + seconds(job.wait) + LIMIT_GRACE,
-      behind: null,
+    const ceiling = ceilingOf(job);
+    const head = line[0];
+    if (head != null && head.id !== job.id)
+      return { until: ceiling, promised: ceiling, behind: head, ceiling };
+    const reservedAt = Math.max(ceiling - seconds(job.wait) / 2, joined);
+    const bound = lastHolder(job, worker, live, reservedAt, now);
+    const base = isPlanted("gate-over-current")
+      ? bound.until
+      : Math.max(bound.until, promised);
+    return {
+      behind: bound.behind,
+      until: Math.min(ceiling, base + held),
+      promised: base,
+      ceiling,
     };
-    const reservedAt = since + seconds(job.wait) / 2;
-    for (const other of live) {
-      if (!doesHold(other, job, worker, reservedAt)) continue;
-      const until = (other.started ?? 0) + seconds(other.limit) + LIMIT_GRACE;
-      if (until > held.until) held = { until, behind: other };
-    }
-    return { ...held, until: held.until + paused };
   }
   return null;
+}
+
+export function doesGateHold(
+  job: Job,
+  worker: Worker,
+  live: Array<Job>,
+  now: number,
+): boolean {
+  const running = live.filter(
+    (other) => other.worker === worker.name && other.state !== "queued",
+  );
+  const isAny = isPlanted("any-gate-extends");
+  const gates = running.filter(
+    (other) => other.class === "gate" && (isAny || other.canary !== true),
+  );
+  if (gates.length === 0) return false;
+  if (isAny) return true;
+  const isGateQueued =
+    !isPlanted("unlent-uncredited") &&
+    live.some(
+      (other) =>
+        other.state === "queued" &&
+        other.class === "gate" &&
+        canRun(other, worker),
+    );
+  const kept = running.filter((other) => !isPreemptable(other, job, now));
+  return (
+    blocker(job, { ...worker, lends: !isGateQueued }, kept, now) != null &&
+    blocker(
+      job,
+      { ...worker, lends: true },
+      kept.filter((other) => !gates.includes(other)),
+      now,
+    ) == null
+  );
+}
+
+export type Reservation = {
+  joined: number | null;
+  gate: number;
+  promised: number;
+};
+
+export function newReservation(): Reservation {
+  return { joined: null, gate: 0, promised: 0 };
+}
+
+export function creditGate(
+  reservation: Reservation,
+  job: Job,
+  workers: Array<Worker>,
+  live: Array<Job>,
+  now: number,
+  elapsed: number,
+): void {
+  if (
+    reservation.joined != null &&
+    !isPlanted("no-gate-extension") &&
+    workers.some(
+      (worker) =>
+        isOnline(worker, now) &&
+        canRun(job, worker) &&
+        doesGateHold(job, worker, live, now),
+    )
+  )
+    reservation.gate += elapsed;
+}
+
+export function renewReservation(
+  reservation: Reservation,
+  job: Job,
+  workers: Array<Worker>,
+  live: Array<Job>,
+  now: number,
+): ReturnType<typeof reservedUntil> {
+  const reserved = reservedUntil(job, workers, live, now, {
+    joined: reservation.joined ?? now,
+    held: reservation.gate,
+    promised: isPlanted("bound-shrinks") ? 0 : reservation.promised,
+  });
+  if (reserved != null) {
+    reservation.joined ??= now;
+    reservation.promised = reserved.promised;
+  } else if (!isPlanted("rejoin-keeps-join"))
+    Object.assign(reservation, newReservation());
+  return reserved;
 }
 
 function canPassReserved(
@@ -2887,6 +3063,7 @@ export type Decision = {
   memory: number;
   given: number | null;
   passed: Array<Job>;
+  reserved: Job | null;
 };
 
 export function decide(
@@ -2906,7 +3083,18 @@ export function decide(
     gate == null || isDrained || isPlanted("no-preempt")
       ? null
       : victimChoice(gate, lender, onHost, now);
-  const victims = choice?.victims ?? [];
+  const isGateNext =
+    gate != null &&
+    ((choice?.victims.length ?? 0) > 0 ||
+      blocker(gate, lender, onHost, now) == null ||
+      isPlanted("queued-gate-defers"));
+  const reserved =
+    isGateNext || isDrained ? null : reservedOn(queued, lender, onHost, now);
+  const victims =
+    reserved == null
+      ? (choice?.victims ?? [])
+      : reservedVictims(reserved, lender, onHost, now);
+  const preemptor = victims.length > 0 ? reserved : null;
   const gone = new Set([...victims, ...releasing].map(({ id }) => id));
   const running = [
     ...onHost.filter(({ id }) => !gone.has(id)),
@@ -2932,6 +3120,7 @@ export function decide(
       memory: 0,
       given: null,
       passed: [],
+      reserved: preemptor,
     };
   const host = lenderFor(job, lender, queued);
   const memory = grantOf(
@@ -2951,12 +3140,13 @@ export function decide(
     memory,
     given: workersFor(job, host, memory),
     passed:
-      job.class === "gate" && !isPlanted("gate-keeps-bound")
+      job.class === "gate" && isPlanted("gate-restarts-wait")
         ? queued.filter(
             (other) =>
               other.class !== "gate" && !isCanary(other) && canRun(other, host),
           )
         : [],
+    reserved: preemptor,
   };
 }
 

@@ -135,8 +135,8 @@ async function defaultWaits(plant: string): Promise<Record<string, number>> {
   return found;
 }
 
-function leasing(wait: number): Array<string> {
-  return ["--device", "sn-ios", "--wait", String(wait), "--", "true"];
+function leasing(wait: Array<string> = []): Array<string> {
+  return ["--device", "sn-ios", ...wait, "--", "true"];
 }
 
 async function resolvedAdb(plant: string): Promise<number | null> {
@@ -162,8 +162,7 @@ async function resolvedAdb(plant: string): Promise<number | null> {
   const second = scheduler.run([
     "--device",
     "sn-android",
-    "--wait",
-    "60",
+    ...(plant === "" ? [] : ["--wait", "60"]),
     "--",
     "true",
   ]);
@@ -188,10 +187,12 @@ async function heldBack(
     `echo Booted > ${state}/sims/CLONE-2; echo "ios CLONE-2" >> "$NATIVIUM_JOB_DEVICES"`,
   ]);
   await within(first.done, 10_000);
-  const second = scheduler.run(leasing(40));
+  const second = scheduler.run(
+    leasing(plant === "device-check" ? [] : ["--wait", "40"]),
+  );
   const secondExit = await within(second.done, 6000);
   rmSync(path.join(state, "stuck"));
-  const third = scheduler.run(leasing(200));
+  const third = scheduler.run(leasing());
   const thirdExit = await within(third.done, 15_000);
   scheduler.stop();
   return {

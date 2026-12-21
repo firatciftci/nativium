@@ -123,25 +123,35 @@ async function boundAfterHolderEnds(
 ): Promise<{ before: string; after: string; state: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { memory: 1000, slots: 3 });
-  const background = (memory: number, limit: number, rest: Array<string>) =>
+  const submit = (
+    klass: string,
+    memory: number,
+    limit: number,
+    rest: Array<string>,
+  ) =>
     scheduler.run([
       "--class",
-      "background",
+      klass,
       "--mem",
       String(memory),
       "--limit",
       String(limit),
       ...rest,
     ]);
-  const long = background(400, 600, ["--", "sleep", "3"]);
-  const short = background(400, 400, ["--", "sleep", "15"]);
+  const long = submit("fast", 400, 500, ["--", "sleep", "17"]);
+  const short = submit("fast", 400, 420, ["--", "sleep", "60"]);
   await didHappen(
     () =>
       long.output().includes("started on") &&
       short.output().includes("started on"),
     10_000,
   );
-  const reserved = background(700, 60, ["--wait", "40", "--", "true"]);
+  const reserved = submit("background", 700, 60, [
+    "--wait",
+    "600",
+    "--",
+    "true",
+  ]);
   await didHappen(() => /scheduler: job \d+ /.test(reserved.output()), 10_000);
   const id = /scheduler: job (\d+) /.exec(reserved.output())?.[1];
   const until = (): string => {
@@ -152,9 +162,9 @@ async function boundAfterHolderEnds(
         .find((text) => text.startsWith(`job ${id} `)) ?? "";
     return /at most until (\d{4}-[\d-]+T[\d:.]+Z)/.exec(line)?.[1] ?? "";
   };
-  await didHappen(() => until() !== "", 10_000);
+  await didHappen(() => until() !== "", 25_000);
   const before = until();
-  await within(long.done, 10_000);
+  await within(long.done, 25_000);
   await didHappen(() => until() !== before || until() === "", 2000);
   const after = until();
   const state =
@@ -183,8 +193,8 @@ function reservedBound(plant: string): number | null {
       slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
       fits: {}, gateSlots: 2, reserve: 0, reserveSource: "", disk: null, diskFloor: 0, footprints: {}, cores: {},
     };
-    const reserved = job(901, "background", "queued", now - 1700000, null);
-    const before = job(950, "background", "running", now - 1700000, now - 1690000);
+    const reserved = { ...job(901, "background", "queued", now - 2000000, null), wait: 3600 };
+    const before = job(950, "fast", "running", now - 1700000, now - 1690000);
     const passed = job(988, "fast", "running", now - 60000, now - 60000);
     const held = ledger.reservedUntil(reserved, [worker], [reserved, before, passed], now);
     process.stdout.write(JSON.stringify(held == null ? null : Math.round((held.until - now) / 1000)));`;
@@ -198,6 +208,81 @@ function reservedBound(plant: string): number | null {
       },
     }),
   ) as number | null;
+}
+
+function gateHolds(plant: string): Array<boolean> {
+  const code = `
+    const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const now = Date.now();
+    const job = (id, cls, state, memory, extra = {}) => ({
+      id, class: cls, label: cls, state, dims: { os: "darwin" }, devices: [], checkout: null, commit: null, tree: null, staged: null,
+      toolchain: {}, limit: 1800, memory, declared: memory, command: ["true"], env: {}, nice: 0, wait: 1800,
+      worker: state === "queued" ? null : "karger", attempt: state === "queued" ? 0 : 1, workers: null, fitted: true, skipped: [],
+      submitted: now - 1000000, started: state === "queued" ? null : now - 60000, exit: null, uploaded: 0, size: 0, cpu: 0,
+      granted: state === "queued" ? null : memory, given: null, preempted: null, lost: null, disk: null, ...extra,
+    });
+    const worker = {
+      name: "karger", host: "karger", remote: "", cpus: 12, dims: { os: "darwin" }, toolchain: {}, devices: {}, quarantined: {},
+      slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
+      fits: {}, gateSlots: 2, reserve: 0, reserveSource: "", disk: null, diskFloor: 0, footprints: {}, cores: {},
+    };
+    const waiting = job(901, "background", "queued", 8000);
+    const holds = (running) => ledger.doesGateHold(waiting, worker, running, now);
+    process.stdout.write(JSON.stringify([
+      holds([job(950, "gate", "running", 15000)]),
+      holds([job(951, "gate", "running", 15000, { canary: true })]),
+      holds([job(952, "gate", "running", 2000), job(953, "fast", "running", 15000)]),
+      ledger.doesGateHold(
+        job(902, "background", "queued", 15000),
+        { ...worker, reserve: 8000, lends: true },
+        [
+          job(954, "gate", "running", 2000),
+          job(955, "gate", "queued", 8000),
+          job(956, "fast", "running", 1000),
+        ],
+        now,
+      ),
+    ]));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        NATIVIUM_SCHEDULER_PLANT: plant,
+        NATIVIUM_SCHEDULER_SCALE: "1",
+      },
+    }),
+  ) as Array<boolean>;
+}
+
+function isReservedBesideOtherHost(plant: string): boolean {
+  const code = `
+    const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const now = Date.now();
+    const job = (id, state, extra) => ({
+      id, class: "device", label: "phone", state, dims: {}, devices: ["phone"], checkout: null, commit: null, tree: null, staged: null,
+      toolchain: {}, limit: 1800, memory: 1000, declared: 1000, command: ["true"], env: {}, nice: 0, wait: 1800,
+      worker: null, attempt: 0, workers: null, fitted: true, skipped: [], submitted: now - 1000000, started: null, exit: null,
+      uploaded: 0, size: 0, cpu: 0, granted: null, given: null, preempted: null, lost: null, disk: null, ...extra,
+    });
+    const host = (name) => ({
+      name, host: name, remote: "", cpus: 12, dims: {}, toolchain: {}, devices: { phone: { platform: "android", count: 1 } }, quarantined: {},
+      slots: 4, capacity: 20000, level: 100, seen: now, parts: [], optional: [], floor: 0, estimates: {}, floors: {}, fastKeep: 0,
+      fits: {}, gateSlots: 0, reserve: 0, reserveSource: "", lends: true, disk: null, diskFloor: 0, footprints: {}, cores: {},
+    });
+    const waiting = job(2, "queued", {});
+    const elsewhere = job(1, "running", { worker: "second", started: now - 60000, granted: 1000 });
+    process.stdout.write(JSON.stringify(ledger.reservedUntil(waiting, [host("first"), host("second")], [elsewhere, waiting], now) != null));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        NATIVIUM_SCHEDULER_PLANT: plant,
+        NATIVIUM_SCHEDULER_SCALE: "1",
+      },
+    }),
+  ) as boolean;
 }
 
 async function recordedPlans(plant: string): Promise<Array<unknown>> {
@@ -238,7 +323,22 @@ describe("the scheduler", () => {
     expect,
   }) => {
     expect(reservedBound("")).toBe(170);
-    expect(reservedBound("reserved-slides")).toBe(1800);
+    expect(reservedBound("reserved-slides")).toBe(1600);
+  });
+
+  it("extends a reserved job's bound only for a gate that holds the room the job needs, the lent room a queued gate takes back beside a running one included, not for a deploy canary or a gate the job would still be blocked without, and the controls that count every gate, or ignore the room taken back, each get it wrong", ({
+    expect,
+  }) => {
+    expect(gateHolds("")).toEqual([true, false, false, true]);
+    expect(gateHolds("any-gate-extends")).toEqual([true, true, true, true]);
+    expect(gateHolds("unlent-uncredited")).toEqual([true, false, false, false]);
+  });
+
+  it("finds a reserved job's bound from its own host's jobs, so a job holding a device of the same name on another host doesn't take it out of the line, and the control that counts every host's jobs loses the bound", ({
+    expect,
+  }) => {
+    expect(isReservedBesideOtherHost("")).toBe(true);
+    expect(isReservedBesideOtherHost("line-from-every-host")).toBe(false);
   });
 
   it("lets a fast job pass a reserved job only on memory that leaves the reserved job's request free, so the reserved job starts when its slot frees, and the control that ignores the reservation grants the fast job its knee past it and starves the reserved job", ({

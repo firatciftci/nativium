@@ -272,19 +272,19 @@ describe("the scheduler", () => {
     expect(planted[0]).toBe("75 stopped");
   });
 
-  it("doesn't count time a deploy's drain holds admission toward a queued job's wait bound, so a job queued through a drain longer than its bound starts once the drain ends, and the control that counts it fails the job", async ({
+  it("counts time a deploy's drain holds admission toward a queued job's wait, so a job queued through a drain longer than its wait ends at that wait naming the drain, and the control that doesn't count it runs the job once the drain ends", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
       throughDrain(""),
-      throughDrain("drain-counts,reserved-expires"),
+      throughDrain("drain-extends-wait"),
     ]);
-    expect(kept.exit, kept.output).toBe(0);
-    expect(kept.output).toContain("ran\n");
-    expect(planted.exit, planted.output).toBe(75);
-    expect(planted.output).toContain(
+    expect(kept.exit, kept.output).toBe(75);
+    expect(kept.output).toContain(
       "waited 60 s without starting: the scheduler is draining for a deploy",
     );
+    expect(planted.exit, planted.output).toBe(0);
+    expect(planted.output).toContain("ran\n");
   });
 
   it("reports a cold run's longer limit to the coordinator, so a deploy's drain waits on the limit the worker enforces, and the control that keeps the requested limit shows the class's", async ({

@@ -27,6 +27,33 @@ describe("the scheduler", () => {
     expect(planted.hosts).toBe("coordinator=new w1=new");
   }, 180_000);
 
+  it("keeps a canary queued past the deploy's own deadline for it, so the deploy still applies an excuse, and the control whose wait ends first rolls back a deploy that should have been excused", async ({
+    expect,
+  }) => {
+    const planted = await deployed(
+      "device-canary-excused,canary-ends-first",
+      "device",
+    );
+    expect(planted.exit).not.toBe(0);
+    expect(planted.said).toMatch(
+      /the canary failed: w1-host device on sn-android \(job \d+\) exited 75: .*waited 150 s without starting/,
+    );
+    expect(planted.hosts).toBe("coordinator=old w1=old");
+  }, 180_000);
+
+  it("cancels a canary still queued at the deploy's deadline for it, and the control that leaves it queued ends it only when its client's lease lapses", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      deployed("device-canary-excused", "device"),
+      deployed("device-canary-excused,overdue-canary-queued", "device"),
+    ]);
+    expect(kept.exit, kept.said).toBe(0);
+    expect(kept.canary).toBe(143);
+    expect(planted.exit, planted.said).toBe(0);
+    expect(planted.canary).not.toBe(143);
+  }, 180_000);
+
   it("holds a canary only on a device lease or a low memory level, past the disk floor, memory estimates, the gate's kept slots, and the kept fast floor, and the control that holds canaries to data blockers leaves it blocked", ({
     expect,
   }) => {

@@ -173,10 +173,10 @@ describe("the scheduler", () => {
       /preempted by gate job \d+ \(fast mac\) on w1-host after \d+ s: requeued/,
     );
     expect(kept.borrower.output).toMatch(
-      /preempted once by gate job \d+, losing \d+ s of work/,
+      /preempted once by job \d+, losing \d+ s of work/,
     );
     expect(kept.status).toMatch(
-      /preempted for the gate in the last 24 h: 1 agent job, losing (\d+) s of their work \(1 fast for fast mac, \1 s\)/,
+      /preempted in the last 24 h: 1 agent job, losing (\d+) s of their work \(1 fast for fast mac, \1 s\)/,
     );
     expect(unlent.starts).toEqual(["after-first"]);
     expect(unpreempted.gate).toBe("waited");

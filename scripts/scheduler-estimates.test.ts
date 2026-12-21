@@ -15,6 +15,7 @@ import {
 async function refusedOversized(
   plant: string,
   memory: number,
+  wait: Array<string> = [],
 ): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { memory: 15_720, parts: "fast linux=7860" });
@@ -38,8 +39,7 @@ async function refusedOversized(
     "fast",
     "--mem",
     String(memory),
-    "--wait",
-    "8",
+    ...wait,
     "--",
     "true",
   ]);
@@ -74,8 +74,6 @@ async function derivedHost(
     "background",
     "--mem",
     "3500",
-    "--wait",
-    "8",
     "--",
     "true",
   ]);
@@ -212,8 +210,6 @@ async function besideGate(
     "sn-android",
     "--mem",
     "7300",
-    "--wait",
-    "40",
     "--",
     "sh",
     "-c",
@@ -237,7 +233,7 @@ describe("the scheduler", () => {
       refusedOversized("", 12_000),
       refusedOversized("", 16_000),
       refusedOversized("refuse-past-reserve", 12_000),
-      refusedOversized("queue-oversized", 16_000),
+      refusedOversized("queue-oversized", 16_000, ["--wait", "8"]),
     ]);
     expect(lent.exit, lent.output).toBe(0);
     expect(lent.output).toMatch(
