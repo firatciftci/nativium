@@ -1,0 +1,31 @@
+Squashed from 10 commits (gate head 063d347ca14c593dad2af389ae2159a56ef6ea78), oldest first:
+
+commit 138af798eec41e29d5bbad378c5056e68a0ff131
+fix(scheduler): a gate part preempts the set of agent jobs that loses the least work among those that free its share, enumerated exactly, ties broken by fewest victims and then class order, and notes the MB needed, the victims, and the lost seconds beside the class-order choice's, so replaying gate part 1495 on muktedir preempts fast job 1491 alone and keeps background job 1439's 397 s, with a control that takes victims in class order, caught by the replay and by a property that no sufficient set loses less work than the chosen one
+
+commit 7340dfbbd3f5d9c5095dcfec605d08e2b0c08b29
+fix(scheduler): a lease is judged net of the coordinator's own open gap, the monotonic time since the tick it runs in began, so a pause between the tick's stall check and its lease checks (a SIGSTOP or a host sleep) no longer counts against a client or worker the way flakes' restarts run lost a job for 140 s behind a 7 s tick, with a planted pause inside the tick that the restarts pause test survives and a control that leaves the open gap out
+
+commit 667ddc88587e83ed532f47b020405f0b34b6dd97
+fix(scheduler): a gate part borrows memory above its share only while no agent job that could run on that host is waiting, its own preempted jobs included, so it never takes back what its preemption freed beyond its share; on the replay of gate part 1645 on muktedir, where four agent jobs held 13962 MB of its 16028 MB reservation and no two free that much, it preempts the three that lose the least work and takes its 16661 MB share instead of 19362 MB, with a control that borrows over waiting jobs
+
+commit 2e42c415057f56f7addb4a2888ea1efa2e5dbccf
+fix(scheduler): install starts each worker on the absolute path of the Node the landed commit's .node-version pins, resolved through the host's version manager at deploy, and refuses a host whose node ignores the pin, naming both versions, so muktedir's worker runs on 26.15.1 instead of the 24.21.0 its version manager falls back to in a home folder with no pin, with a control that keeps the bare node
+
+commit 1a1eb5b1af0b6796d9f6965432417dd0560d7d43
+fix(scheduler): a job whose node on PATH isn't the version its checkout's .node-version pins fails at start with an infrastructure failure naming the node it found, its version, and the pinned one, so a stray Node first on a job's PATH can't run it on the wrong runtime silently, with a control that runs it unchecked; the check reads the PATH the job starts with, so a command that prepends its own directories to PATH inside the job is outside it
+
+commit 2abdfaf2fea5f3386db28c2b4a7960a3a432f88a
+feat(scheduler): an agent job preempted once may borrow the gate's idle reservation again while no gate part is queued, still never preempted twice, and a gate part that arrives beside it starts with fewer workers in the memory left above its floor instead of waiting for it, so a preempted job no longer waits out a whole gate-free stretch for room outside the reservation, with controls that never lend to a preempted job again and that make the part wait for the protected job; since it may borrow, later jobs no longer stop borrowing while it waits, so a fast job starts beside a running job instead of leaving memory idle behind a preempted job that can't fit even by borrowing, while the reservation a job gets at half its wait still keeps later jobs from starving it, with a control that holds later borrowers back; a job ahead in the queue that a fast job could outborrow no longer exists, so the fast start check drops the reserved job's own lending limit and its control
+
+commit 8c524ecb9ae6c81a96ac6ead526539204e275d72
+feat(scheduler): beside a running gate part an agent job starts while the cores planned there fit the host's (its workers for a gate or fast part, otherwise the p90 CPU over wall time of its label's last 10 runs on that host, 2 until 5 are measured) instead of only one fast part or device job, and every job runs in a CPU tier, gate parts at CPUWeight 100 and nice 0, fast and device jobs at 50 and 5, background jobs at 10 and 10, set at start so no end path has a priority to restore; on the replay of background job 1663, held 10 s beside gate part 1661 on muktedir, it starts at once since 17 plus 2 cores fit 24, with controls that ignore cores, keep the one-beside rule, and run every class at gate priority
+
+commit 956840e57b53cb6884ea6b08c36a444ea3186ce0
+feat(scheduler): a host keeps its last agent slot and its fast floor memory for fast jobs only while a fast job ran there in the last 10 minutes or one that can run there is queued, so on the replay of background job 1546, held 6 minutes on muktedir for a fast job that never came, it starts at once, with a control that always keeps them
+
+commit 61dbe580c5f8f690f0cdbbf7f8113656dddfc663
+feat(scheduler): a gate or fast part is regranted from its own plan: the worker sets NATIVIUM_JOB_REGRANT, and when the part reports plan= it asks the coordinator for min(the fit's widest, the part's workers, its critical path) workers, which grants their memory from the part's reservation first and then idle memory, never below the current grant, raises the job's cap to it, records it in the ledger, and only then writes memory=<MB> workers=<N> to that file; on the replay of gate part 1679, a cold part sized by the warm part before it, it runs 14 workers in its 12142 MB instead of 4, with controls that size from the last part's plan and that write the file before raising the cap
+
+commit 063d347ca14c593dad2af389ae2159a56ef6ea78
+test(scheduler): a Vitest run that sets NATIVIUM_SCHEDULER_PLANT fails and says the control proved nothing when no isPlanted call in a process that inherited the plant saw it, as when each test hands its own plant to the processes it starts, which twice made an env-planted control run look green; heavy.ts reads heavy-queue through isPlanted so its in-process reads count, with a control, unseen-plant-passes, that lets the unseen plant pass
