@@ -44,6 +44,7 @@ const MEASURED_RUNS = 5;
 const CPU_RUNS = 10;
 const FAST_IDLE = 600;
 const DEFAULT_CORES = 2;
+export const KEEP_AGING = 600;
 export const DISK_MARGIN = 10_000;
 export const DISK_FOOTPRINT = 8000;
 const DISK_SHARE = 0.25;
@@ -2552,8 +2553,11 @@ function fastBlocker(
   const isReserved =
     now - job.submitted >= seconds(job.wait) / 2 &&
     !isPlanted("kept-holds-reserved");
+  const isAged =
+    now - job.submitted >= seconds(KEEP_AGING) && !isPlanted("no-keep-aging");
   if (
     isReserved ||
+    isAged ||
     keptOf(worker) <= 0 ||
     agents.some((other) => other.class === "fast") ||
     isPlanted("no-fast-memory")
@@ -2567,8 +2571,26 @@ function fastBlocker(
       : agentRoom(worker);
   const needed = admitted(job, worker);
   return held + needed + keptOf(worker) > room
-    ? `${name}: ${needed} MB beside ${held} MB would leave less than the ${keptOf(worker)} MB kept for a fast job's floor, of the ${room} MB agents may use there, ${roomSource(worker)}`
+    ? `${name}: ${needed} MB beside ${held} MB would leave less than the ${keptOf(worker)} MB kept for a fast job's floor, of the ${room} MB agents may use there, ${roomSource(worker)}, until it has been queued ${KEEP_AGING / 60} min`
     : null;
+}
+
+export function keepOutgrown(job: Job, workers: Array<Worker>): string | null {
+  if (job.class === "gate" || job.class === "fast" || isCanary(job))
+    return null;
+  const matching = workers.filter((worker) => canRun(job, worker));
+  const outgrown = matching.filter(
+    (worker) =>
+      keptOf(worker) > 0 &&
+      admitted(job, worker) + keptOf(worker) > agentRoom(worker),
+  );
+  if (
+    matching.length === 0 ||
+    outgrown.length < matching.length ||
+    isPlanted("silent-keep")
+  )
+    return null;
+  return `job ${job.id} needs ${outgrown.map((worker) => `${admitted(job, worker)} MB on ${worker.host}, which with the ${keptOf(worker)} MB kept there for a fast job's floor is more than the ${agentRoom(worker)} MB agents may use`).join("; ")}, so the keep holds it until it has been queued ${KEEP_AGING / 60} min, and then it starts once its own memory is free`;
 }
 
 function canaryBlocker(

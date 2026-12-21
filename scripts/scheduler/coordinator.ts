@@ -39,6 +39,7 @@ import {
   hasDims,
   isOnline,
   isProtected,
+  keepOutgrown,
   keptClamp,
   keptRefusal,
   Ledger,
@@ -1391,6 +1392,10 @@ function submit(
       id,
       `job ${id} asks for ${spec.memory} MB, more than the room outside the gate's reservation on every host, so it starts only while no gate needs that reservation, and a gate may preempt it`,
     );
+  const queued = ledger.job(id);
+  const outgrown =
+    queued == null ? null : keepOutgrown(queued, ledger.workers());
+  if (outgrown != null) note(id, outgrown);
   health.fault = null;
   clientSeen.set(id, performance.now());
   startClock(id);

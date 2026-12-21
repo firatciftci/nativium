@@ -476,7 +476,7 @@ describe("the scheduler", () => {
       "gate-keeps-bound",
       "bound-from-submit",
       "ahead-ends-bound",
-      "kept-holds-reserved",
+      "kept-holds-reserved,no-keep-aging",
       "last-slot-to-gate",
       "shared-role",
       "class-order-victims",
