@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head 3fccbe5c999667bbcf0c9181bd6401718b8d313d), oldest first:
+
+commit d907ccd485cd48b8938c9498c2044d1194e6acde
+fix(scheduler): a job barred from borrowing after a preemption keeps its place, as no job submitted after it borrows that host's gate reservation while it waits, though one may start in unborrowed capacity, with a control
+
+commit 3fccbe5c999667bbcf0c9181bd6401718b8d313d
+feat(scheduler): a fast job is granted the memory for the fewest workers whose planned makespan is within 1.1 times its makespan at the full estimate, capped by what fits and never below its floor, so two fast jobs start together on room that holds one at its estimate, with a control
