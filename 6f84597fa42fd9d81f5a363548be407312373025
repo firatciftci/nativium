@@ -1,0 +1,25 @@
+Squashed from 8 commits (gate head ea1c3d3904ddd60f1da33740fead08dc41f59458), oldest first:
+
+commit 1a924041a7328f1e1ad0eea6c8ff4412a27507c3
+fix(scheduler): a job's TMPDIR is a short folder of its own, /private/tmp/nvj-<worker>-<id>-<attempt> on macOS and /var/tmp/nvj-… on Linux (disk-backed, since muktedir's /tmp is tmpfs), made mode 0700 before it starts, removed when it ends, and swept on the worker's start when a crash left it, so a Chromium singleton socket under it stays under 100 bytes, inside Linux's 108-byte and macOS's 104-byte socket paths, for the longest job id the ledger holds; controls put it back in the job directory and skip the sweep
+
+commit d3a084fe9e4caca824824da7a2c9b9e9191fc132
+feat(scheduler): every job gets NATIVIUM_JOB_ENV, 16 hex characters hashed from how its worker sets a job up (the TMPDIR template, supervisor and jobs slice, the sources that build its environment, script, and launcher, and job-launcher.sh), never from the job itself, so the test cache reuses passes across jobs of one setup and reruns once when the setup changes, with controls that fix the value and add the job id
+
+commit b9e94be7f76b11c8ce17624f85435a5db8c6245c
+fix(scheduler): a deploy rides out transient connection errors: its idempotent calls (status, drain, and log reads) retry with backoff within their I/O timeout, the coordinator keeps idle connections alive for 65 s so a loop stall can't close a socket under a waiting request, the drain sits inside the deploy's admit-again guard, and any failure ends with one line naming its cause instead of an uncaught exception, with controls that reset a status call mid-drain and pause the coordinator past a 5 s keep-alive
+
+commit 3190d9fb37bdb85d300eadb39a69f4dd0e6b30e0
+perf(scheduler): the ledger indexes its history by class, label, and id over done jobs and by worker and id, so the estimate, run-length, sample, and disk queries every tick, poll, and status run read only the rows up to their limits instead of parsing every job's spec, keeping a tick's ledger reads at about 15 ms on a ledger ten times today's size, with a control that drops the indexes and goes past 50 ms
+
+commit a1ff1c40361d93b41e5f119c46fb43b2059a4014
+fix(scheduler): a job past its run limit names the limit it ran under: the class's, the lower one it asked for with the class's beside it, its cold-run limit, or its limit raised for its planned tests, with a control that names the class's limit for every job; the stopped-CPU test burns a fixed 2.5 s of CPU and then idles, so a loaded host can't leave it under its bound
+
+commit 557af9fc38c8a809f13bf5c15b9457a08cb65412
+test(scheduler): the device-CPU load test runs beside three CPU burners that end after a minute, not one unbounded burner per core, so it no longer starves the host that runs it
+
+commit 1ac53fdb5152c4bbc05da73ec8467855528d9dce
+test(scheduler): every plant the scheduler reads is named by a test, checked by a test that collects each isPlanted name from scripts/scheduler and fails on one no test file names; the eight that had none now have their arms: bound-shrinks (a reserved job keeps its bound when the job it waited behind ends), gone-job-retried, cancel-exit, no-canary, slice-as-cap, any-workers, duplicate-heads, and oversized
+
+commit ea1c3d3904ddd60f1da33740fead08dc41f59458
+fix(scheduler): NATIVIUM_JOB_ENV hashes the job's effective environment, every exported name and value with the job's id, grant, workers, ports, devices, directory, and TMPDIR normalized, beside the hash of the sources that set it up, so a variable the worker passes on or its profile changes moves it while two jobs of one setup still share it, with a control that hashes only the sources
