@@ -1,0 +1,10 @@
+Squashed from 3 commits (gate head efb4823275c26ec25b2967bfe65942ffd20557ec), oldest first:
+
+commit 966329fca801f3861e14e80d28ce59861deaa31c
+fix(scheduler): a running job's memory in the books is the larger of its grant and the worker's latest sample of its use, which the worker now sends on every poll and the ledger keeps as live, so a job running past its grant, as 1802 held 19962 MB on a 7000 MB grant inside muktedir's jobs slice for 14 minutes, holds what it uses for admission, borrowing, regrants, and the memory a preemption frees, instead of leaving about 13 GB on the books as free, with the control grant-only
+
+commit 1841765d22744f9a7e89e14ac84127886044675f
+fix(device): a scheduled pnpm device run asks for a limit derived from what it runs, 1.5 times each suite's measured median on that platform (its declared minutes when unmeasured) plus the most one of the platform's last 20 runs took above its median, never below the device class's 1200 s default and held to a 14400 s device ceiling the coordinator now accepts, and each suite left without a result is named as INFRASTRUCTURE with the scheduler's timeout as its reason, so job 1299's four suites get 8311 s instead of 2400 s; a timed-out job above its class's default is named by the limit it asked for, not as a cold run, with the controls device-default-ceiling, device-default-limit, and unnamed-unfinished-suites
+
+commit efb4823275c26ec25b2967bfe65942ffd20557ec
+fix(scheduler): a job whose checkout is in use on a host runs there in the first free sibling checkout, <name>.2, <name>.3, and so on, which the coordinator writes into the job as it starts and names in its log, instead of waiting for the checkout, as Karger's device jobs 1800 and 1801 waited 26 minutes with four slots empty behind 1799 in devx-4b-device, with the control one-checkout
