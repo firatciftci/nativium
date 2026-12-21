@@ -1,0 +1,10 @@
+Squashed from 3 commits (gate head 84d651955862158a457589024fd3beb6ac9bb9c0), oldest first:
+
+commit 6b6b0bd1c5f7472aacd8daec3d834dcdeed16673
+test(scheduler): the CPU-tier test asserts each class's nice relative to a gate job's, held at nice 19, so it passes from a worker started at any nice; a fast job's tests start at nice 5 or more, where background's nice 10 below a gate clamps to 9, which failed agent fast jobs 1816 and 1841 on Linux while gate parts at nice 0 passed; the test also runs a cluster whose worker starts at nice 12 and asserts the unclamped tiers fail there
+
+commit 1573eaff362c15251410ce830c110f228e127108
+test(scheduler): the fixture's status call captures the CLI's stderr, so a test that expects a refusal keeps it in the error it reads instead of printing it; the standby test's expected EACCES refusal printed infrastructure failure: lines into fast jobs 1816 and 1841, which passed, beside their real reds
+
+commit 84d651955862158a457589024fd3beb6ac9bb9c0
+fix(scheduler): a worker's long poll whose connection closed takes no job: the coordinator checks the poll's socket before each dispatch and drops the poll once its worker hung up, where it kept dispatching into it until the heartbeat and marked the job running on a dead worker until the worker's TTL lapsed; under load a deploy canary was handed to the worker the canary fixture had just killed and failed as not ending within its run limit instead of waiting on the worker's poll, as in fast job 1841
