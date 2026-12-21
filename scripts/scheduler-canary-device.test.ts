@@ -86,11 +86,13 @@ describe("the scheduler", () => {
       deployed("device-canary-excused,overdue-canary-queued", "device"),
     ]);
     expect(kept.exit, kept.said).toBe(0);
-    expect(kept.canary).toBe(143);
+    expect(kept.canary?.exit, kept.canary?.said).toBe(143);
     expect(planted.exit, planted.said).toBe(0);
     expect(planted.said).toMatch(/didn't start within 300 s/);
-    expect(planted.canary).toBeDefined();
-    expect(planted.canary).not.toBe(143);
+    expect(planted.canary?.exit, planted.canary?.said).toBe(75);
+    expect(planted.canary?.said).toMatch(
+      /its client's link to the coordinator was lost for \d+ s, .* so the job was canceled/,
+    );
   }, 180_000);
 
   it("holds a canary only on a device lease or a low memory level, past the disk floor, memory estimates, the gate's kept slots, and the kept fast floor, and the control that holds canaries to data blockers leaves it blocked", ({

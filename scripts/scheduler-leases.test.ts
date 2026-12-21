@@ -40,6 +40,7 @@ async function expiredOnce(
   exit: number | null;
   gap: number | null;
   output: string;
+  starts: number;
   left: Array<number>;
 }> {
   const scheduler = await cluster(plant);
@@ -58,6 +59,8 @@ async function expiredOnce(
   first.kill("SIGSTOP");
   await scheduler.worker("w2");
   const gap = await retryGap(run, 2);
+  if (gap != null)
+    await reached(() => pids(file).length === 2, 10_000, run.output);
   const exit = await mayRunOut(
     "worker-lease control: the lease never expires, so the job is never retried",
     within(run, 10_000),
@@ -69,10 +72,11 @@ async function expiredOnce(
     () => `still running: ${tree.left().join(", ")}`,
   );
   const left = tree.left();
+  const starts = pids(file).length;
   run.child.kill("SIGKILL");
   scheduler.stop();
   killAll(file);
-  return { exit, gap, output: run.output(), left };
+  return { exit, gap, output: run.output(), starts, left };
 }
 
 async function threeWaits(
@@ -152,6 +156,7 @@ async function besideFenced(
   isCoordinatorNew = false,
 ): Promise<{
   hasLapsed: boolean;
+  otherExit: number | null;
   hasOtherRun: boolean;
   isOldAlive: boolean;
   hasShared: boolean;
@@ -193,11 +198,11 @@ async function besideFenced(
     if (isCoordinatorNew) await scheduler.restart();
     worker.kill("SIGCONT");
     const other = scheduler.run(["--", "echo", "ran"]);
-    const hasOtherRun =
-      (await mayRunOut(
-        "held-stops-host control: its host starts nothing, so the other job waits",
-        within(other, 5000),
-      )) === 0;
+    const otherExit = await mayRunOut(
+      "held-stops-host control: its host starts nothing, so the other job waits",
+      within(other, 5000),
+    );
+    const hasOtherRun = /^ran$/m.test(other.output());
     await mayRunOut(
       "kept arms and held-stops-host control: the second job must not start while the old attempt holds the device",
       didHappen(() => existsSync(second), 3000),
@@ -209,6 +214,7 @@ async function besideFenced(
     const hasFollowed = await didHappen(() => existsSync(second), 20_000);
     return {
       hasLapsed,
+      otherExit,
       hasOtherRun,
       isOldAlive,
       hasShared,
@@ -300,9 +306,12 @@ describe("the scheduler", () => {
     expect(kept.output).toContain("started on w2-host (attempt 2");
     expect(kept.gap, kept.output).toBeGreaterThan(FENCE - 5000);
     expect(kept.gap).toBeLessThan(FENCE + 10_000);
+    expect(kept.starts, kept.output).toBe(2);
     expect(kept.left).toEqual([]);
     expect(planted.output).toMatch(/^started$/m);
+    expect(planted.starts, planted.output).toBe(1);
     expect(planted.exit, planted.output).toBeNull();
+    expect(unfenced.starts, unfenced.output).toBe(2);
     expect(unfenced.gap, unfenced.output).toBeLessThan(FENCE - 5000);
   });
 
@@ -356,6 +365,7 @@ describe("the scheduler", () => {
     for (const { status, ...held } of [printing, silent]) {
       expect(held, status).toEqual({
         hasLapsed: true,
+        otherExit: 0,
         hasOtherRun: true,
         isOldAlive: true,
         hasShared: false,
@@ -378,6 +388,7 @@ describe("the scheduler", () => {
     const { status, ...held } = kept;
     expect(held, status).toEqual({
       hasLapsed: true,
+      otherExit: 0,
       hasOtherRun: true,
       isOldAlive: true,
       hasShared: false,
@@ -396,6 +407,7 @@ describe("the scheduler", () => {
     expect(planted.hasLapsed).toBe(true);
     expect(planted.isOldAlive).toBe(true);
     expect(planted.status).toMatch(HELD);
+    expect(planted.otherExit).toBeNull();
     expect(planted.hasOtherRun).toBe(false);
   }, 120_000);
 

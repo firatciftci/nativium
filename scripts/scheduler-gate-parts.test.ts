@@ -104,7 +104,7 @@ async function partsBesideAgent(
 
 async function partsBesideFullSlots(
   plant: string,
-): Promise<{ agents: number; started: Array<boolean> }> {
+): Promise<{ agents: number; started: Array<string> }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", {
     memory: 20_000,
@@ -139,7 +139,7 @@ async function partsBesideFullSlots(
         "--",
         "sh",
         "-c",
-        `[ -e ${ended} ] || touch ${file}; sleep 1`,
+        `[ -e ${ended} ] && echo waited > ${file} || echo at-once > ${file}; sleep 1`,
       ],
       { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
     );
@@ -154,7 +154,9 @@ async function partsBesideFullSlots(
   scheduler.stop();
   return {
     agents: running,
-    started: parts.map(({ file }) => existsSync(file)),
+    started: parts.map(({ file }) =>
+      existsSync(file) ? readFileSync(file, "utf8").trim() : "never ran",
+    ),
   };
 }
 
@@ -185,7 +187,7 @@ describe("the scheduler", () => {
       partsBesideFullSlots(""),
       partsBesideFullSlots("no-gate-slots"),
     ]);
-    expect(kept).toEqual({ agents: 2, started: [true, true] });
-    expect(planted).toEqual({ agents: 4, started: [false, false] });
+    expect(kept).toEqual({ agents: 2, started: ["at-once", "at-once"] });
+    expect(planted).toEqual({ agents: 4, started: ["waited", "waited"] });
   }, 120_000);
 });

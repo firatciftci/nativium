@@ -723,6 +723,7 @@ describe("the scheduler", () => {
     expect(kept[0]).toMatch(/^[0-9a-f]{16}$/);
     expect(kept[1]).toBe(kept[0]);
     expect(planted[0]).toMatch(/^[0-9a-f]{16}$/);
+    expect(planted[1]).toMatch(/^[0-9a-f]{16}$/);
     expect(planted[1]).not.toBe(planted[0]);
   });
   it("gives a job with the longest id it can hold a short TMPDIR of its own, mode 0700 and removed after it, so a Chromium singleton socket under it stays under 100 bytes, within Linux's 108-byte and macOS's 104-byte socket paths, sweeps one a crash left behind when its worker starts, and the controls that put it in the job directory and skip the sweep go past 100 bytes and leave the stray", async ({

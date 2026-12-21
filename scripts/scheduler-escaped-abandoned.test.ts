@@ -10,7 +10,9 @@ describe("a Mac job's processes that left its group", () => {
       abandoned("one-abandon-listing", "once"),
     ]);
     expect(kept.isStrayAlive, kept.log).toBe(false);
+    expect(kept.strayAtRetry, kept.log).toBe("gone");
     expect(planted.isStrayAlive, planted.log).toBe(true);
+    expect(planted.strayAtRetry, planted.log).toBe("running");
   });
 
   it("hold back the device of a job whose folder a restarted worker gives up on while they outlive SIGKILL, so its retry waits for them to end, and the control hands the device to the retry beside them", async ({
@@ -26,8 +28,10 @@ describe("a Mac job's processes that left its group", () => {
     expect(kept.isStrayAlive, kept.log).toBe(true);
     expect(kept.isHeld, kept.log).toBe(true);
     expect(kept.isFreed, kept.log).toBe(true);
+    expect(kept.strayAtRetry, kept.log).toBe("gone");
     expect(planted.isStrayAlive, planted.log).toBe(true);
     expect(planted.isHeld, planted.log).toBe(false);
+    expect(planted.strayAtRetry, planted.log).toBe("running");
   });
 
   it("hold back the device of a job whose folder a restarted worker gives up on when no process listing works, since that never shows they are gone, and the control that reads failed listings as an empty one hands the device to the retry beside them", async ({
@@ -43,6 +47,7 @@ describe("a Mac job's processes that left its group", () => {
     expect(kept.isStrayAlive, kept.log).toBe(true);
     expect(kept.isHeld, kept.log).toBe(true);
     expect(kept.isFreed, kept.log).toBe(true);
+    expect(kept.strayAtRetry, kept.log).toBe("gone");
     expect(planted.isStrayAlive, planted.log).toBe(true);
     expect(planted.isHeld, planted.log).toBe(false);
   });
@@ -59,7 +64,9 @@ describe("a Mac job's processes that left its group", () => {
       expect(isLauncherAlive, log).toBe(true);
     expect(kept.isHeld, kept.log).toBe(true);
     expect(kept.isFreed, kept.log).toBe(true);
+    expect(kept.strayAtRetry, kept.log).toBe("gone");
     expect(planted.isHeld, planted.log).toBe(false);
+    expect(planted.strayAtRetry, planted.log).toBe("running");
   });
 
   for (const { failing, plant, fault } of [
@@ -79,6 +86,8 @@ describe("a Mac job's processes that left its group", () => {
         abandoned(`${unwatched},${plant}`, failing, "family and launcher"),
       ]);
       expect(kept.isStrayAlive, kept.log).toBe(false);
+      expect(kept.strayAtRetry, kept.log).toBe("gone");
       expect(planted.isStrayAlive, planted.log).toBe(true);
+      expect(planted.strayAtRetry, planted.log).toBe("running");
     });
 });

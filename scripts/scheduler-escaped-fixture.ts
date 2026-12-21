@@ -20,6 +20,7 @@ import {
   isAlive,
   killAll,
   pids,
+  reached,
 } from "./scheduler-fixture.ts";
 
 export function runningIn(root: string): Array<number> {
@@ -180,6 +181,10 @@ function stillRunning(members: Remembered): Array<number> {
     .map(({ pid }) => pid);
 }
 
+function reportingRetry(first: string, file: string, report: string): string {
+  return String.raw`const fs = require("node:fs"); if (fs.existsSync(${JSON.stringify(file)})) { const pid = Number(fs.readFileSync(${JSON.stringify(file)}, "utf8").split("\n", 1)[0]); let found = pid > 1 ? "running" : "no pid"; try { process.kill(pid, 0); } catch (error) { found = error.code === "ESRCH" ? "gone" : error.code; } fs.writeFileSync(${JSON.stringify(report)}, found); setInterval(() => {}, 1000); } else { ${first} }`;
+}
+
 export async function abandoned(
   plant: string,
   failing:
@@ -191,6 +196,7 @@ export async function abandoned(
   lost: "nothing" | "family and launcher" = "nothing",
 ): Promise<{
   isStrayAlive: boolean;
+  strayAtRetry: string;
   isLauncherAlive: boolean;
   hasLauncherEnded: boolean;
   isHeld: boolean;
@@ -201,6 +207,7 @@ export async function abandoned(
   const devices = "sn-android=android:1";
   const worker = await scheduler.worker("w1", { devices });
   const file = path.join(scheduler.root, "pids");
+  const report = path.join(scheduler.root, "stray-at-retry");
   const run = scheduler.run([
     "--device",
     "sn-android",
@@ -209,14 +216,21 @@ export async function abandoned(
     "--",
     process.execPath,
     "-e",
-    detached(TRAPPED, file, { after: "setInterval(() => {}, 1000);" }),
+    reportingRetry(
+      detached(TRAPPED, file, { after: "setInterval(() => {}, 1000);" }),
+      file,
+      report,
+    ),
   ]);
   const [stray = 0] = await rememberedStray(scheduler.root, file);
   const members = familyIn(scheduler.root);
   const log = (): string =>
     readFileSync(path.join(scheduler.root, "w1.log"), "utf8");
+  const strayAtRetry = (): string =>
+    existsSync(report) ? readFileSync(report, "utf8") : "";
   const hasRetried = (): boolean =>
     run.output().includes("started on w1-host (attempt 2, ");
+  const hasReported = (): boolean => strayAtRetry() !== "";
   try {
     worker.kill("SIGKILL");
     const local = path.join(scheduler.root, "w1", "jobs", "1-1", "local.json");
@@ -253,15 +267,18 @@ export async function abandoned(
     const isStrayAlive = stillRunning(members).includes(stray);
     const isLauncherAlive = stillRunning(members).includes(launch.pid);
     const isHeld = !(await didHappen(hasRetried, 10_000));
+    if (!isHeld && !plant.includes("failed-ps-as-gone"))
+      await reached(hasReported, 10_000, run.output);
     const hasLauncherEnded = !stillRunning(members).includes(launch.pid);
     rmSync(flag, { force: true });
     if (plant.includes("immune"))
       for (const pid of stillRunning(members)) process.kill(pid, "SIGKILL");
     const isFreed =
-      (await didHappen(hasRetried, 30_000)) &&
+      (await didHappen(hasReported, 30_000)) &&
       stillRunning(members).length === 0;
     return {
       isStrayAlive,
+      strayAtRetry: strayAtRetry(),
       isLauncherAlive,
       hasLauncherEnded,
       isHeld,

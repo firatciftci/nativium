@@ -148,16 +148,16 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-canary-device.test.ts": {
-        "test": "67b2f27e3dcbe233",
-        "fixture": "96d964deb9c81660"
+        "test": "66dbf618391e9cdc",
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-canary-ledger.test.ts": {
-        "test": "92848ac88cb117c3",
-        "fixture": "96d964deb9c81660"
+        "test": "9808e065fb54d1fd",
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-canary.test.ts": {
-        "test": "c8e4f09761c2a69e",
-        "fixture": "96d964deb9c81660"
+        "test": "9faced57d49aebd3",
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-cap-kill.test.ts": {
         "test": "93b873219dc1d9fd",
@@ -232,8 +232,8 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-gate-parts.test.ts": {
-        "test": "1387915d28daa2fc",
-        "fixture": "196ed2259ad79c3e"
+        "test": "1ddc6317047ac81c",
+        "fixture": "96d964deb9c81660"
       },
       "scheduler-gate-slots.test.ts": {
         "test": "fe5cbbc947c86da6",
@@ -249,7 +249,7 @@
       },
       "scheduler-held-launcher.test.ts": {
         "test": "8f031c0133b34ce5",
-        "fixture": "5f2fe3084e65f4c0"
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-held-live.test.ts": {
         "test": "d7b4908f9031d5b8",
@@ -261,11 +261,11 @@
       },
       "scheduler-held-records.test.ts": {
         "test": "d244061e9bef686d",
-        "fixture": "5f2fe3084e65f4c0"
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-held-room.test.ts": {
         "test": "b6baf328bc1c9667",
-        "fixture": "5f2fe3084e65f4c0"
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-held-systemctl.test.ts": {
         "test": "30563ee28ad61783",
@@ -277,15 +277,15 @@
       },
       "scheduler-held.test.ts": {
         "test": "0be9917590e75a77",
-        "fixture": "5f2fe3084e65f4c0"
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-io-timeout.test.ts": {
         "test": "64cc07fbb16de5d0",
         "fixture": "96d964deb9c81660"
       },
       "scheduler-jobs.test.ts": {
-        "test": "5bdc3e2bd87971b0",
-        "fixture": "5f2fe3084e65f4c0"
+        "test": "8bd1c5703f83b988",
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-kept.test.ts": {
         "test": "eb9346bb42020334",
@@ -297,7 +297,7 @@
       },
       "scheduler-kill-verify-launch.test.ts": {
         "test": "ccbe25b1c040d0e3",
-        "fixture": "96d964deb9c81660"
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-kill-verify-unrecorded.test.ts": {
         "test": "8c9bc38082904acb",
@@ -311,8 +311,12 @@
         "test": "8de33b4d97a4ad40",
         "fixture": "196ed2259ad79c3e"
       },
+      "scheduler-launcher.test.ts": {
+        "test": "c2db0d51633366c5",
+        "fixture": "dcf9b28f887929b3"
+      },
       "scheduler-leases.test.ts": {
-        "test": "5c0ef833f747e0c1",
+        "test": "d3f6b265e5e1a4ee",
         "fixture": "96d964deb9c81660"
       },
       "scheduler-ledger.test.ts": {
@@ -402,28 +406,28 @@
         "fixture": "96d964deb9c81660"
       },
       "scheduler-escaped-abandoned.test.ts": {
-        "test": "3037d619ee82f91a",
-        "fixture": "ed7918fd3aa3cdab"
+        "test": "2f6fba657faf04f4",
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-escaped-ended.test.ts": {
-        "test": "5abb85b22fbe07f0",
-        "fixture": "ed7918fd3aa3cdab"
+        "test": "74b7d29860415b3d",
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-escaped-listing.test.ts": {
-        "test": "e70b02eb78f487b2",
-        "fixture": "ed7918fd3aa3cdab"
+        "test": "030ea61519b35e17",
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-escaped-restarted.test.ts": {
-        "test": "4156f7db03f3da97",
-        "fixture": "96d964deb9c81660"
+        "test": "d558d0ff94bfb80b",
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-escaped.test.ts": {
-        "test": "6ba0c8d3e3a2817b",
-        "fixture": "ed7918fd3aa3cdab"
+        "test": "d5ded2520a04a175",
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-held-mac.test.ts": {
-        "test": "9e1d2824aa7d8018",
-        "fixture": "ed7918fd3aa3cdab"
+        "test": "e06a90b5d7a17faf",
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-kill-verify-adopt.test.ts": {
         "test": "0522e1f94b6dd475",
@@ -431,7 +435,7 @@
       },
       "scheduler-kill-verify-launch.test.ts": {
         "test": "ccbe25b1c040d0e3",
-        "fixture": "96d964deb9c81660"
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-kill-verify-unrecorded.test.ts": {
         "test": "8c9bc38082904acb",
@@ -443,7 +447,7 @@
       },
       "scheduler-mac.test.ts": {
         "test": "e19fbea9ff86eb48",
-        "fixture": "96d964deb9c81660"
+        "fixture": "dcf9b28f887929b3"
       },
       "scheduler-mount-boundary.test.ts": {
         "test": "a3c72c2174089fbf",

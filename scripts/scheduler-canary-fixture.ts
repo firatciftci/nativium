@@ -53,6 +53,27 @@ export function offered(quarantined: Record<string, string>): {
   };
 }
 
+function endedCanary(
+  ledger: string,
+): { exit: number | null; said: string } | undefined {
+  const db = new DatabaseSync(ledger, { readOnly: true });
+  try {
+    const job = db
+      .prepare(
+        "SELECT id, exit FROM jobs WHERE json_extract(spec, '$.label') = 'deploy canary device'",
+      )
+      .get() as { id: number; exit: number | null } | undefined;
+    if (job == null) return undefined;
+    const chunks = db
+      .prepare("SELECT data FROM chunks WHERE job = ? ORDER BY start")
+      .all(job.id) as Array<{ data: Uint8Array }>;
+    const said = chunks.map(({ data }) => new TextDecoder().decode(data));
+    return { exit: job.exit, said: said.join("") };
+  } finally {
+    db.close();
+  }
+}
+
 export async function deployed(
   plant: string,
   fault: "worker" | "migration" | "device" | "held" | "held-once",
@@ -62,7 +83,7 @@ export async function deployed(
   hosts: string;
   ran: boolean;
   output: string;
-  canary: number | null | undefined;
+  canary: { exit: number | null; said: string } | undefined;
 }> {
   const scheduler = await cluster(plant);
   const devices = fakeDevices(scheduler.root);
@@ -162,16 +183,15 @@ export async function deployed(
   const hosts = ["coordinator", "w1"]
     .map((name) => `${name}=${readFileSync(path.join(dir, name), "utf8")}`)
     .join(" ");
+  const ledger = path.join(state, "ledger.db");
+  await reached(
+    () => endedCanary(ledger)?.exit !== null,
+    10_000,
+    () => scheduler.status(),
+  );
   scheduler.stop();
-  const db = new DatabaseSync(path.join(state, "ledger.db"));
-  const canary = db
-    .prepare(
-      "SELECT exit FROM jobs WHERE json_extract(spec, '$.label') = 'deploy canary device'",
-    )
-    .get() as { exit: number | null } | undefined;
-  db.close();
   return {
-    canary: canary?.exit,
+    canary: endedCanary(ledger),
     exit: deploy.exit ?? null,
     said,
     hosts,

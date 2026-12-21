@@ -621,6 +621,19 @@ function workerCheck(): string {
   return `has_worker() {\n  worker=$(cat ${file} 2>/dev/null)\n  case $worker in "" | *[!0-9]*) return ${missing} ;; esac\n  kill -0 "$worker" 2>/dev/null\n}\n`;
 }
 
+function sweep(pause: number): string {
+  if (isPlanted("no-hard-stop")) return "";
+  const all = process.platform === "darwin" ? "-a " : "";
+  const isTrusting = isPlanted("no-answer-as-alone");
+  const alone = isTrusting
+    ? "! grep -qvx $$ members"
+    : '[ "$(cat members)" = $$ ]';
+  const bound = isPlanted("unbounded-pgrep")
+    ? ""
+    : "perl -e 'alarm shift; exec @ARGV' 5 ";
+  return `is_alone() {\n  ${bound}pgrep ${all}-g $$ > members 2>/dev/null\n  ${alone}\n}\nwhile [ -n "$stopping" ] && [ $(($(date +%s) - stopping)) -le ${Math.ceil(STOP_GRACE / 1000)} ] && ! is_alone; do sleep ${pause}; done\n${isTrusting ? "is_alone || " : ""}kill -KILL 0\n`;
+}
+
 function launcher(): string {
   const pause = Math.max(0.05, scale);
   const grace = isPlanted("no-restart-grace")
@@ -632,17 +645,12 @@ function launcher(): string {
       ? `  if has_worker; then missed=0; else missed=$((missed + 1)); [ $missed -gt ${Math.ceil(RESTART_GRACE / 1000 / pause)} ] && kill -KILL 0; fi\n`
       : `  now=$(date +%s); if has_worker; then ${isPlanted("one-restart-grace") ? ":" : "alive=$now"}; elif [ $((now - alive)) -gt ${grace} ]; then kill -KILL 0; fi\n`;
   const unsupervised = Math.ceil(FENCE_BOUND / 2 / 1000);
-  const stopGrace = Math.ceil(STOP_GRACE / 1000);
   const orphan = isPlanted("no-orphan-watch")
     ? ""
     : `  now=$(date +%s); seen=$(cat supervised 2>/dev/null); ${isPlanted("stamp-read-empty") ? "" : '[ -n "$seen" ] || seen=$last; last=$seen; '}if [ $((now - seen)) -gt ${unsupervised} ]; then echo "scheduler: no worker supervised this job for $((now - seen)) s, past half the ${Math.round(FENCE_BOUND / 1000)} s the coordinator holds its retry, so it stopped its own processes" >> log; kill -KILL 0; fi\n`;
   const isHeld = !isSystemd && !isPlanted("unheld-group");
   const hold = isHeld ? `trap 'stopping=\${stopping:-$(date +%s)}' TERM\n` : "";
-  const sweep =
-    isHeld && !isPlanted("no-hard-stop")
-      ? `while [ -n "$stopping" ] && [ $(($(date +%s) - stopping)) -le ${stopGrace} ] && pgrep -g $$ > members 2>/dev/null && grep -qvx $$ members; do sleep ${pause}; done\npgrep -g $$ > members 2>/dev/null && grep -qvx $$ members && kill -KILL 0\n`
-      : "";
-  return `${workerCheck()}${hold}${recordWait(unsupervised)}sh -c 'sh run.sh; status=$?; times > times; exit $status' &\njob=$!\nmissed=0\nalive=$(date +%s)\nlast=$alive\nwhile kill -0 $job 2>/dev/null; do\n${watch}${orphan}  sleep ${pause}\ndone\nwait $job\necho $? > exit.tmp && mv exit.tmp exit\n${sweep}`;
+  return `${workerCheck()}${hold}${recordWait(unsupervised)}sh -c 'sh run.sh; status=$?; times > times; exit $status' &\njob=$!\nmissed=0\nalive=$(date +%s)\nlast=$alive\nwhile kill -0 $job 2>/dev/null; do\n${watch}${orphan}  sleep ${pause}\ndone\nwait $job\necho $? > exit.tmp && mv exit.tmp exit\n${isHeld ? sweep(pause) : ""}`;
 }
 
 function baseEnvironment(): Record<string, string> {

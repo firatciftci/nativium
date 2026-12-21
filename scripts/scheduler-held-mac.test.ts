@@ -31,6 +31,7 @@ async function pastBrokenTool(
   exits: Array<number | null>;
   hasRun: Array<boolean>;
   hasNextStarted: boolean;
+  strayAtNext: string | null;
   builds: number;
   output: string;
 }> {
@@ -81,7 +82,8 @@ async function pastBrokenTool(
     if (fault === "fails") {
       await reached(() => pids(file).length === 1, 60_000, run.output);
       await reached(() => existsSync(failed), 20_000, run.output);
-      await delay(1000);
+      if (plant === "unmeasured-as-whole") await within(run, 90_000);
+      else await delay(1000);
       rmSync(down);
     }
     const exit = await within(run, 90_000);
@@ -91,8 +93,9 @@ async function pastBrokenTool(
       "--wait",
       "100",
       "--",
-      "echo",
-      "ran",
+      "sh",
+      "-c",
+      `if [ -e ${file} ]; then pid=$(cat ${file}); if [ "$pid" -gt 1 ]; then kill -0 "$pid" && echo "stray running" || echo "stray gone"; fi; fi; echo ran`,
     ]);
     const second = await (isKeptBack
       ? mayRunOut(
@@ -105,6 +108,7 @@ async function pastBrokenTool(
       exits: [exit, second],
       hasRun: [run, next].map((each) => /^ran$/m.test(each.output())),
       hasNextStarted: next.output().includes("started on w1-host"),
+      strayAtNext: /^stray (.+)$/m.exec(next.output())?.[1] ?? null,
       builds: readFileSync(calls, "utf8").trim().split("\n").length,
       output: run.output() + next.output(),
     };
@@ -139,7 +143,9 @@ describe("a Mac job whose processes nobody can list", () => {
       expect(kept.left, kept.output).toEqual([]);
       expect(kept.exits, kept.output).toEqual([0, 0]);
       expect(kept.hasRun[1], kept.output).toBe(true);
+      expect(kept.strayAtNext, kept.output).toBe("gone");
       expect(planted.left, planted.output).toHaveLength(1);
+      expect(planted.strayAtNext, planted.output).toBe("running");
     },
   );
 
