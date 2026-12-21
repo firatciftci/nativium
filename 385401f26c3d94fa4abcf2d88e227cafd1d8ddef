@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head c1b7f21c901264c23d5611a452ed9c4ef5a722e2), oldest first:
+
+commit 7ab0f0ab343a1d1a3f0fb7b660f7eeb3e00f70b5
+fix(scheduler): every job runs with its own TMPDIR, a folder in its job directory made before it starts and removed with it, on both systems, so no job writes temporary files to / or into another job's, with a control
+
+commit c1b7f21c901264c23d5611a452ed9c4ef5a722e2
+fix(scheduler): inside the jobs slice a job's 1.5 times budget cap only warns, with a problem line naming its use, cap, and budget, since the slice holds the host and its peak raises the label's next grant, while a Mac job past its cap still exits 75 naming its peak and cap, with a control that restores the per-job cap in the slice
