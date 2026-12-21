@@ -1,0 +1,67 @@
+Squashed from 14 commits (gate head cb90809197b078481b1caf643344ff303c7176b8), oldest first:
+
+commit 0f807b516155493d0bf15c9cb5423d9da16d067a
+fix(headless): each launch starts render timing fresh, so input in an earlier app no longer stops the next app's largest contentful paint
+
+val-r1-order-performance, outcome (c): the per-document render timing state (LCP stop, input times, pending shifts, and interaction context) outlived a headless launch, so a test that tapped first left the next launch with LCP stopped. NATIVIUM_TEST_SHUFFLE=566535655 and seeds 1 to 5 pass, and so does declared order.
+
+commit b8b610961406ecc3cd5918330addc810e2de8156
+test(core): a11y, dev, fonts, inspector, intl-locales, and xhr-sync tests set up their own state, so they pass in any order
+
+Outcome (a) for each, with NATIVIUM_TEST_SHUFFLE=566535655 and seeds 1 to 5 passing, and declared order too:
+- val-r1-order-a11y: the changed-nodes test drains its launch's diff instead of expecting the first diff of the shared core to be full; a fresh core's full diff stays covered in crates/core/tests/a11y.rs.
+- val-r1-order-dev: the disconnect and navigation tests get their own devices, the hot-swap test restores app.ts, the clock test resumes the clock and logs a unique line, the error test dismisses its overlay, the dependency test reads the reloads seen at startup, and the hub test waits for the device list to settle and looks up the second device by name.
+- val-r1-order-fonts: the script-face test waits for document.fonts.ready, so its failed face can't join the next test's loading round.
+- val-r1-order-inspector: the DOM test reads only the events it caused and compares against live values, and the DOM and style tests undo their edits, so the Chrome comparison always sees the original page.
+- val-r1-order-intl-locales: the host wrapper restores every Intl and prototype property that the installed polyfill patched.
+- val-r1-order-xhr-sync: each test imports a fresh XMLHttpRequest and fetch, so the once-per-document deprecation warning and the request log start empty.
+
+commit 3e8caed1a3a2ba58ad9cf86a814bd4bda3ead498
+test: adb and scaffold tests set up their own state, so they pass in any order
+
+Outcome (a), with NATIVIUM_TEST_SHUFFLE=566535655 and seeds 1 to 5 passing, and declared order too:
+- val-r1-order-adb: each test imports a fresh adb module, so a serial allowed by an earlier test can't skip the physical device check.
+- val-r1-order-scaffold: the file listing scaffolds its own module, so the vitest cache that running the module's test writes isn't listed.
+
+commit fa744dafcc2225afabe6d5e9dfe859066fec4625
+test(kit): the release bundle and form action tests set up their own state, so they pass in any order
+
+Outcome (a), with NATIVIUM_TEST_SHUFFLE=566535655 and seeds 1 to 5 passing, and declared order too:
+- val-r1-order-kit-guard: each release bundle test launches a fresh host against a reset server, so an earlier test's version skew, removed route, or error page can't strand the next navigation.
+- val-r1-order-kit-routes: the enhanced form test clears the shared names first, and the plain form test checks its name was appended to whatever its route already holds.
+
+commit e175dbdd89074f261bb248dc0e78f22e6fda5ea6
+fix(dom): queue mutation records by walking the tree's own parents, so a form whose named controls shadow parentNode no longer loops forever
+
+val-r1-order-dom, outcome (c): with any MutationObserver registered, queueing a record walked inclusive ancestors through the public parentNode, which a form's input named "parentNode" overrides. The walk cycled between the form and its input, the worker blocked, and the test watchdog killed it after 60 s (117 of 194 under seed 691070399, after 'keeps instance state off the instance' had registered an observer). The new test hangs into the watchdog before the fix and passes after.
+
+commit 750b70d4c25ffdcb4cbb37761bf9f1071920ce9b
+fix(core): clamp scroll offsets after layout when scrollable overflow shrinks, as Chromium does, and report the clamped offset like an anchoring adjustment
+
+val-r1-order-dom, outcome (c): once 'rects' was no longer masked by the hang, it failed under seed 691070399 because 'selectionSupport' had scrolled the viewport 8 px to a wide file input and removed it, and the offset outlived the overflow. The shrunkScrollOffsets probe matches Chromium after the fix and fails before it. dom.test.ts passes under 691070399 and seeds 3 to 5, and in declared order.
+
+commit 5bdd5e2da30a3655139c01dae0d495dd3acd6767
+test(fast): the wpt checkouts control gets 180 s, as its clone, fetch, and restore took 34 s under a loaded fast run and tripped the 30 s default
+
+commit 282144f87b0ab954d4fd8ae09e74648e9f7253ed
+fix(dom): internal walks and reads use the tree's own state instead of public members, so a form whose controls are named after a Node or Element member no longer breaks observers, ranges, serialization, events, reflection, dataset, class lookups, or sanitizing
+
+Under [LegacyOverrideBuiltIns], a form's named controls shadow its builtins, and the engine read parentNode, getRootNode, localName, namespaceURI, tagName, getAttribute, isConnected, baseURI, classList, style, and listener methods through them. Reads now go through slots, nodeTree, rootOf, ownerOf, baseOf, and new readAttribute, hasAttributeOn, classesOf, firstElementOf, and nextElementOf helpers, and method calls the engine makes on a node go through invokeOn and readOn, which bind to the prototype. Outcome (c) for val-r1-order-dom's class audit. Two oracle probes build a form with a control named after every Node, Element, HTMLElement, HTMLFormElement, and EventTarget member and match Chromium; both fail on the previous engine.
+
+commit c20c20ed71d7bebd26feab0ee6366e82861b78a2
+fix(clipboard): write([]) leaves the clipboard as it was, as Chromium does, instead of clearing it, and the oracle probe writes known text first so its result no longer depends on what an earlier test left; outcome (c) for val-r1-order-oracle-clipboard
+
+commit 50af7f138d17ed09719f07ec7b100c33fd9bcc35
+fix(headless): each launch asks for the images the shared core still has pending, so a CSS image that an earlier app requested but never received loads in the next app instead of waiting forever; outcome (c) for val-r1-order-oracle-shape-load
+
+commit ac64401cc7cc93aaa606edbb77b0a828faae4e27
+test(scripts): the disk-full volume is filled to its last byte with the store folder made first, so the Chromium test no longer relies on the store test to use up the last 64 KiB; outcome (a) for val-r1-order-disk-full
+
+commit 69be72e6c7565b239f70ef8dafaf93fcf12dbb70
+test(core): Chromium's fake devices are probed before any other probe opens the fake camera, which leaves later opens cropping from its first format; outcome (a) for val-r1-order-mediastream-chromium
+
+commit c7480d5b75a1b429f908df156e5295dcf56e15aa
+test(ui): each menu test starts from a fresh closed menu and opens it itself, instead of the radio test relying on the menu the first test left open; outcome (a) for val-r1-order-menu-chromium
+
+commit cb90809197b078481b1caf643344ff303c7176b8
+fix(editing): the editing layer, the inspector, and offset layers walk parents, siblings, and children through the prototype's getters, so editing inside a form whose controls are named parentNode, nextSibling, firstChild, and the like no longer cycles forever; eight editing cases in such a form match Chromium and hang the old engine
