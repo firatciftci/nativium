@@ -10,7 +10,6 @@ import {
   readdirSync,
   readFileSync,
   readSync,
-  realpathSync,
   renameSync,
   rmSync,
   statfsSync,
@@ -39,6 +38,7 @@ import {
 } from "./devices.ts";
 import { setupPrint } from "./job-setup.ts";
 import { capOf, cappedKill, capWarning, classifyKill } from "./kills.ts";
+import { mountsUnder } from "./mounts.ts";
 import {
   call,
   CLIENT_TTL,
@@ -224,20 +224,6 @@ const quarantine = new Map<
 const jobs = path.join(values.root, "jobs");
 const TMP_ROOT = process.platform === "darwin" ? "/private/tmp" : "/var/tmp";
 const TMP_PREFIX = `nvj-${createHash("sha256").update(jobs).digest("hex").slice(0, 6)}-`;
-
-function mountsUnder(dir: string): Array<string> {
-  let real: string;
-  try {
-    real = realpathSync(dir);
-  } catch {
-    return [];
-  }
-  const listed = spawnSync("mount", [], { encoding: "utf8", timeout: 10_000 });
-  return [...listed.stdout.matchAll(/ on (.+?) (?:\(|type )/g)]
-    .map(([, point = ""]) => point)
-    .filter((point) => point.startsWith(`${real}/`))
-    .toSorted((left, right) => right.length - left.length);
-}
 
 function detach(point: string): void {
   if (process.platform === "darwin") {

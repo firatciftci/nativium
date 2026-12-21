@@ -264,12 +264,14 @@ async function nicenessByClass(
   const scheduler = await cluster(plant);
   const worker = await scheduler.worker("w1", { memory: 8000, slots: 4 });
   if (start != null && worker.pid != null) {
-    const children = spawnSync("pgrep", ["-P", String(worker.pid)], {
+    const listed = spawnSync("ps", ["-A", "-o", "pid=,ppid="], {
       encoding: "utf8",
-    })
-      .stdout.split("\n")
-      .filter(Boolean)
-      .map(Number);
+    }).stdout.split("\n");
+    const children: Array<number> = [];
+    for (const line of listed) {
+      const [pid, parent] = line.trim().split(/\s+/).map(Number);
+      if (pid != null && parent === worker.pid) children.push(pid);
+    }
     for (const pid of [worker.pid, ...children])
       os.setPriority(pid, Math.max(start, os.getPriority(pid)));
   }
