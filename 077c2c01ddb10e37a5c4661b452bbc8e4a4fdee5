@@ -1,0 +1,37 @@
+Squashed from 12 commits (gate head 8fb47080632fd33acdb8569ab383432ddc40d617), oldest first:
+
+commit 7da8bb702f5bbb7c5f5a5857f7f6b3f6705e0718
+test(scheduler): the fixture waits on events, not fixed windows, and a timed-out test can't remove its cluster's folder while its code still runs, so its spawns never fail later files with ENOENT; a client that can't start ends its run, followed() keeps a posted job's client lease, the coordinator start wait ends when it exits, and a first start whose port another process took between freePort and the coordinator's listen (EADDRINUSE, seen in a stress round) moves to a new port, with plants that time out one test and that hold the picked port, each red before
+
+commit a47352682f2ffafb191696c968888a7295ad9ba7
+test(scheduler): disk admission and reclaim follow the jobs they post, whose client lease otherwise lapsed after CLIENT_TTL (1.5 s at the test scale) under load and left the floor check 'still queued', and reclaim waits on each arm's real settle count instead of a window, or until the scan reclaims a checkout that arm's control doesn't allow, so a control forced on in every arm fails the kept arm's assertion instead of hanging the test
+
+commit d38a312c63bae5c3488a42ebf1b1fc5170475639
+test(scheduler): the root-cgroup control reads the empty path and the root in one process, instead of comparing its own cgroup and the root sampled in two processes at different moments while the job's memory changes
+
+commit dfad449d97e13a4ee987d31afb16ea2f10c9a963
+test(scheduler): the short-peak control turns off both samplers, so its miss no longer depends on whether load stretches the hold past the poll sampler's period, and a third arm shows the unit sampler alone catches the peak
+
+commit 401c5fe44aaddd40effd6b54af42d94fe274df08
+test(scheduler): the restart tests wait on each job's end, and the pause control asserts the worker or client lease lapse it causes and that the lapse broke the single run, by a nonzero exit or a second start, rather than any nonzero exit, which a hang or an unrelated crash also passed
+
+commit feef546b81eb8f8d5b96782a532daed894686556
+test(scheduler): canary deploys wait on their job's end, and the held device job is followed, so its client lease can't lapse and free the device the device canary must wait on
+
+commit 629b59f9690919678043389c064934c5a43a5d91
+test(scheduler): the pinned series waits on each run's end, not 30 s, so a slow run can't let the next worktree edit land before it finishes
+
+commit c2adf43850abc70651c3abdd4ffe88965a12f166
+test(scheduler): the run-limit CPU test counts only a job that wrote its burned mark, after 2.5 s of user plus system CPU (what the worker counts from ps), before its limit stopped it, running a new job when a loaded host starved one, since a job the limit stops short of 1.5 CPU seconds records 1 and failed 'expected 1 to be greater than or equal to 2'; its wait is the job's end, not 25 s, with a plant whose first job stops at 1.2 CPU seconds that turns the old test red with that message
+
+commit 5aa21b95b812621a903bd18ed79009fbe670086d
+test(scheduler): the stall test stops the live client with the coordinator, starting right after a waiting line so live's fresh long-poll can't time out ahead of the first tick, after a status round trip has drained what the clients sent, and resumes the client only once the coordinator logs the stall, so nothing refreshes live's lease between the stall and the tick that judges it and the planted arm can't read 'queued'
+
+commit ff1012c835444e5779fe5456a3757bac268de40c
+test(scheduler): the stop-sample test counts only a job that wrote its burned mark, after 1.1 s of user plus system CPU, before its 2 s run limit stopped it, running a new job when a loaded host starved one, since ps reports whole CPU seconds and a busy loop starved below 1 s in the gate of a218561c6 recorded 'expected 0 to be greater than or equal to 1'; its wait is the job's end, with a plant whose first job stops at 0.8 CPU seconds
+
+commit c56d2d1c45b883a3665547d5d744641594cdddbc
+test(scheduler): the reservation test holds the job it waits on until status has shown the reservation and the reserved job has waited past its 40 s queue limit, releasing it by a file, instead of a 4 s sleep and a 2.5 s sampling window, so a loaded host whose status calls are slow can't sample only after both jobs ended, as in devx's run; with a plant that slows each status read by 4.5 s that turns the old test red the same way
+
+commit 8fb47080632fd33acdb8569ab383432ddc40d617
+test(scheduler): the no-backfill control asserts that only the holder started before the release, not which of head and fits appended its line first, since once the holder ends both fit and start in the same dispatch and their shells race to append, as in the Darwin suite of 647f38966 that read [holder, fits]; with a plant that delays head's line by 0.5 s that turns the old test red the same way
