@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head c7d11e07dc19346b49c79a0189f8a03b5baf1501), oldest first:
+
+commit 29a0568e4c2b80d460129fd99520d7693b4ed207
+fix(scheduler): a fast part's fit tail is the highest excess over its line among the part's samples from the last 7 days, while the line keeps the last 20, so a heavy overlap that scrolled out of the last 20 still sizes the next grant; replaying Karger's fast mac parts of 2026-12-20 in order grants none below its peak over 1.25, 1241, 1249, 1275, and 1492 among them, at a median grant of 1.93 times the peak, and the control that keeps the last 20 grants 1492 and seven others short
+
+commit c7d11e07dc19346b49c79a0189f8a03b5baf1501
+feat(scheduler): a gate part's reservation and estimate come from a line fitted on gate samples alone, with the 7-day tail taken within them, at the critical-path worker count of its last gate plan, falling back to the pooled fit under 10 gate samples, so agent runs' heavier peaks no longer hold gate memory, which on the live ledger cuts Karger's fast mac reservation from 11681 to 8199 MB while every gate part since 1351 fits or borrows within the idle memory it had, with controls that size at the widest sample and from the pooled fit
