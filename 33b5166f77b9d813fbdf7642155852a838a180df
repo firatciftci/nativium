@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head a4ef35ce0c58824fb02eb175162dc130e64f7231), oldest first:
+
+commit fbdc890f3cf1dd4548465a00976a7d370b019e40
+perf(test): split scheduler-canary.test.ts into three files over a shared fixture, so its three 16 to 22 s deploy tests run on separate workers and the file no longer bounds a part's makespan
+
+commit a4ef35ce0c58824fb02eb175162dc130e64f7231
+perf(test): move the test that reruns every control with its step weakened into controls-weakened.test.ts, so its 18 child Vitest runs no longer share one worker with the controls themselves
