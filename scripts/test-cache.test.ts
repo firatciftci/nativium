@@ -50,7 +50,7 @@ it("keys every module the test cache runs on, except the ones that only schedule
     if (seen.has(name) || SCHEDULING.includes(name)) continue;
     seen.add(name);
     const text = readFileSync(path.join(repo, name), "utf8");
-    for (const [, local] of text.matchAll(/from "\.\/([\w-]+\.ts)"/g))
+    for (const [, local] of text.matchAll(/from "\.\/([\w/-]+\.ts)"/g))
       pending.push(`scripts/${local}`);
   }
   expect([...seen].filter((name) => !GLOBAL.includes(`read:${name}`))).toEqual(

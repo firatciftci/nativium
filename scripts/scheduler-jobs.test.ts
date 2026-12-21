@@ -28,6 +28,7 @@ import {
   staged,
   within,
 } from "./scheduler-fixture.ts";
+import { declarationOf } from "./test-environment.ts";
 
 const { packageManager } = JSON.parse(
   readFileSync(path.join(import.meta.dirname, "..", "package.json"), "utf8"),
@@ -473,6 +474,29 @@ async function jobEnvs(plant: string): Promise<Array<string>> {
   return values;
 }
 
+async function classEnvs(plant: string): Promise<Array<string>> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1");
+  const values: Array<string> = [];
+  for (const klass of ["gate", "background"]) {
+    const run = scheduler.run(
+      [
+        "--class",
+        klass,
+        "--",
+        "sh",
+        "-c",
+        'echo "env=$NATIVIUM_JOB_ENV class=$NATIVIUM_SCHEDULER_CLASS"',
+      ],
+      { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+    );
+    await within(run.done, 20_000);
+    values.push(/^env=(\S*) class=/m.exec(run.output())?.[1] ?? "");
+  }
+  scheduler.stop();
+  return values;
+}
+
 async function longestTmpdir(
   plant: string,
 ): Promise<{ id: number; tmp: string; output: string; stray: boolean }> {
@@ -613,6 +637,26 @@ describe("the scheduler", () => {
     expect(sourced[2]).toBe(sourced[0]);
     expect(fixed[3]).toBe(fixed[0]);
     expect(fixed[4]).toBe(fixed[0]);
+  });
+  it("gives a gate job and an agent job on one worker the same NATIVIUM_JOB_ENV, since their class reaches no test (test-cache drops NATIVIUM_SCHEDULER_CLASS with every variable tools/test-environment.json neither declares nor passes), so an agent's fast part reuses what a gate just passed on the same keys, and the control that keeps the class in the hash gives them different ones", async ({
+    expect,
+  }) => {
+    const { declared, passed } = declarationOf(
+      path.join(import.meta.dirname, ".."),
+    );
+    expect(
+      [...declared, ...passed].filter((name) =>
+        "NATIVIUM_SCHEDULER_CLASS".startsWith(name.replace(/\*$/, "")),
+      ),
+    ).toEqual([]);
+    const [kept, planted] = await Promise.all([
+      classEnvs(""),
+      classEnvs("class-in-job-env"),
+    ]);
+    expect(kept[0]).toMatch(/^[0-9a-f]{16}$/);
+    expect(kept[1]).toBe(kept[0]);
+    expect(planted[0]).toMatch(/^[0-9a-f]{16}$/);
+    expect(planted[1]).not.toBe(planted[0]);
   });
   it("gives a job with the longest id it can hold a short TMPDIR of its own, mode 0700 and removed after it, so a Chromium singleton socket under it stays under 100 bytes, within Linux's 108-byte and macOS's 104-byte socket paths, sweeps one a crash left behind when its worker starts, and the controls that put it in the job directory and skip the sweep go past 100 bytes and leave the stray", async ({
     expect,

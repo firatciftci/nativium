@@ -49,5 +49,8 @@
   },
   "scripts/infra-exit.test.ts": {
     "hdiutil": "creates, attaches, and detaches a 5 MB disk image in a temporary folder, so a command can fill a real disk"
+  },
+  "scripts/packed-app.test.ts": {
+    "tar": "unpacks the tarballs pnpm pack wrote into the test's temporary folder, and reads no other file"
   }
 }

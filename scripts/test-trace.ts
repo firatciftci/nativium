@@ -33,6 +33,7 @@ const PURE_ADDONS = new Set([
   "@rolldown/binding parse",
   "@rolldown/binding parseSync",
   "@rolldown/binding TsconfigCache",
+  "@rolldown/binding enhancedTransform",
   "@rolldown/binding enhancedTransformSync",
   "@rolldown/binding BindingCallableBuiltinPlugin",
   "@solidjs/compiler transform",

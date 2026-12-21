@@ -333,6 +333,7 @@ if (jobsSlice !== "")
   ]);
 const PER_JOB_ENV = [
   ...(isPlanted("job-env-per-job") ? [] : ["NATIVIUM_SCHEDULER_JOB"]),
+  ...(isPlanted("class-in-job-env") ? [] : ["NATIVIUM_SCHEDULER_CLASS"]),
   "NATIVIUM_JOB_ENV",
   "NATIVIUM_JOB_MEMORY_MB",
   "NATIVIUM_JOB_WORKERS",

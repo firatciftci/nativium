@@ -1,5 +1,6 @@
 import process from "node:process";
 import { vitestLimit } from "./fast-plan.ts";
+import { isPlanted } from "./scheduler/plant.ts";
 
 export type Step = {
   name: string;
@@ -59,12 +60,17 @@ export const CARGO_TEST: Step = {
 };
 
 export function vitestSummary(output: string): string {
-  return Array.from(
+  const parts = Array.from(
     output.matchAll(
       /^ *(?:(Test Files|Tests) +(\d.*)|(test cache:|slowest:|rerun because:|skipped file:) (\S.*))$/gm,
     ),
     ([, label, counts, other, rest]) => `${label ?? other} ${counts ?? rest}`,
-  ).join(", ");
+  );
+  if (!isPlanted("drop-reference-reruns"))
+    parts.push(
+      `reference reruns: ${[...output.matchAll(/Chromium reference incomplete \(.*\), reran once/g)].length}`,
+    );
+  return parts.join(", ");
 }
 
 export const VITEST: Step = {

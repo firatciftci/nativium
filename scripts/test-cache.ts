@@ -22,6 +22,11 @@ import { diskFullMessage, fullPathIn, isDiskFull } from "./disk-full.ts";
 import { emptyRun, guardedOf, TEST_CACHE_RUN } from "./test-empty-run.ts";
 import { restrictEnvironment } from "./test-environment.ts";
 import {
+  recordingRefusal,
+  SHARED_STORE,
+  silentRecording,
+} from "./test-recording.ts";
+import {
   COORDINATOR,
   FORBIDDEN,
   forbiddenOf,
@@ -64,9 +69,7 @@ const PROVIDED: Record<string, (() => string) | null> = {
 const root = process.cwd();
 
 const traces = path.join(root, ".nativium", "test-cache", "trace");
-const storeRoot =
-  process.env.NATIVIUM_TEST_STORE ??
-  path.join(os.homedir(), ".cache", "nativium", "test-results");
+const storeRoot = process.env.NATIVIUM_TEST_STORE ?? SHARED_STORE;
 try {
   mkdirSync(storeRoot, { recursive: true });
 } catch (error) {
@@ -126,6 +129,10 @@ if (!isPlan && process.env[SANDBOX] == null) {
     process.exit(75);
   }
 }
+const refusal = isPlan
+  ? null
+  : recordingRefusal(process.env, import.meta.dirname);
+const isJob = process.env.NATIVIUM_JOB_ENV != null;
 const store = openStore(storeRoot, fingerprints(root, PROVIDED), () =>
   variablePrints(root),
 );
@@ -421,6 +428,7 @@ const isOutput = (name: string) =>
   );
 
 let count = 0;
+let recordable = 0;
 let disagreements: Array<string> = [];
 const full: { path: string | null } = { path: null };
 try {
@@ -433,8 +441,10 @@ try {
           ? undefined
           : inputsOf(modules, traced.get(file) ?? [], isOutput);
       if (keys == null) continue;
+      recordable++;
       reads.set(file, readsOf([...global, ...keys]));
-      if (store.record(file, [...global, ...keys], ms)) count++;
+      if (refusal == null && store.record(file, [...global, ...keys], ms))
+        count++;
     }
   }
   disagreements = recordUpkeep({
@@ -451,6 +461,20 @@ try {
   full.path = error.path ?? storeRoot;
 }
 const unrun = unrunOf(skipped, part);
+const silence = silentRecording({
+  isJob,
+  passes: passed.size,
+  recordable,
+  recorded: count,
+  refusal,
+  unhandled: result.unhandledErrors.length,
+});
+if (silence != null)
+  process.stdout.write(
+    `test cache: recorded nothing inside a job: ${silence}\n`,
+  );
+else if (refusal != null)
+  process.stdout.write(`test cache: recording nothing: ${refusal}\n`);
 process.stdout.write(
   report({
     hits,

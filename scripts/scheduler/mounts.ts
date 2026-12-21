@@ -27,7 +27,10 @@ export function mountsUnder(dir: string): Array<string> {
   } catch {
     return [];
   }
-  if (!isPlanted("mount-table-always") && !hasOtherDevice(real, device))
+  if (
+    !isPlanted("mount-table-always") &&
+    (isPlanted("skip-device-check") || !hasOtherDevice(real, device))
+  )
     return [];
   const listed = spawnSync("mount", [], { encoding: "utf8", timeout: 10_000 });
   return [...listed.stdout.matchAll(/ on (.+?) (?:\(|type )/g)]

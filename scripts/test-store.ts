@@ -45,7 +45,10 @@ export const GLOBAL = [
   "read:scripts/test-trace.ts",
   "read:scripts/test-trace-setup.ts",
 ];
-export const SCHEDULING = ["scripts/test-schedule.ts"];
+export const SCHEDULING = [
+  "scripts/test-schedule.ts",
+  "scripts/test-recording.ts",
+];
 const BUILT = /^crates\/node\/npm\/[^/]+\/[^/]+\.(?:node|dylib|so|dll)$/;
 const byName = (left: string, right: string) => left.localeCompare(right);
 

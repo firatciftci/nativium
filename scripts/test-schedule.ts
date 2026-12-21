@@ -35,6 +35,7 @@ const MAC = [
   "scripts/disk-full.test.ts",
   "scripts/test-cache-audio.test.ts",
   "scripts/scheduler-disk.test.ts",
+  "scripts/scheduler-mount-boundary.test.ts",
   "scripts/scheduler-mac.test.ts",
   "packages/core/test/stack.test.ts",
   "packages/core/test/resource-management.test.ts",
