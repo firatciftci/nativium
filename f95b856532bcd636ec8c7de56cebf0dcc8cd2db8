@@ -1,0 +1,10 @@
+Squashed from 3 commits (gate head bebf8972d1dd066356d937f13a2920d487a887d9), oldest first:
+
+commit 48c55730c9507314283495aafefca9a5452333da
+fix(vite): a module the runner asks for after an update is fetched afresh when a prefetch of it from before the update is still in flight, where the runner's request joined that prefetch and evaluated the module's code from before the edit, so a device could stay on the old module
+
+commit 0b1893415589db53a69619accee9a6cd77a16cc9
+fix(vite): a module whose prefetched code the runner never took, because an update arrived first, is refetched and re-evaluated on the runner's next request, where the server had counted that code as served and answered the runner's cached check with cache, so a device stayed on the module from before the edit
+
+commit bebf8972d1dd066356d937f13a2920d487a887d9
+test(dev): when dev.test's until() times out it prints each device's last 40 hot updates and module fetches, with how the server answered each fetch, from a trail the dev client now keeps in place of the runner's silenced HMR logger, so a lost hot update explains itself
