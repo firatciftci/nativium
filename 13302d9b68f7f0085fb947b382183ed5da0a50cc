@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head d5480dbfd192f335b82d9fc9d81bd26a76ca5917), oldest first:
+
+commit 52c1eeaf25576a578a5319c60c6525f9abcfbe88
+fix(webrtc): close() releases the native peer connection at once rather than when GC collects it, keeping only its final stats report so getStats() after close answers as Chromium does, with a test that counts live native peers after close() at each stage of a connection
+
+commit d5480dbfd192f335b82d9fc9d81bd26a76ca5917
+fix(scripts): a device suite's exit comes from every unit's verdict through one suiteExit rule, never from a subset: the webrtc suite kept its call checks and its unit verdicts in one list and set its exit from calls and wpt alone, so any other unit could print FAIL while the suite passed; its call checks now print as matches or differs and only feed the calls verdict; an audit of the other eight suite scripts found each already derives its exit from all of its checks, and windows now uses the same rule, with a control that plants a failing verdict in each unit position
