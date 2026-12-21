@@ -114,6 +114,8 @@ describe("phone leases", () => {
     expect(kept.exit, kept.log).toBe(0);
     expect(kept.log).toContain("android PHONE1");
     expect(kept.left).toEqual(["com.example.owner"]);
+    expect(planted.exit, planted.log).toBe(0);
+    expect(planted.log).toContain("android PHONE1");
     expect(planted.left).toEqual([]);
   });
 

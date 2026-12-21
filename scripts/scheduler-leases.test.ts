@@ -108,6 +108,7 @@ describe("the scheduler", () => {
     );
     expect(kept.output).toContain("started on w2-host (attempt 2");
     expect(kept.left).toEqual([]);
+    expect(planted.output).toMatch(/^started$/m);
     expect(planted.exit, planted.output).toBeNull();
   });
 

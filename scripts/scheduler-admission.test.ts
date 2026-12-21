@@ -255,6 +255,7 @@ describe("the scheduler", () => {
     expect(planted.output).toMatch(
       /900 MB is more than the \d+ MB outside the gate's \d+ MB reservation/,
     );
+    expect(unheld.exit, unheld.output).toBe(0);
     expect(unheld.output).not.toMatch(/MB is more than the \d+ MB outside/);
   });
 

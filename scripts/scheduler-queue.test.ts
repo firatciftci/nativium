@@ -34,7 +34,9 @@ async function gatesTogether(plant: string): Promise<Array<string>> {
   return batches(scheduler.root);
 }
 
-async function didGatesOverlap(plant: string): Promise<boolean> {
+async function gateOverlap(
+  plant: string,
+): Promise<{ overlapped: boolean; exits: Array<number> }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("driver", { dims: "role=gate", slots: 2 });
   const driver = gateDriver(scheduler.root, { seconds: 3 });
@@ -44,9 +46,12 @@ async function didGatesOverlap(plant: string): Promise<boolean> {
     10_000,
   );
   const second = scheduler.gate("h2", driver);
-  await Promise.all([first.done, second.done]);
+  const exits = await Promise.all([first.done, second.done]);
   scheduler.stop();
-  return existsSync(path.join(scheduler.root, "overlaps"));
+  return {
+    overlapped: existsSync(path.join(scheduler.root, "overlaps")),
+    exits,
+  };
 }
 
 async function clientLeftQueue(
@@ -305,11 +310,13 @@ describe("the scheduler", () => {
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
-      didGatesOverlap(""),
-      didGatesOverlap("two-batches"),
+      gateOverlap(""),
+      gateOverlap("two-batches"),
     ]);
-    expect(kept).toBe(false);
-    expect(planted).toBe(true);
+    expect(kept.exits).toEqual([0, 0]);
+    expect(kept.overlapped).toBe(false);
+    expect(planted.exits).toEqual([0, 0]);
+    expect(planted.overlapped).toBe(true);
   });
 
   it("takes a head whose client stopped out of the gate queue and leaves the other queued heads, and the control that drops the whole queue drops them too", async ({

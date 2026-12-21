@@ -21,6 +21,7 @@ describe("the scheduler", () => {
         ),
       );
     expect(planted.result).toBe("waited on itself");
+    expect(unlogged.result, unlogged.output).toBe("passed");
     expect(unlogged.output).not.toContain("ran as job");
   }, 60_000);
 

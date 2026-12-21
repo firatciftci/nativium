@@ -47,7 +47,7 @@ async function limited(
     "--",
     "sh",
     "-c",
-    'echo step=build >> "$NATIVIUM_JOB_REPORT"; echo done=build >> "$NATIVIUM_JOB_REPORT"; echo step=hung >> "$NATIVIUM_JOB_REPORT"; sleep 30',
+    'echo started; echo step=build >> "$NATIVIUM_JOB_REPORT"; echo done=build >> "$NATIVIUM_JOB_REPORT"; echo step=hung >> "$NATIVIUM_JOB_REPORT"; sleep 30',
   ]);
   const exit = await within(run.done, 5000);
   run.child.kill("SIGKILL");
@@ -234,6 +234,9 @@ describe("the scheduler", () => {
       /scheduler: waiting \d+ s: w1-host: 500 MB doesn't fit/,
     );
     const planted = await boundedWait("reserved-expires,wait-bound");
+    expect(planted.output).toMatch(
+      /scheduler: waiting \d+ s: w1-host: 500 MB doesn't fit/,
+    );
     expect(planted.exit, planted.output).toBeNull();
   });
 
@@ -256,6 +259,7 @@ describe("the scheduler", () => {
     expect(classNamed.output).toContain(
       "timed out after 20 s, the fast class's run limit, in hung",
     );
+    expect(unlimited.output).toMatch(/^started$/m);
     expect(unlimited.exit, unlimited.output).toBeNull();
     expect(timedOut.exit, timedOut.output).toBe(124);
     expect(stepless.output).toContain("in no step it reported");

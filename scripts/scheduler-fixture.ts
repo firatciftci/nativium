@@ -1,7 +1,7 @@
 import type { ChildProcess, StdioNull, StdioPipe } from "node:child_process";
 import type * as fs from "node:fs";
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   closeSync,
@@ -21,6 +21,7 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, onTestFinished, vi } from "vitest";
+import { ranTo } from "./probe.ts";
 
 export type Run = {
   child: ChildProcess;
@@ -122,6 +123,7 @@ export function guarded(
   groups.add(pid);
   child.on("exit", () => groups.delete(pid));
   child.kill = (signal: NodeJS.Signals | number = "SIGTERM"): boolean => {
+    if (!groups.has(pid)) return false;
     try {
       process.kill(-pid, signal);
       return true;
@@ -316,13 +318,35 @@ export async function placed(
   return started;
 }
 
-export function pids(file: string): Array<number> {
+const started = new Map<number, string | null>();
+
+function startOf(pid: number): string | null {
+  const { stdout } = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+    encoding: "utf8",
+  });
+  return stdout.trim() || null;
+}
+
+function listed(file: string): Array<number> {
   if (!existsSync(file)) return [];
   return readFileSync(file, "utf8").split(/\s+/).filter(Boolean).map(Number);
 }
 
+export function pids(file: string): Array<number> {
+  const found = listed(file);
+  for (const pid of found)
+    if (!started.has(pid)) started.set(pid, startOf(pid));
+  return found;
+}
+
 export function killAll(file: string): void {
-  for (const pid of pids(file)) if (isAlive(pid)) process.kill(pid, "SIGKILL");
+  for (const pid of listed(file)) {
+    const start = started.get(pid);
+    if (start == null || start !== startOf(pid)) continue;
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
 }
 
 export async function within(
@@ -905,10 +929,16 @@ export function fakeDevices(root: string): {
 }
 
 export function cpuOf(output: string): number {
-  return Number(/(\d+) CPU seconds/.exec(output)?.[1] ?? -1);
+  const seconds = /(\d+) CPU seconds/.exec(output)?.[1];
+  if (seconds == null)
+    throw new Error(
+      `the run printed no CPU seconds line, so it never reached its end:\n${output}`,
+    );
+  return Number(seconds);
 }
 
-export const BUSY = "while (process.cpuUsage().user < 2.5e6);";
+export const BUSY =
+  'while (process.cpuUsage().user < 2.5e6); console.log("burned");';
 
 const DEVICE_BUSY = [
   'const { appendFileSync, existsSync, writeFileSync } = require("node:fs");',
@@ -916,6 +946,7 @@ const DEVICE_BUSY = [
   'appendFileSync(process.env.NATIVIUM_JOB_DEVICES, "ios " + udid + String.fromCharCode(10));',
   'writeFileSync(registered, "");',
   "while (!existsSync(burned)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);",
+  'console.log("burned");',
 ].join(" ");
 
 const DEVICE = [
@@ -940,7 +971,7 @@ export async function measuredCpu(
     env: fakeDevices(scheduler.root).env,
   });
   const own = scheduler.run(["--", process.execPath, "-e", BUSY]);
-  await own.done;
+  ranTo({ exit: await own.done, output: own.output() }, "burned");
   let registered: Run | null = null;
   if (hasDevice) {
     const udid = `TEST-DEVICE-${path.basename(scheduler.root)}`;
@@ -962,8 +993,9 @@ export async function measuredCpu(
       udid,
       ...signals,
     ]);
-    await registered.done;
+    const exit = await registered.done;
     device.kill("SIGKILL");
+    ranTo({ exit, output: registered.output() }, "burned");
   }
   const status = scheduler.status();
   scheduler.stop();

@@ -322,8 +322,11 @@ describe("the scheduler", () => {
     expect(kept[0]).toContain(
       "held back, it doesn't answer: xcrun simctl lists no available simulator named sn-dead on w1-host",
     );
+    expect(kept[1]).toMatch(/^ {2}device sn-dead /);
     expect(kept[1]).not.toContain("held back");
+    expect(kept[2]).toMatch(/^ {2}device sn-alive /);
     expect(kept[2]).not.toContain("held back");
+    expect(planted[0]).toMatch(/^ {2}device sn-dead /);
     expect(planted[0]).not.toContain("held back");
   });
 

@@ -45,10 +45,13 @@ async function clientGone(
   await scheduler.worker("d1", { dims: "role=gate", slots: 1 });
   const driver = gateDriver(scheduler.root, { seconds: 6 });
   const run = scheduler.gate("h1", driver, 300);
-  await didHappen(
-    () => existsSync(path.join(scheduler.root, "started")),
-    10_000,
-  );
+  if (
+    !(await didHappen(
+      () => existsSync(path.join(scheduler.root, "started")),
+      10_000,
+    ))
+  )
+    throw new Error(`the gate driver never started its batch: ${run.output()}`);
   run.child.kill("SIGKILL");
   const read = (): Array<{
     state: string;
@@ -127,6 +130,7 @@ describe("the scheduler", () => {
     ]);
     expect(kept.exit).toBe(0);
     expect(kept.results).toEqual(["landed h1"]);
+    expect(planted.results).toHaveLength(1);
     expect(planted.results[0]).not.toBe("landed h1");
   });
 

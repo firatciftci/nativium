@@ -30,7 +30,11 @@ async function slotted(
 
 async function partsBesideAgent(
   plant: string,
-): Promise<{ started: Array<number | null>; budgets: Array<number> }> {
+): Promise<{
+  started: Array<number | null>;
+  budgets: Array<number>;
+  exits: Array<number | null>;
+}> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", {
     memory: 20_000,
@@ -76,7 +80,7 @@ async function partsBesideAgent(
         : null,
     ),
   );
-  await Promise.all(
+  const exits = await Promise.all(
     [agent, ...parts.map(({ run }) => run)].map(async ({ done }) =>
       within(done, 20_000),
     ),
@@ -85,7 +89,7 @@ async function partsBesideAgent(
     Number(readFileSync(file, "utf8").trim()),
   );
   scheduler.stop();
-  return { started, budgets };
+  return { started, budgets, exits };
 }
 
 async function partsBesideFullSlots(
@@ -159,6 +163,7 @@ describe("the scheduler", () => {
     expect(mac).toBeGreaterThanOrEqual(6000);
     expect(hosts).toBeGreaterThanOrEqual(4000);
     expect(mac + hosts).toBe(12_800);
+    expect(planted.exits).toEqual([0, 0, 0]);
     expect(planted.started).toContain(null);
   });
 

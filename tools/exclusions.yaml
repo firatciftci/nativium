@@ -1590,6 +1590,16 @@
   kind: environment guard
   reason: The TCC test starts a job over ssh to localhost with the worker's job key, which only a Mac with that key installed by install.ts has; the job launcher's own test runs everywhere.
   track: scheduler
+- file: scripts/scheduler-kills.test.ts
+  match: it.runIf(isInside)(
+  kind: environment guard
+  reason: The pid reuse tests run only inside the user and pid namespace the linux test creates, where ns_last_pid hands a recorded pid or group id to a fresh process; the tests of a recorded process killed and an unseen pid spared run everywhere.
+  track: scheduler
+- file: scripts/scheduler-kills.test.ts
+  match: it.runIf(process.platform === "linux" && !isInside)(
+  kind: environment guard
+  reason: A user and pid namespace, which the pid reuse tests need, exists only on Linux, and the namespace's own run skips this test so it never recurses; the linux fast part runs it.
+  track: scheduler
 - file: scripts/scheduler-leftovers.test.ts
   match: it.skipIf(nested != null)(
   kind: environment guard

@@ -28,7 +28,10 @@ async function boundedRelease(
       "-c",
       `trap "" TERM; echo ${label} >> ${started}; sleep 60`,
     ]);
-  await didHappen(() => lines(started).length === 2, 15_000);
+  if (!(await didHappen(() => lines(started).length === 2, 15_000)))
+    throw new Error(
+      `the first job and its borrower didn't both start: ${lines(started).join(", ")}`,
+    );
   const gateFile = path.join(scheduler.root, "gate-started");
   const submitted = Date.now();
   const gate = scheduler.run(
@@ -67,6 +70,7 @@ describe("the scheduler", () => {
     expect(kept.output).toMatch(
       /after \d+ s in the queue and \d+ s for preempted jobs to release their memory/,
     );
+    expect(planted.output).toMatch(/^scheduler: job \d+ \(gate fast mac\)$/m);
     expect(planted.delay, planted.output).toBeNull();
   }, 90_000);
 });

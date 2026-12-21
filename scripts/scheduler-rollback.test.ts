@@ -92,7 +92,13 @@ async function submittedDuringDrain(
     "-c",
     "echo survived-$((1 + 1))",
   ]);
-  await didHappen(() => run.output().includes("scheduler: waiting"), 30_000);
+  if (
+    !(await didHappen(
+      () => run.output().includes("scheduler: waiting"),
+      30_000,
+    ))
+  )
+    throw new Error(`the job never queued during the drain: ${run.output()}`);
   await scheduler.restart(300, "SIGKILL", () => restore(state, plant));
   await scheduler.worker("w1", { dims: "pool=later" });
   const exit = await within(run.done, 15_000);

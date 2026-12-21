@@ -162,7 +162,10 @@ describe("the scheduler", () => {
     expect(kept.exit, kept.log).toBe(0);
     expect(kept.log).toContain("yes");
     const planted = await preparedHermes("hermes");
-    expect(planted.exit, planted.log).not.toBe(0);
+    expect(planted.exit, planted.log).toBe(1);
+    expect(planted.log).toMatch(
+      /^cat: hermes-installed: No such file or directory$/m,
+    );
   });
 
   it("runs a private worker's job under its checkout's heavy.ts in heavy.ts's own queue, with the job's own admission and heavy.ts lock dropped, refuses a job with no heavy.ts to run under, and the control that runs jobs directly takes capacity outside heavy.ts", async ({

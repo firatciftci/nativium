@@ -14,6 +14,9 @@ describe("the scheduler", () => {
       /rolled back to the previous bundle and ledger on coordinator, w1: the canary failed: .*status/,
     );
     expect(kept.ran, kept.said).toBe(true);
+    expect(planted.said).toMatch(
+      /deploy of \S+ failed: the canary failed: .*status/,
+    );
     expect(planted.ran).toBe(false);
   }, 180_000);
 });
