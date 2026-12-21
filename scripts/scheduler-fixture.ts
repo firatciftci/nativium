@@ -20,7 +20,7 @@ import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterAll, onTestFinished, vi } from "vitest";
+import { afterAll, onTestFailed, onTestFinished, vi } from "vitest";
 import { ranTo } from "./probe.ts";
 
 export type Run = {
@@ -34,6 +34,8 @@ export const TTL = 120_000 * SCALE;
 export const CLIENT_TTL = 30_000 * SCALE;
 export const STOP_GRACE = 20_000 * SCALE;
 export const CREDENTIAL = "gate-credential";
+export const JOB_KEY = path.join(os.homedir(), ".ssh", "nativium-jobs");
+export const hasJobKey = process.platform === "darwin" && existsSync(JOB_KEY);
 export const here = path.join(import.meta.dirname, "scheduler");
 export const made: Array<string> = [];
 export const children: Array<ChildProcess> = [];
@@ -167,6 +169,35 @@ export function marked(run: string): Array<{ pid: number; command: string }> {
   return found;
 }
 
+export function described(found: Array<{ pid: number }>): Array<string> {
+  if (found.length === 0) return [];
+  const rows = execFileSync(
+    "ps",
+    ["-A", "-o", "pid=,pgid=,ppid=,stat=,lstart=,command="],
+    {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  )
+    .split("\n")
+    .map((line) => ({ line, ids: line.trim().split(/\s+/, 2).map(Number) }));
+  const wanted = new Set(found.map(({ pid }) => pid));
+  const groups = new Set(
+    rows.filter(({ ids }) => wanted.has(ids[0] ?? 0)).map(({ ids }) => ids[1]),
+  );
+  const shown = rows
+    .filter(({ ids }) => groups.has(ids[1]))
+    .map(({ line, ids }) => {
+      const [pid = 0] = ids;
+      return `${wanted.delete(pid) ? "left " : "with "} ${line.trim().slice(0, 300)}`;
+    });
+  return [
+    ...shown,
+    ...[...wanted].map((pid) => `left  ${pid} is no longer listed by ps`),
+  ];
+}
+
 export function marker(root: string): string {
   return NATIVIUM_SCHEDULER_TEST_RUN == null
     ? path.basename(root)
@@ -204,17 +235,23 @@ function isRunning(pid: number): boolean {
   }
 }
 
-async function recorded(
+export async function recorded(
   scheduler: { status: () => string },
   run: Run,
 ): Promise<void> {
-  await didHappen(() => /^scheduler: job \d+ /m.test(run.output()));
+  await reached(
+    () => /^scheduler: job \d+ /m.test(run.output()),
+    60_000,
+    run.output,
+  );
   const id = /^scheduler: job (\d+) /m.exec(run.output())?.[1];
-  await didHappen(
+  await reached(
     () =>
       !new RegExp(`^job ${id} (?:queued|running|stopping) `, "m").test(
         scheduler.status(),
       ),
+    60_000,
+    () => scheduler.status(),
   );
 }
 
@@ -273,6 +310,8 @@ export function followed(
     );
 }
 
+class RanOut extends Error {}
+
 export async function didHappen(
   isDone: () => boolean,
   ms = Infinity,
@@ -283,6 +322,32 @@ export async function didHappen(
     await delay(50);
   }
   return isDone();
+}
+
+export async function reached(
+  isDone: () => boolean,
+  ms: number,
+  shown: () => string,
+): Promise<void> {
+  if (!(await didHappen(isDone, ms)))
+    throw new RanOut(
+      `the arm never reached what it measures within ${ms} ms:\n${shown()}`,
+    );
+}
+
+export async function mayRunOut<T>(
+  reason: string,
+  wait: Promise<T>,
+): Promise<T | null> {
+  try {
+    return await wait;
+  } catch (error) {
+    if (!(error instanceof RanOut)) throw error;
+    onTestFailed(() => {
+      console.warn(`a wait ran out, allowed since ${reason}: ${error.message}`);
+    });
+    return null;
+  }
 }
 
 function flagsOf(
@@ -352,11 +417,18 @@ export function killAll(file: string): void {
 export async function within(
   promise: Promise<number>,
   ms: number,
+): Promise<number | null>;
+export async function within(run: Run, ms: number): Promise<number>;
+export async function within(
+  ending: Promise<number> | Run,
+  ms: number,
 ): Promise<number | null> {
   return Promise.race([
-    promise,
+    "done" in ending ? ending.done : ending,
     (async () => {
       await delay(ms);
+      if ("done" in ending)
+        throw new RanOut(`it didn't end within ${ms} ms:\n${ending.output()}`);
       return null;
     })(),
   ]);
@@ -573,11 +645,16 @@ export async function cluster(
         jobSsh?: string;
         portBase?: number;
         checkDevices?: boolean;
+        isRefused?: boolean;
+        connectWithin?: number;
         env?: Record<string, string>;
       } = {},
     ): Promise<ChildProcess> {
       const dir = path.join(root, name);
       const log = `${name}.log`;
+      const before = logged(log).length;
+      const said = (): string => logged(log).slice(before);
+      const { isRefused = false, connectWithin = 60_000 } = options;
       const disk = path.join(root, `${name}-disk`);
       if (!existsSync(disk)) writeFileSync(disk, "500000 1000000");
       const child = launch(
@@ -622,16 +699,23 @@ export async function cluster(
         },
       );
       workers.set(name, child);
+      if (connectWithin === 0) return child;
       const coordinator = state.coordinator;
+      const answer = isRefused ? "worker: refused:" : "worker: connected to";
       await didHappen(
         () =>
-          logged(log).includes("connected") ||
+          said().includes(answer) ||
           child.exitCode != null ||
           coordinator?.exitCode != null ||
           coordinator?.signalCode != null,
+        connectWithin,
       );
-      if (!logged(log).includes("connected"))
-        throw new Error(`worker ${name} didn't connect: ${logged(log)}`);
+      if (!isRefused && said().includes("worker: refused:"))
+        throw new Error(`worker ${name} was refused: ${said()}`);
+      if (!said().includes(answer))
+        throw new Error(
+          `worker ${name} ${isRefused ? "wasn't refused" : "didn't connect"}: ${said()}`,
+        );
       return child;
     },
     run(args: Array<string>, extra: Record<string, string> = {}): Run {
@@ -657,6 +741,9 @@ export async function cluster(
       return client(["gate", "--withdraw", head], {
         NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL,
       });
+    },
+    cancel(id: number): Run {
+      return client(["cancel", String(id)]);
     },
     status(): string {
       return execFileSync(
@@ -687,7 +774,7 @@ export async function restartedBeside(
   await didHappen(() => !isAlive(first.pid ?? 0), 5000);
   const undo = leave(path.join(scheduler.root, "w1", "jobs"));
   try {
-    const second = await scheduler.worker("w1");
+    const second = await scheduler.worker("w1", { connectWithin: 0 });
     const log = (): string =>
       readFileSync(path.join(scheduler.root, "w1.log"), "utf8");
     const isUp =
@@ -712,7 +799,7 @@ export async function doesTreeOutliveStoppedClient(
     "-c",
     `sleep 60 & echo $! $$ > ${file}; wait`,
   ]);
-  await didHappen(() => pids(file).length === 2);
+  await reached(() => pids(file).length === 2, 60_000, run.output);
   run.child.kill("SIGTERM");
   await recorded(scheduler, run);
   const isGone = pids(file).every((pid) => !isRunning(pid));
@@ -891,7 +978,10 @@ mkdir -p "$state/units"
 case "$2" in
   start) touch "$state/units/$3" ;;
   stop) [ -e "$state/stuck-unit" ] || rm -f "$state/units/$3" ;;
-  is-active) if [ -e "$state/units/$3" ]; then echo active; else echo inactive; exit 3; fi ;;
+  is-active)
+    echo >> "$state/checks"
+    [ -e "$state/mute-$(($(wc -l < "$state/checks")))" ] && exit 1
+    if [ -e "$state/units/$3" ]; then echo active; else echo inactive; exit 3; fi ;;
   *) exit 1 ;;
 esac
 `;

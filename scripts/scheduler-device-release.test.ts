@@ -117,7 +117,110 @@ async function leftBehind(
   };
 }
 
+async function unansweredCheck(
+  plant: string,
+  muted: "none" | "first" | "second",
+): Promise<{
+  isStopped: boolean;
+  isOverlayLeft: boolean;
+  nextSaw: string | null;
+  output: string;
+}> {
+  const scheduler = await cluster(plant);
+  const { state, env } = fakeDevices(scheduler.root);
+  const overlays = path.join(scheduler.root, "emulator-tmp");
+  const overlay = path.join(overlays, "sn-a", "emulator-x.qcow2");
+  const unit = path.join(state, "units", "emu@sn-a");
+  const next = path.join(scheduler.root, "next");
+  mkdirSync(path.dirname(overlay), { recursive: true });
+  await scheduler.worker("w1", {
+    devices: "sn-a=android:1",
+    unit: "emu@",
+    emulatorTmp: overlays,
+    env,
+  });
+  if (muted !== "none")
+    writeFileSync(
+      path.join(state, muted === "first" ? "mute-1" : "mute-2"),
+      "",
+    );
+  if (muted === "second") writeFileSync(path.join(state, "stuck-unit"), "");
+  const run = scheduler.run([
+    "--device",
+    "sn-a",
+    "--",
+    "sh",
+    "-c",
+    `${scheduler.root}/bin/systemctl --user start emu@sn-a && touch ${overlay}`,
+  ]);
+  await within(run, 20_000);
+  const seen = {
+    isStopped: !existsSync(unit),
+    isOverlayLeft: existsSync(overlay),
+  };
+  const following = scheduler.run([
+    "--device",
+    "sn-a",
+    "--wait",
+    "40",
+    "--",
+    "sh",
+    "-c",
+    `if [ -e ${unit} ]; then echo up; else echo down; fi > ${next}`,
+  ]);
+  await within(following, 20_000);
+  scheduler.stop();
+  return {
+    ...seen,
+    nextSaw: existsSync(next) ? readFileSync(next, "utf8").trim() : null,
+    output: `${run.output()}\n${following.output()}`,
+  };
+}
+
 describe("the scheduler", () => {
+  it("stops a leased emulator before it deletes its overlays when the check whether it runs gives no answer, and the control that takes no answer for a no deletes them under the running emulator and passes the device on", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      unansweredCheck("", "first"),
+      unansweredCheck("no-answer-as-down", "first"),
+    ]);
+    const { output, ...released } = kept;
+    expect(released, output).toEqual({
+      isStopped: true,
+      isOverlayLeft: false,
+      nextSaw: "down",
+    });
+    expect(planted.isStopped, planted.output).toBe(false);
+    expect(planted.nextSaw, planted.output).toBe("up");
+  });
+
+  it("holds a device back when the check after its emulator's stop gives no answer, and the control that takes no answer for a no passes it on with the emulator running", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      unansweredCheck("", "second"),
+      unansweredCheck("no-answer-as-down", "second"),
+    ]);
+    expect(kept.nextSaw, kept.output).toBeNull();
+    expect(kept.isOverlayLeft, kept.output).toBe(true);
+    expect(kept.output).toContain(
+      "emu@sn-a still runs after systemctl --user stop",
+    );
+    expect(planted.nextSaw, planted.output).toBe("up");
+  });
+
+  it("passes a device on once its emulator is inactive, which systemctl says with exit code 3, and the control that takes that exit code for no answer holds it back", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      unansweredCheck("", "none"),
+      unansweredCheck("exit-as-no-answer", "none"),
+    ]);
+    expect(kept.nextSaw, kept.output).toBe("down");
+    expect(planted.nextSaw, planted.output).toBeNull();
+  });
+
   it.for(["android", "ios"] as const)(
     "releases what a job left on each %s device it leased, whether it exited or was stopped, including an emulator's overlays, deletes overlays no emulator owns, and holds the device back until that is released; the controls that skip the release, the overlay scan, or the overlay delete leave what they skip",
     async (platform, { expect }) => {

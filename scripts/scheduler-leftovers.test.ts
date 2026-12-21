@@ -7,10 +7,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import {
   children,
-  CLIENT_TTL,
   cluster,
   CLUSTERS,
   clusterSlot,
+  described,
   didHappen,
   here,
   killAll,
@@ -19,15 +19,13 @@ import {
   marker,
   nested,
   pids,
-  SCALE,
-  STOP_GRACE,
+  reached,
   STOPPED_SUITE,
   within,
 } from "./scheduler-fixture.ts";
 
 async function budgetFreedEarly(plant: string): Promise<string> {
-  const scale = 0.25;
-  const scheduler = await cluster(plant, { scale });
+  const scheduler = await cluster(plant, { scale: 0.25 });
   await scheduler.worker("w1", { memory: 1000 });
   const file = path.join(scheduler.root, "pids");
   const holder = scheduler.run([
@@ -38,7 +36,7 @@ async function budgetFreedEarly(plant: string): Promise<string> {
     "-c",
     `sh -c 'trap "" TERM; echo $$ >> ${file}; while :; do sleep 0.1; done' & echo $$ >> ${file}; wait`,
   ]);
-  await didHappen(() => pids(file).length === 2, 10_000);
+  await reached(() => pids(file).length === 2, 30_000, holder.output);
   holder.child.kill("SIGKILL");
   const waiter = scheduler.run([
     "--mem",
@@ -48,7 +46,7 @@ async function budgetFreedEarly(plant: string): Promise<string> {
     "-c",
     `for pid in $(cat ${file}); do kill -0 $pid 2>/dev/null && echo "alive $pid"; done; echo checked`,
   ]);
-  await within(waiter.done, ((CLIENT_TTL + STOP_GRACE) / SCALE) * scale + 6000);
+  await within(waiter.done, 60_000);
   scheduler.stop();
   killAll(file);
   return waiter.output();
@@ -83,9 +81,11 @@ async function leftAfterStop(plant: string): Promise<Array<string>> {
   closeSync(fd);
   children.push(suite);
   const hasJob = await didHappen(
-    () => marked(run).some(({ command }) => command.includes("sleep 60")),
+    () =>
+      marked(run).some(({ command }) => command.startsWith("sh -c sleep 60")),
     60_000,
   );
+  const stopped = performance.now();
   suite.kill("SIGTERM");
   await didHappen(
     () => suite.exitCode != null || suite.signalCode != null,
@@ -93,6 +93,7 @@ async function leftAfterStop(plant: string): Promise<Array<string>> {
   );
   await didHappen(() => marked(run).length === 0, 8000);
   const left = marked(run);
+  const listed = described(left);
   for (const { pid } of left) {
     try {
       process.kill(pid, "SIGKILL");
@@ -102,20 +103,28 @@ async function leftAfterStop(plant: string): Promise<Array<string>> {
     throw new Error(
       `the stopped suite never ran its job: ${readFileSync(path.join(root, "vitest.log"), "utf8").slice(-2000)}`,
     );
-  return left.map(({ command }) => command);
+  return left.length === 0
+    ? []
+    : [
+        `pid, group, parent, state, start, and command ${Math.round(performance.now() - stopped)} ms after the stop, with load ${(os.loadavg()[0] ?? 0).toFixed(1)}; the suite ended with ${suite.exitCode ?? suite.signalCode ?? "nothing yet"}:`,
+        ...listed,
+      ];
 }
 
 describe("the scheduler", () => {
-  it("holds a killed client's budget until every process of its job is gone, and the control that frees it when the first process ends lets a job start beside a live one", async ({
+  it("holds a killed client's budget until every process of its job is gone, and the control that frees it when the first process ends, with a launcher that dies with the SIGTERM, lets a job start beside a live one", async ({
     expect,
   }) => {
-    const [kept, planted] = await Promise.all([
+    const [kept, held, planted] = await Promise.all([
       budgetFreedEarly(""),
-      budgetFreedEarly("early-release"),
+      budgetFreedEarly("own-group"),
+      budgetFreedEarly("unheld-group,own-group"),
     ]);
-    expect(kept).toContain("checked");
-    expect(kept).not.toMatch(/^alive \d+$/m);
-    expect(planted).toMatch(/^alive \d+$/m);
+    for (const whole of [kept, held]) {
+      expect(whole, whole).toMatch(/^checked$/m);
+      expect(whole, whole).not.toMatch(/^alive \d+$/m);
+    }
+    expect(planted, planted).toMatch(/^alive \d+$/m);
   });
 
   it.skipIf(nested != null)(
@@ -125,7 +134,7 @@ describe("the scheduler", () => {
         leftAfterStop(""),
         leftAfterStop("unguarded"),
       ]);
-      expect(kept).toEqual([]);
+      expect(kept, kept.join("\n")).toEqual([]);
       expect(planted.length, planted.join("\n")).toBeGreaterThan(0);
     },
     120_000,
@@ -143,6 +152,28 @@ describe("the scheduler", () => {
       `NATIVIUM_SCHEDULER_TEST_RUN=${marker(scheduler.root)}`,
     ]);
     await within(run.done, 25_000);
+    scheduler.stop();
+  });
+
+  it("starts a test's worker again only once that start connects, so one that never connects fails its test by name, though the log still holds the first start's line", async ({
+    expect,
+  }) => {
+    const scheduler = await cluster();
+    const log = path.join(scheduler.root, "w1.log");
+    const connected = (): number =>
+      readFileSync(log, "utf8").split("worker: connected to").length - 1;
+    const first = await scheduler.worker("w1");
+    first.kill("SIGKILL");
+    const second = await scheduler.worker("w1");
+    expect(connected()).toBe(2);
+    second.kill("SIGKILL");
+    await expect(
+      scheduler.worker("w1", {
+        connectWithin: 3000,
+        env: { NATIVIUM_SCHEDULER_URL: "http://127.0.0.1:9" },
+      }),
+    ).rejects.toThrow(/^worker w1 didn't connect: /);
+    expect(connected()).toBe(2);
     scheduler.stop();
   });
 

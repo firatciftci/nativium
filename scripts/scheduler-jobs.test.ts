@@ -122,6 +122,32 @@ async function mismatchedToolchain(
   return { exit, output: run.output() };
 }
 
+async function toolchainDuringStartup(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster(plant);
+  const first = await scheduler.worker("w1", { toolchain: "fake=a" });
+  first.kill("SIGKILL");
+  await new Promise((resolve) => {
+    first.on("exit", resolve);
+  });
+  writeFileSync(path.join(scheduler.root, "w1", "none"), "sleep 1\n");
+  const log = (): string =>
+    readFileSync(path.join(scheduler.root, "w1.log"), "utf8");
+  const banners = (): number =>
+    log()
+      .split("\n")
+      .filter((line) => line.includes("scheduler worker w1 on")).length;
+  void scheduler.worker("w1", { toolchain: "fake=a" }).catch(() => {});
+  await didHappen(() => banners() === 2, 10_000);
+  await delay(1000);
+  const run = scheduler.run(["--toolchain", "fake=a", "--", "echo", "ran"]);
+  const exit = await within(run.done, 40_000);
+  run.child.kill("SIGKILL");
+  scheduler.stop();
+  return { exit, output: `${run.output()}\n${log()}` };
+}
+
 async function pinnedToolchain(
   plant: string,
   reported: string,
@@ -923,6 +949,22 @@ describe("the scheduler", () => {
     const planted = await mismatchedToolchain("toolchain");
     expect(planted.exit, planted.output).toBe(0);
   });
+
+  it("keeps a restarted worker's probed toolchain while its startup probes run, so a job submitted then waits for it and runs, and the control that registers the unprobed empty toolchain refuses the job as needing a toolchain the host lacks", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      toolchainDuringStartup(""),
+      toolchainDuringStartup("unprobed-registration"),
+    ]);
+    expect(kept.output).toContain("worker: ready after");
+    expect(kept.exit, kept.output).toBe(0);
+    expect(kept.output).toContain("\nran\n");
+    expect(planted.exit, planted.output).toBe(75);
+    expect(planted.output).toContain(
+      "w1-host has fake missing, and the job needs fake a",
+    );
+  }, 120_000);
 
   it("refuses a job on a worker whose Xcode or Rust isn't the one the job's checkout pins, naming both, runs it on a worker that has the pins, and the control that ignores pins runs it anyway", async ({
     expect,

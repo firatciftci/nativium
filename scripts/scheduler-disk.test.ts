@@ -9,6 +9,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
 import os from "node:os";
@@ -19,6 +20,7 @@ import {
   cluster,
   didHappen,
   made,
+  reached,
   restartedBeside,
   within,
 } from "./scheduler-fixture.ts";
@@ -65,9 +67,7 @@ function smallDisk(): string {
   return mount;
 }
 
-function imageAt(mount: string): void {
-  const image = `${mount}.dmg`;
-  mkdirSync(mount, { recursive: true });
+function createImage(image: string): void {
   execFileSync("hdiutil", [
     "create",
     "-quiet",
@@ -80,16 +80,22 @@ function imageAt(mount: string): void {
     "-ov",
     image,
   ]);
-  execFileSync("hdiutil", [
-    "attach",
-    "-quiet",
-    "-nobrowse",
-    "-noverify",
-    "-noautoopen",
-    "-mountpoint",
-    mount,
-    image,
-  ]);
+}
+
+const ATTACH = [
+  "attach",
+  "-quiet",
+  "-nobrowse",
+  "-noverify",
+  "-noautoopen",
+  "-mountpoint",
+];
+
+function imageAt(mount: string): void {
+  const image = `${mount}.dmg`;
+  mkdirSync(mount, { recursive: true });
+  createImage(image);
+  execFileSync("hdiutil", [...ATTACH, mount, image]);
   mounts.push(mount);
 }
 
@@ -124,6 +130,80 @@ async function isLeftMounted(plant: string): Promise<boolean> {
   const point = readFileSync(file, "utf8").trim();
   mounts.push(point);
   return !(await didHappen(() => !isMounted(point), 10_000));
+}
+
+function helperOf(image: string): { pid: number; start: string } {
+  const listed = execFileSync("hdiutil", ["info"], { encoding: "utf8" })
+    .split(/^=+$/m)
+    .find((block) => block.includes(image));
+  const pid = /^process ID\s*: (\d+)$/m.exec(listed ?? "")?.[1];
+  if (pid == null) throw new Error(`hdiutil info names no helper of ${image}`);
+  const start = execFileSync("ps", ["-o", "lstart=", "-p", pid], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+  }).trim();
+  return { pid: Number(pid), start: `${start} UTC` };
+}
+
+async function attachedTwice(
+  plant: string,
+): Promise<{
+  exit: number | null;
+  output: string;
+  isRemembered: boolean;
+  isMounted: boolean;
+}> {
+  const scheduler = await cluster(plant, { scale: 0.2 });
+  const worker = await scheduler.worker("w1");
+  const point = path.join(realpathSync(scheduler.root), "shared");
+  const image = `${point}.dmg`;
+  const end = `${point}.end`;
+  mkdirSync(point);
+  createImage(image);
+  mounts.push(point);
+  const run = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    `hdiutil ${ATTACH.join(" ")} ${point} ${image} && echo attached && until [ -e ${end} ]; do sleep 0.1; done`,
+  ]);
+  try {
+    await reached(
+      () => run.output().includes("attached\n"),
+      30_000,
+      run.output,
+    );
+    execFileSync("hdiutil", [...ATTACH, point, image]);
+    const helper = helperOf(image);
+    worker.kill("SIGKILL");
+    await reached(() => worker.signalCode != null, 5000, run.output);
+    const family = path.join(scheduler.root, "w1", "jobs", "1-1", "family");
+    const members = (): Array<{ pid: number; start: string }> =>
+      JSON.parse(readFileSync(family, "utf8")) as Array<{
+        pid: number;
+        start: string;
+      }>;
+    writeFileSync(
+      family,
+      JSON.stringify([
+        ...members().filter(({ pid }) => pid !== helper.pid),
+        helper,
+      ]),
+    );
+    await scheduler.worker("w1");
+    const isRemembered = !(await didHappen(
+      () => members().every(({ pid }) => pid !== helper.pid),
+      10_000,
+    ));
+    writeFileSync(end, "");
+    const exit = await within(run.done, 60_000);
+    const isLeft = !(await didHappen(() => !isMounted(point), 5000));
+    return { exit, output: run.output(), isRemembered, isMounted: isLeft };
+  } finally {
+    run.child.kill("SIGKILL");
+    scheduler.stop();
+    spawnSync("hdiutil", ["detach", "-force", point], { stdio: "ignore" });
+  }
 }
 
 function fill(mount: string): void {
@@ -229,4 +309,17 @@ describe("leaked mounts", () => {
     expect(await isLeftMounted("")).toBe(false);
     expect(await isLeftMounted("no-detach")).toBe(true);
   }, 120_000);
+
+  it("spares the helper of an image a job attached outside its TMPDIR, though the job's saved processes name it, so the image stays mounted for whoever attached the same file since, and the control without the list of shared daemons kills the helper and takes the image away from both", async ({
+    expect,
+  }) => {
+    const kept = await attachedTwice("");
+    const planted = await attachedTwice("reap-shared");
+    expect(kept.exit, kept.output).toBe(0);
+    expect(planted.exit, planted.output).toBe(0);
+    expect(kept.isRemembered).toBe(false);
+    expect(kept.isMounted).toBe(true);
+    expect(planted.isRemembered).toBe(true);
+    expect(planted.isMounted).toBe(false);
+  }, 180_000);
 });

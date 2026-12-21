@@ -22,13 +22,16 @@ import type {
   Dispatched,
   Job,
   Origin,
+  Reported,
   Reservation,
   Spec,
   Worker,
 } from "./ledger.ts";
 import {
   admitted,
+  attemptKey,
   BATCH,
+  besideOn,
   blocker,
   canRun,
   checkoutFor,
@@ -40,6 +43,7 @@ import {
   fastKnee,
   fitOfPart,
   hasDims,
+  heldAttempts,
   isOnline,
   isPastWait,
   isProtected,
@@ -47,6 +51,7 @@ import {
   keptClamp,
   keptRefusal,
   Ledger,
+  minutes,
   newReservation,
   reclaimTarget,
   regrantOf,
@@ -58,10 +63,12 @@ import {
   CANCELED,
   CLIENT_TTL,
   digestOf,
+  FENCE_BOUND,
   GATE_CREDENTIAL,
   HEARTBEAT,
   INFRASTRUCTURE,
   isPlanted,
+  logLine,
   REPORT_EVERY,
   scale,
   seconds,
@@ -90,15 +97,19 @@ type Poll = {
   disk?: Disk;
   reclaimed?: Array<{ checkout: string; size: number; at: number }>;
   measured?: Array<{ id: number; disk: number }>;
-  running: Array<{
-    id: number;
-    attempt: number;
-    peak?: number;
-    live?: number;
-    limit?: number;
-  }>;
+  running: Array<Reported & { peak?: number; live?: number; limit?: number }>;
+  stopping?: Array<Reported>;
   accepting: boolean;
+  ready?: boolean;
 };
+
+function isFenced(job: Job, now: number): boolean {
+  return (
+    job.fence != null &&
+    now - job.fence.since < FENCE_BOUND &&
+    !isPlanted("retry-before-fence")
+  );
+}
 type Orders = { stop: Array<{ id: number; attempt: number }>; run: Array<Job> };
 type Reclaim = { target: number; held: Array<string> } | null;
 
@@ -148,7 +159,7 @@ function isDraining(): boolean {
   if (deployer == null) return false;
   if (isPlanted("stale-drain") || isAlive(deployer)) return true;
   setDrain(null);
-  console.warn(
+  logLine(
     `scheduler: the deploy (pid ${deployer}) that drained the scheduler is gone, so it admits jobs again`,
   );
   return false;
@@ -167,6 +178,7 @@ const clientSeen = new Map<number, number>();
 const workerSeen = new Map<number, number>();
 const queuedAt = new Map<number, number>();
 const polled = new Set<string>();
+const starting = new Set<string>();
 const WAITS: Record<Class, number> = {
   gate: 1800,
   fast: 1800,
@@ -201,7 +213,7 @@ function isDiskError(error: unknown): boolean {
 function fail(error: unknown): string | null {
   if (!isDiskError(error)) return null;
   const message = diskFault(error);
-  if (health.fault == null) console.warn(`scheduler: ${message}`);
+  if (health.fault == null) logLine(`scheduler: ${message}`);
   if (!isPlanted("ledger-fault")) health.fault = message;
   return message;
 }
@@ -262,9 +274,7 @@ function isResetPlanted(request: IncomingMessage): boolean {
 function listen(note: string): void {
   server.listen(Number(values.port), values.host, () => {
     const { port } = server.address() as AddressInfo;
-    console.warn(
-      `scheduler coordinator listening on ${values.host}:${port}${note}`,
-    );
+    logLine(`scheduler coordinator listening on ${values.host}:${port}${note}`);
   });
 }
 
@@ -291,7 +301,7 @@ async function openOrWait(): Promise<Ledger> {
   } catch (error) {
     if (isPlanted("ledger-crash")) throw error;
     startup.refusal = diskFault(error);
-    console.warn(`scheduler: ${startup.refusal}`);
+    logLine(`scheduler: ${startup.refusal}`);
     listen(", refusing work until its ledger opens");
     for (;;) {
       await changeOrTimeout(seconds(5));
@@ -371,7 +381,7 @@ function noteStall(ticked: number): void {
   if (stalled > TICK && !isPlanted("no-pause-grace"))
     stalls.push({ start: clock.ticked + TICK, end: ticked });
   if (stalled >= seconds(2))
-    console.warn(
+    logLine(
       `scheduler: problem: the coordinator's loop stalled ${(stalled / 1000 / scale).toFixed(1)} s; its slowest step before that was ${slowest.what === "" ? "none it times, so the stall came from outside its own work" : `${slowest.what} (${Math.round(slowest.ms)} ms)`}`,
     );
   Object.assign(slowest, { what: "", ms: 0 });
@@ -494,10 +504,46 @@ function lose(job: Job, reason: string): void {
     job.id,
     `infrastructure failure: ${where}, attempt ${job.attempt}: ${reason}; retrying once`,
   );
-  ledger.requeue(job.id);
+  ledger.requeue(
+    job.id,
+    job.worker == null
+      ? null
+      : { worker: job.worker, attempt: job.attempt, since: Date.now() },
+  );
   startClock(job.id);
   nextReport.delete(job.id);
   signal();
+}
+
+function unfence(
+  worker: string,
+  listed: Map<number, number>,
+  stopping: Array<{ id: number; attempt: number }>,
+): void {
+  for (const job of ledger.live()) {
+    const { fence } = job;
+    if (
+      fence?.worker !== worker ||
+      listed.get(job.id) === fence.attempt ||
+      stopping.some(
+        ({ id, attempt }) => id === job.id && attempt === fence.attempt,
+      )
+    )
+      continue;
+    confirmStopped(job.id, fence);
+    signal();
+  }
+}
+
+function confirmStopped(
+  id: number,
+  { worker, attempt }: { worker: string; attempt: number },
+): void {
+  ledger.unfence(id);
+  note(
+    id,
+    `${worker} confirmed attempt ${attempt} stopped, so the retry may start`,
+  );
 }
 
 function cancel(job: Job, reason: string): void {
@@ -541,7 +587,7 @@ function review(
   const waiting = waitingOf(job.id, now);
   if (reserved != null && now > reserved.until && !waiting.warned) {
     waiting.warned = true;
-    console.warn(
+    logLine(
       `scheduler: problem: ${describe(job, now)} passed its reserved bound, ${new Date(reserved.until).toISOString()}, without starting: ${why(job, workers, live, now)}`,
     );
   }
@@ -646,6 +692,7 @@ function tick(): void {
   const workers = ledger.workers();
   queueGates(ledger.live(), now);
   const live = ledger.live();
+  const inUse = occupied(workers, now);
   for (const job of live) {
     const isDriving =
       job.label === BATCH &&
@@ -656,7 +703,7 @@ function tick(): void {
       !isPlanted("client-lease") &&
       sinceAlive(clientSeen, job.id) > CLIENT_TTL;
     if (isLapsed && job.state !== "stopping") lapse(job, now);
-    else if (job.state === "queued") review(job, workers, live, now);
+    else if (job.state === "queued") review(job, workers, inUse, now);
     else if (
       !isPlanted("worker-lease") &&
       sinceAlive(workerSeen, job.id) > WORKER_TTL
@@ -824,23 +871,36 @@ function stale(worker: Worker, listed: Map<number, number>): Orders["stop"] {
   return stop;
 }
 
-const PREEMPT_BOUND = seconds(30);
-const releasing = new Map<
-  number,
-  { job: Job; worker: string; since: number }
->();
+const preemptedAt = new Map<string, number>();
 const preemptedFor = new Map<number, number>();
 const protectedFor = new Map<number, number>();
+const reports = new Map<string, Array<Reported>>();
 
-function released(worker: Worker, listed: Map<number, number>): void {
-  const now = Date.now();
-  for (const [id, { job, worker: name, since }] of releasing)
-    if (
-      name === worker.name &&
-      (listed.get(id) !== job.attempt ||
-        (now - since > PREEMPT_BOUND && !isPlanted("unbounded-release")))
-    )
-      releasing.delete(id);
+function occupied(workers: Array<Worker>, now: number): Array<Job> {
+  return [
+    ...ledger.live().filter((job) => !isFenced(job, now)),
+    ...heldAttempts(workers, reports, preemptedAt, (id) => ledger.job(id), now),
+  ];
+}
+
+function released(): void {
+  const reported = new Set(
+    [...reports.values()].flat().map((attempt) => attemptKey(attempt)),
+  );
+  for (const key of preemptedAt.keys())
+    if (!reported.has(key)) preemptedAt.delete(key);
+}
+
+function gone(id: number, worker: string, attempt: number): void {
+  const left = (reports.get(worker) ?? []).filter(
+    (reported) => reported.id !== id || reported.attempt !== attempt,
+  );
+  reports.set(worker, left);
+  released();
+  const fence = ledger.job(id)?.fence;
+  if (fence?.worker === worker && fence.attempt === attempt)
+    confirmStopped(id, fence);
+  signal();
 }
 
 function preempted(
@@ -853,11 +913,11 @@ function preempted(
   for (const job of victims) {
     const lost = Math.round((now - (job.started ?? now)) / seconds(1));
     ledger.preempt(job.id, by.id, lost);
-    releasing.set(job.id, {
-      job: { ...job, state: "stopping" },
-      worker: worker.name,
-      since: now,
-    });
+    preemptedAt.set(attemptKey(job), now);
+    reports.set(worker.name, [
+      ...(reports.get(worker.name) ?? []),
+      { id: job.id, attempt: job.attempt, memory: job.granted ?? job.memory },
+    ]);
     if (!preemptedFor.has(by.id)) preemptedFor.set(by.id, now);
     note(
       job.id,
@@ -892,6 +952,9 @@ function waitSplit(job: Job, now: number): string {
 function dispatch(worker: Worker, isAccepting: boolean): Array<Dispatched> {
   if (!isAccepting && isPlanted("preempt-needs-free-slot")) return [];
   const now = Date.now();
+  const inUse = occupied([worker], now);
+  if (inUse.some(({ isHeld }) => isHeld) && isPlanted("held-stops-host"))
+    return [];
   const {
     gate,
     victims,
@@ -903,12 +966,7 @@ function dispatch(worker: Worker, isAccepting: boolean): Array<Dispatched> {
     given,
     passed,
     reserved,
-  } = decide(worker, ledger.live(), now, {
-    releasing: [...releasing.values()]
-      .filter(({ worker: name }) => name === worker.name)
-      .map(({ job: held }) => held),
-    isDrained: isDraining(),
-  });
+  } = decide(worker, inUse, now, { isDrained: isDraining() });
   if (gate != null && reserved == null && choice != null && victims.length > 0)
     note(
       gate.id,
@@ -969,7 +1027,7 @@ function reclaimOf(worker: Worker): Reclaim {
   const target = reclaimTarget(worker);
   if (target == null) return null;
   const held = new Set<string>();
-  for (const job of ledger.live())
+  for (const job of [...ledger.live(), ...occupied([worker], Date.now())])
     if (job.checkout != null && !isPlanted("reclaim-held"))
       held.add(job.checkout);
   return { target, held: [...held] };
@@ -991,7 +1049,7 @@ const clamps = new Map<string, string | null>();
 function noteClamp(worker: Worker): void {
   const clamp = keptClamp(worker);
   if (clamp != null && clamps.get(worker.name) !== clamp)
-    console.warn(
+    logLine(
       `scheduler: problem: ${clamp}; its fast jobs' memory samples outgrow the host, so fix the fit that set the floor`,
     );
   clamps.set(worker.name, clamp);
@@ -1037,14 +1095,9 @@ async function answer(
       return;
     }
     const stop = stale(worker, listed);
-    const isStopping = stop.some(
-      ({ id }) =>
-        isPlanted("unbounded-release") || ledger.job(id)?.preempted == null,
-    );
-    const run =
-      !isStopping && !current.isSuperseded
-        ? timed(`dispatch on ${worker.name}`, () => dispatch(worker, accepting))
-        : [];
+    const run = !current.isSuperseded
+      ? timed(`dispatch on ${worker.name}`, () => dispatch(worker, accepting))
+      : [];
     if (
       isFirst ||
       stop.length > 0 ||
@@ -1064,6 +1117,7 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
   const {
     running,
     accepting,
+    ready = true,
     devices = {},
     quarantined = {},
     parts = [],
@@ -1072,19 +1126,31 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
     disk = null,
     reclaimed = [],
     measured = [],
+    stopping = [],
     ...fields
   } = body;
+  const saved =
+    ready || isPlanted("unprobed-registration")
+      ? undefined
+      : ledger.workers().find(({ name }) => name === fields.name);
   const worker: Worker = {
     ...fields,
-    devices,
-    quarantined,
+    toolchain: saved?.toolchain ?? fields.toolchain,
+    devices: saved?.devices ?? devices,
+    quarantined: saved?.quarantined ?? quarantined,
     parts,
     optional,
     floor,
     seen: Date.now(),
     lends: true,
     disk,
-    ...ledger.reserve({ ...fields, parts, optional, floor, devices }),
+    ...ledger.reserve({
+      ...fields,
+      parts,
+      optional,
+      floor,
+      devices: saved?.devices ?? devices,
+    }),
     ...ledger.diskOf({ ...fields, disk }),
     cores: ledger.coresOf(fields.name),
     fastIdle: false,
@@ -1100,7 +1166,9 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
   ledger.saveWorker(worker);
   ledger.reclaimed(worker.name, reclaimed);
   for (const { id, disk: grew } of measured) ledger.recordDisk(id, grew);
-  const isFirst = !polled.has(worker.name);
+  const isFirst =
+    !polled.has(worker.name) || (ready && starting.delete(worker.name));
+  if (!ready) starting.add(worker.name);
   polled.add(worker.name);
   const listed = new Map(running.map(({ id, attempt }) => [id, attempt]));
   for (const { id, peak = 0, live, limit } of running) {
@@ -1109,7 +1177,16 @@ async function poll(body: Poll, response: ServerResponse): Promise<void> {
       ledger.recordLimit(id, limit);
   }
   renew(worker, listed);
-  released(worker, listed);
+  if (!isFirst || !isPlanted("late-report"))
+    reports.set(worker.name, [
+      ...(isPlanted("held-outlives-report")
+        ? (reports.get(worker.name) ?? [])
+        : []),
+      ...running,
+      ...stopping,
+    ]);
+  released();
+  unfence(worker.name, listed, stopping);
   await answer(worker, listed, { current, isFirst, accepting }, response);
 }
 
@@ -1170,6 +1247,8 @@ function why(
   live: Array<Job>,
   now: number,
 ): string {
+  if (job.fence != null && isFenced(job, now))
+    return `waits until ${job.fence.worker} confirms attempt ${job.fence.attempt}, whose worker's lease lapsed, has stopped there, so the retry never runs beside it (at most until ${new Date(job.fence.since + FENCE_BOUND).toISOString()})`;
   if (isDraining() && (job.canary !== true || isPlanted("canary-drain-reason")))
     return "the scheduler is draining for a deploy, which starts no job until the jobs running now end";
   const reserved = boundOf(job, workers, live, now);
@@ -1186,12 +1265,19 @@ function status(response: ServerResponse): void {
   const now = Date.now();
   const workers = ledger.workers();
   const live = ledger.live();
+  const inUse = occupied(workers, now);
   send(response, 200, {
     since: STARTED,
     heads: ledger.heads(),
     isDraining: isDraining(),
     workers: workers.map((worker) => ({
       ...worker,
+      held: (reports.get(worker.name) ?? [])
+        .filter(({ why: held }) => held != null)
+        .map(
+          ({ why: held, since = now }) =>
+            `held for ${minutes(since, now)}: ${held}`,
+        ),
       online: isOnline(worker, now),
       clamp: keptClamp(worker),
       loads: ledger.loads(worker.name, now - RECENT_LOAD),
@@ -1201,7 +1287,7 @@ function status(response: ServerResponse): void {
       return {
         ...job,
         grant: worker == null ? null : admitted(job, worker),
-        why: job.state === "queued" ? why(job, workers, live, now) : null,
+        why: job.state === "queued" ? why(job, workers, inUse, now) : null,
       };
     }),
     recent: ledger.recent(10),
@@ -1375,6 +1461,15 @@ async function jobRoute(
     }
     case "POST cancel": {
       canceled(job, JSON.parse(body.toString()) as Canceler, response);
+      break;
+    }
+    case "POST gone": {
+      gone(
+        job.id,
+        url.searchParams.get("worker") ?? "",
+        Number(url.searchParams.get("attempt")),
+      );
+      send(response, 200, {});
       break;
     }
     default: {
@@ -1577,7 +1672,7 @@ function withdrawHead(
         `${head} was withdrawn by ${by}, so the batch gates ${rest.join(", ")} without it`,
       );
   }
-  console.warn(`scheduler: ${head} was withdrawn from the gate by ${by}`);
+  logLine(`scheduler: ${head} was withdrawn from the gate by ${by}`);
   signal();
   send(response, 200, { batches: [...batches] });
 }
@@ -1612,12 +1707,7 @@ function regrant(asked: Asked, response: ServerResponse): void {
     return;
   }
   const now = Date.now();
-  const others = live.filter(
-    (other) =>
-      other.worker === worker.name &&
-      other.state !== "queued" &&
-      other.id !== job.id,
-  );
+  const others = besideOn(job, worker, occupied([worker], now));
   const found = regrantOf(
     job,
     asked.plan,
@@ -1718,7 +1808,7 @@ async function route(
             : process.pid
           : null,
       );
-      console.warn(
+      logLine(
         `scheduler: ${drain ? `draining for a deploy (pid ${admission.deployer}): no job starts until it ends` : "admitting jobs again"}`,
       );
       status(response);
@@ -1752,7 +1842,7 @@ async function handle(
 tick();
 startup.isServing = true;
 if (server.listening)
-  console.warn(
+  logLine(
     `scheduler coordinator listening on ${values.host}:${values.port}: its ledger opened, so it takes work on the socket it held`,
   );
 else listen("");
@@ -1761,7 +1851,7 @@ setInterval(() => {
     timed("tick", tick);
   } catch (error) {
     if (fail(error) == null)
-      console.warn(`scheduler: tick failed: ${reason(error)}`);
+      logLine(`scheduler: tick failed: ${reason(error)}`);
   }
 }, TICK);
 for (const name of ["SIGINT", "SIGTERM"] as const)

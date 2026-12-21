@@ -1,12 +1,18 @@
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
-import { cappedJob, cluster, didHappen, within } from "./scheduler-fixture.ts";
+import {
+  cappedJob,
+  cluster,
+  didHappen,
+  hasJobKey,
+  JOB_KEY,
+  within,
+} from "./scheduler-fixture.ts";
 
 async function footprintPeak(plant: string): Promise<number> {
   const scheduler = await cluster(plant);
@@ -28,12 +34,6 @@ async function footprintPeak(plant: string): Promise<number> {
   await within(run.done, 30_000);
   scheduler.stop();
   return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
-}
-
-const JOB_KEY = path.join(os.homedir(), ".ssh", "nativium-jobs");
-
-function hasJobKey(): boolean {
-  return process.platform === "darwin" && existsSync(JOB_KEY);
 }
 
 function viaJobKey(command: string): string {
@@ -93,7 +93,7 @@ async function tccRequest(
 }
 
 describe("the scheduler", () => {
-  it.runIf(hasJobKey())(
+  it.runIf(hasJobKey)(
     "runs a Mac job over ssh to localhost, so an Apple platform binary is responsible for it and a microphone request is denied within a second with no TCC prompt, and the control that spawns it directly leaves it the worker's responsibility",
     async ({ expect }) => {
       const [kept, planted] = await Promise.all([

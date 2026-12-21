@@ -160,6 +160,7 @@ async function registered(
     memory: 14_000,
     parts: "fast linux=9000",
     devices: "sn-android=android:1",
+    isRefused: plant === "unclamped-kept",
   });
   const log = (): string =>
     readFileSync(path.join(scheduler.root, "w1.log"), "utf8");

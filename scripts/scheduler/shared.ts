@@ -1,6 +1,6 @@
 import type { ParseArgsConfig } from "node:util";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -41,6 +41,7 @@ export type IoTimeout = number & { readonly io: unique symbol };
 export const ioTimeout = (ms: number, held = 0): IoTimeout =>
   (held + (isPlanted("scaled-io") ? ms * scale : ms)) as IoTimeout;
 export const HEARTBEAT = seconds(10);
+export const FENCE_BOUND = seconds(600);
 export const OUTAGE = seconds(600);
 export const WORKER_TTL = seconds(120);
 export const CLIENT_HEARTBEAT = seconds(5);
@@ -85,6 +86,12 @@ export function refuseLiveLedger(state: string): void {
     );
 }
 
+export function logLine(text: string): void {
+  console.warn(
+    isPlanted("unstamped-log") ? text : `${new Date().toISOString()} ${text}`,
+  );
+}
+
 export function settings(): { url: string; token: string } {
   const { NATIVIUM_SCHEDULER_URL: url, NATIVIUM_SCHEDULER_TOKEN: token } =
     process.env;
@@ -110,7 +117,12 @@ export function settings(): { url: string; token: string } {
 
 export async function call(
   route: string,
-  init: { method?: string; body?: unknown; timeout: IoTimeout },
+  init: {
+    method?: string;
+    body?: unknown;
+    timeout: IoTimeout;
+    cancel?: AbortSignal | null;
+  },
 ): Promise<Response> {
   const { url, token } = settings();
   const isRaw = init.body instanceof Uint8Array;
@@ -124,7 +136,10 @@ export async function call(
       "content-type": isRaw ? "application/octet-stream" : "application/json",
     },
     body,
-    signal: AbortSignal.timeout(init.timeout),
+    signal: AbortSignal.any([
+      AbortSignal.timeout(init.timeout),
+      ...(init.cancel == null ? [] : [init.cancel]),
+    ]),
   });
 }
 
@@ -172,4 +187,13 @@ export function heavyCapacity(): number {
 
 export function quote(text: string): string {
   return `'${text.replaceAll("'", String.raw`'\''`)}'`;
+}
+
+export function writeWhole(file: string, text: string): void {
+  if (isPlanted("torn-local-write")) {
+    writeFileSync(file, text);
+    return;
+  }
+  writeFileSync(`${file}.next`, text);
+  renameSync(`${file}.next`, file);
 }

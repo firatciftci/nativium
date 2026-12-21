@@ -1602,8 +1602,33 @@
   kind: environment guard
   reason: The systemd supervisor test needs systemd-run --user, which only the Linux host that runs the linux fast part has; the group supervisor tests run everywhere.
   track: scheduler
+- file: scripts/scheduler-escaped.test.ts
+  match: describe.skipIf(nested != null)(
+  kind: environment guard
+  reason: The private-cluster test runs this file again in a nested vitest inside a job; the nested run skips the suite so it never recurses.
+  track: speed
+- file: scripts/scheduler-escaped.test.ts
+  match: it.runIf(nested != null)(
+  kind: environment guard
+  reason: The cluster that the private-cluster test's job holds open runs only inside that nested vitest, which starts with NATIVIUM_SCHEDULER_TEST_NESTED set.
+  track: speed
+- file: scripts/scheduler-kill-verify.test.ts
+  match: it.runIf(available[launch])(
+  kind: environment guard
+  reason: The launch tests run once per way a worker starts a job. The systemd cases need systemd-run --user, which only the Linux host has, and the ssh cases need the job key that install.ts puts on a Mac; the group and stand-in cases run everywhere.
+  track: scheduler
+- file: scripts/scheduler-held.test.ts
+  match: it.runIf(hasSystemd)(
+  kind: environment guard
+  reason: These tests hang or silence systemctl --user, which only the Linux host that runs the linux fast part has; the group supervisor cases run everywhere.
+  track: scheduler
+- file: scripts/scheduler-held.test.ts
+  match: it.runIf(process.platform === "linux").for(SUPERVISORS)(
+  kind: environment guard
+  reason: A synchronous call whose time limit ran out while the worker was frozen comes back empty only on Linux. On macOS it still carries the answer, so there the control would prove nothing. The linux fast part runs it.
+  track: scheduler
 - file: scripts/scheduler-mac.test.ts
-  match: it.runIf(hasJobKey())(
+  match: it.runIf(hasJobKey)(
   kind: environment guard
   reason: The TCC test starts a job over ssh to localhost with the worker's job key, which only a Mac with that key installed by install.ts has; the job launcher's own test runs everywhere.
   track: scheduler

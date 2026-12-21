@@ -1,5 +1,7 @@
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { describe, it } from "vitest";
 import {
   CLIENT_TTL,
@@ -9,6 +11,7 @@ import {
   isAlive,
   killAll,
   pids,
+  reached,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -22,7 +25,7 @@ async function doesTreeOutliveKilledClient(plant: string): Promise<boolean> {
     "-c",
     `sleep 60 & echo $! $$ > ${file}; wait`,
   ]);
-  await didHappen(() => pids(file).length === 2, 10_000);
+  await reached(() => pids(file).length === 2, 30_000, run.output);
   run.child.kill("SIGKILL");
   const isGone = await didHappen(
     () => pids(file).every((pid) => !isAlive(pid)),
@@ -36,12 +39,30 @@ async function doesTreeOutliveKilledClient(plant: string): Promise<boolean> {
 async function doesTreeOutliveKilledWorker(
   plant: string,
   signal: NodeJS.Signals,
+  isSlowPass = false,
 ): Promise<boolean> {
   const scheduler = await cluster(plant);
-  const worker = await scheduler.worker("w1");
+  const shims = path.join(scheduler.root, "shims");
+  if (isSlowPass) {
+    mkdirSync(shims);
+    writeFileSync(
+      path.join(shims, "cat"),
+      '#!/bin/sh\nsleep 0.4\nexec /bin/cat "$@"\n',
+    );
+    chmodSync(path.join(shims, "cat"), 0o755);
+  }
+  const worker = await scheduler.worker(
+    "w1",
+    isSlowPass ? { env: { PATH: `${shims}:${process.env.PATH ?? ""}` } } : {},
+  );
   const file = path.join(scheduler.root, "pids");
-  scheduler.run(["--", "sh", "-c", `sleep 60 & echo $! $$ > ${file}; wait`]);
-  await didHappen(() => pids(file).length === 2, 10_000);
+  const run = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    `sleep 60 & echo $! $$ > ${file}; wait`,
+  ]);
+  await reached(() => pids(file).length === 2, 30_000, run.output);
   worker.kill(signal);
   const isGone = await didHappen(
     () => pids(file).every((pid) => !isAlive(pid)),
@@ -58,11 +79,15 @@ async function lapsedLink(
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
   const run = scheduler.run(["--", "sh", "-c", "echo started; sleep 60"]);
-  await didHappen(() => run.output().includes("started\n"), 10_000);
+  await reached(() => run.output().includes("started\n"), 10_000, run.output);
   run.child.kill("SIGSTOP");
-  await didHappen(() => scheduler.status().includes("job 1 done"), 60_000);
+  await reached(
+    () => scheduler.status().includes("job 1 done"),
+    60_000,
+    () => scheduler.status(),
+  );
   run.child.kill("SIGCONT");
-  const exit = await within(run.done, 60_000);
+  const exit = await within(run, 60_000);
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: run.output() };
@@ -80,9 +105,12 @@ describe("the scheduler", () => {
     expect,
   }) => {
     expect(await doesTreeOutliveStoppedClient("", "group")).toBe(false);
-    expect(await doesTreeOutliveStoppedClient("process-tree", "group")).toBe(
-      true,
+    expect(await doesTreeOutliveStoppedClient("own-group", "group")).toBe(
+      false,
     );
+    expect(
+      await doesTreeOutliveStoppedClient("process-tree,own-group", "group"),
+    ).toBe(true);
   });
 
   it("ends a job whose client lost its link past the client lease as an infrastructure failure naming the link, and the control ends it as if its client had stopped", async ({
@@ -110,6 +138,17 @@ describe("the scheduler", () => {
       ]),
     ).toEqual([false, false, true]);
   });
+
+  it("stops a job's tree once its worker has been gone for the restart grace by the clock, so a launcher whose every watch pass takes 0.4 s, as on Karger at load 62 where job 2197 left all three trees running, still stops it in time, and the control that counts watch passes leaves it running", async ({
+    expect,
+  }) => {
+    expect(
+      await Promise.all([
+        doesTreeOutliveKilledWorker("", "SIGKILL", true),
+        doesTreeOutliveKilledWorker("counted-restart-grace", "SIGKILL", true),
+      ]),
+    ).toEqual([false, true]);
+  });
 });
 
 async function submitter(plant: string): Promise<string> {
@@ -122,7 +161,11 @@ async function submitter(plant: string): Promise<string> {
     "--",
     "true",
   ]);
-  await didHappen(() => scheduler.status().includes("pool=none"), 10_000);
+  await reached(
+    () => scheduler.status().includes("pool=none"),
+    10_000,
+    () => scheduler.status(),
+  );
   const status = scheduler.status();
   run.child.kill("SIGKILL");
   scheduler.stop();

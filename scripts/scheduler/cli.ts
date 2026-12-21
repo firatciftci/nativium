@@ -31,7 +31,12 @@ import {
 type Status = {
   heads: Array<Head>;
   workers: Array<
-    Worker & { online: boolean; loads: Array<number>; clamp: string | null }
+    Worker & {
+      online: boolean;
+      loads: Array<number>;
+      clamp: string | null;
+      held?: Array<string>;
+    }
   >;
   jobs: Array<Job & { grant: number | null; why: string | null }>;
   recent: Array<Job>;
@@ -887,6 +892,10 @@ function showDisk(
   );
 }
 
+function showHeld({ held = [] }: Status["workers"][number]): void {
+  for (const reason of held) line(`  problem: ${reason}`);
+}
+
 function recentLine(job: Job): string {
   const origin =
     job.origin == null
@@ -917,6 +926,7 @@ async function show(): Promise<void> {
       worker,
       reclaims.find(({ worker: name }) => name === worker.name),
     );
+    showHeld(worker);
     for (const [device, { platform, count }] of Object.entries(worker.devices))
       line(
         `  device ${device} (${platform}, ${count} at once)${worker.quarantined[device] == null ? "" : `: held back, ${worker.quarantined[device]}`}`,

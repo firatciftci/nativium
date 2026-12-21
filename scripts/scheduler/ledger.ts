@@ -19,8 +19,9 @@ import {
   WORKER_TTL,
 } from "./shared.ts";
 
-const SCHEMA = 15;
+const SCHEMA = 16;
 const MIGRATIONS: Record<number, string> = {
+  15: "ALTER TABLE jobs ADD COLUMN fence TEXT;",
   14: "ALTER TABLE jobs ADD COLUMN live INTEGER;",
   13: "ALTER TABLE jobs ADD COLUMN queued INTEGER;",
   12: "ALTER TABLE jobs ADD COLUMN killed INTEGER;",
@@ -138,9 +139,25 @@ export type Job = Spec & {
   disk: number | null;
   queued: number | null;
   live: number | null;
+  fence?: Fence | null;
+  isHeld?: boolean;
+  held?: string;
+  isReleasing?: boolean;
+  isLent?: boolean;
   longest?: number | null;
   plan?: Array<number> | null;
 };
+
+export type Reported = {
+  id: number;
+  attempt: number;
+  memory?: number;
+  checkout?: string | null;
+  why?: string;
+  since?: number;
+};
+
+export type Fence = { worker: string; attempt: number; since: number };
 
 export type Dispatched = Job & { fit?: string };
 
@@ -237,6 +254,7 @@ function toJob(row: Row): Job {
     disk: row.disk == null ? null : Number(row.disk),
     queued: row.queued == null ? null : Number(row.queued),
     live: row.live == null ? null : Number(row.live),
+    fence: row.fence == null ? null : (JSON.parse(String(row.fence)) as Fence),
   };
 }
 
@@ -318,7 +336,8 @@ export class Ledger {
         disk INTEGER,
         killed INTEGER,
         queued INTEGER,
-        live INTEGER
+        live INTEGER,
+        fence TEXT
       );
       CREATE TABLE IF NOT EXISTS chunks (
         job INTEGER NOT NULL,
@@ -1114,12 +1133,16 @@ export class Ledger {
     this.db.prepare("UPDATE jobs SET queued = ? WHERE id = ?").run(now, id);
   }
 
-  requeue(id: number): void {
+  requeue(id: number, fence: Fence | null = null): void {
     this.db
       .prepare(
-        "UPDATE jobs SET state = 'queued', worker = NULL, started = NULL, granted = NULL, given = NULL, queued = ? WHERE id = ?",
+        "UPDATE jobs SET state = 'queued', worker = NULL, started = NULL, granted = NULL, given = NULL, queued = ?, fence = ? WHERE id = ?",
       )
-      .run(Date.now(), id);
+      .run(Date.now(), fence == null ? null : JSON.stringify(fence), id);
+  }
+
+  unfence(id: number): void {
+    this.db.prepare("UPDATE jobs SET fence = NULL WHERE id = ?").run(id);
   }
 
   stopping(id: number): void {
@@ -1342,6 +1365,78 @@ export function isOnline(worker: Worker, now: number): boolean {
   return now - worker.seen <= WORKER_TTL;
 }
 
+export const PREEMPT_BOUND = seconds(30);
+
+export function attemptKey({
+  id,
+  attempt,
+}: Pick<Reported, "id" | "attempt">): string {
+  return `${id}-${attempt}`;
+}
+
+function heldAttempt(
+  job: Job,
+  worker: Worker,
+  { attempt, memory, checkout, why }: Reported,
+  released: number | null,
+): Job {
+  const isLent =
+    (released != null &&
+      released > PREEMPT_BOUND &&
+      !isPlanted("unbounded-release")) ||
+    isPlanted("held-without-memory");
+  return {
+    ...job,
+    worker: worker.name,
+    attempt,
+    state: "stopping",
+    started: null,
+    isHeld: true,
+    ...(why != null && { held: why }),
+    checkout: checkout ?? job.checkout,
+    isReleasing: released != null,
+    devices:
+      isPlanted("held-without-devices") || (isLent && isPlanted("lent-device"))
+        ? []
+        : job.devices,
+    granted: isLent ? 0 : (memory ?? job.memory),
+    live: isPlanted("stale-live") ? job.live : null,
+    isLent,
+  };
+}
+
+export function heldAttempts(
+  workers: Array<Worker>,
+  reports: ReadonlyMap<string, Array<Reported>>,
+  preemptedAt: ReadonlyMap<string, number>,
+  jobOf: (id: number) => Job | null,
+  now: number,
+): Array<Job> {
+  const held: Array<Job> = [];
+  if (isPlanted("unheld-attempt")) return held;
+  for (const worker of workers) {
+    if (!isOnline(worker, now) && !isPlanted("held-while-lost")) continue;
+    const onHost = new Map(
+      reports
+        .get(worker.name)
+        ?.map((reported) => [attemptKey(reported), reported]),
+    );
+    for (const [key, reported] of onHost) {
+      const job = jobOf(reported.id);
+      const isCurrent =
+        job?.worker === worker.name &&
+        job.attempt === reported.attempt &&
+        (job.state === "running" || job.state === "stopping");
+      if (job == null || isCurrent) continue;
+      const at = preemptedAt.get(key);
+      held.push(
+        heldAttempt(job, worker, reported, at == null ? null : now - at),
+      );
+    }
+  }
+  return held;
+}
+
 function platformOf(worker: Worker, device: string): string | undefined {
   return EXCLUSIVE[device] ?? worker.devices[device]?.platform;
 }
@@ -1439,12 +1534,14 @@ export function canRun(job: Job, worker: Worker): boolean {
   return hasDims(job, worker) && toolchainMismatch(job, worker) == null;
 }
 
-function minutes(since: number, now: number): string {
+export function minutes(since: number, now: number): string {
   const total = Math.round((now - since) / 1000 / scale);
   return total < 120 ? `${total} s` : `${Math.round(total / 60)} min`;
 }
 
 export function describe(job: Job, now: number): string {
+  if (job.held != null && !isPlanted("unnamed-hold"))
+    return `job ${job.id} (${job.class} ${job.label}, held: ${job.held})`;
   return `job ${job.id} (${job.class} ${job.label}, ${job.state} ${minutes(job.started ?? job.submitted, now)})`;
 }
 
@@ -1957,6 +2054,7 @@ function isKeptBeside(job: Job): boolean {
   return (
     job.class === "gate" ||
     job.class === "fast" ||
+    (job.isLent === true && !isPlanted("lent-beside-kept")) ||
     (job.state === "running" &&
       job.preempted != null &&
       !isPlanted("gate-waits-for-protected"))
@@ -2150,6 +2248,21 @@ function reservedVictims(
 function borrowed(job: Job, worker: Worker): number {
   if (job.class !== "gate") return 0;
   return Math.max(0, heldBy(job, worker) - shareOf(job, worker));
+}
+
+export function besideOn(
+  { id }: Job,
+  worker: Worker,
+  inUse: Array<Job>,
+): Array<Job> {
+  return inUse.filter(
+    (other) =>
+      other.worker === worker.name &&
+      other.state !== "queued" &&
+      (other.isHeld === true
+        ? !isPlanted("regrant-over-held")
+        : other.id !== id),
+  );
 }
 
 export function regrantOf(
@@ -2655,6 +2768,20 @@ function canaryBlocker(
   );
 }
 
+function ownBlocker(
+  job: Job,
+  worker: Worker,
+  running: Array<Job>,
+): string | null {
+  if (isPlanted("beside-own-attempt")) return null;
+  const old = running.find(
+    ({ id, isHeld }) => isHeld === true && id === job.id,
+  );
+  return old == null
+    ? null
+    : `${worker.host}: its attempt ${old.attempt} is still being stopped there`;
+}
+
 export function blocker(
   job: Job,
   worker: Worker,
@@ -2662,12 +2789,17 @@ export function blocker(
   now: number,
 ): string | null {
   const name = worker.host;
-  if (running.length >= worker.slots)
-    return `${name}: all ${worker.slots} slots are taken by ${running.map((other) => describe(other, now)).join(", ")}`;
+  const own = ownBlocker(job, worker, running);
+  if (own != null) return own;
+  const taking = isPlanted("held-without-slot")
+    ? running.filter(({ isHeld }) => isHeld !== true)
+    : running;
+  if (taking.length >= worker.slots)
+    return `${name}: all ${worker.slots} slots are taken by ${taking.map((other) => describe(other, now)).join(", ")}`;
   if (isCanary(job) && !isPlanted("canary-data-blockers"))
     return canaryBlocker(job, worker, running, now);
   const reserved = gateSlotsOf(worker);
-  const agents = running.filter((other) => other.class !== "gate");
+  const agents = taking.filter((other) => other.class !== "gate");
   if (
     job.class !== "gate" &&
     !isCanary(job) &&
@@ -2934,10 +3066,12 @@ export function doesGateHold(
     (other) => other.worker === worker.name && other.state !== "queued",
   );
   const isAny = isPlanted("any-gate-extends");
-  const gates = running.filter(
-    (other) => other.class === "gate" && (isAny || other.canary !== true),
+  const holding = running.filter(
+    (other) =>
+      (other.isHeld === true && !isPlanted("no-held-extension")) ||
+      (other.class === "gate" && (isAny || other.canary !== true)),
   );
-  if (gates.length === 0) return false;
+  if (holding.length === 0) return false;
   if (isAny) return true;
   const isGateQueued =
     !isPlanted("unlent-uncredited") &&
@@ -2947,13 +3081,15 @@ export function doesGateHold(
         other.class === "gate" &&
         canRun(other, worker),
     );
-  const kept = running.filter((other) => !isPreemptable(other, job, now));
+  const kept = running.filter(
+    (other) => other.isHeld === true || !isPreemptable(other, job, now),
+  );
   return (
     blocker(job, { ...worker, lends: !isGateQueued }, kept, now) != null &&
     blocker(
       job,
       { ...worker, lends: true },
-      kept.filter((other) => !gates.includes(other)),
+      kept.filter((other) => !holding.includes(other)),
       now,
     ) == null
   );
@@ -3070,7 +3206,7 @@ export function decide(
   worker: Worker,
   live: Array<Job>,
   now: number,
-  { releasing, isDrained }: { releasing: Array<Job>; isDrained: boolean },
+  { isDrained }: { isDrained: boolean },
 ): Decision {
   const queued = live.filter(({ state }) => state === "queued");
   const gate =
@@ -3079,26 +3215,26 @@ export function decide(
   const onHost = live.filter(
     (job) => job.worker === worker.name && job.state !== "queued",
   );
+  const settled = onHost.filter(({ isReleasing }) => isReleasing !== true);
   const choice =
     gate == null || isDrained || isPlanted("no-preempt")
       ? null
-      : victimChoice(gate, lender, onHost, now);
+      : victimChoice(gate, lender, settled, now);
   const isGateNext =
     gate != null &&
     ((choice?.victims.length ?? 0) > 0 ||
-      blocker(gate, lender, onHost, now) == null ||
+      blocker(gate, lender, settled, now) == null ||
       isPlanted("queued-gate-defers"));
   const reserved =
-    isGateNext || isDrained ? null : reservedOn(queued, lender, onHost, now);
+    isGateNext || isDrained ? null : reservedOn(queued, lender, settled, now);
   const victims =
     reserved == null
       ? (choice?.victims ?? [])
-      : reservedVictims(reserved, lender, onHost, now);
+      : reservedVictims(reserved, lender, settled, now);
   const preemptor = victims.length > 0 ? reserved : null;
-  const gone = new Set([...victims, ...releasing].map(({ id }) => id));
+  const gone = new Set(victims.map(({ id }) => id));
   const running = [
-    ...onHost.filter(({ id }) => !gone.has(id)),
-    ...releasing,
+    ...onHost.filter(({ id, isHeld }) => isHeld === true || !gone.has(id)),
     ...victims.map((job) => ({ ...job, state: "stopping" as const })),
   ];
   const job = pick(

@@ -14,7 +14,7 @@ const REAL = [/^IoTimeout$/, /^ioTimeout\(/, /^[\d_]+$/, /^init\.timeout$/];
 function scaled(source: string): Array<string> {
   const found: Array<string> = [];
   for (const pattern of [
-    /timeout: ([^,}\n]+)/g,
+    /timeout: ([^,;}\n]+)/g,
     /AbortSignal\.timeout\(([^)]*)\)/g,
   ])
     for (const [line, value = ""] of source.matchAll(pattern))

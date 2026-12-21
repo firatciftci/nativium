@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import type { ExecFileOptions } from "node:child_process";
 import { Buffer } from "node:buffer";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -26,6 +27,7 @@ import type { Phone } from "./devices.ts";
 import type { JobSetup, Tier } from "./job-setup.ts";
 import type { Kill } from "./kills.ts";
 import type { Dispatched, Job } from "./ledger.ts";
+import type { IoTimeout } from "./shared.ts";
 import { cgroupMemory } from "./cgroups.ts";
 import {
   adb,
@@ -43,11 +45,13 @@ import { mountsUnder } from "./mounts.ts";
 import {
   call,
   CLIENT_TTL,
+  FENCE_BOUND,
   HEARTBEAT,
   heavyCapacity,
   INFRASTRUCTURE,
   ioTimeout,
   isPlanted,
+  logLine,
   OUTAGE,
   quote,
   scale,
@@ -55,6 +59,7 @@ import {
   settings,
   strictArgs,
   usageExit,
+  writeWhole,
 } from "./shared.ts";
 
 type Local = {
@@ -62,10 +67,16 @@ type Local = {
   attempt: number;
   dir: string;
   pid: number;
+  leader?: string | null;
   unit: string;
   offset: number;
   isStopping: boolean;
+  stopped?: number | null;
+  reaped?: number | null;
+  held?: string | null;
+  heldAt?: number;
   isFenced: boolean;
+  isAdopted?: boolean;
   isTimedOut: boolean;
   isCleaned: boolean;
   exit: number | null;
@@ -91,6 +102,12 @@ type Local = {
   services?: Record<string, string | null>;
   isPlanned?: boolean;
 };
+
+type Member = { pid: number; start: string };
+
+type Launched = Pick<Local, "dir" | "pid" | "leader" | "started">;
+
+type Held = { lines: Array<string>; reason: string; job?: number };
 
 const home = os.homedir();
 const { values } =
@@ -209,14 +226,9 @@ const offers = {
 };
 const phoneIds = new Set(Object.values(phones).map(({ id }) => id));
 const quarantined = path.join(values.root, "quarantined.json");
-const quarantine = new Map<
-  string,
-  { lines: Array<string>; reason: string; job?: number }
->(
+const quarantine = new Map<string, Held>(
   existsSync(quarantined)
-    ? (JSON.parse(readFileSync(quarantined, "utf8")) as Array<
-        [string, { lines: Array<string>; reason: string; job?: number }]
-      >)
+    ? (JSON.parse(readFileSync(quarantined, "utf8")) as Array<[string, Held]>)
     : [],
 );
 const jobs = path.join(values.root, "jobs");
@@ -249,9 +261,7 @@ function removeTree(target: string): void {
     rmSync(target, { recursive: true, force: true });
   } catch (error) {
     if (isPlanted("cleanup-throws")) throw error;
-    console.warn(
-      `worker: couldn't remove ${target}, so it stays: ${String(error)}`,
-    );
+    logLine(`worker: couldn't remove ${target}, so it stays: ${String(error)}`);
   }
 }
 
@@ -282,6 +292,8 @@ kept.sort(([a], [b]) => (a < b ? -1 : 1));
 process.stdout.write(createHash("sha256").update(JSON.stringify([sources, kept])).digest("hex").slice(0, 16));`;
 const GATE_TIER = { weight: 100, nice: 0 };
 const AGENT_TIER = { weight: 50, nice: 5 };
+const STOP_GRACE = seconds(20);
+
 const SETUP: JobSetup = {
   tmp: tmpOf("<id>-<attempt>"),
   tmpMode: 0o700,
@@ -290,7 +302,7 @@ const SETUP: JobSetup = {
   sliceMemory,
   swap: 0,
   killMode: isPlanted("process-tree") ? "process" : "control-group",
-  stopGrace: seconds(20),
+  stopGrace: STOP_GRACE,
   cap: capOf(1000),
   tiers: isPlanted("no-gate-priority")
     ? {
@@ -321,14 +333,18 @@ const SETUP: JobSetup = {
 };
 const JOB_SETUP = setupPrint(SETUP);
 if (jobsSlice !== "")
-  execFileSync("systemctl", [
-    "--user",
-    "set-property",
-    "--runtime",
-    jobsSlice,
-    `MemoryMax=${SETUP.sliceMemory > 0 ? `${SETUP.sliceMemory}M` : "infinity"}`,
-    `MemorySwapMax=${SETUP.swap}`,
-  ]);
+  execFileSync(
+    "systemctl",
+    [
+      "--user",
+      "set-property",
+      "--runtime",
+      jobsSlice,
+      `MemoryMax=${SETUP.sliceMemory > 0 ? `${SETUP.sliceMemory}M` : "infinity"}`,
+      `MemorySwapMax=${SETUP.swap}`,
+    ],
+    bounded(25_000),
+  );
 const PER_JOB_ENV = [
   ...(isPlanted("job-env-per-job") ? [] : ["NATIVIUM_SCHEDULER_JOB"]),
   ...(isPlanted("class-in-job-env") ? [] : ["NATIVIUM_SCHEDULER_CLASS"]),
@@ -348,7 +364,24 @@ const UPLOAD = 256 * 1024;
 const locals = new Map<string, Local>();
 const link = { contact: Date.now(), isConnected: false };
 const machine: { toolchain: Record<string, string> } = { toolchain: {} };
-const run = promisify(execFile);
+const execute = promisify(execFile);
+
+async function run(
+  command: string,
+  args: Array<string>,
+  { input, ...options }: ExecFileOptions & { input?: string },
+): Promise<{ stdout: string; stderr: string }> {
+  const answer = execute(command, args, { ...options, encoding: "utf8" });
+  const { stdin, stdout } = answer.child;
+  if (input != null) stdin?.on("error", () => {}).end(input);
+  const output = await answer;
+  if (stdout?.readableEnded !== true && !isPlanted("cut-as-whole"))
+    throw new Error(
+      `${command} timed out before its output ended, so its answer is cut off`,
+    );
+  return output;
+}
+
 const PROBES = {
   node: "node --version",
   rust: `{ rustup toolchain list 2>/dev/null | awk '{ sub(/-.*/, "", $1); print $1 }'; rustc --version 2>/dev/null | awk '{ print $2 }'; } | sort -u | tr '
@@ -568,15 +601,48 @@ function script(job: Dispatched, dir: string, ports: number | null): string {
   return `${lines.join("\n")}\n`;
 }
 
+function recordWait(bound: number): string {
+  if (isPlanted("launch-before-record")) return "";
+  const limit = isPlanted("unbounded-record-wait")
+    ? ""
+    : `  [ $(($(date +%s) - launched)) -le ${bound} ] || exit 75\n`;
+  const own = isSystemd
+    ? String.raw`"\"unit\":\"$1\""`
+    : String.raw`"\"pid\":$$,"`;
+  const check = isPlanted("any-record-starts")
+    ? ""
+    : `case "$(cat local.json)" in *${own}*) ;; *) exit 75 ;; esac\n`;
+  return `launched=$(date +%s)\nuntil [ -e local.json ]; do\n  [ -e launch.sh ] || exit 75\n${limit}  has_worker || [ -e local.json ] || exit 75\n  sleep 0.05\ndone\n${check}`;
+}
+
+function workerCheck(): string {
+  const file = quote(pidFile);
+  const missing = isPlanted("no-pid-as-alive") ? 0 : 1;
+  return `has_worker() {\n  worker=$(cat ${file} 2>/dev/null)\n  case $worker in "" | *[!0-9]*) return ${missing} ;; esac\n  kill -0 "$worker" 2>/dev/null\n}\n`;
+}
+
 function launcher(): string {
   const pause = Math.max(0.05, scale);
-  const misses = isPlanted("no-restart-grace")
-    ? 0
-    : Math.ceil(RESTART_GRACE / 1000 / pause);
+  const grace = isPlanted("no-restart-grace")
+    ? -1
+    : Math.ceil(RESTART_GRACE / 1000);
   const watch = isPlanted("unbound")
     ? ""
-    : `  if kill -0 "$(cat ${quote(pidFile)} 2>/dev/null)" 2>/dev/null; then missed=0; else missed=$((missed + 1)); [ $missed -gt ${misses} ] && kill -KILL 0; fi\n`;
-  return `sh -c 'sh run.sh; status=$?; times > times; exit $status' &\njob=$!\nmissed=0\nwhile kill -0 $job 2>/dev/null; do\n${watch}  sleep ${pause}\ndone\nwait $job\necho $? > exit.tmp && mv exit.tmp exit\n`;
+    : isPlanted("counted-restart-grace")
+      ? `  if has_worker; then missed=0; else missed=$((missed + 1)); [ $missed -gt ${Math.ceil(RESTART_GRACE / 1000 / pause)} ] && kill -KILL 0; fi\n`
+      : `  now=$(date +%s); if has_worker; then ${isPlanted("one-restart-grace") ? ":" : "alive=$now"}; elif [ $((now - alive)) -gt ${grace} ]; then kill -KILL 0; fi\n`;
+  const unsupervised = Math.ceil(FENCE_BOUND / 2 / 1000);
+  const stopGrace = Math.ceil(STOP_GRACE / 1000);
+  const orphan = isPlanted("no-orphan-watch")
+    ? ""
+    : `  now=$(date +%s); seen=$(cat supervised 2>/dev/null); ${isPlanted("stamp-read-empty") ? "" : '[ -n "$seen" ] || seen=$last; last=$seen; '}if [ $((now - seen)) -gt ${unsupervised} ]; then echo "scheduler: no worker supervised this job for $((now - seen)) s, past half the ${Math.round(FENCE_BOUND / 1000)} s the coordinator holds its retry, so it stopped its own processes" >> log; kill -KILL 0; fi\n`;
+  const isHeld = !isSystemd && !isPlanted("unheld-group");
+  const hold = isHeld ? `trap 'stopping=\${stopping:-$(date +%s)}' TERM\n` : "";
+  const sweep =
+    isHeld && !isPlanted("no-hard-stop")
+      ? `while [ -n "$stopping" ] && [ $(($(date +%s) - stopping)) -le ${stopGrace} ] && pgrep -g $$ > members 2>/dev/null && grep -qvx $$ members; do sleep ${pause}; done\npgrep -g $$ > members 2>/dev/null && grep -qvx $$ members && kill -KILL 0\n`
+      : "";
+  return `${workerCheck()}${hold}${recordWait(unsupervised)}sh -c 'sh run.sh; status=$?; times > times; exit $status' &\njob=$!\nmissed=0\nalive=$(date +%s)\nlast=$alive\nwhile kill -0 $job 2>/dev/null; do\n${watch}${orphan}  sleep ${pause}\ndone\nwait $job\necho $? > exit.tmp && mv exit.tmp exit\n${sweep}`;
 }
 
 function baseEnvironment(): Record<string, string> {
@@ -614,7 +680,7 @@ function launch(
             `--property=MemorySwapMax=${SETUP.swap}`,
           ]
         : [];
-    execFileSync("systemd-run", [
+    const args = [
       "--user",
       "--quiet",
       `--unit=${unit}`,
@@ -630,7 +696,8 @@ function launch(
       "/bin/sh",
       "launch.sh",
       unit,
-    ]);
+    ];
+    execFileSync("systemd-run", args, bounded(60_000));
     return 0;
   }
   if (values["job-ssh"] !== "" && !isPlanted("no-job-ssh"))
@@ -656,40 +723,42 @@ function launchOverSsh(dir: string, unit: string): number {
   );
   writeFileSync(
     path.join(dir, "start.sh"),
-    `echo $$ > launch.pid\nexec /usr/bin/env -i ${environment.join(" ")} /bin/sh launch.sh ${quote(unit)} >> log 2>&1 < /dev/null\n`,
+    `${isPlanted("late-login") ? "until [ -e local.json ]; do [ -e start.sh ] || exit; sleep 0.02; done\n" : ""}echo $$ > launch.pid\nexec /usr/bin/env -i ${environment.join(" ")} /bin/sh launch.sh ${quote(unit)} >> log 2>&1 < /dev/null\n`,
   );
   const remote = `start ${dir}`;
-  const child = spawn(
-    "/usr/bin/ssh",
-    [
-      "-T",
-      "-i",
-      key,
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "IdentitiesOnly=yes",
-      "-o",
-      `UserKnownHostsFile=${key}.known_hosts`,
-      "localhost",
-      remote,
-    ],
-    {
-      cwd: dir,
-      detached: true,
-      stdio: ["ignore", "ignore", openSync(path.join(dir, "ssh.log"), "a")],
-      env: baseEnvironment(),
-    },
-  );
+  const [command, args] = isPlanted("local-login")
+    ? ["/bin/sh", ["start.sh"]]
+    : [
+        "/usr/bin/ssh",
+        [
+          "-T",
+          "-i",
+          key,
+          "-o",
+          "BatchMode=yes",
+          "-o",
+          "IdentitiesOnly=yes",
+          "-o",
+          `UserKnownHostsFile=${key}.known_hosts`,
+          "localhost",
+          remote,
+        ],
+      ];
+  const child = spawn(command, args, {
+    cwd: dir,
+    detached: true,
+    stdio: ["ignore", "ignore", openSync(path.join(dir, "ssh.log"), "a")],
+    env: baseEnvironment(),
+  });
   child.on("error", () => {});
   child.unref();
   const deadline = Date.now() + seconds(10);
   const pause = new Int32Array(new SharedArrayBuffer(4));
-  while (!existsSync(pidFile) && Date.now() < deadline)
+  let pid = 0;
+  while (pid === 0 && Date.now() < deadline) {
     Atomics.wait(pause, 0, 0, 20);
-  const pid = existsSync(pidFile)
-    ? Number(readFileSync(pidFile, "utf8").trim())
-    : 0;
+    if (existsSync(pidFile)) pid = Number(readFileSync(pidFile, "utf8").trim());
+  }
   if (pid === 0)
     writeFileSync(
       path.join(dir, "log"),
@@ -697,6 +766,33 @@ function launchOverSsh(dir: string, unit: string): number {
       { flag: "a" },
     );
   return pid;
+}
+
+function record(local: Local): void {
+  const {
+    pid,
+    unit,
+    leader = null,
+    started,
+    devices,
+    memory,
+    checkout,
+    ports,
+  } = local;
+  writeWhole(
+    path.join(local.dir, "launch.json"),
+    JSON.stringify({
+      pid,
+      unit,
+      leader,
+      started,
+      devices,
+      memory,
+      checkout,
+      ports,
+    }),
+  );
+  save(local);
 }
 
 function start(job: Dispatched): void {
@@ -708,6 +804,7 @@ function start(job: Dispatched): void {
   const ports = portBlock();
   writeFileSync(path.join(dir, "run.sh"), script(job, dir, ports));
   writeFileSync(path.join(dir, "launch.sh"), SETUP.launcher);
+  supervise(dir);
   writeFileSync(path.join(dir, "log"), "");
   const leased = job.devices
     .map((device) => phones[device])
@@ -724,12 +821,13 @@ function start(job: Dispatched): void {
   const budget = isPlanted("granted-cap")
     ? job.memory
     : Math.max(job.memory, job.declared);
-  const services = isPlanted("late-services") ? null : serviceIds();
+  const services = serviceIds();
   const local: Local = {
     id: job.id,
     attempt: job.attempt,
     dir,
     pid: launch(dir, unit, budget, tierOf(job).weight),
+    leader: null,
     unit,
     offset: 0,
     isStopping: false,
@@ -753,10 +851,18 @@ function start(job: Dispatched): void {
     ports,
     recovered: 0,
     commit: job.commit,
-    services: services ?? laterServiceIds(),
+    services,
     regrant: isRegranted(job) ? "pending" : null,
   };
-  writeFileSync(path.join(dir, "local.json"), JSON.stringify(local));
+  if (isPlanted("die-unrecorded") || isPlanted("never-record"))
+    logLine(`worker: launched ${key} unrecorded (${local.pid}, ${unit})`);
+  if (isPlanted("die-unrecorded")) process.kill(process.pid, "SIGKILL");
+  if (isPlanted("never-record")) return;
+  if (!isSystemd)
+    local.leader = leaderStart(local.pid) ?? leaderStart(local.pid) ?? null;
+  record(local);
+  if (isPlanted("late-services")) local.services = servicesAtExit(dir);
+  if (isPlanted("die-recorded")) process.kill(process.pid, "SIGKILL");
   locals.set(key, local);
 }
 
@@ -774,8 +880,10 @@ function unknown(): string | null {
   return isPlanted("probe-as-stopped") ? "" : null;
 }
 
-function laterServiceIds(): Record<string, string | null> {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+function servicesAtExit(dir: string): Record<string, string | null> {
+  const deadline = Date.now() + 5000;
+  while (!existsSync(path.join(dir, "exit")) && Date.now() < deadline)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   return serviceIds();
 }
 
@@ -849,22 +957,122 @@ function didSignal(pid: number, signal: NodeJS.Signals | 0): boolean {
   }
 }
 
-function didSignalTree(local: Local, signal: NodeJS.Signals | 0): boolean {
+function bounded(ms: number): {
+  timeout: IoTimeout;
+  killSignal: NodeJS.Signals;
+} {
+  return {
+    timeout: ioTimeout(isPlanted("unbounded-ps") ? 0 : ms),
+    killSignal: "SIGKILL",
+  };
+}
+
+function isReaped(state: string): boolean {
+  return state.startsWith("Z") && !isPlanted("zombie-as-alive");
+}
+
+function listingEnvironment(): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = { ...process.env, LC_ALL: "C" };
+  if (!isPlanted("host-zone")) environment.TZ = "UTC";
+  return environment;
+}
+
+const inUtc = (start: string): string => `${start} UTC`;
+
+function savedStart(start: string | null | undefined): string | null {
+  if (start == null) return null;
+  return start.endsWith(" UTC") || isPlanted("old-record-as-utc")
+    ? start
+    : null;
+}
+
+function leaderStart(pid: number): string | null | undefined {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  const args = ["-o", "lstart=", "-o", "stat=", "-p", String(pid)];
+  const listed = spawnSync("ps", args, {
+    ...bounded(2000),
+    encoding: "utf8",
+    env: listingEnvironment(),
+  });
+  const isWhole = listed.error == null || isPlanted("late-check-as-gone");
+  const isAnswered =
+    isWhole &&
+    (listed.status === 0 ||
+      (listed.status === 1 &&
+        (listed.stderr.trim() === "" || isPlanted("ps-error-as-gone"))));
+  if (!isAnswered) return isPlanted("failed-ps-as-gone") ? null : undefined;
+  const text = listed.stdout.trim();
+  if (text === "") return null;
+  const [, start, state = ""] = /^(.*\d{4})\s+(\S+)$/.exec(text) ?? [];
+  if (start == null) return undefined;
+  return isReaped(state) ? null : inUtc(start);
+}
+
+const LEGACY_LEADER = seconds(15);
+
+function isLaunchedAt(start: string, started: number): boolean {
+  const at = Date.parse(start);
+  return at >= started - LEGACY_LEADER && at <= started + seconds(2);
+}
+
+function isOwnGroup(
+  pid: number,
+  leader: string | null | undefined,
+  started: number,
+): boolean | undefined {
+  if (isPlanted("unverified-kill")) return true;
+  const start = leaderStart(pid);
+  if (start === undefined) return undefined;
+  if (start == null) return false;
+  if (leader != null) return start === leader;
+  return isLaunchedAt(start, started);
+}
+
+const verified = new WeakMap<Launched, number>();
+
+const unlisted = new WeakMap<Launched, number>();
+
+function noteAnswer(local: Launched, isAnswered: boolean): void {
+  if (isAnswered) unlisted.delete(local);
+  else if (!unlisted.has(local)) unlisted.set(local, performance.now());
+}
+
+function isVerified(local: Launched, signal: NodeJS.Signals | 0): boolean {
+  const at = verified.get(local);
+  if (signal === 0 && at != null && performance.now() - at < seconds(5))
+    return true;
+  const isOwn = isOwnGroup(local.pid, local.leader, local.started);
+  noteAnswer(local, isOwn !== undefined);
+  if (isOwn === undefined) return signal === 0;
+  if (!isOwn) return false;
+  verified.set(local, performance.now());
+  return true;
+}
+
+function didSignalTree(local: Launched, signal: NodeJS.Signals | 0): boolean {
+  if (!isVerified(local, signal)) return false;
   return didSignal(isPlanted("process-tree") ? local.pid : -local.pid, signal);
 }
 
-function isUnitActive(unit: string): boolean {
+function isUnitActive(unit: string): boolean | undefined {
   try {
     const state = execFileSync(
       "systemctl",
       ["--user", "show", "--property=ActiveState", "--value", unit],
-      { encoding: "utf8" },
+      {
+        ...bounded(5000),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
     ).trim();
-    return ["active", "activating", "deactivating", "reloading"].includes(
-      state,
-    );
+    if (["active", "activating", "deactivating", "reloading"].includes(state))
+      return true;
+    const isDown =
+      ["inactive", "failed"].includes(state) ||
+      isPlanted("unlisted-state-as-gone");
+    return isDown ? false : undefined;
   } catch {
-    return false;
+    return isPlanted("failed-systemctl-as-gone") ? false : undefined;
   }
 }
 
@@ -874,7 +1082,11 @@ type Listed = {
   group: number;
   rss: number;
   cpu: number;
+  state: string;
+  start: string;
   command: string;
+  id?: string;
+  origin?: string;
 };
 
 function cpuSeconds(time: string): number {
@@ -887,17 +1099,23 @@ function cpuSeconds(time: string): number {
   return Number(days) * 86_400 + total;
 }
 
-function listProcesses(): Array<Listed> {
+async function listProcesses(): Promise<Array<Listed>> {
   try {
-    const listed = execFileSync(
+    const { stdout } = await run(
       "ps",
-      ["-A", "-o", "pid=,ppid=,pgid=,rss=,time=,command="],
-      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+      ["-A", "-o", "pid=,ppid=,pgid=,rss=,time=,stat=,lstart=,command="],
+      {
+        ...bounded(5000),
+        env: listingEnvironment(),
+        maxBuffer: 64 * 1024 * 1024,
+      },
     );
     const processes: Array<Listed> = [];
-    for (const line of listed.split("\n")) {
+    for (const line of stdout.split("\n")) {
       const match =
-        /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([\d:.-]+)\s(.*)$/.exec(line);
+        /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([\d:.-]+)\s+(\S+)\s+(\S+ +\S+ +\d+ +[\d:]+ +\d{4})\s(.*)$/.exec(
+          line,
+        );
       if (match != null)
         processes.push({
           pid: Number(match[1]),
@@ -905,7 +1123,9 @@ function listProcesses(): Array<Listed> {
           group: Number(match[3]),
           rss: Number(match[4]) / 1024,
           cpu: cpuSeconds(match[5] ?? "0"),
-          command: match[6] ?? "",
+          state: match[6] ?? "",
+          start: inUtc(match[7] ?? ""),
+          command: (match[8] ?? "").trimStart(),
         });
     }
     return processes;
@@ -923,68 +1143,114 @@ while let line = readLine() {
       proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
     }
   }
-  if result == 0 { print(pid, info.ri_phys_footprint) }
+  var ids = [UInt64](repeating: 0, count: 7)
+  let size = proc_pidinfo(pid, 17, 0, &ids, 56)
+  if result == 0 {
+    print(
+      pid, info.ri_phys_footprint, size == 56 ? ids[2] : 0, size == 56 ? ids[3] : 0)
+  }
 }
 `;
 
-function footprintTool(): string | null {
+function footprintPath(): string | null {
   if (isSystemd || process.platform !== "darwin") return null;
   const digest = createHash("sha256")
     .update(FOOTPRINT_SOURCE)
     .digest("hex")
     .slice(0, 16);
-  const folder = path.join(os.tmpdir(), "nativium-footprint", digest);
-  const tool = path.join(folder, "nativium-footprint");
-  if (existsSync(tool)) return tool;
+  return path.join(
+    os.tmpdir(),
+    "nativium-footprint",
+    digest,
+    "nativium-footprint",
+  );
+}
+
+async function buildFootprints(tool: string): Promise<void> {
+  if (existsSync(tool)) return;
+  const folder = path.dirname(tool);
   const building = `${folder}-${process.pid}`;
+  const source = path.join(building, "footprint.swift");
+  const built = path.join(building, "nativium-footprint");
   try {
     mkdirSync(building, { recursive: true });
-    writeFileSync(path.join(building, "footprint.swift"), FOOTPRINT_SOURCE);
-    execFileSync(
-      "xcrun",
-      [
-        "swiftc",
-        "-O",
-        path.join(building, "footprint.swift"),
-        "-o",
-        path.join(building, "nativium-footprint"),
-      ],
-      { stdio: "ignore" },
-    );
-    renameSync(building, folder);
-    return tool;
-  } catch (error) {
-    if (existsSync(tool)) return tool;
-    console.warn(
-      `worker: can't build the footprint tool, so Mac jobs count resident memory: ${String(error)}`,
-    );
-    return null;
+    writeFileSync(source, FOOTPRINT_SOURCE);
+    await execute("xcrun", ["swiftc", "-O", source, "-o", built], {
+      timeout: 120_000,
+      killSignal: "SIGKILL",
+    });
+    mkdirSync(folder, { recursive: true });
+    renameSync(built, tool);
   } finally {
     rmSync(building, { recursive: true, force: true });
   }
 }
 
-const footprints = footprintTool();
+const footprints: {
+  tool: string | null;
+  isBuilding: boolean;
+  isFailing: boolean;
+  unbuilt?: string;
+} = { tool: footprintPath(), isBuilding: false, isFailing: false };
 
-function physical(processes: Array<Listed>): Array<Listed> {
-  if (footprints == null || isPlanted("rss-peak")) return processes;
-  const values = new Map<number, number>();
+if (footprints.tool != null)
   try {
-    const listed = execFileSync(footprints, {
-      input: processes.map(({ pid }) => pid).join("\n"),
-      encoding: "utf8",
+    await buildFootprints(footprints.tool);
+  } catch (error) {
+    logLine(
+      `worker: can't build the footprint tool, so Mac jobs count resident memory: ${String(error)}`,
+    );
+    footprints.tool = null;
+  }
+
+async function rebuildFootprints(): Promise<void> {
+  const { tool, isBuilding } = footprints;
+  if (tool == null || isBuilding || isPlanted("no-tool-rebuild")) return;
+  footprints.isBuilding = true;
+  try {
+    await buildFootprints(tool);
+    delete footprints.unbuilt;
+    logLine("worker: built the footprint tool again");
+  } catch (error) {
+    const [why = ""] = String(error).split("\n", 1);
+    footprints.unbuilt = ` (it's gone and can't be built again: ${why})`;
+    logLine(`worker: the footprint tool failed${footprints.unbuilt}`);
+  } finally {
+    footprints.isBuilding = false;
+  }
+}
+
+async function physical(
+  processes: Array<Listed>,
+): Promise<Array<Listed> | null> {
+  const { tool } = footprints;
+  if (tool == null || isPlanted("rss-peak")) return processes;
+  const values = new Map<number, Pick<Listed, "rss" | "id" | "origin">>();
+  try {
+    const { stdout } = await run(tool, [], {
+      ...bounded(5000),
       maxBuffer: 16 * 1024 * 1024,
+      input: processes.map(({ pid }) => pid).join("\n"),
     });
-    for (const line of listed.split("\n")) {
-      const [pid, bytes] = line.split(" ", 2);
-      if (bytes != null) values.set(Number(pid), Number(bytes) / 1_048_576);
+    for (const line of stdout.split("\n")) {
+      const [pid, bytes, id = "0", origin = "0"] = line.split(" ", 4);
+      if (bytes != null)
+        values.set(Number(pid), {
+          rss: Number(bytes) / 1_048_576,
+          ...(id !== "0" && { id, origin }),
+        });
     }
   } catch {
-    return processes;
+    footprints.isFailing = true;
+    if (footprints.unbuilt == null && !existsSync(tool))
+      void rebuildFootprints();
+    return isPlanted("unmeasured-as-whole") ? processes : null;
   }
+  footprints.isFailing = false;
   return processes.map((listed) => ({
     ...listed,
-    rss: values.get(listed.pid) ?? 0,
+    rss: 0,
+    ...values.get(listed.pid),
   }));
 }
 
@@ -995,8 +1261,13 @@ function groupMemory(processes: Array<Listed>): Map<number, number> {
   return groups;
 }
 
-function deviceGroups(local: Local, processes: Array<Listed>): Set<number> {
+function deviceGroups(
+  local: Launched,
+  processes: Array<Listed>,
+  tree: Array<Listed>,
+): Set<number> {
   const owned = new Set<number>();
+  const counted = new Set(tree.map(({ group }) => group));
   const file = path.join(local.dir, "devices");
   if (!existsSync(file)) return owned;
   const markers = lines(file)
@@ -1004,6 +1275,7 @@ function deviceGroups(local: Local, processes: Array<Listed>): Set<number> {
     .filter((marker) => marker != null);
   for (const { group, command } of processes)
     if (
+      !counted.has(group) &&
       group !== local.pid &&
       markers.some((marker) => command.includes(marker))
     )
@@ -1020,13 +1292,13 @@ function deviceMemory(owned: Set<number>, groups: Map<number, number>): number {
 
 type CpuSeen = Map<number, { first: number; last: number }>;
 
-const deviceCpu = new Map<Local, CpuSeen>();
+const deviceCpu = new WeakMap<Launched, CpuSeen>();
 
-const treeCpu = new Map<Local, CpuSeen>();
+const treeCpu = new WeakMap<Launched, CpuSeen>();
 
 function trackCpu(
-  usage: Map<Local, CpuSeen>,
-  local: Local,
+  usage: WeakMap<Launched, CpuSeen>,
+  local: Launched,
   processes: Array<Listed>,
   isOwnedFromStart: boolean,
 ): void {
@@ -1050,13 +1322,13 @@ function usedCpu(seen: CpuSeen | undefined): number {
 
 const cgroups = new Map<string, string>();
 
-function unitMemory(unit: string): number {
+function unitMemory(unit: string): number | null {
   try {
     if (isPlanted("cache-peak")) {
       const bytes = execFileSync(
         "systemctl",
         ["--user", "show", "--property=MemoryCurrent", "--value", unit],
-        { encoding: "utf8" },
+        { ...bounded(5000), encoding: "utf8" },
       ).trim();
       return /^\d+$/.test(bytes) ? Number(bytes) / 1024 / 1024 : 0;
     }
@@ -1065,27 +1337,219 @@ function unitMemory(unit: string): number {
       execFileSync(
         "systemctl",
         ["--user", "show", "--property=ControlGroup", "--value", unit],
-        { encoding: "utf8" },
+        { ...bounded(5000), encoding: "utf8" },
       ).trim();
     if (group !== "") cgroups.set(unit, group);
     return cgroupMemory(group);
   } catch {
-    return 0;
+    return isPlanted("unanswered-as-empty") ? 0 : null;
   }
 }
 
-function treeOf(root: number, processes: Array<Listed>): Array<Listed> {
+const SHARED_DAEMONS = [
+  /^(?:\S*\/)?adb .*\bfork-server server\b/,
+  /^\S*java .*\borg\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon\b/,
+  /^\/System\/Library\/PrivateFrameworks\/DiskImages\.framework\/Resources\/diskimages-helper /,
+];
+
+function treeFrom(
+  roots: Array<Listed>,
+  processes: Array<Listed>,
+  areGroupsJoined: boolean,
+): Array<Listed> {
   const children = Map.groupBy(processes, ({ parent }) => parent);
+  const groups = Map.groupBy(processes, ({ group }) => group);
   const counted = new Map<number, Listed>();
-  const pending = processes.filter(
-    ({ pid, group }) => pid === root || group === root,
-  );
+  const pending = [...roots];
   for (let next = pending.pop(); next != null; next = pending.pop()) {
     if (counted.has(next.pid)) continue;
     counted.set(next.pid, next);
     pending.push(...(children.get(next.pid) ?? []));
+    if (areGroupsJoined) pending.push(...(groups.get(next.group) ?? []));
   }
   return [...counted.values()];
+}
+
+type Family = { members: Array<Member>; ids: Set<string>; named: Set<number> };
+
+const families = new Map<string, Family>();
+
+function membersIn(file: string): Array<Member> {
+  try {
+    const members = JSON.parse(readFileSync(file, "utf8")) as Array<{
+      pid?: unknown;
+      start?: unknown;
+    }>;
+    return members.map(({ pid, start }) => {
+      if (
+        typeof start !== "string" ||
+        savedStart(start) == null ||
+        !Number.isSafeInteger(pid)
+      )
+        throw new Error(`${file} isn't whole`);
+      return { pid: pid as number, start };
+    });
+  } catch {
+    return [];
+  }
+}
+
+function familyOf(job: Launched): Family {
+  const known = families.get(job.dir);
+  if (known != null) return known;
+  const saved = membersIn(path.join(job.dir, "family"));
+  const launched =
+    job.leader == null ? [] : [{ pid: job.pid, start: job.leader }];
+  const family: Family = {
+    members: saved.length > 0 ? saved : launched,
+    ids: new Set(),
+    named: new Set(),
+  };
+  families.set(job.dir, family);
+  return family;
+}
+
+function isUnsavedLauncher(
+  job: Launched,
+  { pid, group, start }: Listed,
+): boolean {
+  return (
+    job.leader == null &&
+    pid === job.pid &&
+    group === pid &&
+    (isLaunchedAt(start, job.started) || isPlanted("launcher-by-pid")) &&
+    !isPlanted("unsaved-as-unknown")
+  );
+}
+
+function track(
+  job: Launched,
+  processes: Array<Listed>,
+  marked = new Map<number, string>(),
+): { tree: Array<Listed>; own: Array<Listed> } {
+  if (processes.length === 0) return { tree: [], own: [] };
+  const family = familyOf(job);
+  const starts = new Map(family.members.map(({ pid, start }) => [pid, start]));
+  const tree = treeFrom(
+    processes.filter((listed) => {
+      const { pid, start, id, origin } = listed;
+      return (
+        marked.get(pid) === start ||
+        starts.get(pid) === start ||
+        (id != null && family.ids.has(id)) ||
+        (origin != null &&
+          family.ids.has(origin) &&
+          !isPlanted("origin-blind")) ||
+        isUnsavedLauncher(job, listed) ||
+        (starts.has(pid) && isPlanted("reused-pid"))
+      );
+    }),
+    processes,
+    true,
+  );
+  const daemons = processes.filter(({ command }) =>
+    SHARED_DAEMONS.some((pattern) => pattern.test(command)),
+  );
+  const shared = new Set(
+    treeFrom(isPlanted("reap-shared") ? [] : daemons, processes, false).map(
+      ({ pid }) => pid,
+    ),
+  );
+  const own = tree.filter(
+    ({ pid, state }) => !shared.has(pid) && !isReaped(state),
+  );
+  for (const { id } of own) if (id != null) family.ids.add(id);
+  const members = own.map(({ pid, start }) => ({ pid, start }));
+  const isChanged = JSON.stringify(members) !== JSON.stringify(family.members);
+  family.members = members;
+  if (isChanged)
+    writeWhole(path.join(job.dir, "family"), JSON.stringify(members));
+  return { tree, own: isPlanted("own-group") ? [] : own };
+}
+
+async function markedPids(job: Launched): Promise<Map<number, string> | null> {
+  const found = new Map<number, string>();
+  if (process.platform !== "darwin" || isPlanted("unmarked")) return found;
+  const marker = ` NATIVIUM_JOB_REPORT=${path.join(job.dir, "report")} `;
+  try {
+    const { stdout } = await run(
+      "ps",
+      ["-A", "-wwE", "-o", "pid=,lstart=,command="],
+      {
+        ...bounded(5000),
+        env: listingEnvironment(),
+        maxBuffer: 256 * 1024 * 1024,
+      },
+    );
+    for (const line of stdout.split("\n")) {
+      if (!`${line} `.includes(marker)) continue;
+      const match = /^\s*(\d+)\s+(\S+ +\S+ +\d+ +[\d:]+ +\d{4})\s/.exec(line);
+      if (match?.[2] != null) found.set(Number(match[1]), inUtc(match[2]));
+    }
+    return found;
+  } catch {
+    return null;
+  }
+}
+
+const groupsAsked = new WeakSet<Launched>();
+
+const REAP_BOUND = seconds(30);
+
+const unseen = new WeakMap<Launched, number>();
+
+function shouldWaitForListing(job: Launched, isListed: boolean): boolean {
+  if (isListed || isPlanted("unseen-kill")) {
+    unseen.delete(job);
+    return false;
+  }
+  if (!isVerified(job, "SIGKILL")) return true;
+  const since = unseen.get(job) ?? performance.now();
+  unseen.set(job, since);
+  return (
+    performance.now() - since < REAP_BOUND || isPlanted("unbounded-unseen")
+  );
+}
+
+function signalEscaped(
+  job: Launched,
+  { pid, group, command }: Listed,
+  signal: NodeJS.Signals,
+): void {
+  const { named } = familyOf(job);
+  if (!didSignal(pid, signal) || group === job.pid || named.has(pid)) return;
+  named.add(pid);
+  if (!isPlanted("unnamed-escape"))
+    logLine(
+      `worker: sent ${signal} to ${pid} (${command.split(" ", 1)[0]}), which job ${path.basename(job.dir)} started outside its process group`,
+    );
+}
+
+async function reap(
+  job: Launched,
+  signal: NodeJS.Signals | 0,
+): Promise<Array<Listed> | null> {
+  const [marked, plain] = await Promise.all([markedPids(job), listProcesses()]);
+  const measured = await physical(plain);
+  if (!existsSync(job.dir)) return [];
+  const processes = measured ?? plain;
+  const { own } = isPlanted("stop-unsampled")
+    ? track(job, processes, marked ?? undefined)
+    : trackUse(job, processes, marked ?? undefined);
+  const hasFailed =
+    processes.length === 0 || marked == null || measured == null;
+  const listed = hasFailed && !isPlanted("empty-listing-as-gone") ? null : own;
+  if (signal === 0 || (signal === "SIGKILL" && isPlanted("immune")))
+    return listed;
+  if (shouldWaitForListing(job, plain.length > 0)) return listed;
+  const isGroupSignaled =
+    (signal === "SIGTERM" && groupsAsked.has(job)) ||
+    didSignalTree(job, signal);
+  if (isGroupSignaled && signal === "SIGTERM") groupsAsked.add(job);
+  for (const each of own)
+    if (!(isGroupSignaled && each.group === job.pid))
+      signalEscaped(job, each, signal);
+  return listed;
 }
 
 function treeMemory(
@@ -1103,27 +1567,53 @@ const OVER_CAP = 5;
 
 const deviceUse = new Map<Local, number>();
 
-function sample(): void {
+const sampling = { isRunning: false };
+
+async function sample(): Promise<void> {
+  if (sampling.isRunning) return;
+  sampling.isRunning = true;
+  try {
+    await sampleJobs();
+  } finally {
+    sampling.isRunning = false;
+  }
+}
+
+function trackUse(
+  local: Launched,
+  processes: Array<Listed>,
+  marked?: Map<number, string>,
+): { tree: Array<Listed>; own: Array<Listed>; owned: Set<number> } {
+  const { tree, own } = isSystemd
+    ? { tree: [], own: [] }
+    : track(local, processes, marked);
+  if (!isPlanted("no-tree-cpu")) trackCpu(treeCpu, local, tree, true);
+  const owned = deviceGroups(local, processes, tree);
+  if (!isPlanted("device-cpu"))
+    trackCpu(
+      deviceCpu,
+      local,
+      processes.filter(({ group }) => owned.has(group)),
+      false,
+    );
+  return { tree, own, owned };
+}
+
+async function sampleJobs(): Promise<void> {
   const running: Array<Local> = [];
   for (const local of locals.values())
     if (local.exit == null) running.push(local);
   if (running.length === 0) return;
-  const processes = physical(listProcesses());
+  const plain = await listProcesses();
+  const processes = (await physical(plain)) ?? plain;
   const groups = groupMemory(processes);
   for (const local of running) {
-    const tree = isSystemd ? [] : treeOf(local.pid, processes);
-    if (!isPlanted("no-tree-cpu")) trackCpu(treeCpu, local, tree, true);
+    if (local.exit != null || !existsSync(local.dir)) continue;
+    const { tree, owned } = trackUse(local, processes);
     const own = isSystemd
       ? unitMemory(local.unit)
       : treeMemory(tree, local.pid, processes);
-    const owned = deviceGroups(local, processes);
-    if (!isPlanted("device-cpu"))
-      trackCpu(
-        deviceCpu,
-        local,
-        processes.filter(({ group }) => owned.has(group)),
-        false,
-      );
+    if (own == null) continue;
     const device = deviceMemory(owned, groups);
     deviceUse.set(local, device);
     local.live = Math.round(own + device);
@@ -1165,7 +1655,9 @@ const unitCpu = new Map<Local, number>();
 function sampleUnit(local: Local): void {
   const group = cgroups.get(local.unit);
   if (group == null || local.exit != null) return;
-  const used = unitMemory(local.unit) + (deviceUse.get(local) ?? 0);
+  const own = unitMemory(local.unit);
+  if (own == null) return;
+  const used = own + (deviceUse.get(local) ?? 0);
   local.live = Math.round(used);
   local.peak = Math.max(local.peak, local.live);
   warnCap(local, used);
@@ -1185,50 +1677,168 @@ function sampleUnits(): void {
   for (const local of locals.values()) sampleUnit(local);
 }
 
-function finalSample(local: Local): void {
-  if (isPlanted("stop-unsampled")) return;
-  if (isSystemd) {
-    sampleUnit(local);
-    return;
-  }
-  const processes = physical(listProcesses());
-  if (!isPlanted("no-tree-cpu"))
-    trackCpu(treeCpu, local, treeOf(local.pid, processes), true);
-  const owned = deviceGroups(local, processes);
-  trackCpu(
-    deviceCpu,
-    local,
-    processes.filter(({ group }) => owned.has(group)),
-    false,
-  );
-}
-
 const isSampled = !isPlanted("no-periodic-sample");
 if (isSystemd && isSampled && !isPlanted("slow-peak"))
   setInterval(sampleUnits, 50).unref();
 if (isSampled && !isPlanted("poll-sample"))
-  setInterval(sample, Math.max(200, seconds(1))).unref();
+  setInterval(() => void sample(), Math.max(200, seconds(1))).unref();
 
 function isTreeAlive(local: Local): boolean {
-  if (!isSystemd && local.isStopping && isPlanted("early-release"))
-    return didSignal(local.pid, 0);
-  return isSystemd ? isUnitActive(local.unit) : didSignalTree(local, 0);
+  if (!isSystemd) return didSignalTree(local, 0);
+  const isActive = isUnitActive(local.unit);
+  noteAnswer(local, isActive !== undefined);
+  return isActive !== false;
+}
+
+const LISTING_BOUND = seconds(120);
+
+function isUnlistable(local: Local): boolean {
+  const since = unlisted.get(local);
+  return (
+    since != null &&
+    performance.now() - since > LISTING_BOUND &&
+    !isPlanted("unbounded-listing")
+  );
+}
+
+const LISTER = isSystemd ? "systemctl" : "ps";
+
+function hold(local: Local, alive: Array<Listed> | null): void {
+  const { id, memory, checkout, devices } = local;
+  const lister = footprints.isFailing ? "the footprint tool" : LISTER;
+  const unbuilt = footprints.isFailing ? (footprints.unbuilt ?? "") : "";
+  const bound = `${Math.round(REAP_BOUND / 1000 / scale)} s`;
+  const left =
+    isSystemd && !unlisted.has(local)
+      ? `job ${id} left its unit ${local.unit} running on ${host}, still there ${bound} after SIGKILL`
+      : alive == null || unlisted.has(local)
+        ? `job ${id} is over on ${host}, but ${lister} failed for ${bound}${unbuilt}, so nothing shows its processes are gone (${isSystemd ? local.unit : `group ${local.pid}`})`
+        : `job ${id} left ${alive.map(({ pid, command }) => `${pid} (${command.slice(0, 100)})`).join(", ")} on ${host}, still there ${bound} after SIGKILL`;
+  const kept = new Intl.ListFormat("en-US").format([
+    "its slot",
+    memory > 0 ? `its ${memory} MB` : "its memory",
+    ...(checkout == null ? [] : [`its checkout ${checkout}`]),
+    ...devices,
+  ]);
+  local.held = `${left}; ${kept} stay held until ${lister} shows they are gone`;
+  local.heldAt = Date.now();
+  save(local);
+  logLine(`worker: ${local.held}`);
+  append(local, `scheduler: infrastructure failure: ${local.held}\n`);
+}
+
+function keep(local: Local): void {
+  local.isFenced = true;
+  local.exit = null;
+  save(local);
+}
+
+function save(local: Local): void {
+  writeWhole(path.join(local.dir, "local.json"), JSON.stringify(local));
+}
+
+function isInGrace(local: Local): boolean {
+  return (
+    local.held == null &&
+    local.stopped != null &&
+    !isPlanted("no-stop-grace") &&
+    (Date.now() - local.stopped < STOP_GRACE || isPlanted("no-hard-stop"))
+  );
+}
+
+function isStillRunning(local: Local): boolean {
+  const isWanted =
+    local.held == null &&
+    (local.stopped == null || isInGrace(local) || isPlanted("unbounded-stop"));
+  if (
+    !isWanted ||
+    existsSync(path.join(local.dir, "exit")) ||
+    !isTreeAlive(local)
+  )
+    return false;
+  if (!isUnlistable(local)) {
+    local.reaped = null;
+    return true;
+  }
+  if (local.reaped == null)
+    append(
+      local,
+      `scheduler: infrastructure failure: ${LISTER} on ${host} couldn't list job ${local.id}'s launcher for ${Math.round(LISTING_BOUND / 1000 / scale)} s, so the worker is ending the job\n`,
+    );
+  return false;
+}
+
+function killUnit(local: Local): null {
+  spawn("systemctl", ["--user", "kill", "--signal=SIGKILL", local.unit], {
+    ...bounded(5000),
+    stdio: "ignore",
+  }).on("error", () => {});
+  return null;
+}
+
+const asked = new WeakSet<Local>();
+
+async function ask(local: Local): Promise<void> {
+  if (asked.has(local)) return;
+  asked.add(local);
+  if (isSystemd) {
+    const again = (code: number | null): void => {
+      if (code !== 0 && !isPlanted("one-sigterm")) asked.delete(local);
+    };
+    spawn("systemctl", ["--user", "stop", local.unit], { stdio: "ignore" })
+      .on("error", () => {
+        again(null);
+      })
+      .on("exit", again);
+    return;
+  }
+  const listed = await reap(local, "SIGTERM");
+  if ((listed == null || unlisted.has(local)) && !isPlanted("one-sigterm"))
+    asked.delete(local);
+}
+
+const STOP_MARGIN = seconds(5);
+
+function isUnitOverdue(local: Local): boolean {
+  if (local.stopped == null || isInGrace(local)) return false;
+  const isLate = Date.now() - local.stopped > STOP_GRACE + STOP_MARGIN;
+  return !asked.has(local) || (isLate && !isPlanted("trusted-stop"));
+}
+
+function holdOverdue(local: Local, alive: Array<Listed> | null): void {
+  if (local.held != null) return;
+  local.reaped ??= Date.now();
+  if (Date.now() - local.reaped > REAP_BOUND) hold(local, alive);
+}
+
+async function isGone(local: Local): Promise<boolean> {
+  if (isSystemd && !isTreeAlive(local)) return true;
+  const isGraceful = isInGrace(local);
+  if (isGraceful) await ask(local);
+  const isAnswered = isSystemd && local.held == null && !unlisted.has(local);
+  if (isAnswered && !isUnitOverdue(local)) {
+    local.reaped = null;
+    return false;
+  }
+  if (isStillRunning(local) || (isSystemd && isGraceful)) return false;
+  const alive = isSystemd
+    ? killUnit(local)
+    : await reap(local, isGraceful ? 0 : "SIGKILL");
+  if (alive?.length === 0 && !isTreeAlive(local)) return true;
+  if (!isGraceful) holdOverdue(local, alive);
+  return false;
 }
 
 function stop(local: Local): void {
   if (local.isStopping) return;
   local.isStopping = true;
-  finalSample(local);
-  if (isSystemd) {
-    spawn("systemctl", ["--user", "stop", local.unit], { stdio: "ignore" }).on(
-      "error",
-      () => {},
-    );
-    return;
-  }
-  didSignalTree(local, "SIGTERM");
-  if (!isPlanted("no-hard-stop"))
-    setTimeout(didSignalTree, SETUP.stopGrace, local, "SIGKILL").unref();
+  local.stopped = Date.now();
+  if (isSystemd && !isPlanted("stop-unsampled")) sampleUnit(local);
+  void ask(local);
+  if (isSystemd || isPlanted("no-hard-stop")) return;
+  setTimeout(() => {
+    if (local.exit == null) void reap(local, "SIGKILL");
+  }, STOP_GRACE).unref();
 }
 
 const COLD_LIMIT = 1800;
@@ -1262,18 +1872,37 @@ function markWarm(local: Local): void {
   writeFileSync(warmStamp(local.checkout), "");
 }
 
-function hasEnded(local: Local): boolean {
-  if (local.exit != null) return true;
+function hasReported(
+  local: Local,
+  hasGone: boolean,
+  exitFile: string,
+): boolean {
+  if (!hasGone && local.isFenced) return false;
+  local.exit =
+    existsSync(exitFile) && isPlanted("held-pass")
+      ? Number(readFileSync(exitFile, "utf8").trim())
+      : INFRASTRUCTURE;
+  if (!hasGone) return true;
+  local.held = null;
+  logLine(
+    `worker: ${LISTER} on ${host} shows job ${local.id}'s processes are gone, so all it held is free`,
+  );
+  return true;
+}
+
+async function hasEnded(local: Local): Promise<boolean> {
+  if (local.exit != null && local.held == null) return true;
   const exitFile = path.join(local.dir, "exit");
-  if (!isSystemd && existsSync(exitFile)) didSignalTree(local, "SIGKILL");
-  if (isTreeAlive(local)) return false;
+  const hasGone = await isGone(local);
+  if (local.held != null) return hasReported(local, hasGone, exitFile);
+  if (!hasGone) return false;
   local.cpu = ownCpu(local) + usedCpu(deviceCpu.get(local));
   local.load = isPlanted("no-end-load") ? null : (os.loadavg()[0] ?? null);
   if (local.isTimedOut) {
     local.exit = isPlanted("limit-exit") ? 124 : INFRASTRUCTURE;
     return true;
   }
-  if (existsSync(exitFile)) {
+  if (existsSync(exitFile) && !local.capped) {
     local.exit = Number(readFileSync(exitFile, "utf8").trim());
     markWarm(local);
     return true;
@@ -1323,12 +1952,12 @@ function oomKill(local: Local): Kill | null {
     const shown = execFileSync(
       "systemctl",
       ["--user", "show", "--property=Result,MemoryPeak", local.unit],
-      { encoding: "utf8" },
+      { ...bounded(5000), encoding: "utf8" },
     );
     const journal = execFileSync(
       "journalctl",
       ["--user", "--unit", local.unit, "--lines=50", "--no-pager", "--quiet"],
-      { encoding: "utf8" },
+      { ...bounded(5000), encoding: "utf8" },
     );
     return classifyKill({
       id: local.id,
@@ -1351,18 +1980,172 @@ function forget(local: Local): void {
     }).on("error", () => {});
   locals.delete(`${local.id}-${local.attempt}`);
   deviceUse.delete(local);
-  deviceCpu.delete(local);
-  treeCpu.delete(local);
   unitCpu.delete(local);
   cgroups.delete(local.unit);
+  families.delete(local.dir);
   removeTree(local.dir);
   removeTree(tmpOf(`${local.id}-${local.attempt}`));
 }
 
-function restore(): void {
-  mkdirSync(jobs, { recursive: true });
-  for (const key of readdirSync(jobs)) {
+function groupState(local: Local): string {
+  if (isTreeAlive(local))
+    return unlisted.has(local)
+      ? `not known, since ${LISTER} doesn't answer`
+      : "still running";
+  if (isSystemd || !didSignal(-local.pid, 0)) return "not running";
+  return "not running, and its group id now names another process, which it leaves alone";
+}
+
+function recordedFields(dir: string): Record<string, unknown> {
+  const read = (file: string): string => {
     try {
+      return readFileSync(path.join(dir, file), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const partial = read("local.json");
+  if (isPlanted("prefix-pid"))
+    return {
+      pid: Number(
+        /"pid":(\d+)/.exec(partial)?.[1] ?? read("launch.pid").trim(),
+      ),
+      unit: /"unit":"([^"]+)"/.exec(partial)?.[1],
+      leader: /"leader":"([^"]+)"/.exec(partial)?.[1],
+      started: Number(/"started":(\d+)/.exec(partial)?.[1] ?? 0),
+    };
+  try {
+    return JSON.parse(read("launch.json")) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+function textOf(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function countOf(value: unknown): number | null {
+  return Number.isSafeInteger(value) ? Number(value) : null;
+}
+
+function launchRecord(
+  dir: string,
+): Pick<
+  Local,
+  "pid" | "unit" | "started" | "devices" | "memory" | "checkout" | "ports"
+> & { leader: string | null } {
+  const found = recordedFields(dir);
+  const text = (key: string): string | null => textOf(found[key]);
+  const count = (key: string): number | null => countOf(found[key]);
+  return {
+    pid: count("pid") ?? 0,
+    unit: text("unit") ?? "",
+    leader: savedStart(text("leader")),
+    started: count("started") ?? 0,
+    devices: Array.isArray(found.devices)
+      ? found.devices.filter((device) => typeof device === "string")
+      : [],
+    memory: count("memory") ?? 0,
+    checkout: text("checkout"),
+    ports: count("ports"),
+  };
+}
+
+async function killAbandoned(job: Local): Promise<Array<Listed> | null> {
+  const left = isSystemd
+    ? isTreeAlive(job)
+      ? killUnit(job)
+      : []
+    : await reap(job, "SIGKILL");
+  return unlisted.has(job) ? null : left;
+}
+
+async function reapAbandoned(
+  job: Local,
+  deadline: number,
+): Promise<{ hasFound: boolean; left: Array<Listed> | null }> {
+  let hasFound = isTreeAlive(job) && !unlisted.has(job);
+  for (;;) {
+    const left = await killAbandoned(job);
+    hasFound ||= left != null && left.length > 0;
+    if (left?.length === 0 || Date.now() > deadline) return { hasFound, left };
+    if (left == null && isPlanted("one-abandon-listing"))
+      return { hasFound, left: [] };
+    await delay(100);
+  }
+}
+
+function abandonedJob(key: string): Local {
+  const dir = path.join(jobs, key);
+  const [id = 0, attempt = 0] = key.split("-").map(Number);
+  return {
+    ...launchRecord(dir),
+    id,
+    attempt,
+    dir,
+    offset: 0,
+    isStopping: true,
+    isFenced: true,
+    isAdopted: true,
+    isTimedOut: false,
+    isCleaned: false,
+    exit: INFRASTRUCTURE,
+    limit: 0,
+    label: "background",
+    peak: 0,
+    overSince: null,
+    capped: false,
+    warned: false,
+    killed: false,
+    cpu: 0,
+    load: null,
+    recovered: 0,
+    commit: null,
+  };
+}
+
+async function abandonFolder(
+  key: string,
+  why: string,
+  deadline: number,
+): Promise<void> {
+  const job = abandonedJob(key);
+  const { dir, pid, unit } = job;
+  const isRecorded = isSystemd ? unit !== "" : pid > 0;
+  const { hasFound, left } =
+    isRecorded && !isPlanted("abandon-without-kill")
+      ? await reapAbandoned(job, deadline)
+      : { hasFound: false, left: [] };
+  const named = isSystemd ? unit : `group ${pid}`;
+  const outcome = isRecorded
+    ? left == null
+      ? `${LISTER} doesn't show whether its processes are gone (${named})`
+      : `none of its processes was found running (${named})`
+    : "no whole launch record names its processes, so it signaled none and leaves them to their own orphan watch";
+  logLine(
+    `worker: abandoned ${key}: ${why}; ${hasFound ? `${left?.length === 0 ? "killed" : "sent SIGKILL to"} its processes (${named})` : outcome}, and its job is lost to this worker`,
+  );
+  if (left?.length !== 0 && !isPlanted("free-held")) {
+    hold(job, left);
+    locals.set(key, job);
+    return;
+  }
+  families.delete(dir);
+  removeTree(dir);
+}
+
+async function restore(): Promise<void> {
+  mkdirSync(jobs, { recursive: true });
+  if (!isPlanted("pid-after-restore"))
+    writeFileSync(pidFile, String(process.pid));
+  const found = isPlanted("no-adoption") ? [] : readdirSync(jobs);
+  const abandoned: Array<Promise<void>> = [];
+  const deadline = Date.now() + REAP_BOUND;
+  for (const key of found) {
+    try {
+      if (isPlanted("recorded-as-lost"))
+        throw new Error("planted as unreadable");
       const local = JSON.parse(
         readFileSync(path.join(jobs, key, "local.json"), "utf8"),
       ) as Omit<
@@ -1377,8 +2160,9 @@ function restore(): void {
         recovered?: number;
         commit?: string | null;
       };
-      locals.set(key, {
+      const adopted: Local = {
         ...local,
+        leader: savedStart(local.leader),
         devices: local.devices ?? [],
         memory: local.memory ?? 0,
         overSince: null,
@@ -1391,12 +2175,26 @@ function restore(): void {
         recovered: local.recovered ?? 0,
         commit: local.commit ?? null,
         offset: 0,
-        isStopping: false,
-      });
-    } catch {
-      removeTree(path.join(jobs, key));
+        isStopping: local.held != null,
+        stopped: null,
+        reaped: null,
+        isAdopted: true,
+      };
+      locals.set(key, adopted);
+      logLine(
+        `worker: adopted job ${local.id} attempt ${local.attempt} (process group ${local.pid}, ${groupState(adopted)}, taken ${Math.round((Date.now() - local.started) / 1000)} s ago)`,
+      );
+    } catch (error) {
+      abandoned.push(
+        abandonFolder(
+          key,
+          `its local.json can't be read (${error instanceof Error ? error.message : String(error)})`,
+          deadline,
+        ),
+      );
     }
   }
+  await Promise.all(abandoned);
   if (isPlanted("no-tmp-sweep")) return;
   for (const entry of readdirSync(TMP_ROOT))
     if (
@@ -1450,7 +2248,7 @@ function raiseForPlan(local: Local): void {
   if (limit > local.limit)
     local.limitWhy = "its run limit raised for its planned tests";
   local.limit = limit;
-  writeFileSync(path.join(local.dir, "local.json"), JSON.stringify(local));
+  save(local);
 }
 
 function limitName(local: Local): string {
@@ -1540,7 +2338,7 @@ function noteIdleFailure(name: string, phone: Phone, error: unknown): void {
       ? (error.message.split("\n", 1)[0] ?? "")
       : String(error);
   if (idleFailures.get(name) !== reason)
-    console.warn(
+    logLine(
       `worker: running adb -s ${phone.id} ${phone.idle.join(" ")} on idle phone ${name} failed (${reason}); it runs again in a minute`,
     );
   idleFailures.set(name, reason);
@@ -1604,6 +2402,8 @@ function heldBack(): Record<string, string> {
   for (const [device, why] of unreachable)
     held[device] = `it doesn't answer: ${why}`;
   for (const [device, { reason }] of quarantine) held[device] = reason;
+  for (const { devices, held: why } of locals.values())
+    if (why != null) for (const device of devices) held[device] = why;
   return held;
 }
 
@@ -1632,11 +2432,11 @@ async function checkReach(): Promise<void> {
     const was = unreachable.get(device);
     if (why == null) {
       if (was != null)
-        console.warn(`worker: ${device} answers again, so it's offered again`);
+        logLine(`worker: ${device} answers again, so it's offered again`);
       unreachable.delete(device);
     } else {
       if (was == null)
-        console.warn(
+        logLine(
           `worker: ${device} doesn't answer (${why}), so it isn't offered until it does`,
         );
       unreachable.set(device, why);
@@ -1645,6 +2445,7 @@ async function checkReach(): Promise<void> {
 }
 
 async function recheck(): Promise<void> {
+  if (footprints.unbuilt != null) void rebuildFootprints();
   await checkReach();
   await idlePhones();
   await sweepOverlays();
@@ -1663,7 +2464,7 @@ async function recheck(): Promise<void> {
     const { failed } = await verify(tool, registered, phoneIds);
     if (failed.length === 0) {
       quarantine.delete(device);
-      console.warn(`worker: ${device} passed its cleanup check again`);
+      logLine(`worker: ${device} passed its cleanup check again`);
     } else
       quarantine.set(device, { lines: registered, reason: failed.join("; ") });
   }
@@ -1707,16 +2508,20 @@ async function cleanUp(local: Local): Promise<void> {
 }
 
 async function isUnitUp(unit: string): Promise<boolean> {
+  let state = "";
   try {
     const { stdout } = await run("systemctl", ["--user", "is-active", unit], {
       timeout: ioTimeout(20_000),
       env: baseEnvironment(),
     });
-    return ["active", "activating", "deactivating"].includes(stdout.trim());
+    state = stdout.trim();
   } catch (error) {
-    const out = (error as { stdout?: string }).stdout?.trim() ?? "";
-    return ["active", "activating", "deactivating"].includes(out);
+    const { code, stdout = "" } = error as { code?: unknown; stdout?: string };
+    if (typeof code === "number" && !isPlanted("exit-as-no-answer"))
+      state = stdout.trim();
   }
+  if (state === "" && isPlanted("no-answer-as-down")) return false;
+  return !["inactive", "failed", "unknown"].includes(state);
 }
 
 function overlaysOf(device: string): Array<string> {
@@ -1777,7 +2582,7 @@ async function sweepOverlays(): Promise<void> {
       continue;
     const { done, left } = deleteOverlays(device);
     for (const line of [...done, ...left])
-      console.warn(`worker: ${line}, with no emulator running`);
+      logLine(`worker: ${line}, with no emulator running`);
   }
 }
 
@@ -1862,12 +2667,49 @@ async function releaseDevices(local: Local): Promise<void> {
   }
 }
 
+function supervise(dir: string): void {
+  const file = path.join(dir, "supervised");
+  try {
+    writeFileSync(`${file}.tmp`, String(Math.floor(Date.now() / 1000)));
+    renameSync(`${file}.tmp`, file);
+  } catch {}
+}
+
+function nameLeader(local: Local): void {
+  if (
+    isSystemd ||
+    local.leader != null ||
+    local.exit != null ||
+    isPlanted("unnamed-leader")
+  )
+    return;
+  const start = leaderStart(local.pid);
+  if (start == null || !isLaunchedAt(start, local.started)) return;
+  local.leader = start;
+  families.delete(local.dir);
+  record(local);
+}
+
+const openPoll = { isLost: false };
+
+function reportGone(local: Local): void {
+  forget(local);
+  openPoll.isLost = isPlanted("dropped-poll");
+  if (isPlanted("silent-end")) return;
+  void call(`/jobs/${local.id}/gone?${query(local)}`, {
+    method: "POST",
+    timeout: ioTimeout(5000),
+  }).catch(() => {});
+}
+
 async function upload(local: Local): Promise<void> {
+  if (local.held == null || isPlanted("stamp-held")) supervise(local.dir);
+  nameLeader(local);
   enforceLimit(local);
-  const isDone = hasEnded(local);
-  if (isDone && !local.isCleaned) await cleanUp(local);
+  const isDone = await hasEnded(local);
+  if (isDone && local.held == null && !local.isCleaned) await cleanUp(local);
   if (local.isFenced) {
-    if (isDone) forget(local);
+    if (isDone) reportGone(local);
     return;
   }
   const log = path.join(local.dir, "log");
@@ -1897,14 +2739,21 @@ async function upload(local: Local): Promise<void> {
   if (response.status === 410) {
     stop(local);
     local.isFenced = true;
+    if (local.held != null) keep(local);
     return;
   }
   const { uploaded } = (await response.json()) as { uploaded?: number };
   if (uploaded != null) local.offset = uploaded;
-  else if (response.ok) {
-    void measureCheckout(local);
-    forget(local);
+  else if (response.ok) settle(local);
+}
+
+function settle(local: Local): void {
+  if (local.held != null && !isPlanted("free-held")) {
+    keep(local);
+    return;
   }
+  void measureCheckout(local);
+  forget(local);
 }
 
 function runningSteps(local: Local): Array<string> {
@@ -1927,7 +2776,7 @@ function usedWorkers(local: Local): number | null {
     if (key !== "workers") continue;
     const count = Number(value);
     if (/^\d+$/.test(value) && count > 0) return count;
-    console.warn(
+    logLine(
       `worker: job ${local.id} reported workers=${value} in NATIVIUM_JOB_REPORT, not a positive whole number, so its fit sample uses the count it was given`,
     );
   }
@@ -1985,9 +2834,9 @@ function raise(local: Local, memory: number): void {
         local.unit,
         `MemoryMax=${capOf(memory)}M`,
       ],
-      { stdio: "ignore" },
+      { ...bounded(5000), stdio: "ignore" },
     );
-  writeFileSync(path.join(local.dir, "local.json"), JSON.stringify(local));
+  save(local);
 }
 
 function offer(local: Local, { memory, workers }: Regranted): void {
@@ -2221,7 +3070,7 @@ async function reclaimOne(name: string, known: Usage): Promise<void> {
   const dir = path.join(values.checkouts, name);
   const kept = await keeps(dir, known[name]?.commit ?? null);
   if (kept != null) {
-    console.warn(`worker: kept checkout ${name} out of reclaim: ${kept}`);
+    logLine(`worker: kept checkout ${name} out of reclaim: ${kept}`);
     return;
   }
   const outputs = await buildOutput(dir);
@@ -2235,7 +3084,7 @@ async function reclaimOne(name: string, known: Usage): Promise<void> {
     saveUsage(name, { ...left, size: Math.max(0, left.size - size) });
   reclaim.total += size;
   reclaimed.push({ checkout: name, size, at: Date.now() });
-  console.warn(
+  logLine(
     `worker: reclaimed ${Math.round(size)} MB of build output from checkout ${name}: ${outputs.map((output) => path.relative(dir, output)).join(", ")}`,
   );
 }
@@ -2257,7 +3106,7 @@ async function reclaimTo(target: number, held: Array<string>): Promise<void> {
       try {
         await reclaimOne(name, known);
       } catch (error) {
-        console.warn(
+        logLine(
           `worker: couldn't reclaim checkout ${name}: ${error instanceof Error ? (error.message.split("\n", 1)[0] ?? "") : String(error)}`,
         );
       }
@@ -2268,8 +3117,14 @@ async function reclaimTo(target: number, held: Array<string>): Promise<void> {
   }
 }
 
+const startup = {
+  isReady: false,
+  began: Date.now(),
+  checks: new AbortController(),
+};
+
 async function pollOnce(): Promise<void> {
-  if (isPlanted("poll-sample")) sample();
+  if (isPlanted("poll-sample")) await sample();
   const active = [...locals.values()].filter((local) => !local.isFenced);
   const sent = reclaimed.length;
   const samples = measured.length;
@@ -2292,20 +3147,38 @@ async function pollOnce(): Promise<void> {
       disk: diskNow(),
       reclaimed: reclaimed.slice(0, sent),
       measured: measured.slice(0, samples),
-      running: active.map(({ id, attempt, peak, live, limit }) => ({
+      running: active.map(({ id, attempt, memory, peak, live, limit }) => ({
         id,
         attempt,
+        memory,
         peak,
         live,
         limit,
       })),
-      accepting: active.length < slots,
+      stopping: [...locals.values()]
+        .filter((local) => local.isFenced || local.isStopping)
+        .map(({ id, attempt, memory, checkout, held, heldAt }) => ({
+          id,
+          attempt,
+          ...(memory > 0 && { memory }),
+          checkout,
+          ...(held != null && { why: held, since: heldAt }),
+        })),
+      accepting: startup.isReady && active.length < slots,
+      ready: startup.isReady,
     },
     timeout: ioTimeout(20_000, HEARTBEAT),
+    cancel: startup.isReady ? null : startup.checks.signal,
   });
   if (!response.ok) throw new Error(`poll: HTTP ${response.status}`);
-  if (!link.isConnected) console.warn(`worker: connected to ${settings().url}`);
-  link.isConnected = true;
+  if (openPoll.isLost) {
+    openPoll.isLost = false;
+    throw new Error("poll: its answer was lost");
+  }
+  if (!link.isConnected && startup.isReady) {
+    logLine(`worker: connected to ${settings().url}`);
+    link.isConnected = true;
+  }
   link.contact = Date.now();
   const {
     stop: stops,
@@ -2319,7 +3192,7 @@ async function pollOnce(): Promise<void> {
     refused?: string;
   };
   if (refused != null) {
-    console.warn(`worker: refused: ${refused}`);
+    logLine(`worker: refused: ${refused}`);
     process.exit(75);
   }
   reclaimed.splice(0, sent);
@@ -2341,8 +3214,9 @@ async function polls(): Promise<void> {
   for (;;) {
     try {
       await pollOnce();
-    } catch {
-      await delay(Math.max(10, seconds(2)));
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError"))
+        await delay(Math.max(10, seconds(2)));
     }
   }
 }
@@ -2376,17 +3250,26 @@ function pruneSnapshots(): void {
   } catch {}
 }
 
-restore();
-writeFileSync(pidFile, String(process.pid));
-pruneSnapshots();
-await probe();
-await checkReach();
+await restore();
+if (isPlanted("pid-after-restore")) writeFileSync(pidFile, String(process.pid));
+async function ready(): Promise<void> {
+  pruneSnapshots();
+  await probe();
+  await checkReach();
+  startup.isReady = true;
+  if (!isPlanted("held-startup-poll")) startup.checks.abort();
+  logLine(
+    `worker: ready after ${Math.round((Date.now() - startup.began) / 1000)} s of startup checks, so it takes new jobs`,
+  );
+}
+if (isPlanted("probe-before-poll")) await ready();
+else void ready();
 setInterval(() => void probe(), 600_000).unref();
 setInterval(pruneSnapshots, 3_600_000).unref();
 setInterval(() => void recheck(), seconds(60)).unref();
 void sweepOverlays();
 void baseline();
-console.warn(
+logLine(
   `scheduler worker ${name} on ${host} (${values.dims}, ${slots} slots, ${capacity} MB, ${values.supervisor})`,
 );
 await Promise.all([polls(), uploads()]);
