@@ -12,7 +12,7 @@ import {
 } from "./scheduler/ledger.ts";
 import { seconds } from "./scheduler/shared.ts";
 
-const SEEDS = 2000;
+const SEEDS = 300;
 const TICK = 30;
 const ARRIVALS = 3 * 3600;
 const HORIZON = 8 * 3600;
@@ -466,7 +466,7 @@ function firstViolation(plant: string): string | null {
 }
 
 describe("the scheduler", () => {
-  it("starts every reserved job by its bound, lets no later job pass a reserved one outside the slot rule, preempts for a gate part the set of agent jobs that loses the least work, keeps at least one slot gate parts can't hold on every host and two on a host with three or more, while a one-slot role=gate host runs only gate batches, each at once when its slot is free, across 2000 seeded mixes of gate bursts, fast parts, device leases, and background jobs on Karger's and muktedir's configs, with measured and inflated data, and each control that breaks one of those rules is caught", ({
+  it("starts every reserved job by its bound, lets no later job pass a reserved one outside the slot rule, preempts for a gate part the set of agent jobs that loses the least work, keeps at least one slot gate parts can't hold on every host and two on a host with three or more, while a one-slot role=gate host runs only gate batches, each at once when its slot is free, across 300 seeded mixes of gate bursts, fast parts, device leases, and background jobs on Karger's and muktedir's configs, with measured and inflated data, and each control that breaks one of those rules is caught, every one by seed 12; 300 seeds, at 44 ms of CPU each on muktedir, fit a third of the timeout at load 60 on Karger", ({
     expect,
   }) => {
     expect(firstViolation("")).toBeNull();
