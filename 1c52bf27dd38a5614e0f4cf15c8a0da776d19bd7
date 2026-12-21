@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head ad9018354f25c317c36ef2cd249a1d6c3e4ba0f8), oldest first:
+
+commit 67dcc5c9fb25927773004b39761ebefe0dc5bf53
+fix(scheduler): a deploy canary waits only on a device lease or a low memory level, never on the disk floor, memory estimates, the gate's kept slots, or the kept fast floor, and a device canary whose device an agent's job leases is excused as a down device is, so a canary stall means the new bundle is broken; the rollback control now kills the new bundle's worker instead of filling its disk, with controls
+
+commit ad9018354f25c317c36ef2cd249a1d6c3e4ba0f8
+fix(scheduler): a coordinator stall never counts against a client or worker lease, as leases count only time its loop was serving, measured from its tick gaps, and a stall of 2 s or more logs a problem naming the slowest step before it; the backup was not the 09:56 to 10:00 stall, since it runs in the installer and takes 42 ms on the live ledger, with a control
