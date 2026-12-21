@@ -1,0 +1,13 @@
+Squashed from 4 commits (gate head 04376ccec22e0333a35953b110be142d496bc28d), oldest first:
+
+commit 7ab0f0ab343a1d1a3f0fb7b660f7eeb3e00f70b5
+fix(scheduler): every job runs with its own TMPDIR, a folder in its job directory made before it starts and removed with it, on both systems, so no job writes temporary files to / or into another job's, with a control
+
+commit c1b7f21c901264c23d5611a452ed9c4ef5a722e2
+fix(scheduler): inside the jobs slice a job's 1.5 times budget cap only warns, with a problem line naming its use, cap, and budget, since the slice holds the host and its peak raises the label's next grant, while a Mac job past its cap still exits 75 naming its peak and cap, with a control that restores the per-job cap in the slice
+
+commit f6a1e3d627984bb364dff1b2838ac1d7fe4fea06
+fix(scheduler): the slot rule: a reserved job takes the next free unkept slot, a fast job passes it only in the kept fast slot with memory beyond what it needs under its own limit, and every host keeps at least one slot gate parts can't hold, two on a host with three or more, while a role=gate host such as serok-gate is exempt, since it takes only its role's gate-class jobs and gate-class jobs never count against agent slots; its bound counts from when it last entered the queue, runs ahead of it extend it, a gate that takes the host restarts its wait, and a bound never shrinks, with a problem line when one is passed; a reserved job outranks the kept fast floor; checked by a property test that asserts the kept slots on every host size and runs 2000 seeded mixes on Karger's, muktedir's, and a one-slot role=gate host's configs with measured and inflated data, asserting the role=gate host runs only gate batches, each at once when its slot is free, and catches each rule's control
+
+commit 04376ccec22e0333a35953b110be142d496bc28d
+fix(scheduler): only labels a worker declares in --gate-parts get a gate reservation, and the gate driver worker declares the gate batch there explicitly, so a new gate-class label with many measured peaks runs in free slots without one, with a test that a 20-peak unknown label gets none while serok-gate's batch keeps its own, and the control that reserves any label with enough peaks
