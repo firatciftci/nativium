@@ -1,6 +1,6 @@
 - match: runIf(process.platform === "darwin")
   kind: environment guard
-  reason: The simulator tests in scripts/heavy.test.ts run only on macOS, where simctl exists. They skip nothing on the Macs that run pnpm fast.
+  reason: Tests that need simctl, Xcode, or another macOS-only tool run only on macOS. They skip nothing on the Macs that run pnpm fast.
   track: release
 
 - file: scripts/test-store-concurrency.test.ts
@@ -453,6 +453,18 @@
   match: mediacapture-streams/MediaStream-MediaElement-preload-none.https.html
   kind: dropped WPT file
   reason: The video element path, not looked at yet.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaDevices-enumerateDevices-persistent-permission.https.html
+  kind: dropped WPT file
+  reason: Loads a second page in an iframe, which the harness doesn't serve, so it times out in Chromium with no test reported.
+  evidence: Job 2796 (Chromium alone).
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStreamTrack-end-manual.https.html
+  kind: dropped WPT file
+  reason: Waits for a person to revoke the camera and microphone permission, so it times out in Chromium with no test reported.
+  evidence: Job 2796 (Chromium alone).
   track: webrtc
 - file: packages/core/test/fixtures/webrtc-wpt-subset.json
   match: mediacapture-streams/MediaStreamTrackEvent-constructor.https.html
@@ -1184,15 +1196,20 @@
   kind: environment guard
   reason: The test stands in for adb with a shell script, which Windows can't run, and scripts/adb.ts serves the Macs and the Linux machine that drive emulators.
   track: perf
+- file: packages/cli/test/servers.test.ts
+  match: it.skipIf(process.platform === "win32" || process.getuid?.() === 0)
+  kind: environment guard
+  reason: A folder without write permission still takes files from root and on Windows, so the test proves nothing there. Both fast parts run it as an ordinary user.
+  track: devx
+- file: scripts/device-lease.test.ts
+  match: describe.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The test stands in for adb and xcrun with shell scripts, which Windows can't run, and only the Macs and the Linux machine hold device leases.
+  track: devx
 - file: scripts/simctl.test.ts
   match: it.skipIf(process.platform === "win32")
   kind: environment guard
   reason: The test stands in for xcrun with a shell script, which Windows can't run, and simctl exists only on macOS.
-  track: perf
-- file: scripts/heavy.test.ts
-  match: it.skipIf(process.platform === "win32")
-  kind: environment guard
-  reason: These tests send POSIX signals to heavy.ts and its child and read the lease's process group, which Windows doesn't have; heavy.ts runs on the Macs and the Linux machine.
   track: perf
 
 - file: scripts/device-a11y.ts

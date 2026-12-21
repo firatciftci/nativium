@@ -16,6 +16,7 @@ import {
   hermesKey,
   installHermes,
   pruneHermes,
+  sharedHosts,
 } from "./hermes.ts";
 
 const NOW = Date.UTC(2026, 11, 13);
@@ -98,4 +99,15 @@ it("installs from an empty cache when every stamp already has the key", () => {
   expect(() => installHermes(checkout, empty)).not.toThrow();
   writeFileSync(path.join(checkout, stamps[1]!), key(1));
   expect(() => installHermes(checkout, empty)).toThrow("isn't built yet");
+});
+
+it("shares each Hermes build with the host that runs Android emulators too, so Android device jobs there can install it", () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "hermes-home-"));
+  expect(sharedHosts(home)).toEqual(["karger"]);
+  mkdirSync(path.join(home, ".config", "nativium"), { recursive: true });
+  writeFileSync(
+    path.join(home, ".config", "nativium", "emulators.json"),
+    JSON.stringify({ host: "muktedir" }),
+  );
+  expect(sharedHosts(home)).toEqual(["karger", "muktedir"]);
 });

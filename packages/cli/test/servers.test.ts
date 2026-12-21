@@ -2,7 +2,7 @@ import type { Buffer } from "node:buffer";
 import type { AddressInfo } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -32,6 +32,56 @@ it("finds the dev server that is still running after another one stops", () => {
   }
 });
 
+const SERVERS = new URL("../src/servers.ts", import.meta.url).href;
+
+function record(root: string): { stderr: string; signal: string | null } {
+  return spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { recordServer } from ${JSON.stringify(SERVERS)}; recordServer(${JSON.stringify(root)}, "http://localhost:1/");`,
+    ],
+    { encoding: "utf8", timeout: 60_000 },
+  );
+}
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "fails at once, naming the folder, when the project's .nativium can't be written",
+  () => {
+    const root = mkdtempSync(path.join(tmpdir(), "sn-servers-"));
+    const state = path.join(root, ".nativium");
+    mkdirSync(state);
+    chmodSync(state, 0o555);
+    try {
+      const { stderr, signal } = record(root);
+      expect(signal).toBeNull();
+      expect(stderr).toContain("EACCES");
+      expect(stderr).toContain(path.join(state, "dev.lock"));
+      expect(stderr).not.toContain("is still held");
+    } finally {
+      chmodSync(state, 0o755);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  90_000,
+);
+
+it("gives up on a registry lock that never goes stale, naming it", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "sn-servers-"));
+  const lock = path.join(root, ".nativium", "dev.lock");
+  mkdirSync(lock, { recursive: true });
+  const later = new Date(Date.now() + 3_600_000);
+  utimesSync(lock, later, later);
+  try {
+    const { stderr, signal } = record(root);
+    expect(signal).toBeNull();
+    expect(stderr).toContain(`${lock} is still held after 5 s`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 90_000);
+
 it("names the process that already listens on a dev port", async () => {
   const server = createServer();
   await new Promise<void>((resolve) => {
@@ -51,8 +101,7 @@ it("names the process that already listens on a dev port", async () => {
 });
 
 it("stops a dev server whose parent process was killed", async () => {
-  const servers = new URL("../src/servers.ts", import.meta.url).href;
-  const child = `import { stopWithParent } from ${JSON.stringify(servers)};
+  const child = `import { stopWithParent } from ${JSON.stringify(SERVERS)};
 stopWithParent(() => process.exit(0));
 console.log(process.pid);
 setInterval(() => {}, 1000);`;

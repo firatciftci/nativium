@@ -53,6 +53,7 @@ import {
   renewReservation,
   toolchainMismatch,
 } from "./ledger.ts";
+import { LIMIT_CEILINGS, RUN_LIMITS } from "./limits.ts";
 import {
   CANCELED,
   CLIENT_TTL,
@@ -61,9 +62,7 @@ import {
   HEARTBEAT,
   INFRASTRUCTURE,
   isPlanted,
-  LIMIT_CEILINGS,
   REPORT_EVERY,
-  RUN_LIMITS,
   scale,
   seconds,
   settings,

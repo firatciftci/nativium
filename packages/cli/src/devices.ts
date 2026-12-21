@@ -1,8 +1,9 @@
 import type { Buffer } from "node:buffer";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import type { NativePlatform } from "./hosts.ts";
+import { emulatorNames, requireLease } from "./leases.ts";
 
 export type Run = (command: string, args: Array<string>) => Promise<string>;
 
@@ -109,24 +110,8 @@ async function iphones(run: Run): Promise<Array<NativeDevice>> {
   return phones;
 }
 
-function leasedNames(): Map<string, string> {
-  try {
-    const { ports } = JSON.parse(
-      readFileSync(
-        path.join(homedir(), ".config", "nativium", "emulators.json"),
-        "utf8",
-      ),
-    ) as { ports: Record<string, number> };
-    return new Map(
-      Object.entries(ports).map(([name, port]) => [`emulator-${port}`, name]),
-    );
-  } catch {
-    return new Map();
-  }
-}
-
 async function emulators(run: Run): Promise<Array<NativeDevice>> {
-  const leased = leasedNames();
+  const leased = emulatorNames();
   const list = await attempt(run, "adb", ["devices"]);
   const serials = list
     .split(/\r?\n/)
@@ -254,9 +239,11 @@ export function launches(
     named.set(found.platform, found);
   }
   const wanted = new Set([...platforms, ...named.keys()]);
-  return [...wanted].map(
+  const picked = [...wanted].map(
     (platform) => named.get(platform) ?? pick(devices, platform),
   );
+  for (const { id, name } of picked) requireLease(id, () => name);
+  return picked;
 }
 
 type Client = { name: string; platform: string; app?: string; id?: string };
@@ -354,4 +341,26 @@ export async function screen(
   } catch {
     return null;
   }
+}
+
+export function startActivity(
+  serial: string,
+  component: string,
+  extras: Record<string, string>,
+): Array<string> {
+  return [
+    "-s",
+    serial,
+    "shell",
+    "am",
+    "start",
+    "-S",
+    "-n",
+    component,
+    ...Object.entries(extras).flatMap(([key, value]) => [
+      "--es",
+      key,
+      `'${value.replaceAll("'", String.raw`'\''`)}'`,
+    ]),
+  ];
 }

@@ -16,7 +16,7 @@ const { values, positionals } = parseArgs({
 const device = values.device ?? process.env.SN_SIMULATOR_UDID;
 if (device == null)
   throw new Error(
-    "pass --device or run this under heavy.ts with --device, which sets SN_SIMULATOR_UDID",
+    "pass --device or run this inside a device job, as node scripts/device-run.ts run --on <device> -- <command>, which sets SN_SIMULATOR_UDID",
   );
 const [target] = positionals;
 const root =
@@ -79,7 +79,15 @@ function isUsable(bundle: string): boolean {
 
 async function usableApp(): Promise<string> {
   const found = [built, shared].find((bundle) => isUsable(bundle));
-  if (found != null) return found;
+  if (found != null) {
+    process.stderr.write(
+      `dev app: reused ${path.relative(path.resolve(import.meta.dirname, ".."), root) || "."} for ios\n`,
+    );
+    return found;
+  }
+  process.stderr.write(
+    `dev app: built ${path.relative(path.resolve(import.meta.dirname, ".."), root) || "."} for ios\n`,
+  );
   const fresh = await buildIosDevApp(shell);
   rmSync(shared, { recursive: true, force: true });
   mkdirSync(path.dirname(shared), { recursive: true });

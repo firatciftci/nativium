@@ -73,6 +73,7 @@ export function webrtcBundle(
   name: string,
   root = WEBRTC_WPT_ROOT,
   limit?: number,
+  plant = "",
 ): string {
   const file = path.join(root, name);
   const html = readFileSync(file, "utf8");
@@ -138,10 +139,11 @@ const __results = [];
 add_result_callback((test) => __results.push([test.name, test.status, test.message]));
 const __finished = new Promise((resolve) => {
   add_completion_callback((tests, status) => {
-    resolve({ status: status.status, tests: tests.map((test) => [test.name, test.status, test.message]) });
+    resolve({ status: status.status, message: status.message, tests: tests.map((test) => [test.name, test.status, test.message]) });
   });
 });
 ${rest.join("\n")}
+${plant}
 done();
 window.dispatchEvent(new Event("load"));
 const __result = await Promise.race([

@@ -1,8 +1,18 @@
-import { readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { nativeSources } from "#cli/stamp";
+import type { Listing } from "./device-keys.ts";
 import { AREAS, globsOf, isCovered } from "./areas.ts";
+import { keyOf, undeclared } from "./device-keys.ts";
 import { appAreas, readsOf, SUITES } from "./device-suites.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -36,12 +46,6 @@ it("declares every native build input of the dev app among the reads of every su
   expect(
     uncovered([...nativeSources("ios"), "tools/twins"], readsOf("text")),
   ).toEqual(["tools/twins"]);
-});
-
-it("covers a folder's dotfiles with the folder's reads", () => {
-  expect(isCovered("hosts/ios/.gitignore", ["hosts/ios/**"])).toBe(true);
-  expect(isCovered("hosts/ios", ["hosts/ios/**"])).toBe(true);
-  expect(isCovered("hosts/iosx/.gitignore", ["hosts/ios/**"])).toBe(false);
 });
 
 it("declares the workspace packages an app depends on wherever the app runs, so the lab's UI package and a framework's integration are read", () => {
@@ -90,4 +94,81 @@ it("declares every module a suite's script imports, and the workspace packages t
       `${name} reads the svelte integration the root depends on`,
     ).toBe(true);
   }
+});
+
+it("leaves the CLI's tests out of every suite's inputs, since no file a suite reads imports them, and reports a suite that reads one", () => {
+  const tests = "packages/cli/test/";
+  const listing: Listing = [
+    ["packages/cli/src/cli.ts", "1"],
+    [`${tests}cli.test.ts`, "1"],
+  ];
+  const changed = (file: string): Listing =>
+    listing.map(([name, blob]) => [name, name === file ? "2" : blob]);
+  const folder = mkdtempSync(path.join(os.tmpdir(), "device-reads-"));
+  writeFileSync(
+    path.join(folder, "trace"),
+    JSON.stringify({ kind: "read", path: `${tests}cli.test.ts` }),
+  );
+  const globs = Object.keys(SUITES).flatMap((suite) => [
+    ...readsOf(suite),
+    ...Object.values(SUITES[suite]?.units ?? {}).flat(),
+  ]);
+  for (const suite of Object.keys(SUITES)) {
+    const keyed = (of: Listing): string =>
+      keyOf(
+        {
+          suite,
+          unit: "*",
+          platform: "android",
+          control: false,
+          toolchain: {},
+          env: {},
+        },
+        of,
+      );
+    expect(keyed(changed(`${tests}cli.test.ts`)), suite).toBe(keyed(listing));
+    expect(keyed(changed("packages/cli/src/cli.ts"))).not.toBe(keyed(listing));
+    expect(
+      undeclared(suite, [], folder, new Set([`${tests}cli.test.ts`])),
+    ).toEqual([`${tests}cli.test.ts`]);
+  }
+  rmSync(folder, { recursive: true });
+  const importing = new Set<string>();
+  const found = execFileSync(
+    "git",
+    [
+      "grep",
+      "-zoIE",
+      `["'\`](#cli-test/|\\.{1,2}/[^"'\`]+)`,
+      "--",
+      ...["ts", "js", "mts", "mjs", "cts", "cjs", "tsx", "jsx"].map(
+        (extension) => `*.${extension}`,
+      ),
+      "*.svelte",
+      "*.vue",
+      "*.astro",
+    ],
+    { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+  );
+  for (const line of found.split("\n")) {
+    const [file = "", quoted = ""] = line.split("\0", 2);
+    const specifier = quoted.slice(1);
+    if (
+      isCovered(file, globs) &&
+      (specifier.startsWith("#") ||
+        path.posix.join(path.posix.dirname(file), specifier).startsWith(tests))
+    )
+      importing.add(file);
+  }
+  expect([...importing]).toEqual([]);
+});
+
+it("covers a dotfile or a file in a dot folder under an area's folder", () => {
+  expect(isCovered("hosts/android/.gitignore", ["hosts/android/**"])).toBe(
+    true,
+  );
+  expect(isCovered("hosts/ios/.build/x.swift", ["hosts/ios/**"])).toBe(true);
+  expect(isCovered("hosts/androidx/.gitignore", ["hosts/android/**"])).toBe(
+    false,
+  );
 });

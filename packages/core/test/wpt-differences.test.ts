@@ -61,3 +61,10 @@ it("skips Chromium's result for an oracle-unstable case but still requires the e
     ),
   ).toEqual(["varies: PASS, Chromium FAIL ()"]);
 });
+
+it("fails a file Chromium never finished, even when the engine reports the same nothing", () => {
+  const nothing = { status: "timeout" as const, tests: [] };
+  expect(wptDifferences(nothing, nothing)).toEqual([
+    "Chromium never finished this file, so there is no result to match",
+  ]);
+});

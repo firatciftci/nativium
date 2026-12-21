@@ -44,6 +44,7 @@ beforeEach(async () => {
   );
   chmodSync(fake, 0o755);
   vi.stubEnv("ANDROID_HOME", sdk);
+  vi.stubEnv("HOME", sdk);
   vi.stubEnv("ANDROID_SERIAL", undefined);
   vi.stubEnv("SN_DEVICE", undefined);
   vi.stubEnv("npm_lifecycle_event", undefined);
@@ -98,6 +99,14 @@ describe.skipIf(process.platform === "win32")("adb", () => {
       );
     },
   );
+
+  it("lets a scheduler job drive the phone it leased, and no other", () => {
+    vi.stubEnv("SN_DEVICE", "sn-pixel-6a");
+    vi.stubEnv("SN_PHONE", "26101JEGR03178");
+    expect(subject.emulator("26101JEGR03178")).toBe("26101JEGR03178");
+    vi.stubEnv("SN_PHONE", "33151JEGR32228");
+    expect(() => subject.emulator("26101JEGR03178")).toThrow("physical device");
+  });
 
   it("lets a perf script use only the connected phone it names", () => {
     expect(() => subject.phone("33151JEGR32228")).toThrow(

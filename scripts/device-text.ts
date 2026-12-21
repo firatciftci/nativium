@@ -12,9 +12,11 @@ import {
   prepareChrome,
   releaseChrome,
 } from "./adb.ts";
+import { isScaled } from "./device-plants.ts";
 import { isEventually, LAB_READY, startDev } from "./device.ts";
 import { expectations } from "./expectations.ts";
 import { InfraError } from "./infra.ts";
+import { leased } from "./simctl.ts";
 import { compareStructure, measureStructure } from "./text-structure.ts";
 
 type Result = {
@@ -34,10 +36,10 @@ const serial =
   process.env.ANDROID_SERIAL == null
     ? undefined
     : guard(process.env.ANDROID_SERIAL);
-const udid = process.env.SN_SIMULATOR_UDID;
+const udid = leased(process.env.SN_SIMULATOR_UDID);
 if (serial == null && udid == null)
   throw new Error(
-    "run this under heavy.ts with --device so that ANDROID_SERIAL or SN_SIMULATOR_UDID names the device",
+    "run this through pnpm device so that ANDROID_SERIAL or SN_SIMULATOR_UDID names the device",
   );
 const platform = serial == null ? "ios" : "android";
 const CHROME = "com.android.chrome";
@@ -496,22 +498,6 @@ async function native(): Promise<Result> {
   }
 }
 
-async function waitForBoot(): Promise<void> {
-  if (platform === "ios") return;
-  output(adb, ["-s", serial ?? "", "wait-for-device"]);
-  while (
-    quietly(adb, [
-      "-s",
-      serial ?? "",
-      "shell",
-      "getprop",
-      "sys.boot_completed",
-    ]) !== "1"
-  )
-    await delay(2000);
-}
-
-await waitForBoot();
 let expected: Result;
 let fitBrowser = "Chromium";
 let actual: Result;
@@ -581,19 +567,23 @@ const differences = {
   blocks: new Array<string>(),
 };
 let index = 0;
+let planted = "";
 for (const [family, text] of FACES) {
   for (const size of sizes) {
-    const browserWidth = unit(expected.widths[index] ?? 0, expected.dpr);
-    const nativeWidth = unit(actual.widths[index] ?? 0, actual.dpr);
-    if (Math.abs(browserWidth - nativeWidth) > tolerance)
-      differences.widths.push(
-        `${family} ${size}px "${text}": ${browser} ${browserWidth}, native ${nativeWidth} (1/64 device px)`,
-      );
+    const browserWidth = unit(expected.widths[index] ?? NaN, expected.dpr);
+    const nativeWidth = unit(actual.widths[index] ?? NaN, actual.dpr);
+    const gap = Math.abs(browserWidth - nativeWidth);
+    if (Number.isNaN(gap) || gap > tolerance) {
+      const line = `${family} ${size}px "${text}": ${browser} ${browserWidth}, native ${nativeWidth} (1/64 device px)`;
+      differences.widths.push(line);
+      if (index === 0 && isScaled(nativeWidth, browserWidth, 41 / size))
+        planted = line;
+    }
     for (const inset of [0, 1]) {
       const at = index * 2 + inset;
       const browserLines =
         platform === "ios" ? expected.lines[index * 2] : expected.lines[at];
-      if (browserLines !== actual.lines[at])
+      if (browserLines == null || browserLines !== actual.lines[at])
         differences.widths.push(
           `${family} ${size}px "${text}" in a box ${inset} layout unit narrower: ${browser} ${browserLines} lines, native ${actual.lines[at]}`,
         );
@@ -611,6 +601,8 @@ for (const [at, [style, html]] of trims.entries()) {
     unit(value, actual.dpr),
   );
   if (
+    browserBox.length === 0 ||
+    browserBox.length !== nativeBox.length ||
     browserBox.some(
       (value, part) => Math.abs(value - (nativeBox[part] ?? 0)) > 1,
     )
@@ -656,7 +648,12 @@ for (const [at, [style]] of STRUCTURES.entries()) {
           }),
         }
       : measured;
-  if (mine == null || reference == null) continue;
+  if (mine == null || reference == null) {
+    differences.structures.push(
+      `${style}: not measured in ${[...(mine == null ? ["the app"] : []), ...(reference == null ? [structureBrowser] : [])].join(" or ")}`,
+    );
+    continue;
+  }
   const found = compareStructure([mine], [reference], 1, structureBrowser);
   for (const line of found) differences.structures.push(`${style}: ${line}`);
 }
@@ -683,10 +680,8 @@ let counted = 0;
 for (const [section, lines] of Object.entries(differences)) {
   const unexpected = known.judge(section, lines);
   counted += unexpected.length;
-  if (isControl && unexpected.length > 0)
-    process.stdout.write(
-      `control detected: ${section}: ${unexpected[0] ?? ""}\n`,
-    );
+  if (isControl && planted !== "" && unexpected.includes(planted))
+    process.stdout.write(`control detected: ${section}: ${planted}\n`);
   for (const line of [
     ...lines,
     ...unexpected.filter((line) => !lines.includes(line)),

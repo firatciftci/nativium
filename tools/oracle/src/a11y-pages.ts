@@ -334,7 +334,8 @@ export type A11yFlow = A11yPage & { steps: Array<A11yStep> };
 
 export function flowLogger(url: string): string {
   return `{
-  const post = (entry) => fetch(${JSON.stringify(url)}, { method: "POST", body: entry, mode: "no-cors" });
+  let sent = 0;
+  const post = (entry) => fetch(${JSON.stringify(url)}, { method: "POST", body: ++sent + " " + entry, mode: "no-cors" });
   const named = (target) => target instanceof Element ? target.id || target.getAttribute("aria-label") || target.localName : "document";
   for (const type of ["click", "focusin", "input", "change", "toggle", "close", "cancel", "keydown", "scroll"])
     document.addEventListener(type, (event) => {

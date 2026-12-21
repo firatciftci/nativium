@@ -1,12 +1,13 @@
 import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { emulatorNames, requireLease } from "#cli/leases";
 import { InfraError } from "./infra.ts";
 
 type Options = Omit<ExecFileSyncOptionsWithStringEncoding, "encoding">;
@@ -49,9 +50,14 @@ export function emulator(
 ): string {
   if (serial == null || serial === "")
     throw new Error(
-      "no Android serial: run this under heavy.ts with --device so that ANDROID_SERIAL names an emulator",
+      "no Android serial: run this inside a device job, as node scripts/device-run.ts run --on <device> -- <command>, so that ANDROID_SERIAL names an emulator",
     );
-  if (allowed.has(serial) || isOwnerRun()) return serial;
+  if (allowed.has(serial)) return serial;
+  requireLease(
+    serial,
+    serial.startsWith("emulator-") ? () => avdName(serial) : undefined,
+  );
+  if (isOwnerRun() || serial === process.env.SN_PHONE) return serial;
   const qemu = run(["-s", serial, "shell", "getprop", "ro.kernel.qemu"], {
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 60_000,
@@ -118,6 +124,7 @@ function state(target: string): string {
 export function phone(serial: string): string {
   if (!devices().includes(serial))
     throw new Error(`no connected device has the serial ${serial}`);
+  requireLease(serial);
   allowed.add(serial);
   return serial;
 }
@@ -185,12 +192,15 @@ export function devices(): Array<string> {
   return serials;
 }
 
+function avdName(serial: string): string {
+  return (
+    run(["-s", serial, "emu", "avd", "name"]).split(/\r?\n/, 1)[0]?.trim() ?? ""
+  );
+}
+
 export function avdSerial(name: string): string | null {
   const matching = devices().filter(
-    (serial) =>
-      serial.startsWith("emulator-") &&
-      run(["-s", serial, "emu", "avd", "name"]).split(/\r?\n/, 1)[0]?.trim() ===
-        name,
+    (serial) => serial.startsWith("emulator-") && avdName(serial) === name,
   );
   if (matching.length > 1)
     throw new Error(
@@ -200,19 +210,10 @@ export function avdSerial(name: string): string | null {
 }
 
 export function leasedSerials(): Map<string, string> | null {
-  try {
-    const { ports } = JSON.parse(
-      readFileSync(
-        path.join(homedir(), ".config", "nativium", "emulators.json"),
-        "utf8",
-      ),
-    ) as { ports: Record<string, number> };
-    return new Map(
-      Object.entries(ports).map(([name, port]) => [name, `emulator-${port}`]),
-    );
-  } catch {
-    return null;
-  }
+  const names = emulatorNames();
+  return names.size === 0
+    ? null
+    : new Map([...names].map(([serial, name]) => [name, serial]));
 }
 
 const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";

@@ -1,6 +1,13 @@
 {
   "items": [
     "css/ios-line-height-rounding",
+    "devx/android-webrtc-capabilities",
+    "devx/ios-webrtc-calls-ice",
+    "devx/ios-wpt-datachannel-gc",
+    "devx/ios-wpt-datachannel-id",
+    "devx/ios-wpt-datachannel-send",
+    "devx/ios-wpt-dtmf",
+    "devx/ios-wpt-flakes",
     "threads/ios-typing-loss",
     "ui/android-color-input-a11y",
     "ui/android-dialog-twin-a11y",
@@ -8,6 +15,7 @@
     "ui/android-menu-twin-a11y",
     "ui/android-navigation-bar-twin-a11y",
     "ui/android-picker-confirm-label",
+    "ui/apps-lab-menu-ios",
     "ui/hidden-toolbar-a11y",
     "ui/ios-details-summary-a11y",
     "ui/ios-dialog-twin-a11y",
@@ -16,8 +24,20 @@
     "ui/ios-picker-accessory-toolbar",
     "ui/ios-selection-highlight",
     "ui/ios-switch-label-a11y",
-    "ui/lab-a11y-nondeterministic"
+    "ui/lab-a11y-nondeterministic",
+    "webrtc/ios-wpt-hangs"
   ],
+  "symptoms": {
+    "timeout": "^harness: timeout, Chromium |: (?:missing|TIMEOUT|NOTRUN), Chromium ",
+    "packets-undefined": ": FAIL, Chromium PASS \\(assert_greater_than: packets received indicates media flow\\. expected a number but got a \"undefined\"\\)$",
+    "frame-never-arrives": ": FAIL, Chromium PASS \\(assert_equals: the (?:accepted|written) frame should arrive expected \\(string\\) \"\\w+\" but got \\(undefined\\) undefined\\)$",
+    "key-frame-object": "^(?:generateKeyFrame|sendKeyFrameRequest) .*: FAIL, Chromium PASS \\(assert_equals: expected \\(string\\) \"got frame\" but got \\(object\\) object \"\\[object Object\\]\"\\)$",
+    "key-frame-object-invalid-rid": "^generateKeyFrame throws NotAllowedError for invalid rid: FAIL, Chromium PASS \\(assert_equals: expected \\(string\\) \"got frame\" but got \\(object\\) object \"\\[object Object\\]\"\\)$",
+    "dtmf-never-ready": ": FAIL, Chromium PASS \\(promise_test: Unhandled rejection with value: \"Waited too long for canInsertDTMF\"\\)$",
+    "frame-timeout": ": FAIL, Chromium PASS \\(promise_test: Unhandled rejection with value: object \"Error: Timed out waiting for a frame\"\\)$",
+    "jitter-unstable": ": the engine must pass, and only Chromium's result is oracle-unstable \\(assert_true: jitter buffer is not stabilised expected true got false\\)$",
+    "ice-failed": "^(?:stats|dtmf|transports|loopback|chromium peer) stopped: ICE failed$"
+  },
   "suites": {
     "a11y-apps": {
       "android": {
@@ -43,6 +63,23 @@
               "staticText \"{typed}\""
             ]
           }
+        }
+      }
+    },
+    "apps": {
+      "ios": {
+        "lab": {
+          "item": "ui/apps-lab-menu-ios",
+          "bug": "picking a menu item with keepopen closes the nv-menu, in dev and in release",
+          "differences": [
+            "document.querySelector(\"nv-menu[for=options]\").open: wanted true, got false",
+            "step 12 of 38 failed",
+            "lab dev FAILED",
+            "document.querySelector(\"nv-menu[for=options]\").open: wanted true, got false",
+            "step 12 of 38 failed",
+            "lab release checks FAILED",
+            "lab release FAILED"
+          ]
         }
       }
     },
@@ -383,6 +420,318 @@
             "- Button \"\" text=\"While using the app\" [clickable focusable]",
             "- Button \"\" text=\"Only this time\" [clickable focusable]",
             "- Button \"\" text=\"Don’t allow\" [clickable focusable]"
+          ]
+        }
+      }
+    },
+    "webrtc": {
+      "ios": {
+        "calls": {
+          "item": "devx/ios-webrtc-calls-ice",
+          "bug": "iOS, on main too: two peers in the calls unit sometimes never connect, so a check that needs a connection fails with \"ICE failed\", a different one each time; camera capture and every check that needs no connection stay strict",
+          "unstable": {
+            "rate": "3 of 3 completed calls runs with each check on its own failed (jobs 2589, 2621, 2624): stats in 2, dtmf in 1, transports in 2; before that, loopback or the Chromium peer failed the same way in jobs 244, 489, 1493, 1514, 1649, and 2528",
+            "seen": "2026-12-21",
+            "symptoms": ["ice-failed"]
+          }
+        },
+        "webrtc-encoded-transform/RTCEncodedFrame-copy-construction.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "5 of 12 completed, full wpt-1 runs with per-file reload failed (jobs 1684, 1895, 2131, 2211, 2272)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc-encoded-transform/RTCRtpScriptTransform-encoded-transform.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "6 of 12 completed, full wpt-1 runs with per-file reload failed (jobs 1684, 1895, 2131, 2211, 2272, 2296)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc-encoded-transform/RTCRtpScriptTransform-late-transform.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "2 of 7 completed, full wpt-2 runs with per-file reload failed (jobs 1931, 2384)",
+            "seen": "2026-12-21",
+            "symptoms": ["frame-timeout"]
+          }
+        },
+        "webrtc-encoded-transform/RTCRtpScriptTransform-padding.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "1 of 4 completed, full wpt-3 runs with per-file reload failed (jobs 2411)",
+            "seen": "2026-12-21",
+            "symptoms": ["frame-never-arrives"]
+          }
+        },
+        "webrtc-encoded-transform/RTCRtpScriptTransform-write-rules.https.html": {
+          "item": "webrtc/ios-wpt-hangs",
+          "bug": "iOS: these WPT files time out on the simulator (calls that never settle in the in-app WebRTC engine), and padding frames reach a receive-side transform as empty frames",
+          "unstable": {
+            "rate": "10 of 12 completed, full wpt-1 runs with per-file reload failed (jobs 1334, 1684, 1799, 1872, 1895, 2131, 2211, 2272, 2296, 2356)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout", "frame-never-arrives"]
+          }
+        },
+        "webrtc-encoded-transform/RTCRtpScriptTransformer-generateKeyFrame.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "2 of 7 completed, full wpt-2 runs with per-file reload failed (jobs 2373, 2384)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout", "key-frame-object"]
+          }
+        },
+        "webrtc-encoded-transform/script-change-transform.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "3 of 12 completed, full wpt-1 runs with per-file reload failed (jobs 1684, 2211, 2321)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc-encoded-transform/script-metadata-transform.https.html": {
+          "item": "webrtc/ios-wpt-hangs",
+          "bug": "iOS: these WPT files time out on the simulator (calls that never settle in the in-app WebRTC engine), and padding frames reach a receive-side transform as empty frames",
+          "unstable": {
+            "rate": "1 of 4 completed, full wpt-3 runs with per-file reload failed (jobs 1801)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc-encoded-transform/script-transform-generateKeyFrame.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "4 of 8 completed, full runs with per-file reload failed (3 with only the timeout, wpt-2 jobs 1931, 2384, and 2404, and 1 with the timeout and the key frame object, wpt-3 job 2957; job 882 also showed the object, without per-file reload)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout", "key-frame-object-invalid-rid"]
+          }
+        },
+        "webrtc-encoded-transform/script-transform-sendKeyFrameRequest.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "1 of 4 completed, full wpt-3 runs with per-file reload failed (jobs 1801)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout", "key-frame-object"]
+          }
+        },
+        "webrtc-encoded-transform/script-transform.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "3 of 12 completed, full wpt-1 runs with per-file reload failed (jobs 1872, 1895, 2321)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc-encoded-transform/script-write-twice-transform.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "2 of 7 completed, full wpt-2 runs with per-file reload failed (jobs 1800, 2373)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCDTMFSender-insertDTMF.https.html": {
+          "item": "devx/ios-wpt-dtmf",
+          "bug": "iOS: an RTCDTMFSender's canInsertDTMF sometimes never turns true within the test's wait, so one insertDTMF test fails, a different one each time; the engine's DTMF readiness, not the test",
+          "unstable": {
+            "rate": "2 of 12 completed, full wpt-1 runs with per-file reload failed (jobs 1872, 2272)",
+            "seen": "2026-12-21",
+            "symptoms": ["dtmf-never-ready"]
+          }
+        },
+        "webrtc/RTCDataChannel-GC.html": {
+          "item": "devx/ios-wpt-datachannel-gc",
+          "bug": "iOS: an engine bug, on main too: RTCDataChannel-GC sometimes hangs until the harness limit",
+          "unstable": {
+            "rate": "2 of 4 completed, full wpt-3 runs with per-file reload failed (jobs 2411, 2436)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCDataChannel-bufferedAmount.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "3 of 12 completed, full wpt-1 runs with per-file reload failed (jobs 1846, 1872, 2356)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCDataChannel-close.html": {
+          "item": "webrtc/ios-wpt-hangs",
+          "bug": "iOS: these WPT files time out on the simulator (calls that never settle in the in-app WebRTC engine), and padding frames reach a receive-side transform as empty frames",
+          "failing": {
+            "rate": "7 of 7 completed, full wpt-2 runs with per-file reload failed (jobs 1800, 1910, 1931, 1956, 2373, 2384, 2404)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCDataChannel-id.html": {
+          "item": "devx/ios-wpt-datachannel-id",
+          "bug": "iOS: an engine bug: RTCDataChannel-id waits for a close event that never comes, in all 12 completed runs with per-file reload in its old shard (wpt-1) and not in job 2938, the first in its new one (wpt-2), so its neighbors in the shard are a likely trigger, not a shown one; no completed run without the reload hung, though two unfinished ones (jobs 729 and 1030) did",
+          "unstable": {
+            "rate": "12 of 13 completed, full runs with per-file reload failed (wpt-1 jobs 1334, 1684, 1799, 1846, 1872, 1895, 2131, 2211, 2272, 2296, 2321, and 2356; passed in wpt-2 job 2938)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCDataChannel-send.html": {
+          "item": "devx/ios-wpt-datachannel-send",
+          "bug": "iOS: RTCDataChannel-send hangs in most runs with per-file reload and some without it, leaving a varying set of tests missing",
+          "unstable": {
+            "rate": "4 of 4 completed, full wpt-3 runs with per-file reload failed (jobs 1801, 2411, 2436, 2462)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCIceTransport-peer-reflexive-remote.html": {
+          "item": "webrtc/ios-wpt-hangs",
+          "bug": "iOS: these WPT files time out on the simulator (calls that never settle in the in-app WebRTC engine), and padding frames reach a receive-side transform as empty frames",
+          "differences": [
+            "harness: timeout, Chromium 0",
+            "getSelectedCandidatePair() hides the address of a peer-reflexive remote candidate: missing, Chromium FAIL ()",
+            "remote-candidate stats do not expose the address of a peer-reflexive candidate: missing, Chromium FAIL ()"
+          ]
+        },
+        "webrtc/RTCPeerConnection-addIceCandidate-connectionSetup.html": {
+          "item": "webrtc/ios-wpt-hangs",
+          "bug": "iOS: these WPT files time out on the simulator (calls that never settle in the in-app WebRTC engine), and padding frames reach a receive-side transform as empty frames",
+          "failing": {
+            "rate": "12 of 12 completed, full wpt-1 runs with per-file reload failed (jobs 1334, 1684, 1799, 1846, 1872, 1895, 2131, 2211, 2272, 2296, 2321, 2356)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCPeerConnection-addTransceiver-renegotiation.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "4 of 4 completed, full wpt-3 runs with per-file reload failed (jobs 1801, 2411, 2436, 2462)",
+            "seen": "2026-12-21",
+            "symptoms": ["packets-undefined"]
+          }
+        },
+        "webrtc/RTCPeerConnection-connectionState.https.html": {
+          "item": "webrtc/ios-wpt-hangs",
+          "bug": "iOS: these WPT files time out on the simulator (calls that never settle in the in-app WebRTC engine), and padding frames reach a receive-side transform as empty frames",
+          "unstable": {
+            "rate": "4 of 4 completed, full wpt-3 runs with per-file reload failed (jobs 1801, 2411, 2436, 2462)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCPeerConnection-helper-test.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "1 of 7 completed, full wpt-2 runs with per-file reload failed (jobs 1931)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCPeerConnection-iceConnectionState.https.html": {
+          "item": "webrtc/ios-wpt-hangs",
+          "bug": "iOS: these WPT files time out on the simulator (calls that never settle in the in-app WebRTC engine), and padding frames reach a receive-side transform as empty frames",
+          "unstable": {
+            "rate": "4 of 4 completed, full wpt-3 runs with per-file reload failed (jobs 1801, 2411, 2436, 2462)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCPeerConnection-ondatachannel.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "2 of 7 completed, full wpt-2 runs with per-file reload failed (jobs 1931, 2373)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCPeerConnection-restartIce.https.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "6 of 12 completed, full wpt-1 runs with per-file reload failed (jobs 1684, 1895, 2131, 2211, 2272, 2296)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/RTCRtpReceiver-video-jitterBufferTarget-stats.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "1 of 4 completed, full wpt-3 runs with per-file reload failed (jobs 2411)",
+            "seen": "2026-12-21",
+            "symptoms": ["jitter-unstable"]
+          }
+        },
+        "webrtc/RTCSctpTransport-events.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "1 of 12 completed, full wpt-1 runs with per-file reload failed (jobs 2356)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/getstats.html": {
+          "item": "devx/ios-wpt-flakes",
+          "bug": "iOS: these WPT files sometimes fail on the same tree with per-file reload, only by the named symptoms: a call that never settles (a timeout), renegotiated media whose packetsReceived is undefined, a key frame request that reports an object instead of a frame, a written frame that never arrives, or a jitter buffer that doesn't settle",
+          "unstable": {
+            "rate": "1 of 12 completed, full wpt-1 runs with per-file reload failed (jobs 1895)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        },
+        "webrtc/no-media-call.html": {
+          "item": "webrtc/ios-wpt-hangs",
+          "bug": "iOS: these WPT files time out on the simulator (calls that never settle in the in-app WebRTC engine), and padding frames reach a receive-side transform as empty frames",
+          "differences": [
+            "harness: timeout, Chromium 0",
+            ": missing, Chromium PASS ()"
+          ]
+        },
+        "webrtc/promises-call.html": {
+          "item": "webrtc/ios-wpt-hangs",
+          "bug": "iOS: these WPT files time out on the simulator (calls that never settle in the in-app WebRTC engine), and padding frames reach a receive-side transform as empty frames",
+          "unstable": {
+            "rate": "4 of 4 completed, full wpt-3 runs with per-file reload failed (jobs 1801, 2411, 2436, 2462)",
+            "seen": "2026-12-21",
+            "symptoms": ["timeout"]
+          }
+        }
+      },
+      "android": {
+        "mediacapture-streams/GUM-echoCancellation-all.https.html": {
+          "item": "devx/android-webrtc-capabilities",
+          "bug": "The Android suite's reference is Chromium on Linux: it accepts echoCancellation \"all\" only with a platform echo canceller, which its fake microphone doesn't have, or with system loopback as the reference, which is built only for macOS and Windows (EchoCanceller::IsSystemWideAecAvailable). The engine accepts \"all\" on every platform (echoMode in packages/core/src/web/parts/capture.ts), as Chromium on macOS does",
+          "differences": [
+            "getUserMedia suports \"all\": PASS, Chromium FAIL ()"
+          ]
+        },
+        "mediacapture-streams/MediaStreamTrack-getCapabilities.https.html": {
+          "item": "devx/android-webrtc-capabilities",
+          "bug": "The Android suite's reference is Chromium on Linux: enumerateDevices() asks for audio capabilities on every platform but macOS (kEnumerateDevicesRequestAudioCapabilities), so InputDeviceInfo.getCapabilities() has sampleRate, latency, and channelCount there. The engine leaves the three out for a device and reports them only for a track (capabilities() in packages/core/src/web/parts/capture.ts), as Chromium on macOS does",
+          "differences": [
+            "Audio device getCapabilities() sampleRate property present.: FAIL, Chromium PASS (assert_true: expected true got false)",
+            "Audio device getCapabilities() sampleRate properly supported.: FAIL, Chromium PASS (assert_equals: expected \"object\" but got \"undefined\")",
+            "Audio device getCapabilities() latency property present.: FAIL, Chromium PASS (assert_true: expected true got false)",
+            "Audio device getCapabilities() latency properly supported.: FAIL, Chromium PASS (assert_equals: expected \"object\" but got \"undefined\")",
+            "Audio device getCapabilities() channelCount property present.: FAIL, Chromium PASS (assert_true: expected true got false)",
+            "Audio device getCapabilities() channelCount properly supported.: FAIL, Chromium PASS (assert_equals: expected \"object\" but got \"undefined\")"
           ]
         }
       }

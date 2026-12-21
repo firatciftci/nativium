@@ -12,14 +12,6 @@ export { INHERITED_PLANT, isPlanted, PLANT_SEEN } from "./plant.ts";
 
 export const INFRASTRUCTURE = 75;
 export const CANCELED = 125;
-export const RUN_LIMITS = {
-  gate: 900,
-  fast: 1800,
-  device: 1200,
-  background: 3600,
-} as const;
-
-export const LIMIT_CEILINGS = { ...RUN_LIMITS, device: 14_400 } as const;
 
 export function strictArgs<T extends ParseArgsConfig>(
   config: T,

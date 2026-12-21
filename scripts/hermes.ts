@@ -463,11 +463,29 @@ function iosFramework(out: string, device: string, simulator: string): void {
   rmSync(path.dirname(framework), { recursive: true, force: true });
 }
 
+export function sharedHosts(home = os.homedir()): Array<string> {
+  let android = "";
+  try {
+    android =
+      (
+        JSON.parse(
+          readFileSync(
+            path.join(home, ".config", "nativium", "emulators.json"),
+            "utf8",
+          ),
+        ) as { host?: string }
+      ).host ?? "";
+  } catch {}
+  return [REMOTE, ...(android === "" || android === REMOTE ? [] : [android])];
+}
+
 function share(out: string): void {
   const remote = `.cache/nativium/hermes/${path.basename(out)}`;
-  ssh([`mkdir -p ~/${remote}`]);
-  run("rsync", ["-a", "--exclude", "DONE", `${out}/`, `${REMOTE}:${remote}/`]);
-  run("scp", ["-q", path.join(out, "DONE"), `${REMOTE}:${remote}/DONE`]);
+  for (const host of sharedHosts()) {
+    run("ssh", [host, `mkdir -p ~/${remote}`]);
+    run("rsync", ["-a", "--exclude", "DONE", `${out}/`, `${host}:${remote}/`]);
+    run("scp", ["-q", path.join(out, "DONE"), `${host}:${remote}/DONE`]);
+  }
 }
 
 function buildCdp(): void {

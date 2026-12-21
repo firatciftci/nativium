@@ -571,7 +571,6 @@ export async function cluster(
         optional?: string;
         floor?: number;
         jobSsh?: string;
-        isPrivate?: boolean;
         portBase?: number;
         checkDevices?: boolean;
         env?: Record<string, string>;
@@ -612,7 +611,7 @@ export async function cluster(
             "job-ssh": options.jobSsh,
             "port-base": options.portBase,
           }),
-          ...(options.isPrivate === true ? [] : ["--harness"]),
+          "--harness",
           ...(options.checkDevices === true ? ["--check-devices"] : []),
         ],
         {
@@ -1061,16 +1060,12 @@ export async function staged(
   options: {
     tree?: string;
     hermes?: boolean;
-    isPrivate?: boolean;
     spec?: Record<string, unknown>;
     after?: (scheduler: Scheduler) => Promise<void>;
   } = {},
 ): Promise<{ exit: number | null; log: string }> {
   const scheduler = await cluster(plant);
-  await scheduler.worker("w1", {
-    hermes: options.hermes === true,
-    isPrivate: options.isPrivate === true,
-  });
+  await scheduler.worker("w1", { hermes: options.hermes === true });
   const repo = path.join(scheduler.root, "repo");
   const git = (args: Array<string>): string =>
     execFileSync(

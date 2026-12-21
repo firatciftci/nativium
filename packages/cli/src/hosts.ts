@@ -53,7 +53,8 @@ export function host(platform: NativePlatform): Host {
 }
 
 const LOCK = ".build-lock";
-const LOCK_WAIT = 250;
+const LOCK_POLL = 250;
+const LOCK_LIMIT = 1_800_000;
 const UNOWNED_LOCK_AGE = 10_000;
 
 function isAlive(pid: number): boolean {
@@ -80,9 +81,25 @@ export function isStaleLock(lock: string): boolean {
   return created != null && Date.now() - created > UNOWNED_LOCK_AGE;
 }
 
-export function lockDirectory(directory: string): () => void {
+function holderOf(lock: string): string {
+  const pid = ownerOf(lock);
+  if (pid <= 0) return "a process that hasn't written its pid";
+  const { status, stdout } = spawnSync(
+    "ps",
+    ["-o", "command=", "-p", String(pid)],
+    { encoding: "utf8" },
+  );
+  return `pid ${pid} (${status === 0 ? stdout.trim() : "command unknown"})`;
+}
+
+export function lockDirectory(
+  directory: string,
+  limit = LOCK_LIMIT,
+): () => void {
   const lock = path.join(directory, LOCK);
   const pause = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + limit;
+  let isWaiting = false;
   for (;;) {
     try {
       mkdirSync(lock);
@@ -90,8 +107,21 @@ export function lockDirectory(directory: string): () => void {
       return () => rmSync(lock, { recursive: true, force: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (isStaleLock(lock)) rmSync(lock, { recursive: true, force: true });
-      else Atomics.wait(pause, 0, 0, LOCK_WAIT);
+      if (isStaleLock(lock)) {
+        rmSync(lock, { recursive: true, force: true });
+        continue;
+      }
+      if (Date.now() >= deadline)
+        throw new Error(
+          `${lock} is still held after ${limit / 1000} s by ${holderOf(lock)}`,
+          { cause: error },
+        );
+      if (!isWaiting)
+        process.stderr.write(
+          `Waiting for ${lock}, held by ${holderOf(lock)}\n`,
+        );
+      isWaiting = true;
+      Atomics.wait(pause, 0, 0, LOCK_POLL);
     }
   }
 }

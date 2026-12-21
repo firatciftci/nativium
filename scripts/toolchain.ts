@@ -11,6 +11,7 @@ const IOS_27 = {
   runtime: "com.apple.CoreSimulator.SimRuntime.iOS-27-3",
 };
 const ANDROID_37 = {
+  jdk: "Eclipse Temurin 21",
   image:
     "google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A3/16571990:userdebug/dev-keys",
 };
@@ -22,16 +23,30 @@ const PROVEN: Record<string, Record<string, string>> = {
   "sn-android-2": ANDROID_37,
 };
 
-function read(command: string, args: Array<string>): string {
+function read(command: string, args: Array<string>, timeout = 60_000): string {
   try {
     return execFileSync(command, args, {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: 60_000,
+      timeout,
     }).trim();
   } catch {
     return "unknown";
   }
+}
+
+export function daemonJvm(listed: string): { jdk: string; jdkHome: string } {
+  const block =
+    listed
+      .split(/\n\s*\n/)
+      .find((entry) => /Detected by:\s+Current JVM/.test(entry)) ?? "";
+  const field = (name: string): string =>
+    new RegExp(String.raw`${name}:\s+(.+)`).exec(block)?.[1]?.trim() ??
+    "unknown";
+  return {
+    jdk: `${field("Vendor")} ${field("Language Version")}`,
+    jdkHome: field("Location"),
+  };
 }
 
 export async function toolchain(
@@ -48,6 +63,13 @@ export async function toolchain(
     const sdk = env.ANDROID_HOME ?? env.ANDROID_SDK_ROOT ?? "";
     return {
       ...own,
+      ...daemonJvm(
+        read(
+          path.join(root, "hosts/android/gradlew"),
+          ["-q", "-p", path.join(root, "hosts/android"), "javaToolchains"],
+          600_000,
+        ),
+      ),
       image: read(adbPath(), [
         "-s",
         env.ANDROID_SERIAL ?? "",

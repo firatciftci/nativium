@@ -38,7 +38,8 @@ import {
   startRunner,
   stopRunner,
 } from "./a11y-snapshot.ts";
-import { startDev } from "./device.ts";
+import { plantIn } from "./device-plants.ts";
+import { ranUnits, startDev } from "./device.ts";
 import { allExpectations, judge, unstableEntries } from "./expectations.ts";
 import { InfraError } from "./infra.ts";
 
@@ -69,6 +70,13 @@ const flowNames =
         (name) => only.length === 0 || only.includes(name),
       )
     : [];
+
+const chosen = [...names, ...appNames, ...tableNames, ...flowNames];
+const unknown = only.filter((name) => !chosen.includes(name));
+if (unknown.length > 0)
+  throw new Error(
+    `no page, table, or flow on ${platform} is ${unknown.join(", ")}`,
+  );
 
 const SAFARI_KNOWN = new Set([
   'app corpus-marked: +   > staticText "const x = 1;" [staticText]',
@@ -364,6 +372,7 @@ const server = new SnapshotServer();
 await server.start();
 const runner = platform === "ios" ? startRunner(device, server) : null;
 let differences = 0;
+const judged: Array<string> = [];
 
 async function capture(name: string, previous: string): Promise<Array<string>> {
   let top: Snapshot | undefined;
@@ -460,6 +469,7 @@ try {
       process.stdout.write(
         `${name}: no snapshot (${error instanceof Error ? error.message : String(error)})\n`,
       );
+      judged.push(name);
       continue;
     } finally {
       if (platform === "android")
@@ -478,6 +488,7 @@ try {
     process.stdout.write(
       `${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
+    judged.push(name);
   }
   if (flowNames.length > 0 || (platform === "android" && appNames.length > 0)) {
     adb(device, "reverse", `tcp:${server.port}`, `tcp:${server.port}`);
@@ -499,6 +510,7 @@ try {
     process.stdout.write(
       `flow ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
+    judged.push(name);
   }
   const tableReference = readTables();
   for (const name of tableNames) {
@@ -511,6 +523,7 @@ try {
     process.stdout.write(
       `tables ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
+    judged.push(name);
   }
   if (appNames.length > 0) await lab?.close();
 
@@ -559,12 +572,11 @@ try {
         expectations[name] ?? expectations["*"],
       );
       differences += counted.length;
+      judged.push(name);
       if (note !== "") noted.push(`app ${name}: ${note}`);
-      const planted = lines.find((line) => line.includes("planted fault"));
+      const planted = plantIn(counted, "planted fault");
       if (isControl && planted != null)
-        process.stdout.write(
-          `control detected: app ${name}: ${planted.trim()}\n`,
-        );
+        process.stdout.write(`control detected: app ${name}: ${planted}\n`);
       const verdict =
         lines.length === 0 ? "matches" : `${lines.length} differences`;
       process.stdout.write(
@@ -590,6 +602,7 @@ if (isApps)
   for (const line of unstableEntries(allExpectations()))
     if (line.startsWith(`a11y-apps unstable on ${platform}: `))
       process.stdout.write(`${line}\n`);
+process.stdout.write(`${ranUnits(chosen, judged)}\n`);
 process.stdout.write(
   `${names.length} pages against ${reference.browser} on ${reference.os}, ${differences} differences\n`,
 );

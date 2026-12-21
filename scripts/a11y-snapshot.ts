@@ -10,7 +10,8 @@ import { devAppId } from "#cli/build";
 import { runXcode, xcodeCache } from "#cli/hosts";
 import { a11yFlows, a11yPages, flowLogger } from "#oracle/a11y-pages";
 import { adb as run } from "./adb.ts";
-import { simctl } from "./simctl.ts";
+import { InfraError } from "./infra.ts";
+import { leased, simctl } from "./simctl.ts";
 
 export type Platform = "ios" | "android";
 
@@ -247,9 +248,11 @@ function xctestrun(): string {
 }
 
 export function simulator(): string {
-  const udid = process.env.SN_SIMULATOR_UDID;
+  const udid = leased(process.env.SN_SIMULATOR_UDID);
   if (udid == null)
-    throw new Error("run this under heavy.ts --device=<simulator>");
+    throw new Error(
+      "run this inside a device job, as node scripts/device-run.ts run --on <device> -- <command>",
+    );
   return udid;
 }
 
@@ -282,7 +285,8 @@ export function startRunner(
 
 export async function stopRunner(
   runner: ChildProcess,
-  server: SnapshotServer,
+  server: Pick<SnapshotServer, "finish">,
+  grace = 60_000,
 ): Promise<void> {
   const exited = new Promise<void>((resolve) => {
     runner.once("exit", () => {
@@ -293,8 +297,8 @@ export async function stopRunner(
     server.finish(),
     delay(10_000, undefined, { ref: false }),
   ]);
-  await Promise.race([exited, delay(60_000, undefined, { ref: false })]);
-  if (runner.exitCode == null && runner.pid != null) process.kill(runner.pid);
+  await Promise.race([exited, delay(grace, undefined, { ref: false })]);
+  runner.kill();
 }
 
 export function openSafari(udid: string, url: string): void {
@@ -377,14 +381,24 @@ function parseDump(xml: string): Snapshot {
   return top;
 }
 
-function dumpOnce(serial: string): Snapshot {
+type Dump = { top: Snapshot; front: string };
+
+export function frontPackage(xml: string): string {
+  return /<node\b[^>]*? package="([^"]*)"/.exec(xml)?.[1] ?? "";
+}
+
+function dumpOnce(serial: string): Dump {
   const file = "/data/local/tmp/a11y-snapshot.xml";
   adb(serial, "shell", "rm", "-f", file);
   try {
     adb(serial, "shell", "uiautomator", "dump", file);
-    return parseDump(adb(serial, "shell", "cat", file));
+    const xml = adb(serial, "shell", "cat", file);
+    return { top: parseDump(xml), front: frontPackage(xml) };
   } catch {
-    return { type: "hierarchy", label: "", frame: [0, 0, 0, 0] };
+    return {
+      top: { type: "hierarchy", label: "", frame: [0, 0, 0, 0] },
+      front: "",
+    };
   }
 }
 
@@ -394,19 +408,40 @@ function size({ children = [] }: Snapshot): number {
   return count;
 }
 
+export function isOwnWindow(
+  front: string,
+  owner: string,
+  dialog?: string,
+): boolean {
+  return front === owner || (dialog != null && front.endsWith(dialog));
+}
+
+type Content = (top: Snapshot, front: string) => Snapshot | null;
+
 export async function dump(
   serial: string,
-  content: (top: Snapshot) => Snapshot | null,
+  content: Content,
   settle = 0,
 ): Promise<Snapshot> {
+  return settledTree(() => dumpOnce(serial), content, settle);
+}
+
+export async function settledTree(
+  read: () => Dump,
+  content: Content,
+  settle = 0,
+  pause = 1000,
+): Promise<Snapshot> {
   let last = "";
+  let inFront = "";
   let repeats = 0;
   let best: { top: Snapshot; rows: number } | null = null;
   const deadline = Date.now() + settle;
   const seen: Array<number> = [];
   for (let attempt = 0; attempt < 20 || Date.now() < deadline; attempt++) {
-    const top = dumpOnce(serial);
-    const found = content(top);
+    const { top, front } = read();
+    inFront = front;
+    const found = content(top, front);
     const count = found == null ? 0 : size(found);
     seen.push(count);
     const entries = found == null ? [] : androidEntries(found);
@@ -416,10 +451,10 @@ export async function dump(
       best = { top, rows: entries.length };
     if (best != null && Date.now() >= deadline) return best.top;
     last = key;
-    await delay(1000);
+    await delay(pause);
   }
   throw new Error(
-    `the accessibility tree never settled (node counts ${seen.join(", ")})`,
+    `the accessibility tree never settled (node counts ${seen.join(", ")}; the window in front belonged to ${inFront === "" ? "no app" : inFront})`,
   );
 }
 
@@ -456,6 +491,31 @@ export function findNode(
     if (found != null) return found;
   }
   return null;
+}
+
+export async function shownPage(
+  name: string,
+  first: Snapshot,
+  find: (top: Snapshot) => Snapshot | null,
+  again: () => Promise<Snapshot>,
+  isLoaded: () => boolean,
+  limit = 30_000,
+): Promise<Snapshot> {
+  const deadline = Date.now() + limit;
+  let top = first;
+  while (find(top) == null) {
+    if (Date.now() >= deadline && !isLoaded())
+      throw new Error(
+        `the browser never loaded the page ${name} within ${limit / 1000} s`,
+      );
+    if (Date.now() >= deadline)
+      throw new InfraError(
+        `the browser loaded the page ${name} but never listed it in its accessibility tree within ${limit / 1000} s`,
+      );
+    await delay(Math.min(1000, limit));
+    top = await again();
+  }
+  return top;
 }
 
 export function saveRaw(
@@ -612,6 +672,20 @@ export function androidEntries(top: Snapshot): Array<string> {
   };
   visit(top, true);
   return out;
+}
+
+export function treeDifferences(
+  expected: Array<string>,
+  actual: Array<string>,
+): Array<string> {
+  const empty = [
+    ...(expected.length === 0 ? ["the reference"] : []),
+    ...(actual.length === 0 ? ["the app"] : []),
+  ];
+  return [
+    ...diff(expected, actual),
+    ...empty.map((side) => `${side} listed nothing to compare`),
+  ];
 }
 
 export function diff(

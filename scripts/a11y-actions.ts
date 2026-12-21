@@ -5,7 +5,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -74,28 +73,35 @@ function newest(folder: string): string {
   return path.join(folder, last);
 }
 
-export function jdk(): string {
-  const candidates = [
-    process.env.JAVA_HOME,
+function children(folder: string): Array<string> {
+  return existsSync(folder)
+    ? readdirSync(folder).map((name) => path.join(folder, name))
+    : [];
+}
+
+export function jdkHomes(
+  env: NodeJS.ProcessEnv = process.env,
+  jvms = "/usr/lib/jvm",
+  gradle = path.join(homedir(), ".gradle/jdks"),
+): Array<string> {
+  return [
+    ...(env.JAVA_HOME == null ? [] : [env.JAVA_HOME]),
     "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
     path.join(homedir(), ".sdkman/candidates/java/21-tem/Contents/Home"),
+    ...children(gradle),
+    ...children(jvms),
   ];
-  for (const home of candidates) {
-    if (home == null) continue;
+}
+
+export function jdk(homes = jdkHomes()): string {
+  for (const home of homes) {
     const release = path.join(home, "release");
-    if (!existsSync(release)) continue;
+    if (!existsSync(release) || !existsSync(path.join(home, "bin", "javac")))
+      continue;
     const version = /JAVA_VERSION="(\d+)/.exec(readFileSync(release, "utf8"));
     if (Number(version?.[1] ?? 0) >= 17) return home;
   }
   throw new Error("no JDK 17 or later found; set JAVA_HOME");
-}
-
-function isStale(): boolean {
-  if (!existsSync(apk)) return true;
-  const built = statSync(apk).mtimeMs;
-  return ["Runner.java", "AndroidManifest.xml"].some(
-    (file) => statSync(path.join(source, file)).mtimeMs > built,
-  );
 }
 
 function buildRunner(): void {
@@ -166,7 +172,7 @@ function buildRunner(): void {
 }
 
 export function installActions(serial: string): void {
-  if (isStale()) buildRunner();
+  buildRunner();
   adb(serial, "install", "-r", apk);
 }
 
@@ -221,16 +227,44 @@ function describe(node: Described | null): string {
   return `${kind} ${JSON.stringify(name)}${role}${states.length > 0 ? ` [${states.join(" ")}]` : ""}${node.refused === true ? " refused" : ""}`;
 }
 
-function eventsByStep(log: Array<string>): Map<number, Array<string>> {
-  const events = new Map<number, Array<string>>();
-  let current = -1;
+type Logged = { step: number; number: number; event: string };
+
+function logged(log: Array<string>): Array<Logged> {
+  const rows: Array<Logged> = [];
+  let step = -1;
   for (const entry of log) {
     const marker = /^step (\d+)$/.exec(entry);
     if (marker != null) {
-      current = Number(marker[1]);
+      step = Number(marker[1]);
       continue;
     }
-    events.set(current, [...(events.get(current) ?? []), entry]);
+    const space = entry.indexOf(" ");
+    rows.push({
+      step,
+      number: Number(entry.slice(0, space)),
+      event: entry.slice(space + 1),
+    });
+  }
+  return rows;
+}
+
+export function eventsByStep(log: Array<string>): Map<number, Array<string>> {
+  const rows = logged(log)
+    .filter(({ step }) => step >= 0)
+    .toSorted((a, b) => a.step - b.step || a.number - b.number);
+  const events = new Map<number, Array<string>>();
+  let last: number | null = null;
+  for (const { step, number, event } of rows) {
+    const listed = events.get(step) ?? [];
+    events.set(step, listed);
+    if (last != null && number < last) {
+      listed.push(`late, from an earlier step: ${event}`);
+      continue;
+    }
+    if (last != null && number > last + 1)
+      listed.push(`${number - last - 1} earlier events missing here`);
+    listed.push(event);
+    last = number;
   }
   return events;
 }

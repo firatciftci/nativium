@@ -18,6 +18,7 @@ const TIMEOUT = 30_000;
 export type WptResult = {
   status: number | "timeout";
   tests: Array<[string, number, string | null]>;
+  message?: string | null;
 };
 
 export function hasWpt(): boolean {
@@ -40,6 +41,10 @@ export function wptDifferences(
     actual.status === expected.status
       ? []
       : [`harness: ${actual.status}, Chromium ${expected.status}`];
+  if (expected.status === "timeout")
+    differences.push(
+      "Chromium never finished this file, so there is no result to match",
+    );
   const names = new Set([...theirs.keys(), ...ours.keys()]);
   for (const name of names) {
     const mine = ours.get(name);

@@ -14,6 +14,7 @@ import type {
 import { stepLabel } from "./a11y-actions.ts";
 import { cli, findNode, iosEntries, root, saveRaw } from "./a11y-snapshot.ts";
 import { LOCAL_URL } from "./device.ts";
+import { signalGroup } from "./process-group.ts";
 
 export function appFlowFile(platform: Platform): string {
   return path.join(root, "tools/oracle/platform", `a11y-apps-${platform}.json`);
@@ -90,9 +91,7 @@ export async function serveApp(
 }
 
 export function stopApp(server: ChildProcess): void {
-  try {
-    if (server.pid != null) process.kill(-server.pid);
-  } catch {}
+  signalGroup(server, "SIGTERM");
 }
 
 export function masked(flow: AppFlow, lines: Array<string>): Array<string> {

@@ -3,11 +3,36 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { requireLease } from "#cli/leases";
 import { InfraError } from "./infra.ts";
 
 const QUIET = new Set(["bootstatus", "shutdown", "delete", "erase"]);
 
+const UNLEASED = new Set(["list", "clone", "shutdown", "delete"]);
+const UDID = /^[\dA-F]{8}(?:-[\dA-F]{4}){3}-[\dA-F]{12}$/i;
+const allowed = new Set<string>();
+
+function nameOf(udid: string): string {
+  const { devices } = JSON.parse(simctl(["list", "devices", "-j"])) as {
+    devices: Record<string, Array<{ name: string; udid: string }>>;
+  };
+  return (
+    Object.values(devices)
+      .flat()
+      .find((device) => device.udid === udid.toUpperCase())?.name ?? ""
+  );
+}
+
+export function leased<Udid extends string | undefined>(udid: Udid): Udid {
+  if (udid == null || allowed.has(udid)) return udid;
+  requireLease(udid, UDID.test(udid) ? () => nameOf(udid) : undefined);
+  allowed.add(udid);
+  return udid;
+}
+
 export function simctl(args: Array<string>, seconds = 300): string {
+  const udid = args.find((arg) => UDID.test(arg));
+  if (udid != null && !UNLEASED.has(args[0] ?? "")) leased(udid);
   for (let attempt = 1; ; attempt++) {
     try {
       return execFileSync("xcrun", ["simctl", ...args], {

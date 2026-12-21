@@ -3,17 +3,22 @@ import path from "node:path";
 import { a11yFlows, a11yPages, a11yTables, appFlows } from "#oracle/a11y-pages";
 import { APP_FOLDERS } from "./app-folders.ts";
 import { AREAS, globsOf } from "./areas.ts";
-type Suite = {
+export type Suite = {
   script: string;
   args?: Array<string>;
   units?: Record<string, Array<string>>;
+  skips?: { ios?: Array<string>; android?: Array<string> };
   minutes: number;
+  memory?: { ios?: number; android?: number };
   guards: string;
   platforms: Array<"ios" | "android">;
+  phones?: { ios?: string; android?: string };
   reads: { areas: Array<string>; files: Array<string> };
   env: Array<string>;
+  paths?: Array<string>;
   covers: Array<string>;
   control: string;
+  controlUnit?: string;
 };
 
 const A11Y_COVERS = [
@@ -26,19 +31,29 @@ const A11Y_COVERS = [
 const LAYER = [
   "scripts/device.ts",
   "scripts/device-run.ts",
+  "scripts/build-memory.ts",
+  "scripts/android-sdk.ts",
+  "scripts/app-folders.ts",
   "scripts/device-health.ts",
   "scripts/device-keys.ts",
   "scripts/areas.ts",
   "scripts/test-trace.ts",
   "scripts/device-suites.ts",
-  "scripts/heavy.ts",
-  "scripts/scheduler/shared.ts",
+  "scripts/device-plants.ts",
+  "scripts/expectations.ts",
+  "scripts/scheduler/limits.ts",
+  "scripts/device-prep.ts",
   "scripts/infra.ts",
+  "scripts/process-group.ts",
   "scripts/toolchain.ts",
   "scripts/simctl.ts",
   "scripts/adb.ts",
+  "packages/cli/src/leases.ts",
   "scripts/build-dev-ios.ts",
   "scripts/build-dev-android.ts",
+  "scripts/android-cores.ts",
+  "scripts/dev-engine.ts",
+  "scripts/scheduler/plant.ts",
 ];
 
 const ENGINE = [
@@ -73,7 +88,12 @@ const ENGINE_FILES = [
   "scripts/build-android-core.ts",
   "scripts/binding.ts",
   "scripts/build-node.ts",
-  "scripts/expectations.ts",
+  "scripts/build-android-decoders.ts",
+  "scripts/build-codecs.ts",
+  "scripts/licenses.ts",
+  "scripts/packaged.ts",
+  "scripts/webrtc/build.ts",
+  "scripts/webrtc/unit.ts",
   "scripts/build-codecs.ts",
   "scripts/packaged.ts",
   "scripts/webrtc/build.ts",
@@ -84,6 +104,8 @@ const ENGINE_FILES = [
   "LICENSE",
   "AGENTS.md",
   "CLAUDE.md",
+  "scripts/pack-sources.ts",
+  "scripts/try-packages.ts",
 ];
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -92,6 +114,7 @@ type Manifest = {
   name?: string;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
 };
 
 function manifestOf(folder: string): Manifest {
@@ -111,10 +134,16 @@ export function appAreas(folder: string): Array<string> {
   const found = new Set([folder]);
   const pending = [folder];
   while (pending.length > 0) {
-    const { dependencies = {}, devDependencies = {} } = manifestOf(
-      pending.pop() ?? "",
-    );
-    const declared = Object.entries({ ...dependencies, ...devDependencies });
+    const {
+      dependencies = {},
+      devDependencies = {},
+      peerDependencies = {},
+    } = manifestOf(pending.pop() ?? "");
+    const declared = Object.entries({
+      ...peerDependencies,
+      ...dependencies,
+      ...devDependencies,
+    });
     for (const [name, version] of declared) {
       const dependency = WORKSPACE.get(name);
       if (
@@ -139,6 +168,12 @@ function appReads(folder: string): Array<string> {
   ];
 }
 
+function onlyIn(names: object, ...others: Array<object>): Array<string> {
+  return Object.keys(names).filter((name) =>
+    others.every((other) => !Object.keys(other).includes(name)),
+  );
+}
+
 function under(folder: string): Array<string> {
   return Object.keys(AREAS).filter((area) => area.startsWith(`${folder}/`));
 }
@@ -147,9 +182,11 @@ export const SUITES: Record<string, Suite> = {
   apps: {
     script: "scripts/apps-device.ts",
     minutes: 60,
+    memory: { android: 11_700 },
     guards:
       "the ladder, framework, and corpus apps start and run their flows on the device",
     platforms: ["ios", "android"],
+    phones: { android: "sn-pixel-6a" },
     reads: {
       areas: [
         ...ENGINE,
@@ -158,11 +195,11 @@ export const SUITES: Record<string, Suite> = {
         ...under("packages"),
       ],
       files: [
+        "scripts/app-flow.ts",
         "scripts/app-folders.ts",
         "scripts/apps-device.ts",
         "scripts/packed-app.ts",
-        "scripts/pack-sources.ts",
-        "scripts/try-packages.ts",
+        "scripts/release-build.ts",
       ],
     },
     env: [],
@@ -202,6 +239,10 @@ export const SUITES: Record<string, Suite> = {
         ...Object.keys(a11yFlows),
       ].map((name) => [name, []]),
     ),
+    skips: {
+      ios: onlyIn(a11yFlows, a11yPages, a11yTables),
+      android: onlyIn(a11yTables, a11yPages, a11yFlows),
+    },
     covers: A11Y_COVERS,
     control: 'an extra button named "planted fault" on the first page',
   },
@@ -213,8 +254,12 @@ export const SUITES: Record<string, Suite> = {
       "the accessibility tree of every ladder app, framework app, and corpus app through its flow matches Safari on iOS and Chrome on Android",
     platforms: ["ios", "android"],
     reads: {
-      areas: [...ENGINE],
-      files: ["scripts/a11y-*.ts", "scripts/device-a11y.ts"],
+      areas: [...ENGINE, ...under("packages")],
+      files: [
+        "scripts/a11y-*.ts",
+        "scripts/device-a11y.ts",
+        "documentation/docs/**",
+      ],
     },
     env: [],
     units: Object.fromEntries(
@@ -225,6 +270,7 @@ export const SUITES: Record<string, Suite> = {
     ),
     covers: A11Y_COVERS,
     control: 'an extra button named "planted fault" first in the feed app',
+    controlUnit: "feed",
   },
   paint: {
     script: "scripts/device-paint.ts",
@@ -233,7 +279,7 @@ export const SUITES: Record<string, Suite> = {
     platforms: ["ios", "android"],
     reads: {
       areas: [...ENGINE, ...appAreas("apps/lab")],
-      files: ["scripts/device-paint.ts"],
+      files: ["scripts/device-paint.ts", "scripts/paint-probes.ts"],
     },
     env: [],
     covers: [
@@ -267,9 +313,14 @@ export const SUITES: Record<string, Suite> = {
     platforms: ["ios", "android"],
     reads: {
       areas: [...ENGINE, ...appAreas("apps/lab")],
-      files: ["scripts/device-text.ts", "scripts/text-structure.ts"],
+      files: [
+        "scripts/device-text.ts",
+        "scripts/text-structure.ts",
+        "scripts/fonts/**",
+      ],
     },
     env: ["SN_CHROMIUM_APK"],
+    paths: ["SN_CHROMIUM_APK"],
     covers: [
       "hosts/ios/Sources/Nativium/{TextEngine,Fonts}.swift",
       "hosts/android/src/main/kotlin/dev/nativium/{TextDecor,TextField,Fonts,Typesetter,FontTables}.kt",
@@ -280,11 +331,12 @@ export const SUITES: Record<string, Suite> = {
     script: "scripts/ui-twins.ts",
     minutes: 40,
     guards:
-      "@nativium/ui controls match hand-written native twins in tree and pixels",
+      "@nativium/ui controls match hand-written native twins, and form controls the browser, in their accessibility trees; the share of differing pixels is only printed",
     platforms: ["ios", "android"],
     reads: {
       areas: [...ENGINE, "tools/twins", ...appAreas("apps/lab")],
       files: [
+        "scripts/side-by-side.ts",
         "scripts/ui-twins.ts",
         "scripts/a11y-actions.ts",
         "scripts/a11y-snapshot.ts",
@@ -297,12 +349,18 @@ export const SUITES: Record<string, Suite> = {
   wasm: {
     script: "scripts/wasm-device.ts",
     minutes: 40,
+    memory: { android: 12_100 },
     guards:
       "WebAssembly packages run in the dev app and a release build, isolated and not",
     platforms: ["ios", "android"],
+    phones: { android: "sn-pixel-6a" },
     reads: {
       areas: [...ENGINE, ...appAreas("apps/counter")],
-      files: ["scripts/wasm-device.ts"],
+      files: [
+        "scripts/release-build.ts",
+        "scripts/wasm-device.ts",
+        "scripts/wasm-files.ts",
+      ],
     },
     env: [],
     covers: [
@@ -319,19 +377,21 @@ export const SUITES: Record<string, Suite> = {
     guards:
       "a data channel and a media track connect between the device and Chromium",
     platforms: ["ios", "android"],
+    phones: { android: "sn-pixel-6a" },
     reads: {
       areas: [...ENGINE, ...appAreas("apps/lab")],
       files: ["scripts/webrtc/**"],
     },
-    env: ["SN_WPT_ONLY"],
+    env: ["SN_WPT_ONLY", "SN_WPT_RESOURCES"],
     covers: [
       "crates/webrtc/**",
       "hosts/android/webrtc/**",
       "packages/core/src/web/parts/webrtc.ts",
       "packages/core/src/web/parts/webrtc/**",
     ],
-    units: { "wpt-1": [], "wpt-2": [], calls: [] },
-    control: "the data channel's message changes on the way",
+    units: { "wpt-1": [], "wpt-2": [], "wpt-3": [], calls: [], reload: [] },
+    control:
+      "the data channel's message changes on the way, and a WPT file hangs with two peer connections open before two files that must still match",
   },
   windows: {
     script: "scripts/windows-device.ts",
@@ -362,6 +422,16 @@ export function readsOf(name: string, unit?: string): Array<string> {
     ...suite.reads.files,
     ...(unit == null ? [] : (suite.units?.[unit] ?? [])),
   ];
+}
+
+export function unitNames(
+  name: string,
+  platform: "ios" | "android",
+): Array<string> {
+  const { units = {}, skips = {} } = SUITES[name] ?? {};
+  return Object.keys(units).filter(
+    (unit) => skips[platform]?.includes(unit) !== true,
+  );
 }
 
 export function ownFilesOf(name: string): Array<string> {

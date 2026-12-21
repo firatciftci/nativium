@@ -2,8 +2,10 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import type { Expectations } from "./expectations.ts";
 import { isCovered } from "./areas.ts";
-import { ownFilesOf, readsOf, SUITES } from "./device-suites.ts";
+import { ownFilesOf, readsOf, SUITES, unitNames } from "./device-suites.ts";
+import { allExpectations, EXPECTATIONS, expectedOf } from "./expectations.ts";
 
 export type Listing = Array<[string, string]>;
 
@@ -33,7 +35,8 @@ function contentOf(listing: Listing, globs: Array<string>): string {
   if (known != null) return known;
   const hash = createHash("sha256");
   for (const [file, blob] of listing)
-    if (isCovered(file, globs)) hash.update(`${file}\0${blob}\n`);
+    if (file !== EXPECTATIONS && isCovered(file, globs))
+      hash.update(`${file}\0${blob}\n`);
   const found = hash.digest("hex");
   cached.set(id, found);
   return found;
@@ -43,17 +46,18 @@ export function unitsOf(
   suite: string,
   args: Array<string>,
   isControl: boolean,
+  platform: "ios" | "android",
 ): Array<string> {
-  if (isControl) return ["*"];
+  if (isControl) return [SUITES[suite]?.controlUnit ?? "*"];
   if (args.length > 0) return args;
-  const units = Object.keys(SUITES[suite]?.units ?? {});
+  const units = unitNames(suite, platform);
   return units.length > 0 ? units : ["*"];
 }
 
 export type Keyed = {
   suite: string;
   unit: string;
-  platform: string;
+  platform: "ios" | "android";
   control: boolean;
   toolchain: Record<string, string>;
   env: Record<string, string>;
@@ -63,12 +67,32 @@ function sorted(values: Record<string, string>): Array<[string, string]> {
   return Object.entries(values).toSorted(([a], [b]) => a.localeCompare(b));
 }
 
-export function keyOf(keyed: Keyed, listing: Listing): string {
+const expected = new Map<string, Expectations>();
+
+export function blobExpectations(blob: string): Expectations {
+  const known = expected.get(blob);
+  if (known != null) return known;
+  const found = allExpectations(
+    execFileSync("git", ["cat-file", "blob", blob], {
+      cwd: root,
+      encoding: "utf8",
+    }),
+  );
+  expected.set(blob, found);
+  return found;
+}
+
+export function keyOf(
+  keyed: Keyed,
+  listing: Listing,
+  read = blobExpectations,
+): string {
   const { suite, unit, platform, control, toolchain, env } = keyed;
   const own = unit === "*" ? [] : (SUITES[suite]?.units?.[unit] ?? []);
   const globs = control
     ? [...ownFilesOf(suite), ...own]
     : readsOf(suite, unit === "*" ? undefined : unit);
+  const blob = listing.find(([file]) => file === EXPECTATIONS)?.[1];
   return createHash("sha256")
     .update(
       JSON.stringify([
@@ -81,6 +105,7 @@ export function keyOf(keyed: Keyed, listing: Listing): string {
         sorted(toolchain),
         sorted(env),
         contentOf(listing, globs),
+        blob == null ? null : expectedOf(read(blob), suite, platform),
       ]),
     )
     .digest("hex")
@@ -96,7 +121,7 @@ export function envOf(
 }
 
 export const VOLATILE_VARIABLES =
-  /^(?:SN_DEVICE|SN_DEVICE_PLAN|SN_SIMULATOR_UDID|SN_SLOT|SN_TOOLCHAIN|SN_HEAVY_\w+|NATIVIUM_RUN|NATIVIUM_SCHEDULER_JOB|NATIVIUM_DEVICE_CONTROL|NATIVIUM_TEST_\w+)$/;
+  /^(?:SN_DEVICE|SN_DEVICE_PLAN|SN_SIMULATOR_UDID|SN_PHONE|SN_PLATFORM|SN_EMULATOR_PORT|SN_DEV_ENGINE|SN_SLOT|SN_TOOLCHAIN|SN_HEAVY_\w+|NATIVIUM_JOB_\w+|NATIVIUM_SCHEDULER_\w+|NATIVIUM_RUN|NATIVIUM_DEVICE_CONTROL|NATIVIUM_TEST_\w+)$/;
 
 type Traced = { kind: string; path?: string };
 

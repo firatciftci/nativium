@@ -12,7 +12,7 @@ import { Controller } from "#core/dev/controller";
 import { adbPath, emulator } from "./adb.ts";
 import { knownLoss, lossDuring } from "./device-health.ts";
 import { InfraError } from "./infra.ts";
-import { simctl } from "./simctl.ts";
+import { leased, simctl } from "./simctl.ts";
 
 type Target = {
   platform: "ios" | "android";
@@ -30,11 +30,11 @@ export const LAB_READY = 'document.querySelector(".status") != null';
 
 export function target(): Target {
   const name = process.env.SN_DEVICE;
-  const udid = process.env.SN_SIMULATOR_UDID;
+  const udid = leased(process.env.SN_SIMULATOR_UDID);
   const serial = process.env.ANDROID_SERIAL;
   if (name == null || (udid == null && serial == null))
     throw new Error(
-      "run this under heavy.ts with --device, which sets SN_DEVICE and SN_SIMULATOR_UDID or ANDROID_SERIAL",
+      "run this through pnpm device, which sets SN_DEVICE and SN_SIMULATOR_UDID or ANDROID_SERIAL",
     );
   return serial == null
     ? { platform: "ios", name, udid }
@@ -99,10 +99,21 @@ export function listeningPort(pid: number): number {
   return [...ports][0] ?? 0;
 }
 
+export function ranUnits(due: Array<string>, judged: Array<string>): string {
+  const count = (names: Array<string>, unit: string): number =>
+    names.filter((name) => name === unit).length;
+  const ran = [...new Set(due)].filter(
+    (unit) => count(judged, unit) === count(due, unit),
+  );
+  return `ran units: ${ran.join(" ")}`;
+}
+
 export function suiteExit(
   verdicts: ReadonlyArray<readonly [string, boolean]>,
 ): number {
-  return verdicts.every(([, isPassing]) => isPassing) ? 0 : 1;
+  return verdicts.length > 0 && verdicts.every(([, isPassing]) => isPassing)
+    ? 0
+    : 1;
 }
 
 export async function isEventually(

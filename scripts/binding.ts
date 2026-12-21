@@ -41,10 +41,9 @@ export function staleSources(): Array<string> {
 }
 
 if (import.meta.main && staleSources().length > 0) {
-  const { status } = spawnSync(
-    process.execPath,
-    ["scripts/heavy.ts", "node", "scripts/build-node.ts"],
-    { cwd: root, stdio: "inherit" },
-  );
+  const { status } = spawnSync(process.execPath, ["scripts/build-node.ts"], {
+    cwd: root,
+    stdio: "inherit",
+  });
   process.exitCode = status ?? 1;
 }

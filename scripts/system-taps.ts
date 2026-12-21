@@ -3,7 +3,7 @@ import { readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { runXcode, xcodeCache } from "#cli/hosts";
-import { simctl } from "./simctl.ts";
+import { leased, simctl } from "./simctl.ts";
 
 export type Step =
   | { op: "tap"; app: string; label: string; wait?: number }
@@ -91,7 +91,7 @@ export function systemTaps(target: Target, steps: Array<Step>): void {
       "-derivedDataPath",
       path.join(tool, "build", target.team == null ? "simulator" : "phone"),
       "-destination",
-      `id=${target.udid}`,
+      `id=${leased(target.udid)}`,
       "-only-testing:Steps/StepsTests/testSteps",
     ],
     {

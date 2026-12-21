@@ -24,6 +24,7 @@ import {
   adb as guardedAdb,
 } from "../../scripts/adb.ts";
 import { ownerStep, skipOwnerSteps } from "../../scripts/owner-steps.ts";
+import { leased } from "../../scripts/simctl.ts";
 import { systemTaps } from "../../scripts/system-taps.ts";
 import { FOLDER, ID, ORIGIN, pushFile, TEAM } from "./kit.ts";
 
@@ -297,7 +298,7 @@ async function ios(): Promise<void> {
       privateKey: readFileSync(key.file, "utf8"),
     },
   };
-  const udid = flags.device ?? iphone();
+  const udid = leased(flags.device ?? iphone());
   const app = buildIos(true);
   const executable = run(
     "plutil",

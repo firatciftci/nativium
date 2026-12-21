@@ -25,39 +25,6 @@ async function overCeiling(
   return { exit, output: run.output() };
 }
 
-const HEAVY_STUB = `import { spawnSync } from "node:child_process";
-const [memory, command, ...rest] = process.argv.slice(2);
-console.log(\`heavy \${memory} admitted=\${process.env.NATIVIUM_SCHEDULER_ADMITTED ?? ""} lock=\${process.env.SN_HEAVY_LOCK ?? ""}\`);
-process.exit(spawnSync(command, rest, { stdio: "inherit" }).status ?? 1);
-`;
-
-async function privateJob(
-  plant: string,
-): Promise<{ checkout: string; bare: string }> {
-  const env = { SN_HEAVY_LOCK: "held", NATIVIUM_SCHEDULER_ADMITTED: "1" };
-  const [checkout, bare] = await Promise.all([
-    staged(plant, { "scripts/heavy.ts": HEAVY_STUB }, ["echo", "ran"], {
-      isPrivate: true,
-      spec: { class: "gate", memory: 500, env },
-    }),
-    (async () => {
-      const scheduler = await cluster(plant);
-      await scheduler.worker("w1", { isPrivate: true });
-      const result = await scheduler.submit({
-        class: "fast",
-        command: ["echo", "ran"],
-        env,
-      });
-      scheduler.stop();
-      return result;
-    })(),
-  ]);
-  return {
-    checkout: `exit ${checkout.exit}\n${checkout.log}`,
-    bare: `exit ${bare.exit}\n${bare.log}`,
-  };
-}
-
 async function preparedHermes(
   plant: string,
 ): Promise<{ exit: number | null; log: string }> {
@@ -166,22 +133,6 @@ describe("the scheduler", () => {
     expect(planted.log).toMatch(
       /^cat: hermes-installed: No such file or directory$/m,
     );
-  });
-
-  it("runs a private worker's job under its checkout's heavy.ts in heavy.ts's own queue, with the job's own admission and heavy.ts lock dropped, refuses a job with no heavy.ts to run under, and the control that runs jobs directly takes capacity outside heavy.ts", async ({
-    expect,
-  }) => {
-    const [kept, planted] = await Promise.all([
-      privateJob(""),
-      privateJob("private-direct"),
-    ]);
-    expect(kept.checkout).toMatch(/^exit 0\n/);
-    expect(kept.checkout).toContain("heavy --mem=500 admitted= lock=\nran");
-    expect(kept.bare).toMatch(/^exit 2\n/);
-    expect(kept.bare).toContain("refused: worker w1 is private");
-    expect(kept.bare).not.toContain("ran\n");
-    expect(planted.checkout).not.toContain("heavy --mem");
-    expect(planted.bare).toMatch(/^exit 0\n/);
   });
 
   it("gives each running job its own block of 20 ports in NATIVIUM_SCHEDULER_PORTS, skipping a block another process holds, and the control with fixed ports gives every job the same block", async ({

@@ -7,7 +7,7 @@ import {
   workersFor as partWorkers,
 } from "#scripts/fast-plan";
 import type { Offer } from "./devices.ts";
-import { DEVICE_MEMORY } from "./devices.ts";
+import { DEVICE_MEMORY } from "./limits.ts";
 import {
   AGING,
   CANCELED,

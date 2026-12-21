@@ -5,6 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { runXcode } from "../../packages/cli/src/hosts.ts";
 import { adb, devices, emulator as guard } from "../../scripts/adb.ts";
+import { leased } from "../../scripts/simctl.ts";
 
 const HERE = import.meta.dirname;
 const CLI = path.join(HERE, "../../packages/cli/src/cli.ts");
@@ -59,7 +60,7 @@ function iphone(): string {
 }
 
 function ios(): void {
-  const udid = iphone();
+  const udid = leased(iphone());
   run("node", [CLI, "build", "ios"]);
   const project = path.join(HERE, ".nativium/ios");
   const name = readdirSync(project).find((file) => file.endsWith(".xcodeproj"));

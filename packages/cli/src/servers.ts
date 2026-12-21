@@ -16,6 +16,7 @@ export type Server = { url: string; pid: number; started: number };
 const STATE = path.join(".nativium", "dev.json");
 const LOCK = path.join(".nativium", "dev.lock");
 const STALE_LOCK = 2000;
+const LOCK_LIMIT = 5000;
 
 function isAlive(pid: number): boolean {
   try {
@@ -55,11 +56,18 @@ function locked(root: string, update: () => void): void {
   const lock = path.join(root, LOCK);
   mkdirSync(path.dirname(lock), { recursive: true });
   const pause = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + LOCK_LIMIT;
   for (;;) {
     try {
       mkdirSync(lock);
       break;
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (Date.now() >= deadline)
+        throw new Error(
+          `${lock} is still held after ${LOCK_LIMIT / 1000} s by another \`nativium dev\``,
+          { cause: error },
+        );
       const age =
         Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? 0);
       if (age > STALE_LOCK) rmSync(lock, { recursive: true, force: true });

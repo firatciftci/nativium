@@ -5,6 +5,7 @@ export type TwinCase = {
   reference?: "browser";
   tap?: string;
   androidTap?: string;
+  androidDialog?: string;
   until?: string;
 };
 
@@ -60,7 +61,10 @@ export const auditCases: Record<string, TwinCase> = {
     until: "dismiss popup",
     androidTap: "#3366FF",
   }),
-  file: audit(`<input type="file" aria-label="Photo">`, { tap: "Photo" }),
+  file: audit(`<input type="file" aria-label="Photo">`, {
+    tap: "Photo",
+    androidDialog: ".permissioncontroller",
+  }),
   progress: audit(
     `<progress value="0.4" aria-label="Upload"></progress><progress aria-label="Waiting"></progress><meter value="0.6" aria-label="Storage"></meter>`,
   ),

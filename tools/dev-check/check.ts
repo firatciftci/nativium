@@ -12,7 +12,7 @@ import { parseArgs } from "node:util";
 import { adb, devices as adbDevices, emulator } from "../../scripts/adb.ts";
 import { LOCAL_URL } from "../../scripts/device.ts";
 import { ownerStep } from "../../scripts/owner-steps.ts";
-import { simctl } from "../../scripts/simctl.ts";
+import { leased, simctl } from "../../scripts/simctl.ts";
 import { systemTaps } from "../../scripts/system-taps.ts";
 
 const HERE = import.meta.dirname;
@@ -135,8 +135,9 @@ function target(): string {
     if (platform === "ios") return process.env.SN_SIMULATOR_UDID ?? "";
     return emulator();
   }
-  if (flags.device != null) return flags.device;
-  return platform === "ios" ? iphone().udid : androidPhone();
+  return platform === "ios"
+    ? leased(flags.device ?? iphone().udid)
+    : emulator(flags.device ?? androidPhone());
 }
 
 function buildDevApp(device: string): void {

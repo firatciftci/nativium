@@ -6,48 +6,62 @@ type Waiter = {
   reject: (error: Error) => void;
 };
 
+const ANSWER_LIMIT = 120_000;
+
 export class Controller {
-  static async connect(url: string): Promise<Controller> {
+  static async connect(url: string, limit = ANSWER_LIMIT): Promise<Controller> {
     const socket = new WebSocket(new URL(HUB_PATH, url.replace(/^http/, "ws")));
-    await new Promise<void>((resolve, reject) => {
-      socket.addEventListener("open", () => resolve(), { once: true });
-      socket.addEventListener(
-        "error",
-        () =>
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.addEventListener("open", () => resolve(), { once: true });
+        socket.addEventListener(
+          "error",
+          () =>
+            reject(
+              new Error(
+                `no dev server at ${url}; start one with \`nativium dev\``,
+              ),
+            ),
+          { once: true },
+        );
+        timer = setTimeout(() => {
           reject(
             new Error(
-              `no dev server at ${url}; start one with \`nativium dev\``,
+              `the dev server at ${url} didn't open a connection in ${limit / 1000} s`,
             ),
-          ),
-        { once: true },
-      );
-    });
-    const controller = new Controller(socket);
+          );
+          socket.close();
+        }, limit);
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    const controller = new Controller(socket, url);
     controller.post({ channel: "hello", role: "controller" });
     return controller;
   }
 
   private readonly socket: WebSocket;
+  private readonly url: string;
   private readonly waiters = new Map<number, Waiter>();
-  private devicesWaiter: ((devices: Array<Device>) => void) | null = null;
+  private readonly listings = new Set<number>();
   private readonly listeners = new Set<(event: DevEvent) => void>();
   private nextId = 0;
 
-  private constructor(socket: WebSocket) {
+  private constructor(socket: WebSocket, url: string) {
     this.socket = socket;
+    this.url = url;
     socket.addEventListener("close", () => {
-      for (const waiter of this.waiters.values())
-        waiter.reject(
-          new Error("the dev server closed the connection before answering"),
-        );
+      for (const waiter of this.waiters.values()) waiter.reject(this.gone());
       this.waiters.clear();
     });
     socket.addEventListener("message", (event: MessageEvent<string>) => {
       const message = JSON.parse(event.data) as Message;
       switch (message.channel) {
         case "devices": {
-          this.devicesWaiter?.(message.devices ?? []);
-          this.devicesWaiter = null;
+          for (const id of this.listings)
+            this.waiters.get(id)?.resolve(message.devices ?? []);
           break;
         }
         case "event": {
@@ -56,7 +70,6 @@ export class Controller {
         }
         case "result": {
           const waiter = this.waiters.get(message.id);
-          this.waiters.delete(message.id);
           if ("error" in message) waiter?.reject(new Error(message.error));
           else waiter?.resolve(message.value);
           break;
@@ -66,16 +79,49 @@ export class Controller {
     });
   }
 
+  private gone(): Error {
+    return new Error(
+      `the dev server at ${this.url} closed the connection before answering`,
+    );
+  }
+
   private post(message: Message): void {
     this.socket.send(JSON.stringify(message));
   }
 
-  async devices(): Promise<Array<Device>> {
-    const devices = new Promise<Array<Device>>((resolve) => {
-      this.devicesWaiter = resolve;
+  private async ask(
+    send: (id: number) => void,
+    limit: number,
+    unanswered: string,
+  ): Promise<unknown> {
+    if (this.socket.readyState !== WebSocket.OPEN) throw this.gone();
+    const id = ++this.nextId;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const answer = new Promise<unknown>((resolve, reject) => {
+      this.waiters.set(id, { resolve, reject });
+      timer = setTimeout(() => {
+        reject(new Error(`${unanswered} in ${limit / 1000} s`));
+      }, limit);
     });
-    this.post({ channel: "devices" });
-    return devices;
+    try {
+      send(id);
+      return await answer;
+    } finally {
+      clearTimeout(timer);
+      this.waiters.delete(id);
+      this.listings.delete(id);
+    }
+  }
+
+  async devices(limit = ANSWER_LIMIT): Promise<Array<Device>> {
+    return (await this.ask(
+      (id) => {
+        this.listings.add(id);
+        this.post({ channel: "devices" });
+      },
+      limit,
+      `the dev server at ${this.url} didn't list its devices`,
+    )) as Array<Device>;
   }
 
   subscribe(listener: (event: DevEvent) => void): void {
@@ -95,36 +141,20 @@ export class Controller {
     op: Op,
     args: Array<string> = [],
     target?: string,
-    timeout = 120_000,
+    timeout = ANSWER_LIMIT,
   ): Promise<unknown> {
-    if (this.socket.readyState !== WebSocket.OPEN)
-      throw new Error("the dev server closed the connection before answering");
-    const id = ++this.nextId;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const result = new Promise<unknown>((resolve, reject) => {
-      this.waiters.set(id, { resolve, reject });
-      timer = setTimeout(() => {
-        this.waiters.delete(id);
-        reject(
-          new Error(
-            `drive ${op} on ${target ?? "the device"} got no answer in ${timeout / 1000} s`,
-          ),
-        );
-      }, timeout);
-    });
-    try {
-      this.post({
-        channel: "drive",
-        id,
-        op,
-        args,
-        ...(target != null && { target }),
-      });
-      return await result;
-    } finally {
-      clearTimeout(timer);
-      this.waiters.delete(id);
-    }
+    return this.ask(
+      (id) =>
+        this.post({
+          channel: "drive",
+          id,
+          op,
+          args,
+          ...(target != null && { target }),
+        }),
+      timeout,
+      `drive ${op} on ${target ?? "the device"} got no answer`,
+    );
   }
 
   close(): void {

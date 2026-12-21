@@ -59,7 +59,10 @@ export function globsOf(areas: Array<string>): Array<string> {
   return globs;
 }
 
+const UNREAD = "packages/cli/test/";
+
 export function isCovered(file: string, globs: Array<string>): boolean {
+  if (file.startsWith(UNREAD)) return false;
   return globs.some(
     (glob) =>
       path.matchesGlob(file, glob) ||

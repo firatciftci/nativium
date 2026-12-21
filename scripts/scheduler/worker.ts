@@ -38,6 +38,7 @@ import {
 } from "./devices.ts";
 import { setupPrint } from "./job-setup.ts";
 import { capOf, cappedKill, capWarning, classifyKill } from "./kills.ts";
+import { RUN_LIMITS } from "./limits.ts";
 import { mountsUnder } from "./mounts.ts";
 import {
   call,
@@ -49,7 +50,6 @@ import {
   isPlanted,
   OUTAGE,
   quote,
-  RUN_LIMITS,
   scale,
   seconds,
   settings,
@@ -153,7 +153,6 @@ if (values.harness && process.env.NATIVIUM_SCHEDULER_TEST_RUN == null)
   throw new Error(
     "worker: --harness is for the scheduler's own tests, which mark the worker with NATIVIUM_SCHEDULER_TEST_RUN",
   );
-const isPrivate = !values.deployed && !values.harness;
 const MIN_AGENT_SLOTS = 3;
 const CORES_PER_AGENT = 6;
 const CAPACITY_MARGIN = 2048;
@@ -168,7 +167,6 @@ for (const group of groups) {
   }
   parts.push(alternatives);
 }
-const isDirect = !isPrivate || isPlanted("private-direct");
 const dims = Object.fromEntries(
   values.dims
     .split(",")
@@ -487,13 +485,7 @@ function jobEnvironment(
   ports: number | null,
 ): Record<string, string> {
   return {
-    ...(isDirect
-      ? job.env
-      : Object.fromEntries(
-          Object.entries(job.env).filter(
-            ([key]) => !/^(?:SN_HEAVY_|NATIVIUM_SCHEDULER_)/.test(key),
-          ),
-        )),
+    ...job.env,
     NATIVIUM_SCHEDULER_JOB: String(job.id),
     NATIVIUM_JOB_MEMORY_MB: String(job.memory),
     ...(job.given != null && { NATIVIUM_JOB_WORKERS: String(job.given) }),
@@ -504,7 +496,7 @@ function jobEnvironment(
     NATIVIUM_SCHEDULER_CLASS: isPlanted("class-env")
       ? (job.env.NATIVIUM_SCHEDULER_CLASS ?? job.class)
       : job.class,
-    ...(isDirect && { NATIVIUM_SCHEDULER_ADMITTED: "1" }),
+    NATIVIUM_SCHEDULER_ADMITTED: "1",
     ...(!isPlanted("no-job-tmpdir") && {
       TMPDIR: tmpOf(`${job.id}-${job.attempt}`),
     }),
@@ -572,12 +564,7 @@ function script(job: Dispatched, dir: string, ports: number | null): string {
   const niceness = isSystemd ? job.nice : Math.max(job.nice, tierOf(job).nice);
   const nice = niceness > 0 ? `nice -n ${niceness} ` : "";
   const command = job.command.map((part) => quote(part)).join(" ");
-  if (isDirect) lines.push(`exec ${nice}${command}`);
-  else
-    lines.push(
-      `[ -f scripts/heavy.ts ] || { echo "refused: worker ${name} is private (not started by install.ts), so it runs each job under its checkout's scripts/heavy.ts at agent class, and ${job.checkout == null ? "this job has no checkout" : `checkout ${job.checkout} has no scripts/heavy.ts`}"; exit 2; }`,
-      `exec ${nice}node scripts/heavy.ts${job.memory > 0 ? ` --mem=${job.memory}` : ""} ${command}`,
-    );
+  lines.push(`exec ${nice}${command}`);
   return `${lines.join("\n")}\n`;
 }
 

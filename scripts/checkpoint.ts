@@ -26,16 +26,7 @@ const steps: Array<{
   { name: "khronos", command: ["pnpm", "run", "gpu:khronos"] },
   {
     name: `oracle at ${ORACLE_SCALE}x`,
-    command: [
-      "node",
-      "scripts/heavy.ts",
-      "--mem=12000",
-      "pnpm",
-      "exec",
-      "vitest",
-      "run",
-      "tools/oracle",
-    ],
+    command: ["pnpm", "exec", "vitest", "run", "tools/oracle"],
     env: { SN_ORACLE_SCALE: ORACLE_SCALE },
   },
   { name: "corpus headless", command: ["pnpm", "run", "corpus", "headless"] },
@@ -47,9 +38,11 @@ const steps: Array<{
       name: setup == null ? name : `${name}, tablet size`,
       command: [
         "node",
-        "scripts/heavy.ts",
-        `--device=${device}`,
-        "--mem=6000",
+        "scripts/device-run.ts",
+        "run",
+        "--on",
+        device,
+        "--",
         "zsh",
         "-c",
         [setup, "node scripts/binding.ts", `node ${script} ${argument}`]

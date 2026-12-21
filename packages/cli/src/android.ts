@@ -531,6 +531,13 @@ export function resources(shell: Shell): Record<string, string> {
   };
 }
 
+export function daemonJvmProperties(android: Host): string {
+  return readFileSync(
+    path.join(android.directory, "gradle", "gradle-daemon-jvm.properties"),
+    "utf8",
+  );
+}
+
 function generate(shell: Shell, android: Host, project: string): void {
   if (android.checkout != null) {
     installHermes(android.checkout);
@@ -564,10 +571,7 @@ function generate(shell: Shell, android: Host, project: string): void {
         generateComposeSupport(),
     }),
     "gradle.properties": properties,
-    "gradle/gradle-daemon-jvm.properties": readFileSync(
-      path.join(android.directory, "gradle", "gradle-daemon-jvm.properties"),
-      "utf8",
-    ),
+    "gradle/gradle-daemon-jvm.properties": daemonJvmProperties(android),
     "app/build.gradle.kts": appBuild(shell, android, model),
   };
   for (const [file, text] of Object.entries(files))

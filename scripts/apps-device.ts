@@ -24,16 +24,27 @@ import { createLogger } from "vite";
 import type { App as Bundled } from "#cli/build";
 import { buildAndroid } from "#cli/android";
 import { bundleApp, devAppId } from "#cli/build";
+import { startActivity, targets } from "#cli/devices";
 import { buildIos } from "#cli/ios";
 import { Controller, HeadlessHost } from "#core/dev/index";
 import { isOp } from "#core/dev/protocol";
 import { phone, PHONE_ARGS } from "#oracle/phone";
 import { Hub } from "#vite/hub";
+import type { Step as FlowStep } from "./app-flow.ts";
 import { adbPath, emulator } from "./adb.ts";
+import { isEveryStepPassing } from "./app-flow.ts";
 import { APP_FOLDERS } from "./app-folders.ts";
-import { listen, listeningPort, LOCAL_URL } from "./device.ts";
+import { isUncounted } from "./device-plants.ts";
+import { listen, listeningPort, LOCAL_URL, ranUnits } from "./device.ts";
+import {
+  expectations,
+  failedChecks,
+  isNotRun,
+  notRunLine,
+} from "./expectations.ts";
 import { packedApp, packedCli } from "./packed-app.ts";
-import { simctl } from "./simctl.ts";
+import { buildRelease } from "./release-build.ts";
+import { leased, simctl } from "./simctl.ts";
 
 type Platform = "ios" | "android" | "headless" | "web";
 type Release = "hub" | "serve" | "preview" | "vinext" | "nuxt" | "astro";
@@ -48,7 +59,7 @@ type Target = {
   run?: (args: Array<string>) => Promise<string>;
   reader?: () => Promise<string>;
 };
-type Step = (target: Target) => Promise<boolean>;
+type Step = FlowStep<Target>;
 type App = {
   folder: string;
   title: string;
@@ -75,7 +86,7 @@ const serial =
   process.env.ANDROID_SERIAL == null
     ? undefined
     : emulator(process.env.ANDROID_SERIAL);
-const udid = process.env.SN_SIMULATOR_UDID;
+const udid = leased(process.env.SN_SIMULATOR_UDID);
 const device = process.env.SN_DEVICE;
 const platform: Platform =
   options.platform === "headless" || options.platform === "web"
@@ -86,9 +97,15 @@ const platform: Platform =
 const isPhone = platform === "ios" || platform === "android";
 if (isPhone && (device == null || (serial == null && udid == null)))
   throw new Error(
-    "run this under heavy.ts with --device so that SN_DEVICE and ANDROID_SERIAL or SN_SIMULATOR_UDID name the device, or pass --platform headless or --platform web",
+    "run this through pnpm device so that SN_DEVICE and ANDROID_SERIAL or SN_SIMULATOR_UDID name the device, or pass --platform headless or --platform web",
   );
 const on = device ?? platform;
+const [target = on] = isPhone
+  ? await targets([on], [], async (command, args) => {
+      const { stdout } = await execFileAsync(command, args);
+      return stdout;
+    })
+  : [on];
 const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "apps";
 const logs = path.join(
   tmpdir(),
@@ -126,7 +143,10 @@ function terminate(id: string): void {
   } catch {}
 }
 
+const transcript: Array<string> = [];
+
 function say(line: string): void {
+  transcript.push(...line.split("\n"));
   process.stdout.write(`${line}\n`);
 }
 
@@ -140,7 +160,7 @@ async function drive(port: number, args: Array<string>): Promise<string> {
     const controller = known ?? Controller.connect(`http://localhost:${port}/`);
     if (known == null) controllers.set(port, controller);
     const connected = await controller;
-    const value = await connected.drive(op, rest, on, 30_000);
+    const value = await connected.drive(op, rest, target, 30_000);
     return JSON.stringify(value, null, 2);
   } catch (error) {
     controllers.delete(port);
@@ -207,6 +227,10 @@ function shown(value: unknown): string {
   return JSON.stringify(value).replaceAll('"', "");
 }
 
+function shortened(code: string): string {
+  return code.replaceAll(FIND, "find").replaceAll(/\s+/g, " ");
+}
+
 async function isShowing(
   target: Target,
   code: string,
@@ -223,25 +247,31 @@ async function isShowing(
     if (actual === expected) return true;
     await delay(1000);
   } while (Date.now() < deadline);
-  say(`  ${code}: wanted ${expected}, got ${actual}`);
+  say(`  ${shortened(code)}: wanted ${expected}, got ${actual}`);
   return false;
 }
 
 function shows(code: string, expected: string): Step {
-  return async (target) => isShowing(target, code, expected);
+  return {
+    name: `${shortened(code)} is ${expected}`,
+    check: async (target) => isShowing(target, code, expected),
+  };
 }
 
 function acts(args: Array<string>, code: string, expected: string): Step {
-  return async (target) => {
-    await target.act(args);
-    return isShowing(target, code, expected);
+  return {
+    name: args.join(" "),
+    check: async (target) => {
+      await target.act(args);
+      return isShowing(target, code, expected);
+    },
   };
 }
 
 const CLICKED = "nativium-apps-device-clicked";
 
 function reads(pattern: RegExp): Step {
-  return async (target) => {
+  const isRead = async (target: Target): Promise<boolean> => {
     let tree = "";
     for (let attempt = 0; attempt < 10; attempt++) {
       tree = (await target.reader?.()) ?? "";
@@ -251,18 +281,22 @@ function reads(pattern: RegExp): Step {
     say(`  the screen reader has no match for ${pattern}:\n${tree}`);
     return false;
   };
+  return { name: `the screen reader reads ${pattern}`, check: isRead };
 }
 
 const SETTLED = `![...document.querySelectorAll("nv-dialog, nv-alert-dialog, nv-sheet, nv-popover, nv-tooltip, nv-link-preview")].some((each) => each.shadowRoot?.querySelector("[data-nativium-surface]") != null)`;
 
-async function isSettled(target: Target): Promise<boolean> {
-  const hasSettled = await isShowing(target, SETTLED, "true");
-  await delay(1000);
-  return hasSettled;
-}
+const settles: Step = {
+  name: "every surface closes",
+  check: async (target) => {
+    const hasSettled = await isShowing(target, SETTLED, "true");
+    await delay(1000);
+    return hasSettled;
+  },
+};
 
 function picks(title: string, code: string, expected: string): Step {
-  return async (target) => {
+  const isPicked = async (target: Target): Promise<boolean> => {
     let actual = "";
     let answer = "";
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -278,10 +312,11 @@ function picks(title: string, code: string, expected: string): Step {
     );
     return false;
   };
+  return { name: `select ${title}`, check: isPicked };
 }
 
 function holds(selector: string, code: string, expected: string): Step {
-  return async (target) => {
+  const isHeld = async (target: Target): Promise<boolean> => {
     const element = `${FIND}(${JSON.stringify(selector)})`;
     await target.read(`${element}.scrollIntoView({ block: "center" }), 1`);
     await delay(1000);
@@ -303,6 +338,7 @@ function holds(selector: string, code: string, expected: string): Step {
     say(`  surfaces: ${(await target.run?.(["surfaces"])) ?? ""}`);
     return false;
   };
+  return { name: `hold ${selector}`, check: isHeld };
 }
 
 type Screen = {
@@ -397,7 +433,7 @@ async function isShaded(target: Target): Promise<boolean> {
 }
 
 function navigates(selector: string, code: string, expected: string): Step {
-  return async (target) => {
+  const hasFollowed = async (target: Target): Promise<boolean> => {
     await target.read(
       `${FIND}(${JSON.stringify(selector)}).addEventListener("click", () => sessionStorage.setItem("${CLICKED}", String(performance.timeOrigin + performance.now()))), 1`,
     );
@@ -411,6 +447,7 @@ function navigates(selector: string, code: string, expected: string): Step {
     );
     return true;
   };
+  return { name: `follow ${selector}`, check: hasFollowed };
 }
 
 function counter(title: string): App {
@@ -439,6 +476,12 @@ function ladder(folder: string, title: string, steps: Array<Step> = []): App {
 function listsMilk(selector: string): string {
   return `[...document.querySelectorAll(${JSON.stringify(selector)})].some((item) => item.textContent.includes("Milk"))`;
 }
+
+const opensOptions = acts(
+  ["tap", "#options"],
+  'document.querySelector("nv-menu[for=options]").open',
+  "true",
+);
 
 const APPS: Record<string, App> = {
   angular: counter("Angular"),
@@ -472,10 +515,13 @@ const APPS: Record<string, App> = {
       text("li.empty"),
       "Nothing to do yet.",
     ),
-    async (target) => {
-      await target.act(["type", "input.new", "Milk"]);
-      await target.act(["tap", "button.add"]);
-      return isShowing(target, listsMilk("li"), "true");
+    {
+      name: "add Milk",
+      check: async (target) => {
+        await target.act(["type", "input.new", "Milk"]);
+        await target.act(["tap", "button.add"]);
+        return isShowing(target, listsMilk("li"), "true");
+      },
     },
     shows(text(".remaining"), "1 item left"),
     acts(["tap", "li input"], text(".remaining"), "0 items left"),
@@ -486,10 +532,13 @@ const APPS: Record<string, App> = {
   ]),
   notes: {
     ...ladder("notes", "Notes", [
-      async (target) => {
-        await target.act(["type", ".new", "Milk"]);
-        await target.act(["tap", ".add"]);
-        return isShowing(target, listsMilk("li.note p"), "true");
+      {
+        name: "add Milk",
+        check: async (target) => {
+          await target.act(["type", ".new", "Milk"]);
+          await target.act(["tap", ".add"]);
+          return isShowing(target, listsMilk("li.note p"), "true");
+        },
       },
     ]),
     hasNativeCode: true,
@@ -512,63 +561,54 @@ const APPS: Record<string, App> = {
       ),
       ...(isPhone
         ? [
-            isSettled,
-            acts(
-              ["tap", "#options"],
-              'document.querySelector("nv-menu[for=options]").open',
-              "true",
-            ),
+            settles,
+            opensOptions,
             ...(platform === "android" ? [reads(/Profile/)] : []),
             picks("Profile", text(".status"), "Last action: Opened profile"),
             shows(
               'document.querySelector("nv-menu[for=options]").open',
               "false",
             ),
-            isSettled,
-            acts(
-              ["tap", "#options"],
-              'document.querySelector("nv-menu[for=options]").open',
-              "true",
-            ),
+            settles,
+            opensOptions,
             picks("Bold", text(".formatting"), "Bold: on, size: medium"),
-            shows(
-              'document.querySelector("nv-menu[for=options]").open',
-              "true",
-            ),
+            {
+              ...shows(
+                'document.querySelector("nv-menu[for=options]").open',
+                "true",
+              ),
+              recover: opensOptions.check,
+            },
             picks("Large", text(".formatting"), "Bold: on, size: large"),
             shows(
               'document.querySelector("nv-menu[for=options]").open',
               "false",
             ),
-            isSettled,
-            acts(
-              ["tap", "#options"],
-              'document.querySelector("nv-menu[for=options]").open',
-              "true",
-            ),
+            settles,
+            opensOptions,
             picks("Email", text(".status"), "Last action: Shared by email"),
-            isSettled,
+            settles,
             holds(
               "#press-area",
               'document.querySelector("nv-menu[for=press-area]").open',
               "true",
             ),
             picks("Copy", text(".status"), "Last action: Copied"),
-            isSettled,
+            settles,
             acts(
               ["tap", "#city"],
               'document.querySelector("nv-select").open',
               "true",
             ),
             picks("Berlin", text(".picked"), "City: Berlin, country: none"),
-            isSettled,
+            settles,
             acts(
               ["tap", ".sort"],
               'document.activeElement === document.querySelector(".sort")',
               "true",
             ),
             picks("Name", 'document.querySelector(".sort").value', "name"),
-            isSettled,
+            settles,
             holds(
               "#autosave",
               'document.querySelector("nv-tooltip").shadowRoot.querySelector("[part=popover]").dataset.nativiumSurface ?? "none"',
@@ -580,7 +620,7 @@ const APPS: Record<string, App> = {
               'document.querySelector("nv-tooltip").shadowRoot.querySelector("[part=popover]").dataset.nativiumSurface ?? "none"',
               "none",
             ),
-            isSettled,
+            settles,
             holds(
               "#svelte-link",
               'document.querySelector("nv-link-preview").shadowRoot.querySelector("[part=popover]").dataset.nativiumSurface ?? "none"',
@@ -596,8 +636,8 @@ const APPS: Record<string, App> = {
               'document.querySelector("nv-link-preview").shadowRoot.querySelector("[part=popover]").dataset.nativiumSurface ?? "none"',
               "none",
             ),
-            isSettled,
-            isShaded,
+            settles,
+            { name: "the sheet's backdrop shades the page", check: isShaded },
           ]
         : []),
     ]),
@@ -746,7 +786,7 @@ async function isWorking(
   label: string,
   logged: () => Promise<Array<string>>,
 ): Promise<boolean> {
-  const steps: Array<Step> = app.steps ?? [
+  const flow: Array<Step> = app.steps ?? [
     shows(text("h1"), app.title),
     shows('document.querySelectorAll("astro-island[ssr]").length', "0"),
     acts(["tap", ".count"], text(".count"), "Count: 1"),
@@ -762,19 +802,16 @@ async function isWorking(
         ]
       : []),
   ];
-  let hasPassed = true;
-  for (const [index, step] of steps.entries()) {
-    hasPassed = (await step(target)) && hasPassed;
-    if (hasPassed) continue;
-    say(`  step ${index + 1} of ${steps.length} failed`);
-    break;
-  }
+  const hasPassed = await isEveryStepPassing(
+    [...flow, { name: "nested sync chain", check: canBounce }],
+    target,
+    say,
+  );
   const lines = await logged();
   const errors = lines.filter((line) =>
     /uncaught|exception|fatal|^error/i.test(line),
   );
   for (const line of errors.slice(0, 5)) say(`  ${line.trim()}`);
-  if (hasPassed && !(await canBounce(target))) hasPassed = false;
   let waits = "";
   try {
     waits = await target.read(
@@ -812,7 +849,9 @@ async function canBounce(target: Target): Promise<boolean> {
   await delay(500);
   const posted = await target.read("String(globalThis.__bounced)");
   if (chained === "6 7 0" && posted === "7") return true;
-  say(`  nested sync chain: ${chained}, ${posted} timers (expected 6 7 0, 7)`);
+  say(
+    `  nested sync chain and timers: wanted 6 7 0, 7, got ${chained}, ${posted}`,
+  );
   return false;
 }
 
@@ -1049,19 +1088,12 @@ function launchAndroid(cwd: string, ports: Array<number>): () => void {
       .trim()
       .split("\n")
       .at(-1) ?? "";
-  shell(
-    "shell",
-    "am",
-    "start",
-    "-S",
-    "-n",
-    activity.trim(),
-    "--es",
-    "nativiumServer",
-    `http://localhost:${ports.at(-1)}/`,
-    "--es",
-    "nativiumDevice",
-    on,
+  run(
+    adb,
+    startActivity(serial ?? "", activity.trim(), {
+      nativiumServer: `http://localhost:${ports.at(-1)}/`,
+      nativiumDevice: target,
+    }),
   );
   return () => {
     shell("shell", "am", "force-stop", id);
@@ -1149,9 +1181,15 @@ async function phoneRelease(
 async function nativeBuild(cwd: string, bundled: Bundled): Promise<void> {
   process.chdir(cwd);
   try {
-    if (platform === "ios")
-      await buildIos(bundled, { simulator: true, team: undefined });
-    else buildAndroid(bundled);
+    await buildRelease(
+      path.join(cwd, "dist", platform),
+      async () => {
+        if (platform === "ios")
+          await buildIos(bundled, { simulator: true, team: undefined });
+        else buildAndroid(bundled);
+      },
+      say,
+    );
   } finally {
     process.chdir(root);
   }
@@ -1259,16 +1297,22 @@ async function isPrepared(
   if (!isPhone) return true;
   try {
     if (app.release === "hub")
-      run(
-        process.execPath,
-        [
-          cliOf(app),
-          "build",
-          platform,
-          ...(platform === "ios" ? ["--simulator"] : []),
-          "--driver",
-        ],
-        cwd,
+      await buildRelease(
+        path.join(cwd, "dist", platform),
+        () => {
+          run(
+            process.execPath,
+            [
+              cliOf(app),
+              "build",
+              platform,
+              ...(platform === "ios" ? ["--simulator"] : []),
+              "--driver",
+            ],
+            cwd,
+          );
+        },
+        say,
       );
     else bundles.set(name, await bundleNative(cwd));
     buildDevApp(app);
@@ -1304,8 +1348,6 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
       `${name} dev`,
       driverLogs(dev.drive),
     );
-    if (isControl && !isDevWorking)
-      say("control detected: the counter's button stopped counting");
     results.push(isDevWorking);
     if (!isDevWorking) keepViteCache(name, cwd);
   } finally {
@@ -1353,6 +1395,11 @@ function buildDevApp(app: App): void {
   devApp.folder = folder;
 }
 let failures = 0;
+const judged: Array<string> = [];
+const known =
+  platform === "ios" || platform === "android"
+    ? expectations("apps", platform)
+    : null;
 try {
   const chosen = isControl
     ? ["counter"]
@@ -1362,10 +1409,25 @@ try {
   for (const name of chosen) {
     const app = APPS[name];
     if (app == null) continue;
+    const start = transcript.length;
     const results = await runApp(name, app);
-    failures += results.filter((result) => !result).length;
+    const lines = results.every(Boolean)
+      ? []
+      : failedChecks(name, transcript.slice(start));
+    const counted = known?.judge(name, lines) ?? lines;
+    if (counted.length > 0) failures += 1;
+    if (isControl && counted.some((line) => isUncounted(line)))
+      say(
+        "control detected: the counter still shows 0 after a tap on its button",
+      );
+    if (results.length > 0) judged.push(name);
+    const notRun = lines.filter((line) => isNotRun(line)).length;
+    if (notRun > 0) say(notRunLine(name, notRun));
   }
 } finally {
   if (platform === "ios") simctl(["shutdown", udid ?? ""]);
 }
+say(ranUnits(judged, judged));
+const noted = known?.noted ?? [];
+for (const line of noted) say(line);
 process.exitCode = failures > 0 ? 1 : 0;

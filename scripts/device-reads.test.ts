@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import { runSuite } from "./device-run.ts";
 
+vi.setConfig({ testTimeout: 90_000 });
 const folder = mkdtempSync(path.join(os.tmpdir(), "device-reads-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
@@ -50,6 +51,22 @@ it("starts a suite without the Nativium variables it doesn't declare, so its rec
     await suite(
       "variable",
       'if (process.env.SN_PLANTED != null) process.exit(1); readFileSync("packages/core/package.json");',
+    ),
+  ).toEqual({ result: "pass" });
+});
+
+it("hands a suite its job's leased phone, budget, device registry, and prebuilt dev engine, which describe the run rather than change its result", async () => {
+  vi.stubEnv("SN_PHONE", "PHONE1");
+  vi.stubEnv("SN_PLATFORM", "ios");
+  vi.stubEnv("SN_EMULATOR_PORT", "5584");
+  vi.stubEnv("NATIVIUM_JOB_MEMORY_MB", "6900");
+  vi.stubEnv("NATIVIUM_JOB_DEVICES", "/tmp/devices");
+  vi.stubEnv("NATIVIUM_SCHEDULER_JOB", "7");
+  vi.stubEnv("SN_DEV_ENGINE", "/tmp/nativium-engine.hbc");
+  expect(
+    await suite(
+      "job",
+      'for (const name of ["SN_PHONE", "SN_PLATFORM", "SN_EMULATOR_PORT", "NATIVIUM_JOB_MEMORY_MB", "NATIVIUM_JOB_DEVICES", "NATIVIUM_SCHEDULER_JOB", "SN_DEV_ENGINE"]) if (process.env[name] == null) process.exit(1);',
     ),
   ).toEqual({ result: "pass" });
 });

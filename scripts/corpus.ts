@@ -11,7 +11,7 @@ import type { Result } from "#corpus/probe";
 import { devAppId } from "#cli/build";
 import { phone, PHONE_ARGS } from "#oracle/phone";
 import { adb, emulator } from "./adb.ts";
-import { simctl } from "./simctl.ts";
+import { leased, simctl } from "./simctl.ts";
 
 type Lane = "chromium" | "headless" | "ios" | "android";
 
@@ -306,11 +306,11 @@ async function onDevice(
   const hub = process.env.CORPUS_HUB;
   if (hub != null) return inNative(hub, platform, names);
   const device = process.env.SN_DEVICE;
-  const udid = process.env.SN_SIMULATOR_UDID ?? "";
+  const udid = leased(process.env.SN_SIMULATOR_UDID) ?? "";
   const serial = process.env.ANDROID_SERIAL ?? "";
   if (device == null || (platform === "ios" ? udid : serial) === "")
     throw new Error(
-      "run this lane under heavy.ts with --device, so that SN_DEVICE and SN_SIMULATOR_UDID or ANDROID_SERIAL name the device",
+      "run this lane inside a device job, as node scripts/device-run.ts run --on <device> -- <command>, so that SN_DEVICE and SN_SIMULATOR_UDID or ANDROID_SERIAL name the device",
     );
   if (platform === "android") emulator(serial);
   if (deviceStamp(platform, udid, serial) !== sourceStamp(platform))

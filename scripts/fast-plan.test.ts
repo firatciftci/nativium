@@ -136,7 +136,7 @@ function part(
   mkdirSync(path.join(root, "scripts"));
   writeFileSync(path.join(root, "scripts", "test-cache.ts"), testCache);
   writeFileSync(
-    path.join(root, "scripts", "heavy.ts"),
+    path.join(root, "scripts", "fast.ts"),
     'console.log("ran with", process.env.NATIVIUM_TEST_WORKERS, "workers, planned", process.env.NATIVIUM_FAST_PLANNED_MS ?? "none");\n',
   );
   const report = path.join(root, "report");

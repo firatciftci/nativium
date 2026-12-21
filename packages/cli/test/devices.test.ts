@@ -11,7 +11,13 @@ import {
   vi,
 } from "vitest";
 import type { Run } from "#devices";
-import { client, launches, nativeDevices, targets } from "#devices";
+import {
+  client,
+  launches,
+  nativeDevices,
+  startActivity,
+  targets,
+} from "#devices";
 
 const emptyHome = mkdtempSync(path.join(tmpdir(), "nativium-home-"));
 beforeEach(() => {
@@ -261,6 +267,10 @@ describe("leased emulators", () => {
       ["emulator-5592", "emulator-5592"],
     ]);
     expect(asked).not.toContain("adb -s emulator-5582 emu avd name");
+    expect(() => launches(found, [], ["sn-android-2"])).toThrow(
+      "sn-android-2 (emulator-5582) is shared through the scheduler and this process holds no lease for it",
+    );
+    vi.stubEnv("NATIVIUM_SCHEDULER_DEVICES", "sn-android-2");
     expect(ids(launches(found, [], ["sn-android-2"]))).toEqual([
       "emulator-5582",
     ]);
@@ -277,5 +287,31 @@ describe("leased emulators", () => {
         shared,
       ),
     ).toEqual(["sn-android-2"]);
+  });
+});
+
+describe("starting an Android activity", () => {
+  it("quotes each extra so that the device shell keeps a name with spaces whole", () => {
+    expect(
+      startActivity("33151JEGR32228", "dev.nativium.counter/.Dev", {
+        nativiumServer: "http://localhost:5173/",
+        nativiumDevice: "Ada's Pixel 6a",
+      }),
+    ).toEqual([
+      "-s",
+      "33151JEGR32228",
+      "shell",
+      "am",
+      "start",
+      "-S",
+      "-n",
+      "dev.nativium.counter/.Dev",
+      "--es",
+      "nativiumServer",
+      "'http://localhost:5173/'",
+      "--es",
+      "nativiumDevice",
+      String.raw`'Ada'\''s Pixel 6a'`,
+    ]);
   });
 });

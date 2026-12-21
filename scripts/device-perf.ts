@@ -55,9 +55,6 @@ export function buildApp(
   execFileSync(
     process.execPath,
     [
-      path.join(root, "scripts/heavy.ts"),
-      "--mem=4000",
-      process.execPath,
       path.join(root, "packages/cli/src/cli.ts"),
       "build",
       platform,
@@ -83,8 +80,11 @@ export function runOnDevice(
   execFileSync(
     process.execPath,
     [
-      "scripts/heavy.ts",
-      `--device=${device}`,
+      "scripts/device-run.ts",
+      "run",
+      "--on",
+      device,
+      "--",
       "node",
       path.relative(root, script),
       ...args,

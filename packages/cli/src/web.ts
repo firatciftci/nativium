@@ -467,6 +467,8 @@ async function drag(
   return path;
 }
 
+const START_LIMIT = 120_000;
+
 export class WebDevice {
   private readonly url: string;
   private readonly logs: Array<Log> = [];
@@ -756,9 +758,11 @@ export class WebDevice {
     this.socket?.send(JSON.stringify(message));
   }
 
-  async start(): Promise<void> {
+  async start(limit = START_LIMIT): Promise<void> {
     this.server = await launch();
-    const browser = await chromium.connect(this.server.wsEndpoint());
+    const browser = await chromium.connect(this.server.wsEndpoint(), {
+      timeout: limit,
+    });
     const { userAgent, deviceScaleFactor } = devices["Pixel 7"];
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
@@ -782,7 +786,7 @@ export class WebDevice {
       this.logs.push({ level: "error", text: error.message, time: Date.now() });
     });
     await page.clock.install();
-    await page.goto(this.url, { waitUntil: "commit", timeout: 0 });
+    await page.goto(this.url, { waitUntil: "commit", timeout: limit });
     const socket = new WebSocket(
       new URL(HUB_PATH, this.url.replace(/^http/, "ws")),
     );
@@ -801,7 +805,25 @@ export class WebDevice {
         device: { name: "chromium", platform: "web" },
       });
     });
-    await started.promise;
+    socket.addEventListener("close", () => {
+      started.reject(
+        new Error(
+          `the dev server at ${this.url} closed the browser's hub connection before starting it`,
+        ),
+      );
+    });
+    const timer = setTimeout(() => {
+      started.reject(
+        new Error(
+          `the dev server at ${this.url} didn't start the browser in ${limit / 1000} s`,
+        ),
+      );
+    }, limit);
+    try {
+      await started.promise;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async close(): Promise<void> {

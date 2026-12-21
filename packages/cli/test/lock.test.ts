@@ -64,3 +64,23 @@ it("takes over a lock whose build has exited", () => {
   expect(Date.now() - started).toBeLessThan(200);
   expect(readdirSync(directory)).toEqual([]);
 });
+
+it("gives up on a lock whose holder is still alive, naming the holder", () => {
+  const directory = scratch();
+  const holder = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+  const lock = path.join(directory, ".build-lock");
+  mkdirSync(lock);
+  writeFileSync(path.join(lock, "pid"), String(holder.pid));
+  const started = Date.now();
+  try {
+    expect(() => lockDirectory(directory, 600)).toThrow(
+      new RegExp(
+        String.raw`^${lock} is still held after 0\.6 s by pid ${holder.pid} \(.*setInterval`,
+      ),
+    );
+    expect(Date.now() - started).toBeGreaterThanOrEqual(600);
+    expect(readdirSync(directory)).toEqual([".build-lock"]);
+  } finally {
+    holder.kill();
+  }
+});

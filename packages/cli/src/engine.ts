@@ -96,3 +96,7 @@ export async function devEngine(directory: string): Promise<string> {
   devEngines.set(directory, built);
   return built;
 }
+
+export function useBuiltEngine(directory: string, stamp: string): void {
+  devEngines.set(directory, Promise.resolve(stamp));
+}

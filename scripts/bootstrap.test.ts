@@ -5,7 +5,6 @@ import process from "node:process";
 import { expect, it } from "vitest";
 
 const BOOTSTRAP = [
-  "heavy.ts",
   "binding.ts",
   "scheduler/shared.ts",
   "hermes.ts",

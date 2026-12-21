@@ -113,10 +113,7 @@ function buildCore(): void {
   );
   const missing = RUST_TARGETS.filter((target) => !installed.has(target));
   if (missing.length > 0) run("rustup", ["target", "add", ...missing]);
-  run("node", [
-    "scripts/heavy.ts",
-    "--mem=5000",
-    "cargo",
+  run("cargo", [
     "build",
     "-p",
     "nativium-core",

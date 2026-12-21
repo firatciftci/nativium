@@ -1,8 +1,8 @@
 import vm from "node:vm";
-import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { launch } from "@nativium/core/headless";
 import type { WptResult } from "./wasm-wpt.ts";
+import { sharedChromium } from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.ts";
 import { hasWpt, wptBundle, wptCases, wptDifferences } from "./wasm-wpt.ts";
 
@@ -10,7 +10,10 @@ const DIFFERENT_PRIVATE_FIELDS = new Set([
   "gc/exported-object.tentative.any.js",
 ]);
 const cases = hasWpt() ? wptCases() : ["(no checkout; run pnpm wasm:wpt)"];
-const browser = await chromium.connect(inject("chromium"));
+const browser = await sharedChromium({
+  args: inject("phone").args,
+  channel: "chromium",
+});
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 await page.route("http://localhost/", async (route) =>
   route.fulfill({

@@ -515,8 +515,11 @@ export async function stats(): Promise<unknown> {
   };
   const channel = a.createDataChannel("probe", { protocol: "p" });
   const transceiver = a.addTransceiver("audio");
-  const opened = new Promise<void>((resolve) => {
+  const opened = new Promise<void>((resolve, reject) => {
     channel.onopen = () => resolve();
+    a.onconnectionstatechange = () => {
+      if (a.connectionState === "failed") reject(new Error("ICE failed"));
+    };
   });
   const received = new Promise<void>((resolve) => {
     b.ondatachannel = (event) => {
@@ -642,9 +645,10 @@ export async function dtmf(): Promise<unknown> {
     sender?.toneBuffer,
   ];
   attempt(() => sender?.insertDTMF("1"));
-  const connected = new Promise<void>((resolve) => {
+  const connected = new Promise<void>((resolve, reject) => {
     a.onconnectionstatechange = () => {
       if (a.connectionState === "connected") resolve();
+      else if (a.connectionState === "failed") reject(new Error("ICE failed"));
     };
   });
   await a.setLocalDescription();

@@ -245,24 +245,15 @@ async function runPart(part: Part): Promise<void> {
   process.stdout.write(
     `fast: ${budget} MB for the ${part} part: ${note}, ${cargoJobs} Cargo jobs, vitest limit ${vitestLimit(plannedMs)} s, memory per worker from ${model === PARTS[part] ? "the seed" : "the scheduler's fit"}, ${model.base} MB + ${model.worker} MB a worker\n`,
   );
-  const child = spawn(
-    process.execPath,
-    [
-      "scripts/heavy.ts",
-      `--mem=${budget}`,
-      process.execPath,
-      "scripts/fast.ts",
-    ],
-    {
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        NATIVIUM_TEST_WORKERS: String(workers),
-        ...(plannedMs != null && { NATIVIUM_FAST_PLANNED_MS: plannedMs }),
-        CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? String(cargoJobs),
-      },
+  const child = spawn(process.execPath, ["scripts/fast.ts"], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      NATIVIUM_TEST_WORKERS: String(workers),
+      ...(plannedMs != null && { NATIVIUM_FAST_PLANNED_MS: plannedMs }),
+      CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? String(cargoJobs),
     },
-  );
+  });
   process.exitCode = await new Promise<number>((resolve) => {
     child.on("close", (code) => resolve(code ?? 1));
   });

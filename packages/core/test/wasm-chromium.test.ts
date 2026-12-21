@@ -1,15 +1,18 @@
 import { Buffer } from "node:buffer";
 import vm from "node:vm";
-import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { launch } from "@nativium/core/headless";
 import type { Scenario } from "./fixtures/wasm-probes.ts";
+import { sharedChromium } from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.ts";
 import { ATOMICS_MODULE } from "./fixtures/wasm-packages/atomics.ts";
 import { assemble, SCENARIOS } from "./fixtures/wasm-probes.ts";
 
 const modules = await assemble();
-const browser = await chromium.connect(inject("chromium"));
+const browser = await sharedChromium({
+  args: inject("phone").args,
+  channel: "chromium",
+});
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 await page.route("http://localhost/", async (route) =>
   route.fulfill({

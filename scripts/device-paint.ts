@@ -19,7 +19,8 @@ import {
   startDev,
   target,
 } from "./device.ts";
-import { simctl } from "./simctl.ts";
+import { isEveryProbeRight, measuredProbes } from "./paint-probes.ts";
+import { leased, simctl } from "./simctl.ts";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Bitmap = { data: Buffer; width: number; height: number };
@@ -52,10 +53,10 @@ const serial =
   process.env.ANDROID_SERIAL == null
     ? undefined
     : emulator(process.env.ANDROID_SERIAL);
-const udid = process.env.SN_SIMULATOR_UDID;
+const udid = leased(process.env.SN_SIMULATOR_UDID);
 if (serial == null && udid == null)
   throw new Error(
-    "run this under heavy.ts with --device so that ANDROID_SERIAL or SN_SIMULATOR_UDID names the device",
+    "run this through pnpm device so that ANDROID_SERIAL or SN_SIMULATOR_UDID names the device",
   );
 const platform = serial == null ? "ios" : "android";
 const CHROME = "com.android.chrome";
@@ -524,6 +525,10 @@ function wrongPixels(
   return wrong;
 }
 
+const TAGS = [...PROBES.matchAll(/<\w+ class="probe[^>]*>/g)].map(
+  ([tag]) => tag,
+);
+
 function compare(
   a: Bitmap,
   b: Bitmap,
@@ -534,38 +539,38 @@ function compare(
 ): Array<string> {
   const [ax, ay] = origin(a);
   const [bx, by] = origin(b);
-  const [marker, ...probes] = wanted;
-  const [gotMarker, ...gotProbes] = got;
   const device = (value: number): number =>
     Math.round(Math.round(value * dpr * 64) / 64) - 2;
-  const out: Array<string> = [];
-  for (const [index, rect] of probes.entries()) {
-    const other = gotProbes[index];
-    if (marker == null || gotMarker == null || other == null) continue;
-    const size: [number, number] = [
-      Math.round(rect.width * dpr) + 4,
-      Math.round(rect.height * dpr) + 4,
-    ];
-    const left = device(rect.x - marker.x);
-    const top = device(rect.y - marker.y);
-    const wrong = wrongPixels(
-      a,
-      b,
-      [ax + left, ay + top],
-      [bx + device(other.x - gotMarker.x), by + device(other.y - gotMarker.y)],
-      size,
-    );
-    const [, allowed, kind] = emulated.find(([at]) => at === index) ?? [
-      index,
-      0,
-      "",
-    ];
-    const excused = wrong <= allowed ? wrong : 0;
-    out.push(
-      `probe ${index}: ${wrong - excused} wrong of ${size[0] * size[1]} device pixels${excused > 0 ? ` (${excused} within the ${kind} tolerance)` : ""}`,
-    );
-  }
-  return out;
+  return measuredProbes(
+    TAGS,
+    wanted,
+    got,
+    (index, [marker, rect], [gotMarker, other]) => {
+      const size: [number, number] = [
+        Math.round(rect.width * dpr) + 4,
+        Math.round(rect.height * dpr) + 4,
+      ];
+      const left = device(rect.x - marker.x);
+      const top = device(rect.y - marker.y);
+      const wrong = wrongPixels(
+        a,
+        b,
+        [ax + left, ay + top],
+        [
+          bx + device(other.x - gotMarker.x),
+          by + device(other.y - gotMarker.y),
+        ],
+        size,
+      );
+      const [, allowed, kind] = emulated.find(([at]) => at === index) ?? [
+        index,
+        0,
+        "",
+      ];
+      const excused = wrong <= allowed ? wrong : 0;
+      return `probe ${index}: ${wrong - excused} wrong of ${size[0] * size[1]} device pixels${excused > 0 ? ` (${excused} within the ${kind} tolerance)` : ""}`;
+    },
+  );
 }
 
 const server = createServer((_request, response) => {
@@ -1060,9 +1065,24 @@ try {
   process.stdout.write(
     `::cue: ${cued[0]} text pixels in rgb(255 0 128) on ${cued[1]} background pixels in rgb(0 128 128), ${cued[2]} shadow pixels in rgb(20 90 40), and ${cued[3]} outline pixels in rgb(90 40 10)\n`,
   );
-  const planted = lines.find((line) => !/^probe \d+: 0 wrong/.test(line));
-  if (isControl && planted != null)
-    process.stdout.write(`control detected: ${planted}\n`);
+  const at = TAGS.findIndex((tag) => tag.includes('id="sn-color"'));
+  const planted = lines.find((line) => line.startsWith(`probe ${at}: `));
+  const [was = 0, now = 0] = [a, b].map(({ data }) => {
+    let count = 0;
+    for (let pixel = 0; pixel < data.length; pixel += 4)
+      if (
+        [200, 30, 60].every(
+          (value, part) => Math.abs((data[pixel + part] ?? 0) - value) <= 24,
+        )
+      )
+        count += 1;
+    return count;
+  });
+  const painted = now - was;
+  if (isControl && planted?.includes(": 0 wrong") === false && painted > 500)
+    process.stdout.write(
+      `control detected: ${planted}, with ${painted} more pixels in the planted color\n`,
+    );
   const isCued =
     cued[0] > 100 && cued[1] > 1000 && cued[2] > 100 && cued[3] > 300;
   if (
@@ -1075,7 +1095,7 @@ try {
     actual.toasted !== "the toast" ||
     (actual.promoted ?? 0) < (platform === "android" ? 2 : 0) ||
     (actual.returned ?? 0) < (platform === "android" ? 1 : 0) ||
-    lines.some((line) => !/^probe \d+: 0 wrong/.test(line))
+    !isEveryProbeRight(lines)
   )
     process.exitCode = 1;
 } finally {

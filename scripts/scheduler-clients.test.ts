@@ -1,6 +1,5 @@
 import os from "node:os";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import {
   CLIENT_TTL,
@@ -61,9 +60,9 @@ async function lapsedLink(
   const run = scheduler.run(["--", "sh", "-c", "echo started; sleep 60"]);
   await didHappen(() => run.output().includes("started\n"), 10_000);
   run.child.kill("SIGSTOP");
-  await delay(CLIENT_TTL + 1500);
+  await didHappen(() => scheduler.status().includes("job 1 done"), 60_000);
   run.child.kill("SIGCONT");
-  const exit = await within(run.done, 10_000);
+  const exit = await within(run.done, 60_000);
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: run.output() };

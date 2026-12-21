@@ -25,20 +25,6 @@
     "lsof": "finds the process listening on a port the test opened, and reads no file",
     "ps": "prints that process's command, and reads no file"
   },
-  "scripts/heavy.test.ts": {
-    "xcrun": "the fake xcrun the test writes, a shell script that reads and writes only the state and log files in the test's temporary HOME",
-    "adb": "the fake adb the test writes into a temporary SDK, a shell script that prints fixed lines",
-    "emulator": "the fake emulator the test writes into a temporary SDK, a shell script that prints a fixed name",
-    "runner": "the fake remote runner the test writes, a shell script that logs its arguments to the test's temporary folder",
-    "rsync": "the fake rsync the test writes, a shell script that logs its arguments to the test's temporary folder",
-    "ssh": "the fake ssh the test writes, a shell script that logs its arguments to the test's temporary folder",
-    "sh": "runs the command lines the test passes to heavy.ts, which echo and read only the files the test writes",
-    "echo": "the command heavy.ts runs for the test, and reads no file",
-    "true": "the command heavy.ts runs for the test, and reads no file",
-    "sleep": "holds a slot or a device for the test, and reads no file",
-    "lsof": "heavy.ts lists the processes that hold its locks, and reads no file",
-    "ps": "heavy.ts lists running processes to follow a holder's process tree, and reads no file"
-  },
   "scripts/test-store.test.ts": {
     "git": "builds the repositories the test writes in temporary folders",
     "rustc": "prints its version for the store's toolchain key, which the test only compares with itself within one run"

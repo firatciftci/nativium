@@ -12,6 +12,7 @@ import type { Op } from "#core/dev/protocol";
 import type { Dev } from "./device.ts";
 import type { TextStructure } from "./text-structure.ts";
 import { adbPath, emulator, prepareChrome, releaseChrome } from "./adb.ts";
+import { isEarlyStart } from "./device-plants.ts";
 import {
   isEventually,
   LAB_READY,
@@ -20,7 +21,7 @@ import {
   target,
 } from "./device.ts";
 import { expectations } from "./expectations.ts";
-import { simctl } from "./simctl.ts";
+import { leased, simctl } from "./simctl.ts";
 import { compareStructure, measureStructure } from "./text-structure.ts";
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -42,10 +43,10 @@ const serial =
   process.env.ANDROID_SERIAL == null
     ? undefined
     : emulator(process.env.ANDROID_SERIAL);
-const udid = process.env.SN_SIMULATOR_UDID;
+const udid = leased(process.env.SN_SIMULATOR_UDID);
 if (serial == null && udid == null)
   throw new Error(
-    "run this under heavy.ts with --device so that ANDROID_SERIAL or SN_SIMULATOR_UDID names the device",
+    "run this through pnpm device so that ANDROID_SERIAL or SN_SIMULATOR_UDID names the device",
   );
 const platform = serial == null ? "ios" : "android";
 const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "selection";
@@ -476,7 +477,8 @@ try {
   for (const [index, step] of STEPS.entries()) {
     const want = expected[index];
     const got = actual[index];
-    if (want == null || got == null) continue;
+    if (want == null || got == null)
+      throw new Error(`${step.name}: not captured`);
     const saved = path.join(tmpdir(), `device-selection-${platform}-${index}`);
     writeFileSync(`${saved}-expected.png`, want.png);
     writeFileSync(`${saved}-actual.png`, got.png);
@@ -498,9 +500,13 @@ try {
     ];
     const counted = known.judge(step.name, lines);
     failures += counted.length;
-    if (isControl && counted.length > 0)
+    if (
+      isControl &&
+      counted.includes("drift over 1px") &&
+      isEarlyStart(mine, theirs, 24)
+    )
       process.stdout.write(
-        `control detected: ${step.name}: ${counted[0] ?? ""}\n`,
+        `control detected: ${step.name}: the selection starts ${((theirs[0]?.x ?? 0) - (mine[0]?.x ?? 0)).toFixed(1)} px early and ends where it should\n`,
       );
     process.stdout.write(
       `${step.name}: ${lines.length === 0 ? "ok" : "DIFFERS"}; ${mine.length}/${theirs.length} rects, drift ${moved.toFixed(2)}px; ${result.wrong} wrong of ${result.total} highlight pixels; selected glyph ink ${ratio.toFixed(2)}x; ${text.length} text structure differences (${saved}-*.png)\n`,

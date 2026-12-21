@@ -1,16 +1,23 @@
 import type { Server } from "node:http";
-import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { devAppId } from "#cli/build";
 import { runXcode, xcodeCache } from "#cli/hosts";
 import { auditCases, twinCases as twinOnly } from "#twins/cases";
 import type { Snapshot } from "./a11y-snapshot.ts";
 import type { Dev } from "./device.ts";
+import type { Screen } from "./side-by-side.ts";
 import { jdk } from "./a11y-actions.ts";
 import {
   adb,
@@ -20,36 +27,42 @@ import {
   emulator,
   findNode,
   iosEntries,
+  isOwnWindow,
   openSafari,
   root,
   runningDevApp,
+  shownPage,
   simulator,
   SnapshotServer,
   startRunner,
   stopRunner,
+  treeDifferences,
 } from "./a11y-snapshot.ts";
 import { adbPath } from "./adb.ts";
+import { plantIn } from "./device-plants.ts";
 import { isEventually, LAB_READY, listen, startDev } from "./device.ts";
 import { expectations } from "./expectations.ts";
+import { InfraError } from "./infra.ts";
+import { sideBySide } from "./side-by-side.ts";
 import { simctl } from "./simctl.ts";
 
 type Side = "twin" | "browser" | "ours";
-type Screen = {
-  width: number;
-  height: number;
-  pixel: (x: number, y: number) => Array<number>;
-};
 
+const twinCases = { ...twinOnly, ...auditCases };
+const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "twins";
+const only = isControl ? ["navigation-bar"] : process.argv.slice(2);
+const unknown = only.filter((name) => twinCases[name] == null);
+if (unknown.length > 0)
+  throw new Error(
+    `twins has no case ${unknown.join(", ")}: use ${Object.keys(twinCases).join(", ")}`,
+  );
 const TWIN = "dev.nativium.twins";
 const LAB = path.join(root, "apps/lab");
-const twinCases = { ...twinOnly, ...auditCases };
 const SAFARI = "com.apple.mobilesafari";
 const CHROME = "com.android.chrome";
 const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
 const platform = process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
 const device = platform === "ios" ? simulator() : emulator();
-const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "twins";
-const only = isControl ? ["navigation-bar"] : process.argv.slice(2);
 const names = Object.keys(twinCases).filter(
   (name) => only.length === 0 || only.includes(name),
 );
@@ -57,6 +70,12 @@ const server = new SnapshotServer();
 let lab: Dev | undefined;
 const logs = path.join(tmpdir(), "nativium-ui-twins", device);
 mkdirSync(logs, { recursive: true });
+const kept = path.join(
+  homedir(),
+  ".cache/nativium/twins-failed",
+  `${device}-${Date.now()}`,
+);
+const loaded = new Set<string>();
 
 function say(line: string): void {
   process.stdout.write(`${line}\n`);
@@ -193,37 +212,6 @@ function differing(twin: Screen, ours: Screen): number {
   return count / total;
 }
 
-function sideBySide(twin: Screen, ours: Screen, file: string): void {
-  const width = twin.width + ours.width;
-  const height = Math.max(twin.height, ours.height);
-  const stride = Math.ceil((width * 3) / 4) * 4;
-  const bitmap = Buffer.alloc(54 + stride * height);
-  bitmap.write("BM", 0, "ascii");
-  bitmap.writeUInt32LE(bitmap.length, 2);
-  bitmap.writeUInt32LE(54, 10);
-  bitmap.writeUInt32LE(40, 14);
-  bitmap.writeInt32LE(width, 18);
-  bitmap.writeInt32LE(-height, 22);
-  bitmap.writeUInt16LE(1, 26);
-  bitmap.writeUInt16LE(24, 28);
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) {
-      const side = x < twin.width ? twin : ours;
-      const at = x < twin.width ? x : x - twin.width;
-      const [red = 255, green = 255, blue = 255] =
-        y < side.height ? side.pixel(at, y) : [];
-      bitmap.writeUInt8(blue, 54 + y * stride + x * 3);
-      bitmap.writeUInt8(green, 54 + y * stride + x * 3 + 1);
-      bitmap.writeUInt8(red, 54 + y * stride + x * 3 + 2);
-    }
-  writeFileSync(`${file}.bmp`, bitmap);
-  execFileSync(
-    "sips",
-    ["-s", "format", "png", `${file}.bmp`, "--out", `${file}.png`],
-    { stdio: "ignore" },
-  );
-}
-
 function content(side: Side, name: string, top: Snapshot): Snapshot | null {
   if (side === "browser")
     return findNode(
@@ -246,6 +234,40 @@ function bundleOf(side: Side): string {
   if (side === "twin") return TWIN;
   if (side === "browser") return SAFARI;
   return runningDevApp(device, LAB);
+}
+
+function isInFront(side: Side, name: string, front: string): boolean {
+  const owner =
+    side === "twin"
+      ? TWIN
+      : side === "browser"
+        ? CHROME
+        : devAppId(LAB, "android");
+  return isOwnWindow(
+    front,
+    owner,
+    side === "browser" ? twinCases[name]?.androidDialog : undefined,
+  );
+}
+
+function saveTree(key: string, top: Snapshot): void {
+  writeFileSync(
+    path.join(logs, `${key}.json`),
+    `${JSON.stringify(top, null, 1)}\n`,
+  );
+}
+
+function keepTrees(name: string): void {
+  mkdirSync(kept, { recursive: true });
+  for (const side of ["twin", "browser", "ours"])
+    for (const file of [
+      `${side}-${name}.json`,
+      `${side}-${name}.png`,
+      `${side}-${name}-failed.png`,
+    ])
+      if (existsSync(path.join(logs, file)))
+        copyFileSync(path.join(logs, file), path.join(kept, file));
+  say(`${name}: kept both trees and screenshots in ${kept}`);
 }
 
 async function tapAndroid(label: string): Promise<void> {
@@ -271,41 +293,76 @@ async function tapAndroid(label: string): Promise<void> {
   await delay(1500);
 }
 
+async function waitForPage(name: string): Promise<Snapshot> {
+  const key = `browser-${name}`;
+  const first = await server.snapshot(SAFARI, key);
+  saveTree(key, first);
+  const top = await shownPage(
+    name,
+    first,
+    (seen) => content("browser", name, seen),
+    async () => server.snapshot(SAFARI, key),
+    () => loaded.has(name),
+  );
+  if (top !== first)
+    say(`${name}: the browser listed the page late, and was waited for`);
+  return top;
+}
+
+async function iosTree(
+  side: Side,
+  name: string,
+  isTaps: boolean,
+): Promise<Snapshot> {
+  const { tap = "", until = "" } = twinCases[name] ?? {};
+  if (side === "browser") {
+    const top = await waitForPage(name);
+    if (!isTaps) return top;
+  }
+  return server.snapshot(
+    bundleOf(side),
+    `${side}-${name}`,
+    isTaps
+      ? {
+          op: "click",
+          find: tap,
+          until,
+          web: side === "browser",
+          anywhere: true,
+        }
+      : undefined,
+  );
+}
+
+async function androidTree(
+  side: Side,
+  name: string,
+  isTaps: boolean,
+): Promise<Snapshot> {
+  const { tap = "", androidTap = tap } = twinCases[name] ?? {};
+  if (isTaps) await tapAndroid(androidTap);
+  const top = await dump(
+    device,
+    (node, front) =>
+      isInFront(side, name, front) ? (content(side, name, node) ?? node) : null,
+    side === "browser" ? 10_000 : 0,
+  );
+  if (side === "browser" && !loaded.has(name))
+    throw new Error(`the browser never loaded the page ${name}`);
+  return top;
+}
+
 async function capture(
   side: Side,
   name: string,
 ): Promise<{ entries: Array<string>; screen: Screen }> {
-  const { tap, androidTap, until = "", open } = twinCases[name] ?? {};
+  const { tap, open } = twinCases[name] ?? {};
   const isTaps = tap != null && (side === "twin" || open == null);
   await delay(2500);
   const key = `${side}-${name}`;
-  let top: Snapshot;
-  if (platform === "ios") {
-    top = await server.snapshot(
-      bundleOf(side),
-      key,
-      isTaps
-        ? {
-            op: "click",
-            find: tap,
-            until,
-            web: side === "browser",
-            anywhere: true,
-          }
-        : undefined,
-    );
-  } else {
-    if (isTaps) await tapAndroid(androidTap ?? tap);
-    top = await dump(
-      device,
-      (node) => content(side, name, node) ?? node,
-      side === "browser" ? 10_000 : 0,
-    );
-  }
-  writeFileSync(
-    path.join(logs, `${key}.json`),
-    `${JSON.stringify(top, null, 1)}\n`,
-  );
+  const read = platform === "ios" ? iosTree : androidTree;
+  const top = await read(side, name, isTaps);
+  saveTree(key, top);
   const found = content(side, name, top) ?? content("ours", name, top) ?? top;
   const isWebArea =
     platform === "ios" && side === "browser" && found.label === name;
@@ -322,14 +379,16 @@ async function capture(
 function page(name: string): string {
   const found = twinCases[name];
   if (found == null) return "";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${name}</title></head><body>${found.html}<script>setTimeout(() => { ${found.setup ?? ""}; ${found.open ?? ""} }, 300)</script></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${name}</title></head><body>${found.html}<script>setTimeout(() => { ${found.setup ?? ""}; ${found.open ?? ""} }, 300); fetch("/loaded/${name}")</script></body></html>`;
 }
 
 async function servePages(): Promise<{ pages: Server; port: number }> {
   const pages = createServer((request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     response.setHeader("Cache-Control", "no-store");
-    response.end(page(decodeURIComponent((request.url ?? "/").slice(1))));
+    const name = decodeURIComponent((request.url ?? "/").slice(1));
+    if (name.startsWith("loaded/")) loaded.add(name.slice("loaded/".length));
+    response.end(page(name));
   });
   const port = await listen(pages, "127.0.0.1");
   if (platform === "android") {
@@ -397,7 +456,9 @@ async function leftOpen(
   const top =
     platform === "ios"
       ? await server.snapshot(bundleOf("ours"), `blank-${name}`)
-      : await dump(device, (node) => content("ours", name, node));
+      : await dump(device, (node, front) =>
+          isInFront("ours", name, front) ? content("ours", name, node) : null,
+        );
   const entries = (
     platform === "ios"
       ? iosEntries(top)
@@ -470,6 +531,8 @@ try {
       references.set(name, await capture(side, name));
     } catch (error) {
       screen(path.join(logs, `${side}-${name}-failed`));
+      keepTrees(name);
+      if (error instanceof InfraError) throw error;
       say(`${name}: the ${side} capture failed: ${String(error)}`);
       differences += 1;
     }
@@ -491,14 +554,18 @@ try {
     const insets = await drive(INSETS);
     differences += left.lines.length;
     for (const line of left.lines) say(`${name}: ${line}`);
-    const lines = diff(reference.entries, ours.entries);
+    const lines = treeDifferences(reference.entries, ours.entries);
     const counted = known.judge(name, lines);
     differences += counted.length;
-    const planted = lines.find((line) => line.includes("planted fault"));
+    if (counted.length > 0) keepTrees(name);
+    const planted = plantIn(counted, "planted fault");
     if (isControl && planted != null)
-      say(`control detected: ${name}: ${planted.trim()}`);
+      say(`control detected: ${name}: ${planted}`);
     const share = differing(reference.screen, ours.screen);
-    sideBySide(reference.screen, ours.screen, path.join(logs, name));
+    writeFileSync(
+      path.join(logs, `${name}.png`),
+      sideBySide(reference.screen, ours.screen),
+    );
     say(
       `${name} against the ${side}: ${lines.length === 0 ? "accessibility matches" : `${lines.length} accessibility differences`}, ${(share * 100).toFixed(1)}% of pixels differ, safe area ${insets.trim()}\n${[...lines, ...counted.filter((line) => !lines.includes(line))].map((line) => `  ${line}\n`).join("")}`,
     );
@@ -518,6 +585,6 @@ try {
 }
 for (const line of known.noted) say(line);
 say(
-  `${names.length} cases on ${platform}, ${differences} accessibility differences; side-by-side screenshots (reference left) and trees in ${logs}`,
+  `${names.length} cases on ${platform}, ${differences} accessibility differences; the pixel share is only printed, not checked; side-by-side screenshots (reference left) and trees in ${logs}`,
 );
 process.exitCode = differences > 0 ? 1 : 0;

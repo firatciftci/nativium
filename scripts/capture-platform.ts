@@ -7,6 +7,7 @@ import process from "node:process";
 import { chromium, webkit } from "playwright-core";
 import { platformProbes } from "#oracle/platform-probes";
 import { adbPath, devices, emulator } from "./adb.ts";
+import { leased } from "./simctl.ts";
 
 type Capture = {
   browser: string;
@@ -490,6 +491,7 @@ function simulator(): { udid: string; runtime: string } | null {
     throw new Error(
       "more than one simulator is booted, so set SN_SIMULATOR_UDID",
     );
+  leased(booted[0]?.udid);
   return booted[0] ?? null;
 }
 

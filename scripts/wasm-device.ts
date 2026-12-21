@@ -2,7 +2,6 @@ import type { Page } from "playwright-core";
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import {
-  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -23,16 +22,14 @@ import {
   webPage,
 } from "#core-test/fixtures/wasm-packages/web";
 import { assemble, SCENARIOS } from "#core-test/fixtures/wasm-probes";
-import {
-  hasWpt,
-  wptBundle,
-  wptCases,
-  wptDifferences,
-} from "#core-test/wasm-wpt";
+import { wptBundle, wptDifferences } from "#core-test/wasm-wpt";
 import type { Dev } from "./device.ts";
 import { adb as runAdb } from "./adb.ts";
+import { isWrapped } from "./device-plants.ts";
 import { isEventually, listen, startDev, target } from "./device.ts";
+import { buildRelease } from "./release-build.ts";
 import { simctl } from "./simctl.ts";
+import { judgeWasmFiles, wasmFiles } from "./wasm-files.ts";
 
 const { platform, name: device, udid = "", serial = "" } = target();
 const root = path.resolve(import.meta.dirname, "..");
@@ -113,7 +110,7 @@ async function connect(dev: Dev, isIsolated: boolean): Promise<void> {
     );
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "chromium" });
 
 async function pass(app: string, isIsolated: boolean): Promise<number> {
   let failures = 0;
@@ -162,11 +159,7 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
 }
 
 async function wpt(dev: Dev, page: Page): Promise<number> {
-  if (!hasWpt()) {
-    say("wpt skipped: run node scripts/wpt.ts first to fetch the test suite");
-    return 0;
-  }
-  const cases = wptCases();
+  const cases = wasmFiles();
   const mismatches: Array<string> = [];
   for (const name of cases) {
     const bundle = wptBundle(name);
@@ -183,9 +176,9 @@ async function wpt(dev: Dev, page: Page): Promise<number> {
     if (differences.length > 0)
       mismatches.push(`${name}: ${differences.slice(0, 3).join("; ")}`);
   }
-  say(`wpt ${cases.length - mismatches.length}/${cases.length} match Chromium`);
-  for (const line of mismatches) say(`  ${line}`);
-  return mismatches.length;
+  const { failures, lines } = judgeWasmFiles(cases, mismatches);
+  for (const line of lines) say(line);
+  return failures;
 }
 
 async function packages(label: string, dev: Dev): Promise<number> {
@@ -222,14 +215,19 @@ async function packages(label: string, dev: Dev): Promise<number> {
         continue;
       }
       failures += 1;
-      if (isControl && label === "" && name === planted)
+      if (
+        isControl &&
+        label === "" &&
+        name === planted &&
+        isWrapped(actual, expected)
+      )
         say(`control detected: ${name}'s export returned a wrong value`);
       say(`${label}${name} FAILED (${took})`);
       say(`  expected ${JSON.stringify(expected)}`);
       say(`  actual   ${JSON.stringify(actual)}`);
     }
     say(
-      `${label}bench ${JSON.stringify(await drive(dev, settled("globalThis.wasmBench()")))}`,
+      `${label}benchmark, printed and not checked: ${JSON.stringify(await drive(dev, settled("globalThis.wasmBench()")))}`,
     );
   } finally {
     await dev.close();
@@ -238,14 +236,19 @@ async function packages(label: string, dev: Dev): Promise<number> {
   return failures;
 }
 
-function releaseApp(): string {
+async function releaseApp(): Promise<string> {
   const dist = path.join(FIXTURE, "dist/ios");
-  if (!existsSync(dist))
-    execFileSync(
-      process.execPath,
-      [CLI, "build", "ios", "--simulator", "--driver"],
-      { cwd: FIXTURE, stdio: "inherit" },
-    );
+  await buildRelease(
+    dist,
+    () => {
+      execFileSync(
+        process.execPath,
+        [CLI, "build", "ios", "--simulator", "--driver"],
+        { cwd: FIXTURE, stdio: "inherit" },
+      );
+    },
+    say,
+  );
   const entries = readdirSync(dist, { recursive: true, withFileTypes: true });
   const app = entries.find((entry) => entry.name.endsWith(".app"));
   if (app == null) throw new Error(`no .app in ${dist}`);
@@ -253,7 +256,7 @@ function releaseApp(): string {
 }
 
 async function release(): Promise<number> {
-  const bundle = releaseApp();
+  const bundle = await releaseApp();
   const id = execFileSync(
     "plutil",
     ["-extract", "CFBundleIdentifier", "raw", path.join(bundle, "Info.plist")],
@@ -286,11 +289,16 @@ function adb(...args: Array<string>): string {
 
 async function releaseAndroid(): Promise<number> {
   const dist = path.join(FIXTURE, "dist/android");
-  if (!existsSync(dist))
-    execFileSync(process.execPath, [CLI, "build", "android", "--driver"], {
-      cwd: FIXTURE,
-      stdio: "inherit",
-    });
+  await buildRelease(
+    dist,
+    () => {
+      execFileSync(process.execPath, [CLI, "build", "android", "--driver"], {
+        cwd: FIXTURE,
+        stdio: "inherit",
+      });
+    },
+    say,
+  );
   const apk = readdirSync(dist).find((name) => name.endsWith(".apk"));
   if (apk == null) throw new Error(`no .apk in ${dist}`);
   const gradle = readFileSync(
@@ -372,7 +380,7 @@ async function webBench(
 async function safari(): Promise<void> {
   try {
     say(
-      `safari bench ${await webBench((url) => simctl(["openurl", udid, url]))}`,
+      `Safari benchmark, printed and not checked: ${await webBench((url) => simctl(["openurl", udid, url]))}`,
     );
   } finally {
     try {
@@ -406,7 +414,7 @@ async function chrome(): Promise<void> {
         chrome,
       );
     };
-    say(`chrome bench ${await webBench(open)}`);
+    say(`Chrome benchmark, printed and not checked: ${await webBench(open)}`);
   } finally {
     adb("shell", "am", "force-stop", chrome);
     adb("shell", "am", "clear-debug-app");

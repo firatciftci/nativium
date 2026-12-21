@@ -32,6 +32,7 @@ import {
   launches,
   nativeDevices,
   PLATFORMS,
+  startActivity,
   targets,
 } from "./devices.ts";
 import { doctor, report, system } from "./doctor.ts";
@@ -271,22 +272,13 @@ async function launchAndroid(
     async (app) => run("adb", ["-s", serial, "install", "-r", app]),
   );
   await run("adb", ["-s", serial, "reverse", `tcp:${port}`, `tcp:${port}`]);
-  await run("adb", [
-    "-s",
-    serial,
-    "shell",
-    "am",
-    "start",
-    "-S",
-    "-n",
-    `${shell.id}/${DEV_ACTIVITY}`,
-    "--es",
-    "nativiumServer",
-    url,
-    "--es",
-    "nativiumDevice",
-    device.name,
-  ]);
+  await run(
+    "adb",
+    startActivity(serial, `${shell.id}/${DEV_ACTIVITY}`, {
+      nativiumServer: url,
+      nativiumDevice: device.name,
+    }),
+  );
 }
 
 function platformsOf(names: Array<string>): Set<Platform> {

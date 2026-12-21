@@ -4,20 +4,22 @@ import { fileURLToPath } from "node:url";
 
 type Platform = "ios" | "android";
 
+type Typing = { typed: Array<string>; elements: Array<string> };
+
 export type Expectation = {
   item: string;
   bug: string;
   differences?: Array<string>;
-  unstable?: {
-    rate: string;
-    seen: string;
-    typed: Array<string>;
-    elements: Array<string>;
-  };
+  failing?: { rate: string; seen: string; symptoms: Array<string> };
+  unstable?: { rate: string; seen: string } & (
+    | Typing
+    | { symptoms: Array<string> }
+  );
 };
 
 export type Expectations = {
   items: Array<string>;
+  symptoms: Record<string, string>;
   suites: Record<
     string,
     Partial<Record<Platform, Record<string, Expectation>>>
@@ -34,6 +36,32 @@ export function allExpectations(text?: string): Expectations {
   ) as Expectations;
 }
 
+export function expectedOf(
+  { suites, symptoms }: Expectations,
+  suite: string,
+  platform: Platform,
+): unknown {
+  const entries = suites[suite]?.[platform] ?? {};
+  const named = Object.values(entries).flatMap(({ failing, unstable }) => [
+    ...(failing?.symptoms ?? []),
+    ...(unstable != null && "symptoms" in unstable ? unstable.symptoms : []),
+  ]);
+  return [
+    entries,
+    [...new Set(named)]
+      .toSorted((a, b) => a.localeCompare(b))
+      .map((name) => [name, symptoms[name]]),
+  ];
+}
+
+type Unstable = NonNullable<Expectation["unstable"]>;
+
+function tolerated(unstable: Unstable): string {
+  if ("symptoms" in unstable)
+    return `failures by ${unstable.symptoms.join(" or ")}`;
+  return `${unstable.typed.map((text) => `"${text}"`).join(" or ")} losing characters in ${unstable.elements.join(", ")}`;
+}
+
 export function unstableEntries(all: Expectations): Array<string> {
   const lines: Array<string> = [];
   for (const [suite, platforms] of Object.entries(all.suites))
@@ -41,9 +69,31 @@ export function unstableEntries(all: Expectations): Array<string> {
       for (const [unit, { item, bug, unstable }] of Object.entries(units))
         if (unstable != null)
           lines.push(
-            `${suite} unstable on ${platform}: ${unit === "*" ? "every unit" : unit} (${item}: ${bug}; seen in ${unstable.rate} on ${unstable.seen}); tolerated only: ${unstable.typed.map((text) => `"${text}"`).join(" or ")} losing characters in ${unstable.elements.join(", ")}`,
+            `${suite} unstable on ${platform}: ${unit === "*" ? "every unit" : unit} (${item}: ${bug}; seen in ${unstable.rate} on ${unstable.seen}); tolerated only: ${tolerated(unstable)}`,
           );
   return lines;
+}
+
+export function unstableRate(
+  suite: string,
+  platform: Platform,
+  unit: string,
+  all = allExpectations(),
+): number | null {
+  const rate = all.suites[suite]?.[platform]?.[unit]?.unstable?.rate ?? "";
+  const match = /^(\d+) of (\d+)/.exec(rate);
+  return match == null ? null : Number(match[1]) / Number(match[2]);
+}
+
+const SIGHTING = /^(.+): unstable entry (seen|absent) \(/;
+
+export function unstableSightings(output: string): Record<string, boolean> {
+  const sightings: Record<string, boolean> = {};
+  for (const line of output.split("\n")) {
+    const match = SIGHTING.exec(line);
+    if (match?.[1] != null) sightings[match[1]] = match[2] === "seen";
+  }
+  return sightings;
 }
 
 function isLossy(text: string, typed: string): boolean {
@@ -73,7 +123,7 @@ function typedIn(line: string, elements: Array<string>): Typed | null {
 
 function typingLosses(
   lines: Array<string>,
-  { typed, elements }: NonNullable<Expectation["unstable"]>,
+  { typed, elements }: Typing,
 ): Set<string> {
   const found = new Map(lines.map((line) => [line, typedIn(line, elements)]));
   const losses = new Set<string>();
@@ -94,34 +144,74 @@ function typingLosses(
   return losses;
 }
 
-export function judge(
+type Judged = { counted: Array<string>; note: string };
+
+function outsideSymptoms(
   lines: Array<string>,
-  expectation: Expectation | undefined,
-): { counted: Array<string>; note: string } {
-  if (expectation == null) return { counted: lines, note: "" };
-  const about = `${expectation.item}: ${expectation.bug}`;
-  const { unstable } = expectation;
-  if (unstable != null) {
-    const losses = typingLosses(lines, unstable);
-    const counted = lines.filter((line) => !losses.has(line));
+  names: Array<string>,
+  symptoms: Record<string, string>,
+): Array<string> {
+  const patterns = names.map((name) => new RegExp(symptoms[name] ?? "(?!)"));
+  return lines.filter((line) =>
+    patterns.every((pattern) => !pattern.test(line)),
+  );
+}
+
+function judgeUnstable(
+  lines: Array<string>,
+  unstable: Unstable,
+  about: string,
+  symptoms: Record<string, string>,
+): Judged {
+  if ("symptoms" in unstable) {
+    const counted = outsideSymptoms(lines, unstable.symptoms, symptoms);
     return {
       counted,
       note:
-        lines.length === 0
-          ? ""
-          : counted.length === 0
-            ? `unstable, only typed characters lost (${about})`
-            : `differs outside its unstable entry (${about})`,
+        counted.length > 0
+          ? `differs outside its unstable entry (${about})`
+          : `unstable entry ${lines.length > 0 ? "seen" : "absent"} (${about})`,
     };
   }
+  const losses = typingLosses(lines, unstable);
+  const counted = lines.filter((line) => !losses.has(line));
+  return {
+    counted,
+    note:
+      lines.length === 0
+        ? ""
+        : counted.length === 0
+          ? `unstable, only typed characters lost (${about})`
+          : `differs outside its unstable entry (${about})`,
+  };
+}
+
+export function judge(
+  lines: Array<string>,
+  expectation: Expectation | undefined,
+  symptoms: Record<string, string> = {},
+): Judged {
+  if (expectation == null) return { counted: lines, note: "" };
+  const about = `${expectation.item}: ${expectation.bug}`;
+  const { failing, unstable } = expectation;
+  if (unstable != null) return judgeUnstable(lines, unstable, about, symptoms);
   if (lines.length === 0)
     return {
       counted: [`unexpected pass: delete this entry in ${EXPECTATIONS}`],
       note: "",
     };
-  if (JSON.stringify(lines) === JSON.stringify(expectation.differences ?? []))
-    return { counted: [], note: `expected failure (${about})` };
-  return { counted: lines, note: `differs from its expectation (${about})` };
+  const isExact =
+    JSON.stringify(lines) === JSON.stringify(expectation.differences ?? []);
+  const counted =
+    failing != null
+      ? outsideSymptoms(lines, failing.symptoms, symptoms)
+      : isExact
+        ? []
+        : lines;
+  return {
+    counted,
+    note: `${counted.length > 0 ? "differs from its expectation" : "expected failure"} (${about})`,
+  };
 }
 
 export function expectations(
@@ -131,14 +221,52 @@ export function expectations(
   judge: (unit: string, lines: Array<string>) => Array<string>;
   noted: Array<string>;
 } {
-  const units = allExpectations().suites[suite]?.[platform] ?? {};
+  const all = allExpectations();
+  const units = all.suites[suite]?.[platform] ?? {};
   const noted: Array<string> = [];
   return {
     noted,
     judge: (unit, lines) => {
-      const { counted, note } = judge(lines, units[unit] ?? units["*"]);
+      const { counted, note } = judge(
+        lines,
+        units[unit] ?? units["*"],
+        all.symptoms,
+      );
       if (note !== "") noted.push(`${unit}: ${note}`);
       return counted;
     },
   };
+}
+
+export function isNotRun(line: string): boolean {
+  return /^(?: {2})?step \d+ of \d+ not run: /.test(line);
+}
+
+export function notRunLine(unit: string, steps: number): string {
+  return `steps not run: ${steps} in ${unit}`;
+}
+
+export function stepsNotRun(output: string): Record<string, number> {
+  const found: Record<string, number> = {};
+  for (const [, steps, unit = ""] of output.matchAll(
+    /^steps not run: (\d+) in (.+)$/gm,
+  ))
+    found[unit] = (found[unit] ?? 0) + Number(steps);
+  return found;
+}
+
+export function failedChecks(
+  unit: string,
+  lines: Array<string>,
+): Array<string> {
+  const failed = lines
+    .filter(
+      (line) =>
+        /^ {2}\S.*: wanted .*, got /.test(line) ||
+        /^ {2}step \d+ of \d+ failed$/.test(line) ||
+        isNotRun(line) ||
+        /^\S.* FAILED(?: \(uiWaits \d+\))?$/.test(line),
+    )
+    .map((line) => line.trim().replace(/ \(uiWaits \d+\)$/, ""));
+  return failed.length > 0 ? failed : [`${unit} FAILED`];
 }

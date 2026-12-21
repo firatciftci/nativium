@@ -28,7 +28,7 @@ import { buildIos } from "#cli/ios";
 import { nativeApi } from "#vite/integration";
 import { notePackage, ownerOf, pinPackages } from "#vite/pinned";
 import { adbPath, emulator, adb as guardedAdb } from "./adb.ts";
-import { simctl } from "./simctl.ts";
+import { leased, simctl } from "./simctl.ts";
 
 type Platform = "ios" | "android";
 type Route = { href: string; total: number; longest: number };
@@ -244,7 +244,7 @@ function androidSerial(): string {
 }
 
 const device =
-  platform === "android" ? androidSerial() : (simulator ?? iphone());
+  platform === "android" ? androidSerial() : leased(simulator ?? iphone());
 const isPhone = platform === "ios" && simulator == null;
 const adb = (...args: Array<string>): string =>
   guardedAdb(device, args, { cwd: repo, stdio: ["ignore", "pipe", "inherit"] });
