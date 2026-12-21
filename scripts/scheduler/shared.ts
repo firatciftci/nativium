@@ -75,6 +75,24 @@ export function digestOf(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+export function refuseLiveLedger(state: string): void {
+  const marker = [
+    "NATIVIUM_SCHEDULER_TEST_RUN",
+    "NATIVIUM_TEST_RUN",
+    "VITEST",
+  ].find((name) => process.env[name] != null);
+  if (marker == null || isPlanted("live-ledger-in-tests")) return;
+  const target = path.resolve(state);
+  const live = [
+    path.join(os.userInfo().homedir, ".cache", "nativium", "scheduler"),
+    process.env.NATIVIUM_TEST_LIVE_LEDGER,
+  ];
+  if (live.some((dir) => dir != null && path.resolve(dir) === target))
+    throw new Error(
+      `a test process (${marker} is set) never opens the deployed scheduler's ledger in ${target}; a test runs its own coordinator on a state folder under its temporary folder`,
+    );
+}
+
 export function settings(): { url: string; token: string } {
   const { NATIVIUM_SCHEDULER_URL: url, NATIVIUM_SCHEDULER_TOKEN: token } =
     process.env;

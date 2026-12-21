@@ -91,11 +91,25 @@ function jobOf(
   return row as { state: string; worker: string | null } | undefined;
 }
 
-async function handedToDeadWorker(
+function seenOf(root: string): number {
+  const db = new DatabaseSync(path.join(root, "state", "ledger.db"));
+  const row = db.prepare("SELECT seen FROM workers WHERE name = 'w1'").get() as
+    | { seen: number }
+    | undefined;
+  db.close();
+  return row?.seen ?? 0;
+}
+
+async function queuedBesideDeadWorker(
   plant: string,
-): Promise<{ state: string; worker: string | null } | undefined> {
-  const scheduler = await cluster(plant, { scale: 1 });
+): Promise<{
+  job: () => { state: string; worker: string | null } | undefined;
+  stop: () => void;
+}> {
+  const scheduler = await cluster(plant, { scale: 10 });
   const worker = await scheduler.worker("w1");
+  const registered = seenOf(scheduler.root);
+  await didHappen(() => seenOf(scheduler.root) > registered, 10_000);
   worker.kill("SIGKILL");
   await within(
     new Promise((resolve) => {
@@ -104,12 +118,25 @@ async function handedToDeadWorker(
     5000,
   );
   const run = scheduler.run(["--wait", "30", "--", "true"]);
-  await didHappen(() => jobOf(scheduler.root) != null, 5000);
-  await delay(1000);
-  const job = jobOf(scheduler.root);
-  run.child.kill("SIGKILL");
-  scheduler.stop();
-  return job;
+  await didHappen(() => jobOf(scheduler.root) != null, 30_000);
+  const db = new DatabaseSync(path.join(scheduler.root, "state", "ledger.db"));
+  const { seen, submitted } = db
+    .prepare(
+      "SELECT (SELECT seen FROM workers WHERE name = 'w1') AS seen, submitted FROM jobs WHERE id = 1",
+    )
+    .get() as { seen: number; submitted: number };
+  db.close();
+  if (submitted >= seen + 100_000)
+    throw new Error(
+      `poll expired before submission: the job came ${submitted - seen} ms after the dead worker's last poll, past its 100 s heartbeat at scale 10`,
+    );
+  return {
+    job: () => jobOf(scheduler.root),
+    stop: () => {
+      run.child.kill("SIGKILL");
+      scheduler.stop();
+    },
+  };
 }
 
 describe("the scheduler", () => {
@@ -133,12 +160,16 @@ describe("the scheduler", () => {
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
-      handedToDeadWorker(""),
-      handedToDeadWorker("dispatch-to-closed-poll"),
+      queuedBesideDeadWorker(""),
+      queuedBesideDeadWorker("dispatch-to-closed-poll"),
     ]);
-    expect(kept).toEqual({ state: "queued", worker: null });
-    expect(planted?.worker).toBe("w1");
-  }, 60_000);
+    await didHappen(() => planted.job()?.worker != null, 30_000);
+    const [keptJob, plantedJob] = [kept.job(), planted.job()];
+    kept.stop();
+    planted.stop();
+    expect(keptJob).toEqual({ state: "queued", worker: null });
+    expect(plantedJob?.worker).toBe("w1");
+  }, 90_000);
 
   it("stops a job once its worker has lost the coordinator for longer than the job's client waits, and the control without that bound leaves it running", async ({
     expect,

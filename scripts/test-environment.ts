@@ -23,6 +23,7 @@ export function restrictEnvironment(root: string): void {
   for (const name of Object.keys(process.env))
     if (!declared.includes(name) && !isMatched(passed, name))
       Reflect.deleteProperty(process.env, name);
+  process.env.NATIVIUM_TEST_RUN = "1";
 }
 
 export function declaredLines(root: string): Array<[string, string]> {

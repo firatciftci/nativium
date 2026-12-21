@@ -13,6 +13,7 @@ import {
   CANCELED,
   isPlanted,
   LIMIT_GRACE,
+  refuseLiveLedger,
   scale,
   seconds,
   WORKER_TTL,
@@ -266,6 +267,7 @@ export class Ledger {
   splitFlag: string | null = null;
 
   constructor(state: string) {
+    refuseLiveLedger(state);
     mkdirSync(state, { recursive: true });
     this.idsFile = path.join(state, "job-ids");
     this.db = new DatabaseSync(path.join(state, "ledger.db"));

@@ -521,6 +521,41 @@ function testSettings(plant: string): string {
   return result.stdout.trim();
 }
 
+function liveLedgerOpens(plant: string, marker: string): string {
+  const live = mkdtempSync(path.join(os.tmpdir(), "scheduler-live-"));
+  const opened: Array<string> = [];
+  for (const call of [
+    `const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))}); new Ledger(process.env.NATIVIUM_TEST_LIVE_LEDGER).db.close();`,
+    `const { backupLedger } = await import(${JSON.stringify(path.join(here, "install.ts"))}); backupLedger(process.env.NATIVIUM_TEST_LIVE_LEDGER);`,
+    `const { restoreLedger } = await import(${JSON.stringify(path.join(here, "install.ts"))}); restoreLedger(process.env.NATIVIUM_TEST_LIVE_LEDGER);`,
+    `const { refuseLiveLedger } = await import(${JSON.stringify(path.join(here, "shared.ts"))}); refuseLiveLedger(${JSON.stringify(path.join(os.userInfo().homedir, ".cache", "nativium", "scheduler"))});`,
+  ]) {
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", call],
+      {
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: process.env.HOME ?? "",
+          NATIVIUM_TEST_LIVE_LEDGER: live,
+          NATIVIUM_SCHEDULER_PLANT: plant,
+          ...(marker !== "" && { [marker]: "1" }),
+        },
+      },
+    );
+    opened.push(
+      result.status === 0
+        ? "allowed"
+        : result.stderr.includes("never opens the deployed scheduler's ledger")
+          ? "refused"
+          : result.stderr.slice(0, 300),
+    );
+  }
+  rmSync(live, { recursive: true, force: true });
+  return opened.join(" ");
+}
+
 async function selfDeploy(plant: string): Promise<string> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
@@ -677,6 +712,23 @@ describe("the scheduler", () => {
   }) => {
     expect(testSettings("")).toBe("refused");
     expect(testSettings("test-reads-settings")).toBe("http://deployed.invalid");
+  });
+
+  it("refuses the deployed scheduler's ledger to a ledger, a backup, and a restore in any test process, whichever of VITEST, the test runner's NATIVIUM_TEST_RUN, or a fixture's NATIVIUM_SCHEDULER_TEST_RUN marks it, still refusing the passwd home's ~/.cache/nativium/scheduler while NATIVIUM_TEST_LIVE_LEDGER names another folder, allows it outside a test, and the control allows it in a test", ({
+    expect,
+  }) => {
+    for (const marker of [
+      "VITEST",
+      "NATIVIUM_TEST_RUN",
+      "NATIVIUM_SCHEDULER_TEST_RUN",
+    ])
+      expect(liveLedgerOpens("", marker), marker).toBe(
+        "refused refused refused refused",
+      );
+    expect(liveLedgerOpens("", "")).toBe("allowed allowed allowed allowed");
+    expect(liveLedgerOpens("live-ledger-in-tests", "VITEST")).toBe(
+      "allowed allowed allowed allowed",
+    );
   });
 
   it("lets a deploy run from inside a gate job without waiting on that job, and the control waits on itself", async ({

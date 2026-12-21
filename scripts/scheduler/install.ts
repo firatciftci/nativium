@@ -23,6 +23,7 @@ import {
   ioTimeout,
   isPlanted,
   LIMIT_GRACE,
+  refuseLiveLedger,
   retried,
   seconds,
   SETTINGS,
@@ -297,6 +298,7 @@ const STATE = path.join(home, ".cache", "nativium", "scheduler");
 const CANARY_WAIT = seconds(300);
 
 export function backupLedger(state: string): void {
+  refuseLiveLedger(state);
   const file = path.join(state, "ledger.db");
   if (!existsSync(file)) return;
   rmSync(`${file}.before-deploy`, { force: true });
@@ -388,6 +390,7 @@ function carryOver(file: string, current: string): void {
 }
 
 export function restoreLedger(state: string): void {
+  refuseLiveLedger(state);
   const file = path.join(state, "ledger.db");
   const backup = `${file}.before-deploy`;
   if (!existsSync(backup)) return;
