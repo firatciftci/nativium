@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { describe, it } from "vitest";
@@ -125,17 +126,29 @@ async function survivesCoordinatorDowntime(
 async function survivesCoordinatorPause(
   plant: string,
   isStopped = true,
+  isBroken = false,
 ): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
+  const release = path.join(scheduler.root, "release");
   const run = scheduler.run([
     "--",
     "sh",
     "-c",
-    `echo started; sleep ${TTL / 1000 + 3}; echo finished`,
+    `echo started; sleep ${TTL / 1000 + 3}; ${isBroken ? `until [ -e ${release} ]; do sleep 0.1; done; ` : ""}echo finished`,
   ]);
+  let isDone = false;
+  void run.done.then(() => {
+    isDone = true;
+  });
   await didHappen(() => run.output().includes("started\n"));
   if (isStopped) await scheduler.pause(TTL + 1000);
+  if (isBroken)
+    await didHappen(
+      () => isDone || run.output().split("started\n").length > 2,
+      60_000,
+    );
+  writeFileSync(release, "");
   const exit = await run.done;
   run.child.kill("SIGKILL");
   scheduler.stop();
@@ -193,9 +206,9 @@ describe("the scheduler", () => {
   }) => {
     const [kept, planted, inTick, inTickJudged] = await Promise.all([
       survivesCoordinatorPause(""),
-      survivesCoordinatorPause("no-pause-grace"),
+      survivesCoordinatorPause("no-pause-grace", true, true),
       survivesCoordinatorPause("pause-in-tick", false),
-      survivesCoordinatorPause("pause-in-tick,no-tick-gap", false),
+      survivesCoordinatorPause("pause-in-tick,no-tick-gap", false, true),
     ]);
     const lapsed =
       /the worker's lease expired|its client's link to the coordinator was lost/;
