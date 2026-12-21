@@ -52,6 +52,14 @@ export function partOf(label: string): string {
   return label.startsWith("compile-hosts") ? "hosts" : label;
 }
 
+export function fitFor(
+  { fits, gateFits }: Pick<Worker, "fits" | "gateFits">,
+  { class: klass, label }: Pick<Job, "class" | "label">,
+): Fit | undefined {
+  const part = partOf(label);
+  return klass === "gate" ? (gateFits?.[part] ?? fits[part]) : fits[part];
+}
+
 export const BATCH = "gate batch";
 
 export type Preemptions = {
@@ -158,6 +166,7 @@ export type Worker = {
   fastKeep: number;
   fastIdle: boolean;
   fits: Record<string, Fit>;
+  gateFits?: Record<string, Fit>;
   gateSlots: number;
   reserve: number;
   reserveSource: string;
@@ -169,7 +178,12 @@ export type Worker = {
   diskSource: string;
 };
 
-type Point = { id: number; workers: number; peak: number };
+type Point = {
+  id: number;
+  workers: number;
+  peak: number;
+  files?: number | null;
+};
 
 type Fit = {
   base: number;
@@ -180,6 +194,7 @@ type Fit = {
   killed: Point | null;
   tail: number;
   tailJob: number | null;
+  bands?: { coldFiles: number; warmTail: number };
 };
 
 export const EXCLUSIVE: Record<string, string> = {
@@ -580,24 +595,37 @@ export class Ledger {
       : Math.max(...rows.map(({ took }) => Number(took)));
   }
 
-  fastKeep(name: string, fits: Record<string, Fit>): number {
-    const labels = this.db
+  fastKeep(
+    name: string,
+    worker: Pick<Worker, "capacity" | "reserve" | "fits" | "gateFits">,
+  ): number {
+    const latest = this.db
       .prepare(
-        "SELECT DISTINCT json_extract(spec, '$.label') AS label FROM (SELECT spec FROM jobs WHERE worker = ? AND state = 'done' AND peak > 0 AND used IS NOT NULL AND json_extract(spec, '$.class') = 'fast' ORDER BY id DESC LIMIT 200)",
+        "SELECT * FROM jobs WHERE id IN (SELECT MAX(id) FROM (SELECT id, spec FROM jobs WHERE worker = ? AND state = 'done' AND peak > 0 AND used IS NOT NULL AND json_extract(spec, '$.class') = 'fast' ORDER BY id DESC LIMIT 200) GROUP BY json_extract(spec, '$.label'))",
       )
-      .all(name) as Array<{ label: string }>;
+      .all(name)
+      .map((row) => toJob(row as Row));
     let keep = 0;
-    for (const { label } of labels) {
-      const measured = this.measured("fast", label, name) ?? 0;
-      const fit = fits[partOf(label)];
-      const plan = this.planOf(label);
+    for (const last of latest) {
+      const measured = this.measured("fast", last.label, name) ?? 0;
+      const fit = fitFor(worker, last);
+      const plan = this.planOf(last.label);
+      const next: Job = {
+        ...last,
+        state: "queued",
+        granted: null,
+        plan,
+        memory: this.measured("fast", last.label) ?? last.memory,
+      };
       const floor =
         fit == null ||
         plan == null ||
         plan.length === 0 ||
         isPlanted("kept-estimate")
           ? measured
-          : kneeFloor(fit, plan, fit.widest, need(fit, fit.widest), 1.25);
+          : isPlanted("kept-at-widest")
+            ? kneeFloor(fit, plan, fit.widest, need(fit, fit.widest), 1.25)
+            : (fastFloor(next, worker) ?? measured);
       keep = Math.max(keep, floor);
     }
     return keep;
@@ -832,7 +860,7 @@ export class Ledger {
   } {
     const rows = this.db
       .prepare(
-        `SELECT id, json_extract(spec, '$.class') AS class, json_extract(spec, '$.label') AS label, json_extract(spec, '$.memory') AS memory, json_extract(spec, '$.workers') AS asked, state, peak, killed, ended, ${isPlanted("fit-given") ? "given" : "COALESCE(used, given)"} AS given FROM jobs WHERE worker = ? AND json_extract(spec, '$.class') IN ('gate', 'fast') AND json_extract(spec, '$.label') NOT LIKE 'rerun%' ORDER BY id DESC LIMIT 2000`,
+        `SELECT id, json_extract(spec, '$.class') AS class, json_extract(spec, '$.label') AS label, json_extract(spec, '$.memory') AS memory, json_extract(spec, '$.workers') AS asked, json_array_length(plan) AS files, state, peak, killed, ended, ${isPlanted("fit-given") ? "given" : "COALESCE(used, given)"} AS given FROM jobs WHERE worker = ? AND json_extract(spec, '$.class') IN ('gate', 'fast') AND json_extract(spec, '$.label') NOT LIKE 'rerun%' ORDER BY id DESC LIMIT 2000`,
       )
       .all(name) as Array<{
       id: number;
@@ -840,6 +868,7 @@ export class Ledger {
       label: string;
       memory: number;
       asked: number | null;
+      files: number | null;
       state: State;
       peak: number;
       killed: number | null;
@@ -881,6 +910,7 @@ export class Ledger {
     | "estimates"
     | "floors"
     | "fits"
+    | "gateFits"
     | "gateSlots"
     | "reserve"
     | "reserveSource"
@@ -891,6 +921,7 @@ export class Ledger {
         estimates: {},
         floors: {},
         fits: {},
+        gateFits: {},
         fastKeep: 0,
         gateSlots: 0,
         reserve: 0,
@@ -909,6 +940,7 @@ export class Ledger {
     const estimates: Record<string, number> = {};
     const floors: Record<string, number> = {};
     const fits: Record<string, Fit> = {};
+    const gateFits: Record<string, Fit> = {};
     const sources: Array<string> = [];
     const seeds = Object.assign({}, ...parts) as Record<string, number>;
     const { groups, choices } = selected(parts, this.split());
@@ -929,7 +961,8 @@ export class Ledger {
         gated.length < GATE_SAMPLES || isPlanted("pooled-gate-tail")
           ? null
           : fitOf(gated, gateRecent.get(label) ?? [], kills.get(label) ?? null);
-      const sized = gateFit ?? fit;
+      if (gateFit != null) gateFits[label] = gateFit;
+      const sized = fitFor({ fits, gateFits }, { class: "gate", label });
       const found =
         sized == null
           ? estimateOf(label, peaks.get(label) ?? [], {
@@ -950,14 +983,21 @@ export class Ledger {
     }
     if (choices.length > 0) sources.push(`reserving ${choices.join("; ")}`);
     const reserved = reservedOf(groups, optional, sources);
+    const sized = floored(estimates, { groups, reserved }, sources, capacity, {
+      floor,
+      device: largestDevice(devices),
+    });
     return {
-      ...floored(estimates, { groups, reserved }, sources, capacity, {
-        floor,
-        device: largestDevice(devices),
-      }),
+      ...sized,
       floors,
       fits,
-      fastKeep: this.fastKeep(name, fits),
+      gateFits,
+      fastKeep: this.fastKeep(name, {
+        capacity,
+        reserve: sized.reserve,
+        fits,
+        gateFits,
+      }),
     };
   }
 
@@ -1440,6 +1480,7 @@ function pointsOf(
     class: Class;
     label: string;
     asked: number | null;
+    files: number | null;
     state: State;
     peak: number;
     killed: number | null;
@@ -1466,6 +1507,7 @@ function pointsOf(
     class: klass,
     label,
     asked: wanted,
+    files,
     state,
     peak,
     killed,
@@ -1478,7 +1520,7 @@ function pointsOf(
     const fitted = points.get(part) ?? [];
     points.set(part, fitted);
     if (given == null || state !== "done" || peak <= 0) continue;
-    const point = { id, workers: given, peak };
+    const point = { id, workers: given, peak, files };
     const isRecent = (ended ?? 0) >= since;
     if (isRecent) appended(recent, part, point);
     if (klass === "gate")
@@ -1532,16 +1574,53 @@ function fitOf(
     tail = above;
     tailJob = id;
   }
+  const bands = bandsOf(sampled, base, cost);
   return {
     base,
     cost,
     tail,
     tailJob,
+    ...(bands != null && { bands }),
     widest: Math.max(...widths),
     count: points.length,
     widths: widths.size,
     killed,
   };
+}
+
+const COLD_SHARE = 0.75;
+
+function bandsOf(
+  points: Array<Point>,
+  base: number,
+  cost: number,
+): Fit["bands"] {
+  let most = 0;
+  for (const { files } of points) most = Math.max(most, files ?? 0);
+  if (most === 0) return undefined;
+  const coldFiles = Math.ceil(COLD_SHARE * most);
+  let warmTail = 0;
+  for (const { workers, peak, files } of points)
+    if (files != null && files < coldFiles)
+      warmTail = Math.max(warmTail, peak - (base + cost * workers));
+  return { coldFiles, warmTail };
+}
+
+function isColdPlan(fit: Fit, files: number): boolean {
+  return fit.bands != null && files >= fit.bands.coldFiles;
+}
+
+function tailFor(fit: Fit, files: number): number {
+  if (isPlanted("regrant-without-tail")) return 0;
+  return fit.bands == null || isColdPlan(fit, files)
+    ? fit.tail
+    : fit.bands.warmTail;
+}
+
+function admissionTail(fit: Fit): number {
+  return fit.bands == null || isPlanted("admit-cold-floor")
+    ? fit.tail
+    : fit.bands.warmTail;
 }
 
 function steepest(points: Array<Point>): { base: number; cost: number } {
@@ -1586,25 +1665,25 @@ function need(fit: Fit, workers: number, tail = fit.tail): number {
   return Math.max(linear, Math.ceil(killed.peak * 1.1) + 1);
 }
 
-function widestOf(fit: Fit, workers: number, files?: number): number {
+function widestOf(fit: Fit, workers: number, files?: number, step = 0): number {
   const runnable =
     files == null || files === 0 || isPlanted("workers-past-files")
       ? workers
       : Math.min(workers, files);
   if (isPlanted("fit-extrapolates")) return runnable;
   const sampled = fit.widths < 2 ? Math.max(1, fit.widest - 1) : fit.widest;
-  return Math.min(runnable, sampled);
+  return Math.min(runnable, sampled + (isPlanted("cap-at-widest") ? 0 : step));
 }
 
-export function fitOfPart(worker: Worker, label: string): string {
-  const fit = worker.fits[partOf(label)];
+export function fitOfPart(worker: Worker, job: Job): string {
+  const fit = fitFor(worker, job);
   if (fit == null || isPlanted("no-fit-env")) return "seed";
   const { base, cost } = margined(fit);
   return `base=${Math.max(0, Math.ceil(base))} worker=${Math.ceil(cost)}`;
 }
 
 export function wantOf(job: Job, worker: Worker): number {
-  const fit = worker.fits[partOf(job.label)];
+  const fit = fitFor(worker, job);
   const want =
     fit == null || job.workers == null
       ? Math.max(job.declared, job.memory)
@@ -1624,7 +1703,7 @@ export function workersFor(
   grant: number,
 ): number | null {
   if (job.workers == null) return null;
-  const fit = worker.fits[partOf(job.label)];
+  const fit = fitFor(worker, job);
   if (fit == null)
     return Math.max(
       1,
@@ -1633,11 +1712,16 @@ export function workersFor(
         Math.floor((job.workers * grant) / Math.max(1, wantOf(job, worker))),
       ),
     );
-  for (
-    let workers = widestOf(fit, job.workers, job.plan?.length);
-    workers > 1;
-    workers--
-  )
+  return fittedWorkers(fit, job.workers, job.plan, grant);
+}
+
+function fittedWorkers(
+  fit: Fit,
+  most: number,
+  plan: Array<number> | null | undefined,
+  grant: number,
+): number {
+  for (let workers = widestOf(fit, most, plan?.length); workers > 1; workers--)
     if (need(fit, workers) <= grant) return workers;
   return 1;
 }
@@ -1670,11 +1754,12 @@ function fittedOf(
   const planned = isPlanted("estimate-at-widest")
     ? fit.widest
     : widestOf(fit, wanted);
-  const estimate = Math.min(capacity, need(fit, planned));
+  const tail = admissionTail(fit);
+  const estimate = Math.min(capacity, need(fit, planned, tail));
   return {
     estimate,
     peak: Math.round(estimate / 1.1),
-    source: `${label} ${estimate} MB, 1.1 × fit base ${Math.round(fit.base)} MB + W × cost ${Math.round(fit.cost)} MB${fit.tail > 0 ? ` + the ${Math.round(fit.tail)} MB job ${fit.tailJob}, the highest of its last 7 days, sits above that line` : ""} at W = ${planned}${critical != null && critical <= (asked ?? fit.widest) ? `, the critical path of its last gate plan` : ""}, from ${fit.count} ${isGate ? "gate " : ""}samples up to W = ${fit.widest}${fit.widths < 2 ? ", all at one W, so its cost is the largest peak per worker" : ""}${fit.killed == null ? "" : `, above the ${fit.killed.peak} MB peak of a job killed at W = ${fit.killed.workers}`}`,
+    source: `${label} ${estimate} MB, 1.1 × fit base ${Math.round(fit.base)} MB + W × cost ${Math.round(fit.cost)} MB${tail > 0 ? ` + ${tail === fit.tail ? `the ${Math.round(tail)} MB job ${fit.tailJob}, the highest of its last 7 days, sits above that line` : `the ${Math.round(tail)} MB the highest warm part sits above that line, with parts of ${fit.bands?.coldFiles} files or more regranted to the ${Math.round(fit.tail)} MB of job ${fit.tailJob}`}` : ""} at W = ${planned}${critical != null && critical <= (asked ?? fit.widest) ? `, the critical path of its last gate plan` : ""}, from ${fit.count} ${isGate ? "gate " : ""}samples up to W = ${fit.widest}${fit.widths < 2 ? ", all at one W, so its cost is the largest peak per worker" : ""}${fit.killed == null ? "" : `, above the ${fit.killed.peak} MB peak of a job killed at W = ${fit.killed.workers}`}`,
   };
 }
 
@@ -1807,21 +1892,27 @@ export interface Regrant {
   critical: number | null;
   reserved: number;
   borrowed: number;
+  victims: Array<Job>;
 }
 
 export function admitted(job: Job, worker: Worker): number {
   if (job.state !== "queued" && job.granted != null) return job.granted;
-  if (job.class !== "gate") {
-    const room = Math.max(0, worker.capacity - worker.reserve);
-    const isKept =
-      job.declared > room && (!job.fitted || isPlanted("unclamped-shrunk"));
-    return isKept || isPlanted("unclamped")
-      ? job.memory
-      : Math.min(job.memory, room);
-  }
+  if (job.class !== "gate") return agentAdmitted(job, worker);
   if (isPlanted("host-reserve") && worker.reserve > 0)
     return Math.min(job.memory, worker.reserve);
   return withinCapacity(shareOf(job, worker), worker);
+}
+
+function agentAdmitted(
+  job: Job,
+  { capacity, reserve }: Pick<Worker, "capacity" | "reserve">,
+): number {
+  const room = Math.max(0, capacity - reserve);
+  const isKept =
+    job.declared > room && (!job.fitted || isPlanted("unclamped-shrunk"));
+  return isKept || isPlanted("unclamped")
+    ? job.memory
+    : Math.min(job.memory, room);
 }
 
 function shareOf(job: Job, worker: Worker): number {
@@ -2018,39 +2109,127 @@ export function regrantOf(
   worker: Worker,
   others: Array<Job>,
   queued: Array<Job>,
+  now = Date.now(),
 ): Regrant | null {
-  const fit = worker.fits[partOf(job.label)];
+  const fit = isPlanted("regrant-from-pooled-fit")
+    ? worker.fits[partOf(job.label)]
+    : fitFor(worker, job);
   if (fit == null || job.workers == null) return null;
-  const current = admitted(job, worker);
   const sized = isPlanted("last-plan-sizing") ? (job.plan ?? []) : plan;
-  const widest = widestOf(fit, job.workers, sized.length);
+  if (job.class === "gate")
+    return gateRegrant(job, fit, sized, worker, { others, queued, now });
   const critical = criticalOf(sized);
+  const widest = widestOf(fit, job.workers, sized.length);
   let held = 0;
   for (const other of others) held += heldBy(other, worker);
-  const isGate = job.class === "gate";
-  const share = isGate ? withinCapacity(shareOf(job, worker), worker) : 0;
-  const free = (isGate ? worker.capacity : agentLimit(job, worker)) - held;
-  const room =
-    isGate && !canBorrow(job, worker, queued)
-      ? Math.min(free, Math.max(share, current))
-      : free;
+  const room = agentLimit(job, worker) - held;
   let workers = Math.min(widest, critical ?? widest);
-  if (!isGate && !isPlanted("grant-for-planned-workers")) {
-    const left = room - gatesQueuedFor(worker, queued);
-    while (workers > 1 && need(fit, workers, 0) > left) workers--;
-    const ran = partWorkers(
-      fastPart(job.label.replace(/^fast /, "")),
-      sized,
-      worker.cpus,
+  if (isPlanted("grant-for-planned-workers")) {
+    const current = admitted(job, worker);
+    while (workers > 1 && need(fit, workers) > Math.max(room, current))
+      workers--;
+    const memory = Math.max(current, need(fit, workers));
+    return {
+      memory,
       workers,
-    );
-    const memory = need(fit, ran, 0);
-    return { memory, workers: ran, critical, reserved: 0, borrowed: memory };
+      critical,
+      reserved: 0,
+      borrowed: memory,
+      victims: [],
+    };
   }
-  while (workers > 1 && need(fit, workers) > Math.max(room, current)) workers--;
-  const memory = Math.max(current, need(fit, workers));
+  const left = room - gatesQueuedFor(worker, queued);
+  while (workers > 1 && need(fit, workers, 0) > left) workers--;
+  const ran = partWorkers(
+    fastPart(job.label.replace(/^fast /, "")),
+    sized,
+    worker.cpus,
+    workers,
+  );
+  const memory = need(fit, ran, 0);
+  return {
+    memory,
+    workers: ran,
+    critical,
+    reserved: 0,
+    borrowed: memory,
+    victims: [],
+  };
+}
+
+function gateRegrant(
+  job: Job,
+  fit: Fit,
+  sized: Array<number>,
+  worker: Worker,
+  {
+    others,
+    queued,
+    now,
+  }: { others: Array<Job>; queued: Array<Job>; now: number },
+): Regrant {
+  const current = admitted(job, worker);
+  const share = withinCapacity(shareOf(job, worker), worker);
+  const critical = criticalOf(sized);
+  const tail = tailFor(fit, sized.length);
+  const widest = widestOf(fit, job.workers ?? 1, sized.length, 1);
+  let workers = Math.min(widest, critical ?? widest);
+  const target = need(fit, workers, tail);
+  const isBeyond =
+    isColdPlan(fit, sized.length) && !isPlanted("preempt-within-reservation");
+  const ceiling = canBorrow(job, worker, queued)
+    ? worker.capacity
+    : Math.max(current, share, isBeyond ? target : 0);
+  let held = 0;
+  for (const other of others) held += heldBy(other, worker);
+  const free = worker.capacity - held;
+  const wanted = Math.min(target, ceiling);
+  const victims =
+    free < wanted ? regrantVictims(others, worker, wanted - free, now) : [];
+  let freed = 0;
+  for (const victim of victims) freed += heldBy(victim, worker);
+  const room = Math.min(free + freed, ceiling);
+  while (workers > 2 && need(fit, workers, tail) > Math.max(room, current))
+    workers--;
+  const memory = Math.max(current, need(fit, workers, tail));
   const reserved = Math.min(memory, share);
-  return { memory, workers, critical, reserved, borrowed: memory - reserved };
+  return {
+    memory,
+    workers,
+    critical,
+    reserved,
+    borrowed: memory - reserved,
+    victims,
+  };
+}
+
+function regrantVictims(
+  others: Array<Job>,
+  worker: Worker,
+  needed: number,
+  now: number,
+): Array<Job> {
+  const order = ["background", "device", "fast"];
+  const borrowers = others
+    .filter(
+      (job) =>
+        job.class !== "gate" &&
+        job.state === "running" &&
+        !isProtected(job, now),
+    )
+    .toSorted(
+      (left, right) =>
+        order.indexOf(left.class) - order.indexOf(right.class) ||
+        (right.started ?? 0) - (left.started ?? 0),
+    );
+  const victims: Array<Job> = [];
+  let freed = 0;
+  for (const job of borrowers) {
+    if (freed >= needed) break;
+    victims.push(job);
+    freed += heldBy(job, worker);
+  }
+  return victims;
 }
 
 function gatesQueuedFor(worker: Worker, queued: Array<Job>): number {
@@ -2117,8 +2296,11 @@ function agentLimit(job: Job, worker: Worker, isOver = false): number {
     : worker.capacity - worker.reserve;
 }
 
-export function fastFloor(job: Job, worker: Worker): number | null {
-  const fit = worker.fits[partOf(job.label)];
+export function fastFloor(
+  job: Job,
+  worker: Pick<Worker, "capacity" | "reserve" | "fits" | "gateFits">,
+): number | null {
+  const fit = fitFor(worker, job);
   const plan = job.plan ?? [];
   if (
     fit == null ||
@@ -2128,12 +2310,14 @@ export function fastFloor(job: Job, worker: Worker): number | null {
     isPlanted("fast-full-estimate")
   )
     return null;
-  const full = admitted(job, worker);
-  return kneeFloor(fit, plan, workersFor(job, worker, full) ?? 1, full, 1.25);
+  const full = agentAdmitted(job, worker);
+  const most =
+    job.workers == null ? 1 : fittedWorkers(fit, job.workers, plan, full);
+  return kneeFloor(fit, plan, most, full, 1.25);
 }
 
 export function fastKnee(job: Job, worker: Worker): number {
-  const fit = worker.fits[partOf(job.label)];
+  const fit = fitFor(worker, job);
   const full = admitted(job, worker);
   if (fit == null || job.plan == null || isPlanted("fast-most-that-fits"))
     return full;

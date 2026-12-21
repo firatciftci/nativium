@@ -512,7 +512,88 @@ async function longestTmpdir(
   };
 }
 
+async function fitEnvs(
+  plant: string,
+): Promise<Array<{ fit: string; env: string; keys: string }>> {
+  const scheduler = await cluster(plant);
+  const db = new DatabaseSync(path.join(scheduler.root, "state", "ledger.db"), {
+    timeout: 10_000,
+  });
+  const insert = db.prepare(
+    "INSERT INTO jobs (spec, state, worker, submitted, started, ended, exit, peak, given, used) VALUES (?, 'done', 'w1', 0, 0, 1000, 0, ?, ?, ?)",
+  );
+  const sampled = (base: number, cost: number): void => {
+    for (let index = 0; index < 20; index++) {
+      const workers = index % 2 === 0 ? 4 : 8;
+      insert.run(
+        JSON.stringify({ class: "gate", label: "fast linux", memory: 9000 }),
+        base + cost * workers,
+        workers,
+        workers,
+      );
+    }
+  };
+  const root = path.join(here, "..", "..");
+  const probe = `const t = await import(${JSON.stringify(path.join(here, "..", "test-environment.ts"))}); t.restrictEnvironment(${JSON.stringify(root)}); console.log("keys=" + JSON.stringify(t.declaredLines(${JSON.stringify(root)})));`;
+  const results: Array<{
+    fit: string;
+    env: string;
+    keys: string;
+    output: string;
+  }> = [];
+  for (const [base, cost] of [
+    [2000, 500],
+    [3000, 700],
+  ] as const) {
+    sampled(base, cost);
+    const worker = await scheduler.worker("w1", { parts: "fast linux=9000" });
+    const run = scheduler.run([
+      "--label",
+      "fast linux",
+      "--",
+      "sh",
+      "-c",
+      `echo "fit=$NATIVIUM_JOB_FIT"; echo "env=$NATIVIUM_JOB_ENV"; ${JSON.stringify(process.execPath)} --input-type=module -e '${probe}' 2>&1`,
+    ]);
+    await within(run.done, 20_000);
+    worker.kill("SIGKILL");
+    await new Promise((resolve) => {
+      worker.on("exit", resolve);
+    });
+    const field = (name: string): string =>
+      new RegExp(`^${name}=(.*)$`, "m").exec(run.output())?.[1] ?? "";
+    results.push({
+      fit: field("fit"),
+      env: field("env"),
+      keys: field("keys"),
+      output: run.output(),
+    });
+  }
+  db.close();
+  scheduler.stop();
+  return results;
+}
+
 describe("the scheduler", () => {
+  it("gives two jobs that differ only in the fit the scheduler hands them in NATIVIUM_JOB_FIT the same NATIVIUM_JOB_ENV and the same test cache keys, since the fit moves with every gate's samples, and the control that hashes the fit into NATIVIUM_JOB_ENV changes both", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      fitEnvs(""),
+      fitEnvs("fit-in-job-env"),
+    ]);
+    const [first, second] = kept;
+    expect(first?.fit, JSON.stringify(kept)).toMatch(/^base=\d+ worker=\d+$/);
+    expect(second?.fit).not.toBe(first?.fit);
+    expect(first?.env).toMatch(/^[0-9a-f]{16}$/);
+    expect(second?.env).toBe(first?.env);
+    expect(first?.keys, JSON.stringify(kept)).toContain("NATIVIUM_JOB_ENV");
+    expect(second?.keys).toBe(first?.keys);
+    expect(planted[1]?.fit).not.toBe(planted[0]?.fit);
+    expect(planted[1]?.env).not.toBe(planted[0]?.env);
+    expect(planted[1]?.keys).not.toBe(planted[0]?.keys);
+  });
+
   it("gives every job the same 16-hex NATIVIUM_JOB_ENV for the same job setup whatever its id, hashed from the job's effective environment with its per-job values normalized beside the setup record the worker applies, so a variable the worker passes on, a new TMPDIR scheme, or a new class tier changes it, and the controls that add the job id, hash only the setup record, and hash a constant for the record each miss a change", async ({
     expect,
   }) => {
@@ -522,7 +603,8 @@ describe("the scheduler", () => {
       jobEnvs("job-env-sources"),
       jobEnvs("job-env-fixed"),
     ]);
-    expect(kept[0]).toMatch(/^[0-9a-f]{16}$/);
+    for (const values of [kept, perJob, sourced, fixed])
+      for (const value of values) expect(value).toMatch(/^[0-9a-f]{16}$/);
     expect(kept[1]).toBe(kept[0]);
     expect(kept[2]).not.toBe(kept[0]);
     expect(kept[3]).not.toBe(kept[0]);

@@ -57,6 +57,43 @@ function kept(plant: string): Kept {
   ) as Kept;
 }
 
+function nextFast(plant: string): {
+  keep: number;
+  floor: number;
+  idle: number;
+  tight: number;
+} {
+  const state = mkdtempSync(path.join(os.tmpdir(), "scheduler-next-fast-"));
+  const code = `
+    const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const book = new ledger.Ledger(${JSON.stringify(state)});
+    const now = Date.now();
+    const insert = book.db.prepare("INSERT INTO jobs (spec, state, worker, submitted, started, ended, exit, peak, given, used, plan) VALUES (?, 'done', 'muktedir', ?, ?, ?, 0, ?, ?, ?, ?)");
+    const spec = (cls) => JSON.stringify({ class: cls, label: "fast linux", memory: 24392, workers: 23, fitted: false, dims: {}, devices: [], command: ["true"], env: {}, skipped: [] });
+    for (let index = 0; index < 20; index++) {
+      const workers = [6, 8, 10, 12, 14][index % 5];
+      insert.run(spec("gate"), now, now, now + 1000, Math.round(4145 + 529 * workers + (index === 7 ? 5071 : 0)), workers, workers, null);
+    }
+    for (const [workers, files] of [[12, 318], [8, 189], [8, 25], [8, 189], [8, 61], [8, 189]])
+      insert.run(spec("fast"), now, now, now + 1000, Math.round(4145 + 529 * workers), workers, workers, JSON.stringify(Array.from({ length: files }, (_, index) => (index === 0 ? 60000 : 3000))));
+    book.db.prepare("INSERT INTO jobs (spec, state, submitted) VALUES (?, 'queued', ?)").run(spec("fast"), now);
+    const fields = { name: "muktedir", capacity: 24392, parts: [{ "fast linux": 9000 }], optional: [], floor: 6000, devices: {} };
+    const worker = {
+      host: "muktedir", remote: "", cpus: 24, dims: { os: "linux" }, toolchain: {}, quarantined: {}, slots: 5, level: 100, seen: now,
+      lends: true, disk: null, diskFloor: 0, footprints: {}, cores: {}, ...fields, ...book.reserve(fields),
+    };
+    const next = book.live().find((job) => job.state === "queued");
+    const held = worker.capacity - worker.fastKeep;
+    const holder = { ...next, id: 900, class: "background", label: "holder", state: "running", worker: "muktedir", attempt: 1, started: now, granted: held, memory: held, declared: held, plan: null, workers: null };
+    process.stdout.write(JSON.stringify({ keep: worker.fastKeep, floor: ledger.fastFloor(next, worker), idle: ledger.grantOf(next, worker, []), tight: ledger.grantOf(next, worker, [holder]) }));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_PLANT: plant },
+    }),
+  ) as { keep: number; floor: number; idle: number; tight: number };
+}
+
 async function registered(
   plant: string,
 ): Promise<{ status: string; worker: string; big: string }> {
@@ -162,6 +199,18 @@ describe("the memory kept for a fast job", () => {
       /^muktedir: the \d+ MB kept for a fast job's floor would leave \d+ MB of the 14000 MB agents may use there, .*less than its largest device job's 7300 MB$/,
     );
     expect(planted.clamp).toBeNull();
+  });
+
+  it("keeps what the host's next fast part would be granted, the floor the grant itself takes from that part's measured size, plan, and workers, so the grant beside exactly the kept room equals the kept floor, where muktedir kept 16622 MB, the fit's need at its widest 17 workers, for a part whose floor is 12920 MB, and the control that keeps the need at the widest keeps more than the grant", ({
+    expect,
+  }) => {
+    const kept = nextFast("");
+    expect(kept.floor).toBe(kept.keep);
+    expect(kept.idle).toBe(kept.keep);
+    expect(kept.tight).toBe(kept.keep);
+    const planted = nextFast("kept-at-widest");
+    expect(planted.tight).toBe(kept.keep);
+    expect(planted.keep).toBeGreaterThan(planted.tight);
   });
 
   it("starts a deploy canary beside a reservation another job holds, and the control that holds canaries to reservations leaves it queued", ({

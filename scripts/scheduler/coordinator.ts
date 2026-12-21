@@ -898,7 +898,7 @@ function dispatch(worker: Worker): Array<Dispatched> {
     job.id,
     `started on ${worker.host} (attempt ${assigned.attempt}, ${memory} MB${under > 0 ? `, started ${under} MB under its estimate ${memory < fastKnee(job, host) ? "beside fast jobs" : "at its makespan knee"}` : ""}${given == null ? "" : `, ${given} workers`}${waitSplit(job, now)})`,
   );
-  return [{ ...assigned, memory, fit: fitOfPart(host, job.label) }];
+  return [{ ...assigned, memory, fit: fitOfPart(host, job) }];
 }
 
 function renew(worker: Worker, listed: Map<number, number>): void {
@@ -1556,18 +1556,31 @@ function regrant(asked: Asked, response: ServerResponse): void {
     });
     return;
   }
+  const now = Date.now();
+  const others = live.filter(
+    (other) =>
+      other.worker === worker.name &&
+      other.state !== "queued" &&
+      other.id !== job.id,
+  );
   const found = regrantOf(
     job,
     asked.plan,
     worker,
-    live.filter(
-      (other) =>
-        other.worker === worker.name &&
-        other.state !== "queued" &&
-        other.id !== job.id,
-    ),
+    others,
     live.filter((other) => other.state === "queued"),
+    now,
   );
+  if (found != null && found.victims.length > 0) {
+    const gone = new Set(found.victims.map(({ id }) => id));
+    preempted(
+      job,
+      worker,
+      found.victims,
+      others.filter(({ id }) => !gone.has(id)),
+      now,
+    );
+  }
   const memory = found?.memory ?? admitted(job, worker);
   const workers = found?.workers ?? job.given ?? 1;
   ledger.recordRegrant(job.id, memory, workers);

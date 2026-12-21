@@ -80,7 +80,7 @@ function amongCode({
     const running = ${JSON.stringify(running)}.map((entry) => job(entry, "running"));`;
 }
 
-function regrantOf1679(plant: string): Record<string, number> {
+function regrantOf1679(plant: string): Record<string, unknown> {
   const own = `[1000${",100".repeat(307)}]`;
   const last = `[1000${",208".repeat(24)}]`;
   const setup = amongCode({
@@ -116,6 +116,56 @@ function regrantOf1679(plant: string): Record<string, number> {
     `${setup}
     const part = Object.assign(job([1679, "gate", "gate", 1, 7490, "fast linux"], "running"), { granted: 12142, given: 4, workers: 23, plan: ${last} });
     process.stdout.write(JSON.stringify(ledger.regrantOf(part, ${own}, worker, running, queued)));`,
+  );
+}
+
+function regrantOf2040(plant: string): {
+  regrant: { memory: number; workers: number };
+  gateSized: { memory: number; workers: number };
+} {
+  const pooled = {
+    base: 3116,
+    cost: 474,
+    tail: 5841,
+    tailJob: 763,
+    bands: { coldFiles: 125, warmTail: 3759 },
+    widest: 4,
+    count: 20,
+    widths: 3,
+    killed: null,
+  };
+  const gate = {
+    base: 509,
+    cost: 1292,
+    tail: 3377,
+    tailJob: 516,
+    bands: { coldFiles: 125, warmTail: 2279 },
+    widest: 5,
+    count: 20,
+    widths: 4,
+    killed: null,
+  };
+  const setup = amongCode({
+    slots: 5,
+    gateSlots: 2,
+    running: [[2041, "gate", "gate", 1, 8597, "compile-hosts"]],
+    queued: [],
+    worker: {
+      capacity: 20_000,
+      reserve: 5475,
+      estimates: { "fast mac": 7955, "fast full": 5475, hosts: 8597 },
+      fits: { "fast mac": pooled },
+      gateFits: { "fast mac": gate },
+    },
+  });
+  const plan = `[10000${",1280".repeat(164)}]`;
+  return among(
+    plant,
+    `${setup}
+    const part = Object.assign(job([2040, "gate", "gate", 1, 7955, "fast mac"], "running"), { granted: 9053, given: 1, workers: 11, plan: ${plan} });
+    const regrant = ledger.regrantOf(part, ${plan}, worker, running, queued);
+    const gateSized = ledger.regrantOf(part, ${plan}, { ...worker, fits: { "fast mac": worker.gateFits["fast mac"] } }, running, queued);
+    process.stdout.write(JSON.stringify({ regrant, gateSized }));`,
   );
 }
 
@@ -761,18 +811,27 @@ describe("the scheduler", () => {
     expect(isFastIdleOnMuktedir("", { ...idle, queued: "linux" })).toBe(false);
     expect(isFastIdleOnMuktedir("fast-floor-always", idle)).toBe(false);
   });
-  it("replays gate part 1679 on muktedir, a cold 308-file part (critical path 32) that started with 1661's warm plan (critical path 6) and ran 4 workers in 12142 MB: regranted from its own plan, capped by the 23 workers it was submitted with and never by the 4 it started with, it keeps its 12142 MB, 7490 from the reservation and 4652 borrowed, and runs the 14 workers that fit, and the control that sizes from the last part's plan runs 6", ({
+  it("replays gate part 1679 on muktedir, a cold 308-file part (critical path 32) that started with 1661's warm plan (critical path 6) and ran 4 workers in 12142 MB: regranted from its own plan, capped by the 23 workers it was submitted with and never by the 4 it started with, it preempts background job 1677 past its reservation, as a cold part may up to its band's need, and runs 18 workers, one past the widest 17 the fit has seen, in 13866 MB, 7490 from the reservation and 6376 borrowed, and the control that sizes from the last part's plan runs 6", ({
     expect,
   }) => {
-    expect(regrantOf1679("")).toEqual({
-      memory: 12_142,
-      workers: 14,
+    const { victims, ...regrant } = regrantOf1679("");
+    expect(regrant).toEqual({
+      memory: 13_866,
+      workers: 18,
       critical: 32,
       reserved: 7490,
-      borrowed: 4652,
+      borrowed: 6376,
     });
-    expect(regrantOf1679("").workers).toBeGreaterThan(4);
+    expect(victims).toMatchObject([{ id: 1677 }]);
     expect(regrantOf1679("last-plan-sizing").workers).toBe(6);
+  });
+  it("regrants gate part 2040 on Karger from the gate-only fit admission and the reservation sized it from, never the fit pooled with agent fast parts whose cold tail came from agent job 763, so the regrant is what the gate fit sizes, and the control that regrants from the pooled fit sizes it from the agents' line", ({
+    expect,
+  }) => {
+    const kept = regrantOf2040("");
+    expect(kept.regrant).toEqual(kept.gateSized);
+    const planted = regrantOf2040("regrant-from-pooled-fit");
+    expect(planted.regrant.memory).not.toBe(planted.gateSized.memory);
   });
   it("breaks a tie in lost work by preempting the fewest jobs, then by class order, background before device before fast", ({
     expect,
