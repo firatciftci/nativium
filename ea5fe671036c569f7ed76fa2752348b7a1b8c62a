@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head 05743e1b9cd9568e8b458a31f96d041afa42c5d2), oldest first:
+
+commit 9412ff1dbafe7b9eb2cccfce9926600ded33843c
+fix(webrtc): apply DTLS and ICE transport states before connectionstatechange in the same task, so connectionState is never observable ahead of the transports it derives from
+
+commit 05743e1b9cd9568e8b458a31f96d041afa42c5d2
+test(fast): kit sync, the WPT checkouts, and hermes install each get a planted-fault control, so no fast step is exempt
