@@ -15,7 +15,7 @@ The mobile web platform, implemented natively: apps written with HTML elements, 
 ## Architecture
 
 - **Seam:** the DOM. An app's entry module runs against the engine's own `document` and `window`, so a framework that renders to the DOM runs unchanged. `packages/core` and `packages/vite` never import a framework; what a framework needs beyond the DOM lives in its own package, on `@nativium/core/integration` and `@nativium/vite/integration`.
-- **Engine and threads:** Hermes V1 on every platform, app code as bytecode. JavaScript runs on the UI thread, as in a browser; heavy work goes to Web Workers.
+- **Engine and threads:** Hermes V1 on every platform, app code as bytecode. On iOS, JavaScript, the DOM, style, and layout run on their own thread; on Android they still run on the UI thread until the same move lands there. Heavy work goes to Web Workers.
 - **Core (`crates/core`):** Rust behind a C ABI. It owns the element tree, CSS matching and cascade, computed styles, layout (Taffy), and native-driven transitions and animations.
 - **Views:** UIKit and Android Views draw the primitives; SwiftUI and Compose host the rich Tier 2 controls. Text uses each platform's own text engine; the headless host uses Ahem-style test metrics.
 - **Bridge:** the DOM (`packages/core/src/renderer.ts`) keeps a light JS mirror of the tree and writes mutations into a binary op buffer that flushes into the core synchronously at the end of every event, after each framework applies its pending updates. Reads that need an answer are direct calls.
