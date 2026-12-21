@@ -5,7 +5,13 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
 import type { Scheduler } from "./scheduler-fixture.ts";
-import { cluster, didHappen, followed, staged } from "./scheduler-fixture.ts";
+import {
+  CLIENT_TTL,
+  cluster,
+  didHappen,
+  followed,
+  staged,
+} from "./scheduler-fixture.ts";
 
 async function post(
   scheduler: Scheduler,
@@ -95,6 +101,51 @@ async function floorCheck(
   scheduler.stop();
   return { queued, status, ran: existsSync(marker) ? "ran" : "still queued" };
 }
+
+describe("following a job", () => {
+  it("holds a queued job's client lease from a process of its own while the test's event loop is blocked for three client leases; the planted in-process follower alone lets the job lapse", async ({
+    expect,
+  }) => {
+    async function queued(
+      plant: string,
+    ): Promise<{ scheduler: Scheduler; id: number }> {
+      const scheduler = await cluster(plant);
+      const { body } = await post(scheduler, {
+        class: "fast",
+        command: ["true"],
+        wait: 1800,
+      });
+      const id = body.id ?? 0;
+      followed(scheduler, id);
+      await didHappen(() =>
+        jobLine(scheduler, id).startsWith(`job ${id} queued `),
+      );
+      return { scheduler, id };
+    }
+    const [kept, planted] = await Promise.all([
+      queued(""),
+      queued("follower-in-test-process"),
+    ]);
+    Atomics.wait(
+      new Int32Array(new SharedArrayBuffer(4)),
+      0,
+      0,
+      CLIENT_TTL * 3,
+    );
+    await didHappen(
+      () => !jobLine(planted.scheduler, planted.id).includes(" queued "),
+      10_000,
+    );
+    expect(jobLine(kept.scheduler, kept.id)).toMatch(
+      new RegExp(`^job ${kept.id} queued `),
+    );
+    expect(jobLine(planted.scheduler, planted.id)).toMatch(
+      new RegExp(`^job ${planted.id} done .*exit 75`),
+    );
+    kept.scheduler.stop();
+    planted.scheduler.stop();
+  });
+});
 
 describe("disk admission", () => {
   it("queues an agent below the host's disk floor, naming the disk, starts it once disk frees, and shows free disk in status; the planted control admits it", async ({

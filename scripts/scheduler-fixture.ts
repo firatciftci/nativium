@@ -1,7 +1,9 @@
 import type { ChildProcess, StdioNull, StdioPipe } from "node:child_process";
+import type * as fs from "node:fs";
 import { Buffer } from "node:buffer";
 import { execFileSync, spawn } from "node:child_process";
 import {
+  appendFileSync,
   closeSync,
   existsSync,
   mkdirSync,
@@ -214,32 +216,59 @@ async function recorded(
   );
 }
 
-const FOLLOW = `const [url, token, id] = process.argv.slice(1);
-for (;;) {
-  try {
-    const response = await fetch(\`\${url}/jobs/\${id}/log?offset=0\`, { headers: { authorization: \`Bearer \${token}\` } });
-    await response.text();
-    if (response.headers.has("x-exit") || !response.ok) break;
-  } catch {
-    break;
+async function follow(url: string, token: string, id: string): Promise<void> {
+  for (;;) {
+    try {
+      const response = await fetch(`${url}/jobs/${id}/log?offset=0`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      await response.text();
+      if (response.headers.has("x-exit") || !response.ok) return;
+    } catch {
+      return;
+    }
   }
-}`;
+}
+
+function watch(
+  file: string,
+  {
+    existsSync,
+    readFileSync,
+    writeFileSync,
+  }: Pick<typeof fs, "existsSync" | "readFileSync" | "writeFileSync">,
+): void {
+  const started = new Set<string>();
+  writeFileSync(`${file}.ready`, "");
+  setInterval(() => {
+    if (!existsSync(file)) return;
+    for (const line of readFileSync(file, "utf8").split("\n")) {
+      const [url = "", token = "", id = ""] = line.split(" ", 3);
+      if (id === "" || started.has(line)) continue;
+      started.add(line);
+      void follow(url, token, id);
+    }
+  }, 25);
+}
+
+const FOLLOWER = `import * as fs from "node:fs";\n${follow.toString()}\n(${watch.toString()})(process.argv[1], fs);`;
 
 export function followed(
-  scheduler: { env: Record<string, string> },
+  scheduler: { env: Record<string, string | undefined>; root: string },
   id: number,
 ): void {
-  guarded(
-    [
-      "--input-type=module",
-      "-e",
-      FOLLOW,
-      scheduler.env.NATIVIUM_SCHEDULER_URL ?? "",
-      scheduler.env.NATIVIUM_SCHEDULER_TOKEN ?? "",
-      String(id),
-    ],
-    { env: scheduler.env, stdio: ["ignore", "ignore", "ignore"] },
-  );
+  const url = scheduler.env.NATIVIUM_SCHEDULER_URL ?? "";
+  const token = scheduler.env.NATIVIUM_SCHEDULER_TOKEN ?? "";
+  void follow(url, token, String(id));
+  if (
+    !(scheduler.env.NATIVIUM_SCHEDULER_PLANT ?? "")
+      .split(",")
+      .includes("follower-in-test-process")
+  )
+    appendFileSync(
+      path.join(scheduler.root, "follow"),
+      `${url} ${token} ${id}\n`,
+    );
 }
 
 export async function didHappen(
@@ -355,6 +384,10 @@ export async function cluster(
     NATIVIUM_SCHEDULER_PLANT: plant,
   };
   const workers = new Map<string, ChildProcess>();
+  const follower = guarded(
+    ["--input-type=module", "-e", FOLLOWER, path.join(root, "follow")],
+    { env, stdio: ["ignore", "ignore", "ignore"] },
+  );
   const state = { coordinator: undefined as ChildProcess | undefined };
 
   function launch(
@@ -415,6 +448,13 @@ export async function cluster(
     port = await freePort();
     env.NATIVIUM_SCHEDULER_URL = `http://127.0.0.1:${port}`;
   }
+  if (
+    !(await didHappen(
+      () => existsSync(path.join(root, "follow.ready")),
+      60_000,
+    ))
+  )
+    throw new Error("the fixture's follower process didn't start");
   const client = (
     args: Array<string>,
     extra: Record<string, string> = {},
@@ -475,6 +515,7 @@ export async function cluster(
         body: JSON.stringify(spec),
       });
       const { id } = (await submitted.json()) as { id: number };
+      followed({ env, root }, id);
       let log = "";
       for (;;) {
         const response = await fetch(
@@ -603,6 +644,7 @@ export async function cluster(
     },
     stop(): void {
       for (const child of workers.values()) child.kill("SIGKILL");
+      follower.kill("SIGKILL");
       state.coordinator?.kill("SIGKILL");
       live.delete(root);
       release();
