@@ -1,0 +1,10 @@
+Squashed from 3 commits (gate head d1d7a6f52a78b3a0c3220b1b992daa81c24e5498), oldest first:
+
+commit 09feeb0b836fa5b7743e14e8981246cf05035a0f
+perf(test-cache): the plant-seen global setup imports the plant switch from its own scheduler/plant.ts instead of scheduler/shared.ts, whose module graph joined every test file's key, so a scheduler constant no longer reruns every file, with a control that pins the setup modules' whole import graph to a list
+
+commit 6a8ce19da3f97be0bbaa97c979c72d3bb2086298
+fix(test-cache): a plan counts the reused files an audit share will rerun, at that share of their wall time, so NATIVIUM_TEST_AUDIT=1 sizes the part's workers and vitest limit for every file instead of only the misses, with a control
+
+commit d1d7a6f52a78b3a0c3220b1b992daa81c24e5498
+perf(test-cache): vitest.config.ts loads transformPlugins(), a transform-only entry of the Vite plugin, and nativium() adds the dev server from the new dev-server.ts, so the hub, prefetcher, inspector, loopback, and stack mapping leave the config's bundled graph, which joins every test file's key; gate 2039 reran 299 linux and 159 mac files on an edit to dev-prefetch.ts. test-global-inputs pins that graph to the 16 files Vite records, and pointing the config back at nativium() turns it red
