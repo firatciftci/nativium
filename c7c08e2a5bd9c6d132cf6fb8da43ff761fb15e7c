@@ -1,0 +1,7 @@
+Squashed from 2 commits (gate head 4319daf46fdf22d2f3d1d6584dd96b9c51ad2698), oldest first:
+
+commit bc9622a75f4d11bbefa5683aa246fb248f3201fb
+fix(scheduler): a rollback restores the ledger backup with every job submitted or changed since carried over, keeping the replaced ledger beside it, a client whose job is gone fails at once, a device canary is excused only for a device its host had down or didn't offer before the switch, a failed canary names what it waited on or how long it ran past its run limit, and a canary's queue reason names its real blocker during the drain, with controls
+
+commit 4319daf46fdf22d2f3d1d6584dd96b9c51ad2698
+fix(scheduler): a client whose printed log no longer matches the coordinator's, as after a deploy rolls the ledger back, resumes where the two agree, so a requeued job's next attempt prints whole, with a control
