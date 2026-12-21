@@ -4465,6 +4465,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- The scheduler sizes a fast part's memory from its workers, but on Karger a part's peak depends on which test files run: the CLI release-build tests (`packages/cli/test/build.*.test.ts`) and the Hermes VM tests (`packages/cli/test/vm.test.ts`) peaked 13-file mac parts 1702 and 1999 at 9246 MB and 6127 MB, two to three times the 3 GB a small part usually peaks at. Neither the file count nor the planned seconds predict it in a held-out replay. A per-file memory term needs the test cache to record each file's peak, which it doesn't yet.
 - The scheduler runs agent jobs below gate parts in CPU priority (Linux CPUWeight 50 for fast and device jobs and 10 for background jobs, macOS nice 5 and 10), but muktedir's emulator units (`nativium-emu@`) still run at CPUWeight 100, so a device job's emulator competes with a gate part on equal terms.
 - After the hold, try the Android emulators' snapshots on ext4. The AVDs on muktedir live on btrfs. That makes the emulator disable QuickbootFileBacked, so each boot reads the whole 2 GB RAM image, and snapshot loads take 8 to 11 s. File-backed guest RAM may also lower the emulator's anonymous memory, which is 5150 MB and keeps the Android phase over its grant. Measure that too.
 - frameworks/nuxt never starts in the dev app on iOS or Android: the device reports "ReferenceError: URL is not defined" from `didRunWithURL` in the dev client, so `a11y-apps` fails its nuxt flow on both platforms.

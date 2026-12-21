@@ -715,7 +715,7 @@ function validSpec(body: Partial<Spec>, isTrusted: boolean): Spec {
   const klass = body.class!;
   checkFastClaim(klass, command, isTrusted);
   const limit = Number(body.limit ?? RUN_LIMITS[klass]);
-  const wait = Number(body.wait ?? Math.min(1800, WAITS[klass]));
+  const wait = Number(body.wait ?? WAITS[klass]);
   for (const [name, value, ceiling] of [
     ["run limit", limit, limitCeiling(klass)],
     ["wait", wait, WAITS[klass]],

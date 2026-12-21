@@ -287,11 +287,10 @@ async function stage(
   return { commit, tree, staged, pins: pinsOf(commit) };
 }
 
-type Request = Omit<Spec, "limit" | "workers" | "origin" | "fitted"> & {
-  limit?: number;
-  workers?: number;
-  alone?: boolean;
-};
+type Request = Omit<
+  Spec,
+  "limit" | "workers" | "origin" | "fitted" | "wait"
+> & { wait?: number; limit?: number; workers?: number; alone?: boolean };
 
 function agentOf(): string | null {
   const named = process.env.NATIVIUM_AGENT;
@@ -715,10 +714,7 @@ async function runCommand(argv: Array<string>): Promise<never> {
           commit: { type: "string" },
           mem: { type: "string", default: "0" },
           workers: { type: "string" },
-          wait: {
-            type: "string",
-            default: process.env.NATIVIUM_WAIT ?? "1800",
-          },
+          wait: { type: "string" },
           env: { type: "string", multiple: true },
           nice: { type: "string", default: "0" },
           label: { type: "string" },
@@ -761,12 +757,20 @@ async function runCommand(argv: Array<string>): Promise<never> {
     command: positionals,
     env: pairs(values.env),
     nice: Number(values.nice),
-    wait: Number(values.wait),
+    ...waitOf(values.wait),
     toolchain: pairs(values.toolchain),
     ...(values.limit != null && { limit: Number(values.limit) }),
     ...(values.alone && { alone: true }),
     skipped: values.skip ?? [],
   });
+}
+
+function waitOf(asked: string | undefined): { wait?: number } {
+  const wait =
+    asked ??
+    process.env.NATIVIUM_WAIT ??
+    (isPlanted("wait-default-1800") ? "1800" : undefined);
+  return wait == null ? {} : { wait: Number(wait) };
 }
 
 async function fast(argv: Array<string>): Promise<never> {
@@ -827,7 +831,7 @@ async function fast(argv: Array<string>): Promise<never> {
       }),
     },
     nice: isGate ? 0 : 10,
-    wait: Number(process.env.NATIVIUM_WAIT ?? 1800),
+    ...waitOf(undefined),
     toolchain: {},
     skipped: values.skip ?? [],
   });

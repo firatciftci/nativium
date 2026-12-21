@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import type { Run } from "./scheduler-fixture.ts";
@@ -94,6 +95,44 @@ async function cleanedDevices(
     "adb/emulator-5554/com.android.chrome",
   ].filter((file) => existsSync(path.join(state, file)));
   return { left, output: run.output() };
+}
+
+async function defaultWaits(plant: string): Promise<Record<string, number>> {
+  const scheduler = await cluster(plant);
+  const runs = [
+    scheduler.run(["--class", "device", "--device", "sn-ios", "--", "true"]),
+    scheduler.run(["--class", "background", "--", "true"]),
+    scheduler.run(["--class", "device", "--device", "sn-ios", "--", "true"], {
+      NATIVIUM_WAIT: "900",
+    }),
+  ];
+  const ledger = path.join(scheduler.root, "state", "ledger.db");
+  const waits = (): Array<{ label: string; wait: number }> => {
+    if (!existsSync(ledger)) return [];
+    const db = new DatabaseSync(ledger, { readOnly: true });
+    const rows = db
+      .prepare(
+        "SELECT id, json_extract(spec, '$.wait') AS wait FROM jobs ORDER BY id",
+      )
+      .all() as Array<{ id: number; wait: number }>;
+    db.close();
+    return rows.map(({ id, wait }) => ({ label: String(id), wait }));
+  };
+  await didHappen(
+    () =>
+      waits().length === 3 &&
+      runs.every((run) => /scheduler: job \d+/.test(run.output())),
+    20_000,
+  );
+  const found: Record<string, number> = {};
+  for (const [index, run] of runs.entries()) {
+    const id = /scheduler: job (\d+)/.exec(run.output())?.[1];
+    found[["device", "background", "override"][index]!] =
+      waits().find(({ label }) => label === id)?.wait ?? -1;
+    run.child.kill("SIGKILL");
+  }
+  scheduler.stop();
+  return found;
 }
 
 function leasing(wait: number): Array<string> {
@@ -261,6 +300,17 @@ async function deviceOffers(plant: string): Promise<Array<string>> {
 }
 
 describe("the scheduler", () => {
+  it("gives a job submitted without --wait its class's wait cap, 3600 s for a device job and 14400 s for a background one, with NATIVIUM_WAIT only as an explicit override, so a device job no longer leaves a busy queue after 1800 s, and the control that keeps the 1800 s default gives the device job 1800", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      defaultWaits(""),
+      defaultWaits("wait-default-1800"),
+    ]);
+    expect(kept).toEqual({ device: 3600, background: 14_400, override: 900 });
+    expect(planted.device).toBe(1800);
+  });
+
   it("offers a device only while it answers, holding back one whose simulator is gone with the reason named and offering it again once it's back, and the control keeps offering the dead one", async ({
     expect,
   }) => {
