@@ -1,0 +1,10 @@
+Squashed from 3 commits (gate head d7088b7884f645833fd3e3c168c65ddab14a01e4), oldest first:
+
+commit 31c0ebac72e679f916818728dac2ed944e3d02de
+fix(scheduler): a --here snapshot and the worker's tree check copy the index with cp -p, keeping its times, so git still sees an entry rewritten at the same size in the same second as racy and rehashes it, instead of staging the old content as stat-clean, with a control that copies the index plainly and submits the stale file
+
+commit 55c2670126f490f9bdb9c5b64f28a91e24e8252f
+test(scheduler): the gate-parts slot test waits until each agent job is running or waiting with 'slots are taken', not merely placed, so an agent held for a moment by another reason under load no longer reads as kept out of a slot
+
+commit d7088b7884f645833fd3e3c168c65ddab14a01e4
+fix(scheduler): a fast part's estimate covers its high tail, the fit's line plus the most any of its last 20 samples sat above it, named by job in the reservation's source, so no sampled part would have outgrown its grant; it plans no worker count past the widest it sampled, stepping one below while every sample shares one count, nor past the files its last plan ran; a gate part is estimated at the count it asks for within that bound, not at its widest sample; agent fast runs count as samples, and a job killed at its cap raises its label's next grant above the killed peak, while every memory kill ends its client with an infrastructure exit naming its peak and cap, with controls, one replaying muktedir's parts of 2026-12-20
