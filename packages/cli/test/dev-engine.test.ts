@@ -53,6 +53,23 @@ WebSocket.prototype.addEventListener = function (
   else Reflect.apply(addEventListener, this, [type, listener, options]);
 } as typeof WebSocket.prototype.addEventListener;
 
+function tableCode(code: string, key: string): string {
+  const start = code.indexOf(
+    `${JSON.stringify(key)}: [async function anonymous(`,
+  );
+  if (start === -1) return "";
+  const body = code.indexOf("\n", start) + 1;
+  return code.slice(body, code.indexOf("\n}, [", body));
+}
+
+function linesOnlyIn(code: string, other: string): Array<string> {
+  const lines = new Set(other.split("\n"));
+  return code
+    .split("\n")
+    .filter((line) => !lines.has(line))
+    .slice(0, 10);
+}
+
 afterAll(() => {
   Reflect.set(WebSocket.prototype, "addEventListener", addEventListener);
   rmSync(root, { recursive: true, force: true });
@@ -99,7 +116,17 @@ it("runs the engine modules a dev app embeds without receiving their code", asyn
     expect(
       answers
         .filter(({ code, id = "" }) => code != null && id.includes(CORE))
-        .map(({ id }) => id),
+        .map(({ id, key, code = "" }) => {
+          const built = table.modules.find((module) => module.id === id);
+          const engine = built == null ? "" : tableCode(table.code, built.key);
+          return {
+            id,
+            key,
+            engineKey: built?.key,
+            onlyServed: linesOnlyIn(code, engine),
+            onlyEngine: linesOnlyIn(engine, code),
+          };
+        }),
     ).toEqual([]);
   } finally {
     host.close();

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "vitest";
-import { cluster, CREDENTIAL, didHappen, within } from "./scheduler-fixture.ts";
+import { cluster, CREDENTIAL, reached, within } from "./scheduler-fixture.ts";
 
 function lines(file: string): Array<string> {
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
@@ -34,7 +34,7 @@ async function lentReservation(
     "-c",
     `touch ${firstStarted}; sleep 8; touch ${ended}`,
   ]);
-  await didHappen(() => existsSync(firstStarted), 15_000);
+  await reached(() => existsSync(firstStarted), 15_000, first.output);
   const borrower = scheduler.run([
     "--mem",
     "3000",
@@ -45,7 +45,11 @@ async function lentReservation(
     "-c",
     `[ -e ${ended} ] && echo after-first >> ${starts} || echo before-first >> ${starts}; sleep 10`,
   ]);
-  await didHappen(() => existsSync(starts), 15_000);
+  await reached(
+    () => existsSync(starts),
+    15_000,
+    () => scheduler.status(),
+  );
   const gateFile = path.join(scheduler.root, "gate-started");
   const gate = scheduler.run(
     [
@@ -62,12 +66,13 @@ async function lentReservation(
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await within(gate.done, 30_000);
+  await within(gate, 30_000);
   const status = scheduler.status();
   const [, borrowerExit] = await Promise.all([
-    within(first.done, 30_000),
-    within(borrower.done, 40_000),
+    within(first, 30_000),
+    within(borrower, 40_000),
   ]);
+  await reached(() => existsSync(ended), 1000, first.output);
   scheduler.stop();
   return {
     starts: lines(starts),
@@ -122,16 +127,24 @@ async function preemptedTwice(
       ],
       { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
     );
-  await didHappen(() => lines(starts).length === 1, 15_000);
+  await reached(
+    () => lines(starts).length === 1,
+    15_000,
+    () => scheduler.status(),
+  );
   const first = hosts("sleep 1");
-  await within(first.done, 20_000);
-  await didHappen(() => lines(starts).length === 2, 20_000);
+  await within(first, 20_000);
+  await reached(
+    () => lines(starts).length === 2,
+    20_000,
+    () => scheduler.status(),
+  );
   const gateFile = path.join(scheduler.root, "gate");
   const second = hosts(
     `[ -e ${ended} ] && echo waited > ${gateFile} || echo at-once > ${gateFile}`,
   );
-  await within(second.done, 30_000);
-  const exit = await within(victim.done, 30_000);
+  await within(second, 30_000);
+  const exit = await within(victim, 30_000);
   scheduler.stop();
   return {
     starts: lines(starts),

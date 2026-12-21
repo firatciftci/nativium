@@ -2,6 +2,7 @@ import type { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import {
   copyFileSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -32,6 +33,11 @@ const LOOP = `
   process.stdout.write(JSON.stringify({ role, rounds, misses }));
 `;
 
+const IMPORTED = [
+  "host-versions.ts",
+  "scheduler/plant.ts",
+  "test-environment.ts",
+];
 const scratch: Array<string> = [];
 afterEach(() => {
   for (const folder of scratch.splice(0))
@@ -46,10 +52,12 @@ function folder(): string {
 
 function planted(plants: Array<[string, string]>, appended = ""): string {
   const copy = folder();
-  copyFileSync(
-    path.join(import.meta.dirname, "test-environment.ts"),
-    path.join(copy, "test-environment.ts"),
-  );
+  mkdirSync(path.join(copy, "scheduler"));
+  for (const module of IMPORTED)
+    copyFileSync(
+      path.join(import.meta.dirname, module),
+      path.join(copy, module),
+    );
   let source = readFileSync(
     path.join(import.meta.dirname, "test-store.ts"),
     "utf8",

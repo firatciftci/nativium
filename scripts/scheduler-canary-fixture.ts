@@ -6,14 +6,15 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Scheduler } from "./scheduler-fixture.ts";
+import { ranTo } from "./probe.ts";
 import {
   cluster,
   CREDENTIAL,
-  didHappen,
   fakeDevices,
   followed,
   guarded,
   here,
+  reached,
   within,
 } from "./scheduler-fixture.ts";
 import { restoreLedger } from "./scheduler/install.ts";
@@ -34,6 +35,7 @@ export function offered(quarantined: Record<string, string>): {
   name: string;
   host: string;
   online: boolean;
+  seen: number;
   slots: number;
   dims: Record<string, string>;
   devices: Record<string, unknown>;
@@ -43,6 +45,7 @@ export function offered(quarantined: Record<string, string>): {
     name: "w1",
     host: "w1-host",
     online: true,
+    seen: 0,
     slots: 3,
     dims: {},
     devices: { "sn-android": { platform: "android", count: 1 } },
@@ -52,27 +55,42 @@ export function offered(quarantined: Record<string, string>): {
 
 export async function deployed(
   plant: string,
-  fault: "worker" | "migration" | "device",
+  fault: "worker" | "migration" | "device" | "held" | "held-once",
 ): Promise<{
   exit: number | null;
   said: string;
   hosts: string;
   ran: boolean;
-  canary: number | null;
+  output: string;
+  canary: number | null | undefined;
 }> {
   const scheduler = await cluster(plant);
+  const devices = fakeDevices(scheduler.root);
+  const isHeld = fault === "held" || fault === "held-once";
+  if (fault === "held") {
+    const units = path.join(devices.state, "units");
+    mkdirSync(units);
+    writeFileSync(path.join(units, "emu@sn-android"), "");
+    writeFileSync(path.join(devices.state, "stuck-unit"), "");
+  } else if (fault === "held-once")
+    for (const check of ["mute-1", "mute-2"])
+      writeFileSync(path.join(devices.state, check), "");
   const w1 = {
     child: await scheduler.worker(
       "w1",
-      fault === "device"
+      fault === "device" || isHeld
         ? {
             devices: "sn-android=android:1",
-            env: fakeDevices(scheduler.root).env,
+            env: devices.env,
+            ...(isHeld && { unit: "emu@" }),
           }
         : {},
     ),
   };
-  if (fault === "migration") await scheduler.run(["--", "true"]).done;
+  if (fault === "migration") {
+    const seed = scheduler.run(["--", "echo", "seeded"]);
+    ranTo({ exit: await seed.done, output: seed.output() }, "seeded");
+  }
   const dir = path.join(scheduler.root, "hosts");
   mkdirSync(dir);
   for (const name of ["coordinator", "w1"])
@@ -140,9 +158,7 @@ export async function deployed(
     await delay(50);
   }
   const job = scheduler.run(["--wait", "60", "--", "echo", "ran"]);
-  await (fault === "migration" && plant === "no-rollback"
-    ? within(job.done, 30_000)
-    : job.done);
+  await within(job, 60_000);
   const hosts = ["coordinator", "w1"]
     .map((name) => `${name}=${readFileSync(path.join(dir, name), "utf8")}`)
     .join(" ");
@@ -155,11 +171,12 @@ export async function deployed(
     .get() as { exit: number | null } | undefined;
   db.close();
   return {
-    canary: canary?.exit ?? null,
+    canary: canary?.exit,
     exit: deploy.exit ?? null,
     said,
     hosts,
     ran: job.output().includes("ran\n"),
+    output: job.output(),
   };
 }
 
@@ -241,8 +258,10 @@ export async function holdDevice(scheduler: Scheduler): Promise<void> {
   );
   const { id } = (await submitted.json()) as { id: number };
   followed(scheduler, id);
-  await didHappen(() =>
-    /^job \d+ running device held device /m.test(scheduler.status()),
+  await reached(
+    () => /^job \d+ running device held device /m.test(scheduler.status()),
+    60_000,
+    () => scheduler.status(),
   );
 }
 

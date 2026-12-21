@@ -5,13 +5,15 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { buildTools } from "./host-versions.ts";
 import { pickAudits, reasonsOf } from "./test-schedule.ts";
 import { digest, fingerprints, openStore } from "./test-store.ts";
 
@@ -46,6 +48,101 @@ const KEYS = [
   "tree:fixtures",
   "read:fixtures",
 ];
+
+const saved = Object.fromEntries(
+  ["DEVELOPER_DIR", "NATIVIUM_SCHEDULER_PLANT", "PATH"].map((name) => [
+    name,
+    process.env[name],
+  ]),
+);
+const XCODE = "Applications/Xcode.app/Contents";
+const TOOLS = "Library/Developer/CommandLineTools";
+const RECEIPT =
+  "Library/Apple/System/Library/Receipts/com.apple.pkg.CLTools_Executables.plist";
+const SYSTEM = "System/Library/CoreServices/SystemVersion.plist";
+const CRYPTEX = `System/Cryptexes/OS/${SYSTEM}`;
+
+afterEach(() => {
+  for (const [name, value] of Object.entries(saved))
+    if (value == null) Reflect.deleteProperty(process.env, name);
+    else process.env[name] = value;
+});
+
+function plist(key: string, value: string): string {
+  return `<plist version="1.0">
+<dict>
+	<key>BuildVersion</key>
+	<string>2</string>
+	<key>${key}</key>
+	<string>${value}</string>
+</dict>
+</plist>
+`;
+}
+
+const MAC = {
+  [`${XCODE}/version.plist`]: plist("ProductBuildVersion", "27C47"),
+  "Applications/Beta.app/Contents/version.plist": plist(
+    "ProductBuildVersion",
+    "27D5",
+  ),
+  [RECEIPT]: plist("PackageVersion", "27.3.0.0.1"),
+  [SYSTEM]: plist("ProductBuildVersion", "26C62"),
+  [CRYPTEX]: plist("ProductBuildVersion", "26C62"),
+};
+
+function mac(files: Record<string, string>, selected: string): string {
+  const prefix = mkdtempSync(path.join(os.tmpdir(), "nativium-mac-"));
+  for (const folder of [
+    `${XCODE}/Developer`,
+    "Applications/Beta.app/Contents/Developer",
+    TOOLS,
+    "var/db",
+  ])
+    mkdirSync(path.join(prefix, folder), { recursive: true });
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(prefix, name)), { recursive: true });
+    writeFileSync(path.join(prefix, name), text);
+  }
+  symlinkSync(`/${selected}`, path.join(prefix, "var/db/xcode_select_link"));
+  return prefix;
+}
+
+function isReusedOn(before: string, after: string): boolean {
+  const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+  const on = (prefix: string) =>
+    openStore(
+      store,
+      fingerprints(checkout(BASE), {}, { platform: "darwin", prefix }),
+    );
+  expect(on(before).record(FILE, KEYS, 1)).toBe(true);
+  expect(on(before).find(FILE).hit).toBeDefined();
+  return on(after).find(FILE).hit != null;
+}
+
+function compilers(cc: string, cxx: string): string {
+  const bin = mkdtempSync(path.join(os.tmpdir(), "nativium-compilers-"));
+  for (const [name, version] of [
+    ["cc", cc],
+    ["c++", cxx],
+  ] as const) {
+    writeFileSync(
+      path.join(bin, name),
+      `#!/bin/sh\necho "${name} (GCC) ${version}"\n`,
+    );
+    chmodSync(path.join(bin, name), 0o755);
+  }
+  return bin;
+}
+
+function withCompilers<T>(bin: string, use: () => T): T {
+  process.env.PATH = `${bin}${path.delimiter}${saved.PATH ?? ""}`;
+  try {
+    return use();
+  } finally {
+    process.env.PATH = saved.PATH;
+  }
+}
 
 function storeFor(root: string, store: string, provided = {}) {
   return openStore(store, fingerprints(root, provided));
@@ -190,6 +287,168 @@ describe("the shared test result store", () => {
           `${artifact} after ${file} changed`,
         ).toBeUndefined();
     }
+  });
+
+  it.each([
+    [
+      "the selected Xcode",
+      `${XCODE}/Developer`,
+      undefined,
+      `${XCODE}/version.plist`,
+      "ProductBuildVersion",
+    ],
+    [
+      "the Xcode DEVELOPER_DIR names by its app",
+      `${XCODE}/Developer`,
+      "/Applications/Beta.app",
+      "Applications/Beta.app/Contents/version.plist",
+      "ProductBuildVersion",
+    ],
+    [
+      "the Xcode DEVELOPER_DIR names by its developer folder",
+      TOOLS,
+      "/Applications/Beta.app/Contents/Developer",
+      "Applications/Beta.app/Contents/version.plist",
+      "ProductBuildVersion",
+    ],
+    ["the command line tools", TOOLS, undefined, RECEIPT, "PackageVersion"],
+  ])(
+    "reruns a test on a Mac after an update of %s in place, and the control unkeyed-xcode reuses the pass from before",
+    (_, selected, named, file, key) => {
+      if (named == null) Reflect.deleteProperty(process.env, "DEVELOPER_DIR");
+      else process.env.DEVELOPER_DIR = named;
+      const before = mac(MAC, selected);
+      const after = mac({ ...MAC, [file]: plist(key, "28A1") }, selected);
+      expect(isReusedOn(before, mac(MAC, selected))).toBe(true);
+      expect(isReusedOn(before, after)).toBe(false);
+      process.env.NATIVIUM_SCHEDULER_PLANT = "unkeyed-xcode";
+      expect(isReusedOn(before, after)).toBe(true);
+    },
+  );
+
+  it("reruns a test on a Mac when another Xcode is selected, and keeps its passes when only an Xcode that isn't in use changes", () => {
+    Reflect.deleteProperty(process.env, "DEVELOPER_DIR");
+    const before = mac(MAC, `${XCODE}/Developer`);
+    expect(
+      isReusedOn(before, mac(MAC, "Applications/Beta.app/Contents/Developer")),
+    ).toBe(false);
+    expect(isReusedOn(before, mac(MAC, TOOLS))).toBe(false);
+    expect(
+      isReusedOn(
+        before,
+        mac(
+          {
+            ...MAC,
+            "Applications/Beta.app/Contents/version.plist": plist(
+              "ProductBuildVersion",
+              "28A1",
+            ),
+          },
+          `${XCODE}/Developer`,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["macOS", SYSTEM],
+    ["macOS's separately updated system files", CRYPTEX],
+  ])(
+    "reruns a test on a Mac after an update of %s, and the control unkeyed-macos reuses the pass from before",
+    (_, file) => {
+      Reflect.deleteProperty(process.env, "DEVELOPER_DIR");
+      const before = mac(MAC, `${XCODE}/Developer`);
+      const after = mac(
+        { ...MAC, [file]: plist("ProductBuildVersion", "26C70") },
+        `${XCODE}/Developer`,
+      );
+      expect(isReusedOn(before, after)).toBe(false);
+      process.env.NATIVIUM_SCHEDULER_PLANT = "unkeyed-macos";
+      expect(isReusedOn(before, after)).toBe(true);
+    },
+  );
+
+  it.each([
+    ["Xcode's", `${XCODE}/version.plist`],
+    ["macOS's", SYSTEM],
+  ])(
+    "records and reuses nothing on a Mac while %s build can't be read, names the file, and the control unread-as-constant does both",
+    (_, file) => {
+      Reflect.deleteProperty(process.env, "DEVELOPER_DIR");
+      const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+      const on = (files: Record<string, string>) =>
+        openStore(
+          store,
+          fingerprints(
+            checkout(BASE),
+            {},
+            { platform: "darwin", prefix: mac(files, `${XCODE}/Developer`) },
+          ),
+        );
+      const unread = { ...MAC, [file]: "<plist></plist>" };
+      expect(on(MAC).record(FILE, KEYS, 1)).toBe(true);
+      const opened = on(unread);
+      expect(opened.find(FILE).hit).toBeUndefined();
+      expect(opened.record(FILE, KEYS, 1)).toBe(false);
+      expect([...opened.unread]).toEqual([
+        expect.stringContaining(`${file} names no ProductBuildVersion`),
+      ]);
+      expect(on(unread).find(FILE).hit).toBeUndefined();
+      process.env.NATIVIUM_SCHEDULER_PLANT = "unread-as-constant";
+      expect(on(unread).record(FILE, KEYS, 1)).toBe(true);
+      expect(on(unread).find(FILE).hit).toBeDefined();
+    },
+  );
+
+  it.each([
+    ["C", "16.2.1-4", "16.2.1-3"],
+    ["C++", "16.2.1-3", "16.2.1-4"],
+  ])(
+    "reruns a test that loads the Node binding when the %s compiler that builds it is updated, keeps one that doesn't, and the control unkeyed-compiler reuses both",
+    (_, cc, cxx) => {
+      const tree = {
+        ...BASE,
+        "crates/node/npm/linux-x64-gnu/nativium.node": "addon",
+      };
+      const keys = [
+        ...KEYS,
+        "read:crates/node/npm/linux-x64-gnu/nativium.node",
+      ];
+      const old = compilers("16.2.1-3", "16.2.1-3");
+      const now = compilers(cc, cxx);
+      const isReused = (named: Array<string>, bin: string): boolean => {
+        const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+        const print = (from: string) => {
+          const fingerprint = fingerprints(checkout(tree), {});
+          withCompilers(from, () =>
+            named.map((key) =>
+              key === "env:declared" ? "" : fingerprint(key),
+            ),
+          );
+          return openStore(store, (key) =>
+            key === "env:declared" ? "same" : fingerprint(key),
+          );
+        };
+        expect(print(old).record(FILE, named, 1)).toBe(true);
+        return print(bin).find(FILE).hit != null;
+      };
+      expect(isReused(keys, compilers("16.2.1-3", "16.2.1-3"))).toBe(true);
+      expect(isReused(keys, now)).toBe(false);
+      expect(isReused(KEYS, now)).toBe(true);
+      process.env.NATIVIUM_SCHEDULER_PLANT = "unkeyed-compiler";
+      expect(isReused(keys, now)).toBe(true);
+    },
+  );
+
+  it("names Xcode's build beside the compiler's version on a Mac, since an update can bring another SDK with the same compiler", () => {
+    Reflect.deleteProperty(process.env, "DEVELOPER_DIR");
+    const prefix = mac(MAC, `${XCODE}/Developer`);
+    const named = withCompilers(compilers("21.0.0", "21.0.0"), () =>
+      buildTools({ platform: "darwin", prefix }),
+    );
+    expect(named).toContain("cc (GCC) 21.0.0");
+    expect(named).toContain("c++ (GCC) 21.0.0");
+    expect(named).toContain("27C47");
   });
 
   it("reruns a test when a value it injected changes, and when nothing provides it", () => {

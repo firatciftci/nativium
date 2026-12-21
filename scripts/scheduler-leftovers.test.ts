@@ -5,6 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
+import { treeOf } from "./scheduler-arms-fixture.ts";
 import {
   children,
   cluster,
@@ -17,8 +18,8 @@ import {
   made,
   marked,
   marker,
+  mayRunOut,
   nested,
-  pids,
   reached,
   STOPPED_SUITE,
   within,
@@ -36,7 +37,7 @@ async function budgetFreedEarly(plant: string): Promise<string> {
     "-c",
     `sh -c 'trap "" TERM; echo $$ >> ${file}; while :; do sleep 0.1; done' & echo $$ >> ${file}; wait`,
   ]);
-  await reached(() => pids(file).length === 2, 30_000, holder.output);
+  await treeOf(file, 2, 30_000, holder.output);
   holder.child.kill("SIGKILL");
   const waiter = scheduler.run([
     "--mem",
@@ -46,7 +47,7 @@ async function budgetFreedEarly(plant: string): Promise<string> {
     "-c",
     `for pid in $(cat ${file}); do kill -0 $pid 2>/dev/null && echo "alive $pid"; done; echo checked`,
   ]);
-  await within(waiter.done, 60_000);
+  await within(waiter, 60_000);
   scheduler.stop();
   killAll(file);
   return waiter.output();
@@ -87,11 +88,15 @@ async function leftAfterStop(plant: string): Promise<Array<string>> {
   );
   const stopped = performance.now();
   suite.kill("SIGTERM");
-  await didHappen(
+  await reached(
     () => suite.exitCode != null || suite.signalCode != null,
     20_000,
+    () => readFileSync(path.join(root, "vitest.log"), "utf8"),
   );
-  await didHappen(() => marked(run).length === 0, 8000);
+  await mayRunOut(
+    "the control without process groups leaves its processes",
+    didHappen(() => marked(run).length === 0, 8000),
+  );
   const left = marked(run);
   const listed = described(left);
   for (const { pid } of left) {
@@ -151,7 +156,7 @@ describe("the scheduler", () => {
       "sh",
       `NATIVIUM_SCHEDULER_TEST_RUN=${marker(scheduler.root)}`,
     ]);
-    await within(run.done, 25_000);
+    await within(run, 25_000);
     scheduler.stop();
   });
 

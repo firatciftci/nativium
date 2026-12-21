@@ -16,14 +16,15 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
+import { placed } from "./scheduler-arms-fixture.ts";
 import {
   cluster,
   CREDENTIAL,
-  didHappen,
   guarded,
   here,
   made,
-  placed,
+  mayRunOut,
+  reached,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -142,7 +143,7 @@ async function bundledWorkerRuns(plant: string): Promise<string> {
     });
     await scheduler.worker("bundled");
     const run = scheduler.run(["--", "sh", "-c", "echo ran from the bundle"]);
-    await within(run.done, 20_000);
+    await within(run, 20_000);
     return run.output();
   } catch (error) {
     return String(error);
@@ -255,6 +256,7 @@ function fullAppend(plant: string): string {
 async function deployedWhileRunning(
   plant: string,
 ): Promise<{
+  drainExit: number | null;
   drained: string;
   isFinishedFirst: boolean;
   first: { exit: number | null; output: string };
@@ -268,7 +270,11 @@ async function deployedWhileRunning(
     "-c",
     "echo started; sleep 2; echo finished",
   ]);
-  await didHappen(() => first.output().includes("started\n"), 10_000);
+  await reached(
+    () => first.output().includes("started\n"),
+    10_000,
+    first.output,
+  );
   const drainer = guarded(
     [
       "--input-type=module",
@@ -288,9 +294,13 @@ async function deployedWhileRunning(
       resolve(code ?? 1);
     });
   });
-  await didHappen(() => isExited || drained.includes("waits for job"), 2000);
+  await reached(
+    () => isExited || drained.includes("waits for job"),
+    2000,
+    () => scheduler.status(),
+  );
   const second = scheduler.run(["--", "echo", "second"]);
-  await within(drainExit, 10_000);
+  const drainedWith = await within(drainExit, 10_000);
   const isFinishedFirst = first.output().includes("finished\n");
   await scheduler.restart(300, "SIGTERM", () => {
     const db = new DatabaseSync(
@@ -302,11 +312,12 @@ async function deployedWhileRunning(
     db.close();
   });
   const [firstExit, secondExit] = await Promise.all([
-    within(first.done, 10_000),
-    within(second.done, 10_000),
+    within(first, 10_000),
+    within(second, 10_000),
   ]);
   scheduler.stop();
   return {
+    drainExit: drainedWith,
     drained,
     isFinishedFirst,
     first: { exit: firstExit, output: first.output() },
@@ -328,7 +339,7 @@ async function drainedThroughFault(
     "-c",
     "echo started; sleep 10; echo finished",
   ]);
-  await didHappen(() => run.output().includes("started\n"), 10_000);
+  await reached(() => run.output().includes("started\n"), 10_000, run.output);
   const drainer = guarded(
     [
       "--input-type=module",
@@ -346,9 +357,13 @@ async function drainedThroughFault(
       resolve(code ?? 1);
     });
   });
-  await didHappen(() => drained.includes("the deploy waits for job"), 10_000);
+  await reached(
+    () => drained.includes("the deploy waits for job"),
+    10_000,
+    () => drained,
+  );
   if (isPaused) await scheduler.pause(6000);
-  const code = (await within(closed, 30_000)) ?? 1;
+  const code = await within(closed, 30_000);
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { code, drained };
@@ -357,6 +372,7 @@ async function drainedThroughFault(
 async function drainedAroundLongJob(
   plant: string,
 ): Promise<{
+  drainExit: number | null;
   seconds: number;
   drained: string;
   exit: number | null;
@@ -374,7 +390,7 @@ async function drainedAroundLongJob(
     "-c",
     "echo started; sleep 14; echo finished",
   ]);
-  await didHappen(() => run.output().includes("started\n"), 10_000);
+  await reached(() => run.output().includes("started\n"), 10_000, run.output);
   const started = performance.now();
   const drainer = guarded(
     [
@@ -388,7 +404,7 @@ async function drainedAroundLongJob(
   drainer.stderr?.on("data", (data: Buffer) => {
     drained += data.toString();
   });
-  await within(
+  const drainExit = await within(
     new Promise<number>((resolve) => {
       drainer.on("close", (code) => {
         resolve(code ?? 1);
@@ -400,9 +416,9 @@ async function drainedAroundLongJob(
   worker.kill("SIGTERM");
   await delay(500);
   await scheduler.worker("w1");
-  const exit = await within(run.done, 30_000);
+  const exit = await within(run, 30_000);
   scheduler.stop();
-  return { seconds, drained, exit, output: run.output() };
+  return { drainExit, seconds, drained, exit, output: run.output() };
 }
 
 const CONVERGE = [
@@ -439,7 +455,11 @@ async function convergedBeforeAdmit(plant: string): Promise<string> {
   const done = new Promise<number>((resolve) => {
     deployer.on("exit", (code) => resolve(code ?? 1));
   });
-  await didHappen(() => existsSync(path.join(dir, "restart")), 10_000);
+  await reached(
+    () => existsSync(path.join(dir, "restart")),
+    10_000,
+    () => scheduler.status(),
+  );
   const seen = path.join(scheduler.root, "seen");
   const job = scheduler.run([
     "--",
@@ -451,14 +471,16 @@ async function convergedBeforeAdmit(plant: string): Promise<string> {
   await scheduler.restart(300, "SIGTERM");
   writeFileSync(path.join(dir, "restarted"), "");
   await within(done, 20_000);
-  await within(job.done, 20_000);
+  await within(job, 20_000);
   scheduler.stop();
   return existsSync(seen)
     ? readFileSync(seen, "utf8").trim()
     : `${job.output()}${said}`;
 }
 
-async function isAdmittedAfterStaleDrain(plant: string): Promise<boolean> {
+async function admittedAfterStaleDrain(
+  plant: string,
+): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
   const deployer = guarded(
@@ -469,11 +491,18 @@ async function isAdmittedAfterStaleDrain(plant: string): Promise<boolean> {
     ],
     { env: scheduler.env, stdio: ["ignore", "ignore", "ignore"] },
   );
-  await new Promise((resolve) => deployer.on("exit", resolve));
+  const drainExit = await new Promise<number | null>((resolve) => {
+    deployer.on("exit", resolve);
+  });
+  if (drainExit !== 0)
+    throw new Error(`the drain exited ${String(drainExit)}, not 0`);
   const job = scheduler.run(["--", "echo", "ran"]);
-  await within(job.done, 20_000);
+  const exit = await mayRunOut(
+    "the control stays drained, so its job never starts",
+    within(job, 20_000),
+  );
   scheduler.stop();
-  return job.output().includes("ran\n");
+  return { exit, output: job.output() };
 }
 
 async function harnessJobCoordinator(plant: string): Promise<string> {
@@ -485,7 +514,7 @@ async function harnessJobCoordinator(plant: string): Promise<string> {
     "-c",
     String.raw`printf "marker test=%s url=%s\n" "$NATIVIUM_SCHEDULER_TEST_RUN" "$NATIVIUM_SCHEDULER_URL"`,
   ]);
-  await within(job.done, 20_000);
+  await within(job, 20_000);
   scheduler.stop();
   const line = /^marker (.*)$/m.exec(job.output())?.[1] ?? job.output();
   return line.replace(scheduler.env.NATIVIUM_SCHEDULER_URL, "fixture");
@@ -564,7 +593,7 @@ async function selfDeploy(plant: string): Promise<string> {
       "--mem",
       "500",
       "--limit",
-      "30",
+      "300",
       "--",
       "env",
       `NATIVIUM_SCHEDULER_PLANT=${plant}`,
@@ -575,9 +604,11 @@ async function selfDeploy(plant: string): Promise<string> {
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await within(gate.done, 20_000);
+  await within(gate, 20_000);
   scheduler.stop();
-  return gate.output().includes("drained\n") ? "drained" : "waited on itself";
+  return (
+    /^(?:drained|still waiting)$/m.exec(gate.output())?.[0] ?? gate.output()
+  );
 }
 
 function resolvedRuntime(plant: string, isPinning: boolean): string {
@@ -638,7 +669,7 @@ describe("the scheduler", () => {
   it("starts the coordinator, a worker, and the client from the deploy bundle of this commit, so the worker reads job-launcher.sh beside its own module, connects, and runs a job, and the control whose bundle ships only TypeScript files leaves the worker failing at start", async ({
     expect,
   }) => {
-    expect(await bundledWorkerRuns("")).toContain("ran from the bundle");
+    expect(await bundledWorkerRuns("")).toMatch(/^ran from the bundle$/m);
     const planted = await bundledWorkerRuns("bundle-scripts-only");
     expect(planted).toContain("didn't connect");
     expect(planted).toContain("job-launcher.sh");
@@ -687,11 +718,14 @@ describe("the scheduler", () => {
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
-      isAdmittedAfterStaleDrain(""),
-      isAdmittedAfterStaleDrain("stale-drain"),
+      admittedAfterStaleDrain(""),
+      admittedAfterStaleDrain("stale-drain"),
     ]);
-    expect(kept).toBe(true);
-    expect(planted).toBe(false);
+    expect(kept.exit, kept.output).toBe(0);
+    expect(kept.output).toMatch(/^ran$/m);
+    expect(planted.exit, planted.output).toBeNull();
+    expect(planted.output).toContain("the scheduler is draining for a deploy");
+    expect(planted.output).not.toMatch(/^ran$/m);
   });
 
   it("gives a test worker's jobs the test's own coordinator, and the control leaves them without one", async ({
@@ -737,7 +771,7 @@ describe("the scheduler", () => {
       selfDeploy("no-self-exempt"),
     ]);
     expect(kept).toBe("drained");
-    expect(planted).toBe("waited on itself");
+    expect(planted).toBe("still waiting");
   });
 
   it("stops a deploy's drain at its 120 s bound and goes on around a job with an hour's limit, which survives the worker's restart and finishes, and the control that drains without a bound waits for the job to end", async ({
@@ -747,6 +781,10 @@ describe("the scheduler", () => {
       drainedAroundLongJob(""),
       drainedAroundLongJob("drain-unbounded"),
     ]);
+    for (const { drainExit, drained } of [kept, planted]) {
+      expect(drainExit, drained).toBe(0);
+      expect(drained).toContain("the deploy waits for job 1");
+    }
     expect(kept.seconds).toBeLessThan(11);
     expect(kept.drained).toMatch(
       /the deploy stopped waiting after 120 s and goes on around 1 running job, which its worker re-adopts after the restart: job 1 \(.*\) on w1/,
@@ -767,13 +805,18 @@ describe("the scheduler", () => {
     expect(kept.drained).toMatch(
       /the deploy waits for job 1 \(sh -c echo started; sleep 2; echo finished\) on w1, running \d+ s of its 1800 s run limit/,
     );
+    for (const { drainExit, drained } of [kept, early, dropped])
+      expect(drainExit, drained).toBe(0);
     expect(kept.isFinishedFirst, kept.first.output).toBe(true);
     expect(kept.first.exit, kept.first.output).toBe(0);
     expect(kept.first.output).toMatch(/started\nfinished\n/);
     expect(kept.second.exit, kept.second.output).toBe(0);
     expect(kept.second.output).toContain("second\n");
     expect(early.isFinishedFirst, early.drained).toBe(false);
-    expect(dropped.second.exit, dropped.second.output).not.toBe(0);
+    expect(dropped.second.exit, dropped.second.output).toBe(75);
+    expect(dropped.second.output).toContain(
+      "is gone from the scheduler coordinator's ledger",
+    );
   });
 });
 

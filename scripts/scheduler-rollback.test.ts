@@ -5,7 +5,13 @@ import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
-import { cluster, didHappen, here, within } from "./scheduler-fixture.ts";
+import {
+  cluster,
+  didHappen,
+  here,
+  reached,
+  within,
+} from "./scheduler-fixture.ts";
 
 const install = path.join(here, "install.ts");
 
@@ -74,7 +80,7 @@ function rolledBack(plant: string): {
 
 async function submittedDuringDrain(
   plant: string,
-): Promise<{ exit: number | null; output: string }> {
+): Promise<{ exit: number | null; output: string; isListed: boolean }> {
   const scheduler = await cluster(plant);
   const state = path.join(scheduler.root, "state");
   execFileSync(process.execPath, [
@@ -101,15 +107,16 @@ async function submittedDuringDrain(
     throw new Error(`the job never queued during the drain: ${run.output()}`);
   await scheduler.restart(300, "SIGKILL", () => restore(state, plant));
   await scheduler.worker("w1", { dims: "pool=later" });
-  const exit = await within(run.done, 15_000);
+  const exit = await within(run, 45_000);
+  const isListed = /^job 1 /m.test(scheduler.status());
   run.child.kill("SIGKILL");
   scheduler.stop();
-  return { exit, output: run.output() };
+  return { exit, output: run.output(), isListed };
 }
 
 async function strangerAfterRollback(
   plant: string,
-): Promise<{ exit: number; output: string; stranger: number }> {
+): Promise<{ exit: number | null; output: string; stranger: number }> {
   const scheduler = await cluster(plant);
   const state = path.join(scheduler.root, "state");
   execFileSync(process.execPath, [
@@ -127,7 +134,11 @@ async function strangerAfterRollback(
     "-c",
     "echo own-job",
   ]);
-  await didHappen(() => run.output().includes("scheduler: waiting"), 30_000);
+  await reached(
+    () => run.output().includes("scheduler: waiting"),
+    30_000,
+    run.output,
+  );
   const stranger = { id: 0 };
   await scheduler.restart(300, "SIGKILL", () => {
     restore(state, plant);
@@ -152,8 +163,10 @@ async function strangerAfterRollback(
       ),
     );
   });
-  await scheduler.worker("w1", { dims: "pool=later" });
-  const exit = await run.done;
+  if (plant.includes("job-token-ignored"))
+    await scheduler.worker("w1", { dims: "pool=later" });
+  const exit = await within(run, 30_000);
+  run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: run.output(), stranger: stranger.id };
 }
@@ -178,7 +191,10 @@ describe("a rolled-back deploy", () => {
       submittedDuringDrain("restore-as-is"),
       submittedDuringDrain("restore-as-is,gone-job-retried"),
     ]);
-    expect(retried.exit, retried.output).toBeNull();
+    expect(retried.exit, retried.output).toBe(75);
+    expect(retried.output).toMatch(/while following job 1 \(.*HTTP 404/);
+    expect(kept.isListed).toBe(true);
+    expect(retried.isListed).toBe(false);
     expect(kept.exit).toBe(0);
     expect(kept.output).toContain("survived-2");
     expect(planted.exit).toBe(75);
@@ -206,6 +222,6 @@ describe("a rolled-back deploy", () => {
       /infrastructure failure: job 1 on the scheduler coordinator is another client's job/,
     );
     expect(unchecked.exit, unchecked.output).toBe(0);
-    expect(unchecked.output).toContain("stranger-job");
+    expect(unchecked.output).toMatch(/^stranger-job$/m);
   });
 });

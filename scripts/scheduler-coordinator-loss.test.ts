@@ -15,6 +15,7 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
+import { treeOf } from "./scheduler-arms-fixture.ts";
 import {
   cluster,
   didHappen,
@@ -275,12 +276,9 @@ async function doesTreeOutliveLostCoordinator(plant: string): Promise<boolean> {
     "-c",
     `sleep 60 & echo $! $$ > ${file}; wait`,
   ]);
-  await reached(() => pids(file).length === 2, 30_000, run.output);
+  const tree = await treeOf(file, 2, 30_000, run.output);
   scheduler.stopCoordinator();
-  const isGone = await didHappen(
-    () => pids(file).every((pid) => !isAlive(pid)),
-    (600_000 + 30_000 + 20_000) * scale + 4000,
-  );
+  const isGone = await tree.isGone((600_000 + 30_000 + 20_000) * scale + 4000);
   scheduler.stop();
   killAll(file);
   return !isGone;
@@ -288,7 +286,12 @@ async function doesTreeOutliveLostCoordinator(plant: string): Promise<boolean> {
 
 async function reopenedOnItsPort(
   plant: string,
-): Promise<{ standby: string; exit: number | null; log: string }> {
+): Promise<{
+  standby: string;
+  exit: number | null;
+  output: string;
+  log: string;
+}> {
   const state = mkdtempSync(path.join(os.tmpdir(), "scheduler-standby-"));
   chmodSync(state, 0o555);
   const scheduler = await cluster(plant, { state: path.join(state, "state") });
@@ -310,14 +313,11 @@ async function reopenedOnItsPort(
   try {
     await scheduler.worker("w1");
   } catch {}
-  const run = scheduler.run(["--", "true"]);
-  const exit = await mayRunOut(
-    "standby-closes control: its coordinator lost its port, so the client may still be retrying",
-    within(run, 10_000),
-  );
+  const run = scheduler.run(["--", "echo", "ran"]);
+  const exit = await within(run, 10_000);
   run.child.kill("SIGKILL");
   scheduler.stop();
-  return { standby: refused, exit, log: log() };
+  return { standby: refused, exit, output: run.output(), log: log() };
 }
 
 function jobOf(
@@ -350,6 +350,7 @@ async function queuedBesideDeadWorker(
   plant: string,
 ): Promise<{
   job: () => { state: string; worker: string | null } | undefined;
+  status: () => string;
   stop: () => void;
 }> {
   const scheduler = await cluster(plant, { scale: 10 });
@@ -385,6 +386,7 @@ async function queuedBesideDeadWorker(
     );
   return {
     job: () => jobOf(scheduler.root),
+    status: () => scheduler.status(),
     stop: () => {
       run.child.kill("SIGKILL");
       scheduler.stop();
@@ -405,8 +407,12 @@ describe("the scheduler", () => {
       "its ledger opened, so it takes work on the socket it held",
     );
     expect(kept.exit).toBe(0);
+    expect(kept.output).toMatch(/^ran$/m);
     expect(planted.log).toContain("EADDRINUSE");
-    expect(planted.exit).not.toBe(0);
+    expect(planted.exit, planted.output).toBe(75);
+    expect(planted.output).toMatch(
+      /infrastructure failure: submitting to the scheduler coordinator at \S+ failed/,
+    );
   }, 60_000);
 
   it("keeps a job queued when the worker whose long poll is still open was killed, so no job goes to a poll nobody reads and sits as running on a dead worker, as a deploy canary did under load, and the control that dispatches into the closed poll hands it to that worker", async ({
@@ -416,15 +422,13 @@ describe("the scheduler", () => {
       queuedBesideDeadWorker(""),
       queuedBesideDeadWorker("dispatch-to-closed-poll"),
     ]);
-    await reached(
-      () => planted.job()?.worker != null,
-      30_000,
-      () => JSON.stringify(planted.job() ?? "no job"),
-    );
+    await reached(() => planted.job()?.worker != null, 30_000, planted.status);
     const [keptJob, plantedJob] = [kept.job(), planted.job()];
+    const keptStatus = kept.status();
     kept.stop();
     planted.stop();
     expect(keptJob).toEqual({ state: "queued", worker: null });
+    expect(keptStatus).toMatch(/^job 1 queued .*w1-host: about to start/m);
     expect(plantedJob?.worker).toBe("w1");
   }, 90_000);
 

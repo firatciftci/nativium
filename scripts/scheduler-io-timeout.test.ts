@@ -71,6 +71,7 @@ describe("the scheduler's I/O timeouts", () => {
     expect,
   }) => {
     const sources = readdirSync(here).filter((name) => name.endsWith(".ts"));
+    expect(sources).toContain("worker.ts");
     const found = sources.flatMap((name) =>
       scaled(readFileSync(path.join(here, name), "utf8")).map(
         (line) => `${name}: ${line}`,

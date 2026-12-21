@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "vitest";
+import { treeOf } from "./scheduler-arms-fixture.ts";
 import {
   cluster,
   CREDENTIAL,
@@ -52,6 +53,7 @@ async function expiredOnce(
     "-c",
     `echo $$ >> ${file}; echo started; sleep 1; echo finished`,
   ]);
+  const tree = await treeOf(file, 1, 30_000, run.output);
   await reached(() => run.output().includes("started\n"), 30_000, run.output);
   first.kill("SIGSTOP");
   await scheduler.worker("w2");
@@ -62,14 +64,11 @@ async function expiredOnce(
   );
   first.kill("SIGCONT");
   await reached(
-    () => pids(file).every((pid) => !isAlive(pid)),
+    () => tree.left().length === 0,
     4000,
-    () =>
-      `still running: ${pids(file)
-        .filter((pid) => isAlive(pid))
-        .join(", ")}`,
+    () => `still running: ${tree.left().join(", ")}`,
   );
-  const left = pids(file).filter((pid) => isAlive(pid));
+  const left = tree.left();
   run.child.kill("SIGKILL");
   scheduler.stop();
   killAll(file);
@@ -321,6 +320,7 @@ describe("the scheduler", () => {
       "-c",
       `echo $$ >> ${file}; echo started; sleep 60`,
     ]);
+    await treeOf(file, 1, 30_000, run.output);
     await reached(() => run.output().includes("started\n"), 30_000, run.output);
     first.kill("SIGSTOP");
     const second = await scheduler.worker("w2");
@@ -328,7 +328,7 @@ describe("the scheduler", () => {
     expect(gap, run.output()).toBeGreaterThan(FENCE - 5000);
     expect(gap).toBeLessThan(FENCE + 10_000);
     expect(run.output()).toContain("started on w2-host (attempt 2");
-    await reached(() => pids(file).length === 2, 20_000, run.output);
+    const tree = await treeOf(file, 2, 20_000, run.output);
     second.kill("SIGSTOP");
     const exit = await within(run, TTL + 10_000);
     expect(exit, run.output()).toBe(75);
@@ -338,7 +338,7 @@ describe("the scheduler", () => {
     first.kill("SIGCONT");
     second.kill("SIGCONT");
     expect(
-      await didHappen(() => pids(file).every((pid) => !isAlive(pid)), 4000),
+      await tree.isGone(4000),
       "the fenced workers stop their expired jobs",
     ).toBe(true);
     scheduler.stop();

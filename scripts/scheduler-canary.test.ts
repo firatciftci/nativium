@@ -40,11 +40,15 @@ describe("the scheduler", () => {
     );
     expect(kept.hosts).toBe("coordinator=old w1=old");
     expect(kept.ran).toBe(true);
+    expect(planted.said).toMatch(
+      /deploy of new failed: the canary failed: w1-host \w+ \(job \d+\) didn't start within/,
+    );
     expect(planted.hosts).toBe("coordinator=new w1=new");
     expect(uncanaried.exit, uncanaried.said).toBe(0);
     expect(uncanaried.hosts).toBe("coordinator=new w1=new");
     expect(unnamed.said).toContain(
       "waiting on the scheduler is draining for a deploy",
     );
+    expect(unnamed.ran, unnamed.output).toBe(true);
   }, 180_000);
 });

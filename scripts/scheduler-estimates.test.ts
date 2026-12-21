@@ -4,13 +4,8 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
-import {
-  cluster,
-  CREDENTIAL,
-  didHappen,
-  measuredGates,
-  within,
-} from "./scheduler-fixture.ts";
+import { measuredGates, mustStart } from "./scheduler-arms-fixture.ts";
+import { cluster, CREDENTIAL, reached, within } from "./scheduler-fixture.ts";
 
 async function refusedOversized(
   plant: string,
@@ -33,7 +28,8 @@ async function refusedOversized(
         `touch ${agentFile}; sleep 12`,
       ])
     : null;
-  if (isHoldable) await didHappen(() => existsSync(agentFile), 10_000);
+  if (agent != null)
+    await reached(() => existsSync(agentFile), 10_000, agent.output);
   const run = scheduler.run([
     "--class",
     "fast",
@@ -41,10 +37,11 @@ async function refusedOversized(
     String(memory),
     ...wait,
     "--",
-    "true",
+    "echo",
+    "ran",
   ]);
-  const exit = await within(run.done, 15_000);
-  if (agent != null) await within(agent.done, 15_000);
+  const exit = await within(run, 15_000);
+  if (agent != null) await within(agent, 15_000);
   scheduler.stop();
   return { exit, output: run.output() };
 }
@@ -75,9 +72,10 @@ async function derivedHost(
     "--mem",
     "3500",
     "--",
-    "true",
+    "echo",
+    "ran",
   ]);
-  const exit = await within(run.done, 15_000);
+  const exit = await within(run, 15_000);
   scheduler.stop();
   return {
     slots: Number(started[1]),
@@ -102,11 +100,12 @@ async function changedRequest(plant: string): Promise<string> {
       "--",
       process.execPath,
       "-e",
-      "const held = Buffer.alloc(300e6, 1); setTimeout(() => held.length, 1500)",
+      "console.log('started'); const held = Buffer.alloc(300e6, 1); setTimeout(() => held.length, 1500)",
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await within(run.done, 10_000);
+  await within(run, 10_000);
+  mustStart(run.output());
   await delay(1500);
   const reserved =
     /reserved for the gate \([^)]*\)/.exec(scheduler.status())?.[0] ?? "";
@@ -153,7 +152,11 @@ async function flooredParts(
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await didHappen(() => existsSync(file), 10_000);
+  await reached(
+    () => existsSync(file),
+    10_000,
+    () => scheduler.status(),
+  );
   const status = scheduler.status();
   const agent = scheduler.run([
     "--class",
@@ -161,10 +164,12 @@ async function flooredParts(
     "--mem",
     host.agent,
     "--",
-    "true",
+    "echo",
+    "started",
   ]);
-  const agentExit = await within(agent.done, 15_000);
-  await within(gate.done, 15_000);
+  const agentExit = await within(agent, 15_000);
+  if (agentExit === 0) mustStart(agent.output());
+  await within(gate, 15_000);
   scheduler.stop();
   return {
     status: /reserved for the gate \([^)]*\)/.exec(status)?.[0] ?? "",
@@ -176,7 +181,12 @@ async function flooredParts(
 
 async function besideGate(
   plant: string,
-): Promise<{ during: boolean; output: string; status: string }> {
+): Promise<{
+  during: boolean;
+  exit: number | null;
+  output: string;
+  status: string;
+}> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", {
     memory: 15_720,
@@ -201,7 +211,7 @@ async function besideGate(
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await didHappen(() => existsSync(running), 10_000);
+  await reached(() => existsSync(running), 10_000, gate.output);
   const status = scheduler.status();
   const device = scheduler.run([
     "--class",
@@ -213,13 +223,15 @@ async function besideGate(
     "--",
     "sh",
     "-c",
-    `[ -e ${running} ] && touch ${seen}; sleep 1`,
+    `echo started; [ -e ${running} ] && touch ${seen}; sleep 1`,
   ]);
-  await within(device.done, 30_000);
-  await within(gate.done, 30_000);
+  const exit = await within(device, 30_000);
+  mustStart(device.output());
+  await within(gate, 30_000);
   scheduler.stop();
   return {
     during: existsSync(seen),
+    exit,
     output: device.output(),
     status: /reserved for the gate \([^)]*\)/.exec(status)?.[0] ?? "",
   };
@@ -236,6 +248,7 @@ describe("the scheduler", () => {
       refusedOversized("queue-oversized", 16_000, ["--wait", "8"]),
     ]);
     expect(lent.exit, lent.output).toBe(0);
+    expect(lent.output).toMatch(/^ran$/m);
     expect(lent.output).toMatch(
       /asks for 12000 MB, more than the room outside the gate's reservation on every host, so it starts only while no gate needs that reservation/,
     );
@@ -270,6 +283,7 @@ describe("the scheduler", () => {
     );
     expect(ignored.capacity).toBe(4000);
     expect(ignored.exit, ignored.output).toBe(0);
+    expect(ignored.output).toMatch(/^ran$/m);
     expect(fixed.slots).toBe(3);
   });
 
@@ -355,6 +369,8 @@ describe("the scheduler", () => {
     expect(kept.status).toContain(
       "less than the largest recent device job here, 7300 MB, so each part runs throttled within fast linux 8420 MB",
     );
+    for (const { exit, output } of [kept, planted])
+      expect(exit, output).toBe(0);
     expect(kept.during, kept.output).toBe(true);
     expect(kept.output).not.toContain("preempted");
     expect(

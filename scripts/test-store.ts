@@ -12,9 +12,15 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import type { Host } from "./host-versions.ts";
+import {
+  compilerPrint,
+  HOST,
+  platformPrint,
+  unreadIn,
+} from "./host-versions.ts";
 import { declaredLines, declaredPrint } from "./test-environment.ts";
 
 export type Stored = {
@@ -38,6 +44,8 @@ export const GLOBAL = [
   "read:vitest.config.ts",
   "read:scripts/test-cache.ts",
   "read:scripts/disk-full.ts",
+  "read:scripts/host-versions.ts",
+  "read:scripts/scheduler/plant.ts",
   "read:scripts/test-empty-run.ts",
   "read:scripts/test-environment.ts",
   "read:scripts/test-sandbox.ts",
@@ -144,19 +152,27 @@ function isComplete(file: string, keys: Array<string>): boolean {
 export function fingerprints(
   root: string,
   provided: Record<string, (() => string) | null>,
+  host: Host = HOST,
 ): (key: string) => string {
   const memo = new Map<string, string>();
-  const built = () =>
-    digest(
-      treeHash(root, [
-        "crates",
-        "vendor",
-        "Cargo.toml",
-        "Cargo.lock",
-        "scripts/build-node.ts",
-        "scripts/webrtc",
-      ]) + execFileSync("rustc", ["-V"], { cwd: root, encoding: "utf8" }),
-    );
+  const built = () => {
+    const compiler = compilerPrint();
+    return unreadIn(compiler) == null
+      ? digest(
+          treeHash(root, [
+            "crates",
+            "vendor",
+            "Cargo.toml",
+            "Cargo.lock",
+            "scripts/build-node.ts",
+            "scripts/clean-compiled.ts",
+            "scripts/webrtc",
+          ]) +
+            execFileSync("rustc", ["-V"], { cwd: root, encoding: "utf8" }) +
+            compiler,
+        )
+      : compiler;
+  };
   const pathPrint = (name: string): string => {
     const full = path.join(root, name);
     const stat = statSync(full, { throwIfNoEntry: false });
@@ -172,7 +188,7 @@ export function fingerprints(
       case "env": {
         return name === "declared"
           ? digest(declaredPrint(root))
-          : `${process.version} ${process.platform} ${process.arch} ${os.release()}`;
+          : platformPrint(host);
       }
       case "built": {
         return built();
@@ -238,6 +254,7 @@ export function openStore(
 ) {
   let current: Record<string, string> | undefined;
   const variablesNow = () => (current ??= variables());
+  const unread = new Set<string>();
   const combined = (file: string, keys: Array<string>) =>
     digest(
       [
@@ -295,6 +312,7 @@ export function openStore(
     }
   };
   return {
+    unread,
     find(file: string): {
       hit?: Stored;
       ms?: number | undefined;
@@ -326,9 +344,12 @@ export function openStore(
     },
     record(file: string, keys: Array<string>, ms: number): boolean {
       if (!isComplete(file, keys)) return false;
+      const sorted = [...new Set(keys)].toSorted(byName);
+      const missing = sorted.flatMap((key) => unreadIn(fingerprint(key)) ?? []);
+      for (const reason of missing) unread.add(reason);
+      if (missing.length > 0) return false;
       const folder = folderOf(directory, file);
       mkdirSync(folder, { recursive: true });
-      const sorted = [...new Set(keys)].toSorted(byName);
       const temporary = () =>
         path.join(folder, `.${process.pid}-${randomUUID()}.tmp`);
       const prints = Object.fromEntries(

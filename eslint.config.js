@@ -200,6 +200,22 @@ export default antfu(
     rules: { "node/no-process-env": "off" },
   },
   {
+    files: ["scripts/scheduler*.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        "TSEnumDeclaration[const=true]",
+        "TSExportAssignment",
+        {
+          selector:
+            "ExpressionStatement > :matches(AwaitExpression, UnaryExpression[operator='void']) > CallExpression[callee.name='didHappen']",
+          message:
+            "A dropped didHappen passes when the wait runs out: use reached, or mayRunOut with the reason it may.",
+        },
+      ],
+    },
+  },
+  {
     files: ["**/dev/driver.ts", "**/dev/inspector/runtime.ts"],
     rules: { "no-eval": "off" },
   },

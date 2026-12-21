@@ -9,6 +9,7 @@ import {
   didHappen,
   isAlive,
   killAll,
+  mayRunOut,
   pids,
   reached,
   within,
@@ -120,7 +121,10 @@ export async function strayAfterCut(
       await canceled(scheduler);
     }
     await within(run, 60_000);
-    await didHappen(() => pids(file).every((pid) => !isAlive(pid)), 5000);
+    await mayRunOut(
+      "cut-as-whole control: it leaves one process running",
+      didHappen(() => pids(file).every((pid) => !isAlive(pid)), 5000),
+    );
     return {
       left: pids(file).flatMap((pid) => described(pid)),
       output: run.output(),

@@ -8,16 +8,15 @@ import {
 import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
-import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import type { Run } from "./scheduler-fixture.ts";
+import { peakOf, placed } from "./scheduler-arms-fixture.ts";
 import {
   cluster,
-  didHappen,
   fakeDevices,
   guarded,
   marker,
-  placed,
+  reached,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -38,7 +37,7 @@ async function restartedServices(
       "--",
       "sh",
       "-c",
-      `echo ${id} > ${path.join(services, "adb")}`,
+      `echo ${id} > ${path.join(services, "adb")}; echo restarted`,
     ]);
   const runs: Array<Run> = [];
   for (const [device, id] of [
@@ -48,7 +47,9 @@ async function restartedServices(
     ["sn-android", "error"],
   ] as const) {
     const run = restart(device, id);
-    await within(run.done, 20_000);
+    await within(run, 20_000);
+    if (!/^restarted$/m.test(run.output()))
+      throw new Error(`the job never restarted adb: ${run.output()}`);
     runs.push(run);
   }
   scheduler.stop();
@@ -86,7 +87,7 @@ async function cleanedDevices(
     "-c",
     `echo Booted > ${state}/sims/CLONE-1; touch ${emulator}/dev.nativium.left ${emulator}/org.test.app; printf 'ios CLONE-1\nandroid emulator-5554\napp android emulator-5554 org.test.app\n' >> "$NATIVIUM_JOB_DEVICES"; echo "leased $NATIVIUM_SCHEDULER_DEVICES"`,
   ]);
-  await within(run.done, 10_000);
+  await within(run, 10_000);
   scheduler.stop();
   const left = [
     "sims/CLONE-1",
@@ -118,11 +119,12 @@ async function defaultWaits(plant: string): Promise<Record<string, number>> {
     db.close();
     return rows.map(({ id, wait }) => ({ label: String(id), wait }));
   };
-  await didHappen(
+  await reached(
     () =>
       waits().length === 3 &&
       runs.every((run) => /scheduler: job \d+/.test(run.output())),
     20_000,
+    () => scheduler.status(),
   );
   const found: Record<string, number> = {};
   for (const [index, run] of runs.entries()) {
@@ -136,7 +138,7 @@ async function defaultWaits(plant: string): Promise<Record<string, number>> {
 }
 
 function leasing(wait: Array<string> = []): Array<string> {
-  return ["--device", "sn-ios", ...wait, "--", "true"];
+  return ["--device", "sn-ios", ...wait, "--", "echo", "leased"];
 }
 
 async function resolvedAdb(plant: string): Promise<number | null> {
@@ -156,9 +158,14 @@ async function resolvedAdb(plant: string): Promise<number | null> {
     "--",
     "sh",
     "-c",
-    `touch ${state}/adb/emulator-5554/dev.nativium.left; echo "android emulator-5554" >> "$NATIVIUM_JOB_DEVICES"`,
+    `touch ${state}/adb/emulator-5554/dev.nativium.left && echo "android emulator-5554" >> "$NATIVIUM_JOB_DEVICES" && echo seeded`,
   ]);
-  await within(first.done, 10_000);
+  await reached(
+    () => first.output().includes("seeded\n"),
+    10_000,
+    first.output,
+  );
+  await within(first, 10_000);
   const second = scheduler.run([
     "--device",
     "sn-android",
@@ -166,7 +173,7 @@ async function resolvedAdb(plant: string): Promise<number | null> {
     "--",
     "true",
   ]);
-  const exit = await within(second.done, 10_000);
+  const exit = await within(second, 10_000);
   scheduler.stop();
   return exit;
 }
@@ -184,17 +191,25 @@ async function heldBack(
     "--",
     "sh",
     "-c",
-    `echo Booted > ${state}/sims/CLONE-2; echo "ios CLONE-2" >> "$NATIVIUM_JOB_DEVICES"`,
+    `echo Booted > ${state}/sims/CLONE-2; echo "ios CLONE-2" >> "$NATIVIUM_JOB_DEVICES"; echo cloned`,
   ]);
-  await within(first.done, 10_000);
+  await within(first, 10_000);
   const second = scheduler.run(
     leasing(plant === "device-check" ? [] : ["--wait", "40"]),
   );
-  const secondExit = await within(second.done, 6000);
+  const secondExit = await within(second, 6000);
   rmSync(path.join(state, "stuck"));
   const third = scheduler.run(leasing());
-  const thirdExit = await within(third.done, 15_000);
+  const thirdExit = await within(third, 15_000);
   scheduler.stop();
+  if (!/^cloned$/m.test(first.output()))
+    throw new Error(`the job never left its clone: ${first.output()}`);
+  for (const [run, exit] of [
+    [second, secondExit],
+    [third, thirdExit],
+  ] as const)
+    if (exit === 0 && !/^leased$/m.test(run.output()))
+      throw new Error(`the job never leased the device: ${run.output()}`);
   return {
     second: secondExit,
     third: thirdExit,
@@ -219,7 +234,11 @@ async function leased(plant: string): Promise<string> {
       `echo ${label} >> ${file}; sleep ${seconds}`,
     ]);
   const first = job("sn-a", "a1", 3);
-  await didHappen(() => existsSync(file), 10_000);
+  await reached(
+    () => existsSync(file),
+    10_000,
+    () => scheduler.status(),
+  );
   const second = job("sn-a", "a2");
   const other = job("sn-b", "b", 3);
   await placed(scheduler, [first, second, other]);
@@ -227,7 +246,11 @@ async function leased(plant: string): Promise<string> {
   const running = await placed(scheduler, [first, second, other, exclusive]);
   const lines = (): Array<string> =>
     readFileSync(file, "utf8").split("\n").filter(Boolean);
-  await didHappen(() => lines().length >= running, 10_000);
+  await reached(
+    () => lines().length >= running,
+    10_000,
+    () => scheduler.status(),
+  );
   const early = lines();
   await Promise.all(
     [first, second, other, exclusive].map(async (run) => run.done),
@@ -246,10 +269,11 @@ async function devicePeak(plant: string): Promise<number> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { env: fakeDevices(scheduler.root).env });
   const udid = `TEST-DEVICE-${path.basename(scheduler.root)}`;
+  const held = path.join(scheduler.root, "held");
   const device = guarded(
     [
       "-e",
-      "const held = Buffer.alloc(200e6, 1); setInterval(() => held.length, 1000)",
+      `const held = Buffer.alloc(200e6, 1); require("node:fs").writeFileSync(${JSON.stringify(held)}, ""); setInterval(() => held.length, 1000)`,
       udid,
     ],
     {
@@ -260,17 +284,23 @@ async function devicePeak(plant: string): Promise<number> {
       },
     },
   );
-  await delay(500);
+  await reached(
+    () => existsSync(held),
+    10_000,
+    () => `the device exited ${String(device.exitCode)}`,
+  );
   const run = scheduler.run([
     "--",
     "sh",
     "-c",
-    `echo "ios ${udid}" >> "$NATIVIUM_JOB_DEVICES"; sleep 2`,
+    `echo "ios ${udid}" >> "$NATIVIUM_JOB_DEVICES"; sleep 2; echo leased`,
   ]);
-  await within(run.done, 10_000);
+  const exit = await within(run, 10_000);
+  const hasHeld = device.exitCode == null && device.signalCode == null;
   device.kill("SIGKILL");
   scheduler.stop();
-  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
+  if (!hasHeld) throw new Error("the device exited before its job ended");
+  return peakOf({ exit, output: run.output() }, "leased");
 }
 
 async function deviceOffers(plant: string): Promise<Array<string>> {
@@ -291,7 +321,11 @@ async function deviceOffers(plant: string): Promise<Array<string>> {
     /^ {2}device sn-dead .*$/m.exec(scheduler.status())?.[0] ?? "";
   const states = [line()];
   alive("DEAD", "sn-dead");
-  await didHappen(() => !line().includes("held back"), 15_000);
+  await reached(
+    () => !line().includes("held back"),
+    15_000,
+    () => scheduler.status(),
+  );
   states.push(
     line(),
     /^ {2}device sn-alive .*$/m.exec(scheduler.status())?.[0] ?? "",
@@ -335,7 +369,6 @@ describe("the scheduler", () => {
   }) => {
     expect(await devicePeak("")).toBeGreaterThan(150);
     const planted = await devicePeak("device-memory");
-    expect(planted).toBeGreaterThanOrEqual(0);
     expect(planted).toBeLessThan(100);
   });
 
@@ -354,6 +387,9 @@ describe("the scheduler", () => {
     const planted = await cleanedDevices("device-check");
     expect(planted.left, planted.output).toHaveLength(4);
     const uncounted = await cleanedDevices("uncounted-recovery");
+    expect(uncounted.output).toMatch(
+      /recovered: on w1-host, simulator CLONE-1 is still there \(Booted\)/,
+    );
     expect(uncounted.output).toContain(", 0 recoveries\n");
   });
 

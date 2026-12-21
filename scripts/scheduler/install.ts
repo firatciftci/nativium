@@ -296,6 +296,7 @@ export type Target = {
 
 const STATE = path.join(home, ".cache", "nativium", "scheduler");
 const CANARY_WAIT = seconds(300);
+const HOLD_WAIT = seconds(150);
 
 export function backupLedger(state: string): void {
   refuseLiveLedger(state);
@@ -417,6 +418,7 @@ type Worked = {
   name: string;
   host: string;
   online: boolean;
+  seen: number;
   slots: number;
   dims: Record<string, string>;
   devices: Record<string, unknown>;
@@ -540,6 +542,43 @@ async function withdraw(id: number): Promise<void> {
   } catch {}
 }
 
+async function hasHoldPassed(worker: string, device: string): Promise<boolean> {
+  const ended = Date.now();
+  const deadline = ended + HOLD_WAIT;
+  while (Date.now() < deadline && !isPlanted("held-canary-fails-at-once")) {
+    await delay(seconds(1) / 4);
+    try {
+      const workers = await workersOnline();
+      const now = workers.find(({ name }) => name === worker);
+      if (now != null && now.seen > ended && now.quarantined[device] == null)
+        return true;
+    } catch {}
+  }
+  return false;
+}
+
+async function verdictOf(
+  name: string,
+  id: number,
+  { exit, log }: { exit: string; log: string },
+  { worker, device }: { worker: string; device: string | undefined },
+): Promise<string | null> {
+  if (exit !== "0")
+    return `${name} (job ${id}) exited ${exit}: ${log.trim().split("\n").at(-1) ?? ""}`;
+  const [held] =
+    /^scheduler: .* stays held back until it passes$/m.exec(log) ?? [];
+  if (device != null && held != null && !isPlanted("held-canary-passes")) {
+    if (!(await hasHoldPassed(worker, device)))
+      return `${name} (job ${id}) exited 0 and left ${device} held back for ${HOLD_WAIT / seconds(1)} s: ${held}`;
+    console.warn(
+      `deploy canary: ${name} (job ${id}) left ${device} held back, and a later check freed it: ${held}`,
+    );
+  }
+  if (!isPlanted("canary-unlogged"))
+    console.warn(`deploy canary: ${name} ran as job ${id}, exit 0`);
+  return null;
+}
+
 async function canaryRun(
   worker: Worked,
   klass: string,
@@ -575,13 +614,13 @@ async function canaryRun(
     );
     log += await response.text();
     const exit = response.headers.get("x-exit");
-    if (exit === "0") {
-      if (!isPlanted("canary-unlogged"))
-        console.warn(`deploy canary: ${name} ran as job ${id}, exit 0`);
-      return null;
-    }
     if (exit != null)
-      return `${name} (job ${id}) exited ${exit}: ${log.trim().split("\n").at(-1) ?? ""}`;
+      return verdictOf(
+        name,
+        id,
+        { exit, log },
+        { worker: worker.name, device: devices[0] },
+      );
     const verdict = await stalled(
       name,
       id,

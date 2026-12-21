@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -23,6 +24,7 @@ import {
   BUILD_NODE,
   CARGO_TEST,
   CHECK,
+  CLEAN_COMPILED,
   CLIPPY,
   COVERAGE,
   cryptoHeader,
@@ -41,6 +43,7 @@ import {
   WPT_CHECKOUTS,
 } from "./fast-steps.ts";
 import { hermesKey } from "./hermes.ts";
+import { isPlanted } from "./scheduler/plant.ts";
 import { uncontrolledSteps } from "./step-controls.ts";
 import { cache, project as fixture } from "./test-cache-fixture.ts";
 
@@ -59,6 +62,7 @@ const steps = {
   BUILD_NODE: weakened("BUILD_NODE", BUILD_NODE),
   CARGO_TEST: weakened("CARGO_TEST", CARGO_TEST),
   CHECK: weakened("CHECK", CHECK),
+  CLEAN_COMPILED: weakened("CLEAN_COMPILED", CLEAN_COMPILED),
   CLIPPY: weakened("CLIPPY", CLIPPY),
   COVERAGE: weakened("COVERAGE", COVERAGE),
   ENTRY_POINTS: weakened("ENTRY_POINTS", ENTRY_POINTS),
@@ -784,7 +788,16 @@ function addon(name: string, body: string): Record<string, string> {
   };
 }
 
-function binding(lib: string): string {
+function modules(entry: string, found: Record<string, string> = {}) {
+  if (found[entry] != null) return found;
+  found[entry] = readFileSync(path.join(repo, entry), "utf8");
+  const names = found[entry].matchAll(/from "(\.[^"]+)"/g);
+  for (const [, name = ""] of names)
+    modules(path.join(path.dirname(entry), name), found);
+  return found;
+}
+
+function binding(lib: string, extra: Record<string, string> = {}): string {
   const root = scratch({
     "Cargo.toml":
       '[workspace]\nresolver = "3"\nmembers = ["crates/node", "crates/gpu-node"]\n',
@@ -809,6 +822,7 @@ function binding(lib: string): string {
     "scripts/webrtc/unit.ts": "export function refreshHeadless(): void {}\n",
     ...addon("node", lib),
     ...addon("gpu-node", "pub fn two() -> i32 {\n    2\n}\n"),
+    ...extra,
   });
   mkdirSync(path.join(root, "crates/node/npm", platform), { recursive: true });
   return root;
@@ -833,6 +847,183 @@ control(
       ).toBe(true);
   },
 );
+
+const COMPILES_C = {
+  "Cargo.toml":
+    '[workspace]\nresolver = "3"\nmembers = ["crates/node", "crates/gpu-node", "crates/codec", "crates/cc"]\n',
+  "crates/node/Cargo.toml": `${addon("node", "")["crates/node/Cargo.toml"]}\n[dependencies]\ncodec = { path = "../codec" }\n`,
+  "crates/cc/Cargo.toml":
+    '[package]\nname = "cc"\nversion = "1.0.0"\nedition = "2024"\n',
+  "crates/cc/src/lib.rs": `pub fn compile(file: &str) {
+    let out = std::env::var("OUT_DIR").unwrap();
+    let status = std::process::Command::new("cc")
+        .args(["-c", file, "-o"])
+        .arg(std::path::Path::new(&out).join("codec.o"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+`,
+  "crates/codec/Cargo.toml":
+    '[package]\nname = "codec"\nversion = "1.0.0"\nedition = "2024"\nbuild = "build.rs"\n\n[build-dependencies]\ncc = { path = "../cc" }\n',
+  "crates/codec/build.rs":
+    'fn main() {\n    println!("cargo:rerun-if-changed=codec.c");\n    cc::compile("codec.c");\n}\n',
+  "crates/codec/codec.c": "int codec(void) { return 1; }\n",
+  "crates/codec/src/lib.rs": "",
+};
+
+function executable(file: string, body: string): void {
+  writeFileSync(file, `#!/bin/sh\n${body}\n`);
+  chmodSync(file, 0o755);
+}
+
+function pathWith(folder: string): { PATH: string } {
+  return { PATH: `${folder}${path.delimiter}${process.env.PATH ?? ""}` };
+}
+
+control(
+  ["CLEAN_COMPILED"],
+  "compiler makes the next build compile the binding's C again after a compiler update, also when a build ran by itself in between, when a cleanup was cut off, and when the marker is missing or unreadable, and keeps it otherwise; red under the plants stale-objects (never cleans), marker-by-build (a build writes the marker), and marker-first (the marker is written before the cleanup)",
+  () => {
+    const root = binding("pub fn one() -> i32 {\n    1\n}\n", {
+      ...COMPILES_C,
+      ...modules("scripts/clean-compiled.ts"),
+      "scripts/webrtc/unit.ts":
+        'export const HEADLESS_LIBRARY = "";\n\nexport function hasWebRTC(): boolean {\n  return false;\n}\n\nexport function refreshHeadless(): void {}\n',
+    });
+    const marker = path.join(root, "target/debug/nativium-compiler");
+    const log = path.join(root, "compiled");
+    const compiler = (version: string): string => {
+      const folder = path.join(root, version);
+      mkdirSync(folder);
+      for (const name of ["cc", "c++"]) {
+        const real = execFileSync("sh", ["-c", `command -v ${name}`], {
+          encoding: "utf8",
+        }).trim();
+        executable(
+          path.join(folder, name),
+          `[ "$1" = --version ] && { echo "${name} (GCC) ${version}"; exit 0; }\n[ "$1" = -c ] && echo "$2" >> "${log}"\nexec "${real}" "$@"`,
+        );
+      }
+      return folder;
+    };
+    const build = (folder: string): number => {
+      writeFileSync(log, "");
+      const { status, output } = step(root, steps.BUILD_NODE, pathWith(folder));
+      expect(status, output).toBe(0);
+      return readFileSync(log, "utf8").split("\n").length - 1;
+    };
+    const fast = (folder: string): number => {
+      const { status, output } = step(
+        root,
+        steps.CLEAN_COMPILED,
+        pathWith(folder),
+      );
+      expect(status, output).toBe(0);
+      return build(folder);
+    };
+    const old = compiler("16.2.1-3");
+    const updated = compiler("16.2.1-4");
+    const newest = compiler("16.2.1-5");
+    expect(fast(old)).toBe(1);
+    expect(fast(old)).toBe(0);
+    expect(build(updated), "a build by itself keeps old objects").toBe(0);
+    if (isPlanted("marker-by-build"))
+      writeFileSync(
+        marker,
+        readFileSync(marker, "utf8").replaceAll("16.2.1-3", "16.2.1-4"),
+      );
+    expect(fast(updated), "after an update and a build by itself").toBe(1);
+    expect(fast(updated)).toBe(0);
+    const cargo = execFileSync("sh", ["-c", "command -v cargo"], {
+      encoding: "utf8",
+    }).trim();
+    executable(
+      path.join(newest, "cargo"),
+      `[ "$1" = clean ] && exit 1\nexec "${cargo}" "$@"`,
+    );
+    const cutOff = step(root, steps.CLEAN_COMPILED, pathWith(newest));
+    expect(cutOff.status, cutOff.output).not.toBe(0);
+    rmSync(path.join(newest, "cargo"));
+    expect(fast(newest), "after a cleanup that was cut off").toBe(1);
+    rmSync(marker);
+    expect(fast(newest), "without a marker").toBe(1);
+    writeFileSync(marker, "");
+    expect(fast(newest), "with an unreadable marker").toBe(1);
+    executable(path.join(newest, "cc"), "exit 1");
+    const unknown = step(root, steps.CLEAN_COMPILED, pathWith(newest));
+    expect(unknown.status, unknown.output).toBe(75);
+    expect(unknown.output).toContain(
+      "infrastructure failure: can't tell which C compiler",
+    );
+  },
+  300_000,
+);
+
+it("fast.ts ends the part before it builds or tests anything when the compiler step fails, and the control that runs the step beside the others tests anyway", () => {
+  const source = modules("scripts/fast.ts");
+  const ranWith = (
+    fast: string,
+    exit: number,
+  ): { status: number | null; ran: Array<string> } => {
+    const stubs = [
+      NODE,
+      RUST,
+      CLEAN_COMPILED,
+      BUILD_NODE,
+      WPT_CHECKOUTS,
+      HERMES_INSTALL,
+      VITEST,
+      COVERAGE,
+    ].map(({ name, args }): [string, string] => [
+      args[0] ?? "",
+      `import { appendFileSync } from "node:fs";\nappendFileSync("ran", ${JSON.stringify(`${name}\n`)});\nprocess.exitCode = ${name === CLEAN_COMPILED.name ? exit : 0};\n`,
+    ]);
+    const root = scratch({
+      ...source,
+      "scripts/fast.ts": fast,
+      ...Object.fromEntries(stubs),
+      ran: "",
+      "package.json": JSON.stringify({ type: "module" }),
+      "bin/report": "",
+    });
+    executable(path.join(root, "bin/pnpm"), "exit 0");
+    const { status } = step(
+      root,
+      { name: "fast", command: process.execPath, args: ["scripts/fast.ts"] },
+      {
+        ...pathWith(path.join(root, "bin")),
+        NATIVIUM_FAST_PART: "mac",
+        NATIVIUM_JOB_REPORT: path.join(root, "bin/report"),
+      },
+    );
+    return {
+      status,
+      ran: readFileSync(path.join(root, "ran"), "utf8").trim().split("\n"),
+    };
+  };
+  const real = source["scripts/fast.ts"] ?? "";
+  const first = [NODE.name, RUST.name, CLEAN_COMPILED.name];
+  expect(ranWith(real, 0)).toEqual({
+    status: 0,
+    ran: [
+      ...first,
+      BUILD_NODE.name,
+      WPT_CHECKOUTS.name,
+      HERMES_INSTALL.name,
+      VITEST.name,
+      COVERAGE.name,
+    ],
+  });
+  expect(ranWith(real, 1)).toEqual({ status: 3, ran: first });
+  const beside = real
+    .replace("[NODE, RUST, CLEAN_COMPILED]", "[NODE, RUST]")
+    .replace(
+      "? await Promise.all([",
+      "? await Promise.all([didPass(CLEAN_COMPILED),",
+    );
+  expect(ranWith(beside, 1).ran).toContain(VITEST.name);
+});
 
 control(
   ["KIT_SYNC"],

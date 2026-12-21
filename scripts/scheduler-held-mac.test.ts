@@ -14,6 +14,7 @@ import { describe, it } from "vitest";
 import {
   cluster,
   killAll,
+  mayRunOut,
   pids,
   reached,
   within,
@@ -28,6 +29,7 @@ async function pastBrokenTool(
 ): Promise<{
   left: Array<string>;
   exits: Array<number | null>;
+  hasRun: Array<boolean>;
   hasNextStarted: boolean;
   builds: number;
   output: string;
@@ -47,7 +49,7 @@ async function pastBrokenTool(
   mkdirSync(bin);
   writeFileSync(
     path.join(bin, "xcrun"),
-    `#!/bin/sh\n[ "$1" = swiftc ] && echo build >> ${calls}\n[ -e ${down} ] && { echo "no space left" >&2; exit 1; }\nexec /usr/bin/xcrun "$@"\n`,
+    `#!/bin/sh\n[ "$1" = swiftc ] || exec /usr/bin/xcrun "$@"\necho build >> ${calls}\n[ -e ${down} ] && { echo "no space left" >&2; exit 1; }\nexec /usr/bin/xcrun "$@"\n`,
     { mode: 0o755 },
   );
   await scheduler.worker("w1", {
@@ -73,7 +75,7 @@ async function pastBrokenTool(
     "--device",
     "sn-ios",
     "--",
-    ...(fault === "fails" ? [process.execPath, "-e", orphan] : ["true"]),
+    ...(fault === "fails" ? [process.execPath, "-e", orphan] : ["echo", "ran"]),
   ]);
   try {
     if (fault === "fails") {
@@ -89,12 +91,19 @@ async function pastBrokenTool(
       "--wait",
       "100",
       "--",
-      "true",
+      "echo",
+      "ran",
     ]);
-    const second = await within(next.done, isKeptBack ? 10_000 : 90_000);
+    const second = await (isKeptBack
+      ? mayRunOut(
+          "no-tool-rebuild control, and the arm whose tool can't be built: the device stays held",
+          within(next, 10_000),
+        )
+      : within(next, 90_000));
     return {
       left: pids(file).flatMap((pid) => described(pid)),
       exits: [exit, second],
+      hasRun: [run, next].map((each) => /^ran$/m.test(each.output())),
       hasNextStarted: next.output().includes("started on w1-host"),
       builds: readFileSync(calls, "utf8").trim().split("\n").length,
       output: run.output() + next.output(),
@@ -129,6 +138,7 @@ describe("a Mac job whose processes nobody can list", () => {
       ]);
       expect(kept.left, kept.output).toEqual([]);
       expect(kept.exits, kept.output).toEqual([0, 0]);
+      expect(kept.hasRun[1], kept.output).toBe(true);
       expect(planted.left, planted.output).toHaveLength(1);
     },
   );
@@ -141,8 +151,10 @@ describe("a Mac job whose processes nobody can list", () => {
         pastBrokenTool("", "is gone"),
         pastBrokenTool("no-tool-rebuild", "is gone"),
       ]);
-      expect(kept.exits[1], kept.output).toBe(0);
+      expect(kept.exits, kept.output).toEqual([0, 0]);
+      expect(kept.hasRun, kept.output).toEqual([true, true]);
       expect(planted.exits, planted.output).toEqual([75, null]);
+      expect(planted.hasRun, planted.output).toEqual([true, false]);
       expect(planted.hasNextStarted, planted.output).toBe(false);
       expect(planted.builds, planted.output).toBe(1);
     },
@@ -152,11 +164,12 @@ describe("a Mac job whose processes nobody can list", () => {
     "is held under a line that names the footprint tool and the compiler's error when the tool is gone and can't be built again",
     { timeout: 180_000 },
     async ({ expect }) => {
-      const { exits, hasNextStarted, output } = await pastBrokenTool(
+      const { exits, hasRun, hasNextStarted, output } = await pastBrokenTool(
         "",
         "can't be built",
       );
       expect(exits, output).toEqual([75, null]);
+      expect(hasRun, output).toEqual([true, false]);
       expect(hasNextStarted, output).toBe(false);
       expect(output).toMatch(
         /job 1 is over on w1-host, but the footprint tool failed for 30 s \(it's gone and can't be built again: .*xcrun swiftc.*\), so nothing shows its processes are gone/,

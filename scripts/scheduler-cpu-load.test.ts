@@ -1,6 +1,7 @@
 import process from "node:process";
 import { describe, it } from "vitest";
-import { guarded, measuredCpu } from "./scheduler-fixture.ts";
+import { measuredCpu } from "./scheduler-arms-fixture.ts";
+import { guarded } from "./scheduler-fixture.ts";
 
 const BURNERS = 3;
 

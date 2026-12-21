@@ -9,6 +9,7 @@ import {
   committedRepo,
   didHappen,
   gateDriver,
+  reached,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -18,7 +19,7 @@ async function roleOnly(
   const scheduler = await cluster(plant);
   await scheduler.worker("driver", { dims: "role=gate", slots: 1 });
   const run = scheduler.run(["--wait", "40", "--", "echo", "ran"]);
-  const exit = await within(run.done, 20_000);
+  const exit = await within(run, 20_000);
   scheduler.stop();
   return { exit, output: run.output() };
 }
@@ -30,10 +31,14 @@ async function driverKilled(
   const first = await scheduler.worker("d1", { dims: "role=gate", slots: 1 });
   const driver = gateDriver(scheduler.root, { seconds: 0, hangsOnce: true });
   const run = scheduler.gate("h1", driver, 300);
-  await didHappen(() => existsSync(path.join(scheduler.root, "hung")), 10_000);
+  await reached(
+    () => existsSync(path.join(scheduler.root, "hung")),
+    10_000,
+    () => scheduler.status(),
+  );
   first.kill("SIGKILL");
   await scheduler.worker("d2", { dims: "role=gate", slots: 1 });
-  const exit = await within(run.done, 50_000);
+  const exit = await within(run, 50_000);
   scheduler.stop();
   return { exit, output: run.output(), batches: batches(scheduler.root) };
 }
@@ -101,7 +106,7 @@ async function stagedPast(plant: string): Promise<string> {
   const run = scheduler.run(["--checkout", "repo", "--", "true"], {
     CWD: repo,
   });
-  await within(run.done, 30_000);
+  await within(run, 30_000);
   scheduler.stop();
   return run.output();
 }
@@ -118,6 +123,9 @@ describe("the scheduler", () => {
     expect(kept).toMatch(/w1-host: fatal: .*mirror\.git/);
     expect(kept).not.toContain("driver-host");
     expect(planted).toContain("driver-host");
+    expect(planted).toMatch(
+      /pushing the snapshot .* failed on every matching host .*w1-host: \S/,
+    );
     expect(planted).not.toMatch(/w1-host: fatal: .*mirror\.git/);
   });
 
@@ -130,8 +138,11 @@ describe("the scheduler", () => {
     ]);
     expect(kept.exit).toBe(0);
     expect(kept.results).toEqual(["landed h1"]);
+    expect(planted.exit).toBe(75);
     expect(planted.results).toHaveLength(1);
-    expect(planted.results[0]).not.toBe("landed h1");
+    expect(planted.results[0]).toMatch(
+      /h1's client lost its link to the coordinator .* so it left the gate queue/,
+    );
   });
 
   it("puts a killed gate driver's heads back in the queue once its lease lapses, and the next batch tests them, and the control that doesn't requeue leaves the head waiting", async ({
@@ -156,6 +167,7 @@ describe("the scheduler", () => {
       roleOnly("shared-role"),
     ]);
     expect(kept.exit).toBe(75);
+    expect(kept.output).toContain("no worker has these dimensions");
     expect(kept.output).not.toMatch(/^ran$/m);
     expect(planted.exit).toBe(0);
     expect(planted.output).toMatch(/^ran$/m);

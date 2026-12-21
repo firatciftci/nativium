@@ -1,0 +1,109 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it, onTestFinished } from "vitest";
+import {
+  cluster,
+  didHappen,
+  mayRunOut,
+  reached,
+  within,
+} from "./scheduler-fixture.ts";
+
+function unrunLog(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "unrun-log-"));
+  onTestFinished(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return path.join(dir, "log");
+}
+
+async function ranUnder(
+  mode: string,
+  log: string,
+): Promise<{ exit: number | null; output: string }> {
+  const scheduler = await cluster("", { unrun: { mode, log } });
+  await scheduler.worker("w1");
+  const run = scheduler.run(["--", "sh", "-c", "echo ran; exit 3"]);
+  const exit = await within(run, 20_000);
+  scheduler.stop();
+  return { exit, output: run.output() };
+}
+
+function kindsIn(log: string): Array<string> {
+  return readFileSync(log, "utf8")
+    .trimEnd()
+    .split("\n")
+    .map((line) => {
+      const fields = line.split("\t", 4);
+      return `${fields[0]} ${fields[3]}`;
+    });
+}
+
+describe("the scheduler fixture", () => {
+  it("ends a planted job before its command, with exit 0 or as infrastructure, and the counting mode runs it", async ({
+    expect,
+  }) => {
+    const log = unrunLog();
+    const counted = await ranUnder("count", log);
+    expect(counted.exit, counted.output).toBe(3);
+    expect(counted.output).toMatch(/^ran$/m);
+    const quiet = await ranUnder("exit-0", log);
+    expect(quiet.exit, quiet.output).toBe(0);
+    expect(quiet.output).not.toMatch(/^ran$/m);
+    const failed = await ranUnder("infrastructure", log);
+    expect(failed.exit, failed.output).toBe(75);
+    expect(failed.output).toContain("the planted job never ran its command");
+    expect(failed.output).not.toMatch(/^ran$/m);
+    expect(kindsIn(log)).toEqual(
+      [1, 2, 3].flatMap((arm) => [
+        `arm ${arm}`,
+        `planted ${arm}`,
+        `job ${arm}`,
+      ]),
+    );
+  });
+
+  it("plants only the cluster a pass names, and runs the jobs of the others", async ({
+    expect,
+  }) => {
+    const log = unrunLog();
+    const first = await ranUnder("exit-0:2", log);
+    expect(first.exit, first.output).toBe(3);
+    const second = await ranUnder("exit-0:2", log);
+    expect(second.exit, second.output).toBe(0);
+    const third = await ranUnder("exit-0:2", log);
+    expect(third.exit, third.output).toBe(3);
+    expect(kindsIn(log)).toEqual([
+      "arm 1",
+      "arm 2",
+      "planted 2",
+      "job 2",
+      "arm 3",
+    ]);
+  });
+
+  it("throws with what the job printed when an arm never reaches its point, and fails a wait for a job that never ends, unless the test allows that wait to run out", async ({
+    expect,
+  }) => {
+    await expect(
+      reached(
+        () => false,
+        100,
+        () => "all it printed",
+      ),
+    ).rejects.toThrow(/never reached what it measures[\s\S]*all it printed/);
+    expect(await didHappen(() => false, 100)).toBe(false);
+    const endless = new Promise<number>(() => {});
+    await expect(within(endless, 100)).rejects.toThrow(
+      "it didn't end within 100 ms",
+    );
+    expect(
+      await mayRunOut("the job never ends", within(endless, 100)),
+    ).toBeNull();
+    await expect(
+      mayRunOut("only a wait may", Promise.reject(new Error("another fault"))),
+    ).rejects.toThrow("another fault");
+    expect(await within(Promise.resolve(0), 10_000)).toBe(0);
+  });
+});

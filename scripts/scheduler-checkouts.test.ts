@@ -5,10 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { describe, it } from "vitest";
+import { leakedEnvironment } from "./scheduler-arms-fixture.ts";
 import {
   cluster,
   didHappen,
-  leakedEnvironment,
+  reached,
   staged,
   within,
 } from "./scheduler-fixture.ts";
@@ -19,8 +20,8 @@ async function overCeiling(
 ): Promise<{ exit: number | null; output: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
-  const run = scheduler.run([...args, "--", "true"]);
-  const exit = await within(run.done, 10_000);
+  const run = scheduler.run([...args, "--", "echo", "ran"]);
+  const exit = await within(run, 10_000);
   scheduler.stop();
   return { exit, output: run.output() };
 }
@@ -50,7 +51,7 @@ async function isCleanedUp(plant: string): Promise<boolean> {
     "-c",
     `touch ${marker}; echo "rm -f ${marker}" >> "$NATIVIUM_JOB_CLEANUP"; echo started; sleep 60`,
   ]);
-  await didHappen(() => run.output().includes("started\n"), 10_000);
+  await reached(() => run.output().includes("started\n"), 10_000, run.output);
   run.child.kill("SIGTERM");
   const isGone = await didHappen(() => !existsSync(marker), 4000);
   scheduler.stop();
@@ -103,7 +104,7 @@ async function portBlocks(
       'echo "ports $NATIVIUM_SCHEDULER_PORTS"; sleep 2',
     ]),
   );
-  await Promise.all(runs.map(async ({ done }) => within(done, 20_000)));
+  await Promise.all(runs.map(async (run) => within(run, 20_000)));
   holder.close();
   scheduler.stop();
   return {
@@ -165,7 +166,10 @@ describe("the scheduler", () => {
         overCeiling("", ["--class", "device", "--limit", "14401"]),
         overCeiling("device-default-ceiling", device),
       ]);
-    expect(derived.exit, derived.output).toBe(0);
+    for (const { exit, output } of [derived, planted]) {
+      expect(exit, output).toBe(0);
+      expect(output).toMatch(/^ran$/m);
+    }
     expect(pastDevice.output).toContain(
       "refused: a device job's run limit is at most 14400 s, and this one asked for 14401 s",
     );
@@ -180,7 +184,6 @@ describe("the scheduler", () => {
     expect(wait.output).toContain(
       "refused: a fast job's wait is at most 1800 s, and this one asked for 999999 s",
     );
-    expect(planted.exit, planted.output).toBe(0);
   });
 
   it("starts only a job folder's start.sh through the job key's forced command, refusing any other command, and the control without the check runs it", ({
@@ -221,7 +224,7 @@ describe("the scheduler", () => {
       "--",
       "true",
     ]);
-    expect(await within(run.done, 6000), run.output()).toBe(75);
+    expect(await within(run, 6000), run.output()).toBe(75);
     expect(run.output()).toContain("no worker has os=nowhere");
     scheduler.stop();
   });

@@ -1,0 +1,454 @@
+{
+  "startsNoJob": {
+    "scheduler-canary.test.ts\tthe scheduler > rolls a deploy back on every host when a canary job can't run on a worker of the new bundle, naming the canary and what it waited on, and the controls without the rollback and without canaries leave the broken bundle, and the one that names the drain hides the cause\tcluster 2": "no worker of the new bundle polls, so the canary never starts, and the test needs the deploy to name that canary",
+    "scheduler-canary.test.ts\tthe scheduler > rolls a deploy back on every host when a canary job can't run on a worker of the new bundle, naming the canary and what it waited on, and the controls without the rollback and without canaries leave the broken bundle, and the one that names the drain hides the cause\tcluster 4": "the control runs no canary, and the test needs the deploy to succeed",
+    "scheduler-checkouts.test.ts\tthe scheduler > names the missing dimension when no worker can run a job": "no worker matches its dimension, so the job is never placed",
+    "scheduler-checkouts.test.ts\tthe scheduler > refuses a run limit or wait above its class's ceiling, naming the ceiling, lets a device job ask past its class's default up to 14400 s, as a multi-suite device run derives its limit from what it runs, and the controls without ceilings and with the device default as its ceiling each show\tcluster 1": "the submission is refused for its run limit, and the test needs that refusal's text",
+    "scheduler-checkouts.test.ts\tthe scheduler > refuses a run limit or wait above its class's ceiling, naming the ceiling, lets a device job ask past its class's default up to 14400 s, as a multi-suite device run derives its limit from what it runs, and the controls without ceilings and with the device default as its ceiling each show\tcluster 2": "the submission is refused for its wait, and the test needs that refusal's text",
+    "scheduler-checkouts.test.ts\tthe scheduler > refuses a run limit or wait above its class's ceiling, naming the ceiling, lets a device job ask past its class's default up to 14400 s, as a multi-suite device run derives its limit from what it runs, and the controls without ceilings and with the device default as its ceiling each show\tcluster 5": "the submission is refused for a device limit past 14400 s, and the test needs that refusal's text",
+    "scheduler-checkouts.test.ts\tthe scheduler > refuses a run limit or wait above its class's ceiling, naming the ceiling, lets a device job ask past its class's default up to 14400 s, as a multi-suite device run derives its limit from what it runs, and the controls without ceilings and with the device default as its ceiling each show\tcluster 6": "the control refuses a device limit past its class's default, and the test needs that refusal's text",
+    "scheduler-clients.test.ts\tsubmitters > records the host, user, and pid of the client that submitted a job, and shows them in status; the planted control drops them": "reads the submitter from status while its job is queued for a pool no worker has",
+    "scheduler-coordinator-loss.test.ts\tthe scheduler > keeps a job queued when the worker whose long poll is still open was killed, so no job goes to a poll nobody reads and sits as running on a dead worker, as a deploy canary did under load, and the control that dispatches into the closed poll hands it to that worker\tcluster 1": "the only worker is dead when the job comes, and the test needs status to show the job queued with nothing but a poll to wait for",
+    "scheduler-coordinator-loss.test.ts\tthe scheduler > keeps a job queued when the worker whose long poll is still open was killed, so no job goes to a poll nobody reads and sits as running on a dead worker, as a deploy canary did under load, and the control that dispatches into the closed poll hands it to that worker\tcluster 2": "the control hands the job to the dead worker's open poll, so it never starts, and the test reads the worker it was given",
+    "scheduler-coordinator-loss.test.ts\tthe scheduler > keeps the socket it answered on while its ledger couldn't open and serves on it once the ledger opens, so no other process can take the port in between, and the control that closes the standby socket first loses the port to a process that grabs it in the gap\tcluster 2": "the control's coordinator loses its port, so no job can be submitted, and the test needs EADDRINUSE in its log",
+    "scheduler-coordinator-loss.test.ts\tthe scheduler > stamps every worker log line with an ISO time, and the control writes them bare": "reads the first line of a worker's log and submits no job",
+    "scheduler-coordinator-loss.test.ts\tthe scheduler > takes new jobs as soon as a restarted worker's startup checks end, since it drops the poll it opened before them, and the control that leaves that poll open waits out its heartbeat first": "reads when a restarted worker was ready and when it connected from its log, and submits no job",
+    "scheduler-deploy.test.ts\tthe scheduler > admits jobs again once the deploy that drained the scheduler is gone, and the control stays drained\tcluster 2": "the control keeps draining, and the test needs the client to name the drain",
+    "scheduler-deploy.test.ts\tthe scheduler > starts the coordinator, a worker, and the client from the deploy bundle of this commit, so the worker reads job-launcher.sh beside its own module, connects, and runs a job, and the control whose bundle ships only TypeScript files leaves the worker failing at start\tcluster 2": "the control's worker never connects, and the test needs its log to say so and name the missing file",
+    "scheduler-devices.test.ts\tthe scheduler > gives a job submitted without --wait its class's wait cap, 3600 s for a device job and 14400 s for a background one, with NATIVIUM_WAIT only as an explicit override, so a device job no longer leaves a busy queue after 1800 s, and the control that keeps the 1800 s default gives the device job 1800": "reads each class's wait from the submission",
+    "scheduler-devices.test.ts\tthe scheduler > offers a device only while it answers, holding back one whose simulator is gone with the reason named and offering it again once it's back, and the control keeps offering the dead one": "reads the worker's device offers from status and submits no job",
+    "scheduler-disk.test.ts\tleaked mounts > stays up at start beside a dead job's folder holding a mounted image, detaching it before removing the folder, and the control that neither detaches nor survives a failed removal kills the worker at start": "reads whether a restarted worker connected from its log, and submits no job",
+    "scheduler-driver.test.ts\tthe scheduler > never stages an agent job's snapshot to a role=gate worker, and names git's own error when a push fails, and the controls that stage to the gate worker and keep only git's last lines show both": "the snapshot push fails, so the job is never submitted",
+    "scheduler-driver.test.ts\tthe scheduler > runs only jobs that ask for a worker's role on that worker, and the control that ignores roles runs an ordinary job on the gate driver\tcluster 1": "the only worker takes gate jobs alone, and the test needs the client to say no worker has the job's dimensions",
+    "scheduler-estimates.test.ts\tthe scheduler > offers a host's memory less its measured baseline and a 2048 MB margin, takes its slots from its gate parts plus one agent slot per 6 cores and never fewer than 3, and still refuses at submit a job larger than that offer, while the control that ignores the baseline admits the job and the control that keeps 3 slots keeps 3\tcluster 1": "the submission is refused for its memory, and the test needs that refusal's text",
+    "scheduler-estimates.test.ts\tthe scheduler > offers a host's memory less its measured baseline and a 2048 MB margin, takes its slots from its gate parts plus one agent slot per 6 cores and never fewer than 3, and still refuses at submit a job larger than that offer, while the control that ignores the baseline admits the job and the control that keeps 3 slots keeps 3\tcluster 3": "its job is refused for its memory as in the first arm, and the test reads the host's slots from the worker's log",
+    "scheduler-estimates.test.ts\tthe scheduler > queues a job larger than the room outside the gate's reservation, noting it runs while the reservation is lent, and refuses at submit, with exit 75 naming the request, the host, and its capacity, only a job no host can ever hold, while the control that refuses past the reservation refuses the first and the control that queues everything holds the second until its wait runs out\tcluster 2": "the submission is refused for its memory, and the test needs that refusal's text",
+    "scheduler-estimates.test.ts\tthe scheduler > queues a job larger than the room outside the gate's reservation, noting it runs while the reservation is lent, and refuses at submit, with exit 75 naming the request, the host, and its capacity, only a job no host can ever hold, while the control that refuses past the reservation refuses the first and the control that queues everything holds the second until its wait runs out\tcluster 4": "the control queues a job that can never fit, and the test needs it to end at its wait without starting",
+    "scheduler-jobs.test.ts\tthe scheduler > holds a job submitted right after the coordinator restarted, before any worker registered, until a worker registers, and the control without the wait fails it at once as infrastructure\tcluster 2": "the control refuses the job before a worker registers, and the test needs that refusal's text",
+    "scheduler-jobs.test.ts\tthe scheduler > keeps a restarted worker's probed toolchain while its startup probes run, so a job submitted then waits for it and runs, and the control that registers the unprobed empty toolchain refuses the job as needing a toolchain the host lacks\tcluster 2": "the control refuses the job, and the test needs the client to name the missing toolchain",
+    "scheduler-jobs.test.ts\tthe scheduler > refuses a job on a worker whose Xcode or Rust isn't the one the job's checkout pins, naming both, runs it on a worker that has the pins, and the control that ignores pins runs it anyway\tcluster 1": "no worker has the checkout's pins, and the test needs the client to name both",
+    "scheduler-jobs.test.ts\tthe scheduler > refuses a job whose declared toolchain no worker has, naming both, and the control that ignores toolchains runs it\tcluster 1": "no worker has the job's toolchain, and the test needs the client to name both",
+    "scheduler-jobs.test.ts\tthe scheduler > refuses a job with an infrastructure failure naming the ledger when it can't write it": "the ledger refuses the submission",
+    "scheduler-jobs.test.ts\tthe scheduler > stays up at start beside a dead job's folder it can't remove, logging the folder and carrying on, and the control that lets the removal throw kills the worker at start\tcluster 1": "reads whether the worker is up and what it logged, and submits no job",
+    "scheduler-jobs.test.ts\tthe scheduler > stays up at start beside a dead job's folder it can't remove, logging the folder and carrying on, and the control that lets the removal throw kills the worker at start\tcluster 2": "reads the error the control's worker died of, and submits no job",
+    "scheduler-kept.test.ts\tthe memory kept for a fast job > lets a host whose samples raise its kept floor past its device room register, and status names the clamp, while the control that keeps the floor unclamped refuses the host\tcluster 2": "the coordinator refuses the control's host, and the test needs that refusal in the worker's log",
+    "scheduler-kept.test.ts\tthe memory kept for a fast job > starts a reserved job that would not fit beside the kept floor, since a reservation outranks the floor and data never denies a job, and the control that lets the floor hold a reserved job keeps it waiting until its bound\tcluster 2": "the control's kept floor holds the job until its wait ends, and the test needs the client to name that floor",
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it, launched by group\tcluster 1": "the job's record names another process, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it, launched by ssh\tcluster 1": "the job's record names another process, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it, launched by systemd\tcluster 1": "the job's record names another process, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by group\tcluster 1": "its worker dies before it records the job, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by group\tcluster 2": "its worker never records the job, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by group\tcluster 3": "the control's launcher waits for a record that never comes, and the test needs that launcher alive",
+    "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by ssh\tcluster 1": "its worker dies before it records the job, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by ssh\tcluster 2": "its worker never records the job, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by ssh\tcluster 3": "the control's launcher waits for a record that never comes, and the test needs that launcher alive",
+    "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by systemd\tcluster 1": "its worker dies before it records the job, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by systemd\tcluster 2": "its worker never records the job, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by systemd\tcluster 3": "the control's launcher waits for a record that never comes, and the test needs that launcher alive",
+    "scheduler-kill-verify.test.ts\tthe scheduler's kills > never start the command of a job whose login by ssh came through only after the worker gave up on it and recorded it without a process, since a launcher runs its command only under a record that names it, and the control that takes any record runs the command of a job already reported as failed\tcluster 1": "the late login's launcher reads a record that names no process and ends, and the test needs that record read",
+    "scheduler-kill-verify.test.ts\tthe scheduler's kills > never start the command of a job whose login by stand-in came through only after the worker gave up on it and recorded it without a process, since a launcher runs its command only under a record that names it, and the control that takes any record runs the command of a job already reported as failed\tcluster 1": "the late login's launcher reads a record that names no process and ends, and the test needs that record read",
+    "scheduler-leftovers.test.ts\tthe scheduler > starts a test's worker again only once that start connects, so one that never connects fails its test by name, though the log still holds the first start's line": "starts workers and submits no job",
+    "scheduler-limits.test.ts\tthe scheduler > counts time a deploy's drain holds admission toward a queued job's wait, so a job queued through a drain longer than its wait ends at that wait naming the drain, and the control that doesn't count it runs the job once the drain ends\tcluster 1": "the job reaches its wait while the drain holds it, and the test needs the client to name the drain",
+    "scheduler-reserve.test.ts\tthe scheduler > reserves the alternative the muktedir switch selects: the mac part when it's on with a Linux worker online, and the full part when it's off or no Linux worker is online, and the control that reserves every alternative's largest reserves the full part when it's on": "reads the gate's reservation from status and submits no job",
+    "scheduler-rollback.test.ts\ta rolled-back deploy > never issues a job's id again after a rollback restores a ledger without it, so a client whose job is gone reports that, the control that numbers from the restored ledger hands its id to another client's job, which the submission token catches, and the control without the token check reports that job's result as its own\tcluster 1": "the restored ledger lost the job, and the test needs the client to say the job is gone; no worker runs in this cluster",
+    "scheduler-rollback.test.ts\ta rolled-back deploy > never issues a job's id again after a rollback restores a ledger without it, so a client whose job is gone reports that, the control that numbers from the restored ledger hands its id to another client's job, which the submission token catches, and the control without the token check reports that job's result as its own\tcluster 2": "the job's id went to another client's job, and the test needs the client to say so; no worker runs in this cluster",
+    "scheduler-rollback.test.ts\ta rolled-back deploy > runs a job submitted during the drain once the rollback ends, and the control that restores the backup as is loses it, which its client reports at once, while the control that retries a gone job leaves its client waiting\tcluster 2": "the restored ledger lost the control's job, and the test needs the client to say the job is gone",
+    "scheduler-rollback.test.ts\ta rolled-back deploy > runs a job submitted during the drain once the rollback ends, and the control that restores the backup as is loses it, which its client reports at once, while the control that retries a gone job leaves its client waiting\tcluster 3": "the restored ledger lost the control's job, and the test needs its client to give up on HTTP 404 for job 1",
+    "scheduler-space.test.ts\tdisk admission > refuses a checkout name that leaves the checkouts root; the planted control accepts it": "the submission is refused, and the control only has to accept it",
+    "scheduler-space.test.ts\tdisk reclaim > reclaims build output only from idle, clean, pushed checkouts, least recently used first, keeps source, and shows it in status; each planted control reclaims a kept one": "its one job only holds the busy checkout and stays queued, since no worker has its pool",
+    "scheduler-space.test.ts\tdisk reclaim > stops reclaiming at the low-water mark; the planted control reclaims past it": "its one job only holds the busy checkout and stays queued, since no worker has its pool",
+    "scheduler-space.test.ts\tfollowing a job > holds a queued job's client lease from a process of its own while the test's event loop is blocked for three client leases; the planted in-process follower alone lets the job lapse": "its jobs stay queued, since no worker is online",
+    "scheduler-stall.test.ts\ta stalled coordinator > counts none of its stall against a client, so a queued job whose client is alive stays queued while one whose client is gone is canceled, and logs the stall as a problem; the control that judges leases by the stalled clock cancels both": "its jobs stay queued, since the lease of a queued job is what it reads",
+    "scheduler-systemd.test.ts\tthe scheduler > runs a systemd job without the user manager's environment, and the control that inherits it passes XDG_RUNTIME_DIR through\tcluster 2": "its job does run, but with the user manager's PATH, which the check's stand-in for sh isn't on, so the check can't plant it; the test needs a value only the job prints",
+    "scheduler-device-release.test.ts\tthe scheduler > goes on working when its minute check of held devices throws, and the control that lets the error out ends the worker": "only the worker's own minute check runs, and the test submits no job"
+  },
+  "skipped": {
+    "scheduler-escaped.test.ts\tholds a private cluster open": {
+      "on": "mac",
+      "reason": "runs only in the nested suite that the test before it starts"
+    },
+    "scheduler-held-answers.test.ts\ta job whose processes nobody can list > keeps its own exit code when its worker was frozen past the time limit of the question whether it runs, and the control that takes the late answer for a no ends the job: group": {
+      "on": "mac",
+      "reason": "a call cut off while the worker was frozen still carries its answer on a Mac, so the control would prove nothing"
+    },
+    "scheduler-held-systemctl.test.ts\ta job whose processes nobody can list > is killed after the grace though systemctl stop hangs, is held when systemctl kill hangs too, and the control that trusts the stop waits on": {
+      "on": "mac",
+      "reason": "needs systemd"
+    },
+    "scheduler-held-systemctl.test.ts\ta job whose processes nobody can list > keeps its last memory sample when systemctl doesn't answer, and the control that reads no answer as 0 MB frees memory on paper": {
+      "on": "mac",
+      "reason": "needs systemd"
+    },
+    "scheduler-held-systemd.test.ts\ta job whose processes nobody can list > keeps its own exit code after systemctl exits 0 once with no state or with one the worker doesn't know, and the control that takes both for gone ends the job": {
+      "on": "mac",
+      "reason": "needs systemd"
+    },
+    "scheduler-kill-verify-adopt.test.ts\tthe scheduler's kills > adopts a job whose worker died after recording it and before the coordinator heard of it, so the first attempt runs to its end and no second one starts, and the controls that ignore the record or give it up as lost each run a second attempt, launched by ssh": {
+      "on": "linux",
+      "reason": "logs in over ssh with a key only the Mac host has",
+      "coveredOn": "mac"
+    },
+    "scheduler-kill-verify-adopt.test.ts\tthe scheduler's kills > adopts a job whose worker died after recording it and before the coordinator heard of it, so the first attempt runs to its end and no second one starts, and the controls that ignore the record or give it up as lost each run a second attempt, launched by systemd": {
+      "on": "mac",
+      "reason": "needs systemd"
+    },
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it, launched by ssh": {
+      "on": "linux",
+      "reason": "logs in over ssh with a key only the Mac host has",
+      "coveredOn": "mac"
+    },
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it, launched by systemd": {
+      "on": "mac",
+      "reason": "needs systemd"
+    },
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > never start the command of a job whose worker died between launching it and recording it, so its retry runs alone launched by ssh, and the control that starts a command before its record runs both attempts at once": {
+      "on": "linux",
+      "reason": "logs in over ssh with a key only the Mac host has",
+      "coveredOn": "mac"
+    },
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > never start the command of a job whose worker died between launching it and recording it, so its retry runs alone launched by systemd, and the control that starts a command before its record runs both attempts at once": {
+      "on": "mac",
+      "reason": "needs systemd"
+    },
+    "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by ssh": {
+      "on": "linux",
+      "reason": "logs in over ssh with a key only the Mac host has",
+      "coveredOn": "mac"
+    },
+    "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by systemd": {
+      "on": "mac",
+      "reason": "needs systemd"
+    },
+    "scheduler-kill-verify.test.ts\tthe scheduler's kills > never start the command of a job whose login by ssh came through only after the worker gave up on it and recorded it without a process, since a launcher runs its command only under a record that names it, and the control that takes any record runs the command of a job already reported as failed": {
+      "on": "linux",
+      "reason": "logs in over ssh with a key only the Mac host has",
+      "coveredOn": "mac"
+    },
+    "scheduler-kills.test.ts\tthe scheduler fixture's kills > spares a fresh group given a guarded child's group id": {
+      "on": "linux",
+      "reason": "runs only inside the pid namespace that the file's last test creates"
+    },
+    "scheduler-kills.test.ts\tthe scheduler fixture's kills > spares a fresh process given a recorded pid": {
+      "on": "linux",
+      "reason": "runs only inside the pid namespace that the file's last test creates"
+    },
+    "scheduler-leftovers.test.ts\tthe scheduler > holds a running job until the suite is stopped": {
+      "on": "linux",
+      "reason": "runs only in the nested suite that the test before it stops"
+    }
+  },
+  "files": {
+    "linux": {
+      "scheduler-admission.test.ts": {
+        "test": "c071c9882e128517",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-banded-tail.test.ts": {
+        "test": "ff566cf7f0f3da45",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-canary-device.test.ts": {
+        "test": "67b2f27e3dcbe233",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-canary-ledger.test.ts": {
+        "test": "92848ac88cb117c3",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-canary.test.ts": {
+        "test": "c8e4f09761c2a69e",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-cap-kill.test.ts": {
+        "test": "93b873219dc1d9fd",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-checkouts.test.ts": {
+        "test": "d6f75c136eb62e33",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-clients.test.ts": {
+        "test": "5779a1e065e5cae6",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-coordinator-loss.test.ts": {
+        "test": "1ec2961bb522a106",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-cpu-limit.test.ts": {
+        "test": "1e04a766a135093f",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-cpu-load.test.ts": {
+        "test": "634a4cc843a7197b",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-cpu.test.ts": {
+        "test": "1ca821eea6a29ad7",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-deploy.test.ts": {
+        "test": "a1d90679f9ab7ce7",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-device-release.test.ts": {
+        "test": "55f4bd5bab72e988",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-device-systemd.test.ts": {
+        "test": "e171fcb4ea673a80",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-devices.test.ts": {
+        "test": "c1dca1eae3a908a8",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-disk-floor.test.ts": {
+        "test": "004e3d3add310565",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-driver.test.ts": {
+        "test": "13526e204756bb74",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-estimates.test.ts": {
+        "test": "72858e6ea658f4b0",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-fast-overgrant.test.ts": {
+        "test": "3e502529f97c8ea2",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-fast-range.test.ts": {
+        "test": "3c608af3208ef8be",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-fit.test.ts": {
+        "test": "8d05e0b6ed317e05",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-fixture-promises.test.ts": {
+        "test": "095948131615cb7c",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-gate-parts.test.ts": {
+        "test": "1387915d28daa2fc",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-gate-slots.test.ts": {
+        "test": "fe5cbbc947c86da6",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-gate.test.ts": {
+        "test": "0ab63fed324c45c9",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-held-answers.test.ts": {
+        "test": "ef073d6ceb2ee6b3",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-held-launcher.test.ts": {
+        "test": "8f031c0133b34ce5",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-held-live.test.ts": {
+        "test": "d7b4908f9031d5b8",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-held-orphan.test.ts": {
+        "test": "fb4acf957f3a2e8a",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-held-records.test.ts": {
+        "test": "d244061e9bef686d",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-held-room.test.ts": {
+        "test": "b6baf328bc1c9667",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-held-systemctl.test.ts": {
+        "test": "30563ee28ad61783",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-held-systemd.test.ts": {
+        "test": "a1638233eb13b5dc",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-held.test.ts": {
+        "test": "0be9917590e75a77",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-io-timeout.test.ts": {
+        "test": "64cc07fbb16de5d0",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-jobs.test.ts": {
+        "test": "5bdc3e2bd87971b0",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-kept.test.ts": {
+        "test": "eb9346bb42020334",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-kill-verify-adopt.test.ts": {
+        "test": "0522e1f94b6dd475",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-kill-verify-launch.test.ts": {
+        "test": "ccbe25b1c040d0e3",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-kill-verify-unrecorded.test.ts": {
+        "test": "8c9bc38082904acb",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-kill-verify.test.ts": {
+        "test": "d4b6f18654f47bb1",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-kills.test.ts": {
+        "test": "8de33b4d97a4ad40",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-leases.test.ts": {
+        "test": "5c0ef833f747e0c1",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-ledger.test.ts": {
+        "test": "54ae1ab435aa3d91",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-leftovers.test.ts": {
+        "test": "e54a2f2af136f96f",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-lending.test.ts": {
+        "test": "84ea16d8eb1080d5",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-limits.test.ts": {
+        "test": "734dd8eae21718d6",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-memory.test.ts": {
+        "test": "f0e2ba3f7ea5d9af",
+        "fixture": "5f2fe3084e65f4c0"
+      },
+      "scheduler-phones.test.ts": {
+        "test": "76d8635a511eeaf4",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-pinned.test.ts": {
+        "test": "09d70e3965c4d31a",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-preempted-wait.test.ts": {
+        "test": "0b98a2f3a489d432",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-queue.test.ts": {
+        "test": "5ffc0902d5ea6653",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-release.test.ts": {
+        "test": "a0d9c8eddf4fb958",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-reservation-blocker.test.ts": {
+        "test": "63a675ab86319887",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-reserve.test.ts": {
+        "test": "aed21839a18d9763",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-restarts.test.ts": {
+        "test": "0fc04dd55079cabb",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-rollback.test.ts": {
+        "test": "fe36147be5da3d33",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-shown-command.test.ts": {
+        "test": "80a7980012fd78ff",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-sibling-checkouts.test.ts": {
+        "test": "aabd936b086858d0",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-space.test.ts": {
+        "test": "7c72df68e70b8002",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-stall.test.ts": {
+        "test": "ca353595d4b88ec5",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-systemd-memory.test.ts": {
+        "test": "45b66ab8e092f94b",
+        "fixture": "196ed2259ad79c3e"
+      },
+      "scheduler-systemd.test.ts": {
+        "test": "e84c67141978c369",
+        "fixture": "196ed2259ad79c3e"
+      }
+    },
+    "mac": {
+      "scheduler-disk.test.ts": {
+        "test": "d0140dd1d7e14a2d",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-escaped-abandoned.test.ts": {
+        "test": "3037d619ee82f91a",
+        "fixture": "ed7918fd3aa3cdab"
+      },
+      "scheduler-escaped-ended.test.ts": {
+        "test": "5abb85b22fbe07f0",
+        "fixture": "ed7918fd3aa3cdab"
+      },
+      "scheduler-escaped-listing.test.ts": {
+        "test": "e70b02eb78f487b2",
+        "fixture": "ed7918fd3aa3cdab"
+      },
+      "scheduler-escaped-restarted.test.ts": {
+        "test": "4156f7db03f3da97",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-escaped.test.ts": {
+        "test": "6ba0c8d3e3a2817b",
+        "fixture": "ed7918fd3aa3cdab"
+      },
+      "scheduler-held-mac.test.ts": {
+        "test": "9e1d2824aa7d8018",
+        "fixture": "ed7918fd3aa3cdab"
+      },
+      "scheduler-kill-verify-adopt.test.ts": {
+        "test": "0522e1f94b6dd475",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-kill-verify-launch.test.ts": {
+        "test": "ccbe25b1c040d0e3",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-kill-verify-unrecorded.test.ts": {
+        "test": "8c9bc38082904acb",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-kill-verify.test.ts": {
+        "test": "d4b6f18654f47bb1",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-mac.test.ts": {
+        "test": "e19fbea9ff86eb48",
+        "fixture": "96d964deb9c81660"
+      },
+      "scheduler-mount-boundary.test.ts": {
+        "test": "a3c72c2174089fbf",
+        "fixture": "ed7918fd3aa3cdab"
+      }
+    }
+  }
+}

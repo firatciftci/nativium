@@ -3,13 +3,8 @@ import path from "node:path";
 import process from "node:process";
 import { describe, it } from "vitest";
 import type { Run } from "./scheduler-fixture.ts";
-import {
-  cluster,
-  CREDENTIAL,
-  didHappen,
-  measuredGates,
-  within,
-} from "./scheduler-fixture.ts";
+import { measuredGates, mustStart, peakOf } from "./scheduler-arms-fixture.ts";
+import { cluster, CREDENTIAL, reached, within } from "./scheduler-fixture.ts";
 
 const CAPACITY = 700;
 const RESERVE = 500;
@@ -31,7 +26,7 @@ async function clampedEstimate(
       "-e",
       "const held = Buffer.alloc(300e6, 1); setTimeout(() => held.length, 1500)",
     ]);
-    await within(run.done, 20_000);
+    await within(run, 20_000);
     peaks.push(Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? 0));
   }
   const run = scheduler.run([
@@ -44,7 +39,7 @@ async function clampedEstimate(
     "-c",
     "echo budget=$NATIVIUM_JOB_MEMORY_MB",
   ]);
-  await within(run.done, 20_000);
+  await within(run, 20_000);
   scheduler.stop();
   return {
     output: run.output(),
@@ -69,9 +64,13 @@ async function shrunkRoom(plant: string): Promise<string> {
     "-c",
     "echo budget=$NATIVIUM_JOB_MEMORY_MB",
   ]);
-  await didHappen(() => /^scheduler: job \d+ /m.test(run.output()), 10_000);
+  await reached(
+    () => /^scheduler: job \d+ /m.test(run.output()),
+    10_000,
+    run.output,
+  );
   await scheduler.worker("w1", { memory: 4000, parts: "fast mac=2000" });
-  await within(run.done, 20_000);
+  await within(run, 20_000);
   scheduler.stop();
   return run.output();
 }
@@ -94,7 +93,7 @@ async function oversizedGate(plant: string): Promise<string> {
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await within(run.done, 20_000);
+  await within(run, 20_000);
   scheduler.stop();
   return run.output();
 }
@@ -132,17 +131,18 @@ async function backfilled(
     "--limit",
     "600",
   ]);
-  await didHappen(() => lines().includes("holder"), 10_000);
+  await reached(() => lines().includes("holder"), 10_000, holder.output);
   const head = job("head", 4500, "true", ["--class", "background"]);
-  await didHappen(() => head.output().includes("waiting"), 10_000);
-  const isSettled = async (label: string, run: Run): Promise<boolean> =>
-    didHappen(
+  await reached(() => head.output().includes("waiting"), 10_000, head.output);
+  const settled = async (label: string, run: Run): Promise<void> =>
+    reached(
       () =>
         lines().includes(label) ||
         run.output().includes(plant === "" ? "would start later" : "waiting"),
       10_000,
+      run.output,
     );
-  await isSettled(
+  await settled(
     "fits",
     job("fits", 1000, `while ! grep -qx head ${order}; do sleep 0.1; done`, [
       "--class",
@@ -150,18 +150,18 @@ async function backfilled(
     ]),
   );
   const delays = job("delays", 3000, "true", ["--class", "background"]);
-  await isSettled("delays", delays);
+  await settled("delays", delays);
   const short = job("short", 3000, "true", [
     "--class",
     "background",
     "--limit",
     "20",
   ]);
-  await isSettled("short", short);
+  await settled("short", short);
   const started = lines();
   writeFileSync(release, "");
   await Promise.all(
-    [holder, head, delays, short].map(async ({ done }) => within(done, 20_000)),
+    [holder, head, delays, short].map(async (run) => within(run, 20_000)),
   );
   scheduler.stop();
   return { started, order: lines() };
@@ -180,9 +180,11 @@ async function oversized(
     "--alone",
     ...wait,
     "--",
-    "true",
+    "echo",
+    "started",
   ]);
-  const exit = await within(run.done, 6000);
+  const exit = await within(run, 6000);
+  if (exit === 0) mustStart(run.output());
   const short = scheduler.run([
     "--class",
     "background",
@@ -192,9 +194,11 @@ async function oversized(
     "--limit",
     "60",
     "--",
-    "true",
+    "echo",
+    "started",
   ]);
-  const shortExit = await within(short.done, 6000);
+  const shortExit = await within(short, 6000);
+  mustStart(short.output());
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit: shortExit === 0 ? exit : -1, output: run.output() };
@@ -219,9 +223,13 @@ async function sizedFromPeaks(plant: string): Promise<number> {
   const both = [1, 2].map(() =>
     small(`echo start >> ${file}; sleep 1; echo end >> ${file}`),
   );
-  await Promise.all(both.map(async (run) => within(run.done, 20_000)));
+  await Promise.all(both.map(async (run) => within(run, 20_000)));
   scheduler.stop();
   const events = readFileSync(file, "utf8").split("\n");
+  if (events.filter((event) => event === "end").length !== 2)
+    throw new Error(
+      `both jobs never ran: ${events.join(" ")}\n${both.map((run) => run.output()).join("\n")}`,
+    );
   return events.indexOf("end");
 }
 
@@ -229,16 +237,16 @@ async function detachedPeak(plant: string): Promise<number> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { supervisor: "group" });
   const held =
-    "const held = Buffer.alloc(200e6, 1); setTimeout(() => held.length, 2000)";
+    "const held = Buffer.alloc(200e6, 1); setTimeout(() => { console.log('held', held.length); }, 2000)";
   const run = scheduler.run([
     "--",
     process.execPath,
     "-e",
     `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(held)}], { detached: true, stdio: "inherit" }).on("exit", (code) => process.exit(code ?? 1))`,
   ]);
-  await within(run.done, 10_000);
+  const exit = await within(run, 10_000);
   scheduler.stop();
-  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
+  return peakOf({ exit, output: run.output() }, "held 200000000");
 }
 
 describe("the scheduler", () => {
@@ -278,7 +286,6 @@ describe("the scheduler", () => {
       detachedPeak("group-peak"),
     ]);
     expect(kept).toBeGreaterThan(200);
-    expect(planted).toBeGreaterThanOrEqual(0);
     expect(planted).toBeLessThan(150);
   });
 
@@ -325,6 +332,7 @@ describe("the scheduler", () => {
       backfilled("greedy-backfill"),
     ]);
     expect(kept.order).toEqual(["holder", "fits", "short", "head", "delays"]);
+    for (const { order } of [held, greedy]) expect(order).toHaveLength(5);
     expect(held.started).toEqual(["holder"]);
     expect(greedy.order.indexOf("delays")).toBeLessThan(
       greedy.order.indexOf("head"),

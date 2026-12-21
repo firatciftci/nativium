@@ -16,15 +16,16 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
 import { ceiling, modelOf, need } from "./fast-plan.ts";
+import { restartedBeside } from "./scheduler-arms-fixture.ts";
 import {
   cluster,
   committedRepo,
   CREDENTIAL,
-  didHappen,
   guarded,
   here,
   isAlive,
-  restartedBeside,
+  mayRunOut,
+  reached,
   staged,
   within,
 } from "./scheduler-fixture.ts";
@@ -63,7 +64,7 @@ async function claimedGate(
     "-c",
     "echo class=$NATIVIUM_SCHEDULER_CLASS",
   ]);
-  await within(run.done, 10_000);
+  await within(run, 10_000);
   scheduler.stop();
   return {
     output: run.output(),
@@ -84,7 +85,7 @@ async function claimedFast(
       "-c",
       "echo class=$NATIVIUM_SCHEDULER_CLASS",
     ]);
-    await within(run.done, 10_000);
+    await within(run, 10_000);
     return run.output();
   };
   const claimed = await submitted(["--class", "fast"]);
@@ -105,7 +106,7 @@ async function claimedFast(
     "pnpm",
     "fast",
   ]);
-  await within(fast.done, 10_000);
+  await within(fast, 10_000);
   scheduler.stop();
   return { claimed, part: fast.output(), plain };
 }
@@ -116,7 +117,7 @@ async function mismatchedToolchain(
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { toolchain: "fake=a" });
   const run = scheduler.run(["--toolchain", "fake=b", "--", "echo", "ran"]);
-  const exit = await within(run.done, 6000);
+  const exit = await within(run, 6000);
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: run.output() };
@@ -139,10 +140,10 @@ async function toolchainDuringStartup(
       .split("\n")
       .filter((line) => line.includes("scheduler worker w1 on")).length;
   void scheduler.worker("w1", { toolchain: "fake=a" }).catch(() => {});
-  await didHappen(() => banners() === 2, 10_000);
+  await reached(() => banners() === 2, 10_000, log);
   await delay(1000);
   const run = scheduler.run(["--toolchain", "fake=a", "--", "echo", "ran"]);
-  const exit = await within(run.done, 40_000);
+  const exit = await within(run, 40_000);
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: `${run.output()}\n${log()}` };
@@ -161,17 +162,39 @@ async function pinnedToolchain(
   const run = scheduler.run(["--checkout", "repo", "--", "echo", "ran"], {
     CWD: repo,
   });
-  const exit = await within(run.done, 30_000);
+  const exit = await within(run, 30_000);
   scheduler.stop();
   return { exit, output: run.output() };
 }
 
 async function wrongTree(
   plant: string,
-): Promise<{ exit: number | null; log: string }> {
-  return staged(plant, { file: "one\n" }, ["cat", "file"], {
+): Promise<{
+  exit: number | null;
+  log: string;
+  right: { exit: number | null; log: string };
+}> {
+  const command = ["cat", "file"];
+  let right: { exit: number | null; log: string } = { exit: null, log: "" };
+  const wrong = await staged(plant, { file: "one\n" }, command, {
     tree: "0".repeat(40),
+    after: async (scheduler) => {
+      const head = (format: string): string =>
+        execFileSync("git", ["show", "-s", `--format=${format}`, "HEAD"], {
+          cwd: path.join(scheduler.root, "repo"),
+          encoding: "utf8",
+        }).trim();
+      right = await scheduler.submit({
+        class: "fast",
+        command,
+        checkout: "repo",
+        commit: head("%H"),
+        tree: head("%T"),
+        staged: ["w1-host"],
+      });
+    },
   });
+  return { ...wrong, right };
 }
 
 async function fullFast(plant: string, isGate = false): Promise<string> {
@@ -308,7 +331,7 @@ async function nicenessByClass(
       ["--class", klass, "--", "sh", "-c", "echo nice=$(ps -o nice= -p $$)"],
       { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
     );
-    await within(run.done, 10_000);
+    await within(run, 10_000);
     niceness[klass] = Number(/nice=\s*(-?\d+)/.exec(run.output())?.[1]);
   }
   scheduler.stop();
@@ -387,19 +410,26 @@ async function canceling(
   });
   const idOf = (output: string): number =>
     Number(/scheduler: job (\d+)/.exec(output)?.[1] ?? 0);
-  await didHappen(
+  await reached(
     () =>
       existsSync(pidFile) &&
       idOf(held.output()) > 0 &&
       idOf(waiting.output()) > 0,
     10_000,
+    () => held.output() + waiting.output(),
   );
   const pid = Number(readFileSync(pidFile, "utf8"));
   const refused = cancelAs(scheduler.env, "devx", idOf(held.output())).code;
   cancelAs(scheduler.env, "speed", idOf(held.output()));
   cancelAs(scheduler.env, "speed", idOf(waiting.output()));
-  const running = await within(held.done, 5000);
-  const queued = await within(waiting.done, 5000);
+  const running = await mayRunOut(
+    "the control that only records a cancel leaves the running job alone",
+    within(held, 5000),
+  );
+  const queued = await mayRunOut(
+    "the control that only records a cancel leaves the queued job alone",
+    within(waiting, 5000),
+  );
   const isLeft = isAlive(pid);
   held.child.kill("SIGKILL");
   waiting.child.kill("SIGKILL");
@@ -438,11 +468,12 @@ async function tmpdirs(
       'echo "tmp=$TMPDIR"; touch "$TMPDIR/probe" && echo wrote',
     ]),
   );
-  await Promise.all(runs.map(async (run) => within(run.done, 20_000)));
+  await Promise.all(runs.map(async (run) => within(run, 20_000)));
   const dirs = runs.map((run) => /^tmp=(.*)$/m.exec(run.output())?.[1] ?? "");
-  await didHappen(
+  await reached(
     () => dirs.every((dir) => dir === "" || !existsSync(dir)),
     10_000,
+    () => scheduler.status(),
   );
   scheduler.stop();
   return runs.map((run, index) => ({
@@ -487,13 +518,14 @@ async function jobEnvs(plant: string): Promise<Array<string>> {
         "-c",
         'echo "env=$NATIVIUM_JOB_ENV"',
       ]);
-      await within(run.done, 20_000);
+      await within(run, 20_000);
       values.push(/^env=(.*)$/m.exec(run.output())?.[1] ?? "");
     }
     worker.kill("SIGTERM");
-    await didHappen(
+    await reached(
       () => worker.exitCode != null || worker.signalCode != null,
       10_000,
+      () => scheduler.status(),
     );
   }
   scheduler.stop();
@@ -516,7 +548,7 @@ async function classEnvs(plant: string): Promise<Array<string>> {
       ],
       { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
     );
-    await within(run.done, 20_000);
+    await within(run, 20_000);
     values.push(/^env=(\S*) class=/m.exec(run.output())?.[1] ?? "");
   }
   scheduler.stop();
@@ -548,9 +580,13 @@ async function longestTmpdir(
     "-c",
     'echo "tmp=$TMPDIR"; ls -ld "$TMPDIR"; touch "$TMPDIR/probe" && echo wrote',
   ]);
-  await within(run.done, 20_000);
+  await within(run, 20_000);
   const tmp = /^tmp=(.*)$/m.exec(run.output())?.[1] ?? "";
-  await didHappen(() => tmp === "" || !existsSync(tmp), 10_000);
+  await reached(
+    () => tmp === "" || !existsSync(tmp),
+    10_000,
+    () => scheduler.status(),
+  );
   scheduler.stop();
   const isStray = existsSync(stray);
   rmSync(stray, { recursive: true, force: true });
@@ -605,7 +641,7 @@ async function fitEnvs(
       "-c",
       `echo "fit=$NATIVIUM_JOB_FIT"; echo "env=$NATIVIUM_JOB_ENV"; ${JSON.stringify(process.execPath)} --input-type=module -e '${probe}' 2>&1`,
     ]);
-    await within(run.done, 20_000);
+    await within(run, 20_000);
     worker.kill("SIGKILL");
     await new Promise((resolve) => {
       worker.on("exit", resolve);
@@ -632,12 +668,15 @@ describe("the scheduler", () => {
       fitEnvs(""),
       fitEnvs("fit-in-job-env"),
     ]);
+    for (const result of [...kept, ...planted]) {
+      const shown = JSON.stringify(result);
+      expect(result.fit, shown).toMatch(/^base=\d+ worker=\d+$/);
+      expect(result.env, shown).toMatch(/^[0-9a-f]{16}$/);
+      expect(result.keys, shown).toContain("NATIVIUM_JOB_ENV");
+    }
     const [first, second] = kept;
-    expect(first?.fit, JSON.stringify(kept)).toMatch(/^base=\d+ worker=\d+$/);
     expect(second?.fit).not.toBe(first?.fit);
-    expect(first?.env).toMatch(/^[0-9a-f]{16}$/);
     expect(second?.env).toBe(first?.env);
-    expect(first?.keys, JSON.stringify(kept)).toContain("NATIVIUM_JOB_ENV");
     expect(second?.keys).toBe(first?.keys);
     expect(planted[1]?.fit).not.toBe(planted[0]?.fit);
     expect(planted[1]?.env).not.toBe(planted[0]?.env);
@@ -670,6 +709,8 @@ describe("the scheduler", () => {
     const { declared, passed } = declarationOf(
       path.join(import.meta.dirname, ".."),
     );
+    for (const names of [declared, passed])
+      expect(names.length).toBeGreaterThan(0);
     expect(
       [...declared, ...passed].filter((name) =>
         "NATIVIUM_SCHEDULER_CLASS".startsWith(name.replace(/\*$/, "")),
@@ -692,12 +733,12 @@ describe("the scheduler", () => {
       longestTmpdir("long-tmpdir,no-tmp-sweep"),
     ]);
     expect(kept.id).toBeGreaterThan(Number.MAX_SAFE_INTEGER - 100);
-    expect(kept.output).toContain("wrote");
+    expect(kept.output).toMatch(/^wrote$/m);
     expect(kept.output).toMatch(/^drwx------[.+@]? /m);
     expect(kept.tmp).not.toBe("");
     expect(Buffer.byteLength(kept.tmp + SOCKET)).toBeLessThan(100);
     expect(kept.stray).toBe(false);
-    expect(planted.output).toContain("wrote");
+    expect(planted.output).toMatch(/^wrote$/m);
     expect(Buffer.byteLength(planted.tmp + SOCKET)).toBeGreaterThanOrEqual(100);
     expect(planted.stray).toBe(true);
   });
@@ -715,7 +756,7 @@ describe("the scheduler", () => {
     expect(first).not.toBe("");
     expect(first).not.toBe(second);
     for (const { output, isGone } of kept) {
-      expect(output).toContain("wrote");
+      expect(output).toMatch(/^wrote$/m);
       expect(isGone).toBe(true);
     }
     for (const { output } of planted) expect(output).toMatch(/^tmp=$/m);
@@ -729,7 +770,7 @@ describe("the scheduler", () => {
       canceling("cancel-anyone,cancel-no-stop"),
       canceling("cancel-exit"),
     ]);
-    expect(uncoded.running, uncoded.output).not.toBe(125);
+    expect(uncoded.running, uncoded.output).toBe(143);
     expect(kept.refused, kept.output).toBe(2);
     expect(kept.running, kept.output).toBe(125);
     expect(kept.isLeft).toBe(false);
@@ -757,7 +798,7 @@ describe("the scheduler", () => {
     expect(kept.output).toMatch(
       /scheduler: the scheduler coordinator restarted \d+ s ago, and no worker with pool=test has registered since; waiting up to \d+ s for one/,
     );
-    expect(kept.output).toContain("ran");
+    expect(kept.output).toMatch(/^ran$/m);
     expect(planted.exit, planted.output).toBe(75);
     expect(planted.output).toContain(
       "no online scheduler worker has pool=test: the coordinator restarted, and none registered within",
@@ -846,6 +887,8 @@ describe("the scheduler", () => {
       nicenessByClass("", 12),
       nicenessByClass("no-gate-priority"),
     ]);
+    for (const { base } of [kept, niced, planted])
+      expect(base).toSatisfy(Number.isInteger);
     expect(kept.relative).toEqual(tiersFrom(kept.base));
     expect(niced.base).toBeGreaterThanOrEqual(12);
     expect(niced.relative).toEqual(tiersFrom(niced.base));
@@ -866,6 +909,7 @@ describe("the scheduler", () => {
       hereOutput("here"),
     ]);
     expect(kept).toMatch(/^repo-device\ncommitted$/m);
+    expect(planted).toMatch(/^cat: file: No such file or directory$/m);
     expect(planted).not.toContain("committed");
   });
 
@@ -920,7 +964,7 @@ describe("the scheduler", () => {
       "-c",
       "echo memory=$NATIVIUM_JOB_MEMORY_MB",
     ]);
-    await within(run.done, 10_000);
+    await within(run, 10_000);
     scheduler.stop();
     expect(run.output()).toContain("memory=700\n");
   });
@@ -931,7 +975,7 @@ describe("the scheduler", () => {
     const scheduler = await cluster("ledger-full");
     await scheduler.worker("w1");
     const run = scheduler.run(["--", "echo", "x".repeat(60_000)]);
-    expect(await within(run.done, 6000), run.output()).toBe(75);
+    expect(await within(run, 6000), run.output()).toBe(75);
     expect(run.output()).toMatch(
       /infrastructure failure: the scheduler's ledger in .* can't be written \(.*\), and its disk has [\d.]+ MB free; free space there/,
     );
@@ -948,6 +992,7 @@ describe("the scheduler", () => {
     );
     const planted = await mismatchedToolchain("toolchain");
     expect(planted.exit, planted.output).toBe(0);
+    expect(planted.output).toMatch(/^ran$/m);
   });
 
   it("keeps a restarted worker's probed toolchain while its startup probes run, so a job submitted then waits for it and runs, and the control that registers the unprobed empty toolchain refuses the job as needing a toolchain the host lacks", async ({
@@ -982,8 +1027,10 @@ describe("the scheduler", () => {
     expect(kept.output).toContain(
       "w1-host has xcode Xcode 26.0 Build version 17A1, rust 1.98.0, and the job needs xcode 27.3, rust 1.99.1",
     );
-    expect(matching.exit, matching.output).toBe(0);
-    expect(planted.exit, planted.output).toBe(0);
+    for (const { exit, output } of [matching, planted]) {
+      expect(exit, output).toBe(0);
+      expect(output).toMatch(/^ran$/m);
+    }
   });
 
   it("refuses to run on a checkout whose tree isn't the requested one, and the control without the check runs on it", async ({
@@ -994,8 +1041,11 @@ describe("the scheduler", () => {
     expect(kept.log).toMatch(
       /the checkout on w1-host has tree \w+, not the requested 0{40}/,
     );
+    expect(kept.right.exit, kept.right.log).toBe(0);
+    expect(kept.right.log).toMatch(/^one$/m);
     const planted = await wrongTree("tree-check");
     expect(planted.exit, planted.log).toBe(0);
+    expect(planted.log).toMatch(/^one$/m);
   });
   it("stays up at start beside a dead job's folder it can't remove, logging the folder and carrying on, and the control that lets the removal throw kills the worker at start", async ({
     expect,
@@ -1004,6 +1054,7 @@ describe("the scheduler", () => {
     expect(kept.isUp, kept.log).toBe(true);
     expect(kept.log).toMatch(/couldn't remove .*9999-1, so it stays/);
     const planted = await restartedBeside("cleanup-throws", heldFolder);
+    expect(planted.log).toMatch(/Error: EACCES[:,].*9999-1/);
     expect(planted.isUp, planted.log).toBe(false);
   }, 60_000);
 });

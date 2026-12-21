@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { measuredCpu } from "./scheduler-fixture.ts";
+import { measuredCpu } from "./scheduler-arms-fixture.ts";
 
 describe("the scheduler", () => {
   it("records a job's CPU seconds from its own processes and from the device it registered, and the host's load at its end, which status shows for the last hour, and the controls that skip each miss it", async ({

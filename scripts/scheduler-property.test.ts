@@ -29,12 +29,43 @@ import {
 import { FENCE_BOUND, seconds } from "./scheduler/shared.ts";
 
 const SEEDS = 300;
-const LATE_CONTROLS: Partial<Record<string, number>> = {
-  "ahead-ends-bound": 102,
-  "rejoin-keeps-join": 248,
-  "held-without-devices": 79,
-  "no-held-extension": 108,
-};
+const PAST_BOUND = / passed its bound at \d+ s without starting/;
+const PAST_WAIT = / was still queued at \d+ s, past its \d+ s wait/;
+const PAST_MEMORY =
+  / beside the old attempt of .+, so they hold \d+ of \d+ MB$/;
+const PAST_DEVICES =
+  / beside the old attempt of .+, so \d+ hold sn-[\w-]+, which takes \d+$/;
+const CONTROLS: Array<{ plant: string; caught: RegExp; from?: number }> = [
+  { plant: "pass-reserved-head", caught: / ahead of reserved job / },
+  { plant: "one-agent-slot", caught: /^a host with 3 slots .+ keeps 1 / },
+  { plant: "last-slot-to-gate", caught: /^a host with 1 slots .+ keeps 0 / },
+  { plant: "gate-restarts-wait", caught: PAST_WAIT },
+  { plant: "wait-bound", caught: PAST_WAIT },
+  {
+    plant: "bound-from-submit",
+    caught: / failed at \d+ s, before its \d+ s wait/,
+  },
+  { plant: "no-gate-extension", caught: PAST_BOUND },
+  { plant: "no-reserved-preempt", caught: PAST_BOUND },
+  { plant: "queued-gate-defers", caught: PAST_BOUND },
+  { plant: "gate-over-current", caught: PAST_BOUND },
+  { plant: "rejoin-keeps-join", caught: PAST_BOUND, from: 248 },
+  { plant: "ahead-ends-bound", caught: PAST_BOUND, from: 102 },
+  { plant: "kept-holds-reserved,no-keep-aging", caught: PAST_BOUND },
+  { plant: "no-held-extension", caught: PAST_BOUND, from: 108 },
+  { plant: "repreempt", caught: / was preempted a second time$/ },
+  { plant: "shared-role", caught: / took serok-gate's slot, / },
+  { plant: "class-order-victims", caught: / freed enough losing \d+ s$/ },
+  { plant: "unheld-attempt", caught: PAST_MEMORY },
+  { plant: "held-without-memory", caught: PAST_MEMORY },
+  { plant: "held-without-devices", caught: PAST_DEVICES, from: 79 },
+  { plant: "lent-device", caught: PAST_DEVICES },
+  {
+    plant: "held-without-slot",
+    caught: / agent jobs run in the \d+ slots the gate leaves$/,
+  },
+  { plant: "beside-own-attempt", caught: / beside its own old attempt$/ },
+];
 const TICK = 30;
 const ARRIVALS = 3 * 3600;
 const HORIZON = 8 * 3600;
@@ -726,12 +757,12 @@ function withPlant<T>(plant: string, read: () => T): T {
   }
 }
 
-function firstViolation(plant: string): string | null {
+function firstViolation(plant: string, from = 1): string | null {
   return withPlant(plant, () => {
     const slot = slotViolation();
     if (slot != null) return slot;
     for (let tried = 0; tried < SEEDS; tried++) {
-      const seed = (((LATE_CONTROLS[plant] ?? 1) - 1 + tried) % SEEDS) + 1;
+      const seed = ((from - 1 + tried) % SEEDS) + 1;
       const found =
         simulate(seed, false) ??
         simulate(seed, true) ??
@@ -832,35 +863,11 @@ describe("the scheduler", () => {
     expect(withPlant("regrant-over-held", beside)).toEqual([]);
   });
 
-  it("starts every reserved job by its bound, which a gate or an attempt still being stopped extends only by the time it holds the room the job needs and which never passes the job's wait from submission, ends every job still queued at that ceiling and none before it, preempts a background job that holds a reserved job's room, lets no later job pass a reserved one outside the slot rule, preempts for a gate part the set of agent jobs that loses the least work, keeps at least one slot gate parts can't hold on every host and two on a host with three or more, while a one-slot role=gate host runs only gate batches, each at once when its slot is free, across 300 seeded mixes of gate bursts, fast parts, device leases, and background jobs on Karger's and muktedir's configs, half of them under a stream of gate parts every 2 to 7 minutes and all with a phone that keeps disconnecting, with measured and inflated data, and again with hosts that lose their link while old attempts live on for 10 s to 40 minutes, whose devices, memory, and slots go to no other job and whose time in a reserved job's room extends its bound, and each control that breaks one of those rules is caught", ({
+  it("starts every reserved job by its bound, which a gate or an attempt still being stopped extends only by the time it holds the room the job needs and which never passes the job's wait from submission, ends every job still queued at that ceiling and none before it, preempts a background job that holds a reserved job's room, lets no later job pass a reserved one outside the slot rule, preempts for a gate part the set of agent jobs that loses the least work, keeps at least one slot gate parts can't hold on every host and two on a host with three or more, while a one-slot role=gate host runs only gate batches, each at once when its slot is free, across 300 seeded mixes of gate bursts, fast parts, device leases, and background jobs on Karger's and muktedir's configs, half of them under a stream of gate parts every 2 to 7 minutes and all with a phone that keeps disconnecting, with measured and inflated data, and again with hosts that lose their link while old attempts live on for 10 s to 40 minutes, whose devices, memory, and slots go to no other job and whose time in a reserved job's room extends its bound, and each control that breaks one of those rules is caught by the rule it breaks", ({
     expect,
   }) => {
     expect(firstViolation("")).toBeNull();
-    for (const plant of [
-      "pass-reserved-head",
-      "one-agent-slot",
-      "gate-restarts-wait",
-      "wait-bound",
-      "no-gate-extension",
-      "no-reserved-preempt",
-      "bound-from-submit",
-      "queued-gate-defers",
-      "gate-over-current",
-      "repreempt",
-      "rejoin-keeps-join",
-      "ahead-ends-bound",
-      "kept-holds-reserved,no-keep-aging",
-      "last-slot-to-gate",
-      "shared-role",
-      "class-order-victims",
-      "unheld-attempt",
-      "held-without-devices",
-      "held-without-memory",
-      "held-without-slot",
-      "no-held-extension",
-      "beside-own-attempt",
-      "lent-device",
-    ])
-      expect(firstViolation(plant), plant).not.toBeNull();
+    for (const { plant, caught, from } of CONTROLS)
+      expect(firstViolation(plant, from), plant).toMatch(caught);
   }, 300_000);
 });

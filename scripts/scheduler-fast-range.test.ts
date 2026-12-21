@@ -3,7 +3,15 @@ import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
-import { cluster, didHappen, here, within } from "./scheduler-fixture.ts";
+import { mustStart } from "./scheduler-arms-fixture.ts";
+import {
+  cluster,
+  didHappen,
+  here,
+  mayRunOut,
+  reached,
+  within,
+} from "./scheduler-fixture.ts";
 
 function admittedBeside(
   plant: string,
@@ -140,11 +148,12 @@ async function boundAfterHolderEnds(
     ]);
   const long = submit("fast", 400, 500, ["--", "sleep", "17"]);
   const short = submit("fast", 400, 420, ["--", "sleep", "60"]);
-  await didHappen(
+  await reached(
     () =>
       long.output().includes("started on") &&
       short.output().includes("started on"),
     10_000,
+    long.output,
   );
   const reserved = submit("background", 700, 60, [
     "--wait",
@@ -152,7 +161,11 @@ async function boundAfterHolderEnds(
     "--",
     "true",
   ]);
-  await didHappen(() => /scheduler: job \d+ /.test(reserved.output()), 10_000);
+  await reached(
+    () => /scheduler: job \d+ /.test(reserved.output()),
+    10_000,
+    reserved.output,
+  );
   const id = /scheduler: job (\d+) /.exec(reserved.output())?.[1];
   const until = (): string => {
     const line =
@@ -162,10 +175,19 @@ async function boundAfterHolderEnds(
         .find((text) => text.startsWith(`job ${id} `)) ?? "";
     return /at most until (\d{4}-[\d-]+T[\d:.]+Z)/.exec(line)?.[1] ?? "";
   };
-  await didHappen(() => until() !== "", 25_000);
+  await reached(
+    () => until() !== "",
+    25_000,
+    () => scheduler.status(),
+  );
+  await reached(() => long.child.exitCode == null, 0, long.output);
   const before = until();
-  await within(long.done, 25_000);
-  await didHappen(() => until() !== before || until() === "", 2000);
+  await within(long, 25_000);
+  await reached(() => long.child.exitCode === 0, 1000, long.output);
+  await mayRunOut(
+    "the reservation must not move when the long job ends",
+    didHappen(() => until() !== before || until() === "", 2000),
+  );
   const after = until();
   const state =
     scheduler
@@ -293,9 +315,10 @@ async function recordedPlans(plant: string): Promise<Array<unknown>> {
       "--",
       "sh",
       "-c",
-      `echo 'plan=${value}' > "$NATIVIUM_JOB_REPORT"`,
+      `echo started; echo 'plan=${value}' > "$NATIVIUM_JOB_REPORT"`,
     ]);
-    await within(run.done, 20_000);
+    await reached(() => run.child.exitCode === 0, 20_000, run.output);
+    mustStart(run.output());
   }
   scheduler.stop();
   const db = new DatabaseSync(path.join(scheduler.root, "state", "ledger.db"));
@@ -316,6 +339,8 @@ describe("the scheduler", () => {
     expect(kept.state).toBe("queued");
     expect(kept.after).toBe(kept.before);
     expect(planted.before).not.toBe("");
+    expect(planted.state).toBe("queued");
+    expect(planted.after).not.toBe("");
     expect(planted.after < planted.before).toBe(true);
   });
 

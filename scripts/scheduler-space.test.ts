@@ -8,8 +8,8 @@ import type { Scheduler } from "./scheduler-fixture.ts";
 import {
   CLIENT_TTL,
   cluster,
-  didHappen,
   followed,
+  reached,
   staged,
 } from "./scheduler-fixture.ts";
 
@@ -91,13 +91,19 @@ async function floorCheck(
   });
   const id = body.id ?? 0;
   followed(scheduler, id);
-  await didHappen(
+  await reached(
     () => existsSync(marker) || jobLine(scheduler, id).includes("disk"),
+    60_000,
+    () => scheduler.status(),
   );
   const queued = existsSync(marker) ? "ran" : jobLine(scheduler, id);
   const status = scheduler.status();
   writeFileSync(path.join(scheduler.root, "w1-disk"), "500000 1000000");
-  await didHappen(() => existsSync(marker));
+  await reached(
+    () => existsSync(marker),
+    60_000,
+    () => scheduler.status(),
+  );
   scheduler.stop();
   return { queued, status, ran: existsSync(marker) ? "ran" : "still queued" };
 }
@@ -117,8 +123,10 @@ describe("following a job", () => {
       });
       const id = body.id ?? 0;
       followed(scheduler, id);
-      await didHappen(() =>
-        jobLine(scheduler, id).startsWith(`job ${id} queued `),
+      await reached(
+        () => jobLine(scheduler, id).startsWith(`job ${id} queued `),
+        60_000,
+        () => scheduler.status(),
       );
       return { scheduler, id };
     }
@@ -132,9 +140,10 @@ describe("following a job", () => {
       0,
       CLIENT_TTL * 3,
     );
-    await didHappen(
+    await reached(
       () => !jobLine(planted.scheduler, planted.id).includes(" queued "),
       10_000,
+      () => planted.scheduler.status(),
     );
     expect(jobLine(kept.scheduler, kept.id)).toMatch(
       new RegExp(`^job ${kept.id} queued `),
@@ -216,8 +225,10 @@ describe("disk admission", () => {
       ],
       {
         after: async (scheduler) => {
-          await didHappen(() =>
-            scheduler.status().includes("its checkout grew"),
+          await reached(
+            () => scheduler.status().includes("its checkout grew"),
+            60_000,
+            () => scheduler.status(),
           );
           shown.value = scheduler.status();
         },
@@ -329,6 +340,8 @@ async function reclaimRun(
     commit: "0".repeat(40),
     wait: 1800,
   });
+  if (busy.status !== 200)
+    throw new Error(`the job that holds busy was refused: ${busy.body.error}`);
   followed(scheduler, busy.body.id ?? 0);
   writeFileSync(
     path.join(scheduler.root, "w1-disk"),
@@ -344,12 +357,18 @@ async function reclaimRun(
         /reclaimed \d+ MB of build output from checkout (\S+):/g,
       ),
     ].map(([, name = ""]) => name);
-  await didHappen(
+  await reached(
     () =>
       [...log().matchAll(/worker: (?:reclaimed|kept checkout)/g)].length >=
         settled || reclaimedNow().some((name) => !allowed.has(name)),
+    60_000,
+    log,
   );
-  await didHappen(() => scheduler.status().includes("reclaimed build"));
+  await reached(
+    () => scheduler.status().includes("reclaimed build"),
+    60_000,
+    () => scheduler.status(),
+  );
   const status = scheduler.status();
   scheduler.stop();
   const reclaimed = reclaimedNow();

@@ -6,6 +6,8 @@ import {
   cluster,
   didHappen,
   gateDriver,
+  mayRunOut,
+  reached,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -14,22 +16,22 @@ async function gatesTogether(plant: string): Promise<Array<string>> {
   await scheduler.worker("driver", { dims: "role=gate", slots: 1 });
   const driver = gateDriver(scheduler.root);
   const first = scheduler.gate("h1", driver);
-  await didHappen(
+  await reached(
     () => existsSync(path.join(scheduler.root, "started")),
     10_000,
+    () => scheduler.status(),
   );
   const rest: Array<ReturnType<typeof scheduler.gate>> = [];
   for (const head of ["h2", "h3"]) {
     const gate = scheduler.gate(head, driver);
     rest.push(gate);
-    await didHappen(
+    await reached(
       () => gate.output().includes("queued for the gate"),
       10_000,
+      gate.output,
     );
   }
-  await Promise.all(
-    [first, ...rest].map(async ({ done }) => within(done, 30_000)),
-  );
+  await Promise.all([first, ...rest].map(async (run) => within(run, 30_000)));
   scheduler.stop();
   return batches(scheduler.root);
 }
@@ -41,9 +43,10 @@ async function gateOverlap(
   await scheduler.worker("driver", { dims: "role=gate", slots: 2 });
   const driver = gateDriver(scheduler.root, { seconds: 3 });
   const first = scheduler.gate("h1", driver);
-  await didHappen(
+  await reached(
     () => existsSync(path.join(scheduler.root, "started")),
     10_000,
+    first.output,
   );
   const second = scheduler.gate("h2", driver);
   const exits = await Promise.all([first.done, second.done]);
@@ -61,23 +64,26 @@ async function clientLeftQueue(
   await scheduler.worker("driver", { dims: "role=gate", slots: 1 });
   const driver = gateDriver(scheduler.root, { seconds: 3 });
   const first = scheduler.gate("h1", driver);
-  await didHappen(
+  await reached(
     () => existsSync(path.join(scheduler.root, "started")),
     10_000,
+    () => scheduler.status(),
   );
   const leaving = scheduler.gate("h2", driver);
   const staying = scheduler.gate("h3", driver);
-  await didHappen(
+  await reached(
     () => leaving.output().includes("queued for the gate"),
     10_000,
+    leaving.output,
   );
-  await didHappen(
+  await reached(
     () => staying.output().includes("queued for the gate"),
     10_000,
+    staying.output,
   );
   leaving.child.kill("SIGTERM");
-  const exit = await within(staying.done, 30_000);
-  await within(first.done, 10_000);
+  const exit = await within(staying, 30_000);
+  await within(first, 10_000);
   scheduler.stop();
   return { exit, output: staying.output(), batches: batches(scheduler.root) };
 }
@@ -94,26 +100,38 @@ async function reservedBehind(
     "--",
     "sh",
     "-c",
-    `while [ ! -e '${release}' ]; do sleep 0.05; done`,
+    `echo started; while [ ! -e '${release}' ]; do sleep 0.05; done`,
   ]);
-  await didHappen(() => scheduler.status().includes(" running "));
+  await reached(
+    () => holder.output().includes("started\n"),
+    60_000,
+    holder.output,
+  );
   const reserved = scheduler.run(["--wait", "40", "--", "echo", "ran"]);
   const ended = { value: false };
   void reserved.done.then(() => {
     ended.value = true;
   });
   let status = "";
-  await didHappen(() => {
-    status = scheduler.status();
-    return status.includes("reserved; waits for job") || ended.value;
-  });
-  await didHappen(() => {
-    for (const [, waited] of reserved
-      .output()
-      .matchAll(/scheduler: waiting (\d+) s/g))
-      if (Number(waited) > 40) return true;
-    return ended.value;
-  });
+  await reached(
+    () => {
+      status = scheduler.status();
+      return status.includes("reserved; waits for job") || ended.value;
+    },
+    60_000,
+    () => scheduler.status(),
+  );
+  await reached(
+    () => {
+      for (const [, waited] of reserved
+        .output()
+        .matchAll(/scheduler: waiting (\d+) s/g))
+        if (Number(waited) > 40) return true;
+      return ended.value;
+    },
+    60_000,
+    () => scheduler.status(),
+  );
   writeFileSync(release, "");
   const exit = await reserved.done;
   await holder.done;
@@ -139,7 +157,11 @@ async function heldByBackground(
     "-c",
     "echo started; sleep 60",
   ]);
-  await didHappen(() => holder.output().includes("started\n"), 10_000);
+  await reached(
+    () => holder.output().includes("started\n"),
+    10_000,
+    holder.output,
+  );
   const reserved = scheduler.run([
     "--mem",
     "500",
@@ -149,7 +171,7 @@ async function heldByBackground(
     "echo",
     "ran",
   ]);
-  const exit = await within(reserved.done, 20_000);
+  const exit = await within(reserved, 20_000);
   reserved.child.kill("SIGKILL");
   holder.child.kill("SIGTERM");
   await holder.done;
@@ -171,36 +193,38 @@ async function withdrawn(
   const queue = async (head: string, state: string): Promise<void> => {
     const gate = scheduler.gate(head, driver);
     gates.set(head, gate);
-    await didHappen(() => gate.output().includes(state), 10_000);
+    await reached(() => gate.output().includes(state), 10_000, gate.output);
   };
   const withdraw = async (head: string): Promise<number | null> =>
-    within(scheduler.withdraw(head).done, 15_000);
+    within(scheduler.withdraw(head), 15_000);
   await queue("h0", "in gate batch job");
   for (const head of ["h1", "h2", "h3"])
     await queue(head, "queued for the gate");
   await withdraw("h0");
-  await didHappen(
-    () => gates.get("h1")?.output().includes("in gate batch job") ?? false,
-    10_000,
+  await mayRunOut(
+    "the control's withdrawal does nothing, so h1 stays in its first batch or the queue",
+    didHappen(
+      () => gates.get("h1")?.output().includes("in gate batch job") ?? false,
+      10_000,
+    ),
   );
   await queue("h4", "queued for the gate");
   await withdraw("h2");
   await withdraw("h4");
   await scheduler.worker("driver", { dims: "role=gate", slots: 1 });
-  await didHappen(
+  await reached(
     () => existsSync(path.join(scheduler.root, "started")),
     10_000,
+    () => scheduler.status(),
   );
   const late = scheduler.withdraw("h3");
-  const exit = await within(late.done, 15_000);
+  const exit = await within(late, 15_000);
   const running = { exit, output: late.output() };
   const ended = ["h0", "h2", "h4", "h1", "h3"].map(
     (head) => gates.get(head) ?? null,
   );
   const exits = await Promise.all(
-    ended.map(async (gate) =>
-      gate == null ? null : within(gate.done, 30_000),
-    ),
+    ended.map(async (gate) => (gate == null ? null : within(gate, 30_000))),
   );
   scheduler.stop();
   return {
@@ -241,7 +265,7 @@ describe("the scheduler", () => {
     ]);
     expect(kept.exit, kept.output).toBe(75);
     expect(kept.output).toMatch(
-      /waited 40 s without starting: reserved; waits for job 1, at most until \d{4}-.*; held by job 1 \(fast sh -c .*\) for \d+ s; rerun later/,
+      /waited 40 s without starting: reserved; waits for job 1, at most until \d{4}-.*; held by job 1 \(fast <command>\) for \d+ s; rerun later/,
     );
     expect(kept.status).toMatch(
       /reserved; waits for job 1, at most until \d{4}-/,
@@ -274,7 +298,7 @@ describe("the scheduler", () => {
       expect(kept.exit, kept.output).toBe(0);
       expect(kept.output).toContain("ran\n");
       expect(kept.holder).toMatch(
-        /preempted on w1-host after \d+ s for job \d+ \(fast echo ran\), which has waited past half its 100 s wait and needs the room it held: requeued/,
+        /preempted on w1-host after \d+ s for job \d+ \(fast <command>\), which has waited past half its 100 s wait and needs the room it held: requeued/,
       );
       expect(planted.exit, planted.output).toBe(75);
       expect(planted.output).toMatch(

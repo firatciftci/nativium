@@ -1,5 +1,5 @@
 {
-  "scripts/scheduler-{admission,clients,lending,release,checkouts,coordinator-loss,cpu,deploy,devices,driver,estimates,gate,gate-parts,jobs,leases,leftovers,limits,mac,memory,queue,reserve,restarts,space}.test.ts": {
+  "scripts/scheduler-{admission,checkouts,clients,coordinator-loss,cpu,deploy,devices,driver,escaped,escaped-abandoned,escaped-ended,escaped-listing,escaped-restarted,estimates,gate,gate-parts,held,held-launcher,held-mac,held-orphan,held-records,held-room,jobs,kill-verify,leases,leftovers,lending,limits,mac,memory,queue,release,reserve,restarts,space}.test.ts": {
     "sh": "runs the jobs, probes, and cleanup checks a worker starts, and the job launcher; every command is written in the test or the fixture and reads only files the test writes, and node processes it starts are traced",
     "git": "builds the repositories the tests write and the worker's snapshot mirror, all in temporary folders",
     "cp": "copies the index of a test's temporary repository when the client snapshots it",
@@ -11,6 +11,12 @@
     "echo": "prints the lines the test's fixture scripts write, and reads no file",
     "nice": "lowers the priority of the du a worker runs to measure a test's temporary checkouts, and reads no file itself",
     "du": "measures the size of the temporary checkouts and build output folders a test writes"
+  },
+  "scripts/scheduler-{escaped,escaped-abandoned,escaped-ended,escaped-listing,escaped-restarted}.test.ts": {
+    "lsof": "lists the working directories of this user's processes, so the test ends only the processes that run inside its own temporary folder, and reads no file's contents"
+  },
+  "scripts/scheduler-{escaped-ended,kill-verify}.test.ts": {
+    "sleep": "the stranger whose process id a test hands to a job, or a process a job leaves behind; it only waits, and reads no file"
   },
   "scripts/adb.test.ts": {
     "adb": "the fake adb the test writes into a temporary SDK, a shell script that prints fixed lines, touches a marker beside itself, and reads no other file"
@@ -27,7 +33,9 @@
   },
   "scripts/test-store.test.ts": {
     "git": "builds the repositories the test writes in temporary folders",
-    "rustc": "prints its version for the store's toolchain key, which the test only compares with itself within one run"
+    "rustc": "prints its version for the store's toolchain key, which the test only compares with itself within one run",
+    "cc": "prints its version for the store's compiler key, compared only within one run: the host's compiler, or a shell script the test writes",
+    "c++": "prints its version for the store's compiler key, compared only within one run: the host's compiler, or a shell script the test writes"
   },
   "scripts/test-cache.test.ts": {
     "git": "builds, lists, and checks ignores in the fixture repositories the test writes in temporary folders",

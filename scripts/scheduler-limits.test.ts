@@ -7,7 +7,8 @@ import {
   cluster,
   committedRepo,
   CREDENTIAL,
-  didHappen,
+  mayRunOut,
+  reached,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -26,9 +27,16 @@ async function boundedWait(
     "-c",
     "echo started; sleep 30",
   ]);
-  await didHappen(() => holder.output().includes("started\n"), 10_000);
+  await reached(
+    () => holder.output().includes("started\n"),
+    10_000,
+    holder.output,
+  );
   const waiter = scheduler.run(["--mem", "500", "--wait", "60", "--", "true"]);
-  const exit = await within(waiter.done, 6000);
+  const exit = await mayRunOut(
+    "the control without the wait bound waits on",
+    within(waiter, 6000),
+  );
   waiter.child.kill("SIGKILL");
   holder.child.kill("SIGTERM");
   await holder.done;
@@ -49,7 +57,10 @@ async function limited(
     "-c",
     'echo started; echo step=build >> "$NATIVIUM_JOB_REPORT"; echo done=build >> "$NATIVIUM_JOB_REPORT"; echo step=hung >> "$NATIVIUM_JOB_REPORT"; sleep 30',
   ]);
-  const exit = await within(run.done, 5000);
+  const exit = await mayRunOut(
+    "the control without the run limit runs on",
+    within(run, 5000),
+  );
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: run.output() };
@@ -77,9 +88,7 @@ async function plannedGates(
       { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
     );
   const runs = [gate(1_300_000, 9.5), gate(10_000, 1)];
-  const exits = await Promise.all(
-    runs.map(async ({ done }) => within(done, 30_000)),
-  );
+  const exits = await Promise.all(runs.map(async (run) => within(run, 30_000)));
   scheduler.stop();
   return runs.map((run, index) => ({
     exit: exits[index] ?? null,
@@ -114,23 +123,29 @@ async function stoppedCpu(plant: string): Promise<number | null> {
   );
 }
 
-async function coldRuns(plant: string): Promise<Array<string>> {
+async function coldRuns(
+  plant: string,
+): Promise<{ ends: Array<string>; output: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
   const repo = committedRepo(scheduler.root);
+  const ends: Array<string> = [];
   const outputs: Array<string> = [];
   for (let round = 0; round < 2; round++) {
     const run = scheduler.run(
       ["--here", "--limit", "20", "--", "sh", "-c", "sleep 2; echo built"],
       { CWD: repo },
     );
-    const exit = await within(run.done, 30_000);
-    outputs.push(
-      `${exit} ${run.output().includes("built\n") ? "built" : "stopped"}`,
-    );
+    const exit = await within(run, 30_000);
+    const output = run.output();
+    const end = /timed out after 20 s, the run limit|^built$/m.exec(
+      output,
+    )?.[0];
+    ends.push(`${exit} ${end ?? "neither built nor timed out"}`);
+    outputs.push(output);
   }
   scheduler.stop();
-  return outputs;
+  return { ends, output: outputs.join("\n") };
 }
 
 async function coldLimitSeen(plant: string): Promise<number | null> {
@@ -138,9 +153,10 @@ async function coldLimitSeen(plant: string): Promise<number | null> {
   await scheduler.worker("w1");
   const repo = committedRepo(scheduler.root);
   const run = scheduler.run(
-    ["--here", "--limit", "20", "--", "sh", "-c", "sleep 30"],
+    ["--here", "--limit", "20", "--", "sh", "-c", "echo started; sleep 30"],
     { CWD: repo },
   );
+  await reached(() => run.output().includes("started\n"), 15_000, run.output);
   const limitNow = async (): Promise<number | null> => {
     const response = await fetch(
       `${scheduler.env.NATIVIUM_SCHEDULER_URL}/status`,
@@ -184,7 +200,7 @@ async function throughDrain(
   const run = scheduler.run(["--wait", "60", "--", "echo", "ran"]);
   await delay(6000);
   await drain(false);
-  const exit = await within(run.done, 10_000);
+  const exit = await within(run, 10_000);
   run.child.kill("SIGKILL");
   scheduler.stop();
   return { exit, output: run.output() };
@@ -214,7 +230,7 @@ describe("the scheduler", () => {
     expect(long?.output).toMatch(
       /planned 1300 s of tests after \d+ s of steps, so its run limit rises from 900 s to 1800 s/,
     );
-    expect(long?.output).toContain("finished");
+    expect(long?.output).toMatch(/^finished$/m);
     expect(warm?.exit, warm?.output).toBe(0);
     expect(warm?.output).not.toContain("run limit rises");
     expect(planted[0]?.exit).toBe(75);
@@ -272,8 +288,9 @@ describe("the scheduler", () => {
       coldRuns(""),
       coldRuns("no-cold-limit"),
     ]);
-    expect(kept).toEqual(["0 built", "75 stopped"]);
-    expect(planted[0]).toBe("75 stopped");
+    const stopped = "75 timed out after 20 s, the run limit";
+    expect(kept.ends, kept.output).toEqual(["0 built", stopped]);
+    expect(planted.ends[0], planted.output).toBe(stopped);
   });
 
   it("counts time a deploy's drain holds admission toward a queued job's wait, so a job queued through a drain longer than its wait ends at that wait naming the drain, and the control that doesn't count it runs the job once the drain ends", async ({

@@ -1612,17 +1612,42 @@
   kind: environment guard
   reason: The cluster that the private-cluster test's job holds open runs only inside that nested vitest, which starts with NATIVIUM_SCHEDULER_TEST_NESTED set.
   track: speed
+- file: scripts/scheduler-kill-verify-launch.test.ts
+  match: it.runIf(available[launch])(
+  kind: environment guard
+  reason: The launch tests run once per way a worker starts a job. The systemd cases need systemd-run --user, which only the Linux host has, and the ssh cases need the job key that install.ts puts on a Mac; the group cases run everywhere.
+  track: scheduler
+- file: scripts/scheduler-kill-verify-adopt.test.ts
+  match: it.runIf(available[launch])(
+  kind: environment guard
+  reason: The launch tests run once per way a worker starts a job. The systemd cases need systemd-run --user, which only the Linux host has, and the ssh cases need the job key that install.ts puts on a Mac; the group cases run everywhere.
+  track: scheduler
+- file: scripts/scheduler-kill-verify-unrecorded.test.ts
+  match: it.runIf(available[launch])(
+  kind: environment guard
+  reason: The launch tests run once per way a worker starts a job. The systemd cases need systemd-run --user, which only the Linux host has, and the ssh cases need the job key that install.ts puts on a Mac; the group cases run everywhere.
+  track: scheduler
 - file: scripts/scheduler-kill-verify.test.ts
   match: it.runIf(available[launch])(
   kind: environment guard
-  reason: The launch tests run once per way a worker starts a job. The systemd cases need systemd-run --user, which only the Linux host has, and the ssh cases need the job key that install.ts puts on a Mac; the group and stand-in cases run everywhere.
+  reason: The late-login test runs once per login. The ssh case needs the job key that install.ts puts on a Mac; the stand-in case runs everywhere.
   track: scheduler
-- file: scripts/scheduler-held.test.ts
+- file: scripts/scheduler-device-systemd.test.ts
+  match: it.runIf(hasSystemd)(
+  kind: environment guard
+  reason: The test asks a real systemd user manager whether an emulator's unit runs, as the deployed worker does, and only the Linux host that runs the linux fast part has one.
+  track: scheduler
+- file: scripts/scheduler-held-systemd.test.ts
   match: it.runIf(hasSystemd)(
   kind: environment guard
   reason: These tests hang or silence systemctl --user, which only the Linux host that runs the linux fast part has; the group supervisor cases run everywhere.
   track: scheduler
-- file: scripts/scheduler-held.test.ts
+- file: scripts/scheduler-held-systemctl.test.ts
+  match: it.runIf(hasSystemd)(
+  kind: environment guard
+  reason: These tests hang or silence systemctl --user, which only the Linux host that runs the linux fast part has; the group supervisor cases run everywhere.
+  track: scheduler
+- file: scripts/scheduler-held-answers.test.ts
   match: it.runIf(process.platform === "linux").for(SUPERVISORS)(
   kind: environment guard
   reason: A synchronous call whose time limit ran out while the worker was frozen comes back empty only on Linux. On macOS it still carries the answer, so there the control would prove nothing. The linux fast part runs it.

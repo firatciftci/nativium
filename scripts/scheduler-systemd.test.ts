@@ -6,11 +6,13 @@ import process from "node:process";
 import { describe, it, onTestFinished } from "vitest";
 import type { Run } from "./scheduler-fixture.ts";
 import {
-  cluster,
   doesTreeOutliveStoppedClient,
   leakedEnvironment,
   measuredCpu,
-} from "./scheduler-fixture.ts";
+  mustStart,
+  peakOf,
+} from "./scheduler-arms-fixture.ts";
+import { cluster } from "./scheduler-fixture.ts";
 
 async function cachedPeak(plant: string): Promise<number> {
   const scheduler = await cluster(plant);
@@ -20,11 +22,11 @@ async function cachedPeak(plant: string): Promise<number> {
     "--",
     "sh",
     "-c",
-    `head -c 400000000 /dev/zero > ${file}; cat ${file} > /dev/null; sleep 2; rm ${file}`,
+    `set -e; head -c 400000000 /dev/zero > ${file}; echo "cached $(cat ${file} | wc -c | tr -d ' ') bytes"; sleep 2; rm ${file}`,
   ]);
-  await run.done;
+  const exit = await run.done;
   scheduler.stop();
-  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
+  return peakOf({ exit, output: run.output() }, "cached 400000000 bytes");
 }
 
 if (process.platform === "linux")
@@ -63,10 +65,11 @@ async function overshootingPair(
       "--",
       process.execPath,
       "-e",
-      `const fs = require("node:fs"); fs.mkdirSync(${JSON.stringify(started)}, { recursive: true }); fs.writeFileSync(${JSON.stringify(started)} + "/" + process.pid, ""); const wait = () => fs.readdirSync(${JSON.stringify(started)}).length < 2 ? setTimeout(wait, 50) : hold(); const hold = () => { const held = Buffer.alloc(450e6, 1); setTimeout(() => held.length, 6000); }; wait();`,
+      `console.log("started"); const fs = require("node:fs"); fs.mkdirSync(${JSON.stringify(started)}, { recursive: true }); fs.writeFileSync(${JSON.stringify(started)} + "/" + process.pid, ""); const wait = () => fs.readdirSync(${JSON.stringify(started)}).length < 2 ? setTimeout(wait, 50) : hold(); const hold = () => { const held = Buffer.alloc(450e6, 1); setTimeout(() => held.length, 6000); }; wait();`,
     ]);
   const runs = [hog(), hog()];
   const exits = await Promise.all(runs.map(async (run) => run.done));
+  for (const run of runs) mustStart(run.output());
   const available =
     Number(
       /^MemAvailable:\s+(\d+)/m.exec(
@@ -204,7 +207,6 @@ describe("the scheduler", () => {
         cachedPeak(""),
         cachedPeak("cache-peak"),
       ]);
-      expect(kept).toBeGreaterThanOrEqual(0);
       expect(kept).toBeLessThan(150);
       expect(planted - kept).toBeGreaterThan(200);
     },

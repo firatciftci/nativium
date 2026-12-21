@@ -17,6 +17,8 @@ describe("the scheduler", () => {
     expect(planted.said).toMatch(
       /deploy of \S+ failed: the canary failed: .*status/,
     );
-    expect(planted.ran).toBe(false);
+    expect(planted.output).toMatch(
+      /infrastructure failure: submitting to the scheduler coordinator at \S+ failed/,
+    );
   }, 180_000);
 });

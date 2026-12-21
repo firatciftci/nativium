@@ -4,18 +4,23 @@ import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
+import { cappedJob, mustStart } from "./scheduler-arms-fixture.ts";
 import {
-  cappedJob,
   cluster,
   CREDENTIAL,
-  didHappen,
   here,
+  reached,
   within,
 } from "./scheduler-fixture.ts";
 
 async function besideLiveUse(
   plant: string,
-): Promise<{ started: number; ended: number; output: string }> {
+): Promise<{
+  exits: Array<number>;
+  started: number;
+  ended: number;
+  output: string;
+}> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { supervisor: "group", memory: 700 });
   const holder = scheduler.run([
@@ -37,15 +42,16 @@ async function besideLiveUse(
           | undefined
       )?.live ?? 0,
     );
-  await didHappen(() => live() > 330, 20_000);
+  await reached(() => live() > 330, 20_000, holder.output);
   const beside = scheduler.run(["--mem", "380", "--", "true"]);
-  await Promise.all([holder.done, beside.done]);
+  const exits = await Promise.all([holder.done, beside.done]);
   scheduler.stop();
   const times = db
     .prepare("SELECT id, started, ended FROM jobs ORDER BY id")
     .all() as Array<{ id: number; started: number; ended: number }>;
   db.close();
   return {
+    exits,
     ended: times[0]?.ended ?? 0,
     started: times[1]?.started ?? 0,
     output: `${holder.output()}\n${beside.output()}`,
@@ -71,9 +77,9 @@ async function shownMemory(plant: string): Promise<string> {
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await didHappen(() => existsSync(file), 10_000);
+  await reached(() => existsSync(file), 10_000, run.output);
   const status = scheduler.status();
-  await within(run.done, 10_000);
+  await within(run, 10_000);
   scheduler.stop();
   return status;
 }
@@ -99,7 +105,8 @@ async function rangedGrant(
           `touch ${agentStarted}; sleep 6; touch ${ended}`,
         ])
       : null;
-  if (agent != null) await didHappen(() => existsSync(agentStarted), 10_000);
+  if (agent != null)
+    await reached(() => existsSync(agentStarted), 10_000, agent.output);
   const file = path.join(scheduler.root, "granted");
   const run = scheduler.run(
     [
@@ -118,13 +125,15 @@ async function rangedGrant(
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await within(run.done, 20_000);
-  if (agent != null) await within(agent.done, 20_000);
+  await within(run, 20_000);
+  if (agent != null) await within(agent, 20_000);
   scheduler.stop();
   return existsSync(file) ? readFileSync(file, "utf8").trim() : run.output();
 }
 
-async function reportedWorkers(plant: string): Promise<Array<unknown>> {
+async function reportedWorkers(
+  plant: string,
+): Promise<Array<{ exit: unknown; used: unknown }>> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1");
   for (const value of ["3", "many"]) {
@@ -132,15 +141,16 @@ async function reportedWorkers(plant: string): Promise<Array<unknown>> {
       "--",
       "sh",
       "-c",
-      `echo workers=${value} > "$NATIVIUM_JOB_REPORT"`,
+      `echo started; echo workers=${value} > "$NATIVIUM_JOB_REPORT"`,
     ]);
-    await within(run.done, 20_000);
+    await within(run, 20_000);
+    mustStart(run.output());
   }
   scheduler.stop();
   const db = new DatabaseSync(path.join(scheduler.root, "state", "ledger.db"));
-  const rows = db.prepare("SELECT used FROM jobs ORDER BY id").all();
+  const rows = db.prepare("SELECT exit, used FROM jobs ORDER BY id").all();
   db.close();
-  return rows.map(({ used }) => used);
+  return rows.map(({ exit, used }) => ({ exit, used }));
 }
 
 async function fittedCluster(
@@ -218,7 +228,7 @@ async function regranted(plant: string): Promise<string> {
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await within(run.done, 30_000);
+  await within(run, 30_000);
   scheduler.stop();
   return existsSync(file) ? readFileSync(file, "utf8").trim() : run.output();
 }
@@ -243,7 +253,7 @@ async function regrantedAfterStart(plant: string): Promise<string> {
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await within(run.done, 30_000);
+  await within(run, 30_000);
   scheduler.stop();
   return existsSync(file) ? readFileSync(file, "utf8").trim() : run.output();
 }
@@ -253,42 +263,43 @@ async function fittedGrants(
   given: number | null = null,
   isRaced = false,
 ): Promise<Array<string>> {
-  const grants: Array<string> = [];
-  let reserved = "";
-  for (const workers of ["2", "8"]) {
-    const scheduler = await fittedCluster(
-      plant,
-      given,
-      isRaced && workers === "8",
-    );
-    const status = scheduler.status();
-    reserved ||= /fast mac \d+ MB, [^;)]*/.exec(status)?.[0] ?? status;
-    const file = path.join(scheduler.root, `granted-${workers}`);
-    const run = scheduler.run(
-      [
-        "--class",
-        "gate",
-        "--mem",
-        "2500",
-        "--workers",
-        workers,
-        "--label",
-        "fast mac",
-        "--",
-        "sh",
-        "-c",
-        `echo $NATIVIUM_JOB_MEMORY_MB $NATIVIUM_JOB_FIT > ${file}`,
-      ],
-      { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
-    );
-    await within(run.done, 20_000);
-    grants.push(
-      existsSync(file) ? readFileSync(file, "utf8").trim() : run.output(),
-    );
-    scheduler.stop();
-  }
-  grants.push(reserved);
-  return grants;
+  const runs = await Promise.all(
+    ["2", "8"].map(async (workers) => {
+      const scheduler = await fittedCluster(
+        plant,
+        given,
+        isRaced && workers === "8",
+      );
+      const status = scheduler.status();
+      const file = path.join(scheduler.root, `granted-${workers}`);
+      const run = scheduler.run(
+        [
+          "--class",
+          "gate",
+          "--mem",
+          "2500",
+          "--workers",
+          workers,
+          "--label",
+          "fast mac",
+          "--",
+          "sh",
+          "-c",
+          `echo $NATIVIUM_JOB_MEMORY_MB $NATIVIUM_JOB_FIT > ${file}`,
+        ],
+        { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+      );
+      await within(run, 20_000);
+      scheduler.stop();
+      return {
+        grant: existsSync(file)
+          ? readFileSync(file, "utf8").trim()
+          : run.output(),
+        reserved: /fast mac \d+ MB, [^;)]*/.exec(status)?.[0] ?? status,
+      };
+    }),
+  );
+  return [...runs.map(({ grant }) => grant), runs[0]?.reserved ?? ""];
 }
 
 async function gateCap(
@@ -309,12 +320,13 @@ async function gateCap(
       "20",
       process.execPath,
       "-e",
-      "const held = []; for (let i = 0; i < 6; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 7000)",
+      "console.log('started'); const held = []; for (let i = 0; i < 6; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 7000)",
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  const exit = await within(run.done, 30_000);
+  const exit = await within(run, 30_000);
   scheduler.stop();
+  mustStart(run.output());
   return { exit, output: run.output() };
 }
 
@@ -347,6 +359,9 @@ describe("the scheduler", () => {
     ]);
     expect(kept).toMatch(
       /^job \d+ running gate fast mac on w1, attempt 1, submitted by [^,]+, granted 3000 MB, requested 3000 MB, estimated \d+ MB$/m,
+    );
+    expect(planted).toMatch(
+      /^job \d+ running gate fast mac on w1, .*requested 3000 MB, estimated \d+ MB$/m,
     );
     expect(planted).not.toContain("granted");
   });
@@ -388,6 +403,8 @@ describe("the scheduler", () => {
     expect(planted[0]).toBe(planted[1]);
     expect(planted[0]).toMatch(/^\d+ seed$/);
     expect(unexported.slice(0, 2)).toEqual(["1650 seed", "3300 seed"]);
+    expect(raced[0]).toBe("1650 base=1100 worker=275");
+    expect(raced[1]).toMatch(/^\d+ base=\d+ worker=\d+$/);
     expect(raced[1]).not.toBe("3300 base=1100 worker=275");
   });
 
@@ -398,8 +415,14 @@ describe("the scheduler", () => {
       reportedWorkers(""),
       reportedWorkers("no-report"),
     ]);
-    expect(kept).toEqual([3, null]);
-    expect(planted).toEqual([null, null]);
+    expect(kept).toEqual([
+      { exit: 0, used: 3 },
+      { exit: 0, used: null },
+    ]);
+    expect(planted).toEqual([
+      { exit: 0, used: null },
+      { exit: 0, used: null },
+    ]);
   });
 
   it("fits a gate part on the workers it reported using in NATIVIUM_JOB_REPORT over the count it was given, and the control that fits on the given count finds no slope, since every run was given the same count", async ({
@@ -414,6 +437,8 @@ describe("the scheduler", () => {
       "3300 base=1100 worker=275",
       "fast mac 3300 MB, 1.1 × fit base 1000 MB + W × cost 250 MB at W = 8, from 6 samples up to W = 8",
     ]);
+    for (const grant of planted.slice(0, 2))
+      expect(grant).toMatch(/^\d+ base=\d+ worker=\d+$/);
     expect(planted[2]).toContain("all at one W");
   });
 
@@ -496,6 +521,8 @@ describe("the scheduler", () => {
       besideLiveUse(""),
       besideLiveUse("grant-only"),
     ]);
+    expect(kept.exits, kept.output).toEqual([0, 0]);
+    expect(planted.exits, planted.output).toEqual([0, 0]);
     expect(kept.started, kept.output).toBeGreaterThanOrEqual(kept.ended);
     expect(planted.started, planted.output).toBeLessThan(planted.ended);
   });

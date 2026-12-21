@@ -10,7 +10,14 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { afterAll, it } from "vitest";
-import { cluster, didHappen, made, within } from "./scheduler-fixture.ts";
+import { runProbe } from "./probe.ts";
+import {
+  cluster,
+  didHappen,
+  made,
+  reached,
+  within,
+} from "./scheduler-fixture.ts";
 
 const isDarwin = process.platform === "darwin";
 const mounted: Array<string> = [];
@@ -87,7 +94,7 @@ function attach(image: string, point: string): string {
 }
 
 function isMounted(point: string): boolean {
-  return spawnSync("mount", [], { encoding: "utf8" }).stdout.includes(
+  return runProbe("mount", [], { marker: / on \/ / }).output.includes(
     ` on ${point} `,
   );
 }
@@ -138,15 +145,20 @@ async function cleanup(
     "-c",
     `p=$(cd "$TMPDIR" && pwd -P)/boundary && mkdir "$p" && echo "$p" > ${file} && while [ ! -f "$p.go" ]; do sleep 0.1; done`,
   ]);
-  await didHappen(() => existsSync(file), 30_000);
+  await reached(
+    () => existsSync(file),
+    30_000,
+    () => scheduler.status(),
+  );
   const point = readFileSync(file, "utf8").trim();
   const failure = attach(image, point);
   if (failure !== "") throw new Error(`can't attach ${image}: ${failure}`);
   writeFileSync(`${point}.go`, "");
-  await within(run.done, 30_000);
-  await didHappen(
+  await within(run, 30_000);
+  await reached(
     () => !isMounted(point) || !existsSync(path.join(point, sentinel)),
     15_000,
+    () => scheduler.status(),
   );
   const isLeftMounted = isMounted(point);
   detach(point);

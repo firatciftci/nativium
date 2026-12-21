@@ -475,6 +475,10 @@ if (silence != null)
   );
 else if (refusal != null)
   process.stdout.write(`test cache: recording nothing: ${refusal}\n`);
+for (const reason of store.unread)
+  process.stdout.write(
+    `test cache: recorded no file that depends on a version it can't read: ${reason}\n`,
+  );
 process.stdout.write(
   report({
     hits,

@@ -7,6 +7,7 @@ import {
   BUILD_NODE,
   CARGO_TEST,
   CHECK,
+  CLEAN_COMPILED,
   CLIPPY,
   cryptoHeader,
   didTestThenCover,
@@ -95,7 +96,7 @@ const generatedCrypto = path.join(scratch, "nativium_crypto.h");
 const generatedSchema = path.join(scratch, "schema.json");
 const started = performance.now();
 const isMacPart = process.env.NATIVIUM_FAST_PART === "mac";
-const hasToolchain = await didPassInOrder([NODE, RUST]);
+const hasToolchain = await didPassInOrder([NODE, RUST, CLEAN_COMPILED]);
 const results = hasToolchain
   ? await Promise.all([
       (async () => {

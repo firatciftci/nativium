@@ -4,13 +4,13 @@ import path from "node:path";
 import process from "node:process";
 import { describe, it } from "vitest";
 import {
+  doesTreeOutliveStoppedClient,
+  treeOf,
+} from "./scheduler-arms-fixture.ts";
+import {
   CLIENT_TTL,
   cluster,
-  didHappen,
-  doesTreeOutliveStoppedClient,
-  isAlive,
   killAll,
-  pids,
   reached,
   within,
 } from "./scheduler-fixture.ts";
@@ -25,12 +25,9 @@ async function doesTreeOutliveKilledClient(plant: string): Promise<boolean> {
     "-c",
     `sleep 60 & echo $! $$ > ${file}; wait`,
   ]);
-  await reached(() => pids(file).length === 2, 30_000, run.output);
+  const tree = await treeOf(file, 2, 30_000, run.output);
   run.child.kill("SIGKILL");
-  const isGone = await didHappen(
-    () => pids(file).every((pid) => !isAlive(pid)),
-    CLIENT_TTL + 3000,
-  );
+  const isGone = await tree.isGone(CLIENT_TTL + 3000);
   scheduler.stop();
   killAll(file);
   return !isGone;
@@ -62,12 +59,9 @@ async function doesTreeOutliveKilledWorker(
     "-c",
     `sleep 60 & echo $! $$ > ${file}; wait`,
   ]);
-  await reached(() => pids(file).length === 2, 30_000, run.output);
+  const tree = await treeOf(file, 2, 30_000, run.output);
   worker.kill(signal);
-  const isGone = await didHappen(
-    () => pids(file).every((pid) => !isAlive(pid)),
-    8000,
-  );
+  const isGone = await tree.isGone(8000);
   scheduler.stop();
   killAll(file);
   return !isGone;
@@ -185,6 +179,7 @@ describe("submitters", () => {
         String.raw`submitted by ${os.userInfo().username}@${os.hostname().replaceAll(".", String.raw`\.`)} \(pid \d+\)`,
       ),
     );
+    expect(planted).toMatch(/^job 1 queued .*pool=none/m);
     expect(planted).not.toContain("submitted by");
   });
 });

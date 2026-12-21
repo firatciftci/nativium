@@ -12,6 +12,7 @@ const SETUP_GRAPH = [
   "packages/core/src/platform.ts",
   "packages/core/test/fixtures/chromium-tmp.ts",
   "scripts/binding.ts",
+  "scripts/host-versions.ts",
   "scripts/scheduler/plant.ts",
   "scripts/test-binding.ts",
   "scripts/test-chromium.ts",

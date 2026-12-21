@@ -2,14 +2,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
-import {
-  cluster,
-  CREDENTIAL,
-  didHappen,
-  measuredGates,
-  placed,
-  within,
-} from "./scheduler-fixture.ts";
+import { measuredGates, placed } from "./scheduler-arms-fixture.ts";
+import { cluster, CREDENTIAL, reached, within } from "./scheduler-fixture.ts";
 
 async function selectedReserve(
   plant: string,
@@ -63,7 +57,11 @@ async function reservedForGate(plant: string): Promise<string> {
     "400",
     ...job("device", 4),
   ]);
-  await didHappen(() => existsSync(file), 10_000);
+  await reached(
+    () => existsSync(file),
+    10_000,
+    () => scheduler.status(),
+  );
   const second = scheduler.run([
     "--class",
     "device",
@@ -76,7 +74,7 @@ async function reservedForGate(plant: string): Promise<string> {
     ["--class", "gate", "--mem", "500", ...job("gate", 0)],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await within(gate.done, 10_000);
+  await within(gate, 10_000);
   await Promise.all([first.done, second.done]);
   scheduler.stop();
   return `${running} running before the gate: ${readFileSync(file, "utf8").trim().replaceAll("\n", " ")}`;

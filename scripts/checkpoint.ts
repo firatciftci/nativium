@@ -23,6 +23,10 @@ const steps: Array<{
   { name: "knip", command: ["pnpm", "run", "knip"] },
   { name: "size", command: ["pnpm", "run", "size"] },
   { name: "build:node", command: ["pnpm", "run", "build:node"] },
+  {
+    name: "never-run check",
+    command: ["node", "scripts/scheduler-unrun.ts", "all"],
+  },
   { name: "khronos", command: ["pnpm", "run", "gpu:khronos"] },
   {
     name: `oracle at ${ORACLE_SCALE}x`,

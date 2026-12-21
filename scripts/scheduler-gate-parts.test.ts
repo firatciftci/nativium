@@ -2,7 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "vitest";
 import type { Run } from "./scheduler-fixture.ts";
-import { cluster, CREDENTIAL, didHappen, within } from "./scheduler-fixture.ts";
+import {
+  cluster,
+  CREDENTIAL,
+  didHappen,
+  reached,
+  within,
+} from "./scheduler-fixture.ts";
 
 async function slotted(
   scheduler: { status: () => string },
@@ -51,7 +57,11 @@ async function partsBesideAgent(
     "-c",
     `touch ${agentFile}; sleep 10`,
   ]);
-  await didHappen(() => existsSync(agentFile), 10_000);
+  await reached(
+    () => existsSync(agentFile),
+    10_000,
+    () => scheduler.status(),
+  );
   const submitted = Date.now();
   const part = (label: string, memory: string): { file: string; run: Run } => {
     const file = path.join(scheduler.root, label.replaceAll(" ", "-"));
@@ -81,8 +91,8 @@ async function partsBesideAgent(
     ),
   );
   const exits = await Promise.all(
-    [agent, ...parts.map(({ run }) => run)].map(async ({ done }) =>
-      within(done, 20_000),
+    [agent, ...parts.map(({ run }) => run)].map(async (run) =>
+      within(run, 20_000),
     ),
   );
   const budgets = parts.map(({ file }) =>
@@ -135,11 +145,12 @@ async function partsBesideFullSlots(
     );
     return { file, run };
   });
-  await Promise.all(
-    [...agents, ...parts.map(({ run }) => run)].map(async ({ done }) =>
-      within(done, 60_000),
-    ),
-  );
+  const jobs = [...agents, ...parts.map(({ run }) => run)];
+  const exits = await Promise.all(jobs.map(async (run) => within(run, 60_000)));
+  if (exits.some((exit) => exit !== 0))
+    throw new Error(
+      `the jobs exited ${exits.join(", ")}, not all 0:\n${jobs.map((run) => run.output()).join("\n")}`,
+    );
   scheduler.stop();
   return {
     agents: running,

@@ -2299,6 +2299,15 @@ function lines(file: string): Array<string> {
     : [];
 }
 
+function holdDevice(local: Local, device: string, reason: string): void {
+  quarantine.set(device, {
+    lines: lines(path.join(local.dir, "devices")),
+    reason,
+    job: local.id,
+  });
+  saveQuarantine();
+}
+
 async function verifyDevices(local: Local): Promise<void> {
   const registered = lines(path.join(local.dir, "devices"));
   if (registered.length === 0) return;
@@ -2311,8 +2320,10 @@ async function verifyDevices(local: Local): Promise<void> {
     );
   if (failed.length === 0) return;
   const reason = failed.join("; ");
-  for (const device of local.devices)
-    quarantine.set(device, { lines: registered, reason });
+  for (const device of local.devices) {
+    const unreleased = quarantine.get(device);
+    quarantine.set(device, { ...unreleased, lines: registered, reason });
+  }
   saveQuarantine();
   const held =
     local.devices.length === 0
@@ -2483,9 +2494,7 @@ function checkServices(local: Local): void {
     if (SERVICES[device] != null) heldUntil.set(device, Date.now());
 }
 
-async function cleanUp(local: Local): Promise<void> {
-  checkServices(local);
-  local.isCleaned = true;
+async function runCleanup(local: Local): Promise<void> {
   const commands = isPlanted("cleanup")
     ? []
     : lines(path.join(local.dir, "cleanup"));
@@ -2503,25 +2512,61 @@ async function cleanUp(local: Local): Promise<void> {
       );
     }
   }
-  await releaseDevices(local);
-  await verifyDevices(local);
 }
 
-async function isUnitUp(unit: string): Promise<boolean> {
-  let state = "";
+async function cleanUp(local: Local): Promise<void> {
+  checkServices(local);
+  local.isCleaned = true;
   try {
-    const { stdout } = await run("systemctl", ["--user", "is-active", unit], {
-      timeout: ioTimeout(20_000),
-      env: baseEnvironment(),
+    await runCleanup(local);
+    await releaseDevices(local);
+    await verifyDevices(local);
+  } catch (error) {
+    if (local.devices.length === 0 || isPlanted("failed-cleanup-as-done"))
+      throw error;
+    const reason = `cleaning up after job ${local.id} failed: ${reasonOf(error)}`;
+    for (const device of local.devices) holdDevice(local, device, reason);
+    append(
+      local,
+      `scheduler: infrastructure failure: on ${host}, ${reason}; ${local.devices.join(", ")} stays held back until it passes\n`,
+    );
+  }
+}
+
+function reasonOf(error: unknown): string {
+  const { stderr = "" } = error as { stderr?: string };
+  const text = stderr.trim() === "" ? String(error) : stderr.trim();
+  return text.split("\n", 1)[0] ?? "";
+}
+
+async function userctl(
+  verb: "is-active" | "stop",
+  unit: string,
+  ms: number,
+): Promise<{ answer: string; why: string }> {
+  try {
+    const { stdout } = await run("systemctl", ["--user", verb, unit], {
+      timeout: ioTimeout(ms),
+      ...(isPlanted("unit-without-bus") && { env: baseEnvironment() }),
     });
-    state = stdout.trim();
+    return { answer: stdout.trim(), why: "it printed nothing" };
   } catch (error) {
     const { code, stdout = "" } = error as { code?: unknown; stdout?: string };
-    if (typeof code === "number" && !isPlanted("exit-as-no-answer"))
-      state = stdout.trim();
+    const isAnswer =
+      typeof code === "number" && !isPlanted("exit-as-no-answer");
+    return { answer: isAnswer ? stdout.trim() : "", why: reasonOf(error) };
   }
-  if (state === "" && isPlanted("no-answer-as-down")) return false;
-  return !["inactive", "failed", "unknown"].includes(state);
+}
+
+async function whyUp(unit: string): Promise<string | null> {
+  const { answer, why } = await userctl("is-active", unit, 20_000);
+  if (answer === "")
+    return isPlanted("no-answer-as-down")
+      ? null
+      : `systemctl --user didn't say whether ${unit} still runs: ${why}`;
+  return ["inactive", "failed", "unknown"].includes(answer)
+    ? null
+    : `${unit} still runs after systemctl --user stop`;
 }
 
 function overlaysOf(device: string): Array<string> {
@@ -2551,19 +2596,10 @@ function deleteOverlays(device: string): Released {
 }
 
 async function releaseUnit(unit: string, device: string): Promise<Released> {
-  if (await isUnitUp(unit))
-    try {
-      await run("systemctl", ["--user", "stop", unit], {
-        timeout: ioTimeout(60_000),
-        env: baseEnvironment(),
-      });
-    } catch {}
-  else return deleteOverlays(device);
-  if (await isUnitUp(unit))
-    return {
-      done: [],
-      left: [`${unit} still runs after systemctl --user stop`],
-    };
+  if ((await whyUp(unit)) == null) return deleteOverlays(device);
+  await userctl("stop", unit, 60_000);
+  const left = await whyUp(unit);
+  if (left != null) return { done: [], left: [left] };
   const overlays = deleteOverlays(device);
   return { done: [`stopped ${unit}`, ...overlays.done], left: overlays.left };
 }
@@ -2577,7 +2613,7 @@ async function sweepOverlays(): Promise<void> {
       offer.count !== 1 ||
       isLeased(device) ||
       overlaysOf(device).length === 0 ||
-      (await isUnitUp(`${prefix}${device}`))
+      (await whyUp(`${prefix}${device}`)) != null
     )
       continue;
     const { done, left } = deleteOverlays(device);
@@ -2638,9 +2674,18 @@ async function release(device: string, job: number): Promise<Released> {
   const offer = offers[device];
   if (offer == null || Object.hasOwn(phones, device))
     return { done: [], left: [] };
-  if (offer.platform === "ios") return releaseSimulators(device, job);
-  if (prefix !== "" && offer.count === 1)
-    return releaseUnit(`${prefix}${device}`, device);
+  try {
+    if (offer.platform === "ios") return await releaseSimulators(device, job);
+    if (prefix !== "" && offer.count === 1)
+      return await releaseUnit(`${prefix}${device}`, device);
+  } catch (error) {
+    return {
+      done: [],
+      left: isPlanted("failed-release-as-done")
+        ? []
+        : [`releasing ${device} failed: ${reasonOf(error)}`],
+    };
+  }
   return { done: [], left: [] };
 }
 
@@ -2654,12 +2699,7 @@ async function releaseDevices(local: Local): Promise<void> {
         `scheduler: ${entry}, which the job that leased ${device} left behind\n`,
       );
     if (left.length === 0) continue;
-    quarantine.set(device, {
-      lines: [],
-      reason: left.join("; "),
-      job: local.id,
-    });
-    saveQuarantine();
+    holdDevice(local, device, left.join("; "));
     append(
       local,
       `scheduler: infrastructure failure: on ${host}, ${left.join("; ")}, after the job that leased ${device} ended; ${device} stays held back until it passes\n`,
@@ -3266,7 +3306,14 @@ if (isPlanted("probe-before-poll")) await ready();
 else void ready();
 setInterval(() => void probe(), 600_000).unref();
 setInterval(pruneSnapshots, 3_600_000).unref();
-setInterval(() => void recheck(), seconds(60)).unref();
+setInterval(() => {
+  void recheck().catch((error: unknown) => {
+    if (isPlanted("recheck-ends-worker")) throw error;
+    logLine(
+      `worker: its check of held devices failed and runs again in a minute: ${reasonOf(error)}`,
+    );
+  });
+}, seconds(60)).unref();
 void sweepOverlays();
 void baseline();
 logLine(

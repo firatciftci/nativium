@@ -1,18 +1,67 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { describe, it } from "vitest";
+import { placed } from "./scheduler-arms-fixture.ts";
 import {
   cluster,
   CREDENTIAL,
-  didHappen,
   here,
-  order,
-  placed,
+  reached,
   within,
 } from "./scheduler-fixture.ts";
+
+async function order(plant: string): Promise<string> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { slots: 1 });
+  const file = path.join(scheduler.root, "order");
+  const release = path.join(scheduler.root, "release");
+  const blocker = scheduler.run([
+    "--",
+    "sh",
+    "-c",
+    `echo started; while [ ! -e ${release} ]; do sleep 0.1; done`,
+  ]);
+  await reached(
+    () => blocker.output().includes("started\n"),
+    60_000,
+    blocker.output,
+  );
+  const background = scheduler.run([
+    "--class",
+    "background",
+    "--",
+    "sh",
+    "-c",
+    `echo background >> ${file}`,
+  ]);
+  await reached(
+    () => scheduler.status().includes(" queued "),
+    60_000,
+    () => scheduler.status(),
+  );
+  const gate = scheduler.run(
+    ["--class", "gate", "--", "sh", "-c", `echo gate >> ${file}`],
+    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
+  );
+  await reached(
+    () => scheduler.status().split(" queued ").length > 2,
+    60_000,
+    () => scheduler.status(),
+  );
+  writeFileSync(release, "");
+  await Promise.all([blocker.done, background.done, gate.done]);
+  scheduler.stop();
+  return readFileSync(file, "utf8");
+}
 
 function pickedOnKarger(plant: string): {
   order: Array<number>;
@@ -431,7 +480,7 @@ async function besideGate(
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await didHappen(() => gate.output().includes("started\n"), 10_000);
+  await reached(() => gate.output().includes("started\n"), 10_000, gate.output);
   const job = [
     "--class",
     "background",
@@ -447,9 +496,10 @@ async function besideGate(
   const running = await placed(scheduler, [first, second]);
   const read = (): string =>
     existsSync(file) ? readFileSync(file, "utf8") : "";
-  await didHappen(
+  await reached(
     () => read().split("\n").filter(Boolean).length === running,
     10_000,
+    () => scheduler.status(),
   );
   const early = read();
   await Promise.all([gate.done, first.done, second.done]);
@@ -480,7 +530,7 @@ async function planBesideAgent(
     "-c",
     `touch ${agentStarted}; sleep 6; touch ${ended}`,
   ]);
-  await didHappen(() => existsSync(agentStarted), 10_000);
+  await reached(() => existsSync(agentStarted), 10_000, agent.output);
   const planFile = path.join(scheduler.root, "plan");
   const plan = scheduler.run(
     [
@@ -497,7 +547,11 @@ async function planBesideAgent(
     ],
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
-  await didHappen(() => scheduler.status().includes("fast mac plan"), 10_000);
+  await reached(
+    () => scheduler.status().includes("fast mac plan"),
+    10_000,
+    () => scheduler.status(),
+  );
   const partFile = path.join(scheduler.root, "part");
   const part = scheduler.run(
     [
@@ -515,8 +569,9 @@ async function planBesideAgent(
     { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
   );
   await Promise.all(
-    [agent, plan, part].map(async ({ done }) => within(done, 40_000)),
+    [agent, plan, part].map(async (run) => within(run, 40_000)),
   );
+  await reached(() => existsSync(ended), 1000, agent.output);
   scheduler.stop();
   return { planClass: readOrEmpty(planFile), part: readOrEmpty(partFile) };
 }

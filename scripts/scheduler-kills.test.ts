@@ -13,6 +13,7 @@ import {
   guarded,
   killAll,
   made,
+  mayRunOut,
   pids,
   within,
 } from "./scheduler-fixture.ts";
@@ -37,7 +38,11 @@ async function exited(child: ChildProcess): Promise<number> {
 }
 
 async function isSpared(child: ChildProcess): Promise<boolean> {
-  const isRunning = (await within(exited(child), 500)) == null;
+  const isRunning =
+    (await mayRunOut(
+      "a spared process never exits",
+      within(exited(child), 500),
+    )) == null;
   if (isRunning) await stopped(child);
   return isRunning;
 }

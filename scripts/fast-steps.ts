@@ -37,6 +37,13 @@ export const RUST: Step = {
   summary: (output) => output.trim(),
 };
 
+export const CLEAN_COMPILED: Step = {
+  name: "compiler",
+  command: "node",
+  args: ["scripts/clean-compiled.ts"],
+  summary: (output) => output.trim().split("\n").at(-1) ?? "",
+};
+
 export const CHECK: Step = {
   name: "check",
   command: "pnpm",

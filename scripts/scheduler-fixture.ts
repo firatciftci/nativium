@@ -18,10 +18,8 @@ import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterAll, onTestFailed, onTestFinished, vi } from "vitest";
-import { ranTo } from "./probe.ts";
+import { afterAll, expect, onTestFailed, onTestFinished, vi } from "vitest";
 
 export type Run = {
   child: ChildProcess;
@@ -223,38 +221,6 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-function isRunning(pid: number): boolean {
-  try {
-    return !execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
-      encoding: "utf8",
-    })
-      .trimStart()
-      .startsWith("Z");
-  } catch {
-    return false;
-  }
-}
-
-export async function recorded(
-  scheduler: { status: () => string },
-  run: Run,
-): Promise<void> {
-  await reached(
-    () => /^scheduler: job \d+ /m.test(run.output()),
-    60_000,
-    run.output,
-  );
-  const id = /^scheduler: job (\d+) /m.exec(run.output())?.[1];
-  await reached(
-    () =>
-      !new RegExp(`^job ${id} (?:queued|running|stopping) `, "m").test(
-        scheduler.status(),
-      ),
-    60_000,
-    () => scheduler.status(),
-  );
-}
-
 async function follow(url: string, token: string, id: string): Promise<void> {
   for (;;) {
     try {
@@ -358,31 +324,6 @@ function flagsOf(
     .map(([flag, value]) => `--${flag}=${value}`);
 }
 
-export async function placed(
-  scheduler: { status: () => string },
-  runs: Array<Run>,
-): Promise<number> {
-  let started = 0;
-  const isPlaced = (): boolean => {
-    const lines = scheduler.status().split("\n");
-    started = 0;
-    for (const run of runs) {
-      const id = /^scheduler: job (\d+) /m.exec(run.output())?.[1];
-      const line = lines.find((text) => text.startsWith(`job ${id} `));
-      if (id == null || line == null) return false;
-      if (/^job \d+ (?:running|done) /.test(line)) started += 1;
-      else if (
-        !/^job \d+ queued .*estimated \d+ MB[^:]*: /.test(line) ||
-        /: (?:about to start|queued behind (?!.*can't start yet))/.test(line)
-      )
-        return false;
-    }
-    return true;
-  };
-  await didHappen(isPlaced);
-  return started;
-}
-
 const started = new Map<number, string | null>();
 
 function startOf(pid: number): string | null {
@@ -415,26 +356,69 @@ export function killAll(file: string): void {
 }
 
 export async function within(
-  promise: Promise<number>,
-  ms: number,
-): Promise<number | null>;
-export async function within(run: Run, ms: number): Promise<number>;
-export async function within(
   ending: Promise<number> | Run,
   ms: number,
-): Promise<number | null> {
+): Promise<number> {
   return Promise.race([
     "done" in ending ? ending.done : ending,
     (async () => {
       await delay(ms);
-      if ("done" in ending)
-        throw new RanOut(`it didn't end within ${ms} ms:\n${ending.output()}`);
-      return null;
+      throw new RanOut(
+        `it didn't end within ${ms} ms${"output" in ending ? `:\n${ending.output()}` : ""}`,
+      );
     })(),
   ]);
 }
 
 vi.setConfig({ testTimeout: 120_000 });
+
+type Unrun = { mode: string; log: string };
+const { NATIVIUM_TEST_UNRUN: unrunMode, NATIVIUM_TEST_UNRUN_LOG: unrunLog } =
+  process.env;
+const everyUnrun =
+  unrunMode == null || unrunLog == null
+    ? undefined
+    : { mode: unrunMode, log: unrunLog };
+const UNRUN_ENDS: Record<string, string> = {
+  count: "",
+  infrastructure: 'infra "the planted job never ran its command"',
+  "exit-0": "exit 0",
+};
+const arms = new Map<string, number>();
+
+function unrunShell(root: string, plant: string, unrun?: Unrun): string {
+  if (unrun == null) return "";
+  const { log } = unrun;
+  const [mode = "", only = ""] = unrun.mode.split(":", 2);
+  const end = UNRUN_ENDS[mode];
+  if (end == null) throw new Error(`NATIVIUM_TEST_UNRUN has no mode ${mode}`);
+  const { currentTestName = "", testPath = "" } = expect.getState();
+  const test = `${path.basename(testPath)}\t${currentTestName}`;
+  const arm = (arms.get(test) ?? 0) + 1;
+  arms.set(test, arm);
+  const line = (kind: string): string => `${kind}\t${test}\t${arm}\t${plant}\n`;
+  appendFileSync(log, line("arm"));
+  if (only !== "" && Number(only) !== arm) return "";
+  appendFileSync(log, line("planted"));
+  const bin = path.join(root, "unrun");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "job"), line("job"));
+  writeFileSync(path.join(bin, "end"), end);
+  writeFileSync(
+    path.join(bin, "sh"),
+    `#!/bin/sh
+[ "$1" = run.sh ] || exec /bin/sh "$@"
+PATH=\${PATH%%${bin}:*}\${PATH#*${bin}:}
+cat ${bin}/job >> ${log}
+[ -s ${bin}/end ] || exec /bin/sh "$@"
+sed '/^exec /,$d' run.sh > unrun.sh
+cat ${bin}/end >> unrun.sh
+exec /bin/sh unrun.sh
+`,
+    { mode: 0o755 },
+  );
+  return `${bin}:`;
+}
 
 export const CLUSTERS = 3;
 const slots = { held: 0, waiting: [] as Array<() => void> };
@@ -454,6 +438,25 @@ export async function clusterSlot(): Promise<() => void> {
   };
 }
 
+const LABEL = 80;
+const LISTED = 100;
+
+export function withoutCommands(text: string, commands: Set<string>): string {
+  const longestFirst = [...commands].toSorted(
+    (left, right) => right.length - left.length,
+  );
+  let shown = text;
+  for (const command of longestFirst)
+    shown = shown.replaceAll(command, (match, offset: number, whole: string) =>
+      /(?:\(\w+ |\b\d+ \(|\bjob \d+ \w+ \w+ )$/.test(
+        whole.slice(Math.max(0, offset - 40), offset),
+      )
+        ? "<command>"
+        : match,
+    );
+  return shown;
+}
+
 export async function cluster(
   plant = "",
   options: {
@@ -461,14 +464,22 @@ export async function cluster(
     scale?: number | undefined;
     isStrict?: boolean;
     scripts?: string;
+    unrun?: Unrun;
   } = {},
 ) {
   const scripts = options.scripts ?? here;
+  const root = mkdtempSync(path.join(os.tmpdir(), "nativium-scheduler-"));
+  const shell = unrunShell(root, plant, options.unrun ?? everyUnrun);
   const release = await clusterSlot();
   onTestFinished(release);
-  const root = mkdtempSync(path.join(os.tmpdir(), "nativium-scheduler-"));
   made.push(root);
   live.add(root);
+  onTestFailed(() => {
+    const stalls = logged("coordinator.log")
+      .split("\n")
+      .filter((line) => line.includes("the coordinator's loop stalled"));
+    if (stalls.length > 0) console.warn(stalls.join("\n"));
+  });
   writeFileSync(path.join(root, "gate"), CREDENTIAL);
   let port = await freePort();
   const env = {
@@ -522,11 +533,13 @@ export async function cluster(
       ...(options.isStrict === true ? [] : ["--trust-classes"]),
     ]);
     const started = state.coordinator;
-    await didHappen(
+    await reached(
       () =>
         logged("coordinator.log").slice(before).includes("listening") ||
         started.exitCode != null ||
         started.signalCode != null,
+      60_000,
+      () => logged("coordinator.log"),
     );
     return logged("coordinator.log").slice(before).includes("listening");
   }
@@ -551,10 +564,23 @@ export async function cluster(
     ))
   )
     throw new Error("the fixture's follower process didn't start");
+  const commands = new Set<string>();
+  const hidden = (text: string): string =>
+    plant.split(",").includes("shown-command")
+      ? text
+      : withoutCommands(text, commands);
   const client = (
     args: Array<string>,
     extra: Record<string, string> = {},
   ): Run => {
+    const command = args.slice(args.indexOf("--") + 1).join(" ");
+    if (command !== "" && args.includes("--"))
+      for (const shown of [
+        command,
+        command.slice(0, LISTED),
+        command.slice(0, LABEL),
+      ])
+        commands.add(shown);
     const child = guarded([path.join(scripts, "cli.ts"), ...args], {
       cwd: extra.CWD ?? root,
       env: { ...env, ...extra },
@@ -575,7 +601,8 @@ export async function cluster(
         resolve(code ?? (signal == null ? 1 : 128));
       });
     });
-    return { child, output: () => text.value, done };
+    const output = (): string => hidden(text.value);
+    return { child, output, done };
   };
 
   return {
@@ -696,19 +723,25 @@ export async function cluster(
           NATIVIUM_SCHEDULER_TEST_DISK: disk,
           NATIVIUM_SCHEDULER_TEST_SERVICES: path.join(root, `${name}-services`),
           ...options.env,
+          ...(shell !== "" && {
+            PATH: `${shell}${options.env?.PATH ?? process.env.PATH ?? ""}`,
+          }),
         },
       );
       workers.set(name, child);
       if (connectWithin === 0) return child;
       const coordinator = state.coordinator;
       const answer = isRefused ? "worker: refused:" : "worker: connected to";
-      await didHappen(
-        () =>
-          said().includes(answer) ||
-          child.exitCode != null ||
-          coordinator?.exitCode != null ||
-          coordinator?.signalCode != null,
-        connectWithin,
+      await mayRunOut(
+        "the errors below name how the worker failed",
+        didHappen(
+          () =>
+            said().includes(answer) ||
+            child.exitCode != null ||
+            coordinator?.exitCode != null ||
+            coordinator?.signalCode != null,
+          connectWithin,
+        ),
       );
       if (!isRefused && said().includes("worker: refused:"))
         throw new Error(`worker ${name} was refused: ${said()}`);
@@ -746,10 +779,17 @@ export async function cluster(
       return client(["cancel", String(id)]);
     },
     status(): string {
-      return execFileSync(
-        process.execPath,
-        [path.join(scripts, "cli.ts"), "status"],
-        { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      return hidden(
+        execFileSync(
+          process.execPath,
+          [path.join(scripts, "cli.ts"), "status"],
+          {
+            cwd: root,
+            env,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        ),
       );
     },
     stop(): void {
@@ -763,157 +803,6 @@ export async function cluster(
 }
 
 export type Scheduler = Awaited<ReturnType<typeof cluster>>;
-
-export async function restartedBeside(
-  plant: string,
-  leave: (jobs: string) => () => void,
-): Promise<{ isUp: boolean; log: string }> {
-  const scheduler = await cluster(plant);
-  const first = await scheduler.worker("w1");
-  first.kill("SIGKILL");
-  await didHappen(() => !isAlive(first.pid ?? 0), 5000);
-  const undo = leave(path.join(scheduler.root, "w1", "jobs"));
-  try {
-    const second = await scheduler.worker("w1", { connectWithin: 0 });
-    const log = (): string =>
-      readFileSync(path.join(scheduler.root, "w1.log"), "utf8");
-    const isUp =
-      (await didHappen(() => log().split("connected").length > 2, 10_000)) &&
-      second.exitCode == null;
-    return { isUp, log: log() };
-  } finally {
-    undo();
-  }
-}
-
-export async function doesTreeOutliveStoppedClient(
-  plant: string,
-  supervisor: string,
-): Promise<boolean> {
-  const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { supervisor });
-  const file = path.join(scheduler.root, "pids");
-  const run = scheduler.run([
-    "--",
-    "sh",
-    "-c",
-    `sleep 60 & echo $! $$ > ${file}; wait`,
-  ]);
-  await reached(() => pids(file).length === 2, 60_000, run.output);
-  run.child.kill("SIGTERM");
-  await recorded(scheduler, run);
-  const isGone = pids(file).every((pid) => !isRunning(pid));
-  scheduler.stop();
-  killAll(file);
-  return !isGone;
-}
-
-export async function order(plant: string): Promise<string> {
-  const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { slots: 1 });
-  const file = path.join(scheduler.root, "order");
-  const release = path.join(scheduler.root, "release");
-  const blocker = scheduler.run([
-    "--",
-    "sh",
-    "-c",
-    `echo started; while [ ! -e ${release} ]; do sleep 0.1; done`,
-  ]);
-  await didHappen(() => blocker.output().includes("started\n"));
-  const background = scheduler.run([
-    "--class",
-    "background",
-    "--",
-    "sh",
-    "-c",
-    `echo background >> ${file}`,
-  ]);
-  await didHappen(() => scheduler.status().includes(" queued "));
-  const gate = scheduler.run(
-    ["--class", "gate", "--", "sh", "-c", `echo gate >> ${file}`],
-    { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
-  );
-  await didHappen(() => scheduler.status().split(" queued ").length > 2);
-  writeFileSync(release, "");
-  await Promise.all([blocker.done, background.done, gate.done]);
-  scheduler.stop();
-  return readFileSync(file, "utf8");
-}
-
-export async function measuredGates(
-  plant: string,
-  existing?: Scheduler,
-): Promise<Scheduler> {
-  const scheduler = existing ?? (await cluster(plant));
-  if (existing == null)
-    await scheduler.worker("w1", { memory: 1000, parts: "probe=100" });
-  const gates = Array.from({ length: 5 }, () =>
-    scheduler.run(
-      [
-        "--class",
-        "gate",
-        "--mem",
-        "100",
-        "--label",
-        "probe",
-        "--",
-        process.execPath,
-        "-e",
-        "const held = Buffer.alloc(300e6, 1); setTimeout(() => held.length, 1500)",
-      ],
-      { NATIVIUM_SCHEDULER_GATE_CREDENTIAL: CREDENTIAL },
-    ),
-  );
-  await Promise.all(gates.map(async (gate) => gate.done));
-  return scheduler;
-}
-
-export async function cappedJob(
-  plant: string,
-  supervisor: string,
-  {
-    scale,
-    held = "const held = []; for (let i = 0; i < 12; i++) held.push(Buffer.alloc(50e6, 1)); setTimeout(() => held.length, 8000)",
-  }: { scale?: number; held?: string } = {},
-): Promise<{ exit: number | null; output: string; killed: boolean }> {
-  const scheduler = await cluster(plant, { scale });
-  await scheduler.worker("w1", { supervisor, memory: 4000 });
-  const run = scheduler.run([
-    "--mem",
-    "200",
-    "--",
-    "timeout",
-    "20",
-    process.execPath,
-    "-e",
-    held,
-  ]);
-  const exit = await run.done;
-  scheduler.stop();
-  const db = new DatabaseSync(path.join(scheduler.root, "state", "ledger.db"), {
-    readOnly: true,
-  });
-  const row = db.prepare("SELECT killed FROM jobs WHERE id = 1").get();
-  db.close();
-  return { exit, output: run.output(), killed: row?.killed === 1 };
-}
-
-export async function leakedEnvironment(
-  plant: string,
-  supervisor: string,
-): Promise<string> {
-  const scheduler = await cluster(plant);
-  await scheduler.worker("w1", { supervisor, env: { PLANTED_LEAK: "1" } });
-  const run = scheduler.run([
-    "--",
-    "sh",
-    "-c",
-    "echo leak=$PLANTED_LEAK runtime=$XDG_RUNTIME_DIR",
-  ]);
-  await run.done;
-  scheduler.stop();
-  return /^leak=\S* runtime=\S*$/m.exec(run.output())?.[0] ?? "";
-}
 
 export const XCRUN = `#!/bin/sh
 state=STATE
@@ -1014,84 +903,6 @@ export function fakeDevices(root: string): {
   return {
     state,
     env: { ANDROID_HOME: sdk, PATH: `${bin}:${process.env.PATH ?? ""}` },
-  };
-}
-
-export function cpuOf(output: string): number {
-  const seconds = /(\d+) CPU seconds/.exec(output)?.[1];
-  if (seconds == null)
-    throw new Error(
-      `the run printed no CPU seconds line, so it never reached its end:\n${output}`,
-    );
-  return Number(seconds);
-}
-
-export const BUSY =
-  'while (process.cpuUsage().user < 2.5e6); console.log("burned");';
-
-const DEVICE_BUSY = [
-  'const { appendFileSync, existsSync, writeFileSync } = require("node:fs");',
-  "const [udid, registered, burned] = process.argv.slice(1);",
-  'appendFileSync(process.env.NATIVIUM_JOB_DEVICES, "ios " + udid + String.fromCharCode(10));',
-  'writeFileSync(registered, "");',
-  "while (!existsSync(burned)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);",
-  'console.log("burned");',
-].join(" ");
-
-const DEVICE = [
-  'const { existsSync, writeFileSync } = require("node:fs");',
-  "const [registered, burned] = process.argv.slice(2);",
-  "let start = null;",
-  "for (;;) {",
-  "const end = Date.now() + 10; while (Date.now() < end);",
-  "if (start == null && existsSync(registered)) start = process.cpuUsage().user;",
-  'if (start != null && process.cpuUsage().user - start >= 3e6) writeFileSync(burned, "");',
-  "}",
-].join(" ");
-
-export async function measuredCpu(
-  plant: string,
-  supervisor: string,
-  { hasDevice = true }: { hasDevice?: boolean } = {},
-): Promise<{ own: number; device: number; status: string }> {
-  const scheduler = await cluster(plant);
-  await scheduler.worker("w1", {
-    supervisor,
-    env: fakeDevices(scheduler.root).env,
-  });
-  const own = scheduler.run(["--", process.execPath, "-e", BUSY]);
-  ranTo({ exit: await own.done, output: own.output() }, "burned");
-  let registered: Run | null = null;
-  if (hasDevice) {
-    const udid = `TEST-DEVICE-${path.basename(scheduler.root)}`;
-    const signals = ["registered", "burned"].map((name) =>
-      path.join(scheduler.root, name),
-    );
-    const device = guarded(["-e", DEVICE, udid, ...signals], {
-      stdio: ["ignore", "ignore", "ignore"],
-      env: {
-        ...process.env,
-        NATIVIUM_SCHEDULER_TEST_RUN: marker(scheduler.root),
-      },
-    });
-    registered = scheduler.run([
-      "--",
-      process.execPath,
-      "-e",
-      DEVICE_BUSY,
-      udid,
-      ...signals,
-    ]);
-    const exit = await registered.done;
-    device.kill("SIGKILL");
-    ranTo({ exit, output: registered.output() }, "burned");
-  }
-  const status = scheduler.status();
-  scheduler.stop();
-  return {
-    own: cpuOf(own.output()),
-    device: registered == null ? 0 : cpuOf(registered.output()),
-    status,
   };
 }
 

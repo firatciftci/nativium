@@ -5,7 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
-import { cluster, didHappen, here, within } from "./scheduler-fixture.ts";
+import { cluster, here, reached, within } from "./scheduler-fixture.ts";
 
 type Kept = {
   keep: number;
@@ -164,9 +164,10 @@ async function registered(
   });
   const log = (): string =>
     readFileSync(path.join(scheduler.root, "w1.log"), "utf8");
-  await didHappen(
+  await reached(
     () => log().includes("refused") || scheduler.status().includes("problem:"),
     10_000,
+    log,
   );
   await delay(500);
   const worker = log();
@@ -178,9 +179,10 @@ async function registered(
     "--wait",
     "200",
     "--",
-    "true",
+    "echo",
+    "ran",
   ]);
-  await within(big.done, 20_000);
+  await within(big, 20_000);
   return { status: scheduler.status(), worker, big: big.output() };
 }
 
@@ -193,8 +195,11 @@ describe("the memory kept for a fast job", () => {
       registered("kept-holds-reserved"),
     ]);
     expect(kept.big).toContain("started on w1-host");
+    expect(kept.big).toMatch(/^ran$/m);
     expect(planted.big).not.toContain("started on w1-host");
-    expect(planted.big).toContain("without starting");
+    expect(planted.big).toMatch(
+      /without starting: .* kept for a fast job's floor/,
+    );
   });
 
   it("lets a host whose samples raise its kept floor past its device room register, and status names the clamp, while the control that keeps the floor unclamped refuses the host", async ({
@@ -210,6 +215,7 @@ describe("the memory kept for a fast job", () => {
       /problem: w1-host: the \d+ MB its fast jobs' samples ask to keep for a fast job's floor is clamped to 6700 MB/,
     );
     expect(kept.big).toContain("started on w1-host");
+    expect(kept.big).toMatch(/^ran$/m);
     expect(planted.worker).toMatch(
       /refused: w1-host: the \d+ MB kept for a fast job's floor would leave \d+ MB of the 14000 MB/,
     );

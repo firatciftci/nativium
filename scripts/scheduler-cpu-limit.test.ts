@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { describe, it } from "vitest";
-import { cluster, cpuOf } from "./scheduler-fixture.ts";
+import { cpuOf } from "./scheduler-arms-fixture.ts";
+import { cluster } from "./scheduler-fixture.ts";
 
 async function stoppedCpu(plant: string): Promise<number> {
   const scheduler = await cluster(plant);

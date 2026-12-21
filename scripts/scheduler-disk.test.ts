@@ -16,12 +16,14 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { afterAll, describe, it } from "vitest";
+import { runProbe } from "./probe.ts";
+import { restartedBeside } from "./scheduler-arms-fixture.ts";
 import {
   cluster,
   didHappen,
   made,
+  mayRunOut,
   reached,
-  restartedBeside,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -100,7 +102,7 @@ function imageAt(mount: string): void {
 }
 
 function isMounted(point: string): boolean {
-  return spawnSync("mount", [], { encoding: "utf8" }).stdout.includes(
+  return runProbe("mount", [], { marker: / on \/ / }).output.includes(
     ` on ${point} `,
   );
 }
@@ -126,7 +128,7 @@ async function isLeftMounted(plant: string): Promise<boolean> {
     "-c",
     `p=$(cd "$TMPDIR" && pwd -P)/leak && mkdir "$p" && hdiutil create -quiet -size 8m -fs HFS+ -volname scheduler-leak -ov "$p.dmg" && hdiutil attach -quiet -nobrowse -noverify -noautoopen -mountpoint "$p" "$p.dmg" && echo "$p" > ${file}`,
   ]);
-  await within(run.done, 30_000);
+  await within(run, 30_000);
   const point = readFileSync(file, "utf8").trim();
   mounts.push(point);
   return !(await didHappen(() => !isMounted(point), 10_000));
@@ -228,6 +230,7 @@ async function fullLedger(
   restarted: number | null;
   refused: string;
   log: string;
+  crash: string | null;
 }> {
   const mount = smallDisk();
   const scheduler = await cluster(plant, { state: path.join(mount, "state") });
@@ -238,23 +241,33 @@ async function fullLedger(
     "-c",
     String.raw`echo started; i=0; while [ $i -lt 600 ]; do head -c 3000 /dev/zero | tr "\0" x; echo; i=$((i + 1)); sleep 0.02; done`,
   ]);
-  await didHappen(() => run.output().includes("started\n"), 10_000);
+  await reached(() => run.output().includes("started\n"), 10_000, run.output);
   fill(mount);
-  const exit = await within(run.done, 10_000);
+  const exit = await mayRunOut(
+    "the control stalls silently on the full disk",
+    within(run, 10_000),
+  );
   run.child.kill("SIGKILL");
+  const logged = (): string =>
+    readFileSync(path.join(scheduler.root, "coordinator.log"), "utf8");
+  const restart = { from: 0, crash: null as string | null };
   try {
     await scheduler.restart(1000, "SIGKILL", () => {
       renameSync(path.join(mount, "state"), path.join(mount, "moved"));
+      restart.from = logged().length;
     });
-  } catch {}
+  } catch (error) {
+    if (!String(error).includes("the coordinator didn't start")) throw error;
+    restart.crash = logged().slice(restart.from);
+  }
   const second = scheduler.run(["--", "true"], {
     NATIVIUM_SCHEDULER_SCALE: "1",
   });
-  const restarted = await within(second.done, 10_000);
-  const log = readFileSync(
-    path.join(scheduler.root, "coordinator.log"),
-    "utf8",
+  const restarted = await mayRunOut(
+    "the control's coordinator crashed, so its client may still be retrying",
+    within(second, 10_000),
   );
+  const log = logged();
   scheduler.stop();
   rmSync(path.join(mount, "filler"), { force: true });
   return {
@@ -263,6 +276,7 @@ async function fullLedger(
     restarted,
     refused: second.output(),
     log,
+    crash: restart.crash,
   };
 }
 
@@ -279,10 +293,14 @@ describe("the scheduler on a full ledger disk", () => {
     expect(kept.exit, kept.output).toBe(75);
     expect(kept.output).toMatch(/job \d+'s output was held for \d+ s: /);
     expect(kept.output).toMatch(named);
+    expect(kept.crash).toBeNull();
     expect(kept.restarted, `${kept.refused}\n${kept.log}`).toBe(75);
     expect(kept.refused).toMatch(named);
     expect(kept.log).not.toContain("cannot rollback");
     expect(planted.exit, planted.output).toBeNull();
+    expect(planted.crash).toMatch(
+      /Error: (?:ENOSPC: no space left on device|database or disk is full|disk I\/O error|unable to open database file)/,
+    );
     expect(planted.refused).not.toMatch(named);
   }, 60_000);
 });
@@ -300,6 +318,7 @@ describe("leaked mounts", () => {
       mountedDeadJob,
     );
     detachAll();
+    expect(planted.log).toMatch(/Error: E[A-Z]+[:,] .*9999-1/);
     expect(planted.isUp, planted.log).toBe(false);
   }, 120_000);
 

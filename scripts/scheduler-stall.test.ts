@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
-import { cluster, didHappen } from "./scheduler-fixture.ts";
+import { cluster, reached } from "./scheduler-fixture.ts";
 
 async function stalledWithClients(
   plant: string,
@@ -24,11 +24,12 @@ async function stalledWithClients(
     scheduler.run(["--dim", "pool=later", "--", "echo", "ran"]);
   const live = queued();
   const gone = queued();
-  await didHappen(
+  await reached(
     () =>
       live.output().includes("scheduler: waiting") &&
       gone.output().includes("scheduler: waiting"),
     30_000,
+    live.output,
   );
   const file = path.join(scheduler.root, "coordinator.log");
   const stalls = (): number =>
@@ -36,7 +37,7 @@ async function stalledWithClients(
       .length;
   const before = stalls();
   const shown = live.output().length;
-  await didHappen(() => live.output().length > shown);
+  await reached(() => live.output().length > shown, 60_000, live.output);
   gone.child.kill("SIGKILL");
   live.child.kill("SIGSTOP");
   await fetch(`${scheduler.env.NATIVIUM_SCHEDULER_URL}/status`, {
@@ -45,12 +46,22 @@ async function stalledWithClients(
     },
   });
   await scheduler.pause(2000);
-  await didHappen(() => stalls() > before);
+  await reached(
+    () => stalls() > before,
+    60_000,
+    () => scheduler.status(),
+  );
   live.child.kill("SIGCONT");
-  await didHappen(() => stateOf(gone) === "done");
+  await reached(
+    () => stateOf(gone) === "done",
+    60_000,
+    () => scheduler.status(),
+  );
   const seen = live.output().length;
-  await didHappen(
+  await reached(
     () => live.output().length > seen || stateOf(live) === "done",
+    60_000,
+    live.output,
   );
   const result = {
     live: stateOf(live),

@@ -5,12 +5,12 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "vitest";
+import { cappedJob, peakOf } from "./scheduler-arms-fixture.ts";
 import {
-  cappedJob,
   cluster,
-  didHappen,
   hasJobKey,
   JOB_KEY,
+  reached,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -26,14 +26,14 @@ async function footprintPeak(plant: string): Promise<number> {
     "/usr/bin/python3",
     "-I",
     "-c",
-    `import mmap, os, time\nf = open(${JSON.stringify(file)}, "rb")\nm = mmap.mmap(f.fileno(), 0, prot=mmap.PROT_READ)\ns = sum(m[i] for i in range(0, len(m), 16384))\nopen(${JSON.stringify(mapped)}, "w").close()\nwhile not os.path.exists(${JSON.stringify(release)}): time.sleep(0.05)`,
+    `import mmap, os, time\nf = open(${JSON.stringify(file)}, "rb")\nm = mmap.mmap(f.fileno(), 0, prot=mmap.PROT_READ)\ns = sum(m[i] for i in range(0, len(m), 16384))\nopen(${JSON.stringify(mapped)}, "w").close()\nprint("mapped", len(m))\nwhile not os.path.exists(${JSON.stringify(release)}): time.sleep(0.05)`,
   ]);
-  await didHappen(() => existsSync(mapped), 30_000);
+  await reached(() => existsSync(mapped), 30_000, run.output);
   await delay(3000);
   writeFileSync(release, "");
-  await within(run.done, 30_000);
+  const exit = await within(run, 30_000);
   scheduler.stop();
-  return Number(/peak memory (\d+) MB/.exec(run.output())?.[1] ?? -1);
+  return peakOf({ exit, output: run.output() }, "mapped 300000000");
 }
 
 function viaJobKey(command: string): string {
@@ -65,7 +65,10 @@ function viaJobKey(command: string): string {
 }
 
 function responsibleOf(output: string): number {
-  return Number(/^pid \d+ responsible (\d+) /m.exec(output)?.[1] ?? -1);
+  const pid = /^pid \d+ responsible (\d+) /m.exec(output)?.[1];
+  if (pid == null)
+    throw new Error(`the probe named no responsible process:\n${output}`);
+  return Number(pid);
 }
 
 async function tccRequest(
@@ -87,7 +90,7 @@ async function tccRequest(
     probe,
     ...(plant === "" ? ["request"] : []),
   ]);
-  await within(run.done, 20_000);
+  await within(run, 20_000);
   scheduler.stop();
   return { output: run.output(), own };
 }
@@ -140,7 +143,6 @@ describe("the scheduler", () => {
         footprintPeak(""),
         footprintPeak("rss-peak"),
       ]);
-      expect(kept).toBeGreaterThanOrEqual(0);
       expect(kept).toBeLessThan(100);
       expect(planted - kept).toBeGreaterThan(200);
     },

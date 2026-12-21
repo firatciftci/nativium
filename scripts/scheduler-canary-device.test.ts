@@ -27,6 +27,43 @@ describe("the scheduler", () => {
     expect(planted.hosts).toBe("coordinator=new w1=new");
   }, 180_000);
 
+  it("rolls a deploy back when its device canary exits 0 and leaves the device held back past the next check of it, and the control that reads only the exit code keeps the new bundle", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      deployed("", "held"),
+      deployed("held-canary-passes", "held"),
+    ]);
+    expect(kept.exit).not.toBe(0);
+    expect(kept.said).toMatch(
+      /rolled back to the previous bundle and ledger on coordinator, w1: the canary failed: w1-host device on sn-android \(job \d+\) exited 0 and left sn-android held back for 150 s: scheduler: infrastructure failure: on w1-host, emu@sn-android still runs after systemctl --user stop/,
+    );
+    expect(kept.hosts).toBe("coordinator=old w1=old");
+    expect(kept.ran, kept.output).toBe(true);
+    expect(planted.exit, planted.said).toBe(0);
+    expect(planted.hosts).toBe("coordinator=new w1=new");
+    expect(planted.ran, planted.output).toBe(true);
+  }, 180_000);
+
+  it("keeps a deploy whose device canary left the device held back until the worker's next check freed it, and the control that doesn't wait for that check rolls it back", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      deployed("", "held-once"),
+      deployed("held-canary-fails-at-once", "held-once"),
+    ]);
+    expect(kept.exit, kept.said).toBe(0);
+    expect(kept.said).toMatch(
+      /w1-host device on sn-android \(job \d+\) left sn-android held back, and a later check freed it: .*systemctl --user didn't say whether emu@sn-android still runs/,
+    );
+    expect(kept.hosts).toBe("coordinator=new w1=new");
+    expect(kept.ran, kept.output).toBe(true);
+    expect(planted.exit).not.toBe(0);
+    expect(planted.said).toMatch(/left sn-android held back for 150 s/);
+    expect(planted.hosts).toBe("coordinator=old w1=old");
+    expect(planted.ran, planted.output).toBe(true);
+  }, 180_000);
+
   it("keeps a canary queued past the deploy's own deadline for it, so the deploy still applies an excuse, and the control whose wait ends first rolls back a deploy that should have been excused", async ({
     expect,
   }) => {
@@ -51,6 +88,8 @@ describe("the scheduler", () => {
     expect(kept.exit, kept.said).toBe(0);
     expect(kept.canary).toBe(143);
     expect(planted.exit, planted.said).toBe(0);
+    expect(planted.said).toMatch(/didn't start within 300 s/);
+    expect(planted.canary).toBeDefined();
     expect(planted.canary).not.toBe(143);
   }, 180_000);
 

@@ -3,6 +3,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -10,7 +11,8 @@ import path from "node:path";
 import process from "node:process";
 import { describe, it } from "vitest";
 import type { Run } from "./scheduler-fixture.ts";
-import { cluster, fakeDevices, within } from "./scheduler-fixture.ts";
+import { mustStart } from "./scheduler-arms-fixture.ts";
+import { cluster, fakeDevices, reached, within } from "./scheduler-fixture.ts";
 
 async function leftBehind(
   plant: string,
@@ -57,32 +59,33 @@ async function leftBehind(
       "--",
       "sh",
       "-c",
-      `${start(device)}${tail}`,
+      `${start(device)} && echo started${tail}`,
     ]);
   const exited = starting("sn-a", [], "");
   const stopped = starting("sn-b", ["--limit", "20"], "; sleep 30");
-  await Promise.all([
-    within(exited.done, 20_000),
-    within(stopped.done, 20_000),
-  ]);
+  await Promise.all([within(exited, 20_000), within(stopped, 20_000)]);
   const stuckFile = path.join(
     state,
     platform === "android" ? "stuck-unit" : "stuck",
   );
   writeFileSync(stuckFile, "");
   const stuck = starting("sn-c", [], "");
-  await within(stuck.done, 20_000);
+  await within(stuck, 20_000);
+  for (const run of [exited, stopped, stuck]) mustStart(run.output());
   const held = scheduler.run([
     "--device",
     "sn-c",
     ...(plant === "no-release" ? [] : ["--wait", "40"]),
     "--",
-    "true",
+    "echo",
+    "started",
   ]);
-  const heldExit = await within(held.done, 6000);
+  const heldExit = await within(held, 6000);
+  if (heldExit === 0) mustStart(held.output());
   rmSync(stuckFile);
-  const released = scheduler.run(["--device", "sn-c", "--", "true"]);
-  const releasedExit = await within(released.done, 15_000);
+  const released = scheduler.run(["--device", "sn-c", "--", "echo", "started"]);
+  const releasedExit = await within(released, 15_000);
+  if (releasedExit === 0) mustStart(released.output());
   const units = path.join(state, "units");
   const left =
     platform === "android"
@@ -151,9 +154,10 @@ async function unansweredCheck(
     "--",
     "sh",
     "-c",
-    `${scheduler.root}/bin/systemctl --user start emu@sn-a && touch ${overlay}`,
+    `${scheduler.root}/bin/systemctl --user start emu@sn-a && touch ${overlay} && echo started`,
   ]);
   await within(run, 20_000);
+  mustStart(run.output());
   const seen = {
     isStopped: !existsSync(unit),
     isOverlayLeft: existsSync(overlay),
@@ -177,7 +181,152 @@ async function unansweredCheck(
   };
 }
 
+async function unlistedSimulators(
+  plant: string,
+): Promise<{ exits: Array<number | null>; seen: string; output: string }> {
+  const scheduler = await cluster(plant);
+  const { state, env } = fakeDevices(scheduler.root);
+  const simulator = path.join(state, "sims", "GOLD-sn-a");
+  const names = path.join(state, "names");
+  const failing = path.join(state, "list-fails");
+  const xcrun = path.join(scheduler.root, "bin", "xcrun");
+  mkdirSync(names, { recursive: true });
+  writeFileSync(simulator, "Shutdown");
+  writeFileSync(path.join(names, "GOLD-sn-a"), "sn-a");
+  renameSync(xcrun, `${xcrun}-answering`);
+  writeFileSync(
+    xcrun,
+    `#!/bin/sh\n[ "$2" = list ] && [ -e ${failing} ] && { echo "simctl is busy" >&2; exit 1; }\nexec ${xcrun}-answering "$@"\n`,
+    { mode: 0o755 },
+  );
+  await scheduler.worker("w1", { devices: "sn-a=ios:1", env });
+  const leasing = (command: string): Run =>
+    scheduler.run([
+      "--device",
+      "sn-a",
+      "--wait",
+      "100",
+      "--",
+      "sh",
+      "-c",
+      `${command} && echo started`,
+    ]);
+  const first = leasing(`xcrun simctl boot GOLD-sn-a && touch ${failing}`);
+  await within(first, 20_000);
+  mustStart(first.output());
+  const next = leasing(`cat ${simulator}`);
+  const nextExit = await within(next, 20_000);
+  rmSync(failing);
+  const last = leasing(`cat ${simulator}`);
+  const lastExit = await within(last, 20_000);
+  scheduler.stop();
+  return {
+    exits: [nextExit, lastExit],
+    seen:
+      `${next.output()}${last.output()}`
+        .match(/^(?:Booted|Shutdown)$/gm)
+        ?.join(" ") ?? "",
+    output: [first, next, last].map((run) => run.output()).join("\n"),
+  };
+}
+
+async function brokenCleanup(
+  plant: string,
+): Promise<{ nextSaw: string; output: string }> {
+  const scheduler = await cluster(plant);
+  const { state, env } = fakeDevices(scheduler.root);
+  const unit = path.join(state, "units", "emu@sn-a");
+  await scheduler.worker("w1", {
+    devices: "sn-a=android:1",
+    unit: "emu@",
+    env,
+  });
+  const leasing = (command: string): Run =>
+    scheduler.run(["--device", "sn-a", "--", "sh", "-c", command]);
+  const first = leasing(
+    `${scheduler.root}/bin/systemctl --user start emu@sn-a && rm -f "$NATIVIUM_JOB_CLEANUP" && mkdir "$NATIVIUM_JOB_CLEANUP" && echo started`,
+  );
+  await within(first, 20_000);
+  mustStart(first.output());
+  const next = leasing(
+    `if [ -e ${unit} ]; then echo saw it up; else echo saw it down; fi`,
+  );
+  await within(next, 30_000);
+  scheduler.stop();
+  return {
+    nextSaw: /^saw it (up|down)$/m.exec(next.output())?.[1] ?? "nothing",
+    output: `${first.output()}\n${next.output()}`,
+  };
+}
+
+async function unsavedHolds(
+  plant: string,
+): Promise<{ hasEnded: boolean; log: string }> {
+  const scheduler = await cluster(plant);
+  const { env } = fakeDevices(scheduler.root);
+  const worker = await scheduler.worker("w1", {
+    devices: "sn-a=android:1",
+    env,
+  });
+  const file = path.join(scheduler.root, "w1", "quarantined.json");
+  rmSync(file, { force: true });
+  mkdirSync(file);
+  const log = (): string =>
+    readFileSync(path.join(scheduler.root, "w1.log"), "utf8");
+  const hasEnded = (): boolean => worker.exitCode != null;
+  await reached(
+    () => hasEnded() || log().includes("its check of held devices failed"),
+    30_000,
+    log,
+  );
+  const seen = { hasEnded: hasEnded(), log: log() };
+  scheduler.stop();
+  return seen;
+}
+
 describe("the scheduler", () => {
+  it("holds a device back when anything in its job's cleanup throws, and passes it on once a later check released it, and the control that lets the error pass hands it on with the emulator running", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      brokenCleanup(""),
+      brokenCleanup("failed-cleanup-as-done"),
+    ]);
+    expect(kept.nextSaw, kept.output).toBe("down");
+    expect(kept.output).toMatch(
+      /infrastructure failure: on w1-host, cleaning up after job \d+ failed: .*EISDIR.*; sn-a stays held back until it passes/,
+    );
+    expect(planted.nextSaw, planted.output).toBe("up");
+  });
+
+  it("goes on working when its minute check of held devices throws, and the control that lets the error out ends the worker", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      unsavedHolds(""),
+      unsavedHolds("recheck-ends-worker"),
+    ]);
+    expect(kept.hasEnded, kept.log).toBe(false);
+    expect(planted.hasEnded, planted.log).toBe(true);
+    expect(planted.log).toContain("EISDIR");
+  });
+
+  it("holds a simulator back while simctl can't list what its job left booted, and passes it on shut down once simctl answers, and the control that takes the failure for a release passes it on booted", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      unlistedSimulators(""),
+      unlistedSimulators("failed-release-as-done"),
+    ]);
+    expect(kept.exits, kept.output).toEqual([75, 0]);
+    expect(kept.seen, kept.output).toBe("Shutdown");
+    expect(kept.output).toMatch(
+      /infrastructure failure: on w1-host, releasing sn-a failed: simctl is busy, after the job that leased sn-a ended; sn-a stays held back until it passes/,
+    );
+    expect(planted.exits[0], planted.output).toBe(0);
+    expect(planted.seen, planted.output).toMatch(/^Booted/);
+  });
+
   it("stops a leased emulator before it deletes its overlays when the check whether it runs gives no answer, and the control that takes no answer for a no deletes them under the running emulator and passes the device on", async ({
     expect,
   }) => {
@@ -205,7 +354,7 @@ describe("the scheduler", () => {
     expect(kept.nextSaw, kept.output).toBeNull();
     expect(kept.isOverlayLeft, kept.output).toBe(true);
     expect(kept.output).toContain(
-      "emu@sn-a still runs after systemctl --user stop",
+      "systemctl --user didn't say whether emu@sn-a still runs: ",
     );
     expect(planted.nextSaw, planted.output).toBe("up");
   });
@@ -219,6 +368,9 @@ describe("the scheduler", () => {
     ]);
     expect(kept.nextSaw, kept.output).toBe("down");
     expect(planted.nextSaw, planted.output).toBeNull();
+    expect(planted.output).toContain(
+      "systemctl --user didn't say whether emu@sn-a still runs: ",
+    );
   });
 
   it.for(["android", "ios"] as const)(
