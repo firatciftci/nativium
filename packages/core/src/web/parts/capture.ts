@@ -12,6 +12,7 @@ import {
   registerPermission,
   sourceState,
 } from "#native/permissions";
+import { toInt32 } from "#native/validate";
 import Capture from "#web/capture.native";
 import {
   dispatch,
@@ -171,11 +172,23 @@ function listed(): Array<CaptureDevice> {
 
 const turned = new Set<number>();
 
+function whole(request: CaptureRequest): CaptureRequest {
+  return {
+    ...request,
+    width: toInt32(request.width),
+    height: toInt32(request.height),
+    sourceWidth: toInt32(request.sourceWidth),
+    sourceHeight: toInt32(request.sourceHeight),
+    sampleRate: toInt32(request.sampleRate),
+    channelCount: toInt32(request.channelCount),
+  };
+}
+
 function open(device: CaptureDevice, request: CaptureRequest): number {
   const found = tracks();
   if (found.isFakeCapture !== true || found.fakeCapture == null) {
     if (!hasCapture()) return 0;
-    const id = Capture.open(device.id, request);
+    const id = Capture.open(device.id, whole(request));
     const { width, height } = found.settings(id);
     if (
       width !== height &&
@@ -204,7 +217,7 @@ function reconfigure(id: number, request: CaptureRequest): void {
       request.height,
       request.frameRate,
     );
-  else if (hasCapture()) Capture.reconfigure(id, request);
+  else if (hasCapture()) Capture.reconfigure(id, whole(request));
 }
 
 const errors = new WeakMap<object, string>();

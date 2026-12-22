@@ -1,5 +1,6 @@
 import type { Blob as WebBlob, File as WebFile } from "#web/form-data";
 import { blobBytes } from "#web/form-data";
+import { indexOf, int32, show } from "./validate.ts";
 
 type View = ArrayBufferView | ArrayBuffer;
 
@@ -96,7 +97,7 @@ export class Writer {
 
   i32(value: number): void {
     const at = this.reserve(4);
-    this.view.setInt32(at, value, true);
+    this.view.setInt32(at, int32(value), true);
   }
 
   len(value: number): void {
@@ -139,7 +140,10 @@ export class Writer {
   }
 
   node(value: unknown): void {
-    this.f64(nodes.id(value) ?? -1);
+    const id = nodes.id(value);
+    if (id == null)
+      throw new TypeError(`expected an Element, got ${show(value)}`);
+    this.f64(id);
   }
 
   blob(value: WebBlob): void {
@@ -157,13 +161,8 @@ export class Writer {
     throw new TypeError("this value can't cross to native code");
   }
 
-  index(values: Array<string>, value: string): number {
-    const found = values.indexOf(value);
-    if (found === -1)
-      throw new TypeError(
-        `${JSON.stringify(value)} isn't one of ${values.map((each) => JSON.stringify(each)).join(", ")}`,
-      );
-    return found;
+  index(values: Array<string>, value: unknown): number {
+    return indexOf(values, value);
   }
 
   arr<T>(

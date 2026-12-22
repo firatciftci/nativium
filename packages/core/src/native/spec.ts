@@ -150,6 +150,8 @@ type Node = {
   [key: string]: unknown;
 };
 
+const MAX_CHOICES = 256;
+
 const BUFFERS = new Set<string>([
   "ArrayBuffer",
   "Uint8Array",
@@ -337,6 +339,8 @@ class Parser {
         isNull: types.some((each) => each.type === "TSNullKeyword"),
       };
     }
+    if (present.length > MAX_CHOICES)
+      this.fail(value, `${owner} has more than ${MAX_CHOICES} choices`);
     if (
       present.every(
         (each) =>

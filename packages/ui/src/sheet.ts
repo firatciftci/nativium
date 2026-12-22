@@ -214,7 +214,9 @@ export class NvSheet extends NvDialog {
         ) ?? [],
         Number,
       ),
-      fade: Number(this.getAttribute("backdrop-from") ?? points.length - 1),
+      fade:
+        Number(this.getAttribute("backdrop-from") ?? points.length - 1) &
+        0xff_ff_ff_ff,
       grabber: true,
       dismissible: this.closedBy !== "none",
     };

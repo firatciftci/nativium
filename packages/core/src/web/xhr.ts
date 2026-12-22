@@ -38,6 +38,7 @@ const RESPONSE_TYPES = new Set([
 ]);
 
 const MAIN_THREAD_LIMIT = 5000;
+const LONGEST_TIMER = 2 ** 31 - 1;
 const DEPRECATION =
   "[Deprecation] Synchronous XMLHttpRequest on the main thread is deprecated because of its detrimental effects to the end user's experience. For more help, check https://xhr.spec.whatwg.org/.";
 const warning = { isLogged: false };
@@ -225,7 +226,7 @@ class Transfer {
     const generation = ++this.generation;
     const reply = transport.send(
       request,
-      isDocument ? MAIN_THREAD_LIMIT : this.wait,
+      isDocument ? MAIN_THREAD_LIMIT : Math.min(this.wait, LONGEST_TIMER),
     );
     this.isSent = false;
     this.readyState = DONE;
@@ -325,7 +326,7 @@ class Transfer {
         "Failed to set the 'timeout' property on 'XMLHttpRequest': Timeouts cannot be set for synchronous requests made from a document.",
         "InvalidAccessError",
       );
-    this.wait = Math.max(0, Math.trunc(Number(value)) || 0);
+    this.wait = (value as number) >>> 0;
   }
 
   get responseType(): ResponseType {
@@ -544,11 +545,14 @@ class Transfer {
     this.progress("loadstart", 0, 0, false);
     const fetch = fetcher();
     if (this.wait > 0)
-      this.timer = setTimeout(() => {
-        if (generation !== this.generation) return;
-        this.isTimedOut = true;
-        controller.abort();
-      }, this.wait);
+      this.timer = setTimeout(
+        () => {
+          if (generation !== this.generation) return;
+          this.isTimedOut = true;
+          controller.abort();
+        },
+        Math.min(this.wait, LONGEST_TIMER),
+      );
     if (isAllowed) void this.run(fetch, request, generation, hasBody);
     else
       setTimeout(() => {

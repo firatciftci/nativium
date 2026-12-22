@@ -68,8 +68,9 @@ open class NativeObject: Equatable {
   }
 
   public func nativeEmbed(_ view: UIView?, node: Int) {
+    guard let node = UInt32(exactly: node) else { return }
     guard view is NativePresentingView || (view == nil && presenting != nil) else {
-      nativeOwner?.embed(view, node: UInt32(node))
+      nativeOwner?.embed(view, node: node)
       return
     }
     if let presenting { nativeOwner?.observe(presenting, isObserved: false) }
@@ -377,7 +378,11 @@ public struct NativeArguments {
   }
 
   public func int(_ index: Int) throws -> Int {
-    Int(try number(index))
+    let number = try number(index)
+    guard let int = Int32(exactly: number) else {
+      throw DOMError.data("argument \(index) is \(number), not a 32-bit integer")
+    }
+    return Int(int)
   }
 
   public func bool(_ index: Int) throws -> Bool {
@@ -461,16 +466,15 @@ public struct NativeReader {
     guard Thread.isMainThread, let modules else {
       throw DOMError.invalidState("an element can only cross on the main thread during a module call")
     }
-    guard id >= 0, let surface = MainActor.assumeIsolated({ modules.host?.surface(for: UInt32(id)) }) else {
+    guard let node = UInt32(exactly: id), let surface = MainActor.assumeIsolated({ modules.host?.surface(for: node) }) else {
       throw DOMError.data("the element isn't in this document")
     }
     return surface
   }
 
   public mutating func node() throws -> NativeNode {
-    let id = try f64()
-    guard id >= 0 else { throw DOMError.data("the element isn't in this document") }
-    return NativeNode(id: UInt32(id))
+    guard let id = UInt32(exactly: try f64()) else { throw DOMError.data("the element isn't in this document") }
+    return NativeNode(id: id)
   }
 
   private mutating func take(_ size: Int) throws -> Int {

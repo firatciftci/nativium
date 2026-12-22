@@ -124,16 +124,19 @@ public class NativeReader internal constructor(private val buffer: ByteBuffer, p
   }
 
   public fun surface(): NativeSurface {
-    val id = f64()
     val modules = owner ?: throw DOMException.invalidState("an element can only cross during a module call")
-    if (id < 0) throw DOMException.data("the element isn't in this document")
-    return modules.view.surface(id.toInt())
+    return modules.view.surface(nodeId())
   }
 
   public fun node(): NativeNode {
-    val id = f64()
-    if (id < 0) throw DOMException.data("the element isn't in this document")
-    return NativeNode(id.toInt())
+    return NativeNode(nodeId())
+  }
+
+  private fun nodeId(): Int {
+    val value = f64()
+    val id = value.toInt()
+    if (id < 0 || id.toDouble() != value) throw DOMException.data("the element isn't in this document")
+    return id
   }
 
   public inline fun <reified T : NativeObject> obj(): T =

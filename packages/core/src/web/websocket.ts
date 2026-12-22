@@ -176,14 +176,15 @@ export class WebSocket extends EventTarget {
 
   close(code?: unknown, reason?: unknown): void {
     const slot = slots.slot(this);
-    if (code !== undefined) {
-      const value = Math.trunc(Number(code)) & 0xff_ff;
-      if (value !== 1000 && (value < 3000 || value > 4999))
-        throw new DOMException(
-          `Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. ${value} is neither.`,
-          "InvalidAccessError",
-        );
-    }
+    const value =
+      code === undefined
+        ? null
+        : Math.trunc(Math.min(Math.max(Number(code) || 0, 0), 0xff_ff));
+    if (value != null && value !== 1000 && (value < 3000 || value > 4999))
+      throw new DOMException(
+        `Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. ${value} is neither.`,
+        "InvalidAccessError",
+      );
     const text = reason === undefined ? "" : String(reason);
     if (encoder.encode(text).byteLength > 123)
       throw new DOMException(
@@ -192,11 +193,7 @@ export class WebSocket extends EventTarget {
       );
     if (slot.readyState === CLOSING || slot.readyState === CLOSED) return;
     slot.readyState = CLOSING;
-    host()?.close(
-      slot.id,
-      code === undefined ? null : Math.trunc(Number(code)),
-      text,
-    );
+    host()?.close(slot.id, value, text);
   }
 
   send(data: unknown): void {

@@ -1,7 +1,13 @@
 import { observed } from "#hooks";
-import type { Descriptor, ModuleOptions, NativeModule } from "./types.ts";
+import type {
+  Descriptor,
+  ModuleOptions,
+  NativeModule,
+  SlotDescriptor,
+} from "./types.ts";
 import { NativeObject } from "./object.ts";
 import { registerPermissions, requiring } from "./permissions.ts";
+import { callChecked, convertArguments } from "./validate.ts";
 
 type Loaded = Record<string, unknown> & {
   observe?: (type: string, emit: (detail: unknown) => unknown) => () => void;
@@ -11,6 +17,103 @@ function implementationOf(web: unknown): Loaded | null {
   if (typeof web !== "object" || web == null) return null;
   const found: unknown = Reflect.get(web, "default");
   return typeof found === "object" && found != null ? (found as Loaded) : null;
+}
+
+type Method = (...args: Array<never>) => unknown;
+type Class = new (...args: Array<unknown>) => object;
+
+function converting(
+  descriptor: Descriptor,
+  slot: SlotDescriptor,
+  method: Method,
+): Method {
+  if (!("checks" in slot)) return method;
+  return function converted(this: unknown, ...args: Array<unknown>): unknown {
+    return callChecked(
+      slot.k === "f" && slot.async,
+      () => convertArguments(descriptor, slot, args),
+      (given) => Reflect.apply(method, this, given) as unknown,
+    );
+  };
+}
+
+function checked(
+  descriptor: Descriptor,
+  slot: SlotDescriptor,
+  found: PropertyDescriptor,
+): PropertyDescriptor {
+  if (slot.k === "f")
+    return typeof found.value === "function"
+      ? { ...found, value: converting(descriptor, slot, found.value as Method) }
+      : found;
+  const { configurable = false, enumerable = false } = found;
+  let value: unknown = found.value;
+  const accessor: PropertyDescriptor =
+    "value" in found
+      ? {
+          configurable,
+          enumerable,
+          get: () => value,
+          set: (next: unknown) => {
+            value = next;
+          },
+        }
+      : found;
+  const set: unknown = Reflect.get(accessor, "set");
+  return typeof set === "function"
+    ? { ...accessor, set: converting(descriptor, slot, set as Method) }
+    : found;
+}
+
+function inherited(target: object, name: string): PropertyDescriptor | null {
+  let owner: object | null = target;
+  while (owner != null) {
+    const found = Object.getOwnPropertyDescriptor(owner, name);
+    if (found != null) return found;
+    owner = Object.getPrototypeOf(owner) as object | null;
+  }
+  return null;
+}
+
+function convertingClass(
+  descriptor: Descriptor,
+  name: string,
+  Web: Class,
+): Class {
+  const prototype = Web.prototype as object;
+  const slots = descriptor.slots.filter(
+    (slot) => slot.owner === name && "checks" in slot,
+  );
+  const members = slots.filter((slot) => slot.k === "f" || slot.k === "s");
+  for (const slot of members) {
+    const found = inherited(prototype, slot.name);
+    if (found != null)
+      Reflect.defineProperty(
+        prototype,
+        slot.name,
+        checked(descriptor, slot, found),
+      );
+  }
+  const made = slots.find((slot) => slot.k === "c");
+  return new Proxy(Web, {
+    construct: (target, args: Array<unknown>, newTarget) => {
+      const instance = Reflect.construct(
+        target,
+        made == null ? args : convertArguments(descriptor, made, args),
+        newTarget,
+      ) as object;
+      for (const slot of members) {
+        const own = Object.getOwnPropertyDescriptor(instance, slot.name);
+        if (own != null)
+          Reflect.defineProperty(
+            instance,
+            slot.name,
+            checked(descriptor, slot, own),
+          );
+      }
+      return instance;
+    },
+  });
 }
 
 function defineClasses(
@@ -29,7 +132,7 @@ function defineClasses(
     descriptor?.define?.(
       owner,
       typeof found === "function"
-        ? found
+        ? convertingClass(descriptor, owner, found as Class)
         : class extends NativeObject {
             constructor() {
               super();
@@ -98,17 +201,17 @@ export function defineModule<Spec>(
     },
   });
   defineClasses(web, descriptor, missing);
-  if (descriptor != null)
-    registerPermissions(
-      descriptor,
-      (member) => {
-        const found: unknown = implementation?.[member];
-        return typeof found === "function" ? found.bind(implementation) : null;
-      },
-      "granted",
-    );
-  const slots = descriptor?.slots ?? [];
-  for (const slot of slots) {
+  if (descriptor == null) return target as NativeModule<Spec>;
+  registerPermissions(
+    descriptor,
+    (member) => {
+      const found: unknown = implementation?.[member];
+      return typeof found === "function" ? found.bind(implementation) : null;
+    },
+    "granted",
+  );
+  const { slots } = descriptor;
+  for (const [index, slot] of slots.entries()) {
     if (
       slot.owner != null ||
       slot.k === "c" ||
@@ -146,7 +249,7 @@ export function defineModule<Spec>(
         if (typeof value === "function")
           return requiring(
             slot.k === "f" ? slot.requires : [],
-            value.bind(implementation) as () => unknown,
+            converting(descriptor, slot, value.bind(implementation) as Method),
           );
         return isAsync
           ? async () => {
@@ -158,7 +261,11 @@ export function defineModule<Spec>(
       },
       set: (value: unknown) => {
         if (implementation == null) throw missing(slot.name);
-        implementation[slot.name] = value;
+        const setter = slots[index + 1];
+        implementation[slot.name] =
+          setter?.k === "s"
+            ? convertArguments(descriptor, setter, [value])[0]
+            : value;
       },
     });
   }

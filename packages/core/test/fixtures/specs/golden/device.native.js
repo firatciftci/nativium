@@ -25,7 +25,7 @@ function e$DeviceTickDetail(w, v) { w.i32(v["count"]); }
 function d$DeviceTickDetail(r) { const o = {}; o["count"] = r.i32(); return o; }
 function desc$() {
   return { name: "Device", hash: "402cc1d24cd78180", isDev: true, permissions: [], types: {"enums":{"ImpactStyle":["light","medium","heavy"]},"records":{"DeviceTickDetail":[{"name":"count","type":{"kind":"int"}}]},"unions":{}}, slots: [
-  {"k":"f","name":"haptic","async":false,"params":[{"name":"style","type":{"kind":"enum","name":"ImpactStyle"},"optional":false}],"returns":{"kind":"void"},"requires":[], make: (n, id) => { const h = n.h; return (a0) => { return void h.nativeCall(id, n.index(ImpactStyle$, a0)); }; } },
+  {"k":"f","name":"haptic","async":false,"params":[{"name":"style","type":{"kind":"enum","name":"ImpactStyle"},"optional":false}],"returns":{"kind":"void"},"requires":[],"checks":[0], make: (n, id) => { const h = n.h; return (a0) => { try { return void h.nativeCall(id, n.index(ImpactStyle$, a0)); } catch (x) { n.fail(x, id, [a0]); } }; } },
   {"k":"f","name":"model","async":false,"params":[],"returns":{"kind":"string"},"requires":[], make: (n, id) => { const h = n.h; return () => { return h.nativeCall(id); }; } },
   {"k":"f","name":"battery","async":true,"params":[],"returns":{"kind":"number"},"requires":[], make: (n, id) => { const h = n.h; return () => n.async((c) => { h.nativeCall(id, c); }, null); } },
   {"k":"e","name":"tick","detail":{"kind":"record","name":"DeviceTickDetail"},"result":{"kind":"void"}, ...{ decode: (r) => d$DeviceTickDetail(r) } }

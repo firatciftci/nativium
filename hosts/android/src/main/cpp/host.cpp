@@ -647,9 +647,16 @@ class NativeLink {
         case 'D':
           values[i].d = arg.isNumber() ? arg.getNumber() : 0;
           break;
-        case 'I':
-          values[i].i = arg.isNumber() ? static_cast<jint>(arg.getNumber()) : 0;
+        case 'I': {
+          double number = arg.isNumber() ? arg.getNumber() : NAN;
+          if (!(number >= INT32_MIN && number <= INT32_MAX) || number != std::trunc(number)) {
+            for (size_t each = 0; each < localCount; ++each) e->DeleteLocalRef(locals[each]);
+            throw jsi::JSError(rt, nativium::detail::callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "DataError"),
+                                              jsi::String::createFromUtf8(rt, "argument " + std::to_string(i) + " is not a 32-bit integer")));
+          }
+          values[i].i = static_cast<jint>(number);
           break;
+        }
         case 'Z':
           values[i].z = arg.isBool() && arg.getBool() ? JNI_TRUE : JNI_FALSE;
           break;

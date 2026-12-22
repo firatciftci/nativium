@@ -1889,6 +1889,30 @@ export const probes: Record<string, () => unknown> = {
         xhr.abort();
         return xhr.readyState;
       }),
+      [
+        NaN,
+        Infinity,
+        -Infinity,
+        1.5,
+        -1.5,
+        2 ** 31,
+        2 ** 32 + 5,
+        1e300,
+        "7",
+        null,
+        undefined,
+        "x",
+      ].map((value) => {
+        xhr.timeout = value as number;
+        return xhr.timeout;
+      }),
+      [1n, Symbol("timeout")].map(
+        (value) =>
+          (attempt(() => Reflect.set(xhr, "timeout", value)) as [string])[0],
+      ),
+      [68_536, 2 ** 64 + 4096, Infinity, NaN, -1, 2999.6].map((code) =>
+        attempt(() => new WebSocket("ws://app.test/").close(code)),
+      ),
     ];
     return out;
   },

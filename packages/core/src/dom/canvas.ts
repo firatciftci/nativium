@@ -1,6 +1,7 @@
 import type { Canvas } from "#web/canvas.native";
 import type { Surface } from "#web/parts/canvas/canvas";
 import { reportFamily } from "#native/linked";
+import { toInt32 } from "#native/validate";
 import { mountView } from "#native/view";
 import {
   afterFrame,
@@ -97,8 +98,8 @@ class CanvasElement {
           part("canvas").CanvasRenderingContext2D
         ),
       direct: this.surface.isDirect,
-      width: this.surface.width,
-      height: this.surface.height,
+      width: toInt32(this.surface.width),
+      height: toInt32(this.surface.height),
       ...presentation(element),
     };
     if (this.view != null) {

@@ -171,6 +171,8 @@ export type Binding = {
   object: (handle: unknown, name: string) => unknown;
   w: () => Writer;
   index: (values: Array<string>, value: unknown) => number;
+  int: (value: unknown) => number;
+  fail: (error: unknown, id: number, args: Array<unknown>) => never;
   read: (result: unknown, decode: (reader: Reader) => unknown) => unknown;
   decode: (value: unknown, decode: (reader: Reader) => unknown) => unknown;
   async: (
@@ -199,6 +201,7 @@ export type SlotDescriptor = { owner?: string } & (
       k: "c";
       name: string;
       params: Array<WireParam>;
+      checks?: Array<number> | undefined;
       make: (
         binding: Binding,
         id: number,
@@ -211,6 +214,7 @@ export type SlotDescriptor = { owner?: string } & (
       params: Array<WireParam>;
       returns: WireType;
       requires: Array<string>;
+      checks?: Array<number> | undefined;
       make: (
         binding: Binding,
         id: number,
@@ -222,6 +226,7 @@ export type SlotDescriptor = { owner?: string } & (
       name: string;
       type: WireType;
       observed: boolean;
+      checks?: Array<number> | undefined;
       make: (
         binding: Binding,
         id: number,

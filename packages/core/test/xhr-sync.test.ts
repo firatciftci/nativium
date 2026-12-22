@@ -21,12 +21,12 @@ const host: Host = {
   },
 };
 
-async function freshDocument(): Promise<typeof XMLHttpRequest> {
+async function freshDocument(from = host): Promise<typeof XMLHttpRequest> {
   calls.length = 0;
   replies.length = 0;
   vi.resetModules();
   const { createFetch } = await import("#web/fetch");
-  createFetch(host);
+  createFetch(from);
   const xhr = await import("#web/xhr");
   return xhr.XMLHttpRequest;
 }
@@ -108,5 +108,24 @@ it("fails a main-thread request that hits the limit with a network error", async
     "NetworkError: Failed to execute 'send' on 'XMLHttpRequest': Failed to load 'https://app.test/slow'.",
     4,
     0,
+  ]);
+});
+
+it("gives the host a timeout that its timers hold", async () => {
+  const Xhr = await freshDocument({ ...host, worker: {} } as Host);
+  for (const timeout of [Infinity, NaN, -1, 1e300, 2 ** 31, 1.5, 2 ** 31 - 1]) {
+    const xhr = new Xhr();
+    xhr.open("GET", "https://app.test/a", false);
+    xhr.timeout = timeout;
+    xhr.send();
+  }
+  expect(calls.map((call) => call[2])).toEqual([
+    0,
+    0,
+    2 ** 31 - 1,
+    0,
+    2 ** 31 - 1,
+    1,
+    2 ** 31 - 1,
   ]);
 });

@@ -22,7 +22,13 @@ import {
   wrappers,
 } from "./objects.ts";
 import { registerPermissions, requiring } from "./permissions.ts";
-import { checkArguments } from "./validate.ts";
+import {
+  answerError,
+  callChecked,
+  checkArguments,
+  convertArguments,
+  int32,
+} from "./validate.ts";
 import { Reader, Writer } from "./wire.ts";
 
 type Pending = {
@@ -155,6 +161,7 @@ function sharedOf(host: Host): Shared {
           : callback.fn(
               data == null ? undefined : callback.decode(new Reader(data)),
             );
+      writer.reset();
       writer.u8(0);
       callback.encode?.(writer, result);
     } catch (error) {
@@ -304,7 +311,16 @@ class NativeBinding implements Binding {
   }
 
   index(values: Array<string>, value: unknown): number {
-    return this.state.writer.index(values, String(value));
+    return this.state.writer.index(values, value);
+  }
+
+  int(value: unknown): number {
+    return int32(value);
+  }
+
+  fail(error: unknown, id: number, args: Array<unknown>): never {
+    if (error instanceof TypeError) this.module.check(id, args);
+    throw error;
   }
 
   read(result: unknown, decode: (reader: Reader) => unknown): unknown {
@@ -455,10 +471,15 @@ export class ModuleState {
       descriptor.isDev && slot.owner == null && slot.params.length > 0;
     if (!isChecked && slot.requires.length === 0) return fn;
     const run = requiring(slot.requires, fn);
-    return (...args: Array<never>) => {
-      if (isChecked) checkArguments(descriptor, slot.name, slot.params, args);
-      return run(...args);
-    };
+    if (!isChecked) return run;
+    return (...args: Array<never>) =>
+      callChecked(
+        slot.async,
+        () => {
+          checkArguments(descriptor, slot, args);
+        },
+        () => run(...args),
+      );
   }
 
   private stubCall(
@@ -467,8 +488,13 @@ export class ModuleState {
     args: Array<unknown>,
   ): unknown {
     if (slot.owner == null)
-      return headless.call(this.descriptor.name, slot.name, args);
-    const [stub, ...rest] = args;
+      return headless.call(
+        this.descriptor.name,
+        slot.name,
+        convertArguments(this.descriptor, slot, args),
+      );
+    const [stub, ...given] = args;
+    const rest = convertArguments(this.descriptor, slot, given);
     const method: unknown = Reflect.get(stub as object, slot.name);
     return typeof method === "function"
       ? (Reflect.apply(method, stub, rest) as unknown)
@@ -509,9 +535,12 @@ export class ModuleState {
           : (stub: never) => this.fromStub(type, Reflect.get(stub, slot.name));
       }
       case "s": {
+        const convert = (value: unknown): unknown =>
+          convertArguments(this.descriptor, slot, [value])[0];
         return owner == null
-          ? (value: never) => headless.set(name, slot.name, value)
-          : (stub: never, value: never) => Reflect.set(stub, slot.name, value);
+          ? (value: never) => headless.set(name, slot.name, convert(value))
+          : (stub: never, value: never) =>
+              Reflect.set(stub, slot.name, convert(value));
       }
       default: {
         return null;
@@ -680,6 +709,12 @@ export class ModuleState {
         });
   }
 
+  check(id: number, args: Array<unknown>): void {
+    const slot = this.descriptor.slots[id - this.base];
+    if (slot != null && "make" in slot)
+      checkArguments(this.descriptor, slot, args);
+  }
+
   bound(): this {
     const host: Host | null = nativeHost();
     if (host == null)
@@ -803,7 +838,11 @@ export class ModuleState {
       return undefined;
     const writer = sharedOf(this.host).writer.reset();
     writer.objects = this.binding;
-    event.answer(writer, result);
+    try {
+      event.answer(writer, result);
+    } catch (error) {
+      throw answerError(this.descriptor, event, result, error);
+    }
     return writer.offset;
   }
 
@@ -850,8 +889,9 @@ export class ModuleState {
       (slot) => slot.k === "c" && slot.name === name,
     );
     const slot = this.descriptor.slots[index];
-    if (slot?.k === "c" && this.descriptor.isDev)
-      checkArguments(this.descriptor, name, slot.params, args);
+    if (slot?.k !== "c")
+      throw new TypeError(`${this.descriptor.name} declares no class ${name}`);
+    if (this.descriptor.isDev) checkArguments(this.descriptor, slot, args);
     const host = this.bound().host;
     const headless = host == null ? null : this.headless(host);
     if (headless != null) {
@@ -859,11 +899,16 @@ export class ModuleState {
         wrapper,
         name,
         0,
-        headless.construct(this.descriptor.name, name, args, (type, detail) => {
-          const result = emitToObject(wrapper, type, detail);
-          settle();
-          return result;
-        }),
+        headless.construct(
+          this.descriptor.name,
+          name,
+          convertArguments(this.descriptor, slot, args),
+          (type, detail) => {
+            const result = emitToObject(wrapper, type, detail);
+            settle();
+            return result;
+          },
+        ),
       );
       return;
     }
@@ -874,15 +919,16 @@ export class ModuleState {
   invoke(index: number, wrapper: unknown, args: Array<unknown>): unknown {
     const instance = this.instanceOf(wrapper);
     const slot = this.descriptor.slots[index];
-    if (slot?.k === "f" && this.descriptor.isDev && slot.params.length > 0)
-      checkArguments(
-        this.descriptor,
-        `${instance.name}.${slot.name}`,
-        slot.params,
-        args,
-      );
-    return this.member(index)(
-      ...([this.receiver(instance), ...args] as Array<never>),
+    return callChecked(
+      slot?.k === "f" && slot.async,
+      () => {
+        if (slot?.k === "f" && this.descriptor.isDev)
+          checkArguments(this.descriptor, slot, args);
+      },
+      () =>
+        this.member(index)(
+          ...([this.receiver(instance), ...args] as Array<never>),
+        ),
     );
   }
 

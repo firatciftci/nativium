@@ -68,7 +68,10 @@ export function defineView<Spec extends ViewSpec>(
   options: ViewOptions<Spec> = {},
   descriptor?: Descriptor,
 ): NativeView<Spec> {
-  const view = { supported: true, mount: webView<Spec>(name, options.web) };
+  const view = {
+    supported: true,
+    mount: webView<Spec>(name, options.web, descriptor),
+  };
   recordShape(view, descriptor);
   return view;
 }

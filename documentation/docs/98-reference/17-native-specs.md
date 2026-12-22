@@ -35,7 +35,7 @@ The name of an inline type depends on where you use it. In the `Device` module, 
 
 In a synchronous method, a buffer points directly to JavaScript memory without copying it. The buffer is valid only until the method returns.
 
-In development, each call checks its arguments. If an argument doesn't match its type, the call throws a `TypeError` that names the argument.
+In development, each call checks its arguments. If an argument doesn't match its type, the call throws a `TypeError` that names the argument. An `Int` and a string union are checked in release builds too, wherever they appear in an argument: an `Int` takes whole numbers from -2147483648 to 2147483647, so `NaN`, `1.5`, and `2 ** 31` throw. An async method rejects with the error instead. In a class's web implementation, members written as fields are checked only on objects that your app constructs.
 
 ## Errors
 

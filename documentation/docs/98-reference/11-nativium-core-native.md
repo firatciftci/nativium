@@ -432,7 +432,7 @@ export type HapticNotificationType = "success" | "warning" | "error";
 
 ### Int
 
-A number that the native side receives as a 32-bit integer (`Int` in Swift and Kotlin).
+A number that the native side receives as a 32-bit integer (`Int` in Swift and Kotlin). As an argument, any other number, such as `NaN` or `1.5`, throws a `TypeError`.
 
 <!-- generated: native-Int -->
 

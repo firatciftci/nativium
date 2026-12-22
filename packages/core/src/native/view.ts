@@ -77,7 +77,7 @@ export function defineView<Spec extends ViewSpec>(
     options.web,
   );
   module.define(view.instance);
-  const web = webView<Spec>(name, options.web);
+  const web = webView<Spec>(name, options.web, descriptor);
   const pick = (props: object): Props => {
     const out: Props = {};
     for (const prop of view.props)
@@ -143,13 +143,20 @@ export function defineView<Spec extends ViewSpec>(
     return {
       methods: methods as MountedView<Spec>["methods"],
       update: (next) => {
-        current = next;
         const plain = pick(next);
         const changed = changes(sent, plain);
+        const previous = { current, sent };
+        current = next;
         mark(sent, plain);
         sent = plain;
         if (changed === 0) return;
-        instance.update(changed, plain);
+        try {
+          instance.update(changed, plain);
+        } catch (error) {
+          ({ current, sent } = previous);
+          mark(plain, sent);
+          throw error;
+        }
         resize(size);
       },
       close: () => {
@@ -173,7 +180,13 @@ export function defineView<Spec extends ViewSpec>(
       }
       if (module.isWeb) return web(element, props);
       element.setAttribute(VIEW_ATTRIBUTE, name);
-      const mounted = mount(element, props);
+      let mounted: MountedView<Spec> | null;
+      try {
+        mounted = mount(element, props);
+      } catch (error) {
+        element.removeAttribute(VIEW_ATTRIBUTE);
+        throw error;
+      }
       if (mounted == null) return null;
       return {
         ...mounted,

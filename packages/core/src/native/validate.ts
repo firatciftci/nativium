@@ -1,7 +1,6 @@
-import { Blob as WebBlob } from "#web/form-data";
-import type { Descriptor, WireType } from "./types.ts";
+import type { Descriptor, SlotDescriptor, WireType } from "./types.ts";
 
-function show(value: unknown): string {
+export function show(value: unknown): string {
   if (typeof value === "string") return JSON.stringify(value);
   if (typeof value === "bigint") return `${value}n`;
   if (value === null || typeof value !== "object") return String(value);
@@ -13,6 +12,26 @@ function list(values: Array<string>): string {
   if (quoted.length < 3) return quoted.join(" or ");
   return `${quoted.slice(0, -1).join(", ")}, or ${quoted.at(-1)}`;
 }
+
+export function toInt32(value: number): number {
+  return value & 0xff_ff_ff_ff;
+}
+
+export function int32(value: unknown): number {
+  const int = (value as number) & 0xff_ff_ff_ff;
+  if (int !== value)
+    throw new TypeError(`expected a 32-bit integer, got ${show(value)}`);
+  return int;
+}
+
+export function indexOf(values: Array<string>, value: unknown): number {
+  const found = values.indexOf(value as string);
+  if (found === -1)
+    throw new TypeError(`expected ${list(values)}, got ${show(value)}`);
+  return found;
+}
+
+const BLOBS = new Set(["[object Blob]", "[object File]"]);
 
 const VIEWS = new Set([
   "Uint8Array",
@@ -88,7 +107,7 @@ export function problem(
     }
     case "blob":
     case "file": {
-      return value instanceof Blob || value instanceof WebBlob
+      return BLOBS.has(Object.prototype.toString.call(value))
         ? null
         : expect(`a ${type.kind === "file" ? "File" : "Blob"}`);
     }
@@ -168,19 +187,188 @@ export function problem(
   }
 }
 
+type Checked = Extract<SlotDescriptor, { k: "c" | "f" | "g" | "s" }>;
+
+function label(descriptor: Descriptor, slot: SlotDescriptor): string {
+  const owner = slot.owner == null || slot.k === "c" ? "" : `${slot.owner}.`;
+  return `${descriptor.name}.${owner}${slot.name}`;
+}
+
+function typeAt(slot: Checked, index: number): WireType | undefined {
+  return "params" in slot ? slot.params[index]?.type : slot.type;
+}
+
+function mismatch(
+  descriptor: Descriptor,
+  slot: Checked,
+  index: number,
+  value: unknown,
+): TypeError | null {
+  const type = typeAt(slot, index);
+  const found = type == null ? null : problem(descriptor.types, type, value);
+  if (found == null) return null;
+  const param =
+    "params" in slot
+      ? `: argument ${index + 1} (${slot.params[index]?.name})`
+      : "";
+  return new TypeError(`${label(descriptor, slot)}${param} ${found}`);
+}
+
 export function checkArguments(
   descriptor: Descriptor,
-  member: string,
-  params: Array<{ name: string; type: WireType; optional: boolean }>,
+  slot: Checked,
   args: ArrayLike<unknown>,
 ): void {
-  for (const [index, param] of params.entries()) {
-    const value = args[index];
-    if (value === undefined && param.optional) continue;
-    const found = problem(descriptor.types, param.type, value);
-    if (found != null)
-      throw new TypeError(
-        `${descriptor.name}.${member}: argument ${index + 1} (${param.name}) ${found}`,
-      );
+  const count = "params" in slot ? slot.params.length : 1;
+  for (let index = 0; index < count; index += 1) {
+    const error = mismatch(descriptor, slot, index, args[index]);
+    if (error != null) throw error;
   }
+}
+
+export function answerError(
+  descriptor: Descriptor,
+  slot: Extract<SlotDescriptor, { k: "e" }>,
+  answer: unknown,
+  error: unknown,
+): unknown {
+  const found = problem(descriptor.types, slot.result, answer);
+  return found == null
+    ? error
+    : new TypeError(`${label(descriptor, slot)}: the answer ${found}`);
+}
+
+function convertRecord(
+  types: Descriptor["types"],
+  name: string,
+  value: object,
+): object {
+  const fields = types.records[name] ?? [];
+  let changed: Record<string, unknown> | null = null;
+  for (const field of fields) {
+    const item: unknown = Reflect.get(value, field.name);
+    const next = convert(types, field.type, item);
+    if (Object.is(item, next)) continue;
+    changed ??= {};
+    changed[field.name] = next;
+  }
+  if (changed == null) return value;
+  const out: Record<string, unknown> = { ...value };
+  for (const field of fields) {
+    const item: unknown = Reflect.get(value, field.name);
+    if (item !== undefined) out[field.name] = item;
+  }
+  return Object.assign(out, changed);
+}
+
+function convertArray(
+  types: Descriptor["types"],
+  type: WireType,
+  value: Array<unknown>,
+): Array<unknown> {
+  let out: Array<unknown> | null = null;
+  let index = 0;
+  for (const item of value) {
+    const next = convert(types, type, item);
+    if (!Object.is(item, next)) {
+      out ??= [...value];
+      out[index] = next;
+    }
+    index += 1;
+  }
+  return out ?? value;
+}
+
+function convert(
+  types: Descriptor["types"],
+  wire: WireType,
+  value: unknown,
+): unknown {
+  let type = wire;
+  while (type.kind === "optional") {
+    if (value == null) return value;
+    type = type.inner;
+  }
+  if (type.kind === "int") return int32(value);
+  if (type.kind === "enum") {
+    indexOf(types.enums[type.name] ?? [], value);
+    return value;
+  }
+  if (type.kind === "element" || type.kind === "node") {
+    if ((value as Partial<Element> | null)?.nodeType !== 1)
+      throw new TypeError(`expected an Element, got ${show(value)}`);
+    return value;
+  }
+  if (typeof value !== "object" || value == null) return value;
+  switch (type.kind) {
+    case "array": {
+      return Array.isArray(value)
+        ? convertArray(types, type.item, value)
+        : value;
+    }
+    case "map": {
+      let out: Record<string, unknown> | null = null;
+      for (const [key, item] of Object.entries(value)) {
+        const next = convert(types, type.value, item);
+        if (Object.is(item, next)) continue;
+        out ??= { ...value };
+        out[key] = next;
+      }
+      return out ?? value;
+    }
+    case "record": {
+      return convertRecord(types, type.name, value);
+    }
+    case "union": {
+      const { tag, variants } = types.unions[type.name] ?? {
+        tag: "",
+        variants: [],
+      };
+      const chosen: unknown = Reflect.get(value, tag);
+      const at = indexOf(
+        variants.map((variant) => variant.value),
+        chosen,
+      );
+      const next = convertRecord(types, variants[at]?.record ?? "", value);
+      return next === value ? value : { ...next, [tag]: chosen };
+    }
+    default: {
+      return value;
+    }
+  }
+}
+
+export function convertArguments(
+  descriptor: Descriptor,
+  slot: SlotDescriptor,
+  args: Array<unknown>,
+): Array<unknown> {
+  if (!("checks" in slot) || slot.checks == null) return args;
+  const out = [...args];
+  for (const index of slot.checks) {
+    const type = typeAt(slot, index);
+    if (type == null) continue;
+    try {
+      const value = convert(descriptor.types, type, args[index]);
+      if (index < args.length) out[index] = value;
+    } catch (error) {
+      throw mismatch(descriptor, slot, index, args[index]) ?? error;
+    }
+  }
+  return out;
+}
+
+export function callChecked<Args>(
+  isAsync: boolean,
+  check: () => Args,
+  run: (args: Args) => unknown,
+): unknown {
+  let args: Args;
+  try {
+    args = check();
+  } catch (error) {
+    if (isAsync) return Promise.reject(error);
+    throw error;
+  }
+  return run(args);
 }

@@ -42,6 +42,57 @@ export function isDirectResult(type: SpecType): boolean {
   return type.kind === "void" || (type.kind !== "buffer" && isDirect(type));
 }
 
+function isConverted(spec: Spec, type: SpecType): boolean {
+  const seen = new Set<string>();
+  const pending = [type];
+  let next = pending.pop();
+  while (next != null) {
+    switch (next.kind) {
+      case "int":
+      case "enum":
+      case "union":
+      case "element":
+      case "node": {
+        return true;
+      }
+      case "optional": {
+        pending.push(next.inner);
+        break;
+      }
+      case "array": {
+        pending.push(next.item);
+        break;
+      }
+      case "map": {
+        pending.push(next.value);
+        break;
+      }
+      case "record": {
+        if (seen.has(next.name)) break;
+        seen.add(next.name);
+        const { name } = next;
+        const fields =
+          spec.records.find((each) => each.name === name)?.fields ?? [];
+        for (const field of fields) pending.push(field.type);
+        break;
+      }
+      default:
+    }
+    next = pending.pop();
+  }
+  return false;
+}
+
+function checksOf(
+  spec: Spec,
+  types: Array<SpecType>,
+): { checks?: Array<number> } {
+  const checks = [...types.entries()]
+    .filter(([, type]) => isConverted(spec, type))
+    .map(([index]) => index);
+  return checks.length === 0 ? {} : { checks };
+}
+
 const locals = { next: 0 };
 
 function local(): string {
@@ -252,53 +303,73 @@ function argumentsOf(
   params: Array<Param>,
   isDeferredCall: boolean,
   owner: ClassSpec | null,
-): { list: string; direct: Array<string>; prefix: string; signal: string } {
+): {
+  list: string;
+  direct: Array<string>;
+  prefix: string;
+  signal: string;
+  guard: (body: string) => string;
+} {
   const names = params.map((_, index) => `a${index}`);
   const direct: Array<string> = owner == null ? [] : ["o"];
   const writes: Array<string> = [];
   let signal = "";
+  let hasCallback = false;
   for (const [index, param] of params.entries()) {
     const name = names[index] ?? "";
     const type = param.type.kind === "optional" ? param.type.inner : param.type;
     if (type.kind === "signal") signal = `, ${name}`;
-    else if (type.kind === "callback")
+    else if (type.kind === "callback") {
+      hasCallback = true;
       direct.push(callbackArgument(type, name));
-    else if (param.type.kind === "enum")
-      direct.push(`n.index(${param.type.name}$, ${name})`);
-    else if (objectOf(param.type) != null) direct.push(`n.handle(${name})`);
-    else if (isDirect(param.type, isDeferredCall)) direct.push(name);
-    else writes.push(encode(param.type, name));
+    } else if (isDirect(param.type, isDeferredCall)) {
+      const value = directValue(param.type, name);
+      if (hasCallback && value !== name) {
+        writes.push(`const b${index} = ${value};`);
+        direct.push(`b${index}`);
+      } else direct.push(value);
+    } else writes.push(encode(param.type, name));
   }
+  const isGuarded =
+    writes.length > 0 ||
+    params.some(({ type }) => type.kind === "int" || type.kind === "enum");
   return {
     list: [...(owner == null ? [] : ["o"]), ...names].join(", "),
     direct,
     prefix: writes.length === 0 ? "" : `const w = n.w(); ${writes.join(" ")} `,
     signal,
+    guard: (body) =>
+      isGuarded ? guarded(body, `[${names.join(", ")}]`) : body,
   };
+}
+
+function guarded(body: string, args: string): string {
+  return `try { ${body} } catch (x) { n.fail(x, id, ${args}); }`;
 }
 
 function functionMake(member: FunctionMember, owner: ClassSpec | null): string {
   const { returns } = member;
   const isDeferredCall = isDeferred(member);
-  const { list, direct, prefix, signal } = argumentsOf(
+  const { list, direct, prefix, signal, guard } = argumentsOf(
     member.params,
     isDeferredCall,
     owner,
   );
   if (isDeferredCall) {
     const args = ["id", "c", ...direct].join(", ");
-    const start = `(c) => { ${prefix}h.nativeCall(${args}); }`;
+    const start = `(c) => { ${guard(`${prefix}h.nativeCall(${args});`)} }`;
     return returns.kind === "stream"
       ? `(n, id) => { const h = n.h; return (${list}) => n.stream(${start}, ${settle(returns.item)}${signal}); }`
       : `(n, id) => { const h = n.h; return (${list}) => n.async(${start}, ${settle(returns)}${signal}); }`;
   }
   const args = ["id", ...direct].join(", ");
   const body = result(returns, `h.nativeCall(${args})`);
-  return `(n, id) => { const h = n.h; return (${list}) => { ${prefix}return ${body}; }; }`;
+  return `(n, id) => { const h = n.h; return (${list}) => { ${guard(`${prefix}return ${body};`)} }; }`;
 }
 
 function directValue(type: SpecType, value: string): string {
   if (type.kind === "enum") return `n.index(${type.name}$, ${value})`;
+  if (type.kind === "int") return `n.int(${value})`;
   return objectOf(type) == null ? value : `n.handle(${value})`;
 }
 
@@ -310,21 +381,24 @@ function make({ slot, owner }: OwnedSlot): string {
       return functionMake(slot.member, owner);
     }
     case "construct": {
-      const { list, direct, prefix } = argumentsOf(
+      const { list, direct, prefix, guard } = argumentsOf(
         slot.owner.constructor,
         false,
         null,
       );
-      return `(n, id) => { const h = n.h; return (${list}) => { ${prefix}return h.nativeCall(${["id", ...direct].join(", ")}); }; }`;
+      return `(n, id) => { const h = n.h; return (${list}) => { ${guard(`${prefix}return h.nativeCall(${["id", ...direct].join(", ")});`)} }; }`;
     }
     case "get": {
       return `(n, id) => { const h = n.h; return (${o}) => ${result(slot.member.type, `h.nativeCall(id${self})`)}; }`;
     }
     case "set": {
       const { type } = slot.member;
-      if (isDirect(type))
-        return `(n, id) => { const h = n.h; return (${o}${self === "" ? "" : ", "}v) => { h.nativeCall(id${self}, ${directValue(type, "v")}); }; }`;
-      return `(n, id) => { const h = n.h; return (${o}${self === "" ? "" : ", "}v) => { const w = n.w(); ${encode(type, "v")} h.nativeCall(id${self}); }; }`;
+      const isPlain =
+        isDirect(type) && type.kind !== "int" && type.kind !== "enum";
+      const body = isDirect(type)
+        ? `h.nativeCall(id${self}, ${directValue(type, "v")});`
+        : `const w = n.w(); ${encode(type, "v")} h.nativeCall(id${self});`;
+      return `(n, id) => { const h = n.h; return (${o}${self === "" ? "" : ", "}v) => { ${isPlain ? body : guarded(body, "[v]")} }; }`;
     }
     case "event": {
       const { detail, result: answer } = slot.member;
@@ -339,11 +413,23 @@ function make({ slot, owner }: OwnedSlot): string {
   }
 }
 
-function slotEntry(owned: OwnedSlot): string {
+function slotEntry(spec: Spec, owned: OwnedSlot): string {
   const { slot, owner } = owned;
   const of = owner == null ? "" : `,"owner":${JSON.stringify(owner.name)}`;
-  if (slot.kind === "construct")
-    return `{"k":"c","name":${JSON.stringify(slot.owner.name)},"params":${JSON.stringify(slot.owner.constructor)},"owner":${JSON.stringify(slot.owner.name)}, make: ${make(owned)} }`;
+  if (slot.kind === "construct") {
+    const { name, constructor: params } = slot.owner;
+    const info = {
+      k: "c",
+      name,
+      params,
+      owner: name,
+      ...checksOf(
+        spec,
+        params.map((param) => param.type),
+      ),
+    };
+    return `${JSON.stringify(info).slice(0, -1)}, make: ${make(owned)} }`;
+  }
   const member = slot.member;
   if (slot.kind === "observe")
     return `{"k":"o","name":${JSON.stringify(member.name)}${of}}`;
@@ -355,9 +441,17 @@ function slotEntry(owned: OwnedSlot): string {
     info.params = member.params;
     info.returns = member.returns;
     info.requires = member.requires;
+    Object.assign(
+      info,
+      checksOf(
+        spec,
+        member.params.map((param) => param.type),
+      ),
+    );
   } else if (member.kind === "property") {
     info.type = member.type;
     info.observed = member.isObserved;
+    if (slot.kind === "set") Object.assign(info, checksOf(spec, [member.type]));
   } else {
     info.detail = member.detail;
     info.result = member.result;
@@ -375,7 +469,7 @@ export function descriptor(
   isDev = true,
 ): { prelude: string; value: string } {
   locals.next = 0;
-  const slots = allSlots(spec).map((slot) => slotEntry(slot));
+  const slots = allSlots(spec).map((slot) => slotEntry(spec, slot));
   const table = JSON.stringify(
     {
       enums: Object.fromEntries(
