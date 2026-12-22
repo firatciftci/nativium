@@ -864,6 +864,8 @@ class BlockingFetch {
     env->DeleteLocalRef(natives);
     return native;
   }
+  jobject owner() const { return owner_; }
+
   BlockingFetch(const BlockingFetch&) = delete;
   BlockingFetch& operator=(const BlockingFetch&) = delete;
 
@@ -4186,11 +4188,11 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_nativium_Vertical_upright(JNIEnv*
 
 namespace {
 
-class ServiceRuntime {
+class ServiceRuntime : public std::enable_shared_from_this<ServiceRuntime> {
  public:
-  ServiceRuntime(JNIEnv* env, jobject owner) : scripts_(std::make_shared<BlockingFetch>(env, owner)) {
+  ServiceRuntime(JNIEnv* env, jobject owner)
+      : scripts_(std::make_shared<BlockingFetch>(env, owner)), owner_(scripts_->owner()) {
     env->GetJavaVM(&vm_);
-    owner_ = env->NewGlobalRef(owner);
     jclass type = env->GetObjectClass(owner);
     show_ = env->GetMethodID(type, "serviceShow", "(Ljava/lang/String;I)V");
     shown_ = env->GetMethodID(type, "serviceShown", "(I)V");
@@ -4207,25 +4209,21 @@ class ServiceRuntime {
   ServiceRuntime(const ServiceRuntime&) = delete;
   ServiceRuntime& operator=(const ServiceRuntime&) = delete;
 
-  ~ServiceRuntime() {
-    JNIEnv* env = nullptr;
-    if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) env->DeleteGlobalRef(owner_);
-  }
-
   void start(std::string options) {
+    auto self = shared_from_this();
     root_ = sn_ports_attach(&ServiceRuntime::wake, this, 0);
     uint32_t ports[2] = {0, 0};
     sn_ports_channel(root_, ports);
-    drainer_ = std::thread([this] { drain(); });
+    std::thread([self] { self->drain(); }).detach();
     auto base = workerPlatform(scripts_);
     auto platform = std::make_shared<nativium::WorkerPlatform>(*base);
     platform->native = nullptr;
-    platform->extend = [this](jsi::Runtime& rt, jsi::Object& host, std::shared_ptr<nativium::WorkerPort> port) {
+    platform->extend = [self](jsi::Runtime& rt, jsi::Object& host, std::shared_ptr<nativium::WorkerPort> port) {
       {
-        std::lock_guard<std::mutex> lock(mutex_);
-        port_ = port;
+        std::lock_guard<std::mutex> lock(self->mutex_);
+        self->port_ = port;
       }
-      install(rt, host);
+      self->install(rt, host);
     };
     std::string marker = "\"port\":0";
     size_t found = options.find(marker);
@@ -4234,16 +4232,13 @@ class ServiceRuntime {
   }
 
   void terminate() {
-    if (worker_ != nullptr) worker_->terminate();
+    worker_->terminate();
     worker_ = nullptr;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      port_ = nullptr;
       isStopping_ = true;
     }
     signal_.notify_all();
-    if (drainer_.joinable()) drainer_.join();
-    sn_ports_detach(root_);
   }
 
   void post(nativium::WorkerPort::Task task) {
@@ -4256,12 +4251,12 @@ class ServiceRuntime {
   }
 
   void reply(int id, std::optional<std::string> text) {
-    post([this, id, text = std::move(text)](jsi::Runtime& rt) {
-      auto found = replies_.find(id);
-      if (found == replies_.end()) return;
-      auto done = found->second;
-      replies_.erase(found);
-      done->call(rt, text ? jsi::Value(rt, jsi::String::createFromUtf8(rt, *text)) : jsi::Value::null());
+    post([id, text = std::move(text)](jsi::Runtime& rt) {
+      jsi::Object replies = repliesOf(rt);
+      std::string name = std::to_string(id);
+      jsi::Function done = replies.getPropertyAsFunction(rt, name.c_str());
+      replies.deleteProperty(rt, name.c_str());
+      done.call(rt, text ? jsi::Value(rt, jsi::String::createFromUtf8(rt, *text)) : jsi::Value::null());
     });
   }
 
@@ -4281,12 +4276,13 @@ class ServiceRuntime {
       {
         std::unique_lock<std::mutex> lock(mutex_);
         signal_.wait(lock, [this] { return isWoken_ || isStopping_; });
-        if (isStopping_) return;
+        if (isStopping_) break;
         isWoken_ = false;
       }
       while (sn_ports_next(root_, &delivery)) {
       }
     }
+    sn_ports_detach(root_);
   }
 
   JNIEnv* env() const {
@@ -4301,9 +4297,13 @@ class ServiceRuntime {
     return javaString(env, reinterpret_cast<const uint8_t*>(value.data()), value.size());
   }
 
+  static jsi::Object repliesOf(jsi::Runtime& rt) {
+    return rt.global().getPropertyAsObject(rt, "__nativium").getPropertyAsObject(rt, "serviceReplies");
+  }
+
   int keep(jsi::Runtime& rt, const jsi::Value& value) {
     int id = nextReply_++;
-    replies_[id] = std::make_shared<jsi::Function>(value.asObject(rt).asFunction(rt));
+    repliesOf(rt).setProperty(rt, std::to_string(id).c_str(), value);
     return id;
   }
 
@@ -4373,6 +4373,7 @@ class ServiceRuntime {
       return nativium::detail::arrayBuffer(rt, copy.data(), copy.size());
     }));
     host.setProperty(rt, "serviceHost", service);
+    host.setProperty(rt, "serviceReplies", jsi::Object(rt));
     host.setProperty(rt, "request", function("request", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       startRequest(rt, args, count);
       return jsi::Value::undefined();
@@ -4423,8 +4424,8 @@ class ServiceRuntime {
   }
 
   JavaVM* vm_ = nullptr;
-  jobject owner_ = nullptr;
   std::shared_ptr<BlockingFetch> scripts_;
+  jobject owner_ = nullptr;
   jmethodID show_ = nullptr;
   jmethodID shown_ = nullptr;
   jmethodID close_ = nullptr;
@@ -4439,14 +4440,12 @@ class ServiceRuntime {
   std::condition_variable signal_;
   bool isWoken_ = false;
   bool isStopping_ = false;
-  std::thread drainer_;
   std::shared_ptr<nativium::Worker> worker_;
   std::shared_ptr<nativium::WorkerPort> port_;
-  std::unordered_map<int, std::shared_ptr<jsi::Function>> replies_;
   int nextReply_ = 1;
 };
 
-ServiceRuntime* serviceOf(jlong handle) { return reinterpret_cast<ServiceRuntime*>(handle); }
+std::shared_ptr<ServiceRuntime>& serviceOf(jlong handle) { return *reinterpret_cast<std::shared_ptr<ServiceRuntime>*>(handle); }
 
 std::optional<std::string> utf8Of(JNIEnv* env, jstring value) {
   if (value == nullptr) return std::nullopt;
@@ -4461,15 +4460,14 @@ std::optional<std::string> utf8Of(JNIEnv* env, jstring value) {
 extern "C" {
 
 JNIEXPORT jlong JNICALL Java_dev_nativium_ServiceRuntime_nativeStart(JNIEnv* env, jobject self, jstring options) {
-  auto* runtime = new ServiceRuntime(env, self);
+  auto runtime = std::make_shared<ServiceRuntime>(env, self);
   runtime->start(utf8Of(env, options).value_or(""));
-  return reinterpret_cast<jlong>(runtime);
+  return reinterpret_cast<jlong>(new std::shared_ptr<ServiceRuntime>(std::move(runtime)));
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_ServiceRuntime_nativeTerminate(JNIEnv*, jobject, jlong handle) {
-  auto* runtime = serviceOf(handle);
-  runtime->terminate();
-  delete runtime;
+  serviceOf(handle)->terminate();
+  delete &serviceOf(handle);
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_ServiceRuntime_nativeReply(JNIEnv* env, jobject, jlong handle, jint id, jstring text) {

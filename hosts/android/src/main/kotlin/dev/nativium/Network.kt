@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
@@ -31,7 +32,7 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
   private val client = shared.newBuilder().followRedirects(false).followSslRedirects(false).build()
   private val anonymous = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
   private val main = Handler(Looper.getMainLooper())
-  private val calls = HashMap<Int, Any>()
+  private val calls = ConcurrentHashMap<Int, Any>()
 
   fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?, credentials: Boolean) =
     start(id, method, url, headers, credentials) { type -> payload(method, body, type) }
@@ -169,8 +170,7 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
   }
 
   fun cancelAll() {
-    for (call in calls.values) (call as? Call)?.cancel()
-    calls.clear()
+    for (id in calls.keys) cancel(id)
   }
 
   private companion object {

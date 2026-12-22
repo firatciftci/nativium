@@ -50,6 +50,7 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
   private val unread = ConcurrentHashMap.newKeySet<String>()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private var handle = 0L
+  @Volatile private var isClosed = false
 
   fun start(options: String) {
     NativeHost.load()
@@ -60,14 +61,15 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
   fun terminate() {
     val current =
       synchronized(this) {
+        isClosed = true
         val current = handle
         handle = 0L
         current
       }
     if (current == 0L) return
+    nativeTerminate(current)
     network.cancelAll()
     scope.cancel()
-    nativeTerminate(current)
     cache.flush()
   }
 
@@ -75,6 +77,7 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
 
   @Keep
   fun workerScript(url: String): ByteArray? {
+    if (isClosed) return null
     val script = url.substringBefore('?')
     val bytecode = if (script.endsWith(".js") || script.endsWith(".mjs")) files.asset("${script.substringBeforeLast('.')}.hbc") else null
     if (bytecode != null) return files.bytes(bytecode)
@@ -90,7 +93,9 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
     body: ByteArray?,
     timeout: Double,
     credentials: Boolean,
-  ): Array<Any?> = network.requestSync(method, url, headers, body, timeout, credentials)
+  ): Array<Any?> =
+    if (isClosed) arrayOf(JSONObject().put("error", "the service worker is closed").toString(), null)
+    else network.requestSync(method, url, headers, body, timeout, credentials)
 
   @Keep
   fun subtle(op: String, args: Array<ByteArray>): Array<ByteArray> = Subtle.run(context, op, args)
@@ -106,8 +111,11 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
   fun workerNatives(link: Long): WorkerNatives? = null
 
   @Keep
-  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?, credentials: Boolean) =
+  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?, credentials: Boolean) {
+    if (isClosed) return
     network.request(id, method, url, headers, body, credentials)
+    if (isClosed) network.cancel(id)
+  }
 
   @Keep
   fun cancelRequest(id: Int) = network.cancel(id)
@@ -121,6 +129,7 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
 
   @Keep
   fun serviceShow(request: String, reply: Int) {
+    if (isClosed) return
     scope.launch {
       val error =
         runCatching { NotificationPoster.show(context, NotificationPoster.requestOf(JSONObject(request)), files::uri) }
@@ -139,6 +148,7 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
 
   @Keep
   fun serviceClose(keys: String) {
+    if (isClosed) return
     val list = JSONArray(keys)
     NotificationPoster.close(context, List(list.length()) { list.getString(it) })
   }
@@ -152,6 +162,7 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
 
   @Keep
   fun serviceSave(key: String, value: String?) {
+    if (isClosed) return
     if (key in unread) Log.e("Nativium", "$key isn't saved, because its stored value couldn't be read") else cache.set(key, value)
   }
 
