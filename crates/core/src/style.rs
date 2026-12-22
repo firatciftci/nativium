@@ -3576,7 +3576,9 @@ impl ComputedStyle {
         if let Some(rest) = name.strip_prefix("padding-")
             && let Some(i) = side_index(rest)
         {
-            return len(value).map(|v| self.padding[i] = v).is_some();
+            return len(value)
+                .map(|v| self.padding[i] = v.non_negative())
+                .is_some();
         }
         if let Some(i) = side_index(name) {
             return anchored(value, values::ALLOW_ANCHOR | values::ALLOW_ANCHOR_SIZE)
@@ -5444,10 +5446,22 @@ fn in_range(name: &str, value: &str) -> bool {
     }
     !is_non_negative(name)
         || values::split_top_level(value, ' ').iter().all(|part| {
-            let mut chars = part.trim().chars();
-            !(chars.next() == Some('-')
-                && chars.next().is_some_and(|c| c.is_ascii_digit() || c == '.'))
+            part.trim().strip_prefix('-').is_none_or(|rest| {
+                let end = rest
+                    .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
+                    .unwrap_or(rest.len());
+                rest[..end].parse::<f32>().is_ok_and(|size| size == 0.0) || rest[..end].is_empty()
+            })
         })
+}
+
+pub(crate) fn valid_longhands(name: &str, value: &str) -> Vec<(String, String)> {
+    let longhands = expand(name, value);
+    if longhands.iter().all(|(name, value)| in_range(name, value)) {
+        longhands
+    } else {
+        Vec::new()
+    }
 }
 
 pub(crate) fn substitute(value: &str, vars: &Vars, depth: u32) -> Option<String> {
@@ -6267,7 +6281,7 @@ impl css::Declaration {
         self.longhands
             .get_or_init(|| {
                 (!self.value.contains("var(") && !self.value.contains("env("))
-                    .then(|| expand(alias(&self.name).unwrap_or(&self.name), self.value.trim()))
+                    .then(|| valid_longhands(&self.name, self.value.trim()))
             })
             .as_ref()
     }
@@ -8688,7 +8702,14 @@ impl Styler {
             let relative = is_flow_relative(name);
             let longhands = match m.declaration.longhands() {
                 Some(longhands) => std::borrow::Cow::Borrowed(longhands.as_slice()),
-                None => std::borrow::Cow::Owned(expand(name, substituted().trim())),
+                None => {
+                    let longhands = valid_longhands(name, substituted().trim());
+                    std::borrow::Cow::Owned(if longhands.is_empty() {
+                        expand(name, "unset")
+                    } else {
+                        longhands
+                    })
+                }
             };
             for (longhand, v) in longhands.iter().cloned() {
                 if is_capability && !crate::capability::allows(&longhand) {

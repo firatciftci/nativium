@@ -1,0 +1,80 @@
+<div class="a">x</div>
+<div class="b">x</div>
+<div class="c">x</div>
+<div class="d">x</div>
+<div class="e">x</div>
+<div class="f">x</div>
+<div class="g"><i>a</i><i>b</i></div>
+<div class="h">x</div>
+<div class="i">x</div>
+<div class="j">x</div>
+<div class="k">x</div>
+<div class="l">x</div>
+<div class="m">x</div>
+<div class="n">x</div>
+
+<style>
+  .a {
+    padding: -3px;
+    width: 50px;
+  }
+  .b {
+    padding: 4px;
+    padding: -3px;
+  }
+  .c {
+    padding: 4px;
+    padding: 5px -3px;
+  }
+  .d {
+    padding: 4px;
+    padding-left: -3px;
+  }
+  .e {
+    padding: calc(-1 * 3px);
+  }
+  .f {
+    --space: -3px;
+    padding: 4px;
+    padding: var(--space);
+  }
+  .g {
+    display: flex;
+    gap: 6px;
+    gap: -2px;
+  }
+  .h {
+    width: 60px;
+    width: -5px;
+    height: 20px;
+    height: -1px;
+    min-width: -4px;
+    max-width: -4px;
+  }
+  .i {
+    border: 2px solid;
+    border-width: -1px;
+  }
+  .j {
+    border-radius: 4px;
+    border-radius: -4px;
+  }
+  .k {
+    font-size: 20px;
+    font-size: -4px;
+    line-height: 30px;
+    line-height: -2;
+  }
+  .l {
+    padding-left: calc(5% - 30px);
+    padding-top: calc(5% - 10px);
+  }
+  .m {
+    padding: 4px;
+    padding: -0px;
+  }
+  .n {
+    width: calc(2px - 6px);
+    border-width: calc(2px - 6px);
+  }
+</style>

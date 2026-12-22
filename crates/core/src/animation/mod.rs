@@ -472,7 +472,7 @@ impl Animation {
                 let Some(raw) = style::substitute(raw, &base.vars, 0) else {
                     continue;
                 };
-                for (longhand, text) in style::expand(name, raw.trim()) {
+                for (longhand, text) in style::valid_longhands(name, raw.trim()) {
                     if motion::index(&longhand).is_some() {
                         continue;
                     }

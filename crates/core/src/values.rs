@@ -504,6 +504,16 @@ impl Len {
         Calc::Clamp(Box::new([Calc::of(low), Calc::of(value), Calc::of(high)])).intern()
     }
 
+    pub fn non_negative(self) -> Self {
+        if self.expr == 0 && self.px >= 0.0 && self.pct >= 0.0 {
+            self
+        } else if self.expr == 0 && self.px <= 0.0 && self.pct <= 0.0 {
+            Self::ZERO
+        } else {
+            Self::max_of(Self::ZERO, self)
+        }
+    }
+
     pub fn mix(self, a: f32, other: Self, b: f32) -> Self {
         if self.expr == 0 && other.expr == 0 {
             Self {
