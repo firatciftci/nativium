@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -13,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { afterEach, describe, expect, it } from "vitest";
+import { SUITES } from "./device-suites.ts";
 import { buildTools } from "./host-versions.ts";
 import { pickAudits, reasonsOf } from "./test-schedule.ts";
 import {
@@ -21,6 +23,8 @@ import {
   keep,
   markUsed,
   openStore,
+  suiteScripts,
+  TOOLING,
 } from "./test-store.ts";
 
 const FILE = "test/a.test.ts";
@@ -491,6 +495,50 @@ describe("the shared test result store", () => {
     expect(named).toContain("cc (GCC) 21.0.0");
     expect(named).toContain("c++ (GCC) 21.0.0");
     expect(named).toContain("27C47");
+  });
+
+  it("reuses a scheduler test's result when a device suite's own script changes, and reruns it when device-run.ts, the scheduler's code, the list of suites, or package.json does", () => {
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+    const keys = [...KEYS, TOOLING];
+    const files = {
+      ...BASE,
+      "package.json": "{}",
+      "scripts/apps-device.ts": "apps",
+      "scripts/device-run.ts": "run",
+      "scripts/device-suites.ts": `  apps: {\n    script: "scripts/apps-device.ts",\n  },\n`,
+      "scripts/scheduler/worker.ts": "worker",
+    };
+    storeFor(checkout(files), store).record(FILE, keys, 1);
+    const isReused = (name: string) =>
+      storeFor(checkout({ ...files, [name]: "changed" }), store).find(FILE)
+        .hit != null;
+    expect(isReused("scripts/apps-device.ts")).toBe(true);
+    for (const name of [
+      "package.json",
+      "scripts/device-run.ts",
+      "scripts/device-suites.ts",
+      "scripts/scheduler/worker.ts",
+    ])
+      expect(isReused(name), name).toBe(false);
+  });
+
+  it("leaves out exactly the suites' declared scripts, and no scheduler source or test names one, or device-run.ts, which starts them", () => {
+    const repo = path.join(import.meta.dirname, "..");
+    const scripts = suiteScripts(repo);
+    expect(new Set(scripts)).toEqual(
+      new Set(Object.values(SUITES).map(({ script }) => script)),
+    );
+    const sources = readdirSync(import.meta.dirname, { recursive: true })
+      .map(String)
+      .filter((name) => /^scheduler(?:-[^/]*|\/.*)\.(?:ts|sh)$/.test(name));
+    expect(sources).toContain("scheduler/worker.ts");
+    const named = sources.flatMap((name) => {
+      const text = readFileSync(path.join(import.meta.dirname, name), "utf8");
+      return [...scripts, "scripts/device-run.ts"]
+        .filter((script) => text.includes(script.replace(/^scripts\//, "")))
+        .map((script) => `${name} names ${script}`);
+    });
+    expect(named).toEqual([]);
   });
 
   it("reruns a test when a value it injected changes, and when nothing provides it", () => {

@@ -33,7 +33,7 @@ function changed(value: unknown): unknown {
 }
 
 describe("a job setup", () => {
-  it("prints the same 16 hex digits for the same setup whatever its field order, and a different print when any one field changes, a nested tier included, so the control that hashes a constant misses every change", ({
+  it("prints the same 16 hex digits for the same setup whatever its field order, and a different print when any one field changes, a nested tier included, except the slice's memory, which follows the host's baseline as a job's own grant does and reaches no test, so the control that hashes a constant misses every change", ({
     expect,
   }) => {
     const print = setupPrint(SETUP);
@@ -51,6 +51,6 @@ describe("a job setup", () => {
       tiers: { ...SETUP.tiers, background: { weight: 10, nice: 9 } },
     };
     if (setupPrint(nested) === print) unchanged.push("tiers.background.nice");
-    expect(unchanged).toEqual([]);
+    expect(unchanged).toEqual(["sliceMemory"]);
   });
 });

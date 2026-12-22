@@ -33,7 +33,7 @@ function canonical(value: unknown): unknown {
   );
 }
 
-export function setupPrint(setup: JobSetup): string {
+export function setupPrint({ sliceMemory: _, ...setup }: JobSetup): string {
   if (isPlanted("job-env-fixed")) return "0".repeat(16);
   return createHash("sha256")
     .update(JSON.stringify(canonical(setup)))
