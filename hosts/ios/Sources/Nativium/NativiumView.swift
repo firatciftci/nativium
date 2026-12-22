@@ -134,7 +134,7 @@ final class Answer<Value>: @unchecked Sendable {
   private var keyboardInset: CGFloat = 0
   private var keyboardOverlap: CGFloat = 0
   private var keyboardAnimation: (duration: Double, curve: UInt) = (0, 7)
-  private var keyboardMode: UInt8 = 0
+  private var keyboardMode: UInt8?
   private var resizedByKeyboard: CGFloat = 0
   private var isCovered = true
   private var wanted: Array<WebFace> = []
@@ -358,6 +358,7 @@ final class Answer<Value>: @unchecked Sendable {
     accessibility.reset()
     drawText.show([])
     reported = [:]
+    keyboardMode = nil
     env = nil
     pressed = nil
     pendingFocus = nil
@@ -632,7 +633,7 @@ final class Answer<Value>: @unchecked Sendable {
       }
     }
     accessibility.take(commit)
-    syncViewportMeta()
+    syncViewportMeta(commit)
     for index in 0..<sn_commit_scroll_count(commit) {
       var id: UInt32 = 0
       var offset: Array<Float> = [0, 0]
@@ -914,15 +915,13 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   private func applyKeyboard() {
-    let mode = sn_core_keyboard_mode(core)
-    keyboardMode = mode
-    let resized = mode == 1 ? keyboardOverlap : 0
+    let resized = keyboardMode == 1 ? keyboardOverlap : 0
     if resized != resizedByKeyboard {
       resizedByKeyboard = resized
       syncEnv()
     }
     engine?.keyboard(Double(keyboardOverlap))
-    let inset = mode == 2 ? 0 : keyboardOverlap
+    let inset = keyboardMode == 2 ? 0 : keyboardOverlap
     let (duration, curve) = keyboardAnimation
     UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: curve << 16)) {
       self.keyboardInset = inset
@@ -931,19 +930,19 @@ final class Answer<Value>: @unchecked Sendable {
     }
   }
 
-  private func syncViewportMeta() {
-    let covered = sn_core_viewport_fit(core) == 2
+  private func syncViewportMeta(_ commit: OpaquePointer) {
+    let covered = sn_commit_viewport_fit(commit) == 2
     if covered != isCovered {
       isCovered = covered
       updateInsets()
       setNeedsLayout()
     }
-    let mode = sn_core_keyboard_mode(core)
-    if keyboardOverlap > 0, mode != keyboardMode {
-      keyboardMode = mode
-      keyboardAnimation = (0, 7)
-      DispatchQueue.main.async { self.applyKeyboard() }
-    }
+    let mode = sn_commit_keyboard_mode(commit)
+    guard mode != keyboardMode else { return }
+    keyboardMode = mode
+    guard keyboardOverlap > 0 else { return }
+    keyboardAnimation = (0, 7)
+    DispatchQueue.main.async { self.applyKeyboard() }
   }
 
   @objc private func flushStorage() {

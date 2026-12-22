@@ -90,6 +90,8 @@ pub struct SnCommit {
     snaps: Vec<(u32, Option<Arc<SnSnap>>)>,
     pins: Vec<(u32, Option<Arc<SnPin>>)>,
     scrolls: Vec<(u32, [f32; 2])>,
+    viewport_fit: u8,
+    keyboard_mode: u8,
 }
 
 unsafe impl Send for PaintPart {}
@@ -454,6 +456,8 @@ pub fn commit(
         snaps: Vec::new(),
         pins: Vec::new(),
         scrolls: Vec::new(),
+        viewport_fit: 0,
+        keyboard_mode: 0,
     };
     if changes {
         frames.collect(core);
@@ -507,6 +511,8 @@ pub fn commit(
             })
             .collect();
     }
+    out.viewport_fit = core.viewport_meta().fit as u8;
+    out.keyboard_mode = core.keyboard_mode() as u8;
     out
 }
 
@@ -678,6 +684,20 @@ pub unsafe extern "C" fn sn_commit_a11y(commit: *const SnCommit) -> SnBytes {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_commit_a11y_full(commit: *const SnCommit) -> bool {
     unsafe { &*commit }.a11y_full
+}
+
+/// # Safety
+/// `commit` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_viewport_fit(commit: *const SnCommit) -> u8 {
+    unsafe { &*commit }.viewport_fit
+}
+
+/// # Safety
+/// `commit` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_keyboard_mode(commit: *const SnCommit) -> u8 {
+    unsafe { &*commit }.keyboard_mode
 }
 
 /// # Safety

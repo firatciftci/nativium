@@ -931,6 +931,10 @@ SnBytes sn_commit_a11y(const SnCommit *commit);
 
 bool sn_commit_a11y_full(const SnCommit *commit);
 
+uint8_t sn_commit_viewport_fit(const SnCommit *commit);
+
+uint8_t sn_commit_keyboard_mode(const SnCommit *commit);
+
 void sn_core_set_reader(SnCore *core, bool on);
 
 size_t sn_commit_snap_count(const SnCommit *commit);
