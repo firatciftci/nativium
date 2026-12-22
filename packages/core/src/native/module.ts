@@ -1110,3 +1110,20 @@ export function defineModule<Spec>(
   }
   return target as NativeModule<Spec>;
 }
+
+export function defineHostModule<Spec>(
+  name: string,
+  options: Omit<ModuleOptions<Spec>, "ios" | "android">,
+): NativeModule<Spec>;
+export function defineHostModule<Spec>(
+  name: string,
+  options: Omit<ModuleOptions<Spec>, "ios" | "android">,
+  descriptor?: Descriptor,
+): NativeModule<Spec> {
+  const define: (
+    name: string,
+    options: ModuleOptions<Spec>,
+    descriptor?: Descriptor,
+  ) => NativeModule<Spec> = defineModule;
+  return define(name, options as ModuleOptions<Spec>, descriptor);
+}

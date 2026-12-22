@@ -54,12 +54,15 @@ export type SvelteView<Spec extends ViewSpec> = {
 
 ### SvelteViewOptions
 
-The options you pass to `defineView`. The `web` option loads the component that replaces the native view in the web build.
+The options you pass to `defineView`. `ios` and `android` name the native implementations, as in [`ViewOptions`](nativium-core-native#viewoptions). The `web` option loads the component that replaces the native view in the web build.
 
 <!-- generated: svelte-native-SvelteViewOptions -->
 
 ```ts
-export type SvelteViewOptions<Spec extends ViewSpec> = {
+export type SvelteViewOptions<Spec extends ViewSpec> = Pick<
+  ViewOptions<Spec>,
+  "ios" | "android"
+> & {
   web: () => Promise<{
     default: Component<ViewProps<Spec>, ViewMethods<Spec>>;
   }>;

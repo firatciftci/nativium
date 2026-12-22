@@ -55,6 +55,7 @@
   ],
   "nativium": {
     "android": {
+      "namespace": "dev.nativium.ui",
       "dependencies": [
         "com.google.android.material:material:1.14.0"
       ],

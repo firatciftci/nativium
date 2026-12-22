@@ -7,4 +7,7 @@ export interface Action {
   events: { press: Event<void> };
 }
 
-export default defineView<Action>("Action");
+export default defineView<Action>("Action", {
+  ios: { swiftui: "ActionContent" },
+  android: { compose: "ActionContent" },
+});

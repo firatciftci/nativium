@@ -1,7 +1,6 @@
 // Generated from contacts.native.ts by Nativium. Edits are overwritten.
 package dev.nativium.specs
 
-import androidx.annotation.Keep
 import dev.nativium.BlobRef
 import dev.nativium.DOMException
 import dev.nativium.JSFunction
@@ -41,21 +40,18 @@ abstract class ContactsSpec : NativeModule("Contacts", "d11855b9794c3413") {
 
   final override val nativeSignatures: Array<String> = arrayOf("(D)V", "(DI)V", "(DI)V")
 
-  @Keep
   protected fun __sn0(call: Double) {
     nativeLaunch(call) {
       NativeResult.Number(count())
     }
   }
 
-  @Keep
   protected fun __sn1(call: Double, a0: Int) {
     nativeLaunch(call) {
       NativeResult.Number(permissionState(nativeEnum(ContactsPermission.entries, a0)).ordinal.toDouble())
     }
   }
 
-  @Keep
   protected fun __sn2(call: Double, a0: Int) {
     nativeLaunch(call) {
       NativeResult.Number(requestPermission(nativeEnum(ContactsPermission.entries, a0)).ordinal.toDouble())

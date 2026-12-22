@@ -23,6 +23,8 @@ export interface Frame {
 }
 
 export default defineView<Frame>("sn.frame", {
+  ios: { uikit: "SnFrameView" },
+  android: { view: "SnFrameView" },
   web: async () => {
     throw new Error("sn.frame exists only in native hosts");
   },

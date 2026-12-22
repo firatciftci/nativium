@@ -15,4 +15,7 @@ export interface Probe {
   methods: { reset(): void };
 }
 
-export default defineView<Probe>("Probe");
+export default defineView<Probe>("Probe", {
+  ios: { uikit: "ProbeView" },
+  android: { view: "ProbeView" },
+});

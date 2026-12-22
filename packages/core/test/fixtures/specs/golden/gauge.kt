@@ -1,7 +1,6 @@
 // Generated from gauge.native.ts by Nativium. Edits are overwritten.
 package dev.nativium.specs
 
-import androidx.annotation.Keep
 import dev.nativium.BlobRef
 import dev.nativium.DOMException
 import dev.nativium.JSFunction
@@ -85,14 +84,12 @@ abstract class GaugeSpec : NativeModule("Gauge", "10e588fbddcabdf0") {
     }
   }
 
-  @Keep
   protected fun __sn0(a0: Int): Double {
     val r = nativeReader()
     val a1 = GaugeProps.read(r)
     return nativeSend(GaugeInstance(a0, a1))
   }
 
-  @Keep
   protected fun __sn1(o: Double, a0: Int) {
     val self = nativeRequire<GaugeInstanceSpec>(o)
     val r = nativeReader()
@@ -100,19 +97,16 @@ abstract class GaugeSpec : NativeModule("Gauge", "10e588fbddcabdf0") {
     self.update(a0, a1)
   }
 
-  @Keep
   protected fun __sn2(o: Double) {
     val self = nativeRequire<GaugeInstanceSpec>(o)
     self.close()
   }
 
-  @Keep
   protected fun __sn3(o: Double, a0: Int) {
     val self = nativeRequire<GaugeInstanceSpec>(o)
     self.nudge(a0)
   }
 
-  @Keep
   protected fun __sn4(call: Double, o: Double) {
     val self = nativeRequire<GaugeInstanceSpec>(o)
     nativeLaunch(call) {

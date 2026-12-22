@@ -21,4 +21,7 @@ export interface Codec {
   sampled: Event<Sample>;
 }
 
-export default defineModule<Codec>("Codec", {});
+export default defineModule<Codec>("Codec", {
+  ios: "CodecModule",
+  android: "CodecModule",
+});

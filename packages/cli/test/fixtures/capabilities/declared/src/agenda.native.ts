@@ -8,6 +8,8 @@ export interface Agenda {
 }
 
 export default defineModule<Agenda>("Agenda", {
+  ios: "AgendaModule",
+  android: "AgendaModule",
   permissions: {
     contacts: "Invite people from your address book",
     calendar: "Show your events",

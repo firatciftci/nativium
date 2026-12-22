@@ -1,7 +1,6 @@
 // Generated from codec.native.ts by Nativium. Edits are overwritten.
 package dev.nativium.specs
 
-import androidx.annotation.Keep
 import dev.nativium.BlobRef
 import dev.nativium.DOMException
 import dev.nativium.JSFunction
@@ -84,7 +83,6 @@ abstract class CodecSpec : NativeModule("Codec", "f3a3adef4ab1f16b") {
     }
   }
 
-  @Keep
   protected fun __sn0(): ByteArray {
     val r = nativeReader()
     val a0 = Sample.read(r)
@@ -94,7 +92,6 @@ abstract class CodecSpec : NativeModule("Codec", "f3a3adef4ab1f16b") {
     return w.bytes()
   }
 
-  @Keep
   protected fun __sn1(call: Double, a0: Double, a1: String) {
     val r = nativeReader()
     val a2 = Quaternion.read(r)

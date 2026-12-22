@@ -15,5 +15,7 @@ export interface Lab {
 }
 
 export default defineModule<Lab>("Lab", {
+  ios: "LabModule",
+  android: "LabModule",
   web: async () => import("./lab.web.ts"),
 });

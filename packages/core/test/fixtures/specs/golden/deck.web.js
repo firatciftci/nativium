@@ -14,7 +14,10 @@ export interface Deck {
   first(): Promise<Session | null>;
 }
 
-export default defineModule<Deck>("Deck", {}, desc$());
+export default defineModule<Deck>("Deck", {
+  ios: "DeckModule",
+  android: "DeckModule",
+}, desc$());
 
 function e$Shelf(w, v) { w.arr(v["sessions"], (w, x1) => { w.obj(x1); }); }
 function d$Shelf(r) { const o = {}; o["sessions"] = r.arr((r) => r.obj("Session")); return o; }

@@ -8,10 +8,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import dev.nativium.specs.ActionContentSpec
-import dev.nativium.specs.ActionEvents
-import dev.nativium.specs.ActionProps
-import dev.nativium.specs.LocalNativeStyle
+import dev.nativium.compose.LocalNativeStyle
 
 object ActionContent : ActionContentSpec {
   @Composable

@@ -1412,6 +1412,14 @@ const APPS: Record<string, App> = {
         ? []
         : [
             shows(
+              text(".cameras"),
+              `Cameras east ${platform} one, west ${platform} two`,
+            ),
+          ]),
+      ...(platform === "headless"
+        ? []
+        : [
+            shows(
               '(({ width, height }) => width > 200 && height > 10)(document.querySelector("native-volume").getBoundingClientRect())',
               "true",
             ),

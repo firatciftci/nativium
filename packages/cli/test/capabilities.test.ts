@@ -36,10 +36,7 @@ function declarations(app: App): {
   manifest: string;
   dependencies: string;
 } {
-  const project = iosProject(app, HOST, "/project", {
-    modules: "/project/Modules.swift",
-    specs: null,
-  });
+  const project = iosProject(app, HOST, "/project");
   return {
     info: JSON.stringify(project.plists[app.product]?.info),
     manifest: manifestOverlay(app, androidProject(app)),
@@ -121,10 +118,7 @@ it("links the GL and WebP units only for an app that asks for a WebGL context", 
     android: ["gl"],
     modules: [],
   });
-  const project = iosProject(app, HOST, "/project", {
-    modules: "/project/Modules.swift",
-    specs: null,
-  });
+  const project = iosProject(app, HOST, "/project");
   expect(JSON.stringify(project.project.targets[0])).toContain(
     '"product-name":"NativiumGL"',
   );
@@ -215,10 +209,7 @@ it("asks for READ_CONTACTS only below Android 17 for an app that uses the Contac
 it("links Sign in with Apple with its entitlement on iOS and its callback scheme on Android", async () => {
   const app = await build("apple-sign-in");
   expect(app.linked.families).toEqual(["apple-sign-in"]);
-  const project = iosProject(app, HOST, "/project", {
-    modules: "/project/Modules.swift",
-    specs: null,
-  });
+  const project = iosProject(app, HOST, "/project");
   expect(project.plists[app.product]?.entitlements).toEqual({
     "com.apple.developer.applesignin": ["Default"],
   });
@@ -258,10 +249,7 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
       ],
     },
   };
-  const project = iosProject({ ...app, linked }, HOST, "/project", {
-    modules: "/project/Modules.swift",
-    specs: null,
-  });
+  const project = iosProject({ ...app, linked }, HOST, "/project");
   const [target, extension] = project.project.targets;
   expect(project.plists[app.product]?.entitlements).toEqual({
     "com.apple.developer.associated-domains": ["applinks:example.com"],

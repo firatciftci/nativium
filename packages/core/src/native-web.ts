@@ -61,11 +61,11 @@ export type { BundleVersion } from "./native/web-updates.ts";
 
 export function defineView<Spec extends ViewSpec>(
   name: string,
-  options?: ViewOptions<Spec>,
+  options: ViewOptions<Spec>,
 ): NativeView<Spec>;
 export function defineView<Spec extends ViewSpec>(
   name: string,
-  options: ViewOptions<Spec> = {},
+  options: ViewOptions<Spec>,
   descriptor?: Descriptor,
 ): NativeView<Spec> {
   const view = {

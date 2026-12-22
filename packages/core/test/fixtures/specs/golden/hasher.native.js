@@ -14,7 +14,11 @@ export interface Hasher {
   progress: Event<{ done: number }>;
 }
 
-export default defineModule<Hasher>("Hasher", { workers: true }, desc$());
+export default defineModule<Hasher>("Hasher", {
+  ios: "HasherModule",
+  android: "HasherModule",
+  workers: true,
+}, desc$());
 
 function e$Digest(w, v) { w.str(v["hex"]); w.i32(v["length"]); }
 function d$Digest(r) { const o = {}; o["hex"] = r.str(); o["length"] = r.i32(); return o; }

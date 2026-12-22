@@ -1,7 +1,6 @@
 // Generated from device.native.ts by Nativium. Edits are overwritten.
 package dev.nativium.specs
 
-import androidx.annotation.Keep
 import dev.nativium.BlobRef
 import dev.nativium.DOMException
 import dev.nativium.JSFunction
@@ -73,17 +72,14 @@ abstract class DeviceSpec : NativeModule("Device", "402cc1d24cd78180") {
     }
   }
 
-  @Keep
   protected fun __sn0(a0: Int) {
     haptic(nativeEnum(ImpactStyle.entries, a0))
   }
 
-  @Keep
   protected fun __sn1(): String {
     return model()
   }
 
-  @Keep
   protected fun __sn2(call: Double) {
     nativeLaunch(call) {
       NativeResult.Number(battery())

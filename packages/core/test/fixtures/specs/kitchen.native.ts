@@ -64,4 +64,7 @@ export interface Kitchen {
   cut: Event<Take>;
 }
 
-export default defineModule<Kitchen>("Kitchen", {});
+export default defineModule<Kitchen>("Kitchen", {
+  ios: "KitchenModule",
+  android: "KitchenModule",
+});

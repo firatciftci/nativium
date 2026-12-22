@@ -42,7 +42,7 @@ import {
 import { doctor, report, system } from "./doctor.ts";
 import { DEV_ACTIVITY, host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
-import { hasNativeCode, link } from "./link.ts";
+import { hasNativeCode, hasSpecs } from "./link.ts";
 import {
   connectLink,
   installOnIphone,
@@ -105,8 +105,8 @@ function print(text: string): void {
 
 function projectApps(root: string): Array<string> {
   try {
-    const linked = link(root);
-    return NATIVE.map((platform) => devAppId(root, platform, linked));
+    const isNative = hasSpecs(root);
+    return NATIVE.map((platform) => devAppId(root, platform, isNative));
   } catch {
     return [];
   }
@@ -222,7 +222,10 @@ async function launchIphone(
   );
   const phone = {
     ...shell,
-    id: phoneDevAppId(devAppId(root, "ios", shell.linked), signer),
+    id: phoneDevAppId(
+      devAppId(root, "ios", hasNativeCode(shell.linked)),
+      signer,
+    ),
   };
   await ensureDevApp(
     "ios",

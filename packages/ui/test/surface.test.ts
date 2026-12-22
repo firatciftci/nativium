@@ -29,7 +29,10 @@ it("hands element props to the view and draws a content element as a surface", (
   const app = start();
   const card = byId(app, "card");
   const anchor = byId(app, "anchor");
-  expect(app.natives.view("Frame").props).toEqual({ content: card, anchor });
+  expect(app.natives.view("@nativium/ui/Frame").props).toEqual({
+    content: card,
+    anchor,
+  });
   expect(card.dataset.nativiumSurface).toBe("fill");
   expect(anchor.dataset.nativiumSurface).toBeUndefined();
   const frame = app.find(
@@ -37,7 +40,7 @@ it("hands element props to the view and draws a content element as a surface", (
   ) as NvFrame;
   const other = byId(app, "other");
   frame.content = other;
-  expect(app.natives.view("Frame").props.content).toBe(other);
+  expect(app.natives.view("@nativium/ui/Frame").props.content).toBe(other);
   expect(card.dataset.nativiumSurface).toBeUndefined();
   expect(other.dataset.nativiumSurface).toBe("fill");
   frame.remove();

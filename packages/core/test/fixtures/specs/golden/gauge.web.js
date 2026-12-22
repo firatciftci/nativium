@@ -31,6 +31,8 @@ export interface Gauge {
 }
 
 export default defineView<Gauge>("Gauge", {
+  ios: { uikit: "GaugeView" },
+  android: { view: "GaugeView" },
   web: web$,
 }, desc$());
 

@@ -77,6 +77,12 @@ function dependencies(names: Array<string>): Record<string, string> {
   );
 }
 
+const KEYWORDS = new Set(
+  "abstract as assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for fun goto if implements import in instanceof int interface is long native new null object package private protected public return short static strictfp super switch synchronized this throw throws transient true try typealias typeof val var void volatile when while".split(
+    " ",
+  ),
+);
+
 function slug(name: string): string {
   return name.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
 }
@@ -559,7 +565,8 @@ function pascal(name: string): string {
 function moduleFiles(name: string): Record<string, string> {
   const type = pascal(name);
   const file = name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
-  const kotlin = slug(name);
+  const word = slug(name);
+  const namespace = `com.example.${KEYWORDS.has(word) ? `${word}module` : word}`;
   return {
     ".gitignore": "node_modules/\n",
     "package.json": `${JSON.stringify(
@@ -579,7 +586,7 @@ function moduleFiles(name: string): Record<string, string> {
           "vite",
           "vitest",
         ]),
-        nativium: {},
+        nativium: { android: { namespace } },
       },
       null,
       2,
@@ -599,6 +606,8 @@ export interface ${type} {
 }
 
 export default defineModule<${type}>("${type}", {
+  ios: "${type}Module",
+  android: "${type}Module",
   web: () => import("./${file}.web.ts"),
 });
 `,
@@ -623,10 +632,9 @@ final class ${type}Module: ${type}Spec {
   }
 }
 `,
-    [`android/${kotlin}/${type}Module.kt`]: `package ${kotlin}
+    [`android/${namespace.replaceAll(".", "/")}/${type}Module.kt`]: `package ${namespace}
 
 import android.os.Build
-import dev.nativium.specs.${type}Spec
 
 class ${type}Module : ${type}Spec() {
   override fun hello(name: String): String = "Hello, $name, from Android"
@@ -647,7 +655,7 @@ import { describe, expect, it } from "vitest";
 import ${type} from "../src/${file}.native.ts";
 import fake from "./${file}.fake.ts";
 
-const SIDES = { web: {}, fake: { modules: { ${type}: fake } } };
+const SIDES = { web: {}, fake: { modules: { "${name}/${type}": fake } } };
 
 for (const [side, options] of Object.entries(SIDES))
   describe(side, () => {

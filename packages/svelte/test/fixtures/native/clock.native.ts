@@ -8,4 +8,7 @@ export interface Clock {
   tick: Event<{ count: Int }>;
 }
 
-export default defineModule<Clock>("Clock", {});
+export default defineModule<Clock>("Clock", {
+  ios: "ClockModule",
+  android: "ClockModule",
+});

@@ -6,19 +6,20 @@ import { loadConfig } from "nativium/internal/build";
 
 const FIXTURES = new URL("fixtures/capabilities/", import.meta.url);
 
-it("accepts the example app's package.json config", () => {
-  const file = fileURLToPath(
-    new URL("../../../apps/native/package.json", import.meta.url),
-  );
+it("accepts a package's package.json config", () => {
+  const file = fileURLToPath(new URL("../../ui/package.json", import.meta.url));
   const { nativium } = JSON.parse(readFileSync(file, "utf8")) as {
     nativium: unknown;
   };
   expect(nativeConfig(nativium, file)).toBe(nativium);
 });
 
-it("accepts the native config of every fixture app", async () => {
-  for (const name of readdirSync(FIXTURES)) {
-    const root = fileURLToPath(new URL(name, FIXTURES));
+it("accepts the native config of the example app and every fixture app", async () => {
+  const roots = [
+    new URL("../../../apps/native", import.meta.url),
+    ...readdirSync(FIXTURES).map((name) => new URL(name, FIXTURES)),
+  ].map((url) => fileURLToPath(url));
+  for (const root of roots) {
     const { native = {} } = await loadConfig(root);
     expect(nativeConfig(native, root)).toBe(native);
   }

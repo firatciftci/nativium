@@ -6,11 +6,12 @@ import type {
   OwnedSlot,
   Param,
   PropertyMember,
+  Reference,
   Spec,
   SpecType,
 } from "./spec.ts";
 import { isDeferred, isDirect, objectOf } from "./generate-js.ts";
-import { allSlots, camel, pascal } from "./spec.ts";
+import { allSlots, camel, declared, named, pascal } from "./spec.ts";
 
 const RESERVED = new Set(
   "associatedtype class deinit enum extension fileprivate func import init inout internal let open operator private precedencegroup protocol rethrows static struct subscript typealias var break case catch continue default defer do else fallthrough for guard if in repeat return throw switch where while Any as await false is nil self Self super throws true try".split(
@@ -591,13 +592,9 @@ function initializer(owner: ClassSpec): string {
   return `  init(${params}) throws`;
 }
 
-export type SwiftView = { kind: "uikit" | "swiftui"; type: string };
-
-function viewParts(spec: Spec, chosen?: SwiftView): Array<string> {
-  const { view } = spec;
-  if (view == null) return [];
-  const type = pascal(spec.name);
-  const implementer = chosen ?? { kind: "uikit", type: `${type}View` };
+function viewParts(spec: Spec): Array<string> {
+  const { view, type, ios: implementer } = spec;
+  if (view == null || implementer == null) return [];
   const props = `${type}Props`;
   const size = `${type}Size`;
   const instance = view.instance;
@@ -673,12 +670,8 @@ function viewParts(spec: Spec, chosen?: SwiftView): Array<string> {
   ];
 }
 
-export function generateSwift(
-  spec: Spec,
-  source: string,
-  implementer?: SwiftView,
-): string {
-  const type = pascal(spec.name);
+export function generateSwift(spec: Spec, source: string): string {
+  const { type } = spec;
   const slots = allSlots(spec).map((slot, index) => ({ slot, index }));
   const parts = [
     `// Generated from ${source} by Nativium. Edits are overwritten.`,
@@ -717,6 +710,51 @@ export function generateSwift(
         owner.isView === true,
       ),
     );
-  parts.push(...viewParts(spec, implementer));
+  parts.push(...viewParts(spec));
   return `${parts.join("\n\n")}\n`;
+}
+
+function metatype(name: string, protocol: string): string {
+  return `${name}.self as any ${protocol}.Type`;
+}
+
+export function swiftReferences(
+  spec: Spec,
+  isRegistered: boolean,
+): Array<Reference> {
+  const { type, ios } = spec;
+  if (ios == null) return [];
+  const register = spec.workers
+    ? "registerNativeWorkerModules"
+    : "registerNativeModules";
+  const protocol =
+    ios.kind === "module"
+      ? `${type}Spec`
+      : ios.kind === "swiftui"
+        ? `${type}ContentSpec`
+        : `${type}ViewSpec`;
+  const what =
+    ios.kind === "module"
+      ? "a class"
+      : ios.kind === "swiftui"
+        ? "a SwiftUI view"
+        : "a UIView subclass";
+  const main = {
+    subject: named(spec, ios, "iOS"),
+    rule: `${what} that implements ${protocol}`,
+  };
+  const out: Array<Reference> = [];
+  if (isRegistered && ios.kind === "module")
+    out.push({ ...main, code: `${register}(${metatype(ios.type, protocol)})` });
+  else out.push({ ...main, code: `_ = ${metatype(ios.type, protocol)}` });
+  if (isRegistered && ios.kind !== "module")
+    out.push({ ...main, code: `${register}(${type}ViewModule.self)` });
+  for (const owner of spec.classes)
+    if (owner.isView !== true)
+      out.push({
+        subject: declared(owner, "iOS"),
+        rule: `a class that implements ${owner.name}Spec`,
+        code: `_ = ${metatype(owner.name, `${owner.name}Spec`)}`,
+      });
+  return out;
 }

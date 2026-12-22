@@ -22,13 +22,24 @@ export interface Device {
 }
 
 export default defineModule<Device>("Device", {
+  ios: "DeviceModule",
+  android: "DeviceModule",
   web: () => import("./device.web.ts"),
 });
 ```
 
+`ios` and `android` name the Swift and Kotlin classes that implement the interface.
+
 A method that returns a Promise is asynchronous. All other methods are synchronous. [Native specs](native-specs) lists the types you can use and shows how to work with streams, cancellation, callbacks, and native objects.
 
 ## Write the native side
+
+Pick a Kotlin package for your Android code and set it as the namespace in `vite.config.ts`:
+
+```ts
+/// file: vite.config.ts
+nativium({ native: { android: { namespace: "com.example" } } });
+```
 
 On iOS, implement the generated protocol. Its name is the module name followed by `Spec`:
 
@@ -70,10 +81,6 @@ On Android, extend the generated class:
 /// file: android/com/example/DeviceModule.kt
 package com.example
 
-import dev.nativium.specs.DeviceHapticStyle
-import dev.nativium.specs.DeviceObservable
-import dev.nativium.specs.DeviceSpec
-
 class DeviceModule : DeviceSpec() {
   override fun haptic(style: DeviceHapticStyle) = vibrate(style)
 
@@ -87,7 +94,9 @@ class DeviceModule : DeviceSpec() {
 }
 ```
 
-You don't need to register the module. The build compiles the Swift files in `ios/` and the Kotlin files in `android/`, then finds the class that implements each interface. If a method is missing or a type has changed, the build fails.
+You don't need to register the module. The build compiles the Swift files in `ios/` and the Kotlin files in `android/`, and creates the class that the spec names. The generated types belong to the same Swift module and the same Kotlin package as your code, so you don't import them.
+
+If the class is missing or doesn't implement the interface, the build fails with an error that names the package, the spec, and the fix. A class name in `android` is relative to the namespace, so `"audio.DeviceModule"` is `com.example.audio.DeviceModule`. A class in a subpackage like this one imports the generated types it uses, such as `com.example.DeviceSpec`.
 
 On Android, the module also has a `context` and an `activity`.
 
@@ -154,6 +163,8 @@ export interface Contacts {
 }
 
 export default defineModule<Contacts>("Contacts", {
+  ios: "ContactsModule",
+  android: "ContactsModule",
   permissions: { contacts: "Count the people in your address book" },
 });
 ```
@@ -179,7 +190,11 @@ List the permission itself in `package.json`:
 A [worker](workers) can call a module that has `workers: true`:
 
 ```ts
-export default defineModule<Hasher>("Hasher", { workers: true });
+export default defineModule<Hasher>("Hasher", {
+  ios: "HasherModule",
+  android: "HasherModule",
+  workers: true,
+});
 ```
 
 Each worker gets its own instance of the module on its own thread. The Swift class must be `Sendable`. You're responsible for moving any UIKit or View work to the main thread.
@@ -190,7 +205,14 @@ A module with permissions, native objects, callbacks, or streams can't run in a 
 
 To distribute a native module in an npm package, include the `.native.ts` file and the `ios` and `android` folders. The build finds the module in any app that depends on the package. A release app includes the native code only if it imports the module.
 
-Use the `nativium` field to add libraries and build settings (see [native settings](building-for-release#native-settings)).
+Each package compiles into a Swift module and a Gradle module of its own, so two packages can both have a module named `Camera`, a class named `CameraModule`, and a type named `Options`. A module's full name includes the package's npm name, as in `@acme/camera/Camera`. Errors, logs, and [headless tests](headless-tests) use the full name.
+
+- Set `nativium.android.namespace` in the package's `package.json` to a Kotlin package that no other package uses, such as `com.acme.camera`. If two packages share one, the build stops and names both.
+- An app can contain one version of a package with native code. If two versions are installed, the build stops and tells you where each one is.
+- Two packages can't add an Android resource or an iOS app resource with the same name. Start each name with your package's name, as in `acme_camera_title`.
+- A spec can't use another package's native object.
+
+Use the `nativium` field to add libraries and build settings (see [native settings](building-for-release#native-settings)). `dependencies`, `plugins`, and `settings` apply only to the package's own module.
 
 To create a package, run:
 

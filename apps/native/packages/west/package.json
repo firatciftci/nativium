@@ -1,0 +1,17 @@
+{
+  "name": "@west/camera",
+  "type": "module",
+  "version": "1.0.0",
+  "private": true,
+  "exports": {
+    ".": "./src/camera.native.ts"
+  },
+  "dependencies": {
+    "@nativium/core": "workspace:*"
+  },
+  "nativium": {
+    "android": {
+      "namespace": "west.camera"
+    }
+  }
+}

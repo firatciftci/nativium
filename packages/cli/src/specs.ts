@@ -2,7 +2,6 @@ import {
   generateKotlin,
   generateSwift,
   parseSpec,
-  pascal,
 } from "@nativium/core/internal/specs";
 import {
   existsSync,
@@ -52,7 +51,7 @@ export function hostSpecs(checkout: string): Map<string, string> {
     const name = path.basename(file);
     const spec = parseSpec(file, readFileSync(file, "utf8"));
     if (spec == null) continue;
-    const type = `${pascal(spec.name)}Spec`;
+    const type = `${spec.type}Spec`;
     const unit = UNITS[spec.name];
     const swift = generateSwift(spec, name);
     specs.set(

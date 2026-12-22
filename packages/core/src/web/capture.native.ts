@@ -1,5 +1,5 @@
 import type { Event, Int } from "#native/types";
-import { defineModule } from "#native/module";
+import { defineHostModule as defineModule } from "#native/module";
 
 export type CaptureKind = "audioinput" | "videoinput";
 

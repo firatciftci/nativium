@@ -1,8 +1,10 @@
 import type { ViewProps } from "@nativium/core/native";
+import EastCamera from "@east/camera";
 import {
   openPermissionSettings,
   permissionDetails,
 } from "@nativium/core/native";
+import WestCamera from "@west/camera";
 import type { Meter } from "./meter.native.ts";
 import Contacts from "./contacts.native.ts";
 import Device, { Probe } from "./device.native.ts";
@@ -27,6 +29,7 @@ const LINES = [
   "people",
   "hashed",
   "late",
+  "cameras",
 ];
 
 const LATE = 6000;
@@ -105,6 +108,10 @@ export default function app(body: HTMLElement): () => void {
   line("stamped", "Stamped idle");
   line("hashed", "Hashed idle");
   line("late", "Late idle");
+  line(
+    "cameras",
+    `Cameras ${EastCamera.describe({ east: "one" })}, ${WestCamera.describe({ west: "two" })}`,
+  );
   showPeople();
   showTaps();
 

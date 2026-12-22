@@ -1,5 +1,11 @@
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +14,7 @@ import type { Linked } from "#link";
 import type { BundleManifest } from "#updates";
 import { appManifest } from "#android";
 import { bundleApp } from "#build";
+import { link } from "#link";
 import {
   BUNDLE_MANIFEST,
   isSigned,
@@ -50,19 +57,30 @@ it("describes the bundle it builds with each file's hash and the runtime it need
   expect(appManifest(app)).toContain('android:name="dev.nativium.updates"');
 });
 
-it("changes the runtime version when the native specs change", () => {
-  const spec = app.linked.specs[0]?.spec;
-  const extra = {
-    ...app.linked,
-    specs: [
-      {
-        ...app.linked.specs[0],
-        spec: { ...spec, name: "app.extra", hash: "0123456789abcdef" },
-      },
-    ],
-  } as Linked;
-  expect(runtimeVersion(app.linked)).toBe(runtimeVersion(app.linked));
-  expect(runtimeVersion(extra)).not.toBe(runtimeVersion(app.linked));
+function linked(name: string, result: string): Linked {
+  const root = mkdtempSync(path.join(out, "linked-"));
+  const files = {
+    "package.json": JSON.stringify({ name }),
+    "src/clock.native.ts": `import { defineModule } from "@nativium/core/native";\nexport interface Clock { now(): ${result} }\nexport default defineModule<Clock>("Clock", { ios: "ClockModule", android: "ClockModule" });\n`,
+    "ios/.keep": "",
+    "android/.keep": "",
+  };
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), text);
+  }
+  return link(root, {
+    config: { native: { android: { namespace: "dev.example" } } },
+    capabilities: { families: {}, linked: [], specs: [] },
+  });
+}
+
+it("changes the runtime version when the native specs or the name of their package change", () => {
+  const runtime = runtimeVersion(linked("todos", "number"));
+  expect(runtimeVersion(linked("todos", "number"))).toBe(runtime);
+  expect(runtimeVersion(linked("todos", "string"))).not.toBe(runtime);
+  expect(runtimeVersion(linked("tasks", "number"))).not.toBe(runtime);
+  expect(runtimeVersion(app.linked)).not.toBe(runtime);
 });
 
 it("publishes a signed update that names its files by hash", () => {

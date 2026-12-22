@@ -12,5 +12,7 @@ export interface Dial {
 }
 
 export const { attach: dial, Component: DialView } = defineView<Dial>("Dial", {
+  ios: { swiftui: "DialContent" },
+  android: { compose: "DialContent" },
   web: async () => import("./WebDial.svelte"),
 });

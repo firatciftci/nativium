@@ -34,7 +34,7 @@ import { buildAndroid } from "./android.ts";
 import { hermesc, HERMESC_FLAGS } from "./engine.ts";
 import { DEV_APP, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
-import { hasNativeCode, link } from "./link.ts";
+import { hasNativeCode, hasSpecs, link } from "./link.ts";
 import { findManifest, webApp } from "./manifest.ts";
 import { prerender } from "./prerender.ts";
 import { writePrivacyDraft } from "./privacy.ts";
@@ -187,15 +187,13 @@ export async function loadConfig(root: string): Promise<AppConfig> {
 export function devAppId(
   root: string,
   platform: NativePlatform,
-  linked: Linked = link(root),
+  isNative = hasSpecs(root),
 ): string {
   const manifest = JSON.parse(
     readFileSync(path.join(root, "package.json"), "utf8"),
   ) as { name?: string };
   const own = slug(manifest.name ?? path.basename(root)).toLowerCase();
-  return own !== "" && hasNativeCode(linked)
-    ? `${DEV_APP}.${idSegment(own)}`
-    : DEV_APP;
+  return own !== "" && isNative ? `${DEV_APP}.${idSegment(own)}` : DEV_APP;
 }
 
 export async function devShell(
@@ -209,7 +207,7 @@ export async function devShell(
     root,
     name: "Nativium",
     product: "DevApp",
-    id: devAppId(root, platform, linked),
+    id: devAppId(root, platform, hasNativeCode(linked)),
     version: "1.0",
     build: 1,
     icon: ICON,

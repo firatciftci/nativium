@@ -83,6 +83,15 @@ function addModules(directory: string, project: string): void {
     cpSync(path.join(inline, folder), path.join(project, folder), {
       recursive: true,
     });
+  const config = path.join(project, "vite.config.ts");
+  writeFileSync(
+    config,
+    readFileSync(config, "utf8").replace(
+      "nativium({",
+      () =>
+        `nativium({\n      native: { android: { namespace: "com.example.${INLINE}" } },`,
+    ),
+  );
   const page = path.join(project, "src", "App.svelte");
   writeFileSync(
     page,

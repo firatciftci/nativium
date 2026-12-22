@@ -539,6 +539,11 @@ export function transformSpec(
       }
     call = call.slice(0, start) + replacement + call.slice(end);
   }
+  const named = spec.call.name;
+  call =
+    call.slice(0, named.start - spec.call.start) +
+    JSON.stringify(spec.name) +
+    call.slice(named.end - spec.call.start);
   const close = call.lastIndexOf(")");
   const args = call.slice(0, close).trimEnd().replace(/,$/, "");
   const hasOptions = !/\(\s*["'][^"']*["']\s*$/.test(args);

@@ -1,7 +1,6 @@
 // Generated from kitchen.native.ts by Nativium. Edits are overwritten.
 package dev.nativium.specs
 
-import androidx.annotation.Keep
 import dev.nativium.BlobRef
 import dev.nativium.DOMException
 import dev.nativium.JSFunction
@@ -200,36 +199,30 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     }
   }
 
-  @Keep
   protected fun __sn0(a0: Double, a1: Double): Double {
     return add(a0, a1)
   }
 
-  @Keep
   protected fun __sn1(): Int {
     val r = nativeReader()
     val a0 = r.array { this.string() }
     return count(a0)
   }
 
-  @Keep
   protected fun __sn2(): Int {
     return mode().ordinal
   }
 
-  @Keep
   protected fun __sn3(a0: Int, a1: Boolean) {
     setMode(nativeEnum(Mode.entries, a0), a1)
   }
 
-  @Keep
   protected fun __sn4(): Double {
     val r = nativeReader()
     val a0 = Shape.read(r)
     return area(a0)
   }
 
-  @Keep
   protected fun __sn5(): ByteArray {
     val value = shapes()
     val w = nativeWriter()
@@ -237,7 +230,6 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     return w.bytes()
   }
 
-  @Keep
   protected fun __sn6(): ByteArray {
     val r = nativeReader()
     val a0 = r.map { this.f64() }
@@ -248,7 +240,6 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     return w.bytes()
   }
 
-  @Keep
   protected fun __sn7(a0: java.nio.ByteBuffer): ByteArray {
     val value = bytes(a0)
     val w = nativeWriter()
@@ -256,7 +247,6 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     return w.bytes()
   }
 
-  @Keep
   protected fun __sn8(): ByteArray {
     val r = nativeReader()
     val a0 = r.json()
@@ -266,7 +256,6 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     return w.bytes()
   }
 
-  @Keep
   protected fun __sn9(call: Double, a0: String) {
     nativeLaunch(call) {
       val value = load(a0)
@@ -276,7 +265,6 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     }
   }
 
-  @Keep
   protected fun __sn10(call: Double, a0: Double) {
     nativeLaunch(call) {
       pause(a0)
@@ -284,14 +272,12 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     }
   }
 
-  @Keep
   protected fun __sn11(call: Double, a0: Double) {
     nativeStream(call, ticks(a0), false) { item ->
       NativeResult.Number(item.toDouble())
     }
   }
 
-  @Keep
   protected fun __sn12(call: Double) {
     nativeStream(call, headings(), true) { item ->
       val value = item
@@ -301,14 +287,12 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     }
   }
 
-  @Keep
   protected fun __sn13(a1: Double): Int {
     val r = nativeReader()
     val a0 = r.array { this.string() }
     return each(a0, nativeCallback<String, Boolean>(a1, { x -> this.string(x) }, { this.bool() }))
   }
 
-  @Keep
   protected fun __sn14(call: Double, a0: Double) {
     nativeLaunch(call) {
       ping(nativeCallback<Unit, Unit>(a0, {}, {}))
@@ -316,7 +300,6 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     }
   }
 
-  @Keep
   protected fun __sn15(): ByteArray {
     val r = nativeReader()
     val a0 = r.i64()
@@ -326,19 +309,16 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     return w.bytes()
   }
 
-  @Keep
   protected fun __sn16(a0: String): Double {
     return nativeSend(open(a0))
   }
 
-  @Keep
   protected fun __sn17(a0: Double, a1: Double): Int {
     val b0 = nativeRequire<SessionSpec>(a0)
     val b1 = nativeObject<SessionSpec>(a1)
     return join(b0, b1)
   }
 
-  @Keep
   protected fun __sn18(call: Double) {
     val r = nativeReader()
     val a0 = r.file()
@@ -352,7 +332,6 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     }
   }
 
-  @Keep
   protected fun __sn19(call: Double) {
     val r = nativeReader()
     val a0 = r.map { this.obj<SessionSpec>() }
@@ -364,54 +343,44 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     }
   }
 
-  @Keep
   protected fun __sn20(): String {
     return version
   }
 
-  @Keep
   protected fun __sn21(): Double {
     return volume
   }
 
-  @Keep
   protected fun __sn22(value: Double) {
     volume = value
   }
 
-  @Keep
   protected fun __sn23(): Double {
     return level
   }
 
-  @Keep
   protected fun __sn28(a0: String): Double {
     val r = nativeReader()
     val a1 = r.optional { this.int() }
     return nativeSend(Session(a0, a1))
   }
 
-  @Keep
   protected fun __sn29(o: Double): String {
     return nativeRequire<SessionSpec>(o).name
   }
 
-  @Keep
   protected fun __sn30(o: Double): Double {
     return nativeRequire<SessionSpec>(o).rate
   }
 
-  @Keep
   protected fun __sn31(o: Double, value: Double) {
     nativeRequire<SessionSpec>(o).rate = value
   }
 
-  @Keep
   protected fun __sn32(o: Double): Int {
     return nativeRequire<SessionSpec>(o).state.ordinal
   }
 
-  @Keep
   protected fun __sn35(call: Double, o: Double) {
     val self = nativeRequire<SessionSpec>(o)
     val r = nativeReader()
@@ -422,7 +391,6 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     }
   }
 
-  @Keep
   protected fun __sn36(call: Double, o: Double) {
     val self = nativeRequire<SessionSpec>(o)
     nativeLaunch(call) {
@@ -433,13 +401,11 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     }
   }
 
-  @Keep
   protected fun __sn37(o: Double): Double {
     val self = nativeRequire<SessionSpec>(o)
     return nativeSend(self.next())
   }
 
-  @Keep
   protected fun __sn38(o: Double): ByteArray {
     val self = nativeRequire<SessionSpec>(o)
     val value = self.siblings()
@@ -448,7 +414,6 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
     return w.bytes()
   }
 
-  @Keep
   protected fun __sn39(o: Double) {
     val self = nativeRequire<SessionSpec>(o)
     self.close()

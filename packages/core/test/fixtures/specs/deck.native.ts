@@ -13,4 +13,7 @@ export interface Deck {
   first(): Promise<Session | null>;
 }
 
-export default defineModule<Deck>("Deck", {});
+export default defineModule<Deck>("Deck", {
+  ios: "DeckModule",
+  android: "DeckModule",
+});

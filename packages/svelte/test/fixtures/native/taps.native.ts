@@ -6,4 +6,7 @@ export interface Taps {
   readonly taps: Observed<Int>;
 }
 
-export default defineModule<Taps>("Taps", {});
+export default defineModule<Taps>("Taps", {
+  ios: "TapsModule",
+  android: "TapsModule",
+});

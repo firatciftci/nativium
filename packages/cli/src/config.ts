@@ -10,6 +10,7 @@ import type { ErrorObject } from "ajv";
 import { FAMILIES } from "@nativium/core/internal/specs";
 import schema from "@nativium/vite/schema.json" with { type: "json" };
 import { Ajv } from "ajv";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -43,11 +44,9 @@ export type Source = {
   config: NativeConfig;
 };
 
-type Platform<Config> = Omit<Config, "sources"> & { sources: Array<string> };
-
 export type Merged = {
-  ios: Platform<IosConfig>;
-  android: Platform<AndroidConfig>;
+  ios: IosConfig;
+  android: AndroidConfig;
   localized: Record<string, Record<string, string>>;
   units: { ios: Array<string>; android: Array<string>; modules: Array<string> };
 };
@@ -128,8 +127,7 @@ function resolvePaths(config: NativeConfig, directory: string): Tree {
         ? undefined
         : resolve(config.android.googleServices),
   };
-  Reflect.deleteProperty(ios, "sources");
-  Reflect.deleteProperty(android, "sources");
+  Reflect.deleteProperty(android, "namespace");
   return { ios, android };
 }
 
@@ -223,8 +221,8 @@ export function mergeConfig(
     );
   const android = tree.android as AndroidConfig;
   return {
-    ios: { ...ios, sources: [] },
-    android: { ...android, sources: [] },
+    ios,
+    android,
     localized,
     units: {
       ios: [...new Set(families.flatMap((family) => family.units?.ios ?? []))],
@@ -236,4 +234,132 @@ export function mergeConfig(
       ),
     },
   };
+}
+
+const XML_TEXT = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g;
+const XML_TAG = /<([\w-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))+)\s*\/?>/g;
+const XML_ATTRIBUTE = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const ANDROID_VALUES: Record<string, string> = {
+  string: "string",
+  color: "color",
+  dimen: "dimen",
+  bool: "bool",
+  integer: "integer",
+  fraction: "fraction",
+  style: "style",
+  plurals: "plurals",
+  drawable: "drawable",
+  array: "array",
+  "string-array": "array",
+  "integer-array": "array",
+  "declare-styleable": "styleable",
+};
+export const GENERATED_ANDROID = [
+  "string/app_name",
+  "color/launch_background",
+  "bool/light_theme",
+  "style/Theme.App",
+  "drawable/launch",
+  "drawable/launch_image",
+  "drawable/ic_launcher_image",
+  "mipmap/ic_launcher",
+  "xml/nativium_clipboard_paths",
+  "string/nativium_notifications",
+  "string/nativium_silent_notifications",
+  "string/nativium_downloads",
+];
+const GENERATED_IOS = [
+  "PrivacyInfo.xcprivacy",
+  "app",
+  "AppIcon.appiconset",
+  "LaunchBackground.colorset",
+  "LaunchImage.imageset",
+];
+
+function androidValues(xml: string): Array<string> {
+  return [...xml.replaceAll(XML_TEXT, "").matchAll(XML_TAG)].flatMap(
+    ([, tag = "", text = ""]) => {
+      const attributes = new Map(
+        [...text.matchAll(XML_ATTRIBUTE)].map(([, key, double, single]) => [
+          key,
+          double ?? single,
+        ]),
+      );
+      const kind =
+        tag === "item" ? attributes.get("type") : ANDROID_VALUES[tag];
+      const name = attributes.get("name");
+      return kind == null || kind === "id" || name == null
+        ? []
+        : `${kind}/${name}`;
+    },
+  );
+}
+
+export function androidResources(directory: string): Array<string> {
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory).flatMap((folder) => {
+    if (folder.startsWith(".")) return [];
+    const kind = folder.split("-", 1)[0] ?? "";
+    const files = readdirSync(path.join(directory, folder)).filter(
+      (file) => !file.startsWith("."),
+    );
+    if (kind !== "values")
+      return files.map((file) => `${kind}/${file.split(".", 1)[0] ?? ""}`);
+    return files.flatMap((file) =>
+      androidValues(readFileSync(path.join(directory, folder, file), "utf8")),
+    );
+  });
+}
+
+function iosResources(resource: string): Array<string> {
+  return resource.endsWith(".xcassets") && existsSync(resource)
+    ? readdirSync(resource).filter((name) => /\.\w+set$/.test(name))
+    : [path.basename(resource)];
+}
+
+export type Resources = {
+  origin: string;
+  ios: Array<string>;
+  android: Array<string>;
+};
+
+export function resourcesOf({ origin, directory, config }: Source): Resources {
+  const resolve = (files: Array<string> = []): Array<string> =>
+    files.map((file) => path.resolve(directory, file));
+  return {
+    origin,
+    ios: resolve(config.ios?.resources),
+    android: resolve(config.android?.resources),
+  };
+}
+
+export function checkResources(all: Array<Resources>): void {
+  const owners = new Map<string, string>([
+    ...GENERATED_IOS.map((name): [string, string] => [
+      `iOS resource ${name}`,
+      "Nativium",
+    ]),
+    ...GENERATED_ANDROID.map((name): [string, string] => [
+      `Android resource ${name}`,
+      "Nativium",
+    ]),
+  ]);
+  for (const { origin, ios, android } of all) {
+    const names = new Set([
+      ...ios.flatMap((file) =>
+        iosResources(file).map((name) => `iOS resource ${name}`),
+      ),
+      ...android.flatMap((folder) =>
+        androidResources(folder).map((name) => `Android resource ${name}`),
+      ),
+    ]);
+    for (const name of names) {
+      const first = owners.get(name);
+      if (first != null)
+        throw new Error(
+          `${first} and ${origin} both add the ${name}, and an app keeps only one of that name; rename it in one of them, for example with the package's name in front`,
+        );
+      owners.set(name, origin);
+    }
+  }
 }

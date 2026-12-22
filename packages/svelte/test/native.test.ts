@@ -15,7 +15,7 @@ import Taps from "./fixtures/native/Taps.svelte";
 
 type App = ReturnType<typeof render>;
 
-const NATIVE_DIAL = { views: { Dial: {} } };
+const NATIVE_DIAL = { views: { "@nativium/svelte/Dial": {} } };
 
 function byClass(app: App, name: string): HTMLElement {
   return app.find((element) =>
@@ -25,11 +25,11 @@ function byClass(app: App, name: string): HTMLElement {
 
 it("creates a native view on the element with its props and node", async () => {
   const app = render(Native, NATIVE_DIAL);
-  const view = app.natives.view("Dial");
+  const view = app.natives.view("@nativium/svelte/Dial");
   const element = byClass(app, "dial");
   expect(view.element).toBe(element);
   expect(view.props).toEqual({ value: 3, label: "Volume 3" });
-  expect(element.dataset.nativiumView).toBe("Dial");
+  expect(element.dataset.nativiumView).toBe("@nativium/svelte/Dial");
   expect(app.rect(element)).toMatchObject({ width: 128, height: 48 });
   await app.destroy();
 });
@@ -39,23 +39,23 @@ it("sends a mask of the props that changed with every update", async () => {
   app.tap(byClass(app, "more"));
   expect(app.natives.log.filter((call) => call.method === "update")).toEqual([
     {
-      name: "Dial",
+      name: "@nativium/svelte/Dial",
       method: "update",
       args: [0, { value: 3, label: "Volume 3" }],
     },
     {
-      name: "Dial",
+      name: "@nativium/svelte/Dial",
       method: "update",
       args: [3, { value: 4, label: "Volume 4" }],
     },
   ]);
-  expect(app.natives.view("Dial").props.value).toBe(4);
+  expect(app.natives.view("@nativium/svelte/Dial").props.value).toBe(4);
   await app.destroy();
 });
 
 it("delivers native events to callbacks and answers synchronously", async () => {
   const app = render(Native, NATIVE_DIAL);
-  const view = app.natives.view("Dial");
+  const view = app.natives.view("@nativium/svelte/Dial");
   expect(app.natives.emit(view, "change", { value: 7 })).toBeNull();
   expect(app.text(byClass(app, "state"))).toBe("7|0|");
   expect(view.props).toEqual({ value: 7, label: "Volume 7" });
@@ -67,11 +67,11 @@ it("delivers native events to callbacks and answers synchronously", async () => 
 it("destroys the native view when the element goes away", async () => {
   const app = render(Native, NATIVE_DIAL);
   app.tap(byClass(app, "hide"));
-  expect(() => app.natives.view("Dial")).toThrow(
-    "no native view named Dial is mounted",
+  expect(() => app.natives.view("@nativium/svelte/Dial")).toThrow(
+    "no native view named @nativium/svelte/Dial is mounted",
   );
   expect(app.natives.log.at(-1)).toEqual({
-    name: "Dial",
+    name: "@nativium/svelte/Dial",
     method: "close",
     args: [],
   });
@@ -91,7 +91,7 @@ it("exposes the element as an embedded object to the screen reader", async () =>
 it("calls module functions synchronously and asynchronously", async () => {
   const app = render(Native, {
     modules: {
-      Clock: {
+      "@nativium/svelte/Clock": {
         now: () => 42,
         zone: async (city: string) => `Europe/${city}`,
         fail: () => {
@@ -107,7 +107,7 @@ it("calls module functions synchronously and asynchronously", async () => {
   app.settle();
   expect(app.text(byClass(app, "state"))).toBe("3|0|Europe/Paris");
   expect(app.natives.log).toContainEqual({
-    name: "Clock",
+    name: "@nativium/svelte/Clock",
     method: "zone",
     args: ["Paris"],
   });
@@ -118,21 +118,24 @@ it("records calls to a module without a stub", async () => {
   const app = render(Native, NATIVE_DIAL);
   expect(Clock.now()).toBeUndefined();
   expect(app.natives.log).toEqual([
-    expect.objectContaining({ name: "Dial", method: "update" }),
-    { name: "Clock", method: "now", args: [] },
+    expect.objectContaining({
+      name: "@nativium/svelte/Dial",
+      method: "update",
+    }),
+    { name: "@nativium/svelte/Clock", method: "now", args: [] },
   ]);
   await app.destroy();
 });
 
 it("observes module events only while something listens", async () => {
   const app = render(Native, NATIVE_DIAL);
-  expect(app.natives.isObserved("Clock", "tick")).toBe(false);
+  expect(app.natives.isObserved("@nativium/svelte/Clock", "tick")).toBe(false);
   app.tap(byClass(app, "listen"));
-  expect(app.natives.isObserved("Clock", "tick")).toBe(true);
-  app.natives.emit("Clock", "tick", { count: 5 });
+  expect(app.natives.isObserved("@nativium/svelte/Clock", "tick")).toBe(true);
+  app.natives.emit("@nativium/svelte/Clock", "tick", { count: 5 });
   expect(app.text(byClass(app, "state"))).toBe("3|5|");
   app.tap(byClass(app, "listen"));
-  expect(app.natives.isObserved("Clock", "tick")).toBe(false);
+  expect(app.natives.isObserved("@nativium/svelte/Clock", "tick")).toBe(false);
   await app.destroy();
 });
 
@@ -177,33 +180,33 @@ it("expects the screen reader to reach the native view and the element's childre
 it("tears down native views and observers with the app", async () => {
   const app = render(Native, NATIVE_DIAL);
   app.tap(byClass(app, "listen"));
-  expect(app.natives.isObserved("Clock", "tick")).toBe(true);
+  expect(app.natives.isObserved("@nativium/svelte/Clock", "tick")).toBe(true);
   const natives = internals(app).natives;
   await app.destroy();
-  expect(() => natives.view("Dial")).toThrow();
+  expect(() => natives.view("@nativium/svelte/Dial")).toThrow();
   expect(natives.log.slice(-2)).toEqual(
     expect.arrayContaining([
-      { name: "Clock", method: "unobserve", args: ["tick"] },
-      { name: "Dial", method: "close", args: [] },
+      { name: "@nativium/svelte/Clock", method: "unobserve", args: ["tick"] },
+      { name: "@nativium/svelte/Dial", method: "close", args: [] },
     ]),
   );
-  expect(natives.isObserved("Clock", "tick")).toBe(false);
+  expect(natives.isObserved("@nativium/svelte/Clock", "tick")).toBe(false);
 });
 
 it("sizes the element to the native view's natural size", async () => {
   const app = render(Sized, NATIVE_DIAL);
   const element = byClass(app, "dial");
   expect(app.rect(element)).toMatchObject({ width: 0, height: 0 });
-  app.natives.resize(app.natives.view("Dial"), 80.4, 31);
+  app.natives.resize(app.natives.view("@nativium/svelte/Dial"), 80.4, 31);
   expect(app.rect(element)).toMatchObject({ width: 81, height: 31 });
   app.tap(byClass(app, "hide"));
-  expect(() => app.natives.view("Dial")).toThrow();
+  expect(() => app.natives.view("@nativium/svelte/Dial")).toThrow();
   await app.destroy();
 });
 
 it("lets the CSS size override the natural size", async () => {
   const app = render(Native, NATIVE_DIAL);
-  app.natives.resize(app.natives.view("Dial"), 300, 300);
+  app.natives.resize(app.natives.view("@nativium/svelte/Dial"), 300, 300);
   expect(app.rect(byClass(app, "dial"))).toMatchObject({
     width: 128,
     height: 48,
@@ -213,27 +216,34 @@ it("lets the CSS size override the natural size", async () => {
 
 it("calls the view's methods through the component and binds its value", async () => {
   const app = render(Sized, {
-    views: { Dial: { peek: () => 7, reset: async (to: number) => `to ${to}` } },
+    views: {
+      "@nativium/svelte/Dial": {
+        peek: () => 7,
+        reset: async (to: number) => `to ${to}`,
+      },
+    },
   });
   app.tap(byClass(app, "reset"));
   await new Promise((resolve) => setTimeout(resolve, 0));
   app.settle();
   expect(app.text(byClass(app, "result"))).toBe("7 to 2|1");
   expect(app.natives.log).toContainEqual({
-    name: "Dial",
+    name: "@nativium/svelte/Dial",
     method: "reset",
     args: [2],
   });
-  app.natives.emit(app.natives.view("Dial"), "change", { value: 9 });
+  app.natives.emit(app.natives.view("@nativium/svelte/Dial"), "change", {
+    value: 9,
+  });
   expect(app.text(byClass(app, "result"))).toBe("7 to 2|9");
-  expect(app.natives.view("Dial").props.value).toBe(9);
+  expect(app.natives.view("@nativium/svelte/Dial").props.value).toBe(9);
   await app.destroy();
 });
 
 it("writes a prop that the view's method changes back through its binding", async () => {
   const app = render(Sized, {
     views: {
-      Dial: {
+      "@nativium/svelte/Dial": {
         peek: () => 0,
         async reset(this: HeadlessViewContext, to: number) {
           this.emit("change", { value: to });
@@ -246,14 +256,14 @@ it("writes a prop that the view's method changes back through its binding", asyn
   await new Promise((resolve) => setTimeout(resolve, 0));
   app.settle();
   expect(app.text(byClass(app, "result"))).toBe("0 done|2");
-  expect(app.natives.view("Dial").props.value).toBe(2);
+  expect(app.natives.view("@nativium/svelte/Dial").props.value).toBe(2);
   await app.destroy();
 });
 
 it("runs the view's web implementation when the test gives it no stub", async () => {
   const app = render(Sized);
   expect(byClass(app, "dial").firstElementChild?.localName).toBe("input");
-  expect(() => app.natives.view("Dial")).toThrow();
+  expect(() => app.natives.view("@nativium/svelte/Dial")).toThrow();
   app.tap(byClass(app, "reset"));
   await new Promise((resolve) => setTimeout(resolve, 0));
   app.settle();
@@ -263,14 +273,16 @@ it("runs the view's web implementation when the test gives it no stub", async ()
 
 it("throws from a ref whose view isn't mounted", () => {
   const ref = dial.ref();
-  expect(() => ref.peek()).toThrow("the Dial view isn't mounted");
+  expect(() => ref.peek()).toThrow(
+    "the @nativium/svelte/Dial view isn't mounted",
+  );
 });
 
 it("observes a native property only while the template reads it", async () => {
   let taps = 0;
   const app = render(Taps, {
     modules: {
-      Taps: {
+      "@nativium/svelte/Taps": {
         tap: () => {
           taps += 1;
         },
@@ -278,15 +290,15 @@ it("observes a native property only while the template reads it", async () => {
       },
     },
   });
-  expect(app.natives.isObserved("Taps", "taps")).toBe(true);
+  expect(app.natives.isObserved("@nativium/svelte/Taps", "taps")).toBe(true);
   expect(app.text(app.find((element) => element.localName === "p"))).toBe(
     "Taps 0",
   );
   app.tap(app.byText("Tap"));
-  app.natives.emit("Taps", "taps");
+  app.natives.emit("@nativium/svelte/Taps", "taps");
   expect(app.text(app.find((element) => element.localName === "p"))).toBe(
     "Taps 1",
   );
   await app.destroy();
-  expect(app.natives.isObserved("Taps", "taps")).toBe(false);
+  expect(app.natives.isObserved("@nativium/svelte/Taps", "taps")).toBe(false);
 });

@@ -14,6 +14,7 @@ engineStrict: true
 packages:
   - packages/*
   - apps/*
+  - apps/native/packages/*
   - frameworks/*
   - tools/*
   - hosts/*

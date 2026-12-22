@@ -19,6 +19,8 @@ import { gzipSync } from "node:zlib";
 
 const SKIPPED = /^(?:main|intl)\.js$|^nativium\.json$|\.map$|^\.vite(?:\/|$)/;
 
+const OUTPUT_LIMIT = 512 * 1024 * 1024;
+
 export function isShipped(bundle: string, relative: string): boolean {
   if (SKIPPED.test(relative)) return false;
   const compiled = relative.replace(/\.m?js$/, ".hbc");
@@ -153,10 +155,42 @@ export function lockHost(platform: NativePlatform): () => void {
   return lockDirectory(host(platform).directory);
 }
 
+type Explain = (output: string) => Array<string>;
+
+function check(
+  command: string,
+  status: number | null,
+  problems: Array<string>,
+): void {
+  if (status !== 0)
+    throw new Error(
+      problems.length === 0
+        ? `${command} exited with ${status}`
+        : problems.join("\n\n"),
+    );
+}
+
 export function run(command: string, args: Array<string>, cwd: string): void {
   const { status, error } = spawnSync(command, args, { cwd, stdio: "inherit" });
   if (error != null) throw error;
-  if (status !== 0) throw new Error(`${command} exited with ${status}`);
+  check(command, status, []);
+}
+
+export function runGradle(
+  command: string,
+  args: Array<string>,
+  cwd: string,
+  explain: Explain,
+): void {
+  const { status, error, stderr } = spawnSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["inherit", "inherit", "pipe"],
+    maxBuffer: OUTPUT_LIMIT,
+  });
+  if (error != null) throw error;
+  process.stderr.write(stderr);
+  check(command, status, explain(stderr));
 }
 
 const XCODE_QUIET_WARNING =
@@ -184,7 +218,11 @@ function iosLayout(): string {
   }
 }
 
-export function runXcode(args: Array<string>, cwd: string): string {
+export function runXcode(
+  args: Array<string>,
+  cwd: string,
+  explain: Explain = () => [],
+): string {
   const { status, error, stdout, stderr } = spawnSync(
     "/usr/bin/env",
     [`NATIVIUM_IOS_LAYOUT=${iosLayout()}`, "xcodebuild", ...args],
@@ -192,13 +230,13 @@ export function runXcode(args: Array<string>, cwd: string): string {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      maxBuffer: 512 * 1024 * 1024,
+      maxBuffer: OUTPUT_LIMIT,
     },
   );
   if (error != null) throw error;
   process.stdout.write(withoutXcodeNoise(stdout));
   process.stderr.write(stderr);
-  if (status !== 0) throw new Error(`xcodebuild exited with ${status}`);
+  check("xcodebuild", status, explain(`${stdout}\n${stderr}`));
   return stdout;
 }
 

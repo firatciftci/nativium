@@ -12,7 +12,7 @@ import {
 import path from "node:path";
 import process from "node:process";
 import { afterAll, expect, it } from "vitest";
-import { kotlinSpecs, link, swiftSpecs } from "#link";
+import { kotlinModule, link, swiftModule } from "#link";
 
 mkdirSync(path.join(import.meta.dirname, ".scratch"), { recursive: true });
 const root = mkdtempSync(
@@ -56,7 +56,7 @@ it("writes the spec, both native sides, the web version, a fake, and a test", ()
     .toSorted((a, b) => a.localeCompare(b));
   expect(files).toEqual([
     ".gitignore",
-    "android/mygreeter/MyGreeterModule.kt",
+    "android/com/example/mygreeter/MyGreeterModule.kt",
     "ios/MyGreeterModule.swift",
     "package.json",
     "src/my-greeter.native.ts",
@@ -67,6 +67,16 @@ it("writes the spec, both native sides, the web version, a fake, and a test", ()
     "vite.config.ts",
   ]);
   expect(() => createModule(written)).toThrow("is not empty");
+  createModule(path.join(root, "object"));
+  expect(
+    readFileSync(
+      path.join(
+        root,
+        "object/android/com/example/objectmodule/ObjectModule.kt",
+      ),
+      "utf8",
+    ),
+  ).toContain("package com.example.objectmodule\n");
   expect(() => createModule(path.join(root, "1up"))).toThrow(
     "start it with a letter",
   );
@@ -91,12 +101,21 @@ it("links into a new app that depends on it", () => {
   writeFileSync(path.join(app, "package.json"), JSON.stringify(manifest));
   mkdirSync(path.join(app, "node_modules"));
   symlinkSync(module, path.join(app, "node_modules", "my-greeter"), "dir");
-  const linked = link(app);
-  expect(
-    linked.specs.map((entry) => [entry.spec.name, entry.ios, entry.android]),
-  ).toEqual([["MyGreeter", "MyGreeterModule", "mygreeter.MyGreeterModule"]]);
-  expect(swiftSpecs(linked)[0]?.text).toContain("protocol MyGreeterSpec");
-  expect(kotlinSpecs(linked)[0]?.text).toContain(
-    "abstract class MyGreeterSpec",
+  const [linked] = link(app).packages;
+  if (linked == null) throw new Error("nothing linked");
+  expect(linked).toMatchObject({
+    name: "my-greeter",
+    namespace: "com.example.mygreeter",
+  });
+  expect(linked.specs[0]?.spec).toMatchObject({
+    name: "my-greeter/MyGreeter",
+    ios: { type: "MyGreeterModule" },
+    android: { type: "MyGreeterModule" },
+  });
+  expect(swiftModule(linked).files["MyGreeterSpec+Nativium.swift"]).toContain(
+    "protocol MyGreeterSpec",
   );
+  expect(
+    kotlinModule(linked).files["com/example/mygreeter/MyGreeterSpec.kt"],
+  ).toContain("abstract class MyGreeterSpec");
 });

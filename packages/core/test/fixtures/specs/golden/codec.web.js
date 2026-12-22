@@ -21,7 +21,10 @@ export interface Codec {
   sampled: Event<Sample>;
 }
 
-export default defineModule<Codec>("Codec", {}, desc$());
+export default defineModule<Codec>("Codec", {
+  ios: "CodecModule",
+  android: "CodecModule",
+}, desc$());
 
 function e$Quaternion(w, v) { w.f64(v["x"]); w.f64(v["y"]); w.f64(v["z"]); w.f64(v["w"]); }
 function d$Quaternion(r) { const o = {}; o["x"] = r.f64(); o["y"] = r.f64(); o["z"] = r.f64(); o["w"] = r.f64(); return o; }

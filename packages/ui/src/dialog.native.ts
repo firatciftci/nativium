@@ -39,4 +39,7 @@ export interface NvDialog {
   };
 }
 
-export default defineView<NvDialog>("NvDialog");
+export default defineView<NvDialog>("NvDialog", {
+  ios: { uikit: "DialogView" },
+  android: { view: "DialogView" },
+});

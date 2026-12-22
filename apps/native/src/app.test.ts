@@ -51,7 +51,7 @@ function stubbed(): Rendered {
   counts.probes = 0;
   return launch(start, {
     modules: {
-      Device: {
+      "native/Device": {
         model: () => "Test",
         battery: async () => 0.5,
         haptic: () => {
@@ -78,8 +78,14 @@ function stubbed(): Rendered {
             type: "text/plain",
           }),
       },
-      Contacts: { count: async () => 12 },
-      Lab: {
+      "native/Contacts": { count: async () => 12 },
+      "@east/camera/Camera": {
+        describe: ({ east }: { east: string }) => `east ${east}`,
+      },
+      "@west/camera/Camera": {
+        describe: ({ west }: { west: string }) => `west ${west}`,
+      },
+      "native/Lab": {
         spawn: (label: string) => new Probe(label),
         weigh: (probes: Array<{ hits: number }>) => {
           let total = 0;
@@ -89,12 +95,12 @@ function stubbed(): Rendered {
       },
     },
     views: {
-      Slider: {
+      "native/Slider": {
         reset(this: HeadlessViewContext) {
           this.emit("change", { value: this.props.min });
         },
       },
-      Meter: {},
+      "native/Meter": {},
     },
   });
 }
@@ -106,7 +112,7 @@ async function settled(app: Rendered, ms = 0): Promise<void> {
 
 it("binds the native slider to the app's state both ways", async () => {
   const app = stubbed();
-  const slider = app.natives.view("Slider");
+  const slider = app.natives.view("native/Slider");
   expect(slider.props).toEqual({
     value: 40,
     min: 0,
@@ -124,18 +130,18 @@ it("resets the slider through its method", async () => {
   const app = stubbed();
   app.tap(app.byText("Reset"));
   expect(app.natives.log).toContainEqual({
-    name: "Slider",
+    name: "native/Slider",
     method: "reset",
     args: [],
   });
   expect(app.text(byClass(app, "volume"))).toBe("Volume 0");
-  expect(app.natives.view("Slider").props.value).toBe(0);
+  expect(app.natives.view("native/Slider").props.value).toBe(0);
   await app.destroy();
 });
 
 it("answers the meter's pinged event and logs its methods", async () => {
   const app = stubbed();
-  const meter = app.natives.view("Meter");
+  const meter = app.natives.view("native/Meter");
   expect(meter.props).toEqual({ level: 40, label: "Level" });
   expect(app.natives.emit(meter, "pinged", { level: 21 })).toBe(42);
   app.tap(
@@ -146,12 +152,12 @@ it("answers the meter's pinged event and logs its methods", async () => {
   );
   await settled(app);
   expect(app.natives.log).toContainEqual({
-    name: "Meter",
+    name: "native/Meter",
     method: "ping",
     args: [],
   });
   expect(app.natives.log).toContainEqual({
-    name: "Meter",
+    name: "native/Meter",
     method: "currentWidth",
     args: [],
   });
@@ -165,7 +171,7 @@ it("calls the device module synchronously and asynchronously", async () => {
   );
   app.tap(app.byText("Tap"));
   expect(app.natives.log).toContainEqual({
-    name: "Device",
+    name: "native/Device",
     method: "haptic",
     args: ["medium"],
   });
@@ -176,15 +182,26 @@ it("calls the device module synchronously and asynchronously", async () => {
   await app.destroy();
 });
 
+it("tells two packages' modules of one name apart", async () => {
+  const app = stubbed();
+  expect(app.text(byClass(app, "cameras"))).toBe("Cameras east one, west two");
+  await app.destroy();
+  const web = launch(start);
+  expect(web.text(byClass(web, "cameras"))).toBe(
+    "Cameras east web one, west web two",
+  );
+  await web.destroy();
+});
+
 it("listens for ticks only while ticking", async () => {
   const app = stubbed();
-  expect(app.natives.isObserved("Device", "tick")).toBe(false);
+  expect(app.natives.isObserved("native/Device", "tick")).toBe(false);
   app.tap(app.byText("Tick"));
-  expect(app.natives.isObserved("Device", "tick")).toBe(true);
-  app.natives.emit("Device", "tick", { count: 3 });
+  expect(app.natives.isObserved("native/Device", "tick")).toBe(true);
+  app.natives.emit("native/Device", "tick", { count: 3 });
   expect(app.text(byClass(app, "ticks"))).toBe("Ticks 3");
   app.tap(app.byText("Stop"));
-  expect(app.natives.isObserved("Device", "tick")).toBe(false);
+  expect(app.natives.isObserved("native/Device", "tick")).toBe(false);
   await app.destroy();
 });
 

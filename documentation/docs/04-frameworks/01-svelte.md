@@ -56,6 +56,8 @@ When you write a [native module](native-modules), import `defineModule` from `@n
 import { defineView } from "@nativium/svelte/native";
 
 export const { Component: Slider } = defineView<SliderSpec>("Slider", {
+  ios: { swiftui: "SliderContent" },
+  android: { compose: "SliderContent" },
   web: () => import("./WebSlider.svelte"),
 });
 ```

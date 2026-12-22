@@ -1,4 +1,4 @@
-import { defineModule } from "#native/module";
+import { defineHostModule as defineModule } from "#native/module";
 
 export interface ShareHost {
   share(

@@ -17,6 +17,8 @@ export interface Device {
 }
 
 export default defineModule<Device>("Device", {
+  ios: "DeviceModule",
+  android: "DeviceModule",
   web: web$,
 }, desc$());
 

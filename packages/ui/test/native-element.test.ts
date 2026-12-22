@@ -23,7 +23,7 @@ function start(markup: string): Headless {
     },
     {
       views: {
-        Probe: {
+        "@nativium/ui/Probe": {
           measure(width: number, _height: number, fontSize: number) {
             measures.push(width);
             sizes.push(fontSize);
@@ -46,7 +46,7 @@ it("passes attributes and the accessible name to the native view", () => {
   const app = start(
     `<nv-probe value="3" max="8" disabled aria-label="Volume"></nv-probe>`,
   );
-  expect(app.natives.view("Probe").props).toEqual({
+  expect(app.natives.view("@nativium/ui/Probe").props).toEqual({
     value: 3,
     max: 8,
     label: "Volume",
@@ -65,13 +65,13 @@ it("updates the view when a property or attribute changes", () => {
   probe.disabled = true;
   expect(probe.hasAttribute("disabled")).toBe(true);
   probe.setAttribute("aria-label", "Level");
-  expect(app.natives.view("Probe").props).toMatchObject({
+  expect(app.natives.view("@nativium/ui/Probe").props).toMatchObject({
     max: 20,
     disabled: true,
     label: "Level",
   });
   const updates = app.natives.log.filter(
-    (call) => call.name === "Probe" && call.method === "update",
+    (call) => call.name === "@nativium/ui/Probe" && call.method === "update",
   );
   expect(updates.map((call) => call.args[0])).toEqual([0, 2, 8, 4]);
 });
@@ -85,17 +85,19 @@ it("treats a bindable prop like an input's value", () => {
       `${event.type} ${probe.value} ${JSON.stringify((event as CustomEvent).detail)} ${event.bubbles} ${event.cancelable}`,
     );
   });
-  app.natives.emit(app.natives.view("Probe"), "change", { value: 7 });
+  app.natives.emit(app.natives.view("@nativium/ui/Probe"), "change", {
+    value: 7,
+  });
   expect(seen).toEqual([`change 7 {"value":7} true false`]);
   probe.setAttribute("value", "1");
   expect(probe.value).toBe(7);
   probe.value = 4;
-  expect(app.natives.view("Probe").props.value).toBe(4);
+  expect(app.natives.view("@nativium/ui/Probe").props.value).toBe(4);
 });
 
 it("asks listeners through a cancelable event", () => {
   const app = start(`<nv-probe></nv-probe>`);
-  const view = app.natives.view("Probe");
+  const view = app.natives.view("@nativium/ui/Probe");
   expect(app.natives.emit(view, "commit", { value: 1 })).toBe(true);
   probeOf(app).addEventListener("commit", (event) => {
     event.preventDefault();
@@ -131,14 +133,14 @@ it("mounts elements appended together before the next layout read", () => {
   main.append(...probes);
   expect(probes.at(-1)?.getBoundingClientRect().height).toBe(44);
   const mounts = app.natives.log.filter(
-    (call) => call.name === "Probe" && call.method === "update",
+    (call) => call.name === "@nativium/ui/Probe" && call.method === "update",
   );
   expect(mounts).toHaveLength(20);
   const late = document.createElement("nv-probe");
   main.append(late);
   late.reset();
   expect(app.natives.log.at(-1)).toEqual({
-    name: "Probe",
+    name: "@nativium/ui/Probe",
     method: "reset",
     args: [],
   });
@@ -151,20 +153,20 @@ it("closes the view when the element leaves and mounts it again", () => {
   probe.remove();
   app.settle();
   expect(app.natives.log).toContainEqual({
-    name: "Probe",
+    name: "@nativium/ui/Probe",
     method: "close",
     args: [],
   });
   main?.append(probe);
   app.settle();
-  expect(app.natives.view("Probe").props.label).toBe("Volume");
+  expect(app.natives.view("@nativium/ui/Probe").props.label).toBe("Volume");
 });
 
 it("calls the view's methods", () => {
   const app = start(`<nv-probe></nv-probe>`);
   probeOf(app).reset();
   expect(app.natives.log).toContainEqual({
-    name: "Probe",
+    name: "@nativium/ui/Probe",
     method: "reset",
     args: [],
   });
@@ -180,16 +182,16 @@ it("draws the skeleton on every platform with appearance: base", () => {
       part.getAttribute("part"),
     );
   expect(getComputedStyle(probe).appearance).toBe("base");
-  expect(() => app.natives.view("Probe")).toThrow();
+  expect(() => app.natives.view("@nativium/ui/Probe")).toThrow();
   expect(parts()).toEqual(["track"]);
   probe.classList.remove("custom");
   app.settle();
-  expect(app.natives.view("Probe").props.max).toBe(10);
+  expect(app.natives.view("@nativium/ui/Probe").props.max).toBe(10);
   expect(parts()).toEqual([]);
   probe.style.appearance = "base";
   app.settle();
   expect(app.natives.log).toContainEqual({
-    name: "Probe",
+    name: "@nativium/ui/Probe",
     method: "close",
     args: [],
   });

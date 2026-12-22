@@ -1,7 +1,5 @@
 package dev.nativium.example
 
-import dev.nativium.specs.ProbeSpec
-
 class Probe(override val label: String) : ProbeSpec() {
   override var hits = 0
     private set

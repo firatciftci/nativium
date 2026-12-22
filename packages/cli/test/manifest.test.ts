@@ -1,4 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,8 +14,10 @@ import {
   androidProject,
   appManifest,
   manifestOverlay,
+  removeStale,
   resources,
 } from "#android";
+import { androidResources, GENERATED_ANDROID } from "#config";
 import { iosProject } from "#ios";
 import { cssColor, webApp } from "#manifest";
 import { bundleApp } from "nativium/internal/build";
@@ -41,10 +49,7 @@ it("takes the app's name, icons, colors, and start URL from the manifest", () =>
 });
 
 it("writes the manifest's settings into the iOS project", () => {
-  const target = iosProject(app, HOST, "/project", {
-    modules: "/project/Modules.swift",
-    specs: null,
-  }).plists[app.product];
+  const target = iosProject(app, HOST, "/project").plists[app.product];
   expect(target?.info).toMatchObject({
     CFBundleDisplayName: "Notes",
     CFBundleDevelopmentRegion: "fr",
@@ -79,19 +84,14 @@ it("writes the manifest's settings into the iOS project", () => {
 });
 
 it("lets an iPhone app animate at a ProMotion display's full rate", () => {
-  const target = iosProject(app, HOST, "/project", {
-    modules: "/project/Modules.swift",
-    specs: null,
-  }).plists[app.product];
+  const target = iosProject(app, HOST, "/project").plists[app.product];
   expect(target?.info.CADisableMinimumFrameDurationOnPhone).toBe(true);
 });
 
 it("declares no non-exempt encryption unless the app says otherwise", () => {
   const plists = (ios: typeof app.linked.ios) =>
-    iosProject({ ...app, linked: { ...app.linked, ios } }, HOST, "/project", {
-      modules: "/project/Modules.swift",
-      specs: null,
-    }).plists[app.product]?.info;
+    iosProject({ ...app, linked: { ...app.linked, ios } }, HOST, "/project")
+      .plists[app.product]?.info;
   expect(plists(app.linked.ios)?.ITSAppUsesNonExemptEncryption).toBe(false);
   expect(
     plists({
@@ -99,6 +99,27 @@ it("declares no non-exempt encryption unless the app says otherwise", () => {
       info: { ...app.linked.ios.info, ITSAppUsesNonExemptEncryption: true },
     })?.ITSAppUsesNonExemptEncryption,
   ).toBe(true);
+});
+
+it("reserves the name of every Android resource that Nativium adds to each app", () => {
+  const directory = path.join(out, "generated-res");
+  const host = fileURLToPath(
+    new URL("../../../hosts/android/src/main/res", import.meta.url),
+  );
+  const files = resources({ ...app, web: null });
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
+    writeFileSync(path.join(directory, file), text);
+  }
+  const names = new Set([
+    ...androidResources(directory),
+    ...androidResources(host),
+    "drawable/launch_image",
+    "drawable/ic_launcher_image",
+  ]);
+  expect([...names].toSorted((a, b) => a.localeCompare(b))).toEqual(
+    GENERATED_ANDROID.toSorted((a, b) => a.localeCompare(b)),
+  );
 });
 
 it("writes the manifest's settings into the Android project", () => {
@@ -138,6 +159,27 @@ it("writes the manifest's settings into the Android project", () => {
   expect(files["values-night/bools.xml"]).toContain(
     '<bool name="light_theme">false</bool>',
   );
+});
+
+it("clears generated Kotlin and the modules of packages that are gone before it writes the Android project", () => {
+  const project = path.join(out, "stale");
+  const spec = "src/generated/kotlin/dev/nativium/specs/OldSpec.kt";
+  for (const name of ["app", "Kept_00000000", "Gone_00000000"]) {
+    mkdirSync(path.join(project, name, path.dirname(spec)), {
+      recursive: true,
+    });
+    writeFileSync(path.join(project, name, spec), "");
+    writeFileSync(path.join(project, name, "build.gradle.kts"), "");
+  }
+  mkdirSync(path.join(project, "gradle"));
+  removeStale(project, ["Kept_00000000"]);
+  const isKept = (file: string) => existsSync(path.join(project, file));
+  expect(isKept(`app/${spec}`)).toBe(false);
+  expect(isKept("app/build.gradle.kts")).toBe(true);
+  expect(isKept(`Kept_00000000/${spec}`)).toBe(false);
+  expect(isKept("Kept_00000000/build.gradle.kts")).toBe(true);
+  expect(isKept("Gone_00000000")).toBe(false);
+  expect(isKept("gradle")).toBe(true);
 });
 
 it("falls back to the document for a start URL on another origin and leaves localhost unlinked", () => {
@@ -241,10 +283,7 @@ const FILE_HANDLERS = [
 ];
 
 it("adds a share extension and document types on iOS for the manifest's share target and file handlers", () => {
-  const spec = iosProject(app, HOST, "/project", {
-    modules: "/project/Modules.swift",
-    specs: null,
-  });
+  const spec = iosProject(app, HOST, "/project");
   const info = spec.plists[app.product]?.info ?? {};
   expect(JSON.parse(String(info.nativiumShareTarget))).toEqual(SHARE_TARGET);
   expect(JSON.parse(String(info.nativiumFileHandlers))).toEqual(FILE_HANDLERS);

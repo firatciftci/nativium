@@ -45,6 +45,8 @@ export interface Menu {
 }
 
 export default defineView<Menu>("sn.menu", {
+  ios: { uikit: "SnMenuView" },
+  android: { view: "SnMenuView" },
   web: async () => {
     throw new Error("sn.menu exists only in native hosts");
   },

@@ -82,7 +82,13 @@ export function devStamp(platform: NativePlatform, linked: Linked): string {
   if (!hasNativeCode(linked)) return base;
   const hash = createHash("sha256");
   hash.update(base);
-  hash.update(JSON.stringify([linked[platform], linked.localized]));
+  hash.update(
+    JSON.stringify([
+      linked[platform],
+      linked.localized,
+      linked.packages.map((item) => [item.namespace, item[platform]]),
+    ]),
+  );
   for (const file of linked.files) {
     hash.update(file);
     hash.update("\0");

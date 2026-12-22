@@ -20,7 +20,7 @@ export function webStub(web: unknown): HeadlessStub | null {
 
 function missing(name: string, member: string): DOMException {
   return new DOMException(
-    `${name}.${member} isn't available on the web; give defineModule("${name}") a web implementation`,
+    `${name}.${member} isn't available on the web; its spec names no web implementation`,
     "NotSupportedError",
   );
 }

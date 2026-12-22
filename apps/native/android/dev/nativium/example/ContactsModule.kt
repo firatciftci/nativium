@@ -6,9 +6,6 @@ import android.provider.ContactsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
-import dev.nativium.specs.ContactsPermission
-import dev.nativium.specs.ContactsPermissionState
-import dev.nativium.specs.ContactsSpec
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine

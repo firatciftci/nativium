@@ -79,7 +79,7 @@ const app = launch(start, {
 - `localStorage` and `data` hold what the app has stored.
 - `images` gives each image a size, because the test downloads nothing.
 - `profile` selects which platform's form controls and editing behavior to use: `"android"` or `"ios"`.
-- `modules` and `views` replace [native modules](native-modules) and [views](native-views) with stubs; without a stub, a test runs the web version. `app.natives.log` lists the calls.
+- `modules` and `views` replace [native modules](native-modules) and [views](native-views) with stubs, keyed by full name, such as `"todos/Device"` for the module `Device` of a package named `todos`; without a stub, a test runs the web version. `app.natives.log` lists the calls.
 
 If a test loads data, replace Node's built-in `fetch` with `vi.stubGlobal("fetch", ...)`.
 

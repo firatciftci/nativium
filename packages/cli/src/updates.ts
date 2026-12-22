@@ -62,7 +62,9 @@ export function runtimeVersion(linked: Linked): string {
   const hashes = new Map<string, string>();
   for (const spec of [
     ...coreSpecs(),
-    ...linked.specs.map((entry) => entry.spec),
+    ...linked.packages.flatMap((item) =>
+      item.specs.filter((entry) => entry.isUsed).map((entry) => entry.spec),
+    ),
   ])
     hashes.set(spec.name, spec.hash);
   const set = [...hashes]

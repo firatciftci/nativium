@@ -17,9 +17,6 @@
     "IosConfig": {
       "type": "object",
       "properties": {
-        "sources": {
-          "type": "string"
-        },
         "info": {
           "type": "object",
           "additionalProperties": {
@@ -235,7 +232,7 @@
     "AndroidConfig": {
       "type": "object",
       "properties": {
-        "sources": {
+        "namespace": {
           "type": "string"
         },
         "manifest": {
@@ -264,9 +261,6 @@
             ],
             "additionalProperties": false
           }
-        },
-        "compose": {
-          "type": "boolean"
         },
         "proguard": {
           "type": "array",

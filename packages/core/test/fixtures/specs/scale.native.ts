@@ -36,4 +36,7 @@ export interface Scale {
   asked: Event<void, Int>;
 }
 
-export default defineModule<Scale>("Scale", {});
+export default defineModule<Scale>("Scale", {
+  ios: "ScaleModule",
+  android: "ScaleModule",
+});

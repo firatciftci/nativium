@@ -165,7 +165,7 @@ export function defineModule<Spec>(
     new DOMException(
       isRefused
         ? `${name} isn't available in workers; its spec can opt in with workers: true`
-        : `${name}.${member} isn't available on the web; give defineModule("${name}") a web implementation`,
+        : `${name}.${member} isn't available on the web; its spec names no web implementation`,
       "NotSupportedError",
     );
   const listeners = new Map<string, Set<(detail: unknown) => unknown>>();

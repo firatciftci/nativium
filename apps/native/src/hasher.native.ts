@@ -14,6 +14,8 @@ export interface Hasher {
 }
 
 export default defineModule<Hasher>("Hasher", {
+  ios: "HasherModule",
+  android: "HasherModule",
   workers: true,
   web: async () => import("./hasher.web.ts"),
 });

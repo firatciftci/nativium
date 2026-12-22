@@ -101,6 +101,8 @@ export type WebModule<Spec> = {
 };
 
 export type ModuleOptions<Spec> = {
+  ios: string;
+  android: string;
   permissions?: Record<string, string>;
   workers?: boolean;
   web?: () => Promise<{ default: WebModule<Spec> }>;
@@ -143,6 +145,8 @@ export type NativeView<Spec extends ViewSpec> = {
 };
 
 export type ViewOptions<Spec extends ViewSpec> = {
+  ios: { uikit: string } | { swiftui: string };
+  android: { view: string } | { compose: string };
   web?: () => Promise<{
     default: (
       element: HTMLElement,

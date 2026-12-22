@@ -153,7 +153,6 @@ For a description of each native setting for `nativium()`, see [Native settings]
 export type AppConfig = {
   native?: {
     ios?: {
-      sources?: string;
       info?: Record<string, PlistValue>;
       purposes?: Record<string, string>;
       entitlements?: Record<string, PlistValue>;
@@ -192,7 +191,7 @@ export type AppConfig = {
       storeKit?: string;
     };
     android?: {
-      sources?: string;
+      namespace?: string;
       manifest?: {
         permissions?: Array<string | { name: string; maxSdkVersion: number }>;
         features?: Array<{ name: string; required?: boolean }>;
@@ -284,7 +283,6 @@ export type AppConfig = {
       };
       dependencies?: Array<string>;
       plugins?: Array<{ id: string; version?: string }>;
-      compose?: boolean;
       proguard?: Array<string>;
       resources?: Array<string>;
       blockedPermissions?: Array<string>;

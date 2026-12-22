@@ -1,7 +1,6 @@
 // Generated from hasher.native.ts by Nativium. Edits are overwritten.
 package dev.nativium.specs
 
-import androidx.annotation.Keep
 import dev.nativium.BlobRef
 import dev.nativium.DOMException
 import dev.nativium.JSFunction
@@ -77,19 +76,16 @@ abstract class HasherSpec : NativeModule("Hasher", "26199e748be5e1f8", workers =
     }
   }
 
-  @Keep
   protected fun __sn0(): String {
     return thread
   }
 
-  @Keep
   protected fun __sn1(): Double {
     val r = nativeReader()
     val a0 = r.array { this.f64() }
     return sum(a0)
   }
 
-  @Keep
   protected fun __sn2(call: Double) {
     val r = nativeReader()
     val a0 = r.buffer()

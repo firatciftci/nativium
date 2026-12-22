@@ -19,9 +19,13 @@ export interface Slider {
 }
 
 export default defineView<Slider>("Slider", {
+  ios: { swiftui: "SliderContent" },
+  android: { compose: "SliderContent" },
   web: () => import("./slider.web.ts"),
 });
 ```
+
+`ios` names a SwiftUI view with `swiftui` or a `UIView` with `uikit`. `android` names a Compose object with `compose` or an Android `View` with `view`.
 
 `Bindable` marks a prop that the native side can change, so that the framework knows which prop to update when `change` fires.
 
@@ -58,11 +62,11 @@ struct SliderContent: SliderContentSpec {
 
 The body redraws when a prop changes.
 
-To use UIKit, write a `UIView` that conforms to `SliderViewSpec` and takes `events` in its initializer. Nativium calls `update(_:changed:)` with the new props.
+To use UIKit, name the class with `ios: { uikit: "SliderView" }`. Write a `UIView` that conforms to `SliderViewSpec` and takes `events` in its initializer. Nativium calls `update(_:changed:)` with the new props.
 
 ## Write it for Android
 
-In Compose, implement the interface with the same name:
+In Compose, write an `object` that implements the interface with the same name:
 
 ```kotlin
 /// file: android/com/example/SliderContent.kt
@@ -73,10 +77,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import dev.nativium.specs.SliderChangeDetail
-import dev.nativium.specs.SliderContentSpec
-import dev.nativium.specs.SliderEvents
-import dev.nativium.specs.SliderProps
 
 object SliderContent : SliderContentSpec {
   @Composable
@@ -95,20 +95,21 @@ object SliderContent : SliderContentSpec {
 }
 ```
 
-Add the Compose libraries to `package.json`:
+Set the namespace and add the Compose libraries in `vite.config.ts`:
 
-```json
-/// file: package.json
-{
-  "nativium": {
-    "android": {
-      "dependencies": ["androidx.compose.material3:material3:1.5.0"]
-    }
-  }
-}
+```ts
+/// file: vite.config.ts
+nativium({
+  native: {
+    android: {
+      namespace: "com.example",
+      dependencies: ["androidx.compose.material3:material3:1.5.0"],
+    },
+  },
+});
 ```
 
-To use an Android `View` instead, write a class that takes `(context: Context, events: SliderEvents)` in its constructor and implements `SliderViewSpec`.
+To use an Android `View` instead, name the class with `android: { view: "SliderView" }`. Write a class that takes `(context: Context, events: SliderEvents)` in its constructor and implements `SliderViewSpec`.
 
 ## Show it
 
@@ -190,7 +191,7 @@ Three CSS properties on the element reach the native view:
 
 On iOS, the view gets these settings as its `tintColor`, its `overrideUserInterfaceStyle`, and the Dynamic Type size closest to the element's font size. UIKit controls and SwiftUI views follow these settings automatically.
 
-On Android, Compose content gets these values from the composition. `isSystemInDarkTheme()` follows the element's color scheme, `LocalDensity` carries the font scale, and `LocalNativeStyle.current.accent` holds the accent color (or `null` for `auto`).
+On Android, Compose content gets these values from the composition. `isSystemInDarkTheme()` follows the element's color scheme, `LocalDensity` carries the font scale, and `LocalNativeStyle.current.accent` (from `dev.nativium.compose`) holds the accent color (or `null` for `auto`).
 
 Material 3 controls take their colors from `MaterialTheme`, so pass the accent to the theme:
 
@@ -228,7 +229,10 @@ export interface Card {
   props: { content: HTMLElement | null };
 }
 
-export default defineView<Card>("Card");
+export default defineView<Card>("Card", {
+  ios: { swiftui: "CardContent" },
+  android: { compose: "CardContent" },
+});
 ```
 
 ```kotlin

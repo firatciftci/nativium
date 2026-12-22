@@ -27,4 +27,7 @@ export interface NvPopover {
   };
 }
 
-export default defineView<NvPopover>("NvPopover");
+export default defineView<NvPopover>("NvPopover", {
+  ios: { uikit: "PopoverView" },
+  android: { view: "PopoverView" },
+});

@@ -274,7 +274,7 @@ await updates.update();
 
 - `updates.active` describes the running version, and `updates.waiting` describes the version waiting for the next launch. Both give the version's `id` and `created` time.
 - If the new version fails before it draws its first frame, the app reverts to the previous version on the next launch.
-- The build records which native modules the app was built with. Updates that require different native code are refused. To change the native code, publish a new store release.
+- The build records which native modules the app was built with. Updates that require different native code are refused. To change the native code, publish a new store release. The `name` in your `package.json` is part of the names of your own native modules, so renaming the app counts as a change too.
 - A store release replaces any update that was published before it.
 - On the web, `updates.supported` is `false` (a service worker does this job).
 
@@ -321,14 +321,14 @@ The keys for Android:
 | Key                  | What it sets                                                                                                |
 | -------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `manifest`           | `permissions`, `features`, `queries`, `metaData`, `intentFilters`, `services`, `receivers`, and `providers` |
+| `namespace`          | the Kotlin package of the native code in `android`, required if there is any                                |
 | `dependencies`       | Gradle dependencies                                                                                         |
 | `plugins`            | Gradle plugins (`id` and `version`)                                                                         |
-| `compose`            | the Compose compiler                                                                                        |
 | `proguard`           | rule files for R8                                                                                           |
 | `resources`          | resource folders                                                                                            |
 | `blockedPermissions` | permissions to remove, even if a library adds them                                                          |
 | `googleServices`     | the path to the `google-services.json` file of your Firebase project, which push needs on Android           |
 
-A package sets the same keys in the `nativium` field of its `package.json`.
+A package sets the same keys in the `nativium` field of its `package.json`. In a package with [native modules](native-modules#publish-it) or views, `settings`, `dependencies`, and `plugins` apply to the package's own code. All other keys apply to the whole app.
 
 If the build can't detect that your code uses an API, list the API in `capabilities.include`. To make other changes to the generated projects, use [`hooks`](nativium-vite).

@@ -1,5 +1,5 @@
 import type { Event } from "#native/types";
-import { defineModule } from "#native/module";
+import { defineHostModule as defineModule } from "#native/module";
 
 export interface EditorState {
   text: string;

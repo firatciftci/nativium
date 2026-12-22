@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import { generateIosProject } from "#ios";
+import { link } from "#link";
 import { bundleApp } from "nativium/internal/build";
 
 const folders: Array<string> = [];
@@ -46,7 +47,7 @@ function stubHost(folder: string): string {
 }
 
 it.runIf(process.platform === "darwin")(
-  "writes a project in Xcode's JSON format that Xcode reads, with its extensions",
+  "writes a project in Xcode's JSON format that Xcode reads, with a library for each package and its extensions",
   async () => {
     const folder = temporary();
     const app = await bundleApp(
@@ -56,12 +57,20 @@ it.runIf(process.platform === "darwin")(
     const intents = path.join(folder, "Intents");
     mkdirSync(intents);
     writeFileSync(path.join(intents, "Intents.swift"), "");
+    const { packages } = link(
+      fileURLToPath(new URL("fixtures/capabilities/declared", import.meta.url)),
+      { config: { native: { android: { namespace: "dev.declared" } } } },
+    );
+    const [library] = packages;
+    if (library == null) throw new Error("nothing linked");
     const linked = {
       ...app.linked,
+      packages,
       ios: {
         ...app.linked.ios,
         pushService: true,
         frameworks: ["CoreNFC"],
+        resources: ["/app/Shaders.metal", "/app/Sounds"],
         extensions: [{ kind: "intents" as const, sources: intents }],
       },
     };
@@ -91,10 +100,38 @@ it.runIf(process.platform === "darwin")(
     ) as { project: { targets: Array<string>; configurations: Array<string> } };
     expect(listed.project.targets).toEqual([
       app.product,
+      "NativiumImports",
+      library.module,
       "Intents",
       "NativiumPush",
     ]);
     expect(listed.project.configurations).toEqual(["Debug", "Release"]);
+    const generated = path.join(project, "Generated");
+    expect(
+      readFileSync(
+        path.join(
+          generated,
+          "Packages",
+          library.module,
+          "Implementations+Nativium.swift",
+        ),
+        "utf8",
+      ),
+    ).toContain("AgendaModule.self as any AgendaSpec.Type");
+    expect(
+      readFileSync(path.join(generated, "Modules.swift"), "utf8"),
+    ).toContain(`  ${library.module}.registerNativium()\n`);
+    const written = JSON.parse(
+      readFileSync(path.join(xcodeproj, "project.xcproj"), "utf8"),
+    ) as { files: Array<Record<string, unknown>> };
+    expect(written.files).toContainEqual({
+      path: "/app/Shaders.metal",
+      "target-membership": [`${app.product}/compile-sources`],
+    });
+    expect(written.files).toContainEqual({
+      path: "/app/Sounds",
+      "target-membership": [`${app.product}/resources`],
+    });
     const info = readFileSync(
       path.join(project, "Generated", "Targets", app.product, "Info.plist"),
       "utf8",

@@ -8,11 +8,6 @@ import androidx.appcompat.graphics.drawable.DrawerArrowDrawable
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.color.MaterialColors
 import dev.nativium.NativePresentingView
-import dev.nativium.specs.BarItemTap
-import dev.nativium.specs.NvNavigationBarChanges
-import dev.nativium.specs.NvNavigationBarEvents
-import dev.nativium.specs.NvNavigationBarProps
-import dev.nativium.specs.NvNavigationBarViewSpec
 import com.google.android.material.R as Material
 
 class NavigationBarView(context: Context, private val events: NvNavigationBarEvents) :

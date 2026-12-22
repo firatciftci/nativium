@@ -116,8 +116,17 @@ export type ExternalClass = {
   source: string;
 };
 
+export type Implementation = {
+  kind: "module" | "uikit" | "swiftui" | "view" | "compose";
+  type: string;
+};
+
 export type Spec = {
   name: string;
+  type: string;
+  package: string;
+  ios: Implementation | null;
+  android: Implementation | null;
   kind: "module" | "view";
   interface: string;
   doc: string;
@@ -190,6 +199,55 @@ export function camel(text: string): string {
   const name = pascal(text);
   const first = name[0]?.toLowerCase() ?? "";
   return /^\d/.test(name) ? `_${name}` : first + name.slice(1);
+}
+
+const CORE = "@nativium/core";
+const UNNAMED = "app";
+
+export type SpecPackage = { name: string; version: string; directory: string };
+
+export function packageOf(file: string): SpecPackage {
+  const start = path.dirname(path.resolve(file));
+  let directory = start;
+  for (;;) {
+    const manifest = path.join(directory, "package.json");
+    if (existsSync(manifest)) {
+      const { name, version = "" } = JSON.parse(
+        readFileSync(manifest, "utf8"),
+      ) as { name?: string; version?: string };
+      if (name != null && name !== "") return { name, version, directory };
+    }
+    const parent = path.dirname(directory);
+    if (parent === directory)
+      return { name: UNNAMED, version: "", directory: start };
+    directory = parent;
+  }
+}
+
+export function versionProblem(
+  first: SpecPackage,
+  second: SpecPackage,
+): string {
+  return `the app has two versions of ${first.name}, ${first.version} (${first.directory}) and ${second.version} (${second.directory}), and its native code can be in the app only once; ask for one version, with pnpm's overrides if another package brings the second`;
+}
+
+export function moduleId(owner: string, name: string): string {
+  return owner === CORE ? name : `${owner}/${name}`;
+}
+
+export type Reference = { code: string; subject: string; rule: string };
+
+export function named(
+  { name, package: owner }: Spec,
+  { type }: Implementation,
+  platform: string,
+): string {
+  const local = owner === CORE ? name : name.slice(owner.length + 1);
+  return `names ${type} as the ${platform} implementation of ${local}`;
+}
+
+export function declared(owner: ClassSpec, platform: string): string {
+  return `declares the class ${owner.name}, whose ${platform} implementation has the same name`;
 }
 
 function node(value: unknown): Node | null {
@@ -452,6 +510,12 @@ class Parser {
       path.dirname(this.file),
       source.endsWith(".ts") ? source : `${source}.ts`,
     );
+    const owner = packageOf(target).name;
+    if (owner !== packageOf(this.file).name)
+      this.fail(
+        at,
+        `${name} belongs to ${owner}, and packages can't share a native class; declare the class in this package, or pass an id or a record instead`,
+      );
     if (this.stack.includes(target))
       this.fail(
         at,
@@ -819,6 +883,59 @@ class Parser {
 
 const MAX_PROPS = 31;
 
+const TYPE_NAME = /^[A-Z_]\w*(?:\.[A-Z_]\w*)*$/i;
+const VIEW_KINDS = {
+  ios: { uikit: "a UIView", swiftui: "a SwiftUI view" },
+  android: { view: "an Android View", compose: "a Compose object" },
+} as const;
+
+function implementationOf(
+  parser: Parser,
+  { kind, options }: Definition,
+  platform: "ios" | "android",
+): Implementation | null {
+  const property = nodes(options?.properties).find(
+    (each) => identifier(each.key) === platform,
+  );
+  if (property == null) return null;
+  const named = (
+    value: Node | null,
+    kind: Implementation["kind"],
+  ): Implementation => {
+    if (value?.type !== "Literal" || typeof value.value !== "string")
+      return parser.fail(
+        property,
+        `${platform} must name the implementation in a string literal`,
+      );
+    if (!TYPE_NAME.test(value.value))
+      return parser.fail(
+        value,
+        `${JSON.stringify(value.value)} can't name a ${platform === "ios" ? "Swift" : "Kotlin"} type; write the type's name alone${platform === "android" ? ", without the namespace" : ""}`,
+      );
+    return { kind, type: value.value };
+  };
+  const value = node(property.value);
+  if (kind === "module") {
+    if (value?.type === "ObjectExpression")
+      parser.fail(
+        property,
+        `a module's ${platform} is the name of its class, such as ${platform}: "CameraModule"`,
+      );
+    return named(value, "module");
+  }
+  const kinds = Object.entries(VIEW_KINDS[platform]);
+  const entries = nodes(value?.properties);
+  const [entry] = entries;
+  const chosen = entry == null ? null : identifier(entry.key);
+  const found = kinds.find(([key]) => key === chosen);
+  if (entry == null || found == null || entries.length !== 1)
+    return parser.fail(
+      property,
+      `a view's ${platform} says what kind of view it names: ${kinds.map(([key, what]) => `{ ${key}: "Name" } for ${what}`).join(", or ")}`,
+    );
+  return named(node(entry.value), found[0] as Implementation["kind"]);
+}
+
 function recordType(type: string): SpecType {
   return { kind: "record", name: type };
 }
@@ -1103,6 +1220,7 @@ export function parseSpec(
   const members: Array<Member> = [];
   const props: Array<ViewProp> = [];
   const owner = definition.name;
+  const from = packageOf(file).name;
   const declared = nodes(node(declaration.body)?.body);
   for (const member of declared) {
     if (definition.kind === "view") {
@@ -1169,7 +1287,11 @@ export function parseSpec(
       ? viewOf(parser, declaration, definition.name, props, members)
       : null;
   const spec: Spec = {
-    name: definition.name,
+    name: moduleId(from, definition.name),
+    type: pascal(definition.name),
+    package: from,
+    ios: implementationOf(parser, definition, "ios"),
+    android: implementationOf(parser, definition, "android"),
     kind: definition.kind,
     interface: definition.interface,
     doc: parser.doc(declaration).text,
@@ -1471,7 +1593,8 @@ function workerProblem(spec: Spec): string | null {
 }
 
 function hashOf(spec: Spec): string {
-  const normalized = JSON.stringify(spec, (key, value: unknown) =>
+  const { type: _, package: owner, ios, android, ...shape } = spec;
+  const normalized = JSON.stringify(shape, (key, value: unknown) =>
     key === "doc" ? undefined : value,
   );
   return createHash("sha256").update(normalized).digest("hex").slice(0, 16);

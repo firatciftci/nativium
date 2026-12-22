@@ -30,7 +30,11 @@ type Surface = {
   -readonly [Key in keyof HeadlessSurface]: HeadlessSurface[Key];
 } & { readonly handle: number; readonly emit: Emit };
 
-const PRESENTERS = new Set(["NvDialog", "NvPopover", "sn.menu"]);
+const PRESENTERS = new Set([
+  "@nativium/ui/NvDialog",
+  "@nativium/ui/NvPopover",
+  "sn.menu",
+]);
 
 function container(item: MenuItem, children: Array<MenuEntry>): MenuEntry {
   return item.kind === "section"
@@ -209,7 +213,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
         return Reflect.apply(body, stub, args) as unknown;
       if (this.webModules.has(name))
         throw new DOMException(
-          `${name}.${member} isn't available on the web; give defineModule("${name}") a web implementation`,
+          `${name}.${member} isn't available on the web; its spec names no web implementation`,
           "NotSupportedError",
         );
     },
@@ -395,7 +399,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
       name:
         name === "sn.menu"
           ? "menu"
-          : name === "NvPopover"
+          : name === "@nativium/ui/NvPopover"
             ? "popover"
             : String(props.kind),
       props: {

@@ -29,5 +29,9 @@ export interface Gauge {
 
 export const { attach: gauge, Component: GaugeView } = defineView<Gauge>(
   "Gauge",
-  { web: async () => import("./WebGauge.svelte") },
+  {
+    ios: { uikit: "GaugeView" },
+    android: { view: "GaugeView" },
+    web: async () => import("./WebGauge.svelte"),
+  },
 );

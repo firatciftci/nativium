@@ -53,7 +53,10 @@ export interface Kitchen {
   cut: Event<Take>;
 }
 
-export default defineModule<Kitchen>("Kitchen", {}, desc$());
+export default defineModule<Kitchen>("Kitchen", {
+  ios: "KitchenModule",
+  android: "KitchenModule",
+}, desc$());
 
 export var Session;
 const Mode$ = ["fast","slow-motion"];

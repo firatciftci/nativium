@@ -706,7 +706,7 @@ it("sends a native view every prop that changed since the last update that succe
   view?.update({ count: 1, label: "b", legend: second });
   expect(app.natives.log).toEqual([
     {
-      name: "Meter",
+      name: "nativium-repo/Meter",
       method: "update",
       args: [0b110, { count: 1, label: "b", legend: second }],
     },

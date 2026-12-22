@@ -10,6 +10,8 @@ export interface Contacts {
 }
 
 export default defineModule<Contacts>("Contacts", {
+  ios: "ContactsModule",
+  android: "ContactsModule",
   permissions: { contacts: "Count the people in your address book" },
   web: async () => import("./contacts.web.ts"),
 });

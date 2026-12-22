@@ -540,12 +540,18 @@ importers:
 
   apps/native:
     dependencies:
+      '@east/camera':
+        specifier: workspace:*
+        version: link:packages/east
       '@nativium/core':
         specifier: workspace:*
         version: link:../../packages/core
       '@nativium/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@west/camera':
+        specifier: workspace:*
+        version: link:packages/west
     devDependencies:
       '@nativium/vite':
         specifier: workspace:*
@@ -553,6 +559,18 @@ importers:
       nativium:
         specifier: workspace:*
         version: link:../../packages/cli
+
+  apps/native/packages/east:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../../../../packages/core
+
+  apps/native/packages/west:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../../../../packages/core
 
   apps/notes:
     dependencies:

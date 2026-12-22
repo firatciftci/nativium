@@ -1,4 +1,4 @@
-import { defineModule } from "#native/module";
+import { defineHostModule as defineModule } from "#native/module";
 
 export interface SecureStorageHost {
   get(key: string, prompt: string): Promise<string | null>;

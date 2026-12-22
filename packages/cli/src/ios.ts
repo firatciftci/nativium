@@ -26,6 +26,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
+import type { LinkedPackage, References } from "./link.ts";
 import { DEV_ENGINE, devEngine } from "./engine.ts";
 import {
   escapeXml,
@@ -39,7 +40,7 @@ import {
   write,
   xcodeCache,
 } from "./hosts.ts";
-import { swiftSpecs } from "./link.ts";
+import { explain, sourcesOf, swiftModule } from "./link.ts";
 import { DEV_SCHEME } from "./phones.ts";
 import { writeHostSpecs } from "./specs.ts";
 import { embedNativeWasm, precompileWasm } from "./wasm.ts";
@@ -182,23 +183,17 @@ function catalog(shell: Shell, project: string): void {
 }
 
 function registration(
-  specs: Array<{ type: string; workers: boolean }>,
+  packages: Array<LinkedPackage>,
   units: Array<string>,
 ): string {
-  const calls = [
-    ["registerNativeModules", specs.filter((spec) => !spec.workers)],
-    ["registerNativeWorkerModules", specs.filter((spec) => spec.workers)],
-  ] as const;
-  const body = calls
-    .filter(([, group]) => group.length > 0)
-    .map(
-      ([call, group]) =>
-        `\n  ${call}(${group.map((spec) => `${spec.type}.self`).join(", ")})`,
-    )
+  const modules = packages.map((item) => item.module);
+  const imports = [...units, ...modules]
+    .map((name) => `import ${name}\n`)
     .join("");
-  const imports = units.map((unit) => `import ${unit}\n`).join("");
-  const registered =
-    units.map((unit) => `\n  register${unit}()`).join("") + body;
+  const registered = [
+    ...units.map((unit) => `\n  register${unit}()`),
+    ...modules.map((name) => `\n  ${name}.registerNativium()`),
+  ].join("");
   return `import Nativium\n${imports}\n@MainActor\nfunc registerAppModules() {${registered}${registered === "" ? "" : "\n"}}\n`;
 }
 
@@ -371,14 +366,18 @@ function overlay(
 
 type Phase = "compile-sources" | "resources" | "frameworks";
 
+const LIBRARY = "library.static";
+const IMPORTS = "NativiumImports";
+const MODULES = "Modules.swift";
+
 type TargetSpec = {
   name: string;
   type: string;
-  folders: Array<{ path: string; exclusions?: Array<string> }>;
+  folders: Array<{ path: string }>;
   files: Array<{ path: string; phase: Phase; type?: string }>;
-  products: Array<{ package?: string; product: string }>;
+  products: Array<PackageProduct>;
   settings: XcodeSettings;
-  info: Record<string, PlistValue>;
+  info?: Record<string, PlistValue>;
   entitlements?: Record<string, PlistValue>;
 };
 
@@ -479,6 +478,88 @@ function extensionTarget(
       "com.apple.security.application-groups": [group],
     },
   };
+}
+
+type PackageProduct = { package?: string; product: string };
+
+function productsOf(packages: Array<SwiftPackage>): Array<PackageProduct> {
+  return packages.flatMap((item) =>
+    item.products.map((product) => ({
+      package: packageName(item.url),
+      product,
+    })),
+  );
+}
+
+function generatedFor(project: string, { module }: LinkedPackage): string {
+  return path.join(project, "Generated", "Packages", module);
+}
+
+function packageTarget(project: string, linked: LinkedPackage): TargetSpec {
+  const { module, ios } = linked;
+  return {
+    name: module,
+    type: LIBRARY,
+    folders: [
+      { path: sourcesOf(linked, "ios") },
+      { path: generatedFor(project, linked) },
+    ],
+    files: [],
+    products: [],
+    settings: { ...ios.settings, PRODUCT_NAME: module, SKIP_INSTALL: "YES" },
+  };
+}
+
+function importsTarget(
+  project: string,
+  packages: Array<SwiftPackage>,
+): TargetSpec {
+  return {
+    name: IMPORTS,
+    type: "framework",
+    folders: [{ path: path.join(project, "Generated", IMPORTS) }],
+    files: [],
+    products: [{ product: "Nativium" }, ...productsOf(packages)],
+    settings: {
+      PRODUCT_NAME: IMPORTS,
+      PRODUCT_BUNDLE_IDENTIFIER: `dev.nativium.${IMPORTS}`,
+      GENERATE_INFOPLIST_FILE: "YES",
+      MACH_O_TYPE: "staticlib",
+      CODE_SIGNING_ALLOWED: "NO",
+      SKIP_INSTALL: "YES",
+    },
+  };
+}
+
+const LINKER_SETTINGS = [
+  "FRAMEWORK_SEARCH_PATHS",
+  "LIBRARY_SEARCH_PATHS",
+  "OTHER_LDFLAGS",
+];
+
+function linkerSettings(
+  own: Record<string, string> = {},
+  packages: Array<LinkedPackage>,
+): XcodeSettings {
+  if (packages.length === 0) return {};
+  const settings = packages
+    .map((item) => item.ios.settings)
+    .filter((item) => item !== own);
+  const out: XcodeSettings = {};
+  for (const key of LINKER_SETTINGS) {
+    const values = [own, ...settings]
+      .map((item) => item[key])
+      .filter((value) => value != null);
+    if (key === "OTHER_LDFLAGS")
+      values.push(
+        ...packages.flatMap(({ module }) => [
+          "-force_load",
+          `"$(BUILT_PRODUCTS_DIR)/lib${module}.a"`,
+        ]),
+      );
+    if (values.length > 0) out[key] = ["$(inherited)", ...new Set(values)];
+  }
+  return out;
 }
 
 const PUSH_SERVICE = "NativiumPush";
@@ -602,32 +683,60 @@ function linkProperties(
   };
 }
 
+const EXTENSION: Record<string, string> = {
+  application: "app",
+  framework: "framework",
+};
+
+function productMembership(
+  type: string,
+  app: string,
+  libraries: Array<string>,
+): XcodeFile {
+  if (type === LIBRARY) return { "target-membership": [`${app}/frameworks`] };
+  if (type === "framework")
+    return {
+      "target-membership": libraries.map((name) => `${name}/frameworks`),
+    };
+  const embed = EMBED[type];
+  if (embed == null) return {};
+  return {
+    "target-membership": [
+      {
+        "build-phase": `${app}/copy/${embed.name}`,
+        "code-sign-on-copy": true,
+        "header-preservation": "remove-on-copy",
+      },
+    ],
+  };
+}
+
 function xcodeProject(
   project: string,
-  [app, ...extensions]: [TargetSpec, ...Array<TargetSpec>],
+  [app, ...others]: [TargetSpec, ...Array<TargetSpec>],
   packages: XcodeProject["packages"],
   locales: Array<string>,
 ): XcodeProject {
   const files: Array<XcodeFile> = [];
   const products: Array<XcodeFile> = [];
   const targets: Array<XcodeTarget> = [];
+  const libraries = others
+    .filter((target) => target.type === LIBRARY)
+    .map((target) => target.name);
   const copies = Object.entries(EMBED)
-    .filter(([type]) => extensions.some((target) => target.type === type))
+    .filter(([type]) => others.some((target) => target.type === type))
     .map(([, phase]) => ({ kind: "copy" as const, ...phase }));
-  for (const target of [app, ...extensions]) {
+  for (const target of [app, ...others]) {
     const isApp = target === app;
-    const product = `${target.name}.${isApp ? "app" : "appex"}`;
-    const embed = EMBED[target.type];
+    const product =
+      target.type === LIBRARY
+        ? `lib${target.name}.a`
+        : `${target.name}.${EXTENSION[target.type] ?? "appex"}`;
     for (const folder of target.folders)
       files.push({
         kind: "folder",
         path: projectPath(project, folder.path),
         "target-membership": [target.name],
-        ...((folder.exclusions?.length ?? 0) > 0 && {
-          "membership-exceptions": [
-            { target: target.name, exclusions: folder.exclusions ?? [] },
-          ],
-        }),
       });
     for (const file of target.files)
       files.push({
@@ -639,16 +748,7 @@ function xcodeProject(
       path: `<PRODUCTS>/${product}`,
       id: objectId("product", target.name),
       index: false,
-      ...(!isApp &&
-        embed != null && {
-          "target-membership": [
-            {
-              "build-phase": `${app.name}/copy/${embed.name}`,
-              "code-sign-on-copy": true,
-              "header-preservation": "remove-on-copy",
-            },
-          ],
-        }),
+      ...productMembership(target.type, app.name, libraries),
     });
     targets.push({
       name: target.name,
@@ -656,12 +756,11 @@ function xcodeProject(
       product: `Products/${product}`,
       "product-type": target.type,
       ...(isApp &&
-        extensions.length > 0 && {
-          dependencies: extensions.map(({ name }) => name),
-        }),
+        others.length > 0 && { dependencies: others.map(({ name }) => name) }),
+      ...(target.type === LIBRARY && { dependencies: [IMPORTS] }),
       "build-phases": [
         "compile-sources",
-        "resources",
+        ...(target.type === LIBRARY ? [] : ["resources"]),
         "frameworks",
         ...(isApp ? copies : []),
       ],
@@ -738,7 +837,6 @@ export function iosProject(
   shell: Shell,
   ios: Host,
   project: string,
-  specFiles: { modules: string; specs: string | null },
 ): IosProject {
   const isDev = shell.stamp != null;
   const { linked } = shell;
@@ -773,13 +871,6 @@ export function iosProject(
     name: shell.product,
     type: "application",
     folders: [
-      ...(specFiles.specs == null ? [] : [{ path: specFiles.specs }]),
-      ...native.sources.map((directory) => ({
-        path: directory,
-        exclusions: linked.excluded
-          .filter((file) => file.startsWith(`${directory}${path.sep}`))
-          .map((file) => path.relative(directory, file)),
-      })),
       ...(locales.length > 0
         ? [{ path: path.join(generated, "Localized") }]
         : []),
@@ -787,14 +878,16 @@ export function iosProject(
     ],
     files: [
       { path: "Assets.xcassets", phase: "resources" },
-      { path: specFiles.modules, phase: "compile-sources" },
+      { path: path.join(generated, MODULES), phase: "compile-sources" },
       {
         path: path.join(generated, "PrivacyInfo.xcprivacy"),
         phase: "resources",
       },
       ...(native.resources ?? []).map((resource) => ({
         path: resource,
-        phase: "resources" as const,
+        phase: resource.endsWith(".metal")
+          ? ("compile-sources" as const)
+          : ("resources" as const),
       })),
       ...(isDev
         ? [path.join(project, "engine", DEV_ENGINE)]
@@ -826,12 +919,7 @@ export function iosProject(
             ),
         )
         .map((product) => ({ product })),
-      ...packages.flatMap((item) =>
-        item.products.map((product) => ({
-          package: packageName(item.url),
-          product,
-        })),
-      ),
+      ...productsOf(packages),
     ],
     settings: {
       PRODUCT_NAME: shell.product,
@@ -841,6 +929,7 @@ export function iosProject(
       PRODUCT_BUNDLE_IDENTIFIER: shell.id,
       ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon",
       ...native.settings,
+      ...linkerSettings(native.settings, linked.packages),
     },
     info: appInfo(shell, isGrouped ? group : null),
     ...(entitlements != null && { entitlements }),
@@ -848,7 +937,14 @@ export function iosProject(
   const spec: IosProject = {
     project: xcodeProject(
       project,
-      [app, ...extensions],
+      [
+        app,
+        ...(linked.packages.length > 0
+          ? [importsTarget(project, packages)]
+          : []),
+        ...linked.packages.map((item) => packageTarget(project, item)),
+        ...extensions,
+      ],
       [{ kind: "local", path: ios.directory }, ...swiftPackages(packages)],
       locales,
     ),
@@ -856,7 +952,7 @@ export function iosProject(
       [app, ...extensions].map((target) => [
         target.name,
         {
-          info: target.info,
+          info: target.info ?? {},
           ...(target.entitlements != null && {
             entitlements: target.entitlements,
           }),
@@ -899,17 +995,27 @@ export function generateIosProject(
   shell: Shell,
   ios: Host,
   project: string,
-): void {
+): Array<References> {
   const { linked } = shell;
   catalog(shell, project);
   const generated = path.join(project, "Generated");
-  const modules = path.join(generated, "Modules.swift");
-  const specs = swiftSpecs(linked);
-  const specDirectory = path.join(generated, "Specs");
-  rmSync(specDirectory, { recursive: true, force: true });
-  for (const spec of specs)
-    write(path.join(specDirectory, spec.name), spec.text);
-  write(modules, registration(specs, linked.units.modules));
+  rmSync(path.join(generated, "Packages"), { recursive: true, force: true });
+  if (linked.packages.length > 0)
+    write(
+      path.join(generated, IMPORTS, `${IMPORTS}.swift`),
+      `enum ${IMPORTS} {}\n`,
+    );
+  const all = linked.packages.map((item) => {
+    const directory = generatedFor(project, item);
+    const { files, references } = swiftModule(item);
+    for (const [name, text] of Object.entries(files))
+      write(path.join(directory, name), text);
+    return { ...references, file: path.join(directory, references.file) };
+  });
+  write(
+    path.join(generated, MODULES),
+    registration(linked.packages, linked.units.modules),
+  );
   write(
     path.join(generated, "PrivacyInfo.xcprivacy"),
     plist(privacyManifest(linked.ios.privacy)),
@@ -939,17 +1045,15 @@ export function generateIosProject(
       path.join(share, "ShareViewController.swift"),
       "import NativiumShareExtension\n\nfinal class ShareViewController: NativiumShareViewController {}\n",
     );
-  const spec = iosProject(shell, ios, project, {
-    modules,
-    specs: specs.length > 0 ? specDirectory : null,
-  });
-  writeProject(shell, project, spec);
+  writeProject(shell, project, iosProject(shell, ios, project));
+  return all;
 }
 
 function xcodebuild(
   shell: Shell,
   project: string,
   configuration: string,
+  references: Array<References>,
   args: Array<string>,
 ): void {
   const ios = host("ios");
@@ -969,6 +1073,7 @@ function xcodebuild(
       ...args,
     ],
     project,
+    (output) => explain(output, references),
   );
 }
 
@@ -1058,7 +1163,7 @@ async function buildIosApp(
     path.join(project, "Sources", "main.swift"),
     "import Nativium\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(NativiumAppDelegate.self))\n",
   );
-  generateIosProject(app, ios, project);
+  const references = generateIosProject(app, ios, project);
   stageLicenses(
     app.bundle,
     path.join(project, BUNDLE_FOLDER),
@@ -1070,7 +1175,7 @@ async function buildIosApp(
   const derived = path.join(project, "build");
   if (team != null && !simulator) {
     const archive = path.join(derived, `${app.product}.xcarchive`);
-    xcodebuild(app, project, "Release", [
+    xcodebuild(app, project, "Release", references, [
       "-destination",
       "generic/platform=iOS",
       "-archivePath",
@@ -1098,7 +1203,7 @@ async function buildIosApp(
     );
     return [path.join(out, "device", `${app.product}.ipa`)];
   }
-  xcodebuild(app, project, "Release", [
+  xcodebuild(app, project, "Release", references, [
     "-destination",
     simulator ? "generic/platform=iOS Simulator" : "generic/platform=iOS",
     ...(simulator
@@ -1179,12 +1284,15 @@ async function buildIosDevShell(shell: Shell, phone?: Phone): Promise<string> {
   await prepare(ios, shell);
   const project = path.join(shell.root, ".nativium", "dev-ios");
   await devEngine(path.join(project, "engine"));
-  generateIosProject(
+  const references = generateIosProject(
     shell,
     { ...ios, directory: debuggerPackage(ios.directory, project) },
     project,
   );
-  xcodebuild(shell, project, "Debug", [...devBuildSettings(phone), "build"]);
+  xcodebuild(shell, project, "Debug", references, [
+    ...devBuildSettings(phone),
+    "build",
+  ]);
   return path.join(
     project,
     "build",

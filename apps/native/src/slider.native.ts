@@ -18,4 +18,7 @@ export interface Slider {
   methods: { reset(): void };
 }
 
-export default defineView<Slider>("Slider");
+export default defineView<Slider>("Slider", {
+  ios: { swiftui: "SliderContent" },
+  android: { compose: "SliderContent" },
+});

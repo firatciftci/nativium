@@ -7,30 +7,13 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@east/camera": "workspace:*",
     "@nativium/core": "workspace:*",
-    "@nativium/ui": "workspace:*"
+    "@nativium/ui": "workspace:*",
+    "@west/camera": "workspace:*"
   },
   "devDependencies": {
     "@nativium/vite": "workspace:*",
     "nativium": "workspace:*"
-  },
-  "nativium": {
-    "ios": {
-      "purposes": {
-        "contacts": "NSContactsUsageDescription"
-      }
-    },
-    "android": {
-      "manifest": {
-        "permissions": [
-          "android.permission.VIBRATE",
-          "android.permission.READ_CONTACTS"
-        ]
-      },
-      "compose": true,
-      "dependencies": [
-        "androidx.compose.material3:material3:1.5.0"
-      ]
-    }
   }
 }

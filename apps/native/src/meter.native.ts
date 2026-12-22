@@ -18,5 +18,7 @@ export interface Meter {
 }
 
 export default defineView<Meter>("Meter", {
+  ios: { uikit: "MeterView" },
+  android: { view: "MeterView" },
   web: async () => import("./meter.web.ts"),
 });

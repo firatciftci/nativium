@@ -1,7 +1,5 @@
 package dev.nativium.example
 
-import dev.nativium.specs.LabSpec
-import dev.nativium.specs.ProbeSpec
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow

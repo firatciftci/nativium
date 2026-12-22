@@ -14,4 +14,8 @@ export interface Hasher {
   progress: Event<{ done: number }>;
 }
 
-export default defineModule<Hasher>("Hasher", { workers: true });
+export default defineModule<Hasher>("Hasher", {
+  ios: "HasherModule",
+  android: "HasherModule",
+  workers: true,
+});

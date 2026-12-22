@@ -17,6 +17,8 @@ export interface Canvas {
 }
 
 export default defineView<Canvas>("sn.canvas", {
+  ios: { uikit: "SnCanvasView" },
+  android: { view: "SnCanvasView" },
   web: async () => {
     throw new Error("sn.canvas exists only in native hosts");
   },

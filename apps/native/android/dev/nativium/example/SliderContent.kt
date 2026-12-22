@@ -10,11 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import dev.nativium.specs.LocalNativeStyle
-import dev.nativium.specs.SliderChange
-import dev.nativium.specs.SliderContentSpec
-import dev.nativium.specs.SliderEvents
-import dev.nativium.specs.SliderProps
+import dev.nativium.compose.LocalNativeStyle
 import kotlin.math.roundToInt
 
 object SliderContent : SliderContentSpec {

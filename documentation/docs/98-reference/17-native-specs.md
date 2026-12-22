@@ -166,7 +166,6 @@ final class Recorder: NativeObject, RecorderSpec {
 package com.example
 
 import dev.nativium.BlobRef
-import dev.nativium.specs.RecorderSpec
 
 class Recorder(name: String) : RecorderSpec() {
   override suspend fun stop(): BlobRef =
@@ -182,11 +181,10 @@ class Recorder(name: String) : RecorderSpec() {
 - If you never close an object, the garbage collector releases it. Free the resources the object holds in `deinit` in Swift and in `onRelease()` in Kotlin.
 - If an object holds a lot of memory, override `nativeSize` so that the garbage collector frees it sooner.
 - A module's methods can take and return objects, including inside arrays and records. JavaScript always gets the same object back, so `===` works.
+- A spec can use only the objects that its own package declares.
 
 ## Your own app delegate or activity
 
-If you write your own app delegate or activity, register your modules and views there before the first view appears.
+The generated app registers every module and view before its first screen appears, so your own app delegate or activity doesn't have to.
 
-On iOS, call `registerNativeModules(DeviceModule.self, SliderViewModule.self)`.
-
-On Android, call `registerNativeModules("Device" to { DeviceModule() }, "Slider" to { SliderViewModule() })`.
+If you replace the generated `main.swift`, call `registerAppModules()` before `UIApplicationMain`. If you replace the generated Android `Application` class, call `NativiumModules.register()` from the namespace of each package that has native code, as in `com.example.NativiumModules.register()`.

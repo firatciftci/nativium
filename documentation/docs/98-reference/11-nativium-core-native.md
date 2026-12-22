@@ -130,7 +130,7 @@ Defines a native view from the interface you pass as `Spec`. Call it in a `.nati
 ```ts
 export function defineView<Spec extends ViewSpec>(
   name: string,
-  options?: ViewOptions<Spec>,
+  options: ViewOptions<Spec>,
 ): NativeView<Spec>;
 ```
 
@@ -456,12 +456,14 @@ export type Latest<Item> = { readonly [LATEST]: Item };
 
 ### ModuleOptions
 
-Options for `defineModule`. Set `workers: true` to make the module available in Web Workers. `web` loads the module's web implementation.
+Options for `defineModule`. `ios` and `android` name the Swift and Kotlin classes that implement the module, and the build fails without them. Set `workers: true` to make the module available in Web Workers. `web` loads the module's web implementation.
 
 <!-- generated: native-ModuleOptions -->
 
 ```ts
 export type ModuleOptions<Spec> = {
+  ios: string;
+  android: string;
   permissions?: Record<string, string>;
   workers?: boolean;
   web?: () => Promise<{ default: WebModule<Spec> }>;
@@ -619,12 +621,14 @@ export type ViewMethods<Spec extends ViewSpec> = Spec extends {
 
 ### ViewOptions
 
-Options for `defineView`. `web` loads a module whose default export mounts the web implementation of the view and returns a [`MountedView`](#mountedview).
+Options for `defineView`. `ios` names a SwiftUI view (`swiftui`) or a `UIView` (`uikit`), and `android` names a Compose object (`compose`) or a `View` (`view`). The build fails without them. `web` loads a module whose default export mounts the web implementation of the view and returns a [`MountedView`](#mountedview).
 
 <!-- generated: native-ViewOptions -->
 
 ```ts
 export type ViewOptions<Spec extends ViewSpec> = {
+  ios: { uikit: string } | { swiftui: string };
+  android: { view: string } | { compose: string };
   web?: () => Promise<{
     default: (
       element: HTMLElement,

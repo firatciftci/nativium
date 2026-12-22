@@ -1,4 +1,4 @@
-import { defineModule } from "./module.ts";
+import { defineHostModule as defineModule } from "./module.ts";
 
 export interface PermissionsHost {
   openSettings(): Promise<void>;

@@ -4,12 +4,6 @@ import android.content.Context
 import android.view.View
 import dev.nativium.NativeFrameObserver
 import dev.nativium.NativePresentingView
-import dev.nativium.specs.DialogDetentChange
-import dev.nativium.specs.DialogRequest
-import dev.nativium.specs.NvDialogChanges
-import dev.nativium.specs.NvDialogEvents
-import dev.nativium.specs.NvDialogProps
-import dev.nativium.specs.NvDialogViewSpec
 
 class DialogView(context: Context, private val events: NvDialogEvents) : View(context), NvDialogViewSpec, NativeFrameObserver, NativePresentingView {
   private var presentation: Presentation? = null

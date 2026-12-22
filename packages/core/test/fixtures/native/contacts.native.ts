@@ -6,5 +6,7 @@ export interface Contacts {
 }
 
 export default defineModule<Contacts>("Contacts", {
+  ios: "ContactsModule",
+  android: "ContactsModule",
   permissions: { contacts: "Find friends who already use the app" },
 });

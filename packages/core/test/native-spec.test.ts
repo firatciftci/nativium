@@ -8,7 +8,13 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runInThisContext } from "node:vm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import type {
+  defineModule,
+  defineView,
+  ModuleOptions,
+  ViewOptions,
+} from "@nativium/core/native";
 import { descriptor, transformSpec } from "#native/generate-js";
 import { generateKotlin } from "#native/generate-kotlin";
 import { generateSwift } from "#native/generate-swift";
@@ -37,7 +43,7 @@ function parse(code: string): ReturnType<typeof parseSpec> {
 function view(body: string): ReturnType<typeof parseSpec> {
   return parseSpec(
     "inline.native.ts",
-    `import { defineView, type Bindable, type Event } from "@nativium/core/native";\nexport interface V { ${body} }\nexport default defineView<V>("V", { web: async () => import("./v.ts") });`,
+    `import { defineView, type Bindable, type Event } from "@nativium/core/native";\nexport interface V { ${body} }\nexport default defineView<V>("V", { ios: { uikit: "VView" }, android: { view: "VView" }, web: async () => import("./v.ts") });`,
   );
 }
 
@@ -48,6 +54,21 @@ function worker(body: string, options = ""): string {
 function spec(body: string): string {
   return `export interface A { ${body} }\nexport default defineModule<A>("A", {});`;
 }
+
+function camera(options: string): string {
+  return `import { defineModule } from "@nativium/core/native";\nexport interface Camera { open(): void }\nexport default defineModule<Camera>("Camera", { ${options} });`;
+}
+
+const moduleWith = (options: string) => () =>
+  parse(
+    `export interface A { go(): void }\nexport default defineModule<A>("A", { ${options} });`,
+  );
+
+const viewWith = (options: string) => () =>
+  parseSpec(
+    "inline.native.ts",
+    `import { defineView } from "@nativium/core/native";\nexport interface V { props: { on: boolean } }\nexport default defineView<V>("V", { ${options} });`,
+  );
 
 describe("the generators", () => {
   for (const name of [
@@ -126,17 +147,18 @@ describe("the generators", () => {
       golden$("gauge.swift"),
     );
     await expect(
-      generateSwift(spec, name, { kind: "swiftui", type: "GaugeContent" }),
+      generateSwift(
+        { ...spec, ios: { kind: "swiftui", type: "GaugeContent" } },
+        name,
+      ),
     ).toMatchFileSnapshot(golden$("gauge.swiftui.swift"));
     await expect(generateKotlin(spec, name)).toMatchFileSnapshot(
       golden$("gauge.kt"),
     );
     await expect(
       generateKotlin(
-        spec,
+        { ...spec, android: { kind: "compose", type: "GaugeContent" } },
         name,
-        {},
-        { kind: "compose", type: "GaugeContent", isObject: true },
       ),
     ).toMatchFileSnapshot(golden$("gauge.compose.kt"));
     await expect(transformSpec(code, spec, "native")).toMatchFileSnapshot(
@@ -145,6 +167,117 @@ describe("the generators", () => {
     await expect(transformSpec(code, spec, "web")).toMatchFileSnapshot(
       golden$("gauge.web.js"),
     );
+  });
+
+  it("names a module after its package and its implementations after the spec", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "nativium-spec-"));
+    const file = path.join(root, "src", "camera.native.ts");
+    const named = 'ios: "CameraModule", android: "Cameras.Front"';
+    try {
+      const unnamed = parseSpec(file, camera(named));
+      expect([unnamed?.name, unnamed?.package]).toEqual(["app/Camera", "app"]);
+      writeFileSync(path.join(root, "package.json"), '{ "private": true }');
+      expect(parseSpec(file, camera(named))?.name).toBe("app/Camera");
+      writeFileSync(
+        path.join(root, "package.json"),
+        '{ "name": "@acme/camera" }',
+      );
+      const spec = parseSpec(file, camera(named));
+      if (spec == null) throw new Error("no spec");
+      expect(spec).toMatchObject({
+        name: "@acme/camera/Camera",
+        type: "Camera",
+        package: "@acme/camera",
+        ios: { kind: "module", type: "CameraModule" },
+        android: { kind: "module", type: "Cameras.Front" },
+      });
+      expect(generateSwift(spec, "camera.native.ts")).toContain(
+        'extension CameraSpec {\n  static var nativeName: String { "@acme/camera/Camera" }',
+      );
+      expect(generateKotlin(spec, "camera.native.ts", "com.acme")).toContain(
+        "\npackage com.acme\n",
+      );
+      expect(transformSpec(camera(named), spec, "native")).toContain(
+        'defineModule<Camera>("@acme/camera/Camera", {',
+      );
+      expect(parseSpec(file, camera(""))).toMatchObject({
+        ios: null,
+        android: null,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("requires an implementation for each platform in the types", () => {
+    type Both = { ios: string; android: string };
+    expectTypeOf<Both>().toExtend<ModuleOptions<object>>();
+    expectTypeOf<Omit<Both, "ios">>().not.toExtend<ModuleOptions<object>>();
+    expectTypeOf<Omit<Both, "android">>().not.toExtend<ModuleOptions<object>>();
+    type Views = { ios: { uikit: string }; android: { view: string } };
+    type Options = ViewOptions<{ props: object }>;
+    expectTypeOf<Views>().toExtend<Options>();
+    expectTypeOf<Omit<Views, "ios">>().not.toExtend<Options>();
+    expectTypeOf<Omit<Views, "android">>().not.toExtend<Options>();
+    expectTypeOf<Parameters<typeof defineModule<object>>[1]>().toEqualTypeOf<
+      ModuleOptions<object>
+    >();
+    expectTypeOf<
+      Parameters<typeof defineView<{ props: object }>>[1]
+    >().toEqualTypeOf<Options>();
+  });
+
+  it("rejects an implementation it can't name", () => {
+    expect(moduleWith('ios: { uikit: "AView" }')).toThrow(
+      /^inline\.native\.ts:3:\d+: a module's ios is the name of its class, such as ios: "CameraModule"$/,
+    );
+    expect(moduleWith("android: AModule")).toThrow(
+      /android must name the implementation in a string literal/,
+    );
+    expect(moduleWith('android: "a.b-c"')).toThrow(
+      /"a\.b-c" can't name a Kotlin type; write the type's name alone, without the namespace/,
+    );
+    expect(viewWith('ios: "VView"')).toThrow(
+      /a view's ios says what kind of view it names: \{ uikit: "Name" \} for a UIView, or \{ swiftui: "Name" \} for a SwiftUI view/,
+    );
+    expect(viewWith('android: { uikit: "VView" }')).toThrow(
+      /a view's android says what kind of view it names: \{ view: "Name" \} for an Android View, or \{ compose: "Name" \} for a Compose object/,
+    );
+    expect(
+      viewWith(
+        'ios: { swiftui: "VContent" }, android: { compose: "V.Content" }',
+      )(),
+    ).toMatchObject({
+      ios: { kind: "swiftui", type: "VContent" },
+      android: { kind: "compose", type: "V.Content" },
+    });
+  });
+
+  it("rejects a native class from another package", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "nativium-spec-"));
+    const write = (name: string, code: string): string => {
+      const file = path.join(root, name, "track.native.ts");
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(
+        path.join(root, name, "package.json"),
+        JSON.stringify({ name }),
+      );
+      writeFileSync(file, code);
+      return file;
+    };
+    try {
+      write(
+        "library",
+        `import { defineModule, NativeObject } from "@nativium/core/native";\nexport declare class Track extends NativeObject { play(): void }\nexport interface Library { first(): Track }\nexport default defineModule<Library>("Library", {});`,
+      );
+      const code = `import { defineModule } from "@nativium/core/native";\nimport type { Track } from "../library/track.native.ts";\nexport interface Player { queue(track: Track): void }\nexport default defineModule<Player>("Player", {});`;
+      const file = write("player", code);
+      expect(() => parseSpec(file, code)).toThrow(
+        "Track belongs to library, and packages can't share a native class; declare the class in this package, or pass an id or a record instead",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("rejects a requirement that the spec doesn't declare or that runs synchronously", () => {

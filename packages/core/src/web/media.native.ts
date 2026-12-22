@@ -164,6 +164,8 @@ export interface Media {
 }
 
 export default defineView<Media>("sn.media", {
+  ios: { uikit: "SnMediaView" },
+  android: { view: "SnMediaView" },
   web: async () => {
     throw new Error("sn.media exists only in native hosts");
   },

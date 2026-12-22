@@ -4,13 +4,15 @@ import type {
   OwnedSlot,
   Param,
   PropertyMember,
+  Reference,
   Spec,
   SpecType,
 } from "./spec.ts";
 import { isDeferred, isDirect, objectOf } from "./generate-js.ts";
-import { allSlots, pascal } from "./spec.ts";
+import { allSlots, declared, named, pascal } from "./spec.ts";
 
-export const KOTLIN_PACKAGE = "dev.nativium.specs";
+const KOTLIN_PACKAGE = "dev.nativium.specs";
+export const COMPOSE_PACKAGE = "dev.nativium.compose";
 
 const RESERVED = new Set(
   "as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while".split(
@@ -20,6 +22,13 @@ const RESERVED = new Set(
 
 function name(text: string): string {
   return RESERVED.has(text) ? `\`${text}\`` : text;
+}
+
+export function kotlinName(path: string): string {
+  return path
+    .split(".")
+    .map((part) => name(part))
+    .join(".");
 }
 
 function comment(doc: string, indent = ""): string {
@@ -413,7 +422,7 @@ function thunk(
   returns: string,
   body: string,
 ): string {
-  return `  @Keep\n  protected fun __sn${index}(${params.join(", ")})${returns} {\n${body}\n  }`;
+  return `  protected fun __sn${index}(${params.join(", ")})${returns} {\n${body}\n  }`;
 }
 
 function functionThunk(
@@ -460,7 +469,6 @@ function functionThunk(
 function slotThunk(
   { slot, owner }: OwnedSlot,
   index: number,
-  implementers: Record<string, string>,
 ): { thunk: string | null; signature: string } {
   const target = owner == null ? "" : `nativeRequire<${owner.name}Spec>(o).`;
   const self = owner == null ? [] : ["o: Double"];
@@ -474,7 +482,7 @@ function slotThunk(
         false,
       );
       const head = lines.map((line) => `    ${line}\n`).join("");
-      const type = implementers[slot.owner.name] ?? slot.owner.name;
+      const type = slot.owner.name;
       return {
         signature: `(${descriptors.join("")})D`,
         thunk: thunk(
@@ -652,33 +660,28 @@ function declarations(
   };
 }
 
-export type KotlinView = {
-  kind: "view" | "compose";
-  type: string;
-  isObject: boolean;
-};
-
+const RUNTIME_IMPORTS =
+  "import dev.nativium.BlobRef\nimport dev.nativium.DOMException\nimport dev.nativium.JSFunction\nimport dev.nativium.JSONValue\nimport dev.nativium.NativeModule\nimport dev.nativium.NativeNode\nimport dev.nativium.NativeObject\nimport dev.nativium.NativeReader\nimport dev.nativium.NativeRecord\nimport dev.nativium.NativeResult\nimport dev.nativium.NativeSurface\nimport dev.nativium.NativeViewInstance\nimport dev.nativium.NativeWriter\nimport dev.nativium.nativeEnum\nimport kotlinx.coroutines.flow.Flow";
 const VIEW_IMPORTS =
   "import android.content.Context\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext";
 const COMPOSE_IMPORTS =
-  "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.getValue\nimport androidx.compose.runtime.mutableStateOf\nimport androidx.compose.runtime.setValue\nimport androidx.compose.ui.platform.AbstractComposeView\nimport androidx.compose.ui.platform.ViewCompositionStrategy\nimport dev.nativium.NativeSizing\nimport dev.nativium.NativeStyle\nimport dev.nativium.NativeStyled";
+  "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.getValue\nimport androidx.compose.runtime.mutableStateOf\nimport androidx.compose.runtime.setValue\nimport androidx.compose.ui.platform.AbstractComposeView\nimport androidx.compose.ui.platform.ViewCompositionStrategy\nimport dev.nativium.NativeSizing\nimport dev.nativium.NativeStyle\nimport dev.nativium.NativeStyled\nimport dev.nativium.compose.NativeCompose\nimport dev.nativium.compose.ProvideNativeStyle";
 
-function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
-  const { view } = spec;
-  if (view == null) return [];
-  const type = pascal(spec.name);
-  const implementer = chosen ?? {
-    kind: "view",
-    type: `${type}View`,
-    isObject: false,
-  };
+function implementationName(
+  type: string,
+  namespace: string | undefined,
+): string {
+  return namespace == null ? type : kotlinName(`${namespace}.${type}`);
+}
+
+function viewParts(spec: Spec, namespace: string | undefined): Array<string> {
+  const { view, type, android: implementer } = spec;
+  if (view == null || implementer == null) return [];
+  const implementation = implementationName(implementer.type, namespace);
   const props = `${type}Props`;
   const size = `${type}Size`;
   const instance = view.instance;
   const isCompose = implementer.kind === "compose";
-  const content = implementer.isObject
-    ? implementer.type
-    : `${implementer.type}()`;
   const missing = JSON.stringify(`the ${spec.name} view isn't mounted`);
   const flags = view.props.map(
     (prop, index) =>
@@ -719,13 +722,13 @@ function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
       : call;
     return `  override ${methodSignature(method, [])} = ${body}`;
   });
-  const viewType = isCompose ? `${type}Compose` : implementer.type;
+  const viewType = isCompose ? `${type}Compose` : implementation;
   const apply = isCompose
     ? "      current.props = props"
     : `      current.update(props, ${type}Changes(changed))`;
   const create = isCompose
     ? `pool.removeLastOrNull()?.takeIf { it.context === nativeContext() }?.also {\n        it.events = events\n        it.props = props\n      } ?: ${type}Compose(nativeContext(), content, events, props)`
-    : `${implementer.type}(nativeContext(), events).also { it.update(props, ${type}Changes.All) }`;
+    : `${implementation}(nativeContext(), events).also { it.update(props, ${type}Changes.All) }`;
   const out = [
     `@JvmInline\nvalue class ${type}Changes(val bits: Int) {\n${flags.join("\n")}\n\n  companion object {\n    val All = ${type}Changes(${2 ** view.props.length - 1})\n  }\n}`,
     `class ${type}Events internal constructor(internal val instance: ${instance}) {\n${[...events, "  fun invalidateSize() = instance.invalidateSize()"].join("\n\n")}\n}`,
@@ -741,22 +744,21 @@ function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
     );
   out.push(
     `class ${type}ViewModule : ${type}Spec()`,
-    `class ${instance}(private val node: Int, @Suppress("UNUSED_PARAMETER") props: ${props}) : ${instance}Spec(), NativeViewInstance {\n  private val events = ${type}Events(this)\n${isCompose ? `  private val content: ${type}ContentSpec = ${content}\n` : ""}  private var view: ${viewType}? = null\n\n  override fun update(changed: Int, props: ${props}) {\n    val current = view\n    if (current != null) {\n${apply}\n    } else {\n      val created = ${create}\n      view = created\n      nativeEmbed(created, node) { invalidateSize() }\n    }\n  }\n\n  override fun close() {\n${isCompose ? "" : "    view?.close()\n"}    nativeEmbed(null, node) {}\n${isCompose ? "    view?.let { if (pool.size < 8) pool.add(it) }\n" : ""}    view = null\n  }\n\n  internal fun invalidateSize() {\n    emitResize(measured())\n  }\n\n  private fun measured(): ${size} {\n    val current = view ?: return ${size}(0.0, 0.0)\n    val (width, height) = nativeMeasure(current)\n    return ${size}(width, height)\n  }\n\n  private fun mounted(): ${viewType} = view ?: throw DOMException.invalidState(${missing})${forwarded.length > 0 ? `\n\n${forwarded.join("\n\n")}` : ""}${isCompose ? `\n\n  private companion object {\n    val pool = ArrayList<${type}Compose>()\n  }` : ""}\n}`,
+    `class ${instance}(private val node: Int, @Suppress("UNUSED_PARAMETER") props: ${props}) : ${instance}Spec(), NativeViewInstance {\n  private val events = ${type}Events(this)\n${isCompose ? `  private val content: ${type}ContentSpec = ${implementation}\n` : ""}  private var view: ${viewType}? = null\n\n  override fun update(changed: Int, props: ${props}) {\n    val current = view\n    if (current != null) {\n${apply}\n    } else {\n      val created = ${create}\n      view = created\n      nativeEmbed(created, node) { invalidateSize() }\n    }\n  }\n\n  override fun close() {\n${isCompose ? "" : "    view?.close()\n"}    nativeEmbed(null, node) {}\n${isCompose ? "    view?.let { if (pool.size < 8) pool.add(it) }\n" : ""}    view = null\n  }\n\n  internal fun invalidateSize() {\n    emitResize(measured())\n  }\n\n  private fun measured(): ${size} {\n    val current = view ?: return ${size}(0.0, 0.0)\n    val (width, height) = nativeMeasure(current)\n    return ${size}(width, height)\n  }\n\n  private fun mounted(): ${viewType} = view ?: throw DOMException.invalidState(${missing})${forwarded.length > 0 ? `\n\n${forwarded.join("\n\n")}` : ""}${isCompose ? `\n\n  private companion object {\n    val pool = ArrayList<${type}Compose>()\n  }` : ""}\n}`,
   );
   return out;
 }
 
 export function generateComposeSupport(): string {
-  return `// Generated by Nativium. Edits are overwritten.\npackage ${KOTLIN_PACKAGE}\n\nimport android.animation.ValueAnimator\nimport android.content.Context\nimport android.content.ContextWrapper\nimport android.content.res.Configuration\nimport android.os.Handler\nimport android.os.Looper\nimport android.view.Choreographer\nimport androidx.compose.runtime.BroadcastFrameClock\nimport androidx.compose.runtime.Composable\nimport androidx.compose.runtime.CompositionLocalProvider\nimport androidx.compose.runtime.Recomposer\nimport androidx.compose.runtime.remember\nimport androidx.compose.runtime.snapshots.Snapshot\nimport androidx.compose.runtime.staticCompositionLocalOf\nimport androidx.compose.ui.MotionDurationScale\nimport androidx.compose.ui.platform.AbstractComposeView\nimport androidx.compose.ui.platform.LocalConfiguration\nimport androidx.compose.ui.platform.LocalDensity\nimport androidx.compose.ui.unit.Density\nimport androidx.lifecycle.Lifecycle\nimport androidx.lifecycle.LifecycleEventObserver\nimport androidx.lifecycle.LifecycleOwner\nimport dev.nativium.NativeStyle\nimport java.util.WeakHashMap\nimport kotlin.coroutines.CoroutineContext\nimport kotlinx.coroutines.CoroutineDispatcher\nimport kotlinx.coroutines.CoroutineScope\nimport kotlinx.coroutines.CoroutineStart\nimport kotlinx.coroutines.launch\n\nval LocalNativeStyle = staticCompositionLocalOf { NativeStyle() }\n\n@Composable\ninternal fun ProvideNativeStyle(style: NativeStyle, content: @Composable () -> Unit) {\n  val configuration = LocalConfiguration.current\n  val density = LocalDensity.current.density\n  val night = if (style.isDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO\n  val themed = remember(configuration, night) {\n    Configuration(configuration).apply { uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night }\n  }\n  val scaled = remember(density, style.fontScale) { Density(density, style.fontScale) }\n  CompositionLocalProvider(\n    LocalConfiguration provides themed,\n    LocalDensity provides scaled,\n    LocalNativeStyle provides style,\n    content = content,\n  )\n}\n\ninternal class NativeCompose private constructor(lifecycle: Lifecycle) :\n  CoroutineDispatcher(), LifecycleEventObserver, Choreographer.FrameCallback {\n  private val main = Handler(Looper.getMainLooper())\n  private val tasks = ArrayDeque<Runnable>()\n  private val clock = BroadcastFrameClock { main.post(::schedule) }\n  private val motion = object : MotionDurationScale {\n    override val scaleFactor: Float get() = ValueAnimator.getDurationScale()\n  }\n  private var isStarted = false\n  private var isScheduled = false\n  private var time = 0L\n  val recomposer = Recomposer(this + motion)\n\n  init {\n    CoroutineScope(this + clock + motion).launch(start = CoroutineStart.UNDISPATCHED) {\n      recomposer.runRecomposeAndApplyChanges()\n    }\n    lifecycle.addObserver(this)\n  }\n\n  override fun dispatch(context: CoroutineContext, block: Runnable) {\n    val isFirst = synchronized(tasks) {\n      tasks.addLast(block)\n      tasks.size == 1\n    }\n    if (isFirst) main.post(::drain)\n  }\n\n  override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {\n    when (event) {\n      Lifecycle.Event.ON_START -> {\n        isStarted = true\n        schedule()\n      }\n      Lifecycle.Event.ON_STOP -> isStarted = false\n      Lifecycle.Event.ON_DESTROY -> {\n        hosts.remove(source.lifecycle)\n        recomposer.cancel()\n      }\n      else -> Unit\n    }\n  }\n\n  override fun doFrame(frameTimeNanos: Long) {\n    isScheduled = false\n    frame(frameTimeNanos)\n  }\n\n  fun measure(view: AbstractComposeView, widthMeasureSpec: Int, heightMeasureSpec: Int) {\n    Snapshot.sendApplyNotifications()\n    drain()\n    if (clock.hasAwaiters) frame(System.nanoTime())\n    (view.getChildAt(0) ?: view).requestLayout()\n    view.measure(widthMeasureSpec, heightMeasureSpec)\n  }\n\n  private fun schedule() {\n    if (isScheduled || !isStarted || !clock.hasAwaiters) return\n    isScheduled = true\n    Choreographer.getInstance().postFrameCallback(this)\n  }\n\n  private fun frame(timeNanos: Long) {\n    time = maxOf(time, timeNanos)\n    clock.sendFrame(time)\n    drain()\n  }\n\n  private fun drain() {\n    while (true) (synchronized(tasks) { tasks.removeFirstOrNull() } ?: return).run()\n  }\n\n  companion object {\n    private val hosts = WeakHashMap<Lifecycle, NativeCompose>()\n\n    fun of(context: Context): NativeCompose {\n      val owner = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.firstNotNullOf { it as? LifecycleOwner }\n      return hosts.getOrPut(owner.lifecycle) { NativeCompose(owner.lifecycle) }\n    }\n  }\n}\n`;
+  return `// Generated by Nativium. Edits are overwritten.\npackage ${COMPOSE_PACKAGE}\n\nimport android.animation.ValueAnimator\nimport android.content.Context\nimport android.content.ContextWrapper\nimport android.content.res.Configuration\nimport android.os.Handler\nimport android.os.Looper\nimport android.view.Choreographer\nimport androidx.compose.runtime.BroadcastFrameClock\nimport androidx.compose.runtime.Composable\nimport androidx.compose.runtime.CompositionLocalProvider\nimport androidx.compose.runtime.Recomposer\nimport androidx.compose.runtime.remember\nimport androidx.compose.runtime.snapshots.Snapshot\nimport androidx.compose.runtime.staticCompositionLocalOf\nimport androidx.compose.ui.MotionDurationScale\nimport androidx.compose.ui.platform.AbstractComposeView\nimport androidx.compose.ui.platform.LocalConfiguration\nimport androidx.compose.ui.platform.LocalDensity\nimport androidx.compose.ui.unit.Density\nimport androidx.lifecycle.Lifecycle\nimport androidx.lifecycle.LifecycleEventObserver\nimport androidx.lifecycle.LifecycleOwner\nimport dev.nativium.NativeStyle\nimport java.util.WeakHashMap\nimport kotlin.coroutines.CoroutineContext\nimport kotlinx.coroutines.CoroutineDispatcher\nimport kotlinx.coroutines.CoroutineScope\nimport kotlinx.coroutines.CoroutineStart\nimport kotlinx.coroutines.launch\n\nval LocalNativeStyle = staticCompositionLocalOf { NativeStyle() }\n\n@Composable\nfun ProvideNativeStyle(style: NativeStyle, content: @Composable () -> Unit) {\n  val configuration = LocalConfiguration.current\n  val density = LocalDensity.current.density\n  val night = if (style.isDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO\n  val themed = remember(configuration, night) {\n    Configuration(configuration).apply { uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night }\n  }\n  val scaled = remember(density, style.fontScale) { Density(density, style.fontScale) }\n  CompositionLocalProvider(\n    LocalConfiguration provides themed,\n    LocalDensity provides scaled,\n    LocalNativeStyle provides style,\n    content = content,\n  )\n}\n\nclass NativeCompose private constructor(lifecycle: Lifecycle) :\n  CoroutineDispatcher(), LifecycleEventObserver, Choreographer.FrameCallback {\n  private val main = Handler(Looper.getMainLooper())\n  private val tasks = ArrayDeque<Runnable>()\n  private val clock = BroadcastFrameClock { main.post(::schedule) }\n  private val motion = object : MotionDurationScale {\n    override val scaleFactor: Float get() = ValueAnimator.getDurationScale()\n  }\n  private var isStarted = false\n  private var isScheduled = false\n  private var time = 0L\n  val recomposer = Recomposer(this + motion)\n\n  init {\n    CoroutineScope(this + clock + motion).launch(start = CoroutineStart.UNDISPATCHED) {\n      recomposer.runRecomposeAndApplyChanges()\n    }\n    lifecycle.addObserver(this)\n  }\n\n  override fun dispatch(context: CoroutineContext, block: Runnable) {\n    val isFirst = synchronized(tasks) {\n      tasks.addLast(block)\n      tasks.size == 1\n    }\n    if (isFirst) main.post(::drain)\n  }\n\n  override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {\n    when (event) {\n      Lifecycle.Event.ON_START -> {\n        isStarted = true\n        schedule()\n      }\n      Lifecycle.Event.ON_STOP -> isStarted = false\n      Lifecycle.Event.ON_DESTROY -> {\n        hosts.remove(source.lifecycle)\n        recomposer.cancel()\n      }\n      else -> Unit\n    }\n  }\n\n  override fun doFrame(frameTimeNanos: Long) {\n    isScheduled = false\n    frame(frameTimeNanos)\n  }\n\n  fun measure(view: AbstractComposeView, widthMeasureSpec: Int, heightMeasureSpec: Int) {\n    Snapshot.sendApplyNotifications()\n    drain()\n    if (clock.hasAwaiters) frame(System.nanoTime())\n    (view.getChildAt(0) ?: view).requestLayout()\n    view.measure(widthMeasureSpec, heightMeasureSpec)\n  }\n\n  private fun schedule() {\n    if (isScheduled || !isStarted || !clock.hasAwaiters) return\n    isScheduled = true\n    Choreographer.getInstance().postFrameCallback(this)\n  }\n\n  private fun frame(timeNanos: Long) {\n    time = maxOf(time, timeNanos)\n    clock.sendFrame(time)\n    drain()\n  }\n\n  private fun drain() {\n    while (true) (synchronized(tasks) { tasks.removeFirstOrNull() } ?: return).run()\n  }\n\n  companion object {\n    private val hosts = WeakHashMap<Lifecycle, NativeCompose>()\n\n    fun of(context: Context): NativeCompose {\n      val owner = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.firstNotNullOf { it as? LifecycleOwner }\n      return hosts.getOrPut(owner.lifecycle) { NativeCompose(owner.lifecycle) }\n    }\n  }\n}\n`;
 }
 
 export function generateKotlin(
   spec: Spec,
   source: string,
-  implementers: Record<string, string> = {},
-  implementer?: KotlinView,
+  namespace?: string,
 ): string {
-  const type = pascal(spec.name);
+  const { type } = spec;
   const slots = allSlots(spec).map((slot, index) => ({ slot, index }));
   const module = declarations(
     type,
@@ -767,7 +769,7 @@ export function generateKotlin(
   const thunks: Array<string> = [];
   const observed: Array<string> = [];
   for (const { slot, index } of slots) {
-    const { signature, thunk: code } = slotThunk(slot, index, implementers);
+    const { signature, thunk: code } = slotThunk(slot, index);
     signatures.push(JSON.stringify(signature));
     if (code != null) thunks.push(code);
     if (slot.slot.kind !== "event" && slot.slot.kind !== "observe") continue;
@@ -789,11 +791,11 @@ export function generateKotlin(
     );
   body.push(...thunks);
   const parts = [
-    `// Generated from ${source} by Nativium. Edits are overwritten.\npackage ${KOTLIN_PACKAGE}`,
+    `// Generated from ${source} by Nativium. Edits are overwritten.\npackage ${kotlinName(namespace ?? KOTLIN_PACKAGE)}`,
     [
-      "import androidx.annotation.Keep\nimport dev.nativium.BlobRef\nimport dev.nativium.DOMException\nimport dev.nativium.JSFunction\nimport dev.nativium.JSONValue\nimport dev.nativium.NativeModule\nimport dev.nativium.NativeNode\nimport dev.nativium.NativeObject\nimport dev.nativium.NativeReader\nimport dev.nativium.NativeRecord\nimport dev.nativium.NativeResult\nimport dev.nativium.NativeSurface\nimport dev.nativium.NativeViewInstance\nimport dev.nativium.NativeWriter\nimport dev.nativium.nativeEnum\nimport kotlinx.coroutines.flow.Flow",
+      RUNTIME_IMPORTS,
       ...(spec.view == null ? [] : [VIEW_IMPORTS]),
-      ...(implementer?.kind === "compose" ? [COMPOSE_IMPORTS] : []),
+      ...(spec.android?.kind === "compose" ? [COMPOSE_IMPORTS] : []),
     ].join("\n"),
     ...types(spec),
   ];
@@ -812,6 +814,60 @@ export function generateKotlin(
       `${comment(owner.doc)}abstract class ${owner.name}Spec : NativeObject() {\n${[`  final override val nativeModuleName: String = ${JSON.stringify(spec.name)}`, ...declared.body].join("\n\n")}\n}`,
     );
   }
-  parts.push(...viewParts(spec, implementer));
+  parts.push(...viewParts(spec, namespace));
   return `${parts.join("\n\n")}\n`;
+}
+
+export function kotlinHeader(namespace: string): string {
+  return `@file:Suppress("unused")\n\npackage ${kotlinName(namespace)}\n\n${RUNTIME_IMPORTS}\nimport dev.nativium.registerNativeModules`;
+}
+
+export function kotlinReferences(
+  spec: Spec,
+  index: number,
+  namespace: string,
+): { checks: Array<Reference>; create: string } {
+  const { type, android } = spec;
+  if (android == null) return { checks: [], create: "" };
+  const subject = named(spec, android, "Android");
+  const implementation = implementationName(android.type, namespace);
+  const checks: Array<Reference> = [];
+  if (android.kind === "module")
+    checks.push({
+      subject,
+      rule: `a class that extends ${type}Spec() and takes no arguments`,
+      code: `private fun module${index}(): ${type}Spec = ${implementation}()`,
+    });
+  else if (android.kind === "compose")
+    checks.push({
+      subject,
+      rule: `an object that implements ${type}ContentSpec`,
+      code: `private fun content${index}(): ${type}ContentSpec = ${implementation}`,
+    });
+  else
+    for (const [name, result] of [
+      ["view", "android.view.View"],
+      ["spec", `${type}ViewSpec`],
+    ] as const)
+      checks.push({
+        subject,
+        rule: `a View subclass that implements ${type}ViewSpec and takes (context: Context, events: ${type}Events)`,
+        code: `private fun ${name}${index}(context: android.content.Context, events: ${type}Events): ${result} = ${implementation}(context, events)`,
+      });
+  for (const [each, owner] of spec.classes.entries()) {
+    if (owner.isView === true) continue;
+    const params = owner.constructor
+      .map((param) => `${name(param.name)}: ${kotlinType(param.type)}`)
+      .join(", ");
+    checks.push({
+      subject: declared(owner, "Android"),
+      rule: `a class that extends ${owner.name}Spec() and takes ${params === "" ? "no arguments" : `(${params})`}`,
+      code: `private fun class${index}x${each}(${params}): ${owner.name}Spec = ${owner.name}(${owner.constructor.map((param) => name(param.name)).join(", ")})`,
+    });
+  }
+  return {
+    checks,
+    create:
+      android.kind === "module" ? `module${index}()` : `${type}ViewModule()`,
+  };
 }

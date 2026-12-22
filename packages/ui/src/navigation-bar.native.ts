@@ -25,4 +25,7 @@ export interface NvNavigationBar {
   events: { item: Event<BarItemTap>; back: Event<void> };
 }
 
-export default defineView<NvNavigationBar>("NvNavigationBar");
+export default defineView<NvNavigationBar>("NvNavigationBar", {
+  ios: { uikit: "NavigationBarView" },
+  android: { view: "NavigationBarView" },
+});

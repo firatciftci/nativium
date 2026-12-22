@@ -1,40 +1,80 @@
 import type { Capabilities } from "@nativium/core/internal/build";
 import type {
+  AndroidConfig,
   AppConfig,
-  KotlinView,
+  IosConfig,
+  Reference,
   Spec,
-  SwiftView,
 } from "@nativium/core/internal/specs";
 import {
+  COMPOSE_PACKAGE,
   FAMILIES,
   generateKotlin,
   generateSwift,
-  KOTLIN_PACKAGE,
+  kotlinHeader,
+  kotlinReferences,
+  packageOf,
   parseSpec,
   pascal,
+  swiftReferences,
+  versionProblem,
 } from "@nativium/core/internal/specs";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Merged, Source } from "./config.ts";
-import { mergeConfig, nativeConfig } from "./config.ts";
+import {
+  checkResources,
+  mergeConfig,
+  nativeConfig,
+  resourcesOf,
+} from "./config.ts";
 
-type Implementers = { ios: string | null; android: string | null };
+export type LinkedSpec = { spec: Spec; file: string; isUsed: boolean };
 
-export type LinkedSpec = Implementers & {
-  spec: Spec;
-  file: string;
-  classes: Record<string, Implementers>;
-  views: { ios: SwiftView | null; android: KotlinView | null };
+export type LinkedPackage = {
+  name: string;
+  directory: string;
+  module: string;
+  namespace: string;
+  specs: Array<LinkedSpec>;
+  ios: Required<Pick<IosConfig, "packages" | "settings">>;
+  android: Required<
+    Pick<AndroidConfig, "dependencies" | "plugins" | "resources">
+  >;
 };
 
 export type Linked = Merged & {
   families: Array<string>;
-  specs: Array<LinkedSpec>;
+  packages: Array<LinkedPackage>;
   files: Array<string>;
-  excluded: Array<string>;
+};
+
+export type References = { file: string; problems: Map<number, string> };
+
+export type ModuleSources = {
+  files: Record<string, string>;
+  references: References;
 };
 
 const SKIPPED = new Set(["node_modules", "dist", "build", "test", "tests"]);
+const NAMESPACE = /^[a-z_]\w*(?:\.[a-z_]\w*)+$/i;
+const RESERVED = new Set([
+  "dev.nativium",
+  "dev.nativium.app",
+  "dev.nativium.devapp",
+  "dev.nativium.generated",
+  "dev.nativium.specs",
+  COMPOSE_PACKAGE,
+]);
+const JAVA_KEYWORDS = new Set(
+  "_ abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for goto if implements import instanceof int interface long native new null package private protected public return short static strictfp super switch synchronized this throw throws transient true try void volatile while".split(
+    " ",
+  ),
+);
+const IOS_SOURCE =
+  /(?:\.(?:swift|mm?|[chs]|cc|cpp|cxx|hh|hpp|modulemap|md|txt)|\/\.[^/]+)$/i;
 
 function specFiles(directory: string): Array<string> {
   if (!existsSync(directory)) return [];
@@ -49,167 +89,151 @@ function specFiles(directory: string): Array<string> {
   return out;
 }
 
-function implementer(
-  files: Array<string>,
-  extension: string,
-  pattern: (type: string) => RegExp,
-  type: string,
-): string | null {
-  const found: Array<string> = [];
-  for (const file of files) {
-    if (!file.endsWith(extension)) continue;
-    const text = readFileSync(file, "utf8");
-    const match = pattern(type).exec(text);
-    if (match == null) continue;
-    const owner = /^package\s+([\w.]+)/m.exec(text)?.[1];
-    found.push(owner == null ? (match[1] ?? "") : `${owner}.${match[1] ?? ""}`);
+function filesIn(directory: string): Array<string> {
+  const out: Array<string> = [];
+  const entries = readdirSync(directory).toSorted((a, b) => a.localeCompare(b));
+  for (const entry of entries) {
+    const file = path.join(directory, entry);
+    if (statSync(file).isDirectory()) out.push(...filesIn(file));
+    else out.push(file);
   }
-  if (found.length > 1)
-    throw new Error(`${found.join(" and ")} both implement ${type}; keep one`);
-  return found[0] ?? null;
+  return out;
 }
 
-const SWIFT_CLASS = (type: string): RegExp =>
-  new RegExp(String.raw`class\s+(\w+)\s*:[^{]*\b${type}\b`);
-const KOTLIN_CLASS = (type: string): RegExp =>
-  new RegExp(String.raw`class\s+(\w+)[^:{]*:\s*${type}\s*\(\s*\)`);
-const SWIFT_OBJECT = (name: string): RegExp =>
-  new RegExp(String.raw`class\s+(${name})\s*:[^{]*\b${name}Spec\b`);
-const KOTLIN_OBJECT = (name: string): RegExp =>
-  new RegExp(String.raw`class\s+(${name})\b[^{]*:\s*${name}Spec\s*\(\s*\)`);
-
-function viewImplementers(
-  type: string,
-  swift: Array<string>,
-  kotlin: Array<string>,
-): LinkedSpec["views"] {
-  const uikit = implementer(
-    swift,
-    ".swift",
-    (name) => new RegExp(String.raw`class\s+(\w+)\s*:[^{]*\b${name}\b`),
-    `${type}ViewSpec`,
-  );
-  const swiftui = implementer(
-    swift,
-    ".swift",
-    (name) => new RegExp(String.raw`struct\s+(\w+)\s*:[^{]*\b${name}\b`),
-    `${type}ContentSpec`,
-  );
-  const view = implementer(
-    kotlin,
-    ".kt",
-    (name) => new RegExp(String.raw`class\s+(\w+)\b[^{]*\b${name}\b`),
-    `${type}ViewSpec`,
-  );
-  const composeObject = implementer(
-    kotlin,
-    ".kt",
-    (name) => new RegExp(String.raw`object\s+(\w+)\s*:\s*${name}\b`),
-    `${type}ContentSpec`,
-  );
-  const composeClass = implementer(
-    kotlin,
-    ".kt",
-    (name) =>
-      new RegExp(String.raw`class\s+(\w+)\s*(?:\(\s*\))?\s*:\s*${name}\b`),
-    `${type}ContentSpec`,
-  );
-  if (uikit != null && swiftui != null)
-    throw new Error(
-      `${uikit} and ${swiftui} both implement the ${type} view; keep one`,
-    );
-  if (view != null && (composeObject ?? composeClass) != null)
-    throw new Error(
-      `${view} and ${composeObject ?? composeClass} both implement the ${type} view; keep one`,
-    );
-  const compose = composeObject ?? composeClass;
-  return {
-    ios:
-      uikit == null
-        ? swiftui == null
-          ? null
-          : { kind: "swiftui", type: swiftui }
-        : { kind: "uikit", type: uikit },
-    android:
-      view == null
-        ? compose == null
-          ? null
-          : { kind: "compose", type: compose, isObject: composeObject != null }
-        : { kind: "view", type: view, isObject: false },
-  };
+export function sourcesOf(
+  { directory }: Pick<LinkedPackage, "directory">,
+  platform: "ios" | "android",
+): string {
+  return path.join(directory, platform);
 }
 
-function missing(spec: LinkedSpec, platform: "ios" | "android"): Error | null {
-  const label = platform === "ios" ? "iOS" : "Android";
-  const language = platform === "ios" ? "Swift" : "Kotlin";
-  const where = `to the package's ${platform} sources`;
-  if (spec.spec.kind === "view") {
-    if (spec.views[platform] != null) return null;
-    const type = pascal(spec.spec.name);
-    const kinds =
-      platform === "ios"
-        ? `a UIView subclass that implements ${type}ViewSpec, or a SwiftUI view that implements ${type}ContentSpec`
-        : `a View subclass that implements ${type}ViewSpec, or a Compose object that implements ${type}ContentSpec`;
-    return new Error(
-      `the native view ${spec.spec.name} (${spec.file}) has no ${label} implementation; add ${kinds} ${where}`,
+function problemOf(
+  linked: LinkedPackage,
+  { file }: LinkedSpec,
+  { subject, rule }: Reference,
+  where: string,
+): string {
+  return `${linked.name}: ${path.relative(linked.directory, file)} ${subject}. It must be ${rule}, ${where}; add it there, or correct the spec.`;
+}
+
+function referencesOf(
+  file: string,
+  before: Array<string>,
+  lines: Array<{ code: string; problem?: string }>,
+  after: Array<string>,
+): { text: string; references: References } {
+  const problems = new Map<number, string>();
+  for (const [index, { problem }] of lines.entries())
+    if (problem != null) problems.set(before.length + index + 1, problem);
+  const body = [...before, ...lines.map((line) => line.code), ...after];
+  return { text: `${body.join("\n")}\n`, references: { file, problems } };
+}
+
+export function swiftModule(linked: LinkedPackage): ModuleSources {
+  const lines = linked.specs.flatMap((entry) =>
+    swiftReferences(entry.spec, entry.isUsed).map((reference) => ({
+      code: `  ${reference.code}`,
+      problem: problemOf(
+        linked,
+        entry,
+        reference,
+        "in the package's ios folder",
+      ),
+    })),
+  );
+  const { text, references } = referencesOf(
+    "Implementations+Nativium.swift",
+    [
+      "// Generated by Nativium. Edits are overwritten.",
+      "import Nativium",
+      "",
+      "@MainActor",
+      "public func registerNativium() {",
+    ],
+    lines,
+    ["}"],
+  );
+  const files: Record<string, string> = { [references.file]: text };
+  for (const { spec, file } of linked.specs)
+    files[`${spec.type}Spec+Nativium.swift`] = generateSwift(
+      spec,
+      path.basename(file),
     );
-  }
-  if (spec[platform] == null)
-    return new Error(
-      `the native module ${spec.spec.name} (${spec.file}) has no ${label} implementation; add a ${language} class that implements ${pascal(spec.spec.name)}Spec ${where}`,
-    );
-  for (const [name, found] of Object.entries(spec.classes))
-    if (found[platform] == null)
-      return new Error(
-        `the native class ${name} (${spec.file}) has no ${label} implementation; add a ${language} class named ${name} that implements ${name}Spec ${where}`,
+  return { files, references };
+}
+
+export function kotlinModule(linked: LinkedPackage): ModuleSources {
+  const { namespace } = linked;
+  const folder = namespace.replaceAll(".", "/");
+  const checks: Array<{ code: string; problem?: string }> = [];
+  const created: Array<string> = [];
+  for (const [index, entry] of linked.specs.entries()) {
+    const found = kotlinReferences(entry.spec, index, namespace);
+    for (const reference of found.checks)
+      checks.push({
+        code: `  ${reference.code}`,
+        problem: problemOf(
+          linked,
+          entry,
+          reference,
+          `in the package ${namespace} under the android folder`,
+        ),
+      });
+    if (entry.isUsed)
+      created.push(
+        `    registerNativeModules(${JSON.stringify(entry.spec.name)} to { ${found.create} })`,
       );
-  return null;
+  }
+  const { text, references } = referencesOf(
+    `${folder}/NativiumModules.kt`,
+    [
+      "// Generated by Nativium. Edits are overwritten.",
+      ...kotlinHeader(namespace).split("\n"),
+      "",
+      "object NativiumModules {",
+    ],
+    checks,
+    ["", "  fun register() {", ...created, "  }", "}"],
+  );
+  const files: Record<string, string> = { [references.file]: text };
+  for (const { spec, file } of linked.specs)
+    files[`${folder}/${spec.type}Spec.kt`] = generateKotlin(
+      spec,
+      path.basename(file),
+      namespace,
+    );
+  return { files, references };
 }
 
-export function swiftSpecs(
-  linked: Linked,
-): Array<{ name: string; text: string; type: string; workers: boolean }> {
-  return linked.specs.map((entry) => {
-    const problem = missing(entry, "ios");
-    if (problem != null) throw problem;
-    return {
-      name: `${pascal(entry.spec.name)}Spec.swift`,
-      text: generateSwift(
-        entry.spec,
-        path.basename(entry.file),
-        entry.views.ios ?? undefined,
-      ),
-      type: entry.ios ?? "",
-      workers: entry.spec.workers,
-    };
-  });
+const COMPILER_ERROR =
+  /^(?:e: )?(file:\/\/\S+|\/.+?):(\d+):\d+:? (?:error: )?(.+)$/gm;
+
+export function explain(
+  output: string,
+  references: Array<References>,
+): Array<string> {
+  const found = new Map<string, string>();
+  for (const [, location = "", line, message] of output.matchAll(
+    COMPILER_ERROR,
+  )) {
+    const file = location.startsWith("file:")
+      ? fileURLToPath(location)
+      : location;
+    const problem = references
+      .find((each) => each.file === file)
+      ?.problems.get(Number(line));
+    if (problem != null && !found.has(problem))
+      found.set(problem, `${problem} The compiler says: ${message}`);
+  }
+  return [...found.values()];
 }
 
-export function kotlinSpecs(
-  linked: Linked,
-): Array<{ name: string; text: string; type: string; module: string }> {
-  return linked.specs.map((entry) => {
-    const problem = missing(entry, "android");
-    if (problem != null) throw problem;
-    const implementers: Record<string, string> = {};
-    for (const [name, found] of Object.entries(entry.classes))
-      implementers[name] = found.android ?? name;
-    return {
-      name: `${KOTLIN_PACKAGE.replaceAll(".", "/")}/${pascal(entry.spec.name)}Spec.kt`,
-      text: generateKotlin(
-        entry.spec,
-        path.basename(entry.file),
-        implementers,
-        entry.views.android ?? undefined,
-      ),
-      type: entry.android ?? "",
-      module: entry.spec.name,
-    };
-  });
+export function hasCompose(linked: LinkedPackage): boolean {
+  return linked.specs.some(({ spec }) => spec.android?.kind === "compose");
 }
 
 export function hasNativeCode(linked: Linked): boolean {
-  return linked.specs.length > 0;
+  return linked.packages.length > 0;
 }
 
 type Manifest = {
@@ -233,184 +257,294 @@ function packageDirectory(root: string, name: string): string | null {
   }
 }
 
-function filesIn(directory: string): Array<string> {
-  if (!existsSync(directory)) return [];
-  const out: Array<string> = [];
-  const entries = readdirSync(directory).toSorted((a, b) => a.localeCompare(b));
-  for (const entry of entries) {
-    const file = path.join(directory, entry);
-    if (statSync(file).isDirectory()) out.push(...filesIn(file));
-    else out.push(file);
-  }
-  return out;
-}
-
-function sourcesOf(
+function checkImplementations(
+  owner: string,
   directory: string,
-  configured: string | undefined,
-  fallback: string,
-): string {
-  const sources = path.resolve(directory, configured ?? fallback);
-  if (!existsSync(sources))
+  { spec, file }: LinkedSpec,
+): void {
+  for (const platform of ["ios", "android"] as const) {
+    if (spec[platform] != null) continue;
+    const suffix = spec.kind === "module" ? "Module" : "View";
+    const example =
+      spec.kind === "module"
+        ? `"${spec.type}${suffix}"`
+        : `{ ${platform === "ios" ? "uikit" : "view"}: "${spec.type}${suffix}" }`;
     throw new Error(
-      `${path.join(directory, "package.json")} links native sources from ${sources}, which doesn't exist`,
+      `${owner}: ${path.relative(directory, file)} names no ${platform === "ios" ? "iOS" : "Android"} implementation of ${spec.name}; add ${platform}: ${example} to its options`,
     );
-  return sources;
+  }
 }
 
-function moduleSpecs(directory: string): Array<{ file: string; spec: Spec }> {
-  const out: Array<{ file: string; spec: Spec }> = [];
+function checkTypes(
+  owner: string,
+  directory: string,
+  specs: Array<LinkedSpec>,
+): void {
+  const types = new Map<string, string>();
+  for (const { spec, file } of specs) {
+    const relative = path.relative(directory, file);
+    const generated = [
+      `${spec.type}Spec`,
+      ...[...spec.records, ...spec.enums, ...spec.unions, ...spec.classes].map(
+        (declared) => declared.name,
+      ),
+    ];
+    for (const type of generated) {
+      const first = types.get(type);
+      if (first != null)
+        throw new Error(
+          `${owner}: ${first} and ${relative} both generate the type ${type}, and a package's specs share one module; rename one`,
+        );
+      types.set(type, relative);
+    }
+  }
+}
+
+function exampleNamespace(owner: string): string {
+  const word = pascal(owner).toLowerCase();
+  const isName = /^[a-z]/.test(word) && !JAVA_KEYWORDS.has(word);
+  return `com.example.${isName ? word : `module${word}`}`;
+}
+
+function packageNamespace(owner: string): string {
+  return `"nativium": { "android": { "namespace": "${exampleNamespace(owner)}" } }`;
+}
+
+function namespaceProblem(namespace: string): string | null {
+  if (!NAMESPACE.test(namespace))
+    return "a namespace is two or more names with dots between them";
+  if (RESERVED.has(namespace)) return "Nativium uses it";
+  const keyword = namespace.split(".").find((part) => JAVA_KEYWORDS.has(part));
+  return keyword == null
+    ? null
+    : `Android doesn't accept the Java keyword ${JSON.stringify(keyword)} in one`;
+}
+
+function checkNamespace(
+  owner: string,
+  namespace: string | undefined,
+  place: string,
+  missing: string,
+): string {
+  if (namespace == null)
+    throw new Error(
+      `${owner} has native code and no Android namespace; ${missing}`,
+    );
+  const problem = namespaceProblem(namespace);
+  if (problem != null)
+    throw new Error(
+      `${owner} can't use the Android namespace ${JSON.stringify(namespace)}, because ${problem}; set ${place} to a Kotlin package of its own, such as "${exampleNamespace(owner)}"`,
+    );
+  return namespace;
+}
+
+function appNamespace(
+  owner: string,
+  own: string | undefined,
+  configured: string | undefined,
+): string {
+  const suggested =
+    own != null && namespaceProblem(own) == null
+      ? own
+      : exampleNamespace(owner);
+  const namespace = checkNamespace(
+    owner,
+    configured,
+    "native.android.namespace in vite.config.ts",
+    `add native: { android: { namespace: "${suggested}" } } to nativium() in vite.config.ts${own == null ? "" : ", since the one in package.json is for the apps that install a package"}`,
+  );
+  if (own != null && own !== namespace)
+    throw new Error(
+      `${owner}'s Android namespace is ${JSON.stringify(namespace)} in vite.config.ts and ${JSON.stringify(own)} in package.json; an app sets it only in vite.config.ts`,
+    );
+  return namespace;
+}
+
+function checkFolders(
+  owner: string,
+  directory: string,
+  manifest: string,
+): void {
+  for (const platform of ["ios", "android"] as const)
+    if (!existsSync(path.join(directory, platform)))
+      throw new Error(
+        `${owner} has native modules and no ${path.join(directory, platform)} folder; put its ${platform === "ios" ? "Swift" : "Kotlin"} code there`,
+      );
+  const sources = filesIn(path.join(directory, "ios"));
+  for (const file of sources)
+    if (!IOS_SOURCE.test(file))
+      throw new Error(
+        `${owner}: ${path.relative(directory, file)} isn't source code, and the ios folder compiles into a library; move it out of ios and list it in nativium.ios.resources in ${manifest}`,
+      );
+}
+
+function specsIn(
+  directory: string,
+  capabilities: Capabilities | null,
+): Array<LinkedSpec> {
+  const specs: Array<LinkedSpec> = [];
   const files = specFiles(path.join(directory, "src"));
   for (const file of files) {
     const spec = parseSpec(file, readFileSync(file, "utf8"));
-    if (spec != null) out.push({ file, spec });
+    if (spec == null) continue;
+    const isUsed = capabilities?.specs.includes(spec.name) ?? true;
+    specs.push({ spec, file, isUsed });
   }
-  return out;
+  return specs;
 }
 
-function nativeFiles(
-  directory: string,
-  configured: string | undefined,
-  platform: "ios" | "android",
-): { sources: string; files: Array<string> } {
-  const sources = sourcesOf(directory, configured, platform);
-  return { sources, files: filesIn(sources) };
-}
-
-function addSpecs(
-  linked: Linked,
-  specs: Array<{ file: string; spec: Spec }>,
-  swift: Array<string>,
-  kotlin: Array<string>,
-): void {
-  for (const { file, spec } of specs) {
-    const type = `${pascal(spec.name)}Spec`;
-    if (linked.specs.some((entry) => entry.spec.name === spec.name))
-      throw new Error(
-        `two native modules are named ${spec.name}; ${file} is the second`,
-      );
-    const classes: Record<string, Implementers> = {};
-    for (const owner of spec.classes)
-      if (owner.isView !== true)
-        classes[owner.name] = {
-          ios: implementer(swift, ".swift", SWIFT_OBJECT, owner.name),
-          android: implementer(kotlin, ".kt", KOTLIN_OBJECT, owner.name),
-        };
-    if (spec.kind === "view") {
-      const views = viewImplementers(pascal(spec.name), swift, kotlin);
-      if (views.android?.kind === "compose") linked.android.compose = true;
-      linked.specs.push({
-        spec,
-        file,
-        ios: `${pascal(spec.name)}ViewModule`,
-        android: `${KOTLIN_PACKAGE}.${pascal(spec.name)}ViewModule`,
-        classes,
-        views,
-      });
-      continue;
-    }
-    linked.specs.push({
-      spec,
-      file,
-      ios: implementer(swift, ".swift", SWIFT_CLASS, type),
-      android: implementer(kotlin, ".kt", KOTLIN_CLASS, type),
-      classes,
-      views: { ios: null, android: null },
-    });
-  }
-}
-
-function specTypes(spec: Spec): RegExp {
-  const type = pascal(spec.name);
-  const names = [
-    `${type}Spec`,
-    `${type}ViewSpec`,
-    `${type}ContentSpec`,
-    ...spec.classes.map((owner) => `${owner.name}Spec`),
-  ];
-  return new RegExp(String.raw`\b(?:${names.join("|")})\b`);
-}
-
-function unusedFiles(
-  files: Array<string>,
-  used: Array<Spec>,
-  unused: Array<Spec>,
-): Array<string> {
-  if (unused.length === 0) return [];
-  const usedTypes = used.map((spec) => specTypes(spec));
-  const unusedTypes = unused.map((spec) => specTypes(spec));
-  return files.filter((file) => {
-    if (!file.endsWith(".swift") && !file.endsWith(".kt")) return false;
-    const text = readFileSync(file, "utf8");
-    return (
-      unusedTypes.some((pattern) => pattern.test(text)) &&
-      usedTypes.every((pattern) => !pattern.test(text))
-    );
-  });
-}
-
-type LinkedPackage = {
+type Scanned = {
+  name: string;
+  version: string;
+  isRoot: boolean;
   source: Source;
-  specs: Array<{ file: string; spec: Spec }>;
-  excluded: Array<string>;
-  ios: { sources: string; files: Array<string> } | null;
-  android: { sources: string; files: Array<string> } | null;
+  linked: LinkedPackage | null;
 };
 
-function linkPackage(
+function scan(
   directory: string,
   isRoot: boolean,
+  app: AppConfig,
   capabilities: Capabilities | null,
-): LinkedPackage | null {
-  const file = path.join(directory, "package.json");
-  const own = read(file);
+): Scanned | null {
+  const manifest = path.join(directory, "package.json");
+  const { name: own, nativium } = read(manifest);
   const native =
-    own.nativium == null ? undefined : nativeConfig(own.nativium, file);
+    nativium == null ? undefined : nativeConfig(nativium, manifest);
   if (native == null && !isRoot) return null;
-  const specs = moduleSpecs(directory);
-  if (native == null && specs.length === 0) return null;
-  const isUsed =
-    capabilities == null ||
-    isRoot ||
-    specs.length === 0 ||
-    specs.some(({ spec }) => capabilities.specs.includes(spec.name));
-  if (!isUsed) return null;
-  const hasSpecs = specs.length > 0;
-  const isKept = (spec: Spec): boolean =>
-    capabilities == null || isRoot || capabilities.specs.includes(spec.name);
-  const kept = specs.filter(({ spec }) => isKept(spec));
-  const dropped = specs.filter(({ spec }) => !isKept(spec));
-  const ios = hasSpecs
-    ? nativeFiles(directory, native?.ios?.sources, "ios")
-    : null;
-  const android = hasSpecs
-    ? nativeFiles(directory, native?.android?.sources, "android")
-    : null;
-  const excluded = unusedFiles(
-    [...(ios?.files ?? []), ...(android?.files ?? [])],
-    kept.map(({ spec }) => spec),
-    dropped.map(({ spec }) => spec),
-  );
-  const keep = (
-    found: { sources: string; files: Array<string> } | null,
-  ): { sources: string; files: Array<string> } | null =>
-    found == null
-      ? null
-      : {
-          ...found,
-          files: found.files.filter((file) => !excluded.includes(file)),
-        };
-  return {
+  if (own == null && !isRoot)
+    throw new Error(
+      `${manifest} has no name, and native code is named after its package; add one`,
+    );
+  const { name, version } = packageOf(manifest);
+  const specs = specsIn(directory, isRoot ? null : capabilities);
+  const scanned = {
+    name,
+    version,
+    isRoot,
     source: {
-      origin: `${own.name ?? directory}'s package.json`,
+      origin: `${name}'s package.json`,
       directory,
       config: native ?? {},
     },
-    specs: kept,
-    excluded,
-    ios: keep(ios),
-    android: keep(android),
+    linked: null,
   };
+  if (specs.length === 0) return native == null ? null : scanned;
+  if (specs.every(({ isUsed }) => !isUsed)) return null;
+  checkFolders(name, directory, manifest);
+  for (const entry of specs) checkImplementations(name, directory, entry);
+  checkTypes(name, directory, specs);
+  const hash = createHash("sha256").update(name).digest("hex").slice(0, 8);
+  const { ios = {}, android = {} } = native ?? {};
+  const linked: LinkedPackage = {
+    name,
+    directory,
+    module: `${pascal(name).replace(/^(?=\d)/, "_")}_${hash}`,
+    namespace: isRoot
+      ? appNamespace(name, android.namespace, app.native?.android?.namespace)
+      : checkNamespace(
+          name,
+          android.namespace,
+          `nativium.android.namespace in ${manifest}`,
+          `add ${packageNamespace(name)} to ${manifest}`,
+        ),
+    specs,
+    ios: { packages: ios.packages ?? [], settings: ios.settings ?? {} },
+    android: {
+      dependencies: android.dependencies ?? [],
+      plugins: android.plugins ?? [],
+      resources: (android.resources ?? []).map((file) =>
+        path.resolve(directory, file),
+      ),
+    },
+  };
+  if (isRoot) return { ...scanned, linked };
+  const { settings: _, ...appIos } = ios;
+  const {
+    dependencies: _dependencies,
+    plugins: _plugins,
+    resources: _resources,
+    ...appAndroid
+  } = android;
+  const config = { ios: appIos, android: appAndroid };
+  return { ...scanned, source: { ...scanned.source, config }, linked };
+}
+
+function withoutCopies(packages: Array<Scanned>): Array<Scanned> {
+  const byName = new Map<string, Scanned>();
+  for (const item of packages) {
+    const first = byName.get(item.name);
+    if (first == null) byName.set(item.name, item);
+    else if (first.version !== item.version)
+      throw new Error(
+        versionProblem(
+          { ...first, directory: first.source.directory },
+          { ...item, directory: item.source.directory },
+        ),
+      );
+  }
+  return [...byName.values()];
+}
+
+function checkNamespaces(packages: Array<LinkedPackage>): void {
+  const owners = new Map<string, string>();
+  for (const { name, namespace } of packages) {
+    const first = owners.get(namespace);
+    if (first != null)
+      throw new Error(
+        `${first} and ${name} both use the Android namespace ${namespace}, and each needs its own; change one of them, in vite.config.ts for the app and in package.json for a package`,
+      );
+    owners.set(namespace, name);
+  }
+}
+
+function checkPlugins(packages: Array<LinkedPackage>): void {
+  const found = new Map<string, { name: string; version: string }>();
+  for (const { name, android } of packages)
+    for (const { id, version } of android.plugins) {
+      if (version == null) continue;
+      const first = found.get(id);
+      if (first != null && first.version !== version)
+        throw new Error(
+          `${first.name} uses version ${first.version} of the Gradle plugin ${id} and ${name} uses ${version}, and one build takes one version; ask for the same one in both`,
+        );
+      found.set(id, { name, version });
+    }
+}
+
+function checkLinked(
+  used: Array<string>,
+  dependencies: Set<string>,
+  packages: Array<Scanned>,
+): void {
+  for (const id of used) {
+    const name = id.slice(0, Math.max(0, id.lastIndexOf("/")));
+    if (dependencies.has(name) && packages.every((item) => item.name !== name))
+      throw new Error(
+        `the app uses the native module ${id}, and ${name} has no nativium field in its package.json; add ${packageNamespace(name)} to it`,
+      );
+  }
+}
+
+function directoriesOf(root: string, dependencies: Set<string>): Array<string> {
+  return [
+    ...new Set([
+      root,
+      ...[...dependencies]
+        .map((name) => packageDirectory(root, name))
+        .filter((directory) => directory != null),
+    ]),
+  ];
+}
+
+export function hasSpecs(root: string): boolean {
+  const { dependencies } = read(path.join(root, "package.json"));
+  return directoriesOf(root, new Set(Object.keys(dependencies ?? {}))).some(
+    (directory) =>
+      (directory === root ||
+        read(path.join(directory, "package.json")).nativium != null) &&
+      specsIn(directory, null).length > 0,
+  );
 }
 
 export function link(
@@ -426,57 +560,68 @@ export function link(
   } = {},
 ): Linked {
   const manifest = read(path.join(root, "package.json"));
-  const directories = new Set([
-    root,
-    ...Object.keys(manifest.dependencies ?? {})
-      .map((name) => packageDirectory(root, name))
-      .filter((directory) => directory != null),
-  ]);
-  const packages = [...directories]
-    .map((directory) =>
-      linkPackage(directory, directory === root, capabilities),
-    )
-    .filter((linked) => linked != null);
+  const dependencies = new Set(Object.keys(manifest.dependencies ?? {}));
+  const scanned = withoutCopies(
+    directoriesOf(root, dependencies)
+      .map((directory) =>
+        scan(directory, directory === root, config, capabilities),
+      )
+      .filter((item) => item != null),
+  );
+  checkLinked(capabilities?.specs ?? [], dependencies, scanned);
+  const packages = scanned
+    .map((item) => item.linked)
+    .filter((item) => item != null);
+  checkNamespaces(packages);
   const sources: Array<Source> = [
     { origin: "vite.config.ts", directory: root, config: config.native ?? {} },
     ...extra,
-    ...packages.map((item) => item.source),
+    ...scanned.map((item) => item.source),
   ];
-  const files = packages.flatMap((item) => [
-    path.join(item.source.directory, "package.json"),
-    ...item.specs.map((entry) => entry.file),
-    ...(item.ios?.files ?? []),
-    ...(item.android?.files ?? []),
-  ]);
   const families =
     capabilities?.linked ?? FAMILIES.map((family) => family.name);
   const declared: Record<string, string> = {};
   for (const item of packages)
-    for (const { spec } of item.specs)
-      for (const { name, purpose } of spec.permissions)
-        declared[name] = purpose;
+    for (const { spec, isUsed } of item.specs)
+      if (isUsed)
+        for (const { name, purpose } of spec.permissions)
+          declared[name] = purpose;
   const merged = mergeConfig(sources, config, families, capabilities, declared);
-  const linked: Linked = {
+  const own = scanned.find((item) => item.isRoot)?.linked;
+  if (own != null) {
+    const { ios, android } = merged;
+    own.ios = { packages: ios.packages ?? [], settings: ios.settings ?? {} };
+    own.android = {
+      dependencies: android.dependencies ?? [],
+      plugins: android.plugins ?? [],
+      resources: android.resources ?? [],
+    };
+    Reflect.deleteProperty(android, "resources");
+  }
+  checkPlugins(packages);
+  checkResources([
+    ...sources.map((source) => resourcesOf(source)),
+    ...packages
+      .filter((item) => item !== own)
+      .map(({ name, android }) => ({
+        origin: `${name}'s package.json`,
+        ios: [],
+        android: android.resources,
+      })),
+  ]);
+  return {
     ...merged,
-    ios: {
-      ...merged.ios,
-      sources: packages.flatMap((item) => item.ios?.sources ?? []),
-    },
-    android: {
-      ...merged.android,
-      sources: packages.flatMap((item) => item.android?.sources ?? []),
-    },
     families,
-    specs: [],
-    files,
-    excluded: packages.flatMap((item) => item.excluded),
+    packages,
+    files: [
+      ...scanned.map((item) =>
+        path.join(item.source.directory, "package.json"),
+      ),
+      ...packages.flatMap((item) => [
+        ...item.specs.map((entry) => entry.file),
+        ...filesIn(sourcesOf(item, "ios")),
+        ...filesIn(sourcesOf(item, "android")),
+      ]),
+    ],
   };
-  for (const item of packages)
-    addSpecs(
-      linked,
-      item.specs,
-      item.ios?.files ?? [],
-      item.android?.files ?? [],
-    );
-  return linked;
 }

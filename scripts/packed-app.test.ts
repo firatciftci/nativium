@@ -1,3 +1,4 @@
+import { devShell } from "nativium/internal/build";
 import { execFile, spawn } from "node:child_process";
 import {
   chmodSync,
@@ -54,6 +55,13 @@ it("refuses a pnpm other than the one package.json pins, naming both versions", 
 it("runs an app created from the packed packages, with a module installed from its tarball and one in its own folder, to its first frame", async () => {
   const project = packedApp(directory);
   const cli = packedCli(project);
+  const { linked } = await devShell(project, "android");
+  expect(
+    linked.packages.map(({ name, namespace }) => [name, namespace]),
+  ).toEqual([
+    ["app", "com.example.clock"],
+    ["greeter", "com.example.greeter"],
+  ]);
   const child = spawn(
     process.execPath,
     [cli, "dev", "headless", "--port", "0"],

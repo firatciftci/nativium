@@ -33,7 +33,7 @@ function barOf(app: Headless): NvNavigationBar {
 
 it("hands the native bar its title, items, and back button", async () => {
   const app = start(BAR);
-  expect(app.natives.view("NvNavigationBar").props).toMatchObject({
+  expect(app.natives.view("@nativium/ui/NvNavigationBar").props).toMatchObject({
     heading: "Inbox",
     subheading: "3 unread",
     back: false,
@@ -68,7 +68,7 @@ it("hands the native bar its title, items, and back button", async () => {
   bar.heading = "Archive";
   bar.barItems[1]?.replaceChildren("Write");
   await Promise.resolve();
-  expect(app.natives.view("NvNavigationBar").props).toMatchObject({
+  expect(app.natives.view("@nativium/ui/NvNavigationBar").props).toMatchObject({
     heading: "Archive",
     items: [{ title: "Edit" }, { title: "Write" }, { title: "Delete" }],
   });
@@ -90,7 +90,7 @@ it("clicks an item when the native bar reports a tap, and never a disabled one",
     item.addEventListener("click", () => {
       clicks.push(item.textContent);
     });
-  const view = app.natives.view("NvNavigationBar");
+  const view = app.natives.view("@nativium/ui/NvNavigationBar");
   app.natives.emit(view, "item", { id: 1 });
   app.natives.emit(view, "item", { id: 2 });
   app.natives.emit(view, "item", { id: 0 });
@@ -102,9 +102,13 @@ it("shows the back button once there is an entry to go back to, and goes back un
   const bar = barOf(app);
   history.pushState(null, "", "#message");
   await Promise.resolve();
-  expect(app.natives.view("NvNavigationBar").props.back).toBe(true);
+  expect(app.natives.view("@nativium/ui/NvNavigationBar").props.back).toBe(
+    true,
+  );
   bar.backHidden = true;
-  expect(app.natives.view("NvNavigationBar").props.back).toBe(false);
+  expect(app.natives.view("@nativium/ui/NvNavigationBar").props.back).toBe(
+    false,
+  );
   bar.backHidden = false;
   const events: Array<string> = [];
   bar.addEventListener(
@@ -115,7 +119,7 @@ it("shows the back button once there is an entry to go back to, and goes back un
     },
     { once: true },
   );
-  const view = app.natives.view("NvNavigationBar");
+  const view = app.natives.view("@nativium/ui/NvNavigationBar");
   app.natives.emit(view, "back");
   expect(location.hash).toBe("#message");
   bar.addEventListener("back", () => {

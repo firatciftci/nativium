@@ -1,8 +1,6 @@
 package dev.nativium.example
 
 import android.os.Looper
-import dev.nativium.specs.HasherProgressDetail
-import dev.nativium.specs.HasherSpec
 
 class HasherModule : HasherSpec() {
   override val thread: String

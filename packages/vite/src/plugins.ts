@@ -1,10 +1,15 @@
-import type { AppConfig, AppOptions } from "@nativium/core/internal/build";
+import type {
+  AppConfig,
+  AppOptions,
+  SpecPackage,
+} from "@nativium/core/internal/build";
 import type { SourceMap } from "magic-string";
 import type { Plugin, ViteDevServer } from "vite";
 import {
   CSS_TARGET,
   LICENSES,
   modulePath,
+  packageOf,
   RELEASE_DRIVER,
   RELEASE_PLATFORM,
   SOURCE_ROOT,
@@ -12,6 +17,7 @@ import {
   specOutput,
   TARGET,
   transformSpec,
+  versionProblem,
 } from "@nativium/core/internal/build";
 import { Features, transform } from "lightningcss";
 import MagicString from "magic-string";
@@ -590,6 +596,7 @@ const optimizedSpecs = optimizerPlugin(import.meta.filename, {
 });
 
 function nativeSpecs(): Plugin {
+  const packages = new Map<string, SpecPackage>();
   let isTest = false;
   let isDev = true;
   return {
@@ -611,6 +618,17 @@ function nativeSpecs(): Plugin {
           ),
         );
       const isWeb = this.environment.name !== NATIVE && !isTest;
+      if (!isWeb) {
+        const owner = packageOf(file);
+        const first = packages.get(owner.name);
+        if (
+          first != null &&
+          first.directory !== owner.directory &&
+          first.version !== owner.version
+        )
+          this.error(versionProblem(first, owner));
+        packages.set(owner.name, owner);
+      }
       return {
         code: await specOutput(
           module,

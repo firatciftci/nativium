@@ -3,6 +3,7 @@ import type {
   MountedView,
   NativeView,
   ViewMethods,
+  ViewOptions,
   ViewProps,
   ViewSpec,
 } from "@nativium/core/native";
@@ -43,7 +44,10 @@ export type SvelteView<Spec extends ViewSpec> = {
   Component: ViewComponent<Spec>;
 };
 
-export type SvelteViewOptions<Spec extends ViewSpec> = {
+export type SvelteViewOptions<Spec extends ViewSpec> = Pick<
+  ViewOptions<Spec>,
+  "ios" | "android"
+> & {
   web: () => Promise<{
     default: Component<ViewProps<Spec>, ViewMethods<Spec>>;
   }>;
