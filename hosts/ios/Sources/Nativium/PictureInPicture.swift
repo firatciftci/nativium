@@ -11,7 +11,7 @@ import UIKit
   var range: () -> CMTimeRange = { .invalid }
   private var controller: AVPictureInPictureController?
   private var layer: CALayer?
-  private var possible: NSKeyValueObservation?
+  private var isStarting = false
   private var deadline: Timer?
   private var wantsActive = false
   private var size = CGSize.zero
@@ -45,9 +45,6 @@ import UIKit
       made.requiresLinearPlayback = false
       controller = made
       layer = target
-      possible = made.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] _, _ in
-        Task { @MainActor in self?.startIfPossible() }
-      }
     }
     AudioSessionPolicy.activate(video: true)
     deadline?.invalidate()
@@ -78,7 +75,7 @@ import UIKit
   }
 
   func reset() {
-    possible = nil
+    isStarting = false
     deadline?.invalidate()
     if controller?.isPictureInPictureActive == true { controller?.stopPictureInPicture() }
     controller = nil
@@ -86,12 +83,17 @@ import UIKit
   }
 
   private func startIfPossible() {
-    guard wantsActive, !isActive, let controller, controller.isPictureInPicturePossible else { return }
-    controller.startPictureInPicture()
+    guard wantsActive, !isActive, !isStarting, let controller else { return }
+    if controller.isPictureInPicturePossible { controller.startPictureInPicture() }
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(200))
+      self?.startIfPossible()
+    }
   }
 
   private func fail() {
     wantsActive = false
+    isStarting = false
     deadline?.invalidate()
     onChange(false, .zero)
   }
@@ -103,8 +105,17 @@ import UIKit
     return CGSize(width: width, height: (width * video.height / video.width).rounded())
   }
 
+  func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+    isStarting = true
+  }
+
   func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+    isStarting = false
     deadline?.invalidate()
+    guard wantsActive else {
+      pictureInPictureController.stopPictureInPicture()
+      return
+    }
     isActive = true
     onChange(true, size)
   }
@@ -113,10 +124,12 @@ import UIKit
     _ pictureInPictureController: AVPictureInPictureController,
     failedToStartPictureInPictureWithError error: any Error
   ) {
+    isStarting = false
     fail()
   }
 
   func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+    isStarting = false
     wantsActive = false
     guard isActive else { return }
     isActive = false

@@ -1770,6 +1770,7 @@ pub struct Frames {
     seen: HashMap<u32, Sent>,
     generation: u32,
     three_d: bool,
+    scale: f32,
     placed: Option<Placed>,
 }
 
@@ -1820,8 +1821,10 @@ impl Frames {
                 tree: std::rc::Rc::clone(&tree),
             },
         };
-        if changes.layout || self.seen.is_empty() || self.three_d || three_d {
-            self.collect_all(core, &tree, &placed, &forced);
+        let scale = core.env().scale;
+        let rescaled = std::mem::replace(&mut self.scale, scale) != scale;
+        if changes.layout || rescaled || self.seen.is_empty() || self.three_d || three_d {
+            self.collect_all(core, &tree, &placed, &forced, rescaled);
         } else {
             self.collect_changes(core, &placed, reused, &changes, &forced);
         }
@@ -1855,6 +1858,7 @@ impl Frames {
         tree: &PaintTree,
         placed: &Placed,
         forced: &HashSet<u32>,
+        rescaled: bool,
     ) {
         let rendered = core.rendered();
         let ordinals = &placed.ordinals;
@@ -1891,6 +1895,7 @@ impl Frames {
             };
             let before = self.seen.insert(converted.id, sent);
             if before.is_none_or(|before| before.print != print || before.generation == generation)
+                || rescaled
                 || forced.contains(&converted.id)
             {
                 self.nodes.push(converted);

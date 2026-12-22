@@ -597,6 +597,522 @@ const reopensFile = survives(
   },
 );
 
+const DRAWING = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="gold"/><path d="M4 44 24 4 44 44Z" fill="none" stroke="navy" stroke-width="1.5"/></svg>')}`;
+
+const DISPLAY = `
+<style>
+  body { margin: 0; }
+  #display { position: absolute; inset: 0 0 auto; z-index: 9; height: 3000px; background: white; color: black; font: 16px/22px sans-serif; }
+  #display > * { position: absolute; margin: 0; box-sizing: border-box; }
+  #display .shade { left: 10px; top: 260px; width: 90px; height: 48px; border: 3px solid teal; border-radius: 8px; background: rgb(250 220 220); box-shadow: 0 4px 12px gray; }
+  #display .drawn { left: 120px; top: 260px; }
+  #display .tiled { left: 180px; top: 260px; width: 48px; height: 48px; background: url("${DRAWING}"); }
+  #display .cut { left: 240px; top: 260px; width: 48px; height: 48px; background: teal; clip-path: circle(20px); }
+  #display p { left: 10px; top: 330px; width: 280px; }
+  #display .masked { left: 10px; top: 430px; width: 90px; height: 40px; background: navy; mask-image: linear-gradient(to right, black, transparent); }
+  #display .blurred { left: 120px; top: 430px; width: 40px; height: 40px; background: navy; filter: blur(3px); }
+  #display .turned { left: 190px; top: 430px; width: 80px; height: 30px; background: teal; transform: translate(6px, 4px) rotate(10deg); }
+  #display .scroller { left: 10px; top: 490px; width: 130px; height: 80px; overflow: auto; scrollbar-width: none; }
+  #display .scroller div { height: 400px; background: repeating-linear-gradient(teal 0 10px, gold 10px 25px); }
+  #display .scroller i { position: absolute; top: 90px; left: 0; width: 20px; height: 12px; background: navy; animation: driven linear both; animation-timeline: scroll(nearest); }
+  @keyframes driven { to { transform: translateX(100px); } }
+  #display textarea { left: 150px; top: 490px; width: 130px; height: 80px; }
+  #display .marked { left: 10px; top: 585px; width: 130px; text-decoration: underline wavy red; text-shadow: 2px 2px 3px gray; }
+  #display svg { left: 255px; top: 585px; }
+  #display .wide { left: 0; top: 625px; width: 50vw; height: 8px; background: navy; }
+  #display canvas { left: 190px; top: 585px; width: 60px; height: 30px; }
+  #display .rows { left: 0; top: 1400px; width: 300px; height: 1000px; }
+  #display .rows div { height: 44px; border-bottom: 1px solid gray; }
+  #display .rows img { width: 32px; height: 32px; vertical-align: middle; }
+  @media (min-resolution: 3dppx) { #display .shade { background: rgb(200 240 200); } }
+</style>
+<div class="shade"></div>
+<img class="drawn" src="${DRAWING}">
+<div class="tiled"></div>
+<div class="cut"></div>
+<p>Text keeps its size and its lines, <b>bold</b>, <i>italic</i>, and <code>monospaced</code>, on a display of any density.</p>
+<div class="masked"></div>
+<div class="blurred"></div>
+<div class="turned"></div>
+<div class="scroller"><div></div><i></i></div>
+<textarea>Typed text in a field</textarea>
+<div class="marked">Decorated</div>
+<svg width="40" height="30"><circle cx="15" cy="15" r="12" fill="gold" stroke="navy"/><text x="8" y="20" font-size="14">Ag</text></svg>
+<canvas width="60" height="30"></canvas>
+<div class="rows"></div>
+<div class="wide"></div>`;
+
+const SHOWS_DISPLAY = `(() => {
+  document.querySelector("#display")?.remove();
+  const display = document.createElement("div");
+  display.id = "display";
+  display.innerHTML = ${JSON.stringify(DISPLAY)};
+  document.body.append(display);
+  const rows = Array.from({ length: 20 }, (_, index) => '<div><img src="${DRAWING}"> Row ' + index + '</div>');
+  display.querySelector(".rows").innerHTML = rows.join("");
+  let drawn = "with a canvas";
+  try {
+    const context = display.querySelector("canvas").getContext("2d");
+    context.fillStyle = "gold";
+    context.fillRect(0, 0, 60, 30);
+    context.strokeStyle = "navy";
+    context.strokeRect(10.5, 5.5, 30, 18);
+  } catch {
+    drawn = "without a canvas, which this build leaves out";
+  }
+  getSelection().setBaseAndExtent(display.querySelector("b"), 0, display.querySelector("code"), 1);
+  scrollTo(0, 200);
+  display.querySelector(".scroller").scrollTop = 80;
+  globalThis.displayLog = [];
+  const heard = (name) => displayLog.push(name + " " + devicePixelRatio);
+  addEventListener("resize", () => heard("resize"));
+  globalThis.displayQuery = matchMedia("(resolution: " + devicePixelRatio + "dppx)");
+  displayQuery.addEventListener("change", (event) => heard("change " + event.matches));
+  return drawn;
+})()`;
+
+function displayState(dots: number): string {
+  return `[globalThis.displayLog != null, devicePixelRatio, Math.abs(innerWidth * devicePixelRatio - ${dots}) <= devicePixelRatio, matchMedia("(resolution: " + devicePixelRatio + "dppx)").matches, matchMedia("(min-resolution: 3dppx)").matches, document.querySelector("#display canvas")?.width, String(getSelection())].join(" ")`;
+}
+
+function differing(one: Screen, other: Screen, scale: number): number {
+  let count = 0;
+  for (let y = Math.round(50 * scale); y < Math.round(440 * scale); y++)
+    for (let x = 0; x < Math.round(300 * scale); x++) {
+      const [first, second] = [one.pixel(x, y), other.pixel(x, y)];
+      if (first.some((value, at) => Math.abs(value - (second[at] ?? 0)) > 24))
+        count += 1;
+    }
+  return count;
+}
+
+async function parts(target: Target): Promise<Array<Screen>> {
+  const top = screen();
+  await target.read("scrollTo(0, 1400), 1");
+  await delay(1000);
+  const rows = screen();
+  await target.read("scrollTo(0, 200), 1");
+  await delay(1000);
+  return [top, rows];
+}
+
+type Setting = { read: () => string; write: (value: string) => void };
+
+function displaySetting(name: "size" | "density"): Setting {
+  return {
+    read: () =>
+      /Override \w+: (\S+)/.exec(deviceShell("wm", name))?.[1] ?? "reset",
+    write: (value) => {
+      deviceShell("wm", name, value);
+    },
+  };
+}
+
+const DISPLAY_SETTINGS = [displaySetting("size"), displaySetting("density")];
+
+const INVERTED = "accessibility_force_invert_color_enabled";
+
+const COLOR_SETTINGS: Array<Setting> = [
+  {
+    read: () => deviceShell("getprop", "debug.hwui.force_dark").trim(),
+    write: (value) => {
+      deviceShell("setprop", "debug.hwui.force_dark", `'${value}'`);
+    },
+  },
+  secureSetting(INVERTED),
+  {
+    read: () =>
+      /: (\w+)/.exec(deviceShell("cmd", "uimode", "night"))?.[1] ?? "no",
+    write: (value) => {
+      deviceShell("cmd", "uimode", "night", value);
+    },
+  },
+];
+
+function secureSetting(name: string): Setting {
+  return {
+    read: () => deviceShell("settings", "get", "secure", name).trim(),
+    write: (value) => {
+      if (value === "null") deviceShell("settings", "delete", "secure", name);
+      else deviceShell("settings", "put", "secure", name, value);
+    },
+  };
+}
+
+async function isPassingWith(
+  settings: Array<Setting>,
+  isPassing: () => Promise<boolean>,
+): Promise<boolean> {
+  const before = settings.map((setting) => setting.read());
+  let hasPassed = false;
+  try {
+    hasPassed = await isPassing();
+  } finally {
+    for (const [at, setting] of settings.entries())
+      try {
+        setting.write(before[at] ?? "");
+      } catch (error) {
+        hasPassed = false;
+        say(`  a setting wasn't restored: ${String(error)}`);
+      }
+  }
+  return hasPassed;
+}
+
+const DENSITIES = [
+  ["a density change", "1080x2400", 560],
+  ["a display size change", "1600x2560", 320],
+] as const;
+
+const followsDisplay = survives(
+  "the page follows the display's density and size",
+  async (target) =>
+    isPassingWith(DISPLAY_SETTINGS, async () => {
+      let hasPassed = true;
+      deviceShell("wm", "size", "1080x2400");
+      deviceShell("wm", "density", "420");
+      await delay(3000);
+      say(`  drawn ${await target.read(SHOWS_DISPLAY)}`);
+      await parts(target);
+      for (const [label, size, density] of DENSITIES) {
+        const scale = density / 160;
+        deviceShell("wm", "size", size);
+        deviceShell("wm", "density", String(density));
+        const hasFollowed = await isShowing(
+          target,
+          displayState(Number(size.split("x", 1)[0])),
+          `true ${scale} true true ${scale >= 3} 60 bold, italic, and monospaced`,
+        );
+        await delay(4000);
+        const log = await target.read('displayLog.join(", ")');
+        const changed = await parts(target);
+        await target.read("setTimeout(() => location.reload(), 1), 1");
+        await isShowing(target, "globalThis.displayLog == null", "true");
+        await target.read(SHOWS_DISPLAY);
+        await delay(4000);
+        const fresh = await parts(target);
+        const counts = changed.map((one, at) =>
+          differing(one, fresh[at] ?? one, scale),
+        );
+        say(
+          `  ${label}: heard ${log}; pixels that differ from a new page: ${counts.join(", ")}`,
+        );
+        hasPassed &&= hasFollowed && counts.every((count) => count === 0);
+        if (size === "1080x2400")
+          hasPassed &&= log === `resize ${scale}, change false ${scale}`;
+      }
+      return hasPassed;
+    }),
+);
+
+const RUNS_ON = `(() => {
+  document.querySelector("#display")?.remove();
+  document.body.insertAdjacentHTML("beforeend", '<div id="display" style="position:absolute;top:0;left:0;width:100%;height:90000px;z-index:9;background:repeating-linear-gradient(teal 0 100px, gold 100px 200px)"></div>');
+  scrollTo(0, 0);
+  globalThis.fling = { last: 0, at: null, moved: 0 };
+  addEventListener("scroll", () => { fling.last = performance.now(); if (fling.at != null) fling.moved = scrollY - fling.at; });
+  addEventListener("resize", () => { fling.at = scrollY; fling.quiet = performance.now() - fling.last; });
+  return 1;
+})()`;
+
+const stopsFling = survives(
+  "a fling doesn't move the page after the density changes",
+  async (target) =>
+    isPassingWith(DISPLAY_SETTINGS, async () => {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        deviceShell("wm", "density", "420");
+        await delay(3000);
+        await target.read(RUNS_ON);
+        await delay(1000);
+        deviceShell("input swipe 500 1900 500 500 60; wm density 560; sleep 4");
+        const fling = await target.read(
+          "[fling.at, fling.quiet, fling.moved].join()",
+        );
+        const [at = 0, quiet = 0, moved = 0] = fling.split(",").map(Number);
+        say(
+          `  resized at ${Math.round(at)}, ${Math.round(quiet)} ms after a scroll, then moved ${moved.toFixed(1)}`,
+        );
+        if (at > 0 && quiet < 100) return Math.abs(moved) < 1;
+      }
+      say("  no change of density met a fling");
+      return false;
+    }),
+);
+
+const EDITS = `(() => {
+  document.querySelector("#display")?.remove();
+  document.body.insertAdjacentHTML("beforeend", '<div id="display" style="position:absolute;top:0;left:0;width:100%;height:3000px;z-index:9;background:white;color-scheme:light"><textarea id="edited" style="position:absolute;top:500px;left:20px;width:250px;height:100px;border:0;background:white;color:black;font:20px sans-serif;caret-color:rgb(255 0 255)"></textarea></div>');
+  scrollTo(0, 300);
+  return 1;
+})()`;
+
+const EDITOR =
+  "(({ id, value, selectionStart, selectionEnd }) => [id, value, selectionStart, selectionEnd, Math.round(scrollY)].join())(document.activeElement)";
+
+async function caretWidth(): Promise<number> {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const { width, height, pixel } = screen();
+    for (let y = 0; y < height; y += 8) {
+      let count = 0;
+      for (let x = 0; x < width; x++) {
+        const [red = 0, green = 0, blue = 0] = pixel(x, y);
+        if (red > 230 && green < 60 && blue > 230) count += 1;
+        else if (count > 0) return count;
+      }
+    }
+    await delay(170);
+  }
+  return 0;
+}
+
+const keepsEditor = survives(
+  "an editor keeps its text, caret, and keyboard through a density change",
+  async (target) =>
+    isPassingWith(
+      [...DISPLAY_SETTINGS, secureSetting("show_ime_with_hard_keyboard")],
+      async () => {
+        deviceShell("wm", "density", "420");
+        deviceShell("settings put secure show_ime_with_hard_keyboard 1");
+        await delay(3000);
+        await target.read(EDITS);
+        await delay(1000);
+        await target.act(["tap", "#edited"]);
+        await target.act(["type", "#edited", "Hello there"]);
+        await target.read(
+          'document.querySelector("#edited").setSelectionRange(5, 5), 1',
+        );
+        await delay(2000);
+        let hasPassed = true;
+        const before = await target.read(EDITOR);
+        for (const density of [420, 560, 320]) {
+          deviceShell("wm", "density", String(density));
+          await delay(5000);
+          const after = await target.read(EDITOR);
+          const width = await caretWidth();
+          const hasKeyboard = deviceShell("dumpsys", "input_method").includes(
+            "mInputShown=true",
+          );
+          say(
+            `  at ${density}: ${after}, a caret of ${width} pixels, the keyboard ${hasKeyboard ? "up" : "down"}`,
+          );
+          hasPassed &&=
+            after === before &&
+            hasKeyboard &&
+            width === Math.round((2 * density) / 160);
+        }
+        deviceShell("input", "text", "XY");
+        const hasTyped = await isShowing(
+          target,
+          "document.activeElement.value",
+          "HelloXY there",
+        );
+        await target.read(
+          'document.activeElement.blur(), document.querySelector("#display").remove(), scrollTo(0, 0), 1',
+        );
+        return hasPassed && hasTyped;
+      },
+    ),
+);
+
+const COLORS = `
+<style>
+  html, body { background: white !important; color-scheme: light !important; }
+  #display { position: fixed; inset: 0; z-index: 9; background: white; }
+  #display > * { position: absolute; box-sizing: border-box; left: 0; width: 100%; height: 100px; }
+  #display .light { top: 200px; background: rgb(250 220 220); }
+  #display .own { top: 300px; background: rgb(220 250 220); }
+  #display input { top: 400px; width: 100px; }
+  #display .dark { left: 150px; color-scheme: dark; }
+  @media (prefers-color-scheme: dark) { #display .own { background: rgb(20 40 60); } }
+</style>
+<div class="light"></div>
+<div class="own"></div>
+<input>
+<input class="dark">`;
+
+const SHOWS_COLORS = `(() => {
+  document.querySelector("#display")?.remove();
+  const display = document.createElement("div");
+  display.id = "display";
+  display.innerHTML = ${JSON.stringify(COLORS)};
+  document.body.append(display);
+  return 1;
+})()`;
+
+const COLOR_POINTS = [
+  [20, 150],
+  [20, 250],
+  [20, 350],
+  [50, 450],
+  [200, 450],
+] as const;
+
+const FORCED = [
+  ["Force Dark", ["setprop", "debug.hwui.force_dark", "true"]],
+  ["the expanded dark theme", ["settings", "put", "secure", INVERTED, "1"]],
+] as const;
+
+function shownColors(scale: number): string {
+  const { pixel } = screen();
+  return COLOR_POINTS.map(([x, y]) =>
+    pixel(Math.round(x * scale), Math.round(y * scale)).join(" "),
+  ).join(", ");
+}
+
+function hasDarkIcons(id: string): boolean {
+  return deviceShell("dumpsys", "window", "windows")
+    .split(/^ {2}Window #/m)
+    .some(
+      (window) =>
+        window.split("\n", 1)[0]?.includes(` ${id}/`) === true &&
+        window.includes("LIGHT_STATUS_BARS"),
+    );
+}
+
+function lightens(): void {
+  deviceShell("setprop", "debug.hwui.force_dark", "false");
+  deviceShell("settings", "put", "secure", INVERTED, "0");
+  deviceShell("cmd", "uimode", "night", "no");
+}
+
+async function isKeptUnderForcedDark(
+  target: Target,
+  isKept: (label: string) => Promise<boolean>,
+): Promise<boolean> {
+  let hasPassed = true;
+  for (const [label, turnOn] of FORCED) {
+    deviceShell(...turnOn);
+    deviceShell("cmd", "uimode", "night", "yes");
+    const isDark = await isShowing(
+      target,
+      'matchMedia("(prefers-color-scheme: dark)").matches',
+      "true",
+    );
+    await delay(3000);
+    const hasKept = await isKept(label);
+    hasPassed &&= isDark && hasKept;
+    lightens();
+    await delay(2000);
+  }
+  return hasPassed;
+}
+
+const keepsColors = survives(
+  "forced dark leaves the page's colors alone",
+  async (target, id) => {
+    const hasPassed = await isPassingWith(COLOR_SETTINGS, async () => {
+      lightens();
+      await target.read(SHOWS_COLORS);
+      const scale = Number(await target.read("devicePixelRatio"));
+      await delay(3000);
+      const light = shownColors(scale);
+      say(`  light: ${light}`);
+      const expected = light.replace("220 250 220", "20 40 60");
+      const [field, darkField] = light.split(", ").slice(3);
+      const hasKept = await isKeptUnderForcedDark(target, async (label) => {
+        const colors = shownColors(scale);
+        const isReadable = hasDarkIcons(id);
+        say(
+          `  ${label}: ${colors}; ${isReadable ? "dark" : "light"} status bar icons`,
+        );
+        return colors === expected && isReadable;
+      });
+      return (
+        hasKept &&
+        light.startsWith("255 255 255, 250 220 220, 220 250 220, ") &&
+        field === "255 255 255" &&
+        darkField !== field
+      );
+    });
+    await target.read("setTimeout(() => location.reload(), 1), 1");
+    await isShowing(
+      target,
+      'document.querySelector("#display") == null',
+      "true",
+    );
+    return hasPassed;
+  },
+);
+
+const LIGHT_SHEET = `(() => {
+  const style = document.createElement("style");
+  style.className = "light-check";
+  style.textContent = "html, body { background: white !important; color-scheme: light !important; } #snaps, #snaps::part(dialog) { background: rgb(250 220 220) !important; }";
+  document.head.append(style);
+  document.querySelector("#snaps").show();
+  return 1;
+})()`;
+
+function sheetShare(scale: number): number {
+  const { width, height, pixel } = screen();
+  let count = 0;
+  let total = 0;
+  for (
+    let y = Math.round(height - 100 * scale);
+    y < height - 50 * scale;
+    y += 4
+  )
+    for (let x = 0; x < width; x += 4) {
+      total += 1;
+      if (pixel(x, y).join(" ") === "250 220 220") count += 1;
+    }
+  return count / total;
+}
+
+const keepsSheetColors = survives(
+  "forced dark leaves a sheet's colors alone",
+  async (target) =>
+    isPassingWith(COLOR_SETTINGS, async () => {
+      lightens();
+      await target.read(LIGHT_SHEET);
+      const scale = Number(await target.read("devicePixelRatio"));
+      await delay(3000);
+      const light = sheetShare(scale);
+      say(`  light: ${light.toFixed(2)} of the sheet has its own color`);
+      const hasKept = await isKeptUnderForcedDark(target, async (label) => {
+        const share = sheetShare(scale);
+        say(`  ${label}: ${share.toFixed(2)}`);
+        return Math.abs(share - light) < 0.05;
+      });
+      await target.read(
+        'document.querySelector("#snaps").close(), document.querySelector(".light-check").remove(), 1',
+      );
+      return hasKept && light > 0.5;
+    }),
+);
+
+const TURNS = [
+  ["any", "portrait-primary"],
+  ["landscape", "landscape-primary"],
+  ["portrait", "portrait-primary"],
+] as const;
+
+const locksOrientation: Step = {
+  name: "screen.orientation.lock() turns an iPhone, and an iPad says it can't",
+  check: async (target) => {
+    const isTablet =
+      (await target.read("Math.min(screen.width, screen.height) > 600")) ===
+      "true";
+    let hasPassed = true;
+    for (const [wanted, turned] of TURNS) {
+      const answer = await target.read(
+        `screen.orientation.lock("${wanted}").then(() => "locked", (error) => error.name)`,
+      );
+      await delay(3000);
+      const actual = await target.read(
+        '[screen.orientation.type, innerWidth > innerHeight ? "landscape" : "portrait"].join(" ")',
+      );
+      say(`  lock("${wanted}"): ${answer}, then ${actual}`);
+      const type = isTablet ? "portrait-primary" : turned;
+      hasPassed &&=
+        actual === `${type} ${type.split("-", 1)[0]}` &&
+        answer === (type === turned ? "locked" : "NotSupportedError");
+    }
+    await target.read("screen.orientation.unlock(), 1");
+    return hasPassed;
+  },
+};
+
 function counter(title: string): App {
   return {
     folder: `frameworks/${title.toLowerCase()}`,
@@ -652,6 +1168,15 @@ const APPS: Record<string, App> = {
   counter: ladder("counter", "Counter", [
     shows(text(".count"), "0"),
     acts(["tap", ".actions button:last-child"], text(".count"), "1"),
+    ...(platform === "ios" ? [locksOrientation] : []),
+    ...(platform === "android"
+      ? [
+          { ...keepsColors, recover: async () => true },
+          followsDisplay,
+          stopsFling,
+          keepsEditor,
+        ]
+      : []),
   ]),
   todo: ladder("todo", "Todos", [
     acts(
@@ -796,6 +1321,7 @@ const APPS: Record<string, App> = {
             opensDuring("confirm", "false"),
             opensDuring("prompt", "null"),
             opensOverNavigation,
+            { ...keepsSheetColors, recover: async () => true },
             recreatesDuringConfirm,
             reopensFile,
           ]

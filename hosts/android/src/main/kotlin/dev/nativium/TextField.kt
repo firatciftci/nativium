@@ -74,11 +74,12 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
   private var readOnly = false
   private var inputConfig = -1
   private var imeConfig = -1
-  private var caretColor = 0
+  private val caret = GradientDrawable()
   private var lineHeightPx = -1f
 
   init {
     background = null
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) textCursorDrawable = caret
     setPadding(0, 0, 0, 0)
     includeFontPadding = false
     isSaveEnabled = false
@@ -161,14 +162,8 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
       lineHeightPx = look.lineHeight
       if (look.lineHeight < 0) setLineSpacing(0f, 1f) else setLineHeight(look.lineHeight.roundToInt().coerceAtLeast(1))
     }
-    if (caretColor != look.caretColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      caretColor = look.caretColor
-      textCursorDrawable =
-        GradientDrawable().apply {
-          setColor(look.caretColor)
-          setSize((2 * root.density).roundToInt(), 1)
-        }
-    }
+    caret.setColor(look.caretColor)
+    caret.setSize((2 * root.density).roundToInt(), 1)
   }
 
   override fun autofill(value: AutofillValue) {

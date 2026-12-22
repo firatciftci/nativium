@@ -74,7 +74,9 @@ public class NativiumView @JvmOverloads public constructor(
   internal val windowId: String = "main",
 ) : ViewGroup(context), NativePage {
   override val view: View get() = this
-  override val density: Float = resources.displayMetrics.density
+  @Volatile
+  override var density: Float = resources.displayMetrics.density
+    private set
   private val bundle = files?.let { BundleUpdates.launch(context, it) }
   internal val appFiles = AppFiles(bundle, baseURL)
   internal val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
@@ -84,7 +86,7 @@ public class NativiumView @JvmOverloads public constructor(
   private val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
   internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
-  private val tapHighlight = TapHighlight(context, density)
+  private val tapHighlight = TapHighlight(context)
   private var isShowPressPending = false
   private val showPress = Runnable { showTapHighlight() }
   private val fadeTapHighlight = Runnable { tapHighlight.fade() }
@@ -93,7 +95,6 @@ public class NativiumView @JvmOverloads public constructor(
       visibility = INVISIBLE
       importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
-  private var lastScale = density
   private var isHandleDrag = false
   private var resizing = NodeView.NONE
   private var resizeSurface = NodeView.NONE
@@ -230,7 +231,7 @@ public class NativiumView @JvmOverloads public constructor(
   private val motionObserver =
     object : ContentObserver(Handler(Looper.getMainLooper())) {
       override fun onChange(selfChange: Boolean) {
-        if (viewportWidth >= 0) updateEnv(viewportWidth, viewportHeight)
+        refreshEnv()
       }
     }
 
@@ -546,8 +547,7 @@ public class NativiumView @JvmOverloads public constructor(
     preferredDark = dark ?: preferredDark
     preferredFontScale = fontScale ?: preferredFontScale
     preferredReducedMotion = reducedMotion ?: preferredReducedMotion
-    if (viewportWidth < 0) return
-    updateEnv(viewportWidth, viewportHeight)
+    refreshEnv()
   }
 
   internal fun sameOrigin(next: String): String? {
@@ -909,6 +909,7 @@ public class NativiumView @JvmOverloads public constructor(
       ((html?.scrollOriginX ?: 0f) * density).roundToInt(),
       ((html?.scrollOriginY ?: 0f) * density).roundToInt(),
     )
+    viewport.returnToKept(density)
   }
 
   private fun updateBars() {
@@ -1346,15 +1347,15 @@ public class NativiumView @JvmOverloads public constructor(
 
   private fun applyInsets(insets: WindowInsetsCompat) {
     val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-    val next = floatArrayOf(bars.top / density, bars.right / density, bars.bottom / density, bars.left / density)
     if (bars != this.bars) {
       this.bars = bars
       if (!isCovered) applyStage()
     }
     padBars()
+    val next = cssInsets()
     if (!next.contentEquals(safeArea)) {
       safeArea = next
-      if (viewportWidth >= 0) updateEnv(viewportWidth, viewportHeight)
+      refreshEnv()
     }
     val status = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
     if (status != statusBarHeight) {
@@ -1373,7 +1374,7 @@ public class NativiumView @JvmOverloads public constructor(
     val resized = if (mode == 1) keyboardOverlap else 0
     if (resized != resizedByKeyboard && width > 0) {
       resizedByKeyboard = resized
-      updateEnv(width, height - resized)
+      if (resources.displayMetrics.density != density) requestLayout() else updateEnv(width, height - resized)
     }
     host.keyboard(keyboardOverlap / density)
     val inset = if (mode == 0) keyboardOverlap else 0
@@ -1491,8 +1492,7 @@ public class NativiumView @JvmOverloads public constructor(
     super.onConfigurationChanged(newConfig)
     (host.nativeModuleOf("sn.system") as? SystemHost)?.languagesChanged()
     systemSheet = null
-    if (viewportWidth < 0) return
-    updateEnv(viewportWidth, viewportHeight)
+    refreshEnv()
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -1543,8 +1543,10 @@ public class NativiumView @JvmOverloads public constructor(
       chromeHeights[edge] = height
       isChanged = true
     }
-    if (isChanged && viewportWidth >= 0) post { if (!isDestroyed) updateEnv(viewportWidth, viewportHeight) }
+    if (isChanged) post { if (!isDestroyed) refreshEnv() }
   }
+
+  private fun cssInsets() = floatArrayOf(bars.top / density, bars.right / density, bars.bottom / density, bars.left / density)
 
   private fun pageSafeArea(): FloatArray =
     floatArrayOf(
@@ -1555,6 +1557,7 @@ public class NativiumView @JvmOverloads public constructor(
     )
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+    if (viewportWidth >= 0 && resources.displayMetrics.density != density) updateEnv(r - l, b - t - resizedByKeyboard)
     viewport.layout(0, 0, r - l, b - t)
     transitions.layer.layout(0, 0, r - l, b - t)
     tapHighlight.layout(0, 0, r - l, b - t)
@@ -1565,7 +1568,24 @@ public class NativiumView @JvmOverloads public constructor(
     resizeBars()
   }
 
+  private fun rescale(scale: Float) {
+    viewport.keep(density)
+    for (view in views.values) view.scroll?.keep(density)
+    for (offset in clipOffsets.values) offset.set(offset.x / density * scale, offset.y / density * scale)
+    density = scale
+    typesetter.density = scale
+    safeArea = cssInsets()
+  }
+
+  private fun refreshEnv() {
+    if (viewportWidth < 0) return
+    if (resources.displayMetrics.density != density) requestLayout() else updateEnv(viewportWidth, viewportHeight)
+  }
+
   private fun updateEnv(width: Int, height: Int) {
+    val scale = resources.displayMetrics.density
+    val isRescaled = scale != density
+    if (isRescaled) rescale(scale)
     viewportWidth = width
     viewportHeight = height
     if (systemSheet == null) {
@@ -1589,7 +1609,7 @@ public class NativiumView @JvmOverloads public constructor(
       (this.width + (params?.leftMargin ?: 0) + (params?.rightMargin ?: 0)) / density,
       (this.height + (params?.topMargin ?: 0) + (params?.bottomMargin ?: 0)) / density,
     )
-    host.setEnv(
+    val isResized = host.setEnv(
       width / density,
       height / density,
       preferredFontScale ?: configuration.fontScale,
@@ -1599,11 +1619,14 @@ public class NativiumView @JvmOverloads public constructor(
       display?.isHdr == true,
       Pointers.of(configuration),
       pageSafeArea(),
-      resources.displayMetrics.density,
+      scale,
     )
-    val scale = resources.displayMetrics.density
-    if (scale != lastScale) (host.nativeModuleOf("sn.system") as? SystemHost)?.emitScaled(scale.toDouble())
-    lastScale = scale
+    if (isRescaled) (host.nativeModuleOf("sn.system") as? SystemHost)?.emitScaled(scale.toDouble())
+    if (isRescaled) {
+      selection.rescale()
+      if (keyboardOverlap > 0) host.keyboard(keyboardOverlap / density)
+    }
+    if (isResized) host.resized()
     frameObservers()
   }
 

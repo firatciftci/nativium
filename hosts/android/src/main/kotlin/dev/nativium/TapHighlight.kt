@@ -9,7 +9,8 @@ import android.os.SystemClock
 import android.view.View
 import android.view.animation.PathInterpolator
 
-internal class TapHighlight(context: Context, private val density: Float) : View(context) {
+internal class TapHighlight(context: Context) : View(context) {
+  private val density get() = resources.displayMetrics.density
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val path = Path()
   private var shownAt = 0L

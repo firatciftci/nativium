@@ -129,6 +129,15 @@ it("writes the manifest's settings into the Android project", () => {
   expect(files["values/themes.xml"]).toContain(
     '<item name="android:colorPrimary">#663399</item>',
   );
+  expect(files["values/themes.xml"]).toContain(
+    '<item name="android:forceDarkAllowed">false</item>',
+  );
+  expect(files["values/bools.xml"]).toContain(
+    '<bool name="light_theme">true</bool>',
+  );
+  expect(files["values-night/bools.xml"]).toContain(
+    '<bool name="light_theme">false</bool>',
+  );
 });
 
 it("falls back to the document for a start URL on another origin and leaves localhost unlinked", () => {

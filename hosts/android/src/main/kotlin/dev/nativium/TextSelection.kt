@@ -35,11 +35,10 @@ internal class TextSelectionOverlay(
   private val module: () -> EditorHost?,
   private val sync: () -> Unit,
 ) : View(context) {
-  private val density = resources.displayMetrics.density
+  private val density get() = resources.displayMetrics.density
   private val paint = Paint()
-  private val drawables: List<Drawable?> =
-    context.obtainStyledAttributes(intArrayOf(android.R.attr.textSelectHandleLeft, android.R.attr.textSelectHandleRight))
-      .let { attributes -> listOf(attributes.getDrawable(0), attributes.getDrawable(1)).also { attributes.recycle() } }
+  private var drawables = loadHandles()
+  private var shown: SelectionView? = null
   private var handles: List<Rect> = emptyList()
   private var area = RectF()
   private var text = ""
@@ -71,7 +70,17 @@ internal class TextSelectionOverlay(
     return null
   }
 
+  private fun loadHandles(): List<Drawable?> =
+    context.obtainStyledAttributes(intArrayOf(android.R.attr.textSelectHandleLeft, android.R.attr.textSelectHandleRight))
+      .let { attributes -> listOf(attributes.getDrawable(0), attributes.getDrawable(1)).also { attributes.recycle() } }
+
+  fun rescale() {
+    drawables = loadHandles()
+    update(shown)
+  }
+
   fun update(state: SelectionView?) {
+    shown = state
     area = RectF()
     for (piece in state?.pieces ?: emptyList()) {
       val x = piece.x.toFloat()

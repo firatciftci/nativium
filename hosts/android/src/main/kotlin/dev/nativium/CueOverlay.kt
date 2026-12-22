@@ -100,7 +100,7 @@ private class CueText(context: Context, private val cue: MediaCue) : View(contex
   val boxHeight: Int
     get() = layout?.height ?: 0
 
-  private val density = resources.displayMetrics.density
+  private val density get() = resources.displayMetrics.density
 
   fun prepare(size: Float, boxWidth: Int) {
     paint.textSize = size

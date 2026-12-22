@@ -19,6 +19,7 @@ import {
   handlerDescriptors,
   html,
   HTMLDocument,
+  inNextFrame,
   interfaces,
   keyboardMoved,
   nativeHost,
@@ -294,7 +295,8 @@ class MediaQueryList extends EventTarget {
   }
 
   get matches(): boolean {
-    return mediaQueries.slot(this).matches;
+    const { media, scope } = mediaQueries.slot(this);
+    return doesMediaMatch(media, scope);
   }
 
   addListener(listener: ((event: Event) => void) | null): void {
@@ -369,10 +371,11 @@ System.on("languages", (list) => {
 
 System.on("scaled", (scale) => {
   screenScale.value = scale > 0 ? scale : 1;
-  refreshMedia();
+  inNextFrame(refreshMedia);
 });
 
 function refreshMedia(): void {
+  const changed: Array<[MediaQueryList, string, boolean]> = [];
   for (const reference of mediaLists) {
     const list = reference.deref();
     if (list == null) {
@@ -383,13 +386,10 @@ function refreshMedia(): void {
     const isMatches = doesMediaMatch(query.media, query.scope);
     if (isMatches === query.matches) continue;
     query.matches = isMatches;
-    list.dispatchEvent(
-      new MediaQueryListEvent("change", {
-        matches: isMatches,
-        media: query.media,
-      }),
-    );
+    changed.push([list, query.media, isMatches]);
   }
+  for (const [list, media, matches] of changed)
+    list.dispatchEvent(new MediaQueryListEvent("change", { matches, media }));
 }
 
 const sizes = slotted<{ inlineSize: number; blockSize: number }>();

@@ -1252,6 +1252,38 @@ fn z_index_lifts_an_element_out_of_a_parent_that_is_not_a_stacking_context() {
 }
 
 #[test]
+fn a_new_device_scale_sends_every_node_to_the_host_again() {
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 } div { width: 40px; height: 20px; background: red }");
+    let first = b.element(BODY, "div", &[]);
+    let second = b.element(BODY, "div", &[]);
+    let mut core = b.core();
+    let mut env = Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.0,
+        ..Env::default()
+    };
+    core.set_env(env);
+    let mut frames = nativium_core::ffi::Frames::default();
+    let mut sent = |core: &mut Core| {
+        frames.collect(core);
+        let mut ids: Vec<u32> = frames.nodes.iter().map(|node| node.id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    let all = sent(&mut core);
+    assert!(all.contains(&first) && all.contains(&second));
+    core.set_env(env);
+    assert_eq!(sent(&mut core), Vec::<u32>::new());
+    env.scale = 3.0;
+    core.set_env(env);
+    assert_eq!(sent(&mut core), all);
+    core.set_env(env);
+    assert_eq!(sent(&mut core), Vec::<u32>::new());
+}
+
+#[test]
 fn layers_in_clippers_reach_the_host_inside_their_clipper() {
     let mut b = Builder::new();
     b.sheet(

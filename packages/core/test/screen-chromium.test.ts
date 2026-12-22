@@ -95,3 +95,82 @@ it("exposes Screen's members and fires change when the screen size changes, as C
     await app.destroy();
   }
 });
+
+function hear(): void {
+  const heard: Array<string> = [];
+  Reflect.set(globalThis, "heard", heard);
+  const queries = ["(resolution: 2dppx)", "(width: 400px)"].map((text) =>
+    matchMedia(text),
+  );
+  Reflect.set(globalThis, "queries", queries);
+  const now = (name: string): void => {
+    heard.push(
+      [name, devicePixelRatio, ...queries.map(({ matches }) => matches)].join(
+        " ",
+      ),
+    );
+  };
+  for (const query of queries)
+    query.addEventListener("change", ({ media }) => {
+      now(`change ${media}`);
+    });
+  let hasFrame = false;
+  addEventListener("resize", () => {
+    now("resize");
+    if (hasFrame) return;
+    hasFrame = true;
+    requestAnimationFrame(() => {
+      hasFrame = false;
+      now("frame");
+    });
+  });
+}
+
+async function twoFrames(): Promise<unknown> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  });
+}
+
+function takeHeard(): Array<string> {
+  return (Reflect.get(globalThis, "heard") as Array<string>).splice(0);
+}
+
+it("fires resize, then the media queries' changes, then animation frames for a new size and a new scale, as Chromium does", async () => {
+  const start = { width: 400, height: 800, scale: 2 };
+  const changes = [
+    { width: 300, height: 600, scale: 2 },
+    { width: 400, height: 800, scale: 3 },
+    { width: 320, height: 640, scale: 2 },
+  ];
+  const session = await page.context().newCDPSession(page);
+  const emulate = async (shown: typeof start): Promise<void> => {
+    await session.send("Emulation.setDeviceMetricsOverride", {
+      width: shown.width,
+      height: shown.height,
+      deviceScaleFactor: shown.scale,
+      mobile: true,
+    });
+    await page.evaluate(twoFrames);
+  };
+  await emulate(start);
+  await page.evaluate(hear);
+  const expected: Array<Array<string>> = [];
+  for (const change of changes) {
+    await emulate(change);
+    expected.push(await page.evaluate(takeHeard));
+  }
+  const app = launch(Counter, { url: ORIGIN, viewport: start });
+  try {
+    hear();
+    const actual: Array<Array<string>> = [];
+    for (const change of changes) {
+      app.prefer(change);
+      await twoFrames();
+      actual.push(takeHeard());
+    }
+    expect(actual).toEqual(expected);
+  } finally {
+    await app.destroy();
+  }
+});

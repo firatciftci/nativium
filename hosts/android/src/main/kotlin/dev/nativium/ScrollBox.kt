@@ -3,6 +3,7 @@ package dev.nativium
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.PointF
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -11,6 +12,8 @@ import android.view.accessibility.AccessibilityEvent
 import android.widget.HorizontalScrollView
 import android.widget.OverScroller
 import android.widget.ScrollView
+import androidx.core.graphics.component1
+import androidx.core.graphics.component2
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -212,6 +215,26 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     exactX = x
     exactY = y
     restore((x * density).roundToInt(), (y * density).roundToInt())
+  }
+
+  private var kept: PointF? = null
+
+  fun keep(density: Float) {
+    kept = PointF(cssX(density), cssY(density))
+    silent = true
+    repeat(2) {
+      horizontal.smoothScrollBy(0, 0)
+      smoothScrollBy(0, 0)
+    }
+  }
+
+  fun returnToKept(density: Float) {
+    val (x, y) = kept ?: return
+    kept = null
+    restoreExact(x, y, density)
+    settleX = offsetX
+    settleY = offsetY
+    slack = 1
   }
 
   private var dragX = 0

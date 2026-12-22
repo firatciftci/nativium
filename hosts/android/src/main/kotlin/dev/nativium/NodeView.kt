@@ -91,6 +91,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     private set
   private val previous = IntArray(STRIDE)
   private var previousStrings: List<String?> = emptyList()
+  private var scaledTo = root.density
   private var compositing = false
   private var outlineWidth = 0f
   private var outlineStyle = 0
@@ -202,10 +203,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     scroll?.nodeId = id
   }
 
-  fun recycle() {
-    flags = 0
-    clip = null
-    blend = 0
+  private fun forgetScaled() {
     applyEffects(Effects.NONE)
     piecesKey = 0
     pieces = null
@@ -213,6 +211,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     clipPaths = null
     maskKey = 0
     mask = null
+    svgKey = 0L
+    showSvg(null)
+  }
+
+  fun recycle() {
+    flags = 0
+    clip = null
+    blend = 0
+    forgetScaled()
     decor = null
     ink = null
     inkKey = null
@@ -221,8 +228,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     imageKey = null
     image = null
     bitmap = null
-    svgKey = 0L
-    showSvg(null)
     text = null
     absoluteX = Float.NaN
     absoluteY = Float.NaN
@@ -244,6 +249,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     placeholderFamily: String?,
     parent: NodeView?,
   ) {
+    if (scaledTo != root.density) {
+      scaledTo = root.density
+      forgetScaled()
+      previousStrings = emptyList()
+    }
     val strings = listOf(text, family, image, features, placeholderFamily)
     var isSame = strings == previousStrings
     for (k in 0 until STRIDE) {
@@ -839,6 +849,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       (scrollOriginX * root.density).roundToInt(),
       (scrollOriginY * root.density).roundToInt(),
     )
+    box.returnToKept(root.density)
     if (fresh || box.reportedX.isNaN()) {
       box.restoreExact(restoreX, restoreY, root.density)
       box.reportedX = restoreX

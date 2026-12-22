@@ -48,7 +48,7 @@ internal class Images(
   private val flying = HashSet<Int>()
   private val vectors = HashSet<String>()
   private val allowed = HashMap<String, Boolean>()
-  private val density = context.resources.displayMetrics.density
+  private val density get() = context.resources.displayMetrics.density
 
   fun resolve(source: String): String {
     val trimmed = source.trim()

@@ -434,7 +434,11 @@ export function appManifest(shell: Shell): string {
 }
 
 function theme(items: string): string {
-  return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <style name="Theme.App" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">\n    <item name="android:windowLightStatusBar">true</item>\n    <item name="android:windowLightNavigationBar">true</item>\n${items}  </style>\n</resources>\n`;
+  return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <style name="Theme.App" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">\n    <item name="android:windowLightStatusBar">true</item>\n    <item name="android:windowLightNavigationBar">true</item>\n    <item name="android:forceDarkAllowed">false</item>\n    <item name="android:isLightTheme">@bool/light_theme</item>\n${items}  </style>\n</resources>\n`;
+}
+
+function lightTheme(isLight: boolean): string {
+  return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <bool name="light_theme">${isLight}</bool>\n</resources>\n`;
 }
 
 function resourceText(text: string): string {
@@ -520,6 +524,8 @@ export function resources(shell: Shell): Record<string, string> {
     ...googleServices(shell),
     "values/strings.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="app_name">${resourceText(shell.name)}</string>\n${labels}</resources>\n`,
     "values/colors.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <color name="launch_background">${escapeXml(shell.splash.background)}</color>\n</resources>\n`,
+    "values/bools.xml": lightTheme(true),
+    "values-night/bools.xml": lightTheme(false),
     "values/themes.xml": theme(
       `    <item name="android:windowBackground">@drawable/launch</item>\n${primary}`,
     ),

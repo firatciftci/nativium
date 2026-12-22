@@ -465,6 +465,7 @@ class Headless {
   private readonly requests = new Map<number, AbortController>();
   private viewport: HeadlessViewport;
   private resizedByKeyboard = 0;
+  private isResizing = false;
   private time: number;
   private readonly core = shared;
   private readonly internal: HeadlessInternals;
@@ -931,6 +932,7 @@ class Headless {
   }
 
   settle(): void {
+    if (this.isResizing) return;
     beginFrame();
     let rounds = 0;
     do {
@@ -1437,12 +1439,17 @@ class Headless {
   prefer(changes: Partial<HeadlessViewport>): void {
     const { width, height, scale } = this.viewport;
     this.viewport = { ...this.viewport, ...changes };
-    this.applyViewport();
-    if (this.viewport.scale !== scale)
-      this.internal.web.setScale(this.viewport.scale ?? 3);
+    this.isResizing = true;
+    try {
+      this.applyViewport();
+      if (this.viewport.scale !== scale)
+        this.internal.web.setScale(this.viewport.scale ?? 3);
+      if (this.viewport.width !== width || this.viewport.height !== height)
+        viewportResized();
+    } finally {
+      this.isResizing = false;
+    }
     this.settle();
-    if (this.viewport.width !== width || this.viewport.height !== height)
-      viewportResized();
   }
 
   async destroy(): Promise<void> {

@@ -16,7 +16,13 @@ import java.text.BreakIterator
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-internal class Typesetter(private val density: Float, private val fonts: Fonts) {
+internal class Typesetter(density: Float, private val fonts: Fonts) {
+  var density = density
+    set(value) {
+      field = value
+      reset()
+    }
+
   private data class Font(
     val family: String,
     val size: Float,

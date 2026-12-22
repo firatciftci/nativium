@@ -1918,14 +1918,14 @@ struct Host {
     return out;
   }
 
-  void setEnv(SnEnv next) {
+  bool setEnv(SnEnv next) {
     bool resized = hasEnv && (next.width != viewportWidth || next.height != viewportHeight);
     hasEnv = true;
     viewportWidth = next.width;
     viewportHeight = next.height;
     sn_core_set_env(core, next);
     sync(true);
-    if (resized) enter([&] { callBridge("resized"); });
+    return resized;
   }
 
   void setSystemSheet(std::string_view css) {
@@ -3269,18 +3269,23 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   return reinterpret_cast<jlong>(host);
 }
 
-JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetEnv(JNIEnv*, jobject, jlong handle, jfloat width,
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeSetEnv(JNIEnv*, jobject, jlong handle, jfloat width,
                                                                       jfloat height, jfloat fontScale, jboolean dark,
                                                                       jboolean reducedMotion, jboolean highContrast,
                                                                       jboolean highDynamicRange, jboolean hover,
                                                                       jboolean coarse, jboolean anyHover,
                                                                       jboolean anyFine, jfloat top, jfloat right,
                                                                       jfloat bottom, jfloat left, jfloat scale) {
-  from(handle)->setEnv(SnEnv{width, height, fontScale, static_cast<bool>(dark), static_cast<bool>(hover),
-                             static_cast<bool>(coarse), static_cast<bool>(anyHover), static_cast<bool>(anyFine),
-                             static_cast<bool>(reducedMotion), static_cast<bool>(highContrast),
-                             static_cast<bool>(highContrast), false, static_cast<bool>(highDynamicRange),
-                             {top, right, bottom, left}, scale});
+  return from(handle)->setEnv(SnEnv{width, height, fontScale, static_cast<bool>(dark), static_cast<bool>(hover),
+                                    static_cast<bool>(coarse), static_cast<bool>(anyHover), static_cast<bool>(anyFine),
+                                    static_cast<bool>(reducedMotion), static_cast<bool>(highContrast),
+                                    static_cast<bool>(highContrast), false, static_cast<bool>(highDynamicRange),
+                                    {top, right, bottom, left}, scale});
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeResized(JNIEnv*, jobject, jlong handle) {
+  Host* host = from(handle);
+  host->enter([&] { host->callBridge("resized"); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetScreen(JNIEnv*, jobject, jlong handle, jfloat width,

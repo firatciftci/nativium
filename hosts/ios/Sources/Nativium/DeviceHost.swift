@@ -6,12 +6,15 @@ import UserNotifications
 open class NativiumHostController: UIViewController {
   @_spi(Dev) public var prerenders: Prerenders?
   var orientationLock: UIInterfaceOrientationMask?
+  private var keepsOrientation = false
   var isImmersive = false
   var isCanvasDark = false
 
-  func lockOrientation(_ mask: UIInterfaceOrientationMask?) {
+  func lockOrientation(_ mask: UIInterfaceOrientationMask?, isResizable: Bool = false) {
     orientationLock = mask
+    keepsOrientation = isResizable && mask != .all
     setNeedsUpdateOfSupportedInterfaceOrientations()
+    setNeedsUpdateOfPrefersInterfaceOrientationLocked()
     guard let window = viewIfLoaded?.window, let scene = window.windowScene else { return }
     let wanted = mask ?? UIApplication.shared.supportedInterfaceOrientations(for: window)
     scene.requestGeometryUpdate(.iOS(interfaceOrientations: wanted)) { _ in }
@@ -24,6 +27,10 @@ open class NativiumHostController: UIViewController {
 
   override open var supportedInterfaceOrientations: UIInterfaceOrientationMask {
     orientationLock ?? super.supportedInterfaceOrientations
+  }
+
+  override open var prefersInterfaceOrientationLocked: Bool {
+    keepsOrientation || super.prefersInterfaceOrientationLocked
   }
 
   override open var prefersStatusBarHidden: Bool {
@@ -130,16 +137,32 @@ final class DeviceHost: SnDeviceSpec {
       case "landscape": .landscape
       default: .portrait
       }
-    guard let window = nativeView?.window, let controller,
-      !UIApplication.shared.supportedInterfaceOrientations(for: window).intersection(mask).isEmpty
-    else { throw DOMError.notSupported("screen.orientation.lock() is not available on this device.") }
+    guard let window = nativeView?.window, let controller else { throw Self.cannotLock }
+    let isResizable = Self.isResizable(window)
+    guard !UIApplication.shared.supportedInterfaceOrientations(for: window).intersection(mask).isEmpty,
+      !isResizable || mask.contains(Self.current(window))
+    else { throw Self.cannotLock }
     locked = controller
-    controller.lockOrientation(mask)
+    controller.lockOrientation(mask, isResizable: isResizable)
   }
 
   func unlockOrientation() throws {
     locked?.lockOrientation(nil)
     locked = nil
+  }
+
+  private static var cannotLock: DOMError {
+    .notSupported("screen.orientation.lock() is not available on this device.")
+  }
+
+  @MainActor private static func isResizable(_ window: UIWindow) -> Bool {
+    window.traitCollection.userInterfaceIdiom == .pad
+      && Bundle.main.object(forInfoDictionaryKey: "UIRequiresFullScreen") as? Bool != true
+  }
+
+  @MainActor private static func current(_ window: UIWindow) -> UIInterfaceOrientationMask {
+    let orientation = window.windowScene?.effectiveGeometry.interfaceOrientation ?? .portrait
+    return UIInterfaceOrientationMask(rawValue: 1 << orientation.rawValue)
   }
 
   func battery() throws -> BatteryReading {
