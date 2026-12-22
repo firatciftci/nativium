@@ -28,6 +28,7 @@ import { startActivity, targets } from "#cli/devices";
 import { buildIos } from "#cli/ios";
 import { Controller, HeadlessHost } from "#core/dev/index";
 import { isOp } from "#core/dev/protocol";
+import { withToken } from "#core/dev/token";
 import { phone, PHONE_ARGS } from "#oracle/phone";
 import { Hub } from "#vite/hub";
 import type { Step as FlowStep } from "./app-flow.ts";
@@ -1056,7 +1057,7 @@ function launchIos(cwd: string, port: number): () => void {
     udid ?? "",
     id,
     "-nativiumServer",
-    `http://localhost:${port}/`,
+    withToken(`http://localhost:${port}/`),
   ]);
   return () => {
     terminate(id);
@@ -1091,7 +1092,7 @@ function launchAndroid(cwd: string, ports: Array<number>): () => void {
   run(
     adb,
     startActivity(serial ?? "", activity.trim(), {
-      nativiumServer: `http://localhost:${ports.at(-1)}/`,
+      nativiumServer: withToken(`http://localhost:${ports.at(-1)}/`),
       nativiumDevice: target,
     }),
   );

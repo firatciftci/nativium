@@ -12,7 +12,7 @@ You can use Chrome DevTools to debug your native app. `nativium dev` exposes the
 
 Each device appears as a separate target named after the app and the device.
 
-By default, Chrome looks for targets on `localhost:9222`, where `nativium dev` listens. If another program is using that port, click **Configure** next to **Discover network targets** and add the dev server's address (such as `localhost:5173`).
+By default, Chrome looks for targets on `localhost:9222`, where `nativium dev` listens. If another program is using that port, `nativium dev` prints the address it uses instead. Click **Configure** next to **Discover network targets** and add that address.
 
 ## What works
 

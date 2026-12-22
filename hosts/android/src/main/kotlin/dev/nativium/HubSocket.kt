@@ -9,6 +9,14 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
+private const val TOKEN = "token"
+
+private fun HttpUrl.hub(): HttpUrl {
+  val hub = newBuilder().encodedPath("/__nativium").query(null)
+  queryParameter(TOKEN)?.let { hub.addQueryParameter(TOKEN, it) }
+  return hub.build()
+}
+
 @DevApi
 public class HubSocket(
   http: OkHttpClient,
@@ -24,7 +32,7 @@ public class HubSocket(
   private var isClosed = false
   private val socket: WebSocket =
     http.newWebSocket(
-      Request.Builder().url(server.resolve(PATH)!!).build(),
+      Request.Builder().url(server.hub()).build(),
       object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) =
           onMain {
@@ -66,7 +74,7 @@ public class HubSocket(
     main.post { if (!isClosed) body() }
   }
 
-  private companion object {
-    const val PATH = "/__nativium"
+  public companion object {
+    public fun withoutToken(server: HttpUrl): HttpUrl = server.newBuilder().removeAllQueryParameters(TOKEN).build()
   }
 }

@@ -9,6 +9,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Op } from "#core/dev/protocol";
 import { Controller } from "#core/dev/controller";
+import { shareNewToken } from "#core/dev/token";
 import { adbPath, emulator } from "./adb.ts";
 import { knownLoss, lossDuring } from "./device-health.ts";
 import { InfraError } from "./infra.ts";
@@ -20,6 +21,8 @@ type Target = {
   udid?: string | undefined;
   serial?: string | undefined;
 };
+
+shareNewToken();
 
 const root = path.resolve(import.meta.dirname, "..");
 const cli = path.join(root, "packages/cli/src/cli.ts");

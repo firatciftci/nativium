@@ -2,7 +2,7 @@ import type { Device } from "@nativium/core/internal/dev";
 import type { Buffer } from "node:buffer";
 import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
-import { Controller } from "@nativium/core/internal/dev";
+import { Controller, withToken } from "@nativium/core/internal/dev";
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -326,7 +326,7 @@ type Inspector = {
 };
 
 async function inspector(device: Device): Promise<Inspector | null> {
-  const response = await fetch(new URL("/json/list", local));
+  const response = await fetch(withToken(new URL("/json/list", local).href));
   const targets = (await response.json()) as Array<{
     id: string;
     webSocketDebuggerUrl: string;
@@ -555,7 +555,7 @@ try {
   writeFileSync(MESSAGE, original);
   await openLink(
     device,
-    `nativium-dev://connect?url=${encodeURIComponent(lan)}`,
+    `nativium-dev://connect?url=${encodeURIComponent(withToken(lan))}`,
   );
   const linked = await until(async () => connected(hub, lan), 120);
   report("QR link connects over the local network", linked != null, lan);

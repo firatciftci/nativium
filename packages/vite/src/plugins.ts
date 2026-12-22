@@ -315,7 +315,7 @@ export function httpServerOf(
   return server.httpServer ?? (ws === false ? null : (ws?.server ?? null));
 }
 
-function serverOrigin(server: ViteDevServer): string | null {
+export function serverOrigin(server: ViteDevServer): string | null {
   const local = server.resolvedUrls?.local[0];
   if (local != null) return local;
   const address = httpServerOf(server)?.address();

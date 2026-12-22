@@ -61,6 +61,6 @@ pnpm refuses to install a package with an install script until you allow or deny
 ## Generated folders
 
 - `dist/` holds the web app, the native bundle, and the release apps
-- `.nativium/` holds the generated Xcode and Gradle projects and the state of the dev server
+- `.nativium/` holds the generated Xcode and Gradle projects, the state of the dev server, and the token that lets your devices connect to it
 
 Both folders are in `.gitignore`. Every build regenerates the native projects, so don't edit or commit them.

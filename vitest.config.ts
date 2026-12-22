@@ -26,6 +26,7 @@ export default defineConfig({
       "scripts/test-trace-setup.ts",
       "scripts/test-cleanup.ts",
     ],
+    env: { NATIVIUM_DEV_TOKEN: "the-token-every-test-shares" },
     testTimeout: 30_000,
     hookTimeout: 60_000,
     ...(process.env.NATIVIUM_TEST_WORKERS != null && {

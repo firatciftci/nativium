@@ -125,7 +125,7 @@ class DevActivity : ComponentActivity() {
     val current = ++generation
     main.removeCallbacksAndMessages(null)
     prerenders.cancelAll()
-    val target = url ?: prerenders.active?.url ?: server.toString()
+    val target = url ?: prerenders.active?.url ?: HubSocket.withoutToken(server).toString()
     fetch { source, reason ->
       onMain(current) {
         when {
@@ -196,7 +196,7 @@ class DevActivity : ComponentActivity() {
   private fun retry(reason: String) {
     val delay = (BACKOFF shl failures.coerceAtMost(4)).coerceAtMost(MAX_BACKOFF)
     failures++
-    Log.w(TAG, "the dev server at $server is unreachable ($reason); retrying in $delay ms")
+    Log.w(TAG, "the dev server at ${HubSocket.withoutToken(server)} is unreachable ($reason); retrying in $delay ms")
     generation++
     main.postDelayed({ load(null) }, delay)
   }

@@ -20,11 +20,14 @@ import {
   APP_NOT_STARTED,
   DEV_AUTH_SCHEME,
   HUB_PATH,
+  projectToken,
 } from "@nativium/core/internal/build";
 import { createHash } from "node:crypto";
 import { WebSocketServer } from "ws";
+import type { AllowedHosts } from "./guard.ts";
 import type { Mapped } from "./stack.ts";
 import { WARM } from "./dev-prefetch.ts";
+import { addressOf, Guard, isLoopback, peerOf, refuse } from "./guard.ts";
 import { Inspectors } from "./inspector.ts";
 
 type Listener = (data: unknown, client: HotChannelClient) => void;
@@ -211,17 +214,10 @@ export class Hub {
   private readonly keys = new Map<string, { code: string; keyed: Keyed }>();
   private readonly folders: () => Folders;
   private readonly mapped: (text: string) => Promise<Mapped>;
+  private readonly guard: Guard;
+  private token: string | null = null;
   readonly channel: HotChannel;
-  readonly inspectors = new Inspectors({
-    list: () =>
-      Array.from(this.connections, ([socket, { device }]) => ({
-        socket,
-        device,
-      })),
-    post: (socket, message) => {
-      this.post(socket, message);
-    },
-  });
+  readonly inspectors: Inspectors;
 
   constructor(
     start: () => Message,
@@ -229,12 +225,30 @@ export class Hub {
     detected: () => ReadonlySet<string>,
     folders: () => Folders,
     mapped: (text: string) => Promise<Mapped> = async (text) => ({ text }),
+    allowedHosts: () => AllowedHosts = () => [],
   ) {
     this.start = start;
     this.mapped = mapped;
     this.folders = folders;
     this.logger = logger;
     this.detected = detected;
+    this.guard = new Guard(
+      () => (this.token ??= projectToken(this.folders().root)),
+      allowedHosts,
+      logger,
+    );
+    this.inspectors = new Inspectors({
+      list: () =>
+        Array.from(this.connections, ([socket, { device }]) => ({
+          socket,
+          device,
+        })),
+      post: (socket, message) => {
+        this.post(socket, message);
+      },
+      guard: this.guard,
+      announce: (text) => this.logger().warn(text),
+    });
     this.channel = {
       send: (payload: HotPayload) => {
         for (const [socket, connection] of this.connections) {
@@ -272,9 +286,10 @@ export class Hub {
     };
   }
 
-  private connect(socket: WebSocket): void {
+  private connect(socket: WebSocket, address: string): void {
+    const from = isLoopback(address) ? "" : ` from ${address}`;
     socket.on("message", (data: Buffer) => {
-      this.receive(socket, JSON.parse(data.toString("utf8")) as Message);
+      this.receive(socket, JSON.parse(data.toString("utf8")) as Message, from);
     });
     socket.on("close", () => {
       const connection = this.connections.get(socket);
@@ -305,6 +320,7 @@ export class Hub {
   private greet(
     socket: WebSocket,
     message: Extract<Message, { channel: "hello" }>,
+    from: string,
   ): void {
     if (message.role === "controller") {
       this.controllers.add(socket);
@@ -328,13 +344,15 @@ export class Hub {
         channel: "vite",
         payload: { type: "custom", event: WARM, data: [...previous] },
       });
-    this.logger().info(`${message.device.name} connected`);
+    const connected = `${message.device.name} connected${from}`;
+    if (from === "") this.logger().info(connected);
+    else this.logger().warn(connected);
     this.notify({ type: "connect", time: Date.now(), device });
     this.emit("vite:client:connect", undefined, connection.client);
     this.post(socket, this.start());
   }
 
-  private receive(socket: WebSocket, message: Message): void {
+  private receive(socket: WebSocket, message: Message, from: string): void {
     switch (message.channel) {
       case "start":
       case "overlay": {
@@ -346,7 +364,7 @@ export class Hub {
         return;
       }
       case "hello": {
-        this.greet(socket, message);
+        this.greet(socket, message, from);
         return;
       }
       case "vite": {
@@ -581,11 +599,16 @@ export class Hub {
       (request: IncomingMessage, socket: Duplex, head: Buffer) => {
         if (
           this.inspectors.upgrade(request, socket, head) ||
-          new URL(request.url ?? "/", "http://localhost").pathname !== HUB_PATH
+          addressOf(request)?.pathname !== HUB_PATH
         )
           return;
+        const why = this.guard.refusal(request, "a dev server connection");
+        if (why != null) {
+          refuse(socket, why);
+          return;
+        }
         this.server.handleUpgrade(request, socket, head, (ws) => {
-          this.connect(ws);
+          this.connect(ws, peerOf(request));
         });
       },
     );

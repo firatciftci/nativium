@@ -2,7 +2,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { afterAll, expect, it, onTestFinished } from "vitest";
-import { Controller, HeadlessHost } from "#dev/index";
+import { Controller, HeadlessHost, withToken } from "#dev/index";
 import { sharedChromium } from "./fixtures/chromium.ts";
 
 type Reply = {
@@ -116,7 +116,7 @@ function byNodeId(node: Described, id: number): Described | undefined {
 }
 
 async function json<T>(path: string): Promise<T> {
-  const response = await fetch(new URL(path, url));
+  const response = await fetch(withToken(new URL(path, url).href));
   return (await response.json()) as T;
 }
 
@@ -151,7 +151,7 @@ it("lists the device for chrome://inspect", async () => {
     ["page", "Nativium on inspected"],
   ]);
   expect(targets[0]?.webSocketDebuggerUrl).toMatch(
-    /^ws:\/\/.+\/__nativium\/inspector\/1$/,
+    /^ws:\/\/.+\/__nativium\/inspector\/1\?token=.+$/,
   );
   const version = await json<Record<string, string>>("/json/version");
   expect(version["Protocol-Version"]).toBe("1.3");

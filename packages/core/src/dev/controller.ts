@@ -1,5 +1,5 @@
 import type { DevEvent, Device, Message, Op } from "./protocol.ts";
-import { HUB_PATH } from "./protocol.ts";
+import { hubURL } from "./token.ts";
 
 type Waiter = {
   resolve: (value: unknown) => void;
@@ -10,7 +10,7 @@ const ANSWER_LIMIT = 120_000;
 
 export class Controller {
   static async connect(url: string, limit = ANSWER_LIMIT): Promise<Controller> {
-    const socket = new WebSocket(new URL(HUB_PATH, url.replace(/^http/, "ws")));
+    const socket = new WebSocket(hubURL(url));
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await new Promise<void>((resolve, reject) => {
@@ -20,7 +20,7 @@ export class Controller {
           () =>
             reject(
               new Error(
-                `no dev server at ${url}; start one with \`nativium dev\``,
+                `couldn't connect to a dev server at ${url}. Start one with \`nativium dev\`. If one is already running, check its terminal for why it refused the connection.`,
               ),
             ),
           { once: true },

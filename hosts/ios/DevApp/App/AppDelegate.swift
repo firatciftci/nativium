@@ -69,15 +69,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let name = origin.string ?? server.absoluteString
     origin.path = "/"
     let base = origin.url
+    let page = server.withoutToken
     let count = UserDefaults.standard.integer(forKey: "nativiumWindows")
     let ids = count > 1 ? (1...count).map(String.init) : ["main"]
     let panes = ids.map { id in
       let make = { (url: URL) in NativiumView(origin: name, baseURL: base, url: url, window: id) }
-      let view = make(server)
+      let view = make(page)
       let controller = NativiumHostController()
       controller.view = view
       let dev = HubSessions(server: server, controller: controller, make: make) { session in
-        let (client, response) = try await session.data(from: server.appending(path: "__nativium/client.js"))
+        let (client, response) = try await session.data(from: page.appending(path: "__nativium/client.js"))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return (client, "nativium-client.js")
       }

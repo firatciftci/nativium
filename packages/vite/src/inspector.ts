@@ -6,8 +6,11 @@ import type { WebSocket } from "ws";
 import { INSPECTOR_PATH } from "@nativium/core/internal/build";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
+import type { Guard } from "./guard.ts";
+import { addressOf, DEVTOOLS_ORIGIN, refuse } from "./guard.ts";
 
 export const DISCOVERY_PORT = 9222;
+const DISCOVERY_PORTS = 10;
 
 type Target = { device: Device; socket: WebSocket };
 type Session = { devtools: WebSocket; device: WebSocket };
@@ -15,7 +18,11 @@ type Session = { devtools: WebSocket; device: WebSocket };
 export type Targets = {
   list: () => Array<Target>;
   post: (socket: WebSocket, message: Message) => void;
+  guard: Guard;
+  announce: (text: string) => void;
 };
+
+const LISTINGS = new Set(["/json", "/json/list", "/json/version"]);
 
 function title(device: Device): string {
   return `${device.app ?? "Nativium"} on ${device.name}`;
@@ -53,7 +60,9 @@ export class Inspectors {
       .list()
       .filter(({ device }) => device.isPrerendering !== true);
     return shown.map(({ device }) => {
-      const socket = `${host}${INSPECTOR_PATH}/${device.id ?? ""}`;
+      const socket = this.targets.guard.signed(
+        `${host}${INSPECTOR_PATH}/${device.id ?? ""}`,
+      );
       return {
         description: `${device.platform} ${device.name}`,
         devtoolsFrontendUrl: `devtools://devtools/bundled/inspector.html?ws=${socket}`,
@@ -70,25 +79,50 @@ export class Inspectors {
     request: IncomingMessage,
     response: ServerResponse,
     origin: string,
+    isDiscovery = false,
   ): boolean {
-    const { pathname } = new URL(request.url ?? "/", "http://localhost");
-    const host = request.headers.host ?? "localhost";
-    let body: unknown;
-    if (pathname === "/json" || pathname === "/json/list")
-      body = this.describe(host, origin);
-    else if (pathname === "/json/version")
-      body = { Browser: "Nativium", "Protocol-Version": "1.3" };
-    else return false;
+    const pathname = addressOf(request)?.pathname ?? "";
+    if (!LISTINGS.has(pathname)) return false;
+    const { guard } = this.targets;
+    const what = "a request for the DevTools targets";
+    const why = isDiscovery
+      ? guard.localRefusal(request, what)
+      : guard.refusal(request, what);
+    if (why != null) {
+      response.statusCode = 403;
+      response.end(`Refused: ${why}\n`);
+      return true;
+    }
+    const body =
+      pathname === "/json/version"
+        ? { Browser: "Nativium", "Protocol-Version": "1.3" }
+        : this.describe(request.headers.host ?? "localhost", origin);
     response.setHeader("Content-Type", "application/json; charset=UTF-8");
     response.end(JSON.stringify(body));
     return true;
   }
 
-  upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): boolean {
-    const { pathname } = new URL(request.url ?? "/", "http://localhost");
-    if (!pathname.startsWith(`${INSPECTOR_PATH}/`)) return false;
-    const id = decodeURIComponent(pathname.slice(INSPECTOR_PATH.length + 1));
-    const target = this.targets.list().find(({ device }) => device.id === id);
+  upgrade(
+    request: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    isDiscovery = false,
+  ): boolean {
+    const pathname = addressOf(request)?.pathname;
+    if (pathname?.startsWith(`${INSPECTOR_PATH}/`) !== true) return false;
+    const why = this.targets.guard.refusal(
+      request,
+      "a DevTools connection",
+      [DEVTOOLS_ORIGIN],
+      isDiscovery,
+    );
+    if (why != null) {
+      refuse(socket, why);
+      return true;
+    }
+    const target = this.targets
+      .list()
+      .find(({ device }) => pathname === `${INSPECTOR_PATH}/${device.id}`);
     if (target == null) {
       socket.destroy();
       return true;
@@ -118,10 +152,11 @@ export class Inspectors {
     }
   }
 
-  listen(origin: () => string): void {
+  listen(origin: () => string, first = DISCOVERY_PORT, taken = 0): void {
     if (this.discovery != null) return;
+    const port = first + taken;
     const discovery = createServer((request, response) => {
-      if (this.serve(request, response, origin())) {
+      if (this.serve(request, response, origin(), true)) {
         return;
       }
 
@@ -129,12 +164,21 @@ export class Inspectors {
       response.end();
     });
     discovery.on("upgrade", (request, socket: Duplex, head: Buffer) => {
-      if (!this.upgrade(request, socket, head)) socket.destroy();
+      if (!this.upgrade(request, socket, head, true)) socket.destroy();
     });
-    discovery.on("error", () => {
+    discovery.on("error", (error: NodeJS.ErrnoException) => {
+      if (this.discovery !== discovery) return;
       this.discovery = null;
+      if (error.code === "EADDRINUSE" && taken + 1 < DISCOVERY_PORTS)
+        this.listen(origin, first, taken + 1);
     });
-    discovery.listen(DISCOVERY_PORT, "127.0.0.1");
+    discovery.on("listening", () => {
+      if (taken > 0)
+        this.targets.announce(
+          `port ${first} is in use, so Chrome DevTools finds this server's devices at localhost:${port}; to add that address, click Configure in chrome://inspect`,
+        );
+    });
+    discovery.listen(port, "127.0.0.1");
     discovery.unref();
     this.discovery = discovery;
   }

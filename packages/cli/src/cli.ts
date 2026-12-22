@@ -8,6 +8,10 @@ import {
   HeadlessHost,
   isOp,
   OPS,
+  projectToken,
+  savedToken,
+  shareToken,
+  withToken,
 } from "@nativium/core/internal/dev";
 import { nativeApi } from "@nativium/vite/integration";
 import { findRunner } from "@nativium/vite/internal/integrations";
@@ -108,10 +112,18 @@ function projectApps(root: string): Array<string> {
   }
 }
 
+function useSavedToken(root: string): void {
+  const token = savedToken(root);
+  if (token != null) shareToken(token);
+}
+
 function server(port: string | undefined): { root: string; url: string } {
-  if (port != null)
-    return { root: process.cwd(), url: `http://localhost:${port}/` };
-  return findServer(process.cwd());
+  const found =
+    port == null
+      ? findServer(process.cwd())
+      : { root: process.cwd(), url: `http://localhost:${port}/` };
+  useSavedToken(found.root);
+  return found;
 }
 
 function formatTree(node: Tree, depth = 0): Array<string> {
@@ -321,7 +333,7 @@ async function serveVite(
 }
 
 function printConnect(url: string): void {
-  const link = connectLink(url);
+  const link = connectLink(withToken(url));
   print(
     `\n${qrCode(link)}\n  ➜  Phone:   ${url}\n     Scan the code with the camera of a phone that has the dev app, or open ${link}\n`,
   );
@@ -401,6 +413,7 @@ async function startDev(
   const root = process.cwd();
   const taken = port == null ? null : await takenPort(Number(port));
   if (taken != null) throw new Error(taken);
+  shareToken(projectToken(root));
   const server = await serve(root, port, address != null);
   const url = server.origin;
   const phoneURL = address == null ? null : onHost(url, address);
@@ -418,7 +431,13 @@ async function startDev(
     await headless?.start();
     await web?.start();
     for (const device of devices)
-      await launch(device, url, phoneURL, server.api.config, team);
+      await launch(
+        device,
+        withToken(url),
+        phoneURL == null ? null : withToken(phoneURL),
+        server.api.config,
+        team,
+      );
     if (phoneURL != null) printConnect(phoneURL);
   } catch (error) {
     await close();
@@ -601,6 +620,7 @@ async function devicesOf(url: string): Promise<Array<Device>> {
 
 async function listProcesses(isJson: boolean): Promise<void> {
   const { root, servers } = projectServers(process.cwd());
+  useSavedToken(root);
   const listed = await Promise.all(
     servers.map(async (entry) => ({
       ...entry,

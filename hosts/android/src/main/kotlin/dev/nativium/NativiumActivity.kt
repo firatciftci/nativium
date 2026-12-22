@@ -128,7 +128,7 @@ public open class NativiumActivity : ComponentActivity() {
           onMessage = next::receive,
           onInspect = next::inspect,
           onDrop = { reason ->
-            Log.w(TAG, "the hub at $hub is unreachable ($reason)")
+            Log.w(TAG, "the hub at ${HubSocket.withoutToken(hub)} is unreachable ($reason)")
             main.postDelayed({ if (next === prerenders.active) load(next.url) }, RETRY)
           },
         )

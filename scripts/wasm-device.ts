@@ -23,6 +23,7 @@ import {
 } from "#core-test/fixtures/wasm-packages/web";
 import { assemble, SCENARIOS } from "#core-test/fixtures/wasm-probes";
 import { wptBundle, wptDifferences } from "#core-test/wasm-wpt";
+import { withToken } from "#core/dev/token";
 import type { Dev } from "./device.ts";
 import { adb as runAdb } from "./adb.ts";
 import { isWrapped } from "./device-plants.ts";
@@ -273,7 +274,7 @@ async function release(): Promise<number> {
     udid,
     id,
     "-nativiumServer",
-    dev.url,
+    withToken(dev.url),
   ]);
   try {
     return await packages("release ", dev);
@@ -321,7 +322,7 @@ async function releaseAndroid(): Promise<number> {
       `${id}/dev.nativium.NativiumActivity`,
       "--es",
       "nativiumServer",
-      server.url,
+      withToken(server.url),
       "--es",
       "nativiumDevice",
       device,

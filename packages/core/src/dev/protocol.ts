@@ -1,6 +1,7 @@
 import type { HostEnv } from "#host";
 
 export const HUB_PATH = "/__nativium";
+export const TOKEN_PARAMETER = "token";
 export const APP_NOT_STARTED = "the app has not started";
 export const DEV_AUTH_SCHEME = "nativium-auth";
 export const AUTH_REPORTER = Symbol.for("nativium.auth");

@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { createLogger } from "vite";
 import type { Controller, Device } from "#core/dev/index";
+import { withToken } from "#core/dev/token";
 import { Hub } from "#vite/hub";
 import { adb, adbPath, install, phone, uninstall } from "./adb.ts";
 import {
@@ -212,7 +213,7 @@ function launch(serial: string, name: string, port: number): void {
     component,
     "--es",
     "nativiumServer",
-    `http://localhost:${port}/`,
+    withToken(`http://localhost:${port}/`),
   ]);
 }
 

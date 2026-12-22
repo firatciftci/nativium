@@ -8,7 +8,7 @@ import type {
 } from "playwright-core";
 import {
   dragOf,
-  HUB_PATH,
+  hubURL,
   pointOf,
   preferences,
 } from "@nativium/core/internal/dev";
@@ -787,9 +787,7 @@ export class WebDevice {
     });
     await page.clock.install();
     await page.goto(this.url, { waitUntil: "commit", timeout: limit });
-    const socket = new WebSocket(
-      new URL(HUB_PATH, this.url.replace(/^http/, "ws")),
-    );
+    const socket = new WebSocket(hubURL(this.url));
     this.socket = socket;
     const started = Promise.withResolvers<void>();
     socket.addEventListener("message", (event: MessageEvent<string>) => {

@@ -25,7 +25,8 @@ import { imageSize } from "#image-size";
 import { workerRuntime } from "#script-build";
 import { withImports } from "#web/runtime-path";
 import { analyzeScript } from "#web/script-parser";
-import { CLIENT_PATH, ENGINE_URL, HUB_PATH } from "./protocol.ts";
+import { CLIENT_PATH, ENGINE_URL } from "./protocol.ts";
+import { hubURL } from "./token.ts";
 
 const native = binding as {
   Core: new () => NativeCore;
@@ -207,9 +208,7 @@ export class HeadlessHost {
     if (!response.ok)
       throw new Error(`the dev client failed: ${response.status}`);
     const source = await response.text();
-    const socket = new WebSocket(
-      new URL(HUB_PATH, this.url.replace(/^http/, "ws")),
-    );
+    const socket = new WebSocket(hubURL(this.url));
     await new Promise<void>((resolve, reject) => {
       socket.addEventListener("open", () => resolve(), { once: true });
       socket.addEventListener(

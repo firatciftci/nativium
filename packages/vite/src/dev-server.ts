@@ -1,5 +1,5 @@
-import type { ServerResponse } from "node:http";
-import type { Logger, Plugin, ViteDevServer } from "vite";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Logger, Plugin, UserConfig, ViteDevServer } from "vite";
 import {
   cached,
   CLIENT_PATH,
@@ -8,9 +8,16 @@ import {
 } from "@nativium/core/internal/build";
 import path from "node:path";
 import { build, DevEnvironment, normalizePath } from "vite";
+import { addressOf, DEVTOOLS_ORIGIN } from "./guard.ts";
 import { Hub } from "./hub.ts";
-import { mirrorLoopback } from "./loopback.ts";
-import { DRIVER, GLOBALS, httpServerOf, NATIVE } from "./plugins.ts";
+import { mirrorLoopback, whenListening } from "./loopback.ts";
+import {
+  DRIVER,
+  GLOBALS,
+  httpServerOf,
+  NATIVE,
+  serverOrigin,
+} from "./plugins.ts";
 import { mapStack } from "./stack.ts";
 
 const DEV_CLIENT = normalizePath(
@@ -53,15 +60,28 @@ async function buildDevClient(): Promise<string> {
 
 const devClient = cached(buildDevClient);
 
+const VITE_DENIES = [
+  ".env",
+  ".env.*",
+  "*.{crt,pem,key,p12,pfx,cer,der}",
+  ".npmrc",
+  ".yarnrc.yml",
+  "**/.git/**",
+];
+const PRIVATE_FILES = "**/.nativium/**";
+
+function withoutPrivateFiles({ server }: UserConfig): UserConfig {
+  const denied = server?.fs?.deny == null ? VITE_DENIES : [];
+  return { server: { fs: { deny: [...denied, PRIVATE_FILES] } } };
+}
+
 async function serveSourceMap(
   server: ViteDevServer,
-  address: string | undefined,
+  request: IncomingMessage,
   response: ServerResponse,
   next: () => void,
 ): Promise<void> {
-  const url = new URL(address ?? "", "http://localhost").searchParams.get(
-    "url",
-  );
+  const url = addressOf(request)?.searchParams.get("url");
   const node =
     url == null
       ? undefined
@@ -72,7 +92,7 @@ async function serveSourceMap(
     return;
   }
   response.setHeader("Content-Type", "application/json");
-  response.setHeader("Access-Control-Allow-Origin", "*");
+  response.setHeader("Access-Control-Allow-Origin", DEVTOOLS_ORIGIN);
   response.end(JSON.stringify(map));
 }
 
@@ -114,12 +134,14 @@ export function devServer(
       const environment = devServer?.environments[NATIVE];
       return environment == null ? { text } : mapStack(environment, text);
     },
+    () => devServer?.config.server.allowedHosts ?? [],
   );
   return {
     name: "nativium:dev-server",
-    config(_, env) {
-      if (env.mode === "test") return null;
+    config(config, env) {
+      if (env.mode === "test") return withoutPrivateFiles(config);
       return {
+        ...withoutPrivateFiles(config),
         environments: {
           [NATIVE]: {
             dev: {
@@ -142,11 +164,12 @@ export function devServer(
       const http = httpServerOf(server);
       if (http != null) hub.attach(http);
       const origin = (): string =>
-        server.resolvedUrls?.local[0] ??
+        serverOrigin(server) ??
         `http://localhost:${server.config.server.port}/`;
-      http?.once("listening", () => {
-        hub.inspectors.listen(origin);
-      });
+      if (http != null)
+        whenListening(http, () => {
+          hub.inspectors.listen(origin);
+        });
       server.middlewares.use((request, response, next) => {
         if (
           !hub.bounceSignIn(request, response) &&
@@ -156,7 +179,7 @@ export function devServer(
       });
       mirrorLoopback(server);
       server.middlewares.use(SOURCE_MAP_PATH, (request, response, next) => {
-        void serveSourceMap(server, request.url, response, next);
+        void serveSourceMap(server, request, response, next);
       });
       server.middlewares.use(CLIENT_PATH, (_, response, next) => {
         void serveDevClient(response, next);

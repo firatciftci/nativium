@@ -11,8 +11,10 @@ export {
   RELEASE_DRIVER,
   RELEASE_PLATFORM,
   SOURCE_MAP_PATH,
+  TOKEN_PARAMETER,
 } from "./dev/protocol.ts";
 export type { DevEvent, Device, Log, Message } from "./dev/protocol.ts";
+export { projectToken } from "./dev/token.ts";
 export { SMIL_TAGS, timeList } from "./dom/smil-timing.ts";
 export { SVG_INTERFACES } from "./dom/svg-interfaces.ts";
 export { INTL_APIS, INTL_SCRIPT } from "./intl-specs.ts";

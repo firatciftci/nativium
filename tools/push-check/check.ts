@@ -1,4 +1,5 @@
 import type { PushSubscriptionJSON } from "@nativium/push";
+import { savedToken, withToken } from "@nativium/core/internal/dev";
 import { sendNotification, WebPushError } from "@nativium/push";
 import { spawn, spawnSync } from "node:child_process";
 import {
@@ -587,7 +588,7 @@ async function android(): Promise<void> {
       activity,
       "--es",
       "nativiumServer",
-      url,
+      withToken(url, savedToken(HERE)),
       "--es",
       "nativiumDevice",
       serial,

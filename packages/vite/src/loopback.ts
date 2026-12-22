@@ -1,6 +1,7 @@
 import type { AddressInfo, Socket } from "node:net";
-import type { ViteDevServer } from "vite";
+import type { HttpServer, ViteDevServer } from "vite";
 import net from "node:net";
+import { httpServerOf } from "./plugins.ts";
 
 const OTHER = new Map([
   ["::1", "127.0.0.1"],
@@ -18,15 +19,20 @@ function join(left: Socket, right: Socket): void {
   }
 }
 
+export function whenListening(http: HttpServer, run: () => void): void {
+  if (http.listening) run();
+  else http.once("listening", run);
+}
+
 export function mirrorLoopback(server: ViteDevServer): void {
-  const http = server.httpServer;
+  const http = httpServerOf(server);
   const { host } = server.config.server;
   if (
     http == null ||
     (host !== undefined && host !== false && host !== "localhost")
   )
     return;
-  http.once("listening", () => {
+  whenListening(http, () => {
     const { address, port } = http.address() as AddressInfo;
     const other = OTHER.get(address);
     if (other == null) return;

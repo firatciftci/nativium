@@ -4,6 +4,17 @@ import UIKit
 
 private let log = Logger(subsystem: "dev.nativium", category: "hub")
 
+private let tokenKey = "token"
+
+@_spi(Dev) extension URL {
+  public var withoutToken: URL {
+    guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return self }
+    let kept = components.queryItems?.filter { $0.name != tokenKey } ?? []
+    components.queryItems = kept.isEmpty ? nil : kept
+    return components.url ?? self
+  }
+}
+
 @MainActor
 @_spi(Dev) public final class HubSession: NSObject, URLSessionWebSocketDelegate {
   public let view: NativiumView
@@ -43,7 +54,7 @@ private let log = Logger(subsystem: "dev.nativium", category: "hub")
         view.reset()
         view.load(data, sourceURL: sourceURL)
       } catch {
-        log.info("\(self.server, privacy: .public) is unreachable: \(error.localizedDescription, privacy: .public)")
+        log.info("\(self.server.withoutToken, privacy: .public) is unreachable: \(error.localizedDescription, privacy: .public)")
         retry(current)
       }
     }
@@ -65,6 +76,8 @@ private let log = Logger(subsystem: "dev.nativium", category: "hub")
     var components = URLComponents(url: server, resolvingAgainstBaseURL: false)
     components?.scheme = server.scheme == "https" ? "wss" : "ws"
     components?.path = "/__nativium"
+    let token = components?.queryItems?.filter { $0.name == tokenKey }
+    components?.queryItems = token
     guard let url = components?.url else { return }
     let task = session.webSocketTask(with: url)
     task.maximumMessageSize = 256 * 1024 * 1024

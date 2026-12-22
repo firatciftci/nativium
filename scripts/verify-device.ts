@@ -25,10 +25,13 @@ import { buildAndroid } from "#cli/android";
 import { bundleApp } from "#cli/build";
 import { runXcode, xcodeCache } from "#cli/hosts";
 import { buildIos } from "#cli/ios";
+import { shareNewToken, withToken } from "#core/dev/token";
 import { nativeApi } from "#vite/integration";
 import { notePackage, ownerOf, pinPackages } from "#vite/pinned";
 import { adbPath, emulator, adb as guardedAdb } from "./adb.ts";
 import { leased, simctl } from "./simctl.ts";
+
+shareNewToken();
 
 type Platform = "ios" | "android";
 type Route = { href: string; total: number; longest: number };
@@ -890,7 +893,7 @@ async function verify(app: string): Promise<Report> {
     await server.close();
     return report;
   }
-  const hub = `http://${hostAddress()}:${port}/`;
+  const hub = withToken(`http://${hostAddress()}:${port}/`);
   let session: Session | null = null;
   try {
     const launched = Date.now();

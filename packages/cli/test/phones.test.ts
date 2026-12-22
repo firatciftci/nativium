@@ -1,3 +1,4 @@
+import { withToken } from "@nativium/core/internal/dev";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -259,6 +260,15 @@ describe("the local network", () => {
       }),
     ).toBe("192.168.1.20");
     expect(lanAddress({ lo0: [info("127.0.0.1", true)] })).toBeNull();
+  });
+
+  it("carries the server's token in the link", () => {
+    const link = connectLink(
+      withToken("http://192.168.1.20:5173/", "a-token-of-22-letters-x"),
+    );
+    expect(new URL(link).searchParams.get("url")).toBe(
+      "http://192.168.1.20:5173/?token=a-token-of-22-letters-x",
+    );
   });
 
   it("puts the address in the server's URL and links the dev app to it", () => {

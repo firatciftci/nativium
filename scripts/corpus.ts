@@ -9,9 +9,12 @@ import { chromium } from "playwright-core";
 import type { Controller, Device } from "#core/dev/index";
 import type { Result } from "#corpus/probe";
 import { devAppId } from "#cli/build";
+import { shareNewToken } from "#core/dev/token";
 import { phone, PHONE_ARGS } from "#oracle/phone";
 import { adb, emulator } from "./adb.ts";
 import { leased, simctl } from "./simctl.ts";
+
+shareNewToken();
 
 type Lane = "chromium" | "headless" | "ios" | "android";
 

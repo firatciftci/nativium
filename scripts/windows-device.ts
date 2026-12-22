@@ -2,6 +2,7 @@ import { DEV_ACTIVITY } from "nativium/internal/hosts";
 import path from "node:path";
 import process from "node:process";
 import { devShell } from "#cli/build";
+import { withToken } from "#core/dev/token";
 import { adb as runAdb } from "./adb.ts";
 import { isEventually, startDev, suiteExit, target } from "./device.ts";
 import { simctl } from "./simctl.ts";
@@ -76,7 +77,7 @@ try {
     async () => (await evaluate(device, COUNT)) === "0",
     600_000,
   );
-  await launchWindows(id, dev.url, dev.port);
+  await launchWindows(id, withToken(dev.url), dev.port);
   check(
     "both windows load",
     await isEventually(

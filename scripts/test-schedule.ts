@@ -23,6 +23,7 @@ const MAC = [
   "packages/core/test/dom.test.ts",
   "packages/cli/test/build.*.test.ts",
   "packages/cli/test/head.test.ts",
+  "packages/cli/test/token.test.ts",
   "packages/cli/test/computed-worker.test.ts",
   "packages/cli/test/discard.test.ts",
   "packages/cli/test/navigation-documents.test.ts",
