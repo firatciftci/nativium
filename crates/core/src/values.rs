@@ -1734,9 +1734,132 @@ fn convert(color: Color) -> ColorValue {
     })
 }
 
-fn mix_part(input: &mut Parser) -> Result<(Color, Option<f32>), Fail> {
+type Channel = (&'static str, f32);
+
+fn relative_space(input: &mut Parser, name: &str) -> Result<(ColorSpace, [Channel; 3]), Fail> {
+    let (space, channels) = match name {
+        "rgb" | "rgba" => ("srgb", [("r", 255.0), ("g", 255.0), ("b", 255.0)]),
+        "hsl" | "hsla" => ("hsl", [("h", 0.0), ("s", 100.0), ("l", 100.0)]),
+        "hwb" => ("hwb", [("h", 0.0), ("w", 100.0), ("b", 100.0)]),
+        "lab" => ("lab", [("l", 100.0), ("a", 125.0), ("b", 125.0)]),
+        "lch" => ("lch", [("l", 100.0), ("c", 150.0), ("h", 0.0)]),
+        "oklab" => ("oklab", [("l", 1.0), ("a", 0.4), ("b", 0.4)]),
+        "oklch" => ("oklch", [("l", 1.0), ("c", 0.4), ("h", 0.0)]),
+        "color" => {
+            let space = space_named(&input.expect_ident()?.to_ascii_lowercase())
+                .filter(|space| space.1.starts_with("color(") && !is_polar_space(space.0))
+                .ok_or_else(fail)?;
+            let names = if space.0.starts_with("xyz") {
+                ["x", "y", "z"]
+            } else {
+                ["r", "g", "b"]
+            };
+            return Ok((space, names.map(|name| (name, 1.0))));
+        }
+        _ => return Err(fail()),
+    };
+    Ok((space_named(space).ok_or_else(fail)?, channels))
+}
+
+fn with_channels(text: &str, channels: [(&str, Option<f32>); 4]) -> String {
+    let is_word = |ch: char| ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.' | '%' | '#');
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0;
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let end = rest
+            .find(|ch| is_word(ch) != is_word(first))
+            .unwrap_or(rest.len());
+        let (run, after) = rest.split_at(end);
+        match channels
+            .iter()
+            .find(|(name, _)| run.eq_ignore_ascii_case(name))
+        {
+            Some((_, None)) if depth == 0 => out.push_str("none"),
+            Some((_, value)) => out.push_str(&value.unwrap_or(0.0).to_string()),
+            None => out.push_str(run),
+        }
+        depth += run.matches('(').count();
+        depth -= run.matches(')').count();
+        rest = after;
+    }
+    out
+}
+
+fn relative_component(input: &mut Parser, range: f32) -> Result<Option<f32>, Fail> {
+    if input
+        .try_parse(|inner| inner.expect_ident_matching("none"))
+        .is_ok()
+    {
+        return Ok(None);
+    }
+    match term(input, &crate::style::NO_UNITS)? {
+        Term::Num(value) => Ok(Some(value)),
+        Term::Angle(degrees) if range == 0.0 => Ok(Some(degrees)),
+        Term::Len(len) if range != 0.0 && len.px == 0.0 && len.expr == 0 => {
+            Ok(Some(len.pct / 100.0 * range))
+        }
+        _ => Err(fail()),
+    }
+}
+
+fn relative_color(input: &mut Parser, current: Rgba, dark: bool) -> Result<Rgba, Fail> {
+    let name = input.expect_function()?.to_ascii_lowercase();
+    input.parse_nested_block(|input| {
+        input.expect_ident_matching("from")?;
+        let origin = color_operand(input, current, dark)?;
+        let (space, channels) = relative_space(input, &name)?;
+        let unit = if name.starts_with("rgb") { 255.0 } else { 1.0 };
+        let entered = enter(origin, space);
+        let channel = |index: usize| {
+            (!entered.flags.missing().contains(index)).then_some(entered.components[index])
+        };
+        let start = input.position();
+        while input.next().is_ok() {}
+        let text = with_channels(
+            input.slice_from(start),
+            [
+                (channels[0].0, channel(0).map(|value| value * unit)),
+                (channels[1].0, channel(1).map(|value| value * unit)),
+                (channels[2].0, channel(2).map(|value| value * unit)),
+                ("alpha", channel(3)),
+            ],
+        );
+        let values = whole(&text, |input| {
+            let mut values = [None; 4];
+            for (value, (_, range)) in values.iter_mut().zip(channels) {
+                *value = relative_component(input, range)?.map(|value| value / unit);
+            }
+            values[3] = if input.try_parse(|inner| inner.expect_delim('/')).is_ok() {
+                relative_component(input, 1.0)?.map(|alpha| alpha.clamp(0.0, 1.0))
+            } else {
+                channel(3)
+            };
+            Ok(values)
+        })
+        .ok_or_else(fail)?;
+        Ok(modern(
+            components(space.2, values),
+            space,
+            [0, 1, 2].map(|index: usize| values[index].is_none()),
+        ))
+    })
+}
+
+fn color_operand(input: &mut Parser, current: Rgba, dark: bool) -> Result<DynamicColor, Fail> {
+    if let Ok(color) = input.try_parse(Color::parse) {
+        return Ok(dynamic(&color).unwrap_or_else(|| dynamic_of(current)));
+    }
+    color_term(input, current, dark).map(|color| dynamic_of(color.resolve(current)))
+}
+
+fn mix_part(
+    input: &mut Parser,
+    current: Rgba,
+    dark: bool,
+) -> Result<(DynamicColor, Option<f32>), Fail> {
     let mut percentage = input.try_parse(mix_percentage).ok();
-    let color = Color::parse(input).map_err(|_| fail())?;
+    let color = color_operand(input, current, dark)?;
     if percentage.is_none() {
         percentage = input.try_parse(mix_percentage).ok();
     }
@@ -1753,7 +1876,7 @@ fn mix_percentage(input: &mut Parser) -> Result<f32, Fail> {
     }
 }
 
-fn color_mix(input: &mut Parser, current: Rgba) -> Result<Rgba, Fail> {
+fn color_mix(input: &mut Parser, current: Rgba, dark: bool) -> Result<Rgba, Fail> {
     input.expect_ident_matching("in")?;
     let name = input.expect_ident()?.to_ascii_lowercase();
     let space = space_named(&name).ok_or_else(fail)?;
@@ -1765,9 +1888,9 @@ fn color_mix(input: &mut Parser, current: Rgba) -> Result<Rgba, Fail> {
         })
         .ok();
     input.expect_comma()?;
-    let (first, p1) = mix_part(input)?;
+    let (first, p1) = mix_part(input, current, dark)?;
     input.expect_comma()?;
-    let (second, p2) = mix_part(input)?;
+    let (second, p2) = mix_part(input, current, dark)?;
     let (p1, p2) = match (p1, p2) {
         (None, None) => (0.5, 0.5),
         (Some(a), None) => (a, 1.0 - a),
@@ -1778,29 +1901,26 @@ fn color_mix(input: &mut Parser, current: Rgba) -> Result<Rgba, Fail> {
     if total <= 0.0 {
         return Err(fail());
     }
-    let resolve = |color: &Color| dynamic(color).unwrap_or_else(|| dynamic_of(current));
-    let mut mixed = mix(
-        resolve(&first),
-        resolve(&second),
-        p2 / total,
-        space,
-        hue.as_deref(),
-    );
+    let mut mixed = mix(first, second, p2 / total, space, hue.as_deref());
     mixed.components[3] *= total.min(1.0);
-    let srgb = leave(mixed, space).convert(ColorSpaceTag::Srgb);
+    Ok(modern(mixed, space, [false; 3]))
+}
+
+fn modern(color: DynamicColor, space: ColorSpace, missing: [bool; 3]) -> Rgba {
+    let srgb = leave(color, space).convert(ColorSpaceTag::Srgb);
     let polar = matches!(space.2, ColorSpaceTag::Hsl | ColorSpaceTag::Hwb);
-    let [x, y, mut z, _] = if polar { srgb } else { mixed }.components;
+    let [x, y, mut z, _] = if polar { srgb } else { color }.components;
     if matches!(space.2, ColorSpaceTag::Lch | ColorSpaceTag::Oklch) {
         z = z.rem_euclid(360.0);
     }
-    Ok(Rgba {
+    Rgba {
         modern: Some(Modern {
             prefix: space.1,
             channels: [x, y, z],
-            missing: [false; 3],
+            missing: missing.map(|missing| missing && !polar),
         }),
         ..to_rgba(srgb)
-    })
+    }
 }
 
 pub(crate) fn system_color(name: &str, dark: bool) -> Option<Rgba> {
@@ -1860,32 +1980,37 @@ pub(crate) fn system_color(name: &str, dark: bool) -> Option<Rgba> {
 pub fn color(value: &str, current: Rgba, dark: bool) -> Option<ColorValue> {
     let folded = fold_math(value.trim());
     let value = folded.as_ref();
-    if let Some(rgba) = system_color(value, dark) {
-        return Some(ColorValue::Rgba(rgba));
-    }
-    if let Some(inner) = value
-        .strip_prefix("light-dark(")
-        .and_then(|rest| rest.strip_suffix(')'))
-    {
-        let [light, night] = split_top_level(inner, ',')[..] else {
-            return None;
-        };
-        let light = color(light, current, dark)?;
-        let night = color(night, current, dark)?;
-        return Some(if dark { night } else { light });
-    }
-    whole(value, |input| {
-        let state = input.state();
-        if let Ok(Token::Function(name)) = input.next()
-            && name.eq_ignore_ascii_case("color-mix")
-        {
+    whole(value, |input| color_term(input, current, dark))
+}
+
+fn color_term(input: &mut Parser, current: Rgba, dark: bool) -> Result<ColorValue, Fail> {
+    let state = input.state();
+    match input.next()?.clone() {
+        Token::Ident(name) => {
+            if let Some(rgba) = system_color(&name, dark) {
+                return Ok(ColorValue::Rgba(rgba));
+            }
+        }
+        Token::Function(name) if name.eq_ignore_ascii_case("color-mix") => {
             return input
-                .parse_nested_block(|inner| color_mix(inner, current))
+                .parse_nested_block(|inner| color_mix(inner, current, dark))
                 .map(ColorValue::Rgba);
         }
-        input.reset(&state);
-        Color::parse(input).map(convert).map_err(|_| fail())
-    })
+        Token::Function(name) if name.eq_ignore_ascii_case("light-dark") => {
+            return input.parse_nested_block(|inner| {
+                let light = color_term(inner, current, dark)?;
+                inner.expect_comma()?;
+                let night = color_term(inner, current, dark)?;
+                Ok(if dark { night } else { light })
+            });
+        }
+        _ => {}
+    }
+    input.reset(&state);
+    if let Ok(rgba) = input.try_parse(|inner| relative_color(inner, current, dark)) {
+        return Ok(ColorValue::Rgba(rgba));
+    }
+    Color::parse(input).map(convert).map_err(|_| fail())
 }
 
 pub fn position(value: &str, units: &Units) -> Option<[Len; 2]> {

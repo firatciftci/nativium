@@ -1,0 +1,65 @@
+<div class="vars">
+  <i class="a">a</i> <i class="b">b</i> <i class="c">c</i> <i class="d">d</i> <i class="e">e</i> <i class="f">f</i> <i class="g">g</i> <i class="h">h</i> <i class="i">i</i> <i class="j">j</i> <i class="k">k</i> <i class="l">l</i> <i class="m">m</i> <i class="n">n</i> <i class="o">o</i> <i class="p">p</i> <i class="q">q</i>
+</div>
+
+<style>
+  .vars {
+    --p: #336699;
+    --q: oklch(0.7 0.15 200);
+    --clear: rgb(200 100 50 / 0.4);
+    color: teal;
+  }
+  .a {
+    background: rgb(from var(--p) r g b / 50%);
+  }
+  .b {
+    background-color: rgb(from #336699 b g r);
+  }
+  .c {
+    background-color: hsl(from var(--p) h s 80%);
+  }
+  .d {
+    background-color: oklch(from var(--p) l c calc(h + 90));
+  }
+  .e {
+    background-color: oklch(from var(--q) calc(l - 0.2) c h / 0.3);
+  }
+  .f {
+    background-color: rgb(from var(--clear) r g b / calc(alpha / 2));
+  }
+  .g {
+    background-color: rgb(from var(--clear) calc(r + 20) 0 b);
+  }
+  .h {
+    background-color: rgb(from currentcolor r g b / 0.2);
+  }
+  .i {
+    background-color: color(from var(--p) srgb r g calc(b * 0.5));
+  }
+  .j {
+    background-color: oklab(from var(--p) l a b / 40%);
+  }
+  .k {
+    background-color: hwb(from var(--p) h 20% b);
+  }
+  .l {
+    background-color: red;
+    background-color: rgb(from #336699 l c h);
+  }
+  .m {
+    background-color: rgb(from rgb(from var(--p) r g b / 50%) g r b / alpha);
+  }
+  .n {
+    background-color: color-mix(in srgb, rgb(from var(--p) r g b / 50%), white);
+  }
+  .o {
+    color: lch(from var(--p) l c h);
+    border: 2px solid lab(from var(--p) l 20 calc(10 * 3));
+  }
+  .p {
+    background-color: oklch(from white l 0.1 h);
+  }
+  .q {
+    background-color: rgb(from var(--p) none 25% calc(b * 3));
+  }
+</style>
