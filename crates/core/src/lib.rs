@@ -1933,13 +1933,17 @@ impl Core {
                 } else {
                     vec![args[1]]
                 };
+                let mut left = Vec::new();
                 for &id in &moved {
                     self.ids_changed |= self.has_ids(id);
                     self.metas_changed |= self.has_metas(id);
                     if let Some(parent) = self.tree.node(id).parent {
+                        self.layout.invalidate(&self.tree, parent);
                         self.position_changed(id);
                         self.a11y.mark(&self.tree, parent, false);
+                        left.push(parent);
                     }
+                    left.extend(self.tree.dom_parent(id));
                     if self
                         .subtree(id)
                         .iter()
@@ -1962,6 +1966,13 @@ impl Core {
                 }
                 self.focus_moved(&moved);
                 self.children_changed(args[0]);
+                left.dedup();
+                for parent in left {
+                    if parent != args[0] {
+                        self.children_changed(parent);
+                        self.a11y.siblings_changed(&self.tree, parent);
+                    }
+                }
                 if let Some(target) = target {
                     self.a11y.siblings_changed(&self.tree, target);
                 }

@@ -4310,6 +4310,7 @@ function flattened(slot: SNElement): Array<SNChild> {
 
 const slotting = {
   dirty: new Set<SNShadowRoot>(),
+  left: new Set<SNElement>(),
   signals: new Set<SNElement>(),
   isScheduled: false,
 };
@@ -4333,6 +4334,11 @@ function scheduleSlots(): void {
       dispatch(slot, event);
     }
   });
+}
+
+function leaveSlot(node: SNChild): void {
+  const slot = slots(node).assignedTo;
+  if (slot != null) slotting.left.add(slot);
 }
 
 function slotTreeChanged(parent: SNParent): void {
@@ -4396,6 +4402,7 @@ function assignSlots(root: SNShadowRoot): void {
   for (const [slot, nodes] of next) {
     const before = slots(slot).slotNodes;
     if (
+      !slotting.left.has(slot) &&
       before.length === nodes.length &&
       before.every((node, index) => node === nodes[index])
     )
@@ -4416,6 +4423,7 @@ function settleSlots(): void {
     slotting.dirty.clear();
     for (const root of roots) assignSlots(root);
   }
+  slotting.left.clear();
 }
 
 function focusDelegate(host: SNElement): SNElement | null {
@@ -8299,6 +8307,7 @@ function placeNode(
     if (isMoveRecorded)
       queueChildList(previous, [], [node], slots(node).prev, slots(node).next);
     keepObserving(node, previous);
+    leaveSlot(node);
     removing(node, previous);
   }
   if (foreign.isPresent) adoptInto(node, ownerOf(parent));
@@ -8498,6 +8507,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
     if (isRecorded)
       queueChildList(parent, [], [node], slots(node).prev, slots(node).next);
     keepObserving(node, parent);
+    leaveSlot(node);
     removing(node, parent);
   }
   const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
