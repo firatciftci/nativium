@@ -34,6 +34,18 @@ export default {
       ignore: ["hermes/bytecode/**"],
       ignoreDependencies: ["@sveltejs/package"],
       ignoreUnresolved: ["./gradlew"],
+      ignoreBinaries: [
+        "bwrap",
+        "fuse2fs",
+        "fusermount",
+        "hdiutil",
+        "journalctl",
+        "mkfs.ext2",
+        "mount",
+        "sample",
+        "systemd-run",
+        "umount",
+      ],
     },
     "apps/kit": {
       entry: [

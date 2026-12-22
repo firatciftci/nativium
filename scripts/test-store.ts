@@ -57,6 +57,7 @@ export const GLOBAL = [
   "read:scripts/test-trace.ts",
   "read:scripts/test-trace-setup.ts",
 ];
+export const TOOLING = "tooling:";
 export const SCHEDULING = [
   "scripts/test-schedule.ts",
   "scripts/test-recording.ts",
@@ -199,6 +200,9 @@ export function fingerprints(
       }
       case "manifest": {
         return manifestPrint(path.join(root, name));
+      }
+      case "tooling": {
+        return treeHash(root, ["scripts", ":(glob)*", ":(exclude)*.md"]);
       }
       case "provide": {
         return provided[name]?.() ?? `unknown ${randomUUID()}`;

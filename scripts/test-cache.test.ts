@@ -15,11 +15,11 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { stripVTControlCharacters } from "node:util";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { VITEST } from "./fast-steps.ts";
 import { cache, FILES, project, repo } from "./test-cache-fixture.ts";
 import { COORDINATOR, FORBIDDEN, outermost, SANDBOX } from "./test-sandbox.ts";
-import { wall } from "./test-schedule.ts";
+import { auditsOf, wall } from "./test-schedule.ts";
 import { folderOf, GLOBAL, SCHEDULING } from "./test-store.ts";
 
 function copyHalves(root: string): void {
@@ -1129,5 +1129,63 @@ it("starts", async () => {
     expect(order(all, "vitest-order")).toEqual(["short", "middle", "long"]);
     forget();
     expect(order(all)).toEqual(["long", "middle", "short"]);
+  },
+);
+
+it(
+  "reuses a scheduler test the tracer can't see into until a file in scripts or at the root changes, never picks it to fill idle workers, and still reruns any other such test every time",
+  { timeout: 240_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const config = path.join(root, "vitest.config.ts");
+    writeFileSync(
+      config,
+      readFileSync(config, "utf8").replace(
+        '"test/*.test.ts"',
+        '"test/*.test.ts", "scripts/*.test.ts"',
+      ),
+    );
+    const opaque = `import { spawnSync } from "node:child_process";
+import { expect, it } from "vitest";
+it("runs a tool the tracer can't see into", () => { expect(spawnSync("sleep", ["0"]).status).toBe(0); });
+`;
+    mkdirSync(path.join(root, "scripts"));
+    writeFileSync(path.join(root, "scripts/scheduler-opaque.test.ts"), opaque);
+    writeFileSync(path.join(root, "scripts/packed.test.ts"), opaque);
+    writeFileSync(path.join(root, "test/opaque.test.ts"), opaque);
+    const always = [
+      "scripts/packed.test.ts",
+      "test/inject.test.ts",
+      "test/opaque.test.ts",
+    ];
+    expect(run(root, store)).toContain("scripts/scheduler-opaque.test.ts");
+    expect(run(root, store)).toEqual(always);
+    writeFileSync(path.join(root, "src/value.ts"), "export const value = 2;\n");
+    writeFileSync(path.join(root, "NOTES.md"), "notes");
+    expect(run(root, store)).toEqual([
+      "scripts/packed.test.ts",
+      "test/inject.test.ts",
+      "test/module.test.ts",
+      "test/opaque.test.ts",
+    ]);
+    for (const name of ["scripts/worker.sh", "eslint.config.js"]) {
+      writeFileSync(path.join(root, name), "");
+      expect(run(root, store), name).toEqual([
+        "scripts/packed.test.ts",
+        "scripts/scheduler-opaque.test.ts",
+        ...always.slice(1),
+      ]);
+      expect(run(root, store), name).toEqual(always);
+    }
+    vi.stubEnv("NATIVIUM_TEST_AUDIT", undefined);
+    const hits = new Map([
+      ["scripts/scheduler-opaque.test.ts", 5],
+      ["test/plain.test.ts", 5],
+    ]);
+    expect(
+      auditsOf(store, hits, [], new Set(["scripts/scheduler-opaque.test.ts"])),
+    ).toEqual(new Set(["test/plain.test.ts"]));
+    vi.unstubAllEnvs();
   },
 );

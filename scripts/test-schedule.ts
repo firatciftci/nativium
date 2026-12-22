@@ -122,6 +122,7 @@ export function auditsOf(
   store: string,
   hits: Map<string, number>,
   expected: Array<number>,
+  unaudited: Set<string>,
 ): Set<string> {
   const share = process.env.NATIVIUM_TEST_AUDIT;
   if (share != null)
@@ -133,11 +134,9 @@ export function auditsOf(
       Math.max(1, os.availableParallelism() - 1),
   );
   return pickAudits(
-    [...hits].map(([file, ms]) => ({
-      file,
-      ms,
-      auditedAt: auditedAt(store, file),
-    })),
+    [...hits]
+      .filter(([file]) => !unaudited.has(file))
+      .map(([file, ms]) => ({ file, ms, auditedAt: auditedAt(store, file) })),
     expected,
     workers,
   );

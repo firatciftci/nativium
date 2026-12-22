@@ -58,6 +58,7 @@ import {
   keep,
   markUsed,
   openStore,
+  TOOLING,
   variablePrints,
 } from "./test-store.ts";
 
@@ -290,15 +291,19 @@ function configFiles(): Array<string> {
 }
 
 function inputsOf(
+  file: string,
   modules: Array<string>,
   entries: Array<Entry>,
   isOutput: (name: string) => boolean,
 ): Array<string> | undefined {
   if (entries.every((entry) => entry.kind !== "begin")) return undefined;
+  const isTooling = path.matchesGlob(file, "scripts/scheduler*.test.ts");
   const keys = new Set(modules.filter((key) => !isOutput(key.slice(5))));
   for (const entry of entries) {
-    if (entry.kind === "opaque") return undefined;
-    if (entry.kind === "provide") {
+    if (entry.kind === "opaque") {
+      if (!isTooling) return undefined;
+      keys.add(TOOLING);
+    } else if (entry.kind === "provide") {
       if (PROVIDED[entry.key] !== null) keys.add(`provide:${entry.key}`);
     } else if (
       (entry.kind === "read" || entry.kind === "tree") &&
@@ -404,6 +409,7 @@ if (unselected.length > 0) {
 }
 const hits = new Map<string, number>();
 const used: Array<Named> = [];
+const tooling = new Set<string>();
 const reads = new Map<string, Array<string>>();
 const readsOf = (keys: Array<string>) =>
   keys.filter((key) => key.startsWith("read:")).map((key) => key.slice(5));
@@ -417,7 +423,8 @@ for (const specification of specifications) {
   if (hit != null) {
     hits.set(file, hit.ms);
     used.push({ file, name: hit.name });
-    reads.set(file, readsOf(hit.keys));
+    if (hit.keys.includes(TOOLING)) tooling.add(file);
+    else reads.set(file, readsOf(hit.keys));
     continue;
   }
   expected.set(file, known ?? 5000);
@@ -433,7 +440,7 @@ if (isPlan) {
   process.stdout.write(planLine(planned));
   process.exit(0);
 }
-const audited = auditsOf(storeRoot, hits, [...expected.values()]);
+const audited = auditsOf(storeRoot, hits, [...expected.values()], tooling);
 const selected = specifications.filter((specification) => {
   const file = fileOf(specification);
   return !hits.has(file) || audited.has(file);
@@ -538,10 +545,10 @@ if (result.unhandledErrors.length === 0 && recorded.global.length > 0) {
     const keys =
       modules == null
         ? undefined
-        : inputsOf(modules, traced.get(file) ?? [], isOutput);
+        : inputsOf(file, modules, traced.get(file) ?? [], isOutput);
     if (keys == null) continue;
     recordable++;
-    reads.set(file, readsOf([...global, ...keys]));
+    if (!keys.includes(TOOLING)) reads.set(file, readsOf([...global, ...keys]));
     const entry =
       refusal == null && poolRefusal == null
         ? store.entryOf(file, [...global, ...keys], ms)
