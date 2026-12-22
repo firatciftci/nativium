@@ -1,0 +1,101 @@
+<article>
+  <a href="#"><h3>One</h3></a>
+  <p>a</p>
+  <a href="#"><h3>Two</h3></a>
+  <p>b</p>
+</article>
+<article><a href="#"><h3>One</h3></a><p>a</p><a href="#"><h3>Two</h3></a><p>b</p></article>
+<section><a href="#">before<h3>One</h3>after</a></section>
+<section><span><b><p>nested</p></b></span></section>
+<section><a href="#"><h3>One</h3><h3>Two</h3></a></section>
+<section>text <a href="#"><p>One</p></a> text</section>
+<section><p>x</p><span><p>y</p></span><p>z</p></section>
+<section>text<span><div class="empty"></div></span>text</section>
+<section class="padded"><span><p>y</p></span></section>
+<section class="tall"><span><p>y</p></span></section>
+<section class="floor"><span><p>y</p></span></section>
+<section><span><div class="row">f</div></span></section>
+<section><span><div class="clip"><p>f</p></div></span></section>
+<section><span><div><p>f</p></div></span></section>
+<section><span><p>y</p></span><span><p>y</p></span></section>
+<section><span><p>y</p>mid<p>y</p></span></section>
+<section><span class="moved"><p>y</p></span></section>
+<section class="nowrap"><span>a<p>y</p>b</span></section>
+<section>a<span><p class="negative">y</p></span>b</section>
+<section class="inline"><span><p>y</p></span></section>
+<section class="flex"><div><span><p>y</p></span></div></section>
+<section><span><div class="thin"></div></span></section>
+<section><span><p>y</p> <p>z</p></span></section>
+<section><span>t<p>y</p><p>z</p>u</span></section>
+<section><span><b><p>y</p></b><p>z</p></span></section>
+<section><span><b><p>y</p><p>z</p></b></span></section>
+<section><span class="moved"><p>y</p><p>z</p></span></section>
+<section><span><p class="narrow">y</p></span></section>
+<section><span><p class="narrow auto">y</p></span></section>
+<section><span><p class="narrow left">y</p></span></section>
+<section><span><p class="max">y</p></span></section>
+<section class="center"><span><p class="narrow">y</p></span></section>
+<section dir="rtl"><span><p class="narrow">y</p></span></section>
+<section><a href="#"><canvas class="picture" width="40" height="30"></canvas></a></section>
+<section><a href="#"><div class="table">t</div></a></section>
+
+<style>
+  .empty,
+  .row {
+    margin: 10px 0;
+  }
+  .row,
+  .flex {
+    display: flex;
+  }
+  .padded {
+    padding: 1px;
+  }
+  .tall {
+    height: 60px;
+  }
+  .floor {
+    min-height: 60px;
+  }
+  .clip {
+    overflow: hidden;
+    margin: 10px 0;
+  }
+  .moved {
+    position: relative;
+    top: 7px;
+  }
+  .nowrap {
+    white-space: nowrap;
+  }
+  .negative {
+    margin: -5px 0;
+  }
+  .inline {
+    display: inline-block;
+  }
+  .narrow {
+    width: 50px;
+  }
+  .auto {
+    margin: 16px auto;
+  }
+  .left {
+    margin: 16px 0 16px auto;
+  }
+  .max {
+    max-width: 50px;
+  }
+  .center {
+    text-align: center;
+  }
+  .picture {
+    display: block;
+  }
+  .table {
+    display: table;
+  }
+  .thin {
+    height: 4px;
+  }
+</style>

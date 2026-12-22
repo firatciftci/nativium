@@ -3,14 +3,17 @@ use std::rc::Rc;
 use taffy::util::{MaybeMath, MaybeResolve};
 use taffy::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, Baselines, BlockContext,
-    BlockFormattingContext, FloatInsets, LayoutInput, LayoutOutput, OofCandidate, OofCandidates,
-    OofPositioningArea, Point, RequestedAxis, RunMode, ScrollableOverflow, Size, SizingMode,
+    BlockFormattingContext, CollapsibleMarginSet, FloatInsets, LayoutInput, LayoutOutput,
+    OofCandidate, OofCandidates, OofPositioningArea, Point, RequestedAxis, RunMode,
+    ScrollableOverflow, Size, SizingMode,
 };
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::breaks::{Breaks, Rules};
-use super::{CUT_LEFT, CUT_RIGHT, Content, Control, Layout, Paint, Part, ceil64, floor64, snap};
+use super::{
+    BLOCK_LINE, CUT_LEFT, CUT_RIGHT, Content, Control, Layout, Paint, Part, ceil64, floor64, snap,
+};
 use crate::style::{
     Collapse, ComputedStyle, ContentSize, Display, LineBreak, LineHeight, OverflowWrap, Position,
     TextAlign, TextTransform, UnicodeBidi, VerticalAlign, WhiteSpace, WordBreak, WrapStyle,
@@ -33,6 +36,15 @@ const HYPHEN: u8 = 4;
 const AUTO: u8 = 8;
 const PHRASE: u8 = 16;
 const EPSILON: f32 = 1e-3;
+
+fn collapses_margins(style: &taffy::Style) -> bool {
+    style.display == taffy::Display::Block
+        && !style.overflow.x.is_scroll_container()
+        && !style.overflow.y.is_scroll_container()
+        && !style.position.is_out_of_flow()
+        && !style.contain.establishes_independent_formatting_context()
+        && style.align_content.keyword == taffy::AlignContentKeyword::Normal
+}
 
 fn slack() -> f32 {
     1.0 / crate::device::units() + EPSILON
@@ -160,6 +172,7 @@ pub(super) struct Inline {
     pub height: Option<f32>,
     pub lead: f32,
     pub trim: [bool; 2],
+    pub collapses: [bool; 2],
     pub first: Option<Box<Inline>>,
     pub ruby: Option<Ruby>,
     pub inset: f32,
@@ -175,6 +188,22 @@ pub(super) fn vertical_offset(rise: [Option<Len>; 2], basis: Option<f32>) -> f32
         (None, Some(bottom)) => -bottom,
         (None, None) => 0.0,
     }
+}
+
+fn extend_blocks(fragments: &mut [Fragment], boxes: &[(NodeId, f32)]) -> bool {
+    let start = fragments.len().saturating_sub(boxes.len());
+    let last = &mut fragments[start..];
+    let joins = last.len() == boxes.len()
+        && last.iter().zip(boxes).all(|(fragment, &(element, _))| {
+            fragment.node == element
+                && matches!(fragment.paint, Paint::Inline { cut } if cut & BLOCK_LINE != 0)
+        });
+    if joins {
+        for (fragment, &(_, bottom)) in last.iter_mut().zip(boxes) {
+            fragment.height = bottom - fragment.y;
+        }
+    }
+    joins
 }
 
 impl Inline {
@@ -278,6 +307,7 @@ pub(super) struct Atomic {
     size: Size<f32>,
     annotation: [f32; 2],
     overhang: [f32; 2],
+    block: Option<Block>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -372,6 +402,87 @@ pub(super) struct Arranged {
     pub right: f32,
     pub end: f32,
     pub oof: OofCandidates,
+    pub struts: Struts,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Block {
+    top: CollapsibleMarginSet,
+    bottom: CollapsibleMarginSet,
+    free: f32,
+    through: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Struts {
+    first: CollapsibleMarginSet,
+    pending: CollapsibleMarginSet,
+    leading: bool,
+    collapses: [bool; 2],
+}
+
+impl Struts {
+    fn new(collapses: [bool; 2]) -> Self {
+        Self {
+            first: CollapsibleMarginSet::ZERO,
+            pending: CollapsibleMarginSet::ZERO,
+            leading: true,
+            collapses,
+        }
+    }
+
+    fn before(&self, block: Option<Block>) -> f32 {
+        if self.leading && self.collapses[0] {
+            return 0.0;
+        }
+        block
+            .map_or(self.pending, |block| {
+                self.pending.collapse_with_set(block.top)
+            })
+            .resolve()
+    }
+
+    fn commit(&mut self, block: Option<Block>, content: bool) -> bool {
+        let top = block.map_or(self.pending, |block| {
+            self.pending.collapse_with_set(block.top)
+        });
+        if let Some(block) = block.filter(|block| block.through) {
+            self.pending = top.collapse_with_set(block.bottom);
+            return false;
+        }
+        if content {
+            if self.leading {
+                self.first = top;
+                self.leading = false;
+            }
+            self.pending = block.map_or(CollapsibleMarginSet::ZERO, |block| block.bottom);
+        }
+        content
+    }
+
+    fn after(&self) -> f32 {
+        if self.collapses[1] || (self.leading && self.collapses[0]) {
+            0.0
+        } else {
+            self.pending.resolve()
+        }
+    }
+
+    fn top(&self) -> CollapsibleMarginSet {
+        match (self.collapses[0], self.leading) {
+            (false, _) => CollapsibleMarginSet::ZERO,
+            (true, true) => self.pending,
+            (true, false) => self.first,
+        }
+    }
+
+    fn bottom(&self) -> CollapsibleMarginSet {
+        if self.collapses[1] {
+            self.pending
+        } else {
+            CollapsibleMarginSet::ZERO
+        }
+    }
 }
 
 struct Builder {
@@ -784,6 +895,7 @@ impl Layout<'_> {
             height: None,
             lead: 0.0,
             trim: [false; 2],
+            collapses: [false; 2],
             first: None,
             ruby: None,
             inset: 0.0,
@@ -1502,7 +1614,28 @@ impl Layout<'_> {
                 inline.spacing[k] += gap;
             }
         }
+        for index in 0..count {
+            let item = inline.items[pieces[index].item as usize];
+            if item.kind == ItemKind::Atomic
+                && self.is_block_child(inline.atomics[item.aux as usize])
+            {
+                pieces[index].brk = HARD;
+                if index > 0 {
+                    pieces[index - 1].brk = HARD;
+                }
+            }
+        }
         inline.pieces = pieces;
+    }
+
+    fn is_block_child(&self, child: usize) -> bool {
+        let node = &self.state.boxes[child];
+        node.element
+            .filter(|_| node.part != Part::Ruby)
+            .and_then(|element| self.style(element))
+            .is_some_and(|style| {
+                !style.display.is_inline_level() && style.float == crate::style::Float::None
+            })
     }
 }
 
@@ -2886,22 +3019,30 @@ impl Layout<'_> {
             return Atomic::default();
         };
         let width = basis.unwrap_or(0.0);
-        let margin: [f32; 4] = if anonymous {
+        let mut margin: [f32; 4] = if anonymous {
             [0.0; 4]
         } else {
             self.outer_edges(element, width).0.map(snap)
         };
         let horizontal = margin[1] + margin[3];
-        let block = !anonymous
-            && !style.display.is_inline_level()
-            && style.float == crate::style::Float::None;
+        let block = self.is_block_child(child);
+        let stretches = {
+            let style = &self.state.boxes[child].style;
+            block && style.size.width.is_auto() && !style.item_is_replaced && !style.item_is_table
+        };
+        let collapses = block
+            && matches!(
+                self.state.boxes[child].content,
+                Content::Flow | Content::Inline
+            )
+            && collapses_margins(&self.state.boxes[child].style);
         let available_width = match available {
             AvailableSpace::Definite(space) => {
                 AvailableSpace::Definite((space - horizontal).max(0.0))
             }
             other => other,
         };
-        let known_width = match (block, available) {
+        let known_width = match (stretches, available) {
             (true, AvailableSpace::Definite(space)) => Some((space - horizontal).max(0.0)),
             _ => None,
         };
@@ -2935,11 +3076,42 @@ impl Layout<'_> {
                     width: available_width,
                     height: AvailableSpace::MaxContent,
                 },
-                vertical_margins_are_collapsible: taffy::Line::FALSE,
+                vertical_margins_are_collapsible: taffy::Line {
+                    start: collapses,
+                    end: collapses,
+                },
             },
             None,
         );
         let size = output.size;
+        let mut free = match available {
+            AvailableSpace::Definite(space) if block => space - size.width - horizontal,
+            _ => 0.0,
+        };
+        if free > 0.0
+            && let Some(style) = self.physical(element)
+        {
+            let auto = self
+                .outer_mode(element)
+                .logical(style.margin.map(|margin| margin.is_none()));
+            let share = match (auto[1], auto[3]) {
+                (true, true) => snap(free / 2.0),
+                (true, false) | (false, true) => free,
+                _ => 0.0,
+            };
+            for side in [1, 3] {
+                if auto[side] {
+                    margin[side] = share;
+                    free -= share;
+                }
+            }
+        }
+        let outer = margin;
+        let margin = if block {
+            [0.0, margin[1], 0.0, margin[3]]
+        } else {
+            margin
+        };
         let bottom = margin[0] + size.height + margin[2];
         let baseline = if perform {
             self.atomic_baseline(child, element, style, &output, margin, width)
@@ -2957,13 +3129,30 @@ impl Layout<'_> {
             [0.0; 4]
         };
         Atomic {
-            width: size.width + horizontal,
+            width: match available {
+                AvailableSpace::Definite(space) if block => space,
+                _ => size.width + horizontal,
+            },
             height: bottom,
             baseline,
-            margin,
+            margin: outer,
             size,
             annotation: [ruby[0], ruby[1]],
             overhang: [ruby[2], ruby[3]],
+            block: block.then(|| {
+                let [mut top, mut bottom] =
+                    [outer[0], outer[2]].map(CollapsibleMarginSet::from_margin);
+                if collapses {
+                    top = top.collapse_with_set(output.top_margin);
+                    bottom = bottom.collapse_with_set(output.bottom_margin);
+                }
+                Block {
+                    top,
+                    bottom,
+                    free,
+                    through: collapses && output.margins_can_collapse_through,
+                }
+            }),
         }
     }
 
@@ -3140,6 +3329,15 @@ impl Inline {
 }
 
 impl Layout<'_> {
+    fn block_at(inline: &Inline, atomics: &[Atomic], start: Cut) -> Option<Block> {
+        let piece = inline.pieces.get(start.piece as usize)?;
+        let item = inline.items[piece.item as usize];
+        if item.kind != ItemKind::Atomic {
+            return None;
+        }
+        atomics.get(item.aux as usize)?.block
+    }
+
     fn line_stop(&self, inline: &Inline) -> Option<usize> {
         let (node, piece, byte) = self.state.line_stop?;
         (inline
@@ -3195,6 +3393,7 @@ impl Layout<'_> {
                 right: cached.right,
                 end: cached.end,
                 oof: OofCandidates::new(),
+                struts: Struts::new(inline.collapses),
             };
         }
         let atomics = self.atomics(inline, AvailableSpace::Definite(width), Some(width), true);
@@ -3245,6 +3444,7 @@ impl Layout<'_> {
             right: 0.0,
             end: 0.0,
             oof: OofCandidates::new(),
+            struts: Struts::new(inline.collapses),
         };
         let count = lines.len();
         let fits = match style.text.text_fit {
@@ -3297,7 +3497,8 @@ impl Layout<'_> {
                     crate::device::scale_unit(value, fit.total)
                 }
             };
-            let mut line_top = top;
+            let block = Self::block_at(inline, &atomics, line.start);
+            let mut line_top = top + arranged.struts.before(block);
             if trim_start && !hidden {
                 let probe = self.place_line(
                     inline,
@@ -3307,7 +3508,7 @@ impl Layout<'_> {
                     [0.0, width],
                     line_indent,
                     &atomics,
-                    top,
+                    line_top,
                     false,
                     hidden,
                     Truncate::No,
@@ -3316,7 +3517,7 @@ impl Layout<'_> {
                     &mut OofCandidates::new(),
                 );
                 if probe.content {
-                    line_top = top + edge(edges[0]) - probe.baseline;
+                    line_top += edge(edges[0]) - probe.baseline;
                     trim_start = false;
                 }
             }
@@ -3378,7 +3579,9 @@ impl Layout<'_> {
                 ]);
                 inline.starts.push(line.start.piece);
             }
-            top = line_top + placed.height;
+            if arranged.struts.commit(block, placed.content) {
+                top = line_top + placed.height;
+            }
             if !hidden {
                 arranged.height = top;
             }
@@ -3387,7 +3590,7 @@ impl Layout<'_> {
             }
         }
         inline.first = twin;
-        arranged.height -= trimmed_end;
+        arranged.height = (arranged.height + arranged.struts.after()).max(0.0) - trimmed_end;
         if marked && space < 0.0 {
             arranged.height -= (-space).min(style.padding[2].resolve(width));
         }
@@ -3739,6 +3942,7 @@ impl Layout<'_> {
             right: 0.0,
             end: 0.0,
             oof: OofCandidates::new(),
+            struts: Struts::new(inline.collapses),
         };
         let count = inline.pieces.len();
         let mut pending = vec![true; inline.floats.len()];
@@ -3823,10 +4027,12 @@ impl Layout<'_> {
                 _ => None,
             };
             let lead = indent.at(index == 0, after_hard);
+            let block = Self::block_at(inline, &atomics, cut);
+            let start = top + arranged.struts.before(block);
             let mut min_y = if index == 0 {
-                top.max(self.cleared_letters(style.clear.physical(inline.rtl), origin, space))
+                start.max(self.cleared_letters(style.clear.physical(inline.rtl), origin, space))
             } else {
-                top
+                start
             };
             let mut after = None;
             let mut need = guess;
@@ -3983,7 +4189,9 @@ impl Layout<'_> {
                 ]);
                 inline.starts.push(cut.piece);
             }
-            top = slot[1] + placed.height;
+            if arranged.struts.commit(block, placed.content) {
+                top = slot[1] + placed.height;
+            }
             arranged.height = top;
             if inline.trim[1] && last && placed.content {
                 arranged.height -= placed.height - placed.baseline - edges[1];
@@ -3993,6 +4201,7 @@ impl Layout<'_> {
             index += 1;
         }
         inline.first = twin;
+        arranged.height = (arranged.height + arranged.struts.after()).max(0.0);
         if marked && annotation < 0.0 {
             arranged.height -= (-annotation).min(style.padding[2].resolve(width));
         }
@@ -4636,6 +4845,7 @@ impl Layout<'_> {
                 ItemKind::Text | ItemKind::Oof | ItemKind::Float | ItemKind::Control => {}
             }
         }
+        let block = Self::block_at(inline, atomics, line.start).is_some();
         let quirky = self.tree.mode_of(inline.boxes[0].element) != crate::style::Mode::NoQuirks;
         let hanging: f32 = units
             .iter()
@@ -4866,8 +5076,9 @@ impl Layout<'_> {
             let align = self
                 .style(item.node)
                 .map_or(VerticalAlign::Baseline, |style| style.vertical_align);
-            atomic_shift[position] = if matches!(align, VerticalAlign::Top | VerticalAlign::Bottom)
-            {
+            atomic_shift[position] = if atomic.block.is_some() {
+                (0, 0.0)
+            } else if matches!(align, VerticalAlign::Top | VerticalAlign::Bottom) {
                 (u16::MAX - 1 - position as u16, 0.0)
             } else {
                 (
@@ -4893,6 +5104,7 @@ impl Layout<'_> {
             for b in 0..boxes {
                 let inline_box = &inline.boxes[b];
                 if present[b]
+                    && !block
                     && (!quirky
                         || texts[b]
                         || inline_box.inner[0].resolve(width) > 0.0
@@ -5371,13 +5583,19 @@ impl Layout<'_> {
                             height - atomic.height + atomic.baseline
                         };
                         let relative = self.relative_offset(item.node, width, inline.height);
-                        let x =
-                            ox + offset + unit.x - unit.pull + atomic.margin[3] + dx + relative.0;
+                        let x = ox
+                            + offset
+                            + unit.x
+                            + atomic.block.filter(|_| rtl).map_or(0.0, |block| block.free)
+                            - unit.pull
+                            + atomic.margin[3]
+                            + dx
+                            + relative.0;
                         let y = flip(
                             oy + top + group_baseline + offset_y - atomic.baseline + dy,
                             atomic.height,
                             dy,
-                        ) + atomic.margin[0]
+                        ) + atomic.block.map_or(atomic.margin[0], |_| 0.0)
                             + relative.1;
                         self.place_child(child, x, y, atomic, width, position as u32);
                     }
@@ -5423,8 +5641,15 @@ impl Layout<'_> {
                     ItemKind::Open | ItemKind::Close | ItemKind::Float | ItemKind::Control => {}
                 }
             }
+            let joins = block && {
+                let bottoms: Vec<(NodeId, f32)> = (1..boxes)
+                    .filter(|&b| present[b])
+                    .map(|b| (inline.boxes[b].element, oy + top + height + inline.rise(b)))
+                    .collect();
+                extend_blocks(&mut inline.fragments, &bottoms)
+            };
             for b in 1..boxes {
-                if !present[b] {
+                if !present[b] || joins {
                     continue;
                 }
                 let inline_box = &inline.boxes[b];
@@ -5433,7 +5658,9 @@ impl Layout<'_> {
                 let below = resolve(inline_box.padding[2]) + inline_box.border[2];
                 let dx = snap(inline_box.shift.resolve(width));
                 let cut = (if left_cut[b] { CUT_LEFT } else { 0 })
-                    | (if right_cut[b] { CUT_RIGHT } else { 0 });
+                    | (if right_cut[b] { CUT_RIGHT } else { 0 })
+                    | (if block && !hidden { BLOCK_LINE } else { 0 });
+                let is_empty = !content && atomics.iter().any(|atomic| atomic.block.is_some());
                 let left_x = if left[b].is_finite() { left[b] } else { 0.0 };
                 let right_x = if right[b].is_finite() {
                     right[b]
@@ -5444,15 +5671,23 @@ impl Layout<'_> {
                     node: inline_box.element,
                     style_of: inline_box.element,
                     x: ox + offset + left_x + dx,
-                    y: flip(
-                        oy + top + base_of(b) - inline_box.ascent + inline.rise(b),
-                        inline_box.ascent + inline_box.descent,
-                        inline.rise(b),
-                    ) - above,
+                    y: if block || is_empty {
+                        oy + top + inline.rise(b)
+                    } else {
+                        flip(
+                            oy + top + base_of(b) - inline_box.ascent + inline.rise(b),
+                            inline_box.ascent + inline_box.descent,
+                            inline.rise(b),
+                        ) - above
+                    },
                     width: (right_x - left_x).max(0.0),
-                    height: inline_box.ascent + inline_box.descent + above + below,
+                    height: if block || is_empty {
+                        height
+                    } else {
+                        inline_box.ascent + inline_box.descent + above + below
+                    },
                     paint: Paint::Inline { cut },
-                    hidden,
+                    hidden: hidden || block,
                     margin: [
                         0.0,
                         resolve(inline_box.margin[1]),
@@ -5576,6 +5811,22 @@ impl Layout<'_> {
                 .height
                 .map(|height| (height - inset[0] - inset[2]).max(0.0)),
         );
+        inline.collapses = if collapses_margins(&style) {
+            [
+                inputs.vertical_margins_are_collapsible.start && inset[0] == 0.0,
+                inputs.vertical_margins_are_collapsible.end
+                    && inset[2] == 0.0
+                    && inputs.known_dimensions.height.is_none()
+                    && style
+                        .size
+                        .height
+                        .maybe_resolve(inputs.parent_size.height, super::resolve_calc)
+                        .is_none(),
+            ]
+        } else {
+            [false; 2]
+        };
+        let mut struts = Struts::new(inline.collapses);
         if let Some(space) = space.as_deref_mut() {
             space.apply_content_box_inset(FloatInsets::new(inset[3], inset[1]));
         }
@@ -5656,6 +5907,7 @@ impl Layout<'_> {
                         (arranged, height)
                     }
                 };
+                struts = arranged.struts;
                 if perform {
                     performed = Some((width, arranged));
                 }
@@ -5677,6 +5929,7 @@ impl Layout<'_> {
                 }
                 _ => self.arrange(&mut inline, content_width, true, origin),
             };
+            struts = arranged.struts;
             let centers = !floating
                 && self.state.boxes[b]
                     .element
@@ -5733,6 +5986,17 @@ impl Layout<'_> {
                 },
             });
         }
+        let is_held_open = style
+            .min_size
+            .height
+            .maybe_resolve(inputs.parent_size.height, super::resolve_calc)
+            .is_some_and(|height| height > 0.0 && height >= output.size.height);
+        output.top_margin = struts.top();
+        if !is_held_open {
+            output.bottom_margin = struts.bottom();
+        }
+        output.margins_can_collapse_through &=
+            struts.leading || struts.bottom() == CollapsibleMarginSet::ZERO;
         self.state.boxes[b].style = style;
         if perform {
             let candidates = std::mem::take(&mut output.oof_candidates);

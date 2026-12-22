@@ -7361,8 +7361,12 @@ impl Core {
         {
             return Some(hit);
         }
+        let holds_block = matches!(
+            node.paint,
+            layout::Paint::Inline { cut } if cut & layout::BLOCK_LINE != 0
+        );
         if inside
-            && !node.hidden
+            && (!node.hidden || holds_block)
             && !matches!(
                 member,
                 Some(Member {

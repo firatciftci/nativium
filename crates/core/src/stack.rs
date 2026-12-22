@@ -419,6 +419,7 @@ impl Core {
 
     fn flow_kind(&self, node: &RenderNode) -> Flow {
         match node.paint {
+            Paint::Inline { cut } if cut & crate::layout::BLOCK_LINE != 0 => Flow::Other,
             Paint::Text { .. } | Paint::Inline { .. } => Flow::Inline,
             Paint::Box
                 if node.id == node.node

@@ -73,7 +73,7 @@ impl Mode {
         ];
         let logical = bits.map(|bit| cut & bit != 0);
         let physical = self.physical(logical);
-        let mut out = 0;
+        let mut out = cut & super::BLOCK_LINE;
         for (side, set) in physical.into_iter().enumerate() {
             if set {
                 out |= bits[side];

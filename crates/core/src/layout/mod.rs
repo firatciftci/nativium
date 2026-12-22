@@ -39,6 +39,7 @@ pub const CUT_LEFT: u8 = 1;
 pub const CUT_RIGHT: u8 = 2;
 pub const CUT_TOP: u8 = 4;
 pub const CUT_BOTTOM: u8 = 8;
+pub const BLOCK_LINE: u8 = 16;
 
 pub fn side_cut(cut: u8, side: usize) -> bool {
     cut & [CUT_TOP, CUT_RIGHT, CUT_BOTTOM, CUT_LEFT][side % 4] != 0
