@@ -118,10 +118,14 @@ function captured(value: Captured | null): Captured {
   return value;
 }
 
-async function listen(server: Server, port: number): Promise<number> {
+async function listen(
+  server: Server,
+  port: number,
+  host: string,
+): Promise<number> {
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, () => {
+    server.listen(port, host, () => {
       server.off("error", reject);
       resolve();
     });
@@ -132,11 +136,14 @@ async function listen(server: Server, port: number): Promise<number> {
 
 async function dev(
   root: string,
-  { port = 3000 }: { port: number | undefined },
+  {
+    port = 3000,
+    host = "localhost",
+  }: { port: number | undefined; host?: string },
 ): Promise<DevServer> {
   const { buildNuxt, loadNuxt } = await loadKit(root);
   const http = createServer();
-  const listening = await listen(http, port);
+  const listening = await listen(http, port, host);
   const origin = `http://localhost:${listening}/`;
   const nuxt: Nuxt = await loadNuxt({
     cwd: root,

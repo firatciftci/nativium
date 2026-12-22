@@ -3,6 +3,7 @@ import type { ChildProcess } from "node:child_process";
 import {
   Controller,
   HeadlessHost,
+  hubURL,
   withToken,
 } from "@nativium/core/internal/dev";
 import { spawn } from "node:child_process";
@@ -21,7 +22,7 @@ import process, { env } from "node:process";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { expect, it, vi } from "vitest";
-import { onHost } from "#phones";
+import { lanAddress, onHost } from "#phones";
 import { liveServers } from "nativium/internal/servers";
 import { releaseBuild, releaseCopy } from "./release.ts";
 import { testOnVm } from "./vm.ts";
@@ -344,14 +345,16 @@ export function testNetwork(name: string, title: string): void {
   const root = fileURLToPath(
     new URL(`../../../../frameworks/${name}`, import.meta.url),
   );
+  const network = lanAddress() ?? "";
 
-  it(`keeps ${title}'s dev server running after a broken address, and open to DevTools`, async () => {
+  it(`keeps ${title}'s dev server on this computer without --lan, running after a broken address, and open to DevTools`, async () => {
     const { child, output, started } = devServer(root, ["headless"]);
     try {
       const url = await started;
       await vi.waitFor(async () => {
         expect(await statusOf(onHost(url, "127.0.0.1"))).toBe(200);
       }, SETTLE);
+      await expect(fetch(onHost(url, network))).rejects.toThrow("fetch failed");
       for (const target of ["//", "/__nativium/inspector/%"])
         await upgrade(url, target);
       expect(await statusOf(url), output.join("")).toBe(200);
@@ -360,6 +363,27 @@ export function testNetwork(name: string, title: string): void {
         id: 1,
         result: { result: { value: 42 } },
       });
+    } catch (error) {
+      throw new Error(`${String(error)}\n${output.join("")}`, { cause: error });
+    } finally {
+      await stop(child);
+    }
+  }, 300_000);
+
+  it(`opens ${title}'s dev server to the network with --lan, and prints what connects from there`, async () => {
+    const { child, output, started } = devServer(root, ["headless", "--lan"]);
+    try {
+      const url = onHost(await started, network);
+      await vi.waitFor(async () => {
+        expect(await statusOf(url)).toBe(200);
+      }, SETTLE);
+      const socket = await opened(hubURL(url));
+      const device = { name: "tester", platform: "android" };
+      socket.send(JSON.stringify({ channel: "hello", role: "device", device }));
+      await vi.waitFor(() => {
+        expect(output.join("")).toContain(`tester connected from ${network}`);
+      }, SETTLE);
+      socket.close();
     } catch (error) {
       throw new Error(`${String(error)}\n${output.join("")}`, { cause: error });
     } finally {
