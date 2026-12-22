@@ -14,7 +14,6 @@ import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.os.Build
-import android.os.Looper
 import android.text.TextPaint
 import android.view.Choreographer
 import android.view.Surface
@@ -268,8 +267,6 @@ internal object CanvasBridge {
   private const val CUBIC = 3f
   private const val CLOSE = 4f
 
-  private val bounds = Rect()
-
   @JvmStatic external fun info(id: Int, out: LongArray): Boolean
 
   @JvmStatic external fun read(id: Int, target: ByteBuffer): Long
@@ -338,9 +335,10 @@ internal object CanvasBridge {
     val content = String(text, Charsets.UTF_8)
     val name = String(family, Charsets.UTF_8)
     val settings = String(features, Charsets.UTF_8)
-    val shared = (owner as? NativeHost)?.typesetter?.takeIf { Looper.myLooper() == Looper.getMainLooper() }
+    val shared = (owner as? NativeHost)?.measuring?.takeIf { it.thread === Thread.currentThread() }
     val paint = paint(shared, name, size, weight, italic, letterSpacing, settings)
     val font = paint.fontMetrics
+    val bounds = Rect()
     paint.getTextBounds("x", 0, 1, bounds)
     metrics[0] = if (content.isEmpty()) 0f else paint.measureText(content)
     metrics[1] = -font.ascent

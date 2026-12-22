@@ -462,6 +462,52 @@ async function oracle(dpr: number): Promise<Result> {
 }
 
 const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "text";
+const probes = new Array<string>();
+
+async function probe(
+  dev: Awaited<ReturnType<typeof startDev>>,
+  fault: string,
+): Promise<string> {
+  const runs: Array<string> = [];
+  for (const [family, text] of FACES) runs.push(`${family}\u{3}${text}`);
+  for (const family of ["Halt", "FitSans", "FitSerif"])
+    runs.push(`${family}\u{3}abcd Straße`);
+  const step = `text-probe:${fault}\u{1}${runs.join("\u{2}")}`;
+  await dev.drive("eval", [
+    `(globalThis.__textProbe = undefined, __nativium.keys([${JSON.stringify(step)}], 0))`,
+  ]);
+  let found: unknown;
+  await isEventually(async () => {
+    found = await dev.drive("eval", ["globalThis.__textProbe"]);
+    return typeof found === "string";
+  }, 120_000);
+  if (typeof found !== "string")
+    throw new TypeError("the text probe never ended");
+  return found;
+}
+
+async function probeAll(
+  dev: Awaited<ReturnType<typeof startDev>>,
+): Promise<void> {
+  if (!isControl) {
+    const found = await probe(dev, "");
+    if (found !== "same")
+      probes.push(`measuring on a thread of its own: ${found}`);
+    return;
+  }
+  const faults: Array<[string, RegExp]> = [
+    ["thread", /canvas measured/],
+    ["shared", /without the drawing side's fonts, layout measured/],
+  ];
+  for (const [fault, sign] of faults) {
+    const found = await probe(dev, fault);
+    if (!sign.test(found))
+      throw new Error(
+        `the text probe missed the planted fault "${fault}": ${found}`,
+      );
+    probes.push(`the planted fault "${fault}": ${found}`);
+  }
+}
 
 async function native(): Promise<Result> {
   const dev = await startDev(lab, {
@@ -487,6 +533,7 @@ async function native(): Promise<Result> {
         'document.querySelector("#sn-text span").style.fontSize = "41px"',
       ]);
     await delay(3000);
+    if (platform === "android") await probeAll(dev);
     return JSON.parse((await dev.drive("eval", [MEASURE])) as string) as Result;
   } finally {
     await dev.close();
@@ -693,6 +740,9 @@ for (const [section, lines] of Object.entries(differences)) {
   ])
     process.stdout.write(`${line}\n`);
 }
+for (const line of probes)
+  process.stdout.write(`${isControl ? "control detected: " : ""}${line}\n`);
+counted += probes.length;
 for (const line of known.noted) process.stdout.write(`${line}\n`);
 process.stdout.write(
   `${index} widths, ${index * 2} wraps, ${trims.length} trim boxes, ${FITS.length} text-fit boxes, and ${STRUCTURES.length} paragraph structures, ${BLOCKS.length} blocks at ${expected.dpr}x against ${browser} (text-fit against ${fitBrowser}), ${counted} differences\n`,

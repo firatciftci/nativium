@@ -5,6 +5,7 @@ import android.os.Build
 import android.util.Xml
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import org.xmlpull.v1.XmlPullParser
 
@@ -13,8 +14,8 @@ internal object FontTables {
 
   private val families: Map<String, List<Entry>> by lazy { parse() }
   private val located: Map<String, File> by lazy { locate() }
-  private val widths = HashMap<String, FloatArray?>()
-  private val coverage = HashMap<String, IntArray?>()
+  private val widths = ConcurrentHashMap<String, FloatArray>()
+  private val coverage = ConcurrentHashMap<String, IntArray>()
 
   private fun entry(family: String, weight: Int, italic: Boolean): Pair<File, Int>? {
     val entries = families[family] ?: return null
@@ -31,8 +32,8 @@ internal object FontTables {
   fun covers(family: String, weight: Int, italic: Boolean, point: Int): Boolean? {
     val ranges =
       coverage.getOrPut("$family/$weight/$italic") {
-        entry(family, weight, italic)?.let { (file, index) -> runCatching { cmap(file, index) }.getOrNull() }
-      } ?: return null
+        entry(family, weight, italic)?.let { (file, index) -> runCatching { cmap(file, index) }.getOrNull() } ?: IntArray(0)
+      }.takeIf { it.isNotEmpty() } ?: return null
     var low = 0
     var high = ranges.size / 2 - 1
     while (low <= high) {
@@ -101,7 +102,7 @@ internal object FontTables {
   fun has(family: String, bold: Boolean, italic: Boolean): Boolean =
     families[family]?.any { (!bold || it.weight >= 600) && (!italic || it.italic) } ?: true
 
-  fun read(file: File, index: Int = 0): FloatArray? = widths.getOrPut("${file.path}#$index") { runCatching { tables(file, index) }.getOrNull() }
+  fun read(file: File, index: Int = 0): FloatArray? = widths.getOrPut("${file.path}#$index") { runCatching { tables(file, index) }.getOrNull() ?: FloatArray(0) }.takeIf { it.isNotEmpty() }
 
   private fun tables(file: File, index: Int): FloatArray? =
     RandomAccessFile(file, "r").use { input ->

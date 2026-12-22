@@ -8,6 +8,7 @@ import android.util.Base64
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -33,7 +34,10 @@ internal class WebFace(
 
     data object Failed : State
 
-    class Loaded(val file: File?, val local: Typeface?, val glyphs: List<IntRange>? = null) : State
+    class Loaded(val file: File?, val local: Typeface?, val glyphs: List<IntRange>? = null) : State {
+      val typefaces = ConcurrentHashMap<String, Typeface>()
+      val palettes = ConcurrentHashMap<String, File>()
+    }
   }
 
   var state: State = State.Idle
@@ -45,9 +49,43 @@ internal class WebFace(
       is State.Loaded -> 2
       State.Failed -> 3
     }
-  private val typefaces = HashMap<String, Typeface>()
-  private val palettes = HashMap<String, File>()
   var colors: (String, ByteArray) -> IntArray? = { _, _ -> null }
+
+  val identity = "$family|${sources.joinToString { it.url }}|$weight|$stretch|$style|$ranges"
+
+  companion object {
+    fun parse(encoded: String): WebFace {
+      val parts = encoded.split('\u0001')
+      val ranges =
+        parts[4].split(',').filter { it.isNotEmpty() }.map { range ->
+          val (start, end) = range.split('-').map { it.toLong().coerceAtMost(Int.MAX_VALUE.toLong()).toInt() }
+          start..max(start, end)
+        }
+      val sources =
+        parts[5].split('\u0002').filter { it.isNotEmpty() }.map { source ->
+          val (url, format, local) = source.split('\u0003')
+          Source(url, format.lowercase(), local == "1")
+        }
+      val low = parts[1].toFloat()
+      val narrow = parts[6].toFloat()
+      return WebFace(
+        parts[0].lowercase(),
+        low..max(low, parts[2].toFloat()),
+        narrow..max(narrow, parts[7].toFloat()),
+        parts[3].toFloat().toInt(),
+        ranges,
+        sources,
+      )
+    }
+  }
+}
+
+internal class ShownFace(val face: WebFace, private val frozen: WebFace.State? = null) {
+  val weight get() = face.weight
+  val stretch get() = face.stretch
+  val style get() = face.style
+  val state get() = frozen ?: face.state
+  val loaded get() = state as? WebFace.State.Loaded
 
   private fun paletted(file: File, program: String): File? = runCatching {
     val bytes = file.readBytes()
@@ -57,7 +95,7 @@ internal class WebFace(
       (0 until (buffer.getShort(start + 4).toInt() and 0xffff)).map { start + 12 + 16 * it }.firstOrNull { buffer.getInt(it) == 0x4350414c }
         ?: return null
     val offset = buffer.getInt(record + 8)
-    val table = colors(program, bytes.copyOfRange(offset, offset + buffer.getInt(record + 12)))?.takeIf { it.isNotEmpty() } ?: return null
+    val table = face.colors(program, bytes.copyOfRange(offset, offset + buffer.getInt(record + 12)))?.takeIf { it.isNotEmpty() } ?: return null
     val cpal = java.nio.ByteBuffer.allocate(14 + 4 * table.size)
     cpal.putShort(0).putShort(table.size.toShort()).putShort(1).putShort(table.size.toShort()).putInt(14).putShort(0)
     for (color in table) cpal.put((color ushr 8).toByte()).put((color ushr 16).toByte()).put((color ushr 24).toByte()).put(color.toByte())
@@ -68,11 +106,9 @@ internal class WebFace(
     File(file.parentFile, "${file.nameWithoutExtension}-${Integer.toHexString(program.hashCode())}.ttf").apply { writeBytes(out) }
   }.getOrNull()
 
-  val identity = "$family|${sources.joinToString { it.url }}|$weight|$stretch|$style|$ranges"
-
   fun covers(point: Int): Boolean {
-    if (ranges.none { point in it }) return false
-    val glyphs = (state as? State.Loaded)?.glyphs ?: return true
+    if (face.ranges.none { point in it }) return false
+    val glyphs = loaded?.glyphs ?: return true
     var low = 0
     var high = glyphs.size - 1
     while (low <= high) {
@@ -112,49 +148,23 @@ internal class WebFace(
     return Triple(stretchRank, styleRank, distance)
   }
 
-  fun owns(typeface: Typeface): Boolean = typefaces.containsValue(typeface) || (state as? State.Loaded)?.local === typeface
+  fun owns(typeface: Typeface): Boolean = loaded?.let { it.local === typeface || it.typefaces.containsValue(typeface) } ?: false
 
   fun typeface(desired: Int, axes: List<Pair<String, Float>>, palette: String = ""): Typeface? {
-    val loaded = state as? State.Loaded ?: return null
+    val loaded = loaded ?: return null
     loaded.local?.let { return it }
-    val file = loaded.file?.let { if (palette.isEmpty()) it else palettes.getOrPut(palette) { paletted(it, palette) ?: it } } ?: return null
+    val file = loaded.file?.let { if (palette.isEmpty()) it else loaded.palettes.computeIfAbsent(palette) { program -> paletted(it, program) ?: it } } ?: return null
     val clamped = desired.toFloat().coerceIn(weight.start, weight.endInclusive).roundToInt()
     val settings = LinkedHashMap<String, Float>()
     settings["wght"] = clamped.toFloat()
     for ((tag, value) in axes) settings[tag] = if (tag == "wdth") value.coerceIn(stretch.start, stretch.endInclusive) else value
     val key = settings.entries.joinToString { "'${it.key}' ${it.value}" }
-    return typefaces.getOrPut("$key|$palette") {
+    return loaded.typefaces.getOrPut("$key|$palette") {
       Typeface.Builder(file)
         .setFontVariationSettings(key)
         .setWeight(clamped.coerceIn(1, 1000))
         .setItalic(style != 0)
         .build()
-    }
-  }
-
-  companion object {
-    fun parse(encoded: String): WebFace {
-      val parts = encoded.split('\u0001')
-      val ranges =
-        parts[4].split(',').filter { it.isNotEmpty() }.map { range ->
-          val (start, end) = range.split('-').map { it.toLong().coerceAtMost(Int.MAX_VALUE.toLong()).toInt() }
-          start..max(start, end)
-        }
-      val sources =
-        parts[5].split('\u0002').filter { it.isNotEmpty() }.map { source ->
-          val (url, format, local) = source.split('\u0003')
-          Source(url, format.lowercase(), local == "1")
-        }
-      val low = parts[1].toFloat()
-      val narrow = parts[6].toFloat()
-      return WebFace(
-        parts[0].lowercase(),
-        low..max(low, parts[2].toFloat()),
-        narrow..max(narrow, parts[7].toFloat()),
-        parts[3].toFloat().toInt(),
-        ranges,
-        sources,
-      )
     }
   }
 }
@@ -165,12 +175,11 @@ internal class Fonts(
   private val resolve: (String) -> String,
   private val host: () -> NativeHost,
 ) {
-  var faces: Map<String, List<WebFace>> = emptyMap()
-    private set
   var onChange: () -> Unit = {}
   private val handler = Handler(Looper.getMainLooper())
   private val directory = context.cacheDir.resolve("nativium-fonts")
   private var scheduled = false
+  private var isTaken = true
 
   private var all: List<WebFace> = emptyList()
 
@@ -183,7 +192,7 @@ internal class Fonts(
           it.colors = { program, table -> host().fontPalette(program, table) }
         }
       }
-    faces = all.groupBy { it.family }
+    isTaken = false
     onChange()
   }
 
@@ -193,7 +202,7 @@ internal class Fonts(
 
   fun load(face: WebFace) {
     if (face.state != WebFace.State.Idle) return
-    face.state = WebFace.State.Loading
+    move(face, WebFace.State.Loading)
     host().fontStatus(face.index, face.status)
     handler.post { host().fontsChanged() }
     attempt(face, 0)
@@ -202,7 +211,7 @@ internal class Fonts(
   private fun attempt(face: WebFace, index: Int) {
     val source = face.sources.getOrNull(index)
     if (source == null) {
-      face.state = WebFace.State.Failed
+      move(face, WebFace.State.Failed)
       loaded(face)
       return
     }
@@ -211,7 +220,7 @@ internal class Fonts(
         runCatching { Typeface.Builder(file).setTtcIndex(face).build() }.getOrNull()
       }
       if (typeface == null) return attempt(face, index + 1)
-      face.state = WebFace.State.Loaded(null, typeface)
+      move(face, WebFace.State.Loaded(null, typeface))
       loaded(face)
       return
     }
@@ -248,8 +257,21 @@ internal class Fonts(
       Typeface.Builder(file).build()
     }.getOrNull()
     if (written == null) return attempt(face, index + 1)
-    face.state = WebFace.State.Loaded(file, null, runCatching { coverage(decoded) }.getOrNull())
+    move(face, WebFace.State.Loaded(file, null, runCatching { coverage(decoded) }.getOrNull()))
     loaded(face)
+  }
+
+  fun live(): Map<String, List<ShownFace>> = all.map { ShownFace(it) }.groupBy { it.face.family }
+
+  fun taken(): Map<String, List<ShownFace>>? {
+    if (isTaken) return null
+    isTaken = true
+    return all.map { ShownFace(it, it.state) }.groupBy { it.face.family }
+  }
+
+  private fun move(face: WebFace, state: WebFace.State) {
+    face.state = state
+    isTaken = false
   }
 
   private fun loaded(face: WebFace) {

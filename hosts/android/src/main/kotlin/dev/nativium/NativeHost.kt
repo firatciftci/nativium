@@ -30,7 +30,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(16)
   private val cookies = Clients.cookies(view.context)
-  val typesetter: Typesetter get() = view.typesetter
+  val measuring: Typesetter get() = view.measuring
 
   init {
     nativeSetCacheDirectory(UnitCache.directory(view.context).path)
@@ -425,7 +425,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     numeric: Int,
     features: String,
     out: FloatArray,
-  ) = view.typesetter.measure(text, family, size, weight, italic, letterSpacing, numeric, features, out)
+  ) = measuring.measure(text, family, size, weight, italic, letterSpacing, numeric, features, out)
 
   fun carets(
     text: String,
@@ -438,7 +438,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     features: String,
     rtl: Boolean,
     out: FloatArray,
-  ) = view.typesetter.carets(text, family, size, weight, italic, letterSpacing, numeric, features, rtl, out)
+  ) = measuring.carets(text, family, size, weight, italic, letterSpacing, numeric, features, rtl, out)
 
   fun render(
     frame: IntArray,

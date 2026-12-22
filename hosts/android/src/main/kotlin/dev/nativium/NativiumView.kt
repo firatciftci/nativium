@@ -63,6 +63,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Request
 import okhttp3.Response
+import org.json.JSONObject
 
 @DevApi
 public class NativiumView @JvmOverloads public constructor(
@@ -82,7 +83,8 @@ public class NativiumView @JvmOverloads public constructor(
   internal val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
   internal val images = Images(context, baseURL, appFiles::uri) { host }
   internal val fonts = Fonts(context, http, images::resolve) { host }
-  internal val typesetter = Typesetter(density, fonts)
+  internal val typesetter = Typesetter(density, fonts::load)
+  internal val measuring = Typesetter(density, fonts::load)
   private val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
   internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
@@ -288,7 +290,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   init {
     fonts.onChange = {
-      typesetter.reset()
+      measuring.show(fonts.live())
+      fonts.taken()?.let(typesetter::show)
       for (view in views.values) view.refreshField()
     }
     setBackgroundColor(Color.WHITE)
@@ -723,6 +726,7 @@ public class NativiumView @JvmOverloads public constructor(
     cancels: IntArray,
   ) {
     if (isDestroyed) return
+    fonts.taken()?.let(typesetter::show)
     transitions.damage(frame, count, removed.size)
     applying = true
     try {
@@ -1188,6 +1192,12 @@ public class NativiumView @JvmOverloads public constructor(
     for ((index, step) in steps.withIndex()) postDelayed({ press(step.substringBefore(':'), step.substringAfter(':')) }, index * gap)
   }
 
+  private fun probeText(value: String) {
+    val (fault, runs) = value.split('\u0001', limit = 2)
+    val found = TextProbe(this, host, fault, runs.split('\u0002').map { it.substringBefore('\u0003') to it.substringAfter('\u0003') }).run()
+    host.evaluate("globalThis.__textProbe = ${JSONObject.quote(found)}", "text-probe.js")
+  }
+
   internal fun field(): String? {
     val connection = rootView.findFocus()?.onCreateInputConnection(EditorInfo()) ?: return null
     val text = connection.getExtractedText(ExtractedTextRequest(), 0)
@@ -1198,6 +1208,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   private fun press(kind: String, value: String) {
+    if (kind == "text-probe") return probeText(value)
     val target = rootView.findFocus() ?: return
     val connection = target.onCreateInputConnection(EditorInfo()) ?: return
     fun stroke(code: Int, modifiers: Int = 0) {
@@ -1574,6 +1585,7 @@ public class NativiumView @JvmOverloads public constructor(
     for (offset in clipOffsets.values) offset.set(offset.x / density * scale, offset.y / density * scale)
     density = scale
     typesetter.density = scale
+    measuring.density = scale
     safeArea = cssInsets()
   }
 
