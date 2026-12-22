@@ -464,6 +464,7 @@ export async function cluster(
     scale?: number | undefined;
     isStrict?: boolean;
     scripts?: string;
+    preload?: string;
     unrun?: Unrun;
   } = {},
 ) {
@@ -525,6 +526,12 @@ export async function cluster(
 
   async function didCoordinatorListen(before: number): Promise<boolean> {
     state.coordinator = launch("coordinator.log", [
+      ...(options.preload == null
+        ? []
+        : [
+            "--import",
+            `data:text/javascript,${encodeURIComponent(options.preload)}`,
+          ]),
       path.join(scripts, "coordinator.ts"),
       `--state=${options.state ?? path.join(root, "state")}`,
       `--port=${port}`,

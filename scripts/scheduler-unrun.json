@@ -188,8 +188,8 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-deploy.test.ts": {
-        "test": "a1d90679f9ab7ce7",
-        "fixture": "96d964deb9c81660"
+        "test": "6050dc336f1cb61e",
+        "fixture": "8caaf52881fffd0f"
       },
       "scheduler-device-release.test.ts": {
         "test": "55f4bd5bab72e988",

@@ -325,11 +325,24 @@ async function deployedWhileRunning(
   };
 }
 
+const PAUSE_WHILE_IDLE = `import { subscribe } from "node:diagnostics_channel";
+let isPaused = false;
+subscribe("http.server.response.finish", ({ request }) => {
+  if (isPaused || request.url !== "/drain") return;
+  isPaused = true;
+  setImmediate(() => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000);
+  });
+});`;
+
 async function drainedThroughFault(
   plant: string,
   isPaused: boolean,
 ): Promise<{ code: number; drained: string }> {
-  const scheduler = await cluster(plant);
+  const scheduler = await cluster(
+    plant,
+    isPaused ? { preload: PAUSE_WHILE_IDLE } : {},
+  );
   await scheduler.worker("w1");
   const run = scheduler.run([
     "--class",
@@ -362,7 +375,6 @@ async function drainedThroughFault(
     10_000,
     () => drained,
   );
-  if (isPaused) await scheduler.pause(6000);
   const code = await within(closed, 30_000);
   run.child.kill("SIGKILL");
   scheduler.stop();
