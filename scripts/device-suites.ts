@@ -393,6 +393,24 @@ export const SUITES: Record<string, Suite> = {
     control:
       "the data channel's message changes on the way, and a WPT file hangs with two peer connections open before two files that must still match",
   },
+  typing: {
+    script: "scripts/typing-device.ts",
+    minutes: 20,
+    guards:
+      "every key typed while JavaScript works reaches the field, the page, and the caret, in order",
+    platforms: ["ios", "android"],
+    reads: {
+      areas: [...ENGINE, ...appAreas("apps/lab")],
+      files: ["scripts/typing-device.ts"],
+    },
+    env: [],
+    covers: [
+      "hosts/ios/Sources/Nativium/{Controls,FormsHost}.swift",
+      "hosts/android/src/main/kotlin/dev/nativium/TextField.kt",
+    ],
+    control:
+      "a stale value from JavaScript shown over newer keys, and on iOS an undo sent as an edit and an old caret request kept over JavaScript's caret",
+  },
   windows: {
     script: "scripts/windows-device.ts",
     minutes: 20,

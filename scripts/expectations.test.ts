@@ -27,55 +27,6 @@ it("passes a unit only when its differences equal its expectation, and fails an 
   expect(judge(["+ x"], undefined).counted).toEqual(["+ x"]);
 });
 
-it("tolerates on an unstable entry only typed characters lost in its named elements", () => {
-  const typing = {
-    item: "threads/ios-typing-loss",
-    bug: "loses keys",
-    unstable: {
-      rate: "3 of 16 typing flows in one run",
-      seen: "2026-12-18",
-      typed: ["Ada", "Ferry times"],
-      elements: ['textField "" value="{typed}"', 'staticText "Hello, {typed}"'],
-    },
-  };
-  const lost = [
-    '+   > textField "" value="Ad" [bit18 bit21]',
-    '+   > staticText "Hello, Ad" [staticText]',
-    '-   > textField "" value="Ada" [bit18 bit21]',
-    '-   > staticText "Hello, Ada" [staticText]',
-  ];
-  expect(judge(lost, typing).counted).toEqual([]);
-  expect(judge([], typing).counted).toEqual([]);
-  for (const line of [
-    '+   > textField "" value="Adx" [bit18 bit21]',
-    '+   > textField "" value="Ada!" [bit18 bit21]',
-    '+   > toolbar "Toolbar"',
-    "didn't start",
-    "didn't finish: timed out",
-  ])
-    expect(judge([...lost, line], typing).counted).toEqual([line]);
-  const notes = [
-    '+   > staticText "Fery tims" [staticText]',
-    '+   > textView "Edit note" value="Fery tims" [bit18 bit47]',
-    '-   > textView "Edit note" value="Ferry times" [bit18 bit47]',
-    '+   > staticText "Fery tims" [staticText]',
-  ];
-  expect(
-    judge(notes, {
-      ...typing,
-      unstable: {
-        ...typing.unstable,
-        elements: [
-          'textView "Edit note" value="{typed}"',
-          'staticText "{typed}"',
-        ],
-      },
-    }).counted,
-  ).toEqual([]);
-  const missing = '-   > staticText "Hello, Ada" [staticText]';
-  expect(judge([missing], typing).counted).toEqual([missing]);
-});
-
 it("tolerates on an unstable entry only failures that match its named symptoms, notes whether it showed, and fails any other line", () => {
   const symptoms = {
     timeout:
@@ -186,14 +137,13 @@ it("names every expectation's item in the file's item list, and lists no other",
   for (const [suite, platforms] of Object.entries(all.suites)) {
     expect(Object.keys(SUITES)).toContain(suite);
     for (const units of Object.values(platforms))
-      for (const [unit, entry] of Object.entries(units)) {
+      for (const entry of Object.values(units)) {
         expect(all.items).toContain(entry.item);
         expect(
           [entry.unstable, entry.failing, entry.differences].filter(
             (kind) => kind != null,
           ),
         ).toHaveLength(1);
-        if (unit === "*") expect(entry.unstable).toBeDefined();
         const counted = entry.unstable ?? entry.failing;
         if (counted != null) {
           expect(counted.rate).toMatch(/^\d+ of \d+ /);
@@ -223,7 +173,7 @@ it("names only symptoms the file defines, each a valid pattern", () => {
     .flatMap((platforms) => Object.values(platforms))
     .flatMap((units) => Object.values(units))
     .flatMap(({ unstable, failing }) => [
-      ...(unstable != null && "symptoms" in unstable ? unstable.symptoms : []),
+      ...(unstable?.symptoms ?? []),
       ...(failing?.symptoms ?? []),
     ]);
   expect(used.length).toBeGreaterThan(0);

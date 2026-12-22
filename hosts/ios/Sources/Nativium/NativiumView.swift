@@ -128,6 +128,7 @@ final class Answer<Value>: @unchecked Sendable {
   private var lastTouch = CGPoint.zero
   private var touchStart = CGPoint.zero
   private var focusedControl: (any TextControl)?
+  private var history: (control: any TextControl, kind: String)?
   private var pendingFocus: UInt32?
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
@@ -245,10 +246,6 @@ final class Answer<Value>: @unchecked Sendable {
 
   @objc private func memoryWarning() { engine?.purge() }
 
-  @objc private func didChangeHistory(_ notification: Notification) {
-    DispatchQueue.main.async { self.willChangeHistory(notification, "") }
-  }
-
   @objc private func willUndo(_ notification: Notification) { willChangeHistory(notification, "undo") }
 
   @objc private func willRedo(_ notification: Notification) { willChangeHistory(notification, "redo") }
@@ -256,7 +253,24 @@ final class Answer<Value>: @unchecked Sendable {
   private func willChangeHistory(_ notification: Notification, _ kind: String) {
     guard let control = focusedControl, let manager = notification.object as? UndoManager, manager === control.undoManager
     else { return }
-    _ = engine?.action(control.nodeID, name: "history", value: kind)
+    history = (control, kind)
+    control.isSilent = true
+  }
+
+  @objc private func didChangeHistory(_ notification: Notification) {
+    guard case let (control, kind)? = history,
+      notification.object as? UndoManager === control.undoManager
+    else { return }
+    history = nil
+    control.isSilent = false
+    guard let engine else { return }
+    #if DEBUG
+      if FieldLink.planted == "undo" {
+        textControlDidChange(control)
+        return
+      }
+    #endif
+    control.send { engine.history(control.nodeID, kind: kind, from: $0, to: $1, answer: $2) }
   }
 
   private var hasPencil = false
@@ -632,7 +646,7 @@ final class Answer<Value>: @unchecked Sendable {
     }
     if let id = pendingFocus, let control = renderer.view(id)?.control {
       pendingFocus = nil
-      focusKeepingSelection(control)
+      if !focusKeepingSelection(control), control.isFirstResponder { textControlDidChangeSelection(control) }
     }
     for surface in embeddedSurfaces.objectEnumerator()?.allObjects ?? [] { (surface as? NativeSurface)?.rendered() }
     modules.frame()
@@ -972,8 +986,14 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   func textControlDidChange(_ control: any TextControl) {
-    guard let result = engine?.input(control.nodeID, value: control.value, marked: control.marked) else { return }
-    control.show(result)
+    guard let engine else { return }
+    let isFocused = control.isFirstResponder
+    control.send { engine.edit(control.nodeID, from: $0, to: $1, focused: isFocused, answer: $2) }
+  }
+
+  func textControlDidReturn(_ control: any TextControl) {
+    guard let engine else { return }
+    control.ask { engine.returned(control.nodeID, answer: $0) }
   }
 
   func textControlShouldReturn(_ control: any TextControl) -> Bool {
@@ -985,7 +1005,12 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   func textControlDidChangeSelection(_ control: any TextControl) {
-    modules.instance(FormsHost.self)?.selectionChanged(control)
+    guard let engine, let forms = modules.instance(FormsHost.self) else { return }
+    control.send { _, next, answer in
+      let (anchor, focus) = forms.ends(next.selection, of: control.nodeID)
+      engine.selected(
+        control.nodeID, anchor: anchor, focus: focus, length: (next.text as NSString).length, answer: answer)
+    }
   }
 
   func textControlDidBeginEditing(_ control: any TextControl) {
@@ -1618,24 +1643,28 @@ final class Answer<Value>: @unchecked Sendable {
     UIApplication.shared.open(target)
   }
 
-  public func engineFocus(_ target: UInt32) {
+  public func engineFocus(_ target: UInt32) -> SNFieldText? {
     if renderer.view(target) == nil, renderer.node(target) != nil { renderer.reveal(target) }
     guard let control = renderer.view(target)?.control else {
       pendingFocus = target
-      return
+      return nil
     }
     pendingFocus = nil
-    guard !control.isFirstResponder else { return }
-    focusKeepingSelection(control)
+    guard !control.isFirstResponder else { return nil }
+    let hadCaret = focusKeepingSelection(control)
+    return hadCaret || !control.isFirstResponder ? nil : control.current
   }
 
-  private func focusKeepingSelection(_ control: any TextControl) {
+  private func focusKeepingSelection(_ control: any TextControl) -> Bool {
     let kept = modules.instance(FormsHost.self)?.selection(of: control.nodeID)
     let wasSilent = control.isSilent
-    control.isSilent = wasSilent || kept != nil
+    control.isSilent = true
     programmatic { _ = control.becomeFirstResponder() }
     control.isSilent = wasSilent
-    if let kept { control.select(kept) }
+    control.remember()
+    guard let kept else { return false }
+    control.select(kept)
+    return true
   }
 
   public func engineBlur(_ target: UInt32) {
@@ -1669,6 +1698,58 @@ final class Answer<Value>: @unchecked Sendable {
   private func setScroll(_ target: UInt32, x: Double, y: Double) {
     renderer.scroll(target, to: CGPoint(x: x, y: y))
     engine?.setScroll(target, x: x, y: y)
+  }
+
+  private var typingTarget: (any UIView & UITextInput)? {
+    focusedControl ?? (contentEditor.isEditing ? contentEditor : nil)
+  }
+
+  public func engineKeys(_ steps: Array<String>, gap milliseconds: Double, planted: String) {
+    #if DEBUG
+      FieldLink.planted = planted
+    #endif
+    for (index, step) in steps.enumerated() {
+      DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * milliseconds / 1000) { [weak self] in
+        self?.press(step)
+      }
+    }
+  }
+
+  public func engineField() -> String? {
+    guard let target = typingTarget, let all = target.textRange(from: target.beginningOfDocument, to: target.endOfDocument),
+      let selection = target.selectedTextRange
+    else { return nil }
+    let start = target.offset(from: target.beginningOfDocument, to: selection.start)
+    let end = target.offset(from: target.beginningOfDocument, to: selection.end)
+    return "\(start),\(end),\(target.text(in: all) ?? "")"
+  }
+
+  private func press(_ step: String) {
+    guard let target = typingTarget, let colon = step.firstIndex(of: ":") else { return }
+    let value = String(step[step.index(after: colon)...])
+    let insert = { if let control = target as? any TextControl { control.insert(value) } else { target.insertText(value) } }
+    switch step[..<colon] {
+    case "insert": insert()
+    case "delete": target.deleteBackward()
+    case "enter": if let control = target as? any TextControl { control.pressReturn() } else { target.insertText("\n") }
+    case "paste": target.paste(nil)
+    case "undo": target.undoManager?.undo()
+    case "mark": target.setMarkedText(value, selectedRange: NSRange(location: (value as NSString).length, length: 0))
+    case "unmark": target.unmarkText()
+    case "caret":
+      guard let at = target.position(from: target.beginningOfDocument, offset: Int(value) ?? 0) else { return }
+      target.selectedTextRange = target.textRange(from: at, to: at)
+    case "correct":
+      guard let caret = target.selectedTextRange?.end,
+        let from = target.position(from: caret, offset: -(value as NSString).length),
+        let range = target.textRange(from: from, to: caret)
+      else { return }
+      target.replace(range, withText: value)
+    case "hardware":
+      if engine?.hardwareKey("", key: value, down: true, modifiers: 0, repeat: false) != true { insert() }
+      _ = engine?.hardwareKey("", key: value, down: false, modifiers: 0, repeat: false)
+    default: break
+    }
   }
 
   public func engineType(_ target: UInt32, text: String, marked: Array<String>) {

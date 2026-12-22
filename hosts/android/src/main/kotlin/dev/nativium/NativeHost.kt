@@ -628,6 +628,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun type(id: Int, text: String, marked: Array<String>) = view.type(id, text, marked)
 
+  fun keys(steps: Array<String>, gap: Long) = view.keys(steps, gap)
+
+  fun field(): String? = view.field()
+
   fun requestFrame() = view.requestFrame()
 
   fun playTracks(data: DoubleArray) = view.tracks.update(data)

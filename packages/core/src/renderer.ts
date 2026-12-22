@@ -4807,14 +4807,7 @@ Files.on("picked", ({ node, files }) => {
 });
 
 Forms.on("selected", ({ node, anchor, focus }) => {
-  const element = bridge.element(node);
-  if (element == null || !isSelectable(element)) return;
-  const start = Math.min(anchor, focus);
-  const end = Math.max(anchor, focus);
-  selectControl(element, start, end, directionOf(anchor, focus), {
-    isSelectFired: start !== end,
-    isPushed: false,
-  });
+  hostSelected(node, anchor, focus);
 });
 
 export class SNDocument extends EventTarget {
@@ -10532,15 +10525,219 @@ const composing: {
   current: { id: number; start: number; base: string; text: string } | null;
 } = { current: null };
 
+export type FieldText = {
+  text: string;
+  start: number;
+  end: number;
+  marked: [number, number] | null;
+};
+
+type Span = { from: number; to: number; text: string };
+
+function fieldText(element: SNElement): FieldText {
+  const text = element.value;
+  const { start, end } = isSelectable(element)
+    ? controlSelection(element)
+    : { start: text.length, end: text.length };
+  return { text, start, end, marked: null };
+}
+
+export function shownField(id: number): [string, number, number] | null {
+  const element = bridge.element(id);
+  if (element == null || !isTextControl(element)) return null;
+  const { text, start, end } = fieldText(element);
+  return isSelectable(element) ? [text, start, end] : [text, -1, -1];
+}
+
+function editSpan(base: FieldText, next: FieldText): Span {
+  const kept = Math.min(base.text.length, next.text.length);
+  const after = Math.min(kept, next.text.length - next.end);
+  let end = 0;
+  while (end < after && base.text.at(-1 - end) === next.text.at(-1 - end))
+    end += 1;
+  let from = 0;
+  while (from < kept - end && base.text[from] === next.text[from]) from += 1;
+  return {
+    from,
+    to: base.text.length - end,
+    text: next.text.slice(from, next.text.length - end),
+  };
+}
+
+function rebased(
+  { text, start, end }: FieldText,
+  base: FieldText,
+  { from, to, text: inserted }: Span,
+): Span | null {
+  if (from === to || (base.start <= from && to <= base.end))
+    return { from: start, to: end, text: inserted };
+  if (inserted === "") {
+    if (start !== end) return { from: start, to: end, text: "" };
+    return from < base.start
+      ? { from: Math.max(0, start - (to - from)), to: start, text: "" }
+      : { from: start, to: Math.min(text.length, start + to - from), text: "" };
+  }
+  const word = base.text.slice(0, from).search(/\S*$/);
+  const replaced = base.text.slice(word, to);
+  return text.slice(0, end).endsWith(replaced)
+    ? {
+        from: end - replaced.length,
+        to: end,
+        text: base.text.slice(word, from) + inserted,
+      }
+    : null;
+}
+
+function rebasedMark(
+  id: number,
+  { text, start, end }: FieldText,
+  base: FieldText,
+  next: FieldText,
+): { text: string; marked: [number, number] | null; caret: number } {
+  const [first, last] = base.marked ?? [base.start, base.end];
+  const inserted = next.text.slice(
+    first,
+    next.text.length - (base.text.length - last),
+  );
+  const { current } = composing;
+  const isKept =
+    current?.id === id && text.startsWith(current.text, current.start);
+  const from = isKept ? current.start : start;
+  const to = isKept ? from + current.text.length : end;
+  if (!isKept && current != null)
+    composing.current = {
+      id,
+      start: from,
+      base: text.slice(0, from) + text.slice(to),
+      text: text.slice(from, to),
+    };
+  return {
+    text: text.slice(0, from) + inserted + text.slice(to),
+    marked:
+      next.marked == null
+        ? null
+        : [from + next.marked[0] - first, from + next.marked[1] - first],
+    caret: from + next.end - first,
+  };
+}
+
+function withinMaxLength(
+  element: SNElement,
+  length: number,
+  { from, to, text }: Span,
+): string {
+  const limit: unknown = Reflect.get(element, "maxLength");
+  if (typeof limit !== "number" || limit < 0) return text;
+  const cut = text.slice(0, Math.max(0, limit - (length - (to - from))));
+  return cut !== text && /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
+
+export function hostEdit(
+  id: number,
+  base: FieldText,
+  next: FieldText,
+  isFocused: boolean,
+): void {
+  const own = bridge.element(id);
+  const element = isFocused ? focus.element : own;
+  if (element == null) return;
+  if (!isTextControl(element)) {
+    const { text } = editSpan(base, next);
+    if (text !== "") textHooks.command("inserttext", text);
+    return;
+  }
+  if (!isMutable(element)) return;
+  const target = slots(element).nodeId;
+  const before = fieldText(element);
+  const isCurrent =
+    element === own &&
+    before.text === base.text &&
+    (!isSelectable(element) ||
+      (before.start === base.start && before.end === base.end));
+  if (next.marked != null || composing.current?.id === target) {
+    const { text, marked, caret } = isCurrent
+      ? { ...next, caret: next.end }
+      : rebasedMark(target, before, base, next);
+    hostInput(target, text, marked, caret);
+  } else applyEdit(element, before, base, next, isCurrent);
+  if (element === own || !isSelectable(element)) return;
+  const { start, end, direction } = controlSelection(element);
+  selectControl(element, start, end, direction, {
+    isSelectFired: false,
+    isEventFired: false,
+    isForced: true,
+  });
+}
+
+function applyEdit(
+  element: SNElement,
+  before: FieldText,
+  base: FieldText,
+  next: FieldText,
+  isCurrent: boolean,
+): void {
+  const id = slots(element).nodeId;
+  const change = editSpan(base, next);
+  const edit = pending.edit?.id === id ? pending.edit : null;
+  if (!isCurrent && edit?.inputType.startsWith("history") === true) {
+    pending.edit = null;
+    return;
+  }
+  if (edit == null && change.from === change.to && change.text === "") {
+    if (isCurrent) hostSelected(id, next.start, next.end);
+    return;
+  }
+  const span = isCurrent ? change : rebased(before, base, change);
+  if (span == null) return;
+  const text = withinMaxLength(element, before.text.length, span);
+  if (text === "" && span.text !== "" && span.from === span.to) return;
+  hostInput(
+    id,
+    before.text.slice(0, span.from) + text + before.text.slice(span.to),
+    null,
+    isCurrent && text === span.text ? next.end : span.from + text.length,
+  );
+}
+
+export function hostHistory(
+  id: number,
+  kind: string,
+  base: FieldText,
+  next: FieldText,
+): void {
+  const element = bridge.element(id);
+  if (element == null || !isTextControl(element) || !isMutable(element)) return;
+  const isDone =
+    didChangeHistory(element, kind) && fieldText(element).text === base.text;
+  if (!isDone) {
+    pending.edit = null;
+    return;
+  }
+  hostInput(id, next.text, null, next.end);
+  didChangeHistory(element, "");
+}
+
+export function hostSelected(id: number, anchor: number, focus: number): void {
+  const element = bridge.element(id);
+  if (element == null || !isSelectable(element)) return;
+  const start = Math.min(anchor, focus);
+  const end = Math.max(anchor, focus);
+  selectControl(element, start, end, directionOf(anchor, focus), {
+    isSelectFired: start !== end,
+    isPushed: false,
+  });
+}
+
 export function hostInput(
   id: number,
   value: string,
   marked: [number, number] | null = null,
+  at?: number,
 ): void {
   const element = bridge.element(id);
   if (element == null) return;
   if (marked != null || composing.current?.id === id) {
-    composeControl(element, value, marked);
+    composeControl(element, value, marked, at);
     return;
   }
   const edit = pending.edit?.id === id ? pending.edit : null;
@@ -10572,7 +10769,7 @@ export function hostInput(
     edit?.inputType.startsWith("history") === true
       ? changedSpan(element.value, value)
       : null;
-  const caret = writeHostValue(element, value, span?.end);
+  const caret = writeHostValue(element, value, span?.end ?? at);
   if (caret != null && span != null) pending.undone = { id, caret };
   userEdited(element);
   fire(element, "input", {
@@ -10616,10 +10813,11 @@ function insertComposition(
   element: SNElement,
   value: string,
   text: string,
+  at?: number,
 ): void {
   fireComposition(element, "compositionupdate", text);
   didFireComposing(element, "beforeinput", "insertCompositionText", text);
-  writeHostValue(element, value);
+  writeHostValue(element, value, at);
   userEdited(element);
   didFireComposing(
     element,
@@ -10633,6 +10831,7 @@ function markControl(
   element: SNElement,
   value: string,
   [start, end]: [number, number],
+  at?: number,
 ): void {
   const text = value.slice(start, end);
   composing.current =
@@ -10644,7 +10843,7 @@ function markControl(
           base: value.slice(0, start) + value.slice(end),
           text,
         };
-  insertComposition(element, value, text);
+  insertComposition(element, value, text, at);
   if (text === "") fireComposition(element, "compositionend", "");
 }
 
@@ -10681,6 +10880,7 @@ function composeControl(
   element: SNElement,
   value: string,
   marked: [number, number] | null,
+  at?: number,
 ): void {
   const isAndroid = profile() === "android";
   const key = {
@@ -10695,7 +10895,7 @@ function composeControl(
   const isMarking = marked != null && (isAndroid || marked[0] !== marked[1]);
   if (previous == null && marked != null && marked[0] !== marked[1])
     fireComposition(element, "compositionstart", "");
-  if (isMarking) markControl(element, value, marked);
+  if (isMarking) markControl(element, value, marked, at);
   else if (previous != null) {
     const added = Math.max(0, value.length - previous.base.length);
     const committed =

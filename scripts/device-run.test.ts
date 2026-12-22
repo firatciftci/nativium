@@ -1448,9 +1448,7 @@ it("changes the keys of every suite and platform whose entries use a symptom whe
           Object.values(entries).some((entry) =>
             [
               ...(entry.failing?.symptoms ?? []),
-              ...(entry.unstable != null && "symptoms" in entry.unstable
-                ? entry.unstable.symptoms
-                : []),
+              ...(entry.unstable?.symptoms ?? []),
             ].includes(symptom),
           ),
         )

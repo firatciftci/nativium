@@ -317,7 +317,6 @@ struct Bridge {
   std::deque<std::shared_ptr<Call>> toJs;
   std::deque<std::shared_ptr<Call>> toUi;
   int parked = 0;
-  int blocked = 0;
   std::atomic<uint64_t> uiWaits{0};
 };
 
@@ -411,12 +410,6 @@ bool isParked() {
   return shared.parked > 0;
 }
 
-bool isBlocked() {
-  Bridge &shared = bridge();
-  std::lock_guard<std::mutex> guard(shared.lock);
-  return shared.blocked > 0;
-}
-
 void signalUi() {
   dispatch_async(dispatch_get_main_queue(), ^{
     serve(true);
@@ -446,7 +439,7 @@ void rendezvous(bool toUi, bool serves, std::function<void()> body) {
   {
     std::lock_guard<std::mutex> guard(shared.lock);
     (toUi ? shared.toUi : shared.toJs).push_back(call);
-    if (toUi) (serves ? shared.parked : shared.blocked)++;
+    if (toUi && serves) shared.parked++;
     shared.changed.notify_all();
   }
   if (toUi) signalUi();
@@ -460,15 +453,25 @@ void rendezvous(bool toUi, bool serves, std::function<void()> body) {
     }
     shared.changed.wait(guard);
   }
-  if (toUi) (serves ? shared.parked : shared.blocked)--;
+  if (toUi && serves) shared.parked--;
 }
+
+bool isMeasuring = false;
 
 void onUi(bool serves, std::function<void()> body) {
   if ([NSThread isMainThread]) {
     body();
     return;
   }
-  rendezvous(true, serves, std::move(body));
+  if (serves) {
+    rendezvous(true, true, std::move(body));
+    return;
+  }
+  rendezvous(true, false, [&] {
+    isMeasuring = true;
+    body();
+    isMeasuring = false;
+  });
 }
 
 bool withJs(std::function<void()> body) {
@@ -477,7 +480,7 @@ bool withJs(std::function<void()> body) {
     return true;
   }
   bool isMain = [NSThread isMainThread];
-  if (isMain && isBlocked()) {
+  if (isMain && isMeasuring) {
     report(OS_LOG_TYPE_ERROR, "the UI thread called into JavaScript while JavaScript waited for a native measurement");
     return false;
   }
@@ -563,6 +566,18 @@ static void wakePorts(void *context) {
 }
 @end
 
+@implementation SNFieldText
+
+- (instancetype)initWithText:(NSString *)text selection:(NSRange)selection marked:(NSRange)marked {
+  self = [super init];
+  _text = [text copy];
+  _selection = selection;
+  _marked = marked;
+  return self;
+}
+
+@end
+
 @implementation SNEngine {
  @public
   SnCore *_core;
@@ -586,6 +601,8 @@ static void wakePorts(void *context) {
   std::vector<uint32_t> _pendingScrollEnd;
   std::map<uint32_t, std::pair<float, float>> _scrolls;
   std::mutex _scrollsLock;
+  std::mutex _inputsLock;
+  std::deque<dispatch_block_t> _inputs;
   CADisplayLink *_link;
   uint64_t _dueGeneration;
   std::atomic<double> _frameLag;
@@ -1393,7 +1410,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return wordBreaks(rt, string(rt, args[0]));
   });
   method(host, "focus", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    [engine->_delegate engineFocus:target(rt, args[0])];
+    uint32_t id = target(rt, args[0]);
+    SNFieldText *field = [engine->_delegate engineFocus:id];
+    if (field != nil)
+      callHost(rt, "selected", static_cast<double>(id), static_cast<double>(field.selection.location),
+               static_cast<double>(NSMaxRange(field.selection)), static_cast<double>(field.text.length));
     return jsi::Value::undefined();
   });
   method(host, "blur", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1422,12 +1443,24 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
         [marked addObject:string(rt, steps.getValueAtIndex(rt, index))];
     }
     [engine->_delegate engineType:target(rt, args[0]) text:string(rt, args[1]) marked:marked];
+    [engine drainInputs];
     return jsi::Value::undefined();
   });
   method(host, "randomBytes", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return randomBytes(rt, args[0]);
   });
 #ifdef NATIVIUM_CDP
+  method(host, "keys", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    NSMutableArray<NSString *> *steps = [NSMutableArray array];
+    jsi::Array listed = args[0].asObject(rt).asArray(rt);
+    for (size_t index = 0; index < listed.size(rt); index++) [steps addObject:string(rt, listed.getValueAtIndex(rt, index))];
+    [engine->_delegate engineKeys:steps gap:args[1].asNumber() planted:count >= 3 && args[2].isString() ? string(rt, args[2]) : @""];
+    return jsi::Value::undefined();
+  });
+  method(host, "field", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    NSString *field = [engine->_delegate engineField];
+    return field == nil ? jsi::Value::null() : jsi::Value(jsString(rt, field));
+  });
   method(host, "bounce", 2, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     double depth = args[0].asNumber();
     jsi::Function next = args[1].asObject(rt).asFunction(rt);
@@ -1566,7 +1599,37 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)withJs:(std::function<void()>)body {
-  withJs(std::move(body));
+  withJs([&] {
+    [self drainInputs];
+    body();
+  });
+}
+
+- (void)queueInput:(dispatch_block_t)input {
+  {
+    std::lock_guard<std::mutex> guard(_inputsLock);
+    _inputs.push_back([input copy]);
+  }
+  postJs(^{
+    [self takeInput];
+  });
+}
+
+- (BOOL)takeInput {
+  dispatch_block_t input;
+  {
+    std::lock_guard<std::mutex> guard(_inputsLock);
+    if (_inputs.empty()) return NO;
+    input = _inputs.front();
+    _inputs.pop_front();
+  }
+  input();
+  return YES;
+}
+
+- (void)drainInputs {
+  while ([self takeInput]) {
+  }
 }
 
 - (void)fire:(uint32_t)id {
@@ -1821,22 +1884,85 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   }];
 }
 
-- (NSString *)input:(uint32_t)target value:(NSString *)value marked:(NSRange)marked {
-  NSString * out{};
-  [self withJs:[&] {
-    out = [&]() -> NSString * {
-      NSString *out = nil;
-      bool isMarked = marked.location != NSNotFound;
-      double start = isMarked ? static_cast<double>(marked.location) : -1;
-      double end = isMarked ? static_cast<double>(NSMaxRange(marked)) : -1;
-      enter(self, [&](jsi::Runtime &rt) {
-        jsi::Value result = callHost(rt, "input", static_cast<double>(target), jsString(rt, value), start, end);
-        if (result.isString()) out = string(rt, result);
-      });
-      return out;
-    }();
+- (void)queueInput:(uint32_t)target answer:(SNFieldAnswer)answer body:(std::function<void(jsi::Runtime &)>)body {
+  [self queueInput:^{
+    enter(self, body);
+    SNFieldText *field = nil;
+    enter(self, [&](jsi::Runtime &rt) {
+      jsi::Value shown = callHost(rt, "shownField", static_cast<double>(target));
+      if (!shown.isObject()) return;
+      jsi::Array parts = shown.getObject(rt).getArray(rt);
+      double start = parts.getValueAtIndex(rt, 1).asNumber();
+      NSRange selection = start < 0 ? NSMakeRange(NSNotFound, 0)
+                                    : NSMakeRange(static_cast<NSUInteger>(start),
+                                                  static_cast<NSUInteger>(parts.getValueAtIndex(rt, 2).asNumber() - start));
+      field = [[SNFieldText alloc] initWithText:string(rt, parts.getValueAtIndex(rt, 0))
+                                      selection:selection
+                                         marked:NSMakeRange(NSNotFound, 0)];
+    });
+    enqueue(true, [answer, field] { answer(field); });
   }];
+}
+
+static jsi::Object fieldObject(jsi::Runtime &rt, SNFieldText *field) {
+  jsi::Object out(rt);
+  out.setProperty(rt, "text", jsString(rt, field.text));
+  out.setProperty(rt, "start", static_cast<double>(field.selection.location));
+  out.setProperty(rt, "end", static_cast<double>(NSMaxRange(field.selection)));
+  if (field.marked.location == NSNotFound) {
+    out.setProperty(rt, "marked", jsi::Value::null());
+  } else {
+    out.setProperty(rt, "marked", jsi::Array::createWithElements(rt, static_cast<double>(field.marked.location),
+                                                                 static_cast<double>(NSMaxRange(field.marked))));
+  }
   return out;
+}
+
+- (void)edit:(uint32_t)target
+        from:(SNFieldText *)base
+          to:(SNFieldText *)next
+     focused:(BOOL)focused
+      answer:(SNFieldAnswer)answer {
+  [self queueInput:target
+            answer:answer
+              body:[=](jsi::Runtime &rt) {
+                callHost(rt, "edit", static_cast<double>(target), fieldObject(rt, base), fieldObject(rt, next),
+                         static_cast<bool>(focused));
+              }];
+}
+
+- (void)selected:(uint32_t)target
+          anchor:(NSInteger)anchor
+           focus:(NSInteger)focus
+          length:(NSInteger)length
+          answer:(SNFieldAnswer)answer {
+  [self queueInput:target
+            answer:answer
+              body:[=](jsi::Runtime &rt) {
+                callHost(rt, "selected", static_cast<double>(target), static_cast<double>(anchor),
+                         static_cast<double>(focus), static_cast<double>(length));
+              }];
+}
+
+- (void)returned:(uint32_t)target answer:(SNFieldAnswer)answer {
+  [self queueInput:target
+            answer:answer
+              body:[=](jsi::Runtime &rt) {
+                callHost(rt, "key", static_cast<double>(target), jsi::String::createFromAscii(rt, "Enter"));
+              }];
+}
+
+- (void)history:(uint32_t)target
+           kind:(NSString *)kind
+           from:(SNFieldText *)base
+             to:(SNFieldText *)next
+         answer:(SNFieldAnswer)answer {
+  [self queueInput:target
+            answer:answer
+              body:[=](jsi::Runtime &rt) {
+                callHost(rt, "history", static_cast<double>(target), jsString(rt, kind), fieldObject(rt, base),
+                         fieldObject(rt, next));
+              }];
 }
 
 - (BOOL)key:(uint32_t)target key:(NSString *)key {
@@ -1886,7 +2012,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (void)focused:(int32_t)target {
-  [self toJs:^{
+  [self queueInput:^{
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "focused", static_cast<double>(target)); });
   }];
 }

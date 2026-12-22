@@ -8,7 +8,6 @@
     "devx/ios-wpt-datachannel-send",
     "devx/ios-wpt-dtmf",
     "devx/ios-wpt-flakes",
-    "threads/ios-typing-loss",
     "ui/android-color-input-a11y",
     "ui/android-dialog-twin-a11y",
     "ui/android-file-input-a11y",
@@ -45,24 +44,6 @@
           "item": "ui/lab-a11y-nondeterministic",
           "bug": "the Sort by select's selected option is an unnamed View where Chrome names it Newest",
           "differences": ["+   > View \"\"", "-   > View \"Newest\" [selected]"]
-        }
-      },
-      "ios": {
-        "*": {
-          "item": "threads/ios-typing-loss",
-          "bug": "typed characters are lost under load, a different set each time",
-          "unstable": {
-            "rate": "3 of 16 typing flows in one run",
-            "seen": "2026-12-18",
-            "typed": ["Ada", "Ferry times"],
-            "elements": [
-              "textField \"\" value=\"{typed}\"",
-              "textField \"Name\" value=\"{typed}\"",
-              "textView \"Edit note\" value=\"{typed}\"",
-              "staticText \"Hello, {typed}\"",
-              "staticText \"{typed}\""
-            ]
-          }
         }
       }
     },

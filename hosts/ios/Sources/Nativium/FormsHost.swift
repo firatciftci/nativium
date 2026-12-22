@@ -55,6 +55,10 @@ final class FormsHost: SnFormsSpec {
     let upper = max(lower, Int(end))
     selections[id] = (lower, upper, direction == "backward" ? upper : lower)
     let range = NSRange(location: lower, length: upper - lower)
+    guard control.link.unanswered == 0 else { return }
+    #if DEBUG
+      if FieldLink.planted == "caret", control.requestedSelection != nil { return }
+    #endif
     control.requestedSelection = range
     control.select(range)
   }
@@ -64,17 +68,15 @@ final class FormsHost: SnFormsSpec {
     return NSRange(location: kept.start, length: kept.end - kept.start)
   }
 
-  func selectionChanged(_ control: any TextControl) {
-    guard let range = control.selectedTextRange else { return }
-    let start = control.offset(from: control.beginningOfDocument, to: range.start)
-    let end = control.offset(from: control.beginningOfDocument, to: range.end)
+  func ends(_ selection: NSRange, of id: UInt32) -> (anchor: Int, focus: Int) {
+    let start = selection.location
+    let end = selection.location + selection.length
     var anchor = start
-    if let last = selections[control.nodeID], start != end {
+    if let last = selections[id], start != end {
       if start == last.start, end == last.end { anchor = last.anchor } else if end == last.end { anchor = end }
     }
-    selections[control.nodeID] = (start, end, anchor)
-    emitSelected(
-      FieldSelection(node: Double(control.nodeID), anchor: Double(anchor), focus: Double(anchor == start ? end : start)))
+    selections[id] = (start, end, anchor)
+    return (anchor, anchor == start ? end : start)
   }
 
   func showBubble(node: Double, message: String, box: FieldBox, limit: Double) {

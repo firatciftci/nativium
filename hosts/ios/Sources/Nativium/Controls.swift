@@ -1,11 +1,13 @@
 import CoreText
 import NativiumCore
+import NativiumEngine
 import UIKit
 
 @MainActor
 protocol TextControlOwner: AnyObject {
   func textControlDidChange(_ control: any TextControl)
   func textControlDidChangeSelection(_ control: any TextControl)
+  func textControlDidReturn(_ control: any TextControl)
   func textControlShouldReturn(_ control: any TextControl) -> Bool
   func textControlDidBeginEditing(_ control: any TextControl)
   func textControlDidEndEditing(_ control: any TextControl)
@@ -176,11 +178,24 @@ struct FieldConfig: Equatable {
 }
 
 @MainActor
+final class FieldLink {
+  var known = SNFieldText(text: "", selection: NSRange(), marked: NSRange(location: NSNotFound, length: 0))
+  var unanswered = 0
+  #if DEBUG
+    static var planted = ""
+    var takesCommits: Bool { unanswered == 0 || Self.planted == "stale" }
+  #else
+    var takesCommits: Bool { unanswered == 0 }
+  #endif
+}
+
+@MainActor
 protocol TextControl: UIView, UITextInput {
   var nodeID: UInt32 { get }
   var owner: TextControlOwner? { get set }
   var value: String { get set }
   var requestedSelection: NSRange? { get set }
+  var link: FieldLink { get }
   var isSilent: Bool { get set }
   var isUsable: Bool { get }
   func configure(_ config: FieldConfig)
@@ -207,18 +222,52 @@ extension TextControl {
     }
   }
 
-  func show(_ next: String) {
-    guard markedTextRange == nil, value != next else { return }
+  var current: SNFieldText {
+    let start = selectedTextRange.map { offset(from: beginningOfDocument, to: $0.start) } ?? 0
+    let end = selectedTextRange.map { offset(from: beginningOfDocument, to: $0.end) } ?? 0
+    return SNFieldText(text: value, selection: NSRange(location: start, length: end - start), marked: marked)
+  }
+
+  func ask(_ message: (@escaping SNFieldAnswer) -> Void) {
+    link.unanswered += 1
+    message { [weak self] in self?.answered($0) }
+  }
+
+  func send(_ message: (SNFieldText, SNFieldText, @escaping SNFieldAnswer) -> Void) {
+    let base = link.known
+    let next = current
+    link.known = next
+    ask { message(base, next, $0) }
+  }
+
+  private func answered(_ field: SNFieldText?) {
+    link.unanswered -= 1
+    guard let field else { return }
+    let selection = field.selection.location == NSNotFound ? nil : field.selection
+    show(field.text, selection: selection)
+    if link.unanswered == 0, markedTextRange == nil, isFirstResponder, let selection, selection != current.selection {
+      select(selection)
+    }
+  }
+
+  func show(_ next: String, selection: NSRange? = nil) {
+    guard link.takesCommits, markedTextRange == nil, value != next else { return }
     isSilent = true
     defer { isSilent = false }
     let fromEnd = selectedTextRange.map { offset(from: $0.end, to: endOfDocument) }
     value = next
-    if let requestedSelection {
-      select(requestedSelection)
+    if let undoManager, undoManager !== superview?.undoManager { undoManager.removeAllActions() }
+    if let wanted = selection ?? requestedSelection {
+      select(wanted)
     } else if isFirstResponder, let fromEnd {
       let target = max(0, (next as NSString).length - fromEnd)
       select(NSRange(location: target, length: 0))
     }
+    remember()
+  }
+
+  func remember() {
+    if link.unanswered == 0 { link.known = current }
   }
 
   func select(_ range: NSRange) {
@@ -232,17 +281,24 @@ extension TextControl {
     isSilent = true
     selectedTextRange = textRange(from: from, to: to)
     isSilent = wasSilent
+    remember()
+  }
+
+  func textDidChange() {
+    guard !isSilent else { return }
+    owner?.textControlDidChange(self)
   }
 
   func selectionDidChange() {
     guard !isSilent else { return }
     requestedSelection = nil
+    guard value == link.known.text else { return }
     owner?.textControlDidChangeSelection(self)
   }
 
   fileprivate func accepts(_ range: NSRange, _ replacement: String, config: FieldConfig?) -> Bool {
     guard let config, !config.isReadOnly else { return config == nil }
-    guard let maxLength = config.maxLength, markedTextRange == nil else { return true }
+    guard let maxLength = config.maxLength, markedTextRange == nil, link.unanswered == 0 else { return true }
     let added = (replacement as NSString).length
     return added == 0 || (value as NSString).length - range.length + added <= maxLength
   }
@@ -252,6 +308,7 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
   let nodeID: UInt32
   weak var owner: TextControlOwner?
   var requestedSelection: NSRange?
+  let link = FieldLink()
   var isSilent = false
   private var config: FieldConfig?
 
@@ -319,12 +376,12 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
   }
 
   func pressReturn() {
-    _ = owner?.textControlShouldReturn(self)
+    owner?.textControlDidReturn(self)
   }
 
   override func unmarkText() {
     super.unmarkText()
-    owner?.textControlDidChange(self)
+    textDidChange()
   }
 
   override func paste(_ sender: Any?) {
@@ -348,7 +405,7 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
   }
 
   @objc private func changed() {
-    owner?.textControlDidChange(self)
+    textDidChange()
   }
 
   func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String)
@@ -379,6 +436,7 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
   let nodeID: UInt32
   weak var owner: TextControlOwner?
   var requestedSelection: NSRange?
+  let link = FieldLink()
   var isSilent = false
   private var config: FieldConfig?
   private let placeholderLabel = UILabel()
@@ -494,20 +552,22 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
 
   override func unmarkText() {
     super.unmarkText()
-    owner?.textControlDidChange(self)
+    textDidChange()
   }
 
   func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
     guard accepts(range, text, config: config) else { return false }
-    if text == "\n", markedTextRange == nil {
-      return owner?.textControlShouldReturn(self) ?? true
-    }
-    return true
+    guard text == "\n", markedTextRange == nil, let owner else { return true }
+    let before = current
+    guard owner.textControlShouldReturn(self) else { return false }
+    guard current.text != before.text || current.selection != before.selection else { return true }
+    insertText(text)
+    return false
   }
 
   func textViewDidChange(_ textView: UITextView) {
     placeholderLabel.isHidden = !value.isEmpty
-    owner?.textControlDidChange(self)
+    textDidChange()
   }
 
   func textViewDidChangeSelection(_ textView: UITextView) {

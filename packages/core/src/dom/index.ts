@@ -8,13 +8,17 @@ import {
   didPerformAction,
   elementById,
   flush,
+  hostEdit,
   hostFailed,
   hostFocused,
+  hostHistory,
   hostInput,
   hostLoaded,
   hostScrolled,
   hostScrollEnded,
+  hostSelected,
   shouldInsertKey,
+  shownField,
 } from "#renderer";
 import { exposeInterfaces } from "#web/idl";
 import {
@@ -53,6 +57,20 @@ native.input = (id, value, start, end) => {
   settle();
   return elementById(id)?.value ?? value;
 };
+native.edit = (id, base, next, isFocused) => {
+  hostEdit(id, base, next, isFocused);
+  settle();
+};
+native.history = (id, kind, base, next) => {
+  hostHistory(id, kind, base, next);
+  settle();
+};
+native.selected = (id, anchor, focus, length) => {
+  if (elementById(id)?.value.length !== length) return;
+  hostSelected(id, anchor, focus);
+  settle();
+};
+native.shownField = shownField;
 native.key = (id, key) => {
   const isDefault = shouldInsertKey(id, key);
   settle();

@@ -4,17 +4,12 @@ import { fileURLToPath } from "node:url";
 
 type Platform = "ios" | "android";
 
-type Typing = { typed: Array<string>; elements: Array<string> };
-
 export type Expectation = {
   item: string;
   bug: string;
   differences?: Array<string>;
   failing?: { rate: string; seen: string; symptoms: Array<string> };
-  unstable?: { rate: string; seen: string } & (
-    | Typing
-    | { symptoms: Array<string> }
-  );
+  unstable?: { rate: string; seen: string; symptoms: Array<string> };
 };
 
 export type Expectations = {
@@ -44,7 +39,7 @@ export function expectedOf(
   const entries = suites[suite]?.[platform] ?? {};
   const named = Object.values(entries).flatMap(({ failing, unstable }) => [
     ...(failing?.symptoms ?? []),
-    ...(unstable != null && "symptoms" in unstable ? unstable.symptoms : []),
+    ...(unstable?.symptoms ?? []),
   ]);
   return [
     entries,
@@ -54,14 +49,6 @@ export function expectedOf(
   ];
 }
 
-type Unstable = NonNullable<Expectation["unstable"]>;
-
-function tolerated(unstable: Unstable): string {
-  if ("symptoms" in unstable)
-    return `failures by ${unstable.symptoms.join(" or ")}`;
-  return `${unstable.typed.map((text) => `"${text}"`).join(" or ")} losing characters in ${unstable.elements.join(", ")}`;
-}
-
 export function unstableEntries(all: Expectations): Array<string> {
   const lines: Array<string> = [];
   for (const [suite, platforms] of Object.entries(all.suites))
@@ -69,7 +56,7 @@ export function unstableEntries(all: Expectations): Array<string> {
       for (const [unit, { item, bug, unstable }] of Object.entries(units))
         if (unstable != null)
           lines.push(
-            `${suite} unstable on ${platform}: ${unit === "*" ? "every unit" : unit} (${item}: ${bug}; seen in ${unstable.rate} on ${unstable.seen}); tolerated only: ${tolerated(unstable)}`,
+            `${suite} unstable on ${platform}: ${unit} (${item}: ${bug}; seen in ${unstable.rate} on ${unstable.seen}); tolerated only: failures by ${unstable.symptoms.join(" or ")}`,
           );
   return lines;
 }
@@ -96,54 +83,6 @@ export function unstableSightings(output: string): Record<string, boolean> {
   return sightings;
 }
 
-function isLossy(text: string, typed: string): boolean {
-  if (text.length >= typed.length) return false;
-  let at = 0;
-  for (const character of typed) if (text[at] === character) at += 1;
-  return at === text.length;
-}
-
-function escape(text: string): string {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-}
-
-type Typed = { element: string; side: string; text: string };
-
-function typedIn(line: string, elements: Array<string>): Typed | null {
-  for (const element of elements) {
-    const [before = "", after = ""] = element.split("{typed}", 2);
-    const match = new RegExp(
-      String.raw`^([+-])\s+> ${escape(before)}([^"]*)${escape(after)}(?: \[.*\])?$`,
-    ).exec(line);
-    if (match != null)
-      return { element, side: match[1] ?? "", text: match[2] ?? "" };
-  }
-  return null;
-}
-
-function typingLosses(
-  lines: Array<string>,
-  { typed, elements }: Typing,
-): Set<string> {
-  const found = new Map(lines.map((line) => [line, typedIn(line, elements)]));
-  const losses = new Set<string>();
-  for (const [line, one] of found) {
-    if (one?.side !== "+") continue;
-    for (const [other, two] of found)
-      if (
-        two?.side === "-" &&
-        two.element === one.element &&
-        typed.includes(two.text) &&
-        isLossy(one.text, two.text)
-      ) {
-        losses.add(line);
-        losses.add(other);
-      }
-    if (typed.some((text) => isLossy(one.text, text))) losses.add(line);
-  }
-  return losses;
-}
-
 type Judged = { counted: Array<string>; note: string };
 
 function outsideSymptoms(
@@ -159,30 +98,17 @@ function outsideSymptoms(
 
 function judgeUnstable(
   lines: Array<string>,
-  unstable: Unstable,
+  names: Array<string>,
   about: string,
   symptoms: Record<string, string>,
 ): Judged {
-  if ("symptoms" in unstable) {
-    const counted = outsideSymptoms(lines, unstable.symptoms, symptoms);
-    return {
-      counted,
-      note:
-        counted.length > 0
-          ? `differs outside its unstable entry (${about})`
-          : `unstable entry ${lines.length > 0 ? "seen" : "absent"} (${about})`,
-    };
-  }
-  const losses = typingLosses(lines, unstable);
-  const counted = lines.filter((line) => !losses.has(line));
+  const counted = outsideSymptoms(lines, names, symptoms);
   return {
     counted,
     note:
-      lines.length === 0
-        ? ""
-        : counted.length === 0
-          ? `unstable, only typed characters lost (${about})`
-          : `differs outside its unstable entry (${about})`,
+      counted.length > 0
+        ? `differs outside its unstable entry (${about})`
+        : `unstable entry ${lines.length > 0 ? "seen" : "absent"} (${about})`,
   };
 }
 
@@ -194,7 +120,8 @@ export function judge(
   if (expectation == null) return { counted: lines, note: "" };
   const about = `${expectation.item}: ${expectation.bug}`;
   const { failing, unstable } = expectation;
-  if (unstable != null) return judgeUnstable(lines, unstable, about, symptoms);
+  if (unstable != null)
+    return judgeUnstable(lines, unstable.symptoms, about, symptoms);
   if (lines.length === 0)
     return {
       counted: [`unexpected pass: delete this entry in ${EXPECTATIONS}`],
@@ -227,11 +154,7 @@ export function expectations(
   return {
     noted,
     judge: (unit, lines) => {
-      const { counted, note } = judge(
-        lines,
-        units[unit] ?? units["*"],
-        all.symptoms,
-      );
+      const { counted, note } = judge(lines, units[unit], all.symptoms);
       if (note !== "") noted.push(`${unit}: ${note}`);
       return counted;
     },

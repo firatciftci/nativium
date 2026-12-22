@@ -1089,6 +1089,8 @@ struct Host {
   jmethodID scrollTo;
   jmethodID scrollBy;
   jmethodID type;
+  jmethodID keys;
+  jmethodID field;
   jmethodID requestFrame;
   jmethodID playTracks;
   jmethodID wakeAt;
@@ -2538,6 +2540,32 @@ struct Host {
       e->DeleteLocalRef(text);
       return jsi::Value::undefined();
     }));
+#ifdef NATIVIUM_CDP
+    bridge.setProperty(rt, "keys", hostFunction("keys", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
+      JNIEnv* e = env();
+      jsi::Array listed = args[0].asObject(rt).asArray(rt);
+      jclass stringClass = e->FindClass("java/lang/String");
+      jobjectArray steps = e->NewObjectArray(static_cast<jsize>(listed.size(rt)), stringClass, nullptr);
+      for (size_t index = 0; index < listed.size(rt); index++) {
+        jstring step = javaString(e, listed.getValueAtIndex(rt, index).asString(rt).utf16(rt));
+        e->SetObjectArrayElement(steps, static_cast<jsize>(index), step);
+        e->DeleteLocalRef(step);
+      }
+      call(rt, keys, steps, static_cast<jlong>(args[1].asNumber()));
+      e->DeleteLocalRef(steps);
+      e->DeleteLocalRef(stringClass);
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "field", hostFunction("field", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      JNIEnv* e = env();
+      auto text = static_cast<jstring>(e->CallObjectMethod(owner, field));
+      check(rt, e);
+      if (text == nullptr) return jsi::Value::null();
+      std::u16string out = nativeString(e, text);
+      e->DeleteLocalRef(text);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+    }));
+#endif
     bridge.setProperty(rt, "randomBytes", hostFunction("randomBytes", 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       double length = args[0].isNumber() ? args[0].asNumber() : 0;
       if (!(length >= 0 && length <= 65536)) throw jsi::JSError(rt, "randomBytes takes a length from 0 to 65536");
@@ -3183,6 +3211,8 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->scrollTo = env->GetMethodID(type, "scrollTo", "(IFF)V");
   host->scrollBy = env->GetMethodID(type, "scrollBy", "(IFF)V");
   host->type = env->GetMethodID(type, "type", "(ILjava/lang/String;[Ljava/lang/String;)V");
+  host->keys = env->GetMethodID(type, "keys", "([Ljava/lang/String;J)V");
+  host->field = env->GetMethodID(type, "field", "()Ljava/lang/String;");
   host->requestFrame = env->GetMethodID(type, "requestFrame", "()V");
   host->playTracks = env->GetMethodID(type, "playTracks", "([D)V");
   host->wakeAt = env->GetMethodID(type, "wakeAt", "(J)V");

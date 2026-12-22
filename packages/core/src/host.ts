@@ -1,6 +1,6 @@
 import type { PermissionControls } from "./native/permissions.ts";
 import type { HeadlessNatives } from "./native/types.ts";
-import type { Backend } from "./renderer.ts";
+import type { Backend, FieldText } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
 import type { TrackHost } from "./web/mediastream.ts";
 import type { RecorderHost } from "./web/parts/recorder.ts";
@@ -113,6 +113,25 @@ export type Host = Backend & {
   scrollBy?: (id: number, dx: number, dy: number) => void;
   dispatch?: (id: number, type: string, x?: number, y?: number) => boolean;
   input?: (id: number, value: string, start?: number, end?: number) => string;
+  edit?: (
+    id: number,
+    base: FieldText,
+    next: FieldText,
+    isFocused: boolean,
+  ) => void;
+  history?: (
+    id: number,
+    kind: string,
+    base: FieldText,
+    next: FieldText,
+  ) => void;
+  selected?: (
+    id: number,
+    anchor: number,
+    focus: number,
+    length: number,
+  ) => void;
+  shownField?: (id: number) => [string, number, number] | null;
   key?: (id: number, key: string) => boolean;
   focused?: (id: number) => void;
   action?: (id: number, action: string, value?: string) => boolean;

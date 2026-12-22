@@ -35,6 +35,8 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeProvider
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import android.widget.FrameLayout
@@ -1174,6 +1176,49 @@ public class NativiumView @JvmOverloads public constructor(
     if (!field.isFocused) return
     silently { field.clearFocus() }
     keyboard.hideSoftInputFromWindow(field.windowToken, 0)
+  }
+
+  internal fun keys(steps: Array<String>, gap: Long) {
+    for ((index, step) in steps.withIndex()) postDelayed({ press(step.substringBefore(':'), step.substringAfter(':')) }, index * gap)
+  }
+
+  internal fun field(): String? {
+    val connection = rootView.findFocus()?.onCreateInputConnection(EditorInfo()) ?: return null
+    val text = connection.getExtractedText(ExtractedTextRequest(), 0)
+    if (text != null) return "${text.selectionStart},${text.selectionEnd},${text.text}"
+    val before = connection.getTextBeforeCursor(1 shl 20, 0) ?: ""
+    val selected = connection.getSelectedText(0) ?: ""
+    return "${before.length},${before.length + selected.length},$before$selected${connection.getTextAfterCursor(1 shl 20, 0) ?: ""}"
+  }
+
+  private fun press(kind: String, value: String) {
+    val target = rootView.findFocus() ?: return
+    val connection = target.onCreateInputConnection(EditorInfo()) ?: return
+    fun stroke(code: Int, modifiers: Int = 0) {
+      val now = SystemClock.uptimeMillis()
+      for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP))
+        rootView.dispatchKeyEvent(KeyEvent(now, now, action, code, 0, modifiers))
+    }
+    when (kind) {
+      "insert" -> connection.commitText(value, 1)
+      "delete" -> connection.deleteSurroundingText(1, 0)
+      "enter" -> stroke(KeyEvent.KEYCODE_ENTER)
+      "paste" -> connection.performContextMenuAction(android.R.id.paste)
+      "undo" -> if (target is TextField) target.onTextContextMenuItem(android.R.id.undo) else stroke(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON)
+      "mark" -> connection.setComposingText(value, 1)
+      "unmark" -> connection.finishComposingText()
+      "caret" -> connection.setSelection(value.toInt(), value.toInt())
+      "correct" -> {
+        val caret = connection.getTextBeforeCursor(1 shl 20, 0)?.length ?: return
+        connection.beginBatchEdit()
+        connection.setComposingRegion(caret - value.length, caret)
+        connection.commitText(value, 1)
+        connection.endBatchEdit()
+      }
+      "hardware" ->
+        for (event in KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(value.toCharArray()).orEmpty())
+          rootView.dispatchKeyEvent(event)
+    }
   }
 
   internal fun type(id: Int, text: String, marked: Array<String>) {

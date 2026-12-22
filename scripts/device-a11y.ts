@@ -567,10 +567,7 @@ try {
         } catch (error) {
           lines = [`didn't finish: ${String(error).split("\n", 1)[0] ?? ""}`];
         }
-      const { counted, note } = judge(
-        lines,
-        expectations[name] ?? expectations["*"],
-      );
+      const { counted, note } = judge(lines, expectations[name]);
       differences += counted.length;
       judged.push(name);
       if (note !== "") noted.push(`app ${name}: ${note}`);

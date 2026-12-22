@@ -67,6 +67,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
   private var echoing = false
   private var batching = false
   private var known = ""
+  private var committed = ""
   private var shown = ""
   private var isComposingShown = false
   private var maxLength = -1
@@ -177,6 +178,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
   }
 
   private fun sync(value: String) {
+    committed = value
     if (echoing) return
     if (value != known) {
       known = value
@@ -237,12 +239,14 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
     known = value
     isComposingShown = isComposing
     echoing = true
+    val id = nodeId
     val result =
       try {
         if (isComposing) root.input(nodeId, value, minOf(start, end), maxOf(start, end)) else root.input(nodeId, value, -1, -1)
       } finally {
         echoing = false
       }
+    if (nodeId != id) return sync(committed)
     if (result == null) return
     known = result
     settle()
@@ -281,6 +285,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
     super.onSelectionChanged(selStart, selEnd)
     if (!isConstructed || isSelecting || applying || !isFocused) return
+    if (batching && !composing() && text.toString() != known) return
     requestedStart = -1
     root.selectionChanged(nodeId, selStart, selEnd)
   }

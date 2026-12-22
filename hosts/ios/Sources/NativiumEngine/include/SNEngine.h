@@ -54,6 +54,8 @@ FOUNDATION_EXPORT void SNSetWorkerNatives(SNWorkerNatives natives);
 FOUNDATION_EXPORT void SNSetCanvasWindow(uint32_t canvas, void *_Nullable window);
 FOUNDATION_EXPORT void SNWatchHealth(NSString *directory);
 
+@class SNFieldText;
+
 NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
 
@@ -89,11 +91,15 @@ NS_SWIFT_UI_ACTOR
                             message:(NSString *)message
                               value:(NSString *)value
                               title:(NSString *)title NS_SWIFT_NAME(engineDialog(_:message:value:title:));
-- (void)engineFocus:(uint32_t)target;
+- (nullable SNFieldText *)engineFocus:(uint32_t)target;
 - (void)engineBlur:(uint32_t)target;
 - (void)engineScrollBy:(uint32_t)target dx:(double)dx dy:(double)dy NS_SWIFT_NAME(engineScrollBy(_:dx:dy:));
 - (void)engineType:(uint32_t)target text:(NSString *)text marked:(NSArray<NSString *> *)marked
     NS_SWIFT_NAME(engineType(_:text:marked:));
+- (void)engineKeys:(NSArray<NSString *> *)steps
+               gap:(double)milliseconds
+           planted:(NSString *)planted NS_SWIFT_NAME(engineKeys(_:gap:planted:));
+- (nullable NSString *)engineField;
 - (NSString *)engineStorageLoad:(NSInteger)scope NS_SWIFT_NAME(engineStorageLoad(_:));
 - (void)engineStorageSet:(NSString *)key value:(nullable NSString *)value scope:(NSInteger)scope NS_SWIFT_NAME(engineStorageSet(_:value:scope:));
 - (void)engineStorageClear:(NSInteger)scope NS_SWIFT_NAME(engineStorageClear(_:));
@@ -120,6 +126,20 @@ NS_SWIFT_UI_ACTOR
     NS_SWIFT_NAME(engineSweep(_:dy:duration:completion:));
 
 @end
+
+NS_SWIFT_SENDABLE
+@interface SNFieldText : NSObject
+
+- (instancetype)initWithText:(NSString *)text selection:(NSRange)selection marked:(NSRange)marked NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+
+@property(nonatomic, readonly) NSString *text;
+@property(nonatomic, readonly) NSRange selection;
+@property(nonatomic, readonly) NSRange marked;
+
+@end
+
+typedef void (^SNFieldAnswer)(SNFieldText *_Nullable field);
 
 NS_SWIFT_UI_ACTOR
 @interface SNEngine : NSObject
@@ -154,8 +174,22 @@ NS_SWIFT_UI_ACTOR
                          object:(double)object
                           bytes:(const void *_Nullable)bytes
                          length:(size_t)length NS_SWIFT_NAME(emitNative(_:object:bytes:length:));
-- (nullable NSString *)input:(uint32_t)target value:(NSString *)value marked:(NSRange)marked
-    NS_SWIFT_NAME(input(_:value:marked:));
+- (void)edit:(uint32_t)target
+        from:(SNFieldText *)base
+          to:(SNFieldText *)next
+     focused:(BOOL)focused
+      answer:(SNFieldAnswer)answer NS_SWIFT_NAME(edit(_:from:to:focused:answer:));
+- (void)selected:(uint32_t)target
+          anchor:(NSInteger)anchor
+           focus:(NSInteger)focus
+          length:(NSInteger)length
+          answer:(SNFieldAnswer)answer NS_SWIFT_NAME(selected(_:anchor:focus:length:answer:));
+- (void)returned:(uint32_t)target answer:(SNFieldAnswer)answer NS_SWIFT_NAME(returned(_:answer:));
+- (void)history:(uint32_t)target
+           kind:(NSString *)kind
+           from:(SNFieldText *)base
+             to:(SNFieldText *)next
+         answer:(SNFieldAnswer)answer NS_SWIFT_NAME(history(_:kind:from:to:answer:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));
 - (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value NS_SWIFT_NAME(action(_:name:value:));
 - (BOOL)hardwareKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat

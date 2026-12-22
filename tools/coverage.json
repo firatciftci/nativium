@@ -49,6 +49,7 @@
     "device paint",
     "device selection",
     "device text",
+    "device typing",
     "device wasm",
     "device webrtc",
     "device windows",
@@ -62,6 +63,7 @@
     "device paint",
     "device selection",
     "device text",
+    "device typing",
     "device windows",
     "headless"
   ],
