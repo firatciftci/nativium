@@ -12,6 +12,7 @@ import {
   stop,
   tap,
   testNetwork,
+  testRestart,
   walkRoutes,
   webServer,
 } from "./harness.ts";
@@ -73,5 +74,7 @@ it("runs Nuxt in a release build, with its first route in the bundle and server 
 }, 300_000);
 
 testNetwork("nuxt", "Nuxt");
+
+testRestart("nuxt", "Nuxt", "app/.env");
 
 testOnVm("frameworks/nuxt");

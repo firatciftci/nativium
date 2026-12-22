@@ -188,6 +188,5 @@ export class Inspectors {
     this.sessions.clear();
     this.discovery?.close();
     this.discovery = null;
-    this.server.close();
   }
 }

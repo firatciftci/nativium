@@ -12,8 +12,8 @@ import type {
   HotChannelClient,
   HotChannelListener,
   HotPayload,
+  HttpServer,
   Logger,
-  ViteDevServer,
 } from "vite";
 import type { WebSocket } from "ws";
 import {
@@ -193,12 +193,15 @@ class Connection {
   }
 }
 
+type Listeners = Map<string, Set<Listener>>;
+
 export class Hub {
   private readonly connections = new Map<WebSocket, Connection>();
   private readonly controllers = new Set<WebSocket>();
   private readonly subscribers = new Set<WebSocket>();
   private readonly recent = new Map<string, Map<string, string>>();
-  private readonly listeners = new Map<string, Set<Listener>>();
+  private listeners: Listeners | null = null;
+  private http: HttpServer | null = null;
   private readonly pending = new Map<
     number,
     { socket: WebSocket; id: number; device: WebSocket; retry: () => boolean }
@@ -216,6 +219,30 @@ export class Hub {
   private readonly mapped: (text: string) => Promise<Mapped>;
   private readonly guard: Guard;
   private token: string | null = null;
+  private readonly upgrade = (
+    request: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+  ): void => {
+    if (
+      this.inspectors.upgrade(request, socket, head) ||
+      addressOf(request)?.pathname !== HUB_PATH
+    )
+      return;
+    const why = this.guard.refusal(request, "a dev server connection");
+    if (why != null) {
+      refuse(socket, why);
+      return;
+    }
+    if (this.listeners == null) {
+      socket.destroy();
+      return;
+    }
+    this.server.handleUpgrade(request, socket, head, (ws) => {
+      this.connect(ws, peerOf(request));
+    });
+  };
+
   readonly channel: HotChannel;
   readonly inspectors: Inspectors;
 
@@ -249,41 +276,8 @@ export class Hub {
       guard: this.guard,
       announce: (text) => this.logger().warn(text),
     });
-    this.channel = {
-      send: (payload: HotPayload) => {
-        for (const [socket, connection] of this.connections) {
-          connection.update(payload);
-          this.post(socket, { channel: "vite", payload });
-          if (payload.type === "update" || payload.type === "full-reload")
-            this.notify({
-              type: "update",
-              time: Date.now(),
-              device: connection.device,
-              kind: payload.type,
-              paths:
-                payload.type === "update"
-                  ? payload.updates.map((update) => update.path)
-                  : payload.path == null
-                    ? []
-                    : [payload.path],
-            });
-        }
-      },
-      on: (event: string, listener: HotChannelListener) => {
-        const set = this.listeners.get(event) ?? new Set<Listener>();
-        set.add(listener as Listener);
-        this.listeners.set(event, set);
-      },
-      off: (event: string, listener: unknown) => {
-        this.listeners.get(event)?.delete(listener as Listener);
-      },
-      close: () => {
-        const sockets = [...this.connections.keys(), ...this.controllers];
-        for (const socket of sockets) socket.close();
-        this.inspectors.close();
-        this.server.close();
-      },
-    };
+    this.channel = this.open();
+    void this.channel.listen?.();
   }
 
   private connect(socket: WebSocket, address: string): void {
@@ -573,7 +567,7 @@ export class Hub {
   }
 
   private emit(event: string, data: unknown, client: HotChannelClient): void {
-    const listeners = this.listeners.get(event) ?? new Set<Listener>();
+    const listeners = this.listeners?.get(event) ?? new Set<Listener>();
     for (const listener of listeners) listener(data, client);
   }
 
@@ -593,24 +587,53 @@ export class Hub {
     return true;
   }
 
-  attach(http: NonNullable<ViteDevServer["httpServer"]>): void {
-    http.on(
-      "upgrade",
-      (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-        if (
-          this.inspectors.upgrade(request, socket, head) ||
-          addressOf(request)?.pathname !== HUB_PATH
-        )
-          return;
-        const why = this.guard.refusal(request, "a dev server connection");
-        if (why != null) {
-          refuse(socket, why);
-          return;
+  attach(http: HttpServer): void {
+    this.http?.off("upgrade", this.upgrade);
+    this.http = http;
+    http.on("upgrade", this.upgrade);
+  }
+
+  open(onListen: () => void = () => {}): HotChannel {
+    const listeners: Listeners = new Map();
+    return {
+      send: (payload: HotPayload) => {
+        for (const [socket, connection] of this.connections) {
+          connection.update(payload);
+          this.post(socket, { channel: "vite", payload });
+          if (payload.type === "update" || payload.type === "full-reload")
+            this.notify({
+              type: "update",
+              time: Date.now(),
+              device: connection.device,
+              kind: payload.type,
+              paths:
+                payload.type === "update"
+                  ? payload.updates.map((update) => update.path)
+                  : payload.path == null
+                    ? []
+                    : [payload.path],
+            });
         }
-        this.server.handleUpgrade(request, socket, head, (ws) => {
-          this.connect(ws, peerOf(request));
-        });
       },
-    );
+      on: (event: string, listener: HotChannelListener) => {
+        const set = listeners.get(event) ?? new Set<Listener>();
+        set.add(listener as Listener);
+        listeners.set(event, set);
+      },
+      off: (event: string, listener: unknown) => {
+        listeners.get(event)?.delete(listener as Listener);
+      },
+      listen: () => {
+        this.listeners = listeners;
+        onListen();
+      },
+      close: () => {
+        if (this.listeners !== listeners) return;
+        this.listeners = null;
+        const sockets = [...this.connections.keys(), ...this.controllers];
+        for (const socket of sockets) socket.terminate();
+        this.inspectors.close();
+      },
+    };
   }
 }

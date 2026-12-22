@@ -40,7 +40,7 @@ export function mirrorLoopback(server: ViteDevServer): void {
       join(socket, net.connect(port, address));
     });
     mirror.on("error", () => mirror.close());
+    mirror.on("listening", () => http.once("close", () => mirror.close()));
     mirror.listen(port, other);
-    http.once("close", () => mirror.close());
   });
 }

@@ -13,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
@@ -24,7 +25,7 @@ import { stripVTControlCharacters } from "node:util";
 import { expect, it, vi } from "vitest";
 import { lanAddress, onHost } from "#phones";
 import { liveServers } from "nativium/internal/servers";
-import { releaseBuild, releaseCopy } from "./release.ts";
+import { copyApp, releaseBuild, releaseCopy } from "./release.ts";
 import { testOnVm } from "./vm.ts";
 
 const CLI = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
@@ -339,6 +340,60 @@ async function upgrade(url: string, target: string): Promise<void> {
     socket.on("close", () => resolve());
     socket.resume();
   });
+}
+
+async function discoveryPorts(url: string): Promise<Array<number>> {
+  const { port } = new URL(url);
+  const found: Array<number> = [];
+  for (let at = 9222; at < 9232; at++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${at}/json/list`);
+      const targets = await response.text();
+      if (targets.includes(`"http://localhost:${port}/"`)) found.push(at);
+    } catch {}
+  }
+  return found;
+}
+
+export function testRestart(name: string, title: string, file: string): void {
+  it(`runs an app under ${title} again after each edit of ${file}, which restarts Vite`, async () => {
+    const root = fileURLToPath(
+      new URL(`../../../../frameworks/${name}`, import.meta.url),
+    );
+    const app = mkdtempSync(path.join(tmpdir(), `nativium-${name}-`));
+    copyApp(root, path.join(app, name));
+    const { child, output, started } = devServer(path.join(app, name), []);
+    const hosts: Array<HeadlessHost> = [];
+    try {
+      const url = await started;
+      for (const restarts of [0, 1, 2]) {
+        if (restarts > 0)
+          writeFileSync(path.join(app, name, file), `RESTART=${restarts}\n`);
+        await vi.waitFor(() => {
+          const lines = output.join("");
+          expect(lines.split("server restarted")).toHaveLength(restarts + 1);
+          expect(lines.split("headless disconnected")).toHaveLength(
+            restarts + 1,
+          );
+        }, SETTLE);
+        const host = new HeadlessHost(url);
+        hosts.push(host);
+        await host.start();
+        await vi.waitFor(() => {
+          expect(host.evaluate(text("h1"))).toBe(title);
+        }, SETTLE);
+        await vi.waitFor(async () => {
+          expect(await discoveryPorts(url)).toHaveLength(1);
+        }, SETTLE);
+      }
+    } catch (error) {
+      throw new Error(`${String(error)}\n${output.join("")}`, { cause: error });
+    } finally {
+      for (const host of hosts) host.close();
+      await stop(child);
+      rmSync(app, { recursive: true, force: true });
+    }
+  }, 300_000);
 }
 
 export function testNetwork(name: string, title: string): void {

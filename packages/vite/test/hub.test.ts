@@ -2,6 +2,7 @@ import type { Message } from "@nativium/core/internal/build";
 import type { ClientRequest, IncomingMessage, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { env } from "node:process";
@@ -299,6 +300,45 @@ it.each([true, false])(
     expect(listen.mock.calls[0]?.[0]()).toBe(`http://localhost:${port}/`);
   },
 );
+
+it("cuts its connections without waiting for an answer, and takes new ones, when Vite restarts on an HTTP server that keeps running, as Nuxt's does", async () => {
+  const listen = vi
+    .spyOn(Inspectors.prototype, "listen")
+    .mockImplementation(() => {});
+  const http = createServer();
+  await new Promise<void>((resolve) => {
+    http.listen(0, "127.0.0.1", resolve);
+  });
+  const vite = await startVite({
+    configFile: false,
+    logLevel: "silent",
+    plugins: [devServer({ entry: "" }, () => new Set())],
+    server: { middlewareMode: true, ws: { server: http } },
+  });
+  open.push(() => {
+    listen.mockRestore();
+    void vite.close();
+    http.closeAllConnections();
+    http.close();
+  });
+  const { port } = http.address() as AddressInfo;
+  const listeners = http.listenerCount("upgrade");
+  for (const restarts of [1, 2]) {
+    const { socket } = await attempt(port, `${HUB}?token=${TOKEN}`);
+    const answered = once(socket, "message");
+    socket.send(JSON.stringify({ channel: "hello", role: "controller" }));
+    socket.send(JSON.stringify({ channel: "devices" }));
+    await answered;
+    const closed = once(socket, "close");
+    await vite.restart();
+    const [code] = (await closed) as [number];
+    expect(code).toBe(1006);
+    expect(await status(port, `${HUB}?token=${TOKEN}`)).toBe(101);
+    expect(await status(port, HUB)).toBe(403);
+    expect(http.listenerCount("upgrade")).toBe(listeners);
+    expect(listen).toHaveBeenCalledTimes(restarts + 1);
+  }
+});
 
 it("prints a refusal that repeats once", async () => {
   const { port, lines } = await serve();

@@ -70,6 +70,12 @@ const VITE_DENIES = [
 ];
 const PRIVATE_FILES = "**/.nativium/**";
 
+function originOf(server: ViteDevServer): string {
+  return (
+    serverOrigin(server) ?? `http://localhost:${server.config.server.port}/`
+  );
+}
+
 function withoutPrivateFiles({ server }: UserConfig): UserConfig {
   const denied = server?.fs?.deny == null ? VITE_DENIES : [];
   return { server: { fs: { deny: [...denied, PRIVATE_FILES] } } };
@@ -136,6 +142,14 @@ export function devServer(
     },
     () => devServer?.config.server.allowedHosts ?? [],
   );
+  const discover = (): void => {
+    const server = devServer;
+    const http = server == null ? null : httpServerOf(server);
+    if (server == null || http == null) return;
+    whenListening(http, () => {
+      hub.inspectors.listen(() => originOf(server));
+    });
+  };
   return {
     name: "nativium:dev-server",
     config(config, env) {
@@ -148,7 +162,7 @@ export function devServer(
               createEnvironment: (name, config) =>
                 new NativeDevEnvironment(name, config, {
                   hot: true,
-                  transport: hub.channel,
+                  transport: hub.open(discover),
                   remoteRunner: { inlineSourceMap: false },
                 }),
             },
@@ -163,13 +177,7 @@ export function devServer(
       project.cacheDir = normalizePath(server.config.cacheDir);
       const http = httpServerOf(server);
       if (http != null) hub.attach(http);
-      const origin = (): string =>
-        serverOrigin(server) ??
-        `http://localhost:${server.config.server.port}/`;
-      if (http != null)
-        whenListening(http, () => {
-          hub.inspectors.listen(origin);
-        });
+      const origin = (): string => originOf(server);
       server.middlewares.use((request, response, next) => {
         if (
           !hub.bounceSignIn(request, response) &&
