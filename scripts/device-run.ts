@@ -73,6 +73,7 @@ type Outcome = {
   args: Array<string>;
   seconds: number;
   toolchain: Record<string, string>;
+  target?: string;
   env: Record<string, string>;
   tree: string | null;
   reason?: string;
@@ -284,6 +285,7 @@ export async function runSuite(
       string,
       string
     >,
+    ...(process.env.SN_TARGET != null && { target: process.env.SN_TARGET }),
     env: envOf(name, process.env),
     tree: worktreeTree() === tree ? tree : null,
     ...(outside.length > 0 && judged.result === "pass"
@@ -788,6 +790,35 @@ export function phoneEnv(
   };
 }
 
+export function targetEnv(
+  platform: string,
+  target: string,
+): Record<string, string> {
+  return {
+    SN_TARGET: target,
+    ...(platform === "ios"
+      ? { NATIVIUM_IOS_SDK: target }
+      : { ORG_GRADLE_PROJECT_nativiumAbis: target }),
+  };
+}
+
+function useTarget(name: string, platform: string, target: string): void {
+  Object.assign(process.env, targetEnv(platform, target));
+  process.stdout.write(`device: ${name}'s apps are built for ${target} only\n`);
+}
+
+function phoneTarget(platform: string, id: string): string {
+  return platform === "ios"
+    ? "iphoneos"
+    : execFileSync(
+        adbPath(),
+        ["-s", id, "shell", "getprop", "ro.product.cpu.abi"],
+        { encoding: "utf8" },
+      ).trim();
+}
+
+const EMULATOR_ABI = process.arch === "arm64" ? "arm64-v8a" : "x86_64";
+
 async function leaseDevice(): Promise<string | undefined> {
   const names = (process.env.NATIVIUM_SCHEDULER_DEVICES ?? "")
     .split(" ")
@@ -802,6 +833,8 @@ async function leaseDevice(): Promise<string | undefined> {
       showPanel(name, phone.SN_PHONE ?? "");
       sizeAndroidBuild(name, 0);
     }
+    const { SN_PLATFORM: platform = "", SN_PHONE: id = "" } = phone;
+    useTarget(name, platform, phoneTarget(platform, id));
     Object.assign(process.env, phone);
     return name;
   }
@@ -810,6 +843,11 @@ async function leaseDevice(): Promise<string | undefined> {
   const isBootFirst =
     androidPhases(process.env.NATIVIUM_SCHEDULER_PLANT)[0] === "boot";
   if (isAndroid) useAndroidSdk(name);
+  useTarget(
+    name,
+    device.platform,
+    isAndroid ? EMULATOR_ABI : "iphonesimulator",
+  );
   if (isAndroid && !isBootFirst) buildAndroidApps(name, 0);
   const prepared = Date.now();
   const { udid, serial } = await prepare(device, name);
@@ -849,17 +887,16 @@ export function devAppFolders(steps: Array<Step>): Array<string> {
 function buildAndroidApps(name: string, emulator: number): void {
   sizeAndroidBuild(name, emulator);
   const steps = JSON.parse(process.env.SN_DEVICE_PLAN ?? "[]") as Array<Step>;
-  const abi = process.arch === "arm64" ? "arm64-v8a" : "x86_64";
   for (const folder of devAppFolders(steps)) {
     process.stdout.write(
-      `device: building the dev app${folder === "" ? "" : ` of ${folder}`} for ${abi} before ${name} boots\n`,
+      `device: building the dev app${folder === "" ? "" : ` of ${folder}`} for ${EMULATOR_ABI} before ${name} boots\n`,
     );
     execFileSync(
       process.execPath,
       [
         "scripts/build-dev-android.ts",
         "--build-only",
-        abi,
+        EMULATOR_ABI,
         path.join(root, folder),
       ],
       { cwd: root, stdio: ["ignore", "inherit", "inherit"] },
@@ -957,6 +994,10 @@ function hasUnreachedEnv(): boolean {
   return problems.length > 0;
 }
 
+export function targetNote(target: string | undefined): string {
+  return target == null ? "" : ` (built for ${target})`;
+}
+
 export function notRunNote(notRun: Record<string, number> = {}): string {
   const units = Object.entries(notRun).map(
     ([unit, steps]) => `${steps} in ${unit}`,
@@ -973,7 +1014,7 @@ async function runSteps(isControl: boolean): Promise<number> {
     const outcome = plantedRepeat(await runSuite(name, args, isControl), index);
     outcomes.push(outcome.result);
     process.stdout.write(
-      `suite ${name}${isControl ? " --control" : ""}${args.length > 0 ? ` -- ${args.join(" ")}` : ""} on ${outcome.device}: ${outcome.result === "pass" ? "ok" : outcome.result === "fail" ? "FAILED" : "INFRASTRUCTURE"} in ${outcome.seconds} s${notRunNote(outcome.notRun)}${outcome.reason == null ? "" : ` (${outcome.reason})`}\n${MARK}${JSON.stringify(outcome)}\n`,
+      `suite ${name}${isControl ? " --control" : ""}${args.length > 0 ? ` -- ${args.join(" ")}` : ""} on ${outcome.device}${targetNote(outcome.target)}: ${outcome.result === "pass" ? "ok" : outcome.result === "fail" ? "FAILED" : "INFRASTRUCTURE"} in ${outcome.seconds} s${notRunNote(outcome.notRun)}${outcome.reason == null ? "" : ` (${outcome.reason})`}\n${MARK}${JSON.stringify(outcome)}\n`,
     );
   }
   return EXIT[worst(outcomes)];

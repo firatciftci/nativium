@@ -15,7 +15,7 @@ import { expect, it, vi } from "vitest";
 import { appFlows } from "#oracle/a11y-pages";
 import type { Keyed, Listing } from "./device-keys.ts";
 import { isCovered } from "./areas.ts";
-import { keyOf, unitsOf } from "./device-keys.ts";
+import { keyOf, suiteEnvironment, unitsOf } from "./device-keys.ts";
 import {
   chainsOf,
   classify,
@@ -41,6 +41,8 @@ import {
   shard,
   showPanel,
   snapshotCommit,
+  targetEnv,
+  targetNote,
   unfinished,
   unknownUnits,
   unreachedEnv,
@@ -725,6 +727,28 @@ it("leases a phone from the line the worker wrote before the job started, naming
   expect(phoneEnv("sn-ios", {})).toBeNull();
 });
 
+it("builds a device job's apps for its own device only: the simulator's or the phone's SDK on iOS, which reaches the suite, and one ABI on Android", () => {
+  const simulator = targetEnv("ios", "iphonesimulator");
+  expect(simulator).toEqual({
+    SN_TARGET: "iphonesimulator",
+    NATIVIUM_IOS_SDK: "iphonesimulator",
+  });
+  expect(
+    suiteEnvironment("apps", { ...simulator, NATIVIUM_UNDECLARED: "1" }),
+  ).toEqual({ NATIVIUM_IOS_SDK: "iphonesimulator" });
+  expect(targetEnv("ios", "iphoneos").NATIVIUM_IOS_SDK).toBe("iphoneos");
+  expect(targetNote("x86_64")).toBe(" (built for x86_64)");
+  expect(targetNote(undefined)).toBe("");
+  const emulator = targetEnv("android", "x86_64");
+  expect(emulator).toEqual({
+    SN_TARGET: "x86_64",
+    ORG_GRADLE_PROJECT_nativiumAbis: "x86_64",
+  });
+  expect(suiteEnvironment("apps", emulator)).toEqual({
+    ORG_GRADLE_PROJECT_nativiumAbis: "x86_64",
+  });
+});
+
 it("refuses to run a suite on a phone unless the suite names that phone, since the phones hold the owner's own apps, and places it on the other devices given instead", () => {
   expect(
     refusedOnPhones(["selection", "paint"], ["sn-pixel-6a", "sn-iphone-11"]),
@@ -888,7 +912,7 @@ it("submits any command as a device job on one device, and runs it inside the jo
       "--",
       "sh",
       "-c",
-      'echo "$SN_DEVICE $SN_PHONE"; exit 3',
+      'echo "$SN_DEVICE $SN_PHONE $NATIVIUM_IOS_SDK"; exit 3',
     ],
     {
       cwd: root,
@@ -900,7 +924,9 @@ it("submits any command as a device job on one device, and runs it inside the jo
       },
     },
   );
-  expect(ran.stdout).toBe("PHONE1 PHONE1\n");
+  expect(ran.stdout).toBe(
+    "device: sn-iphone-11's apps are built for iphoneos only\nPHONE1 PHONE1 iphoneos\n",
+  );
   expect(ran.status).toBe(3);
 });
 

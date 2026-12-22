@@ -24,8 +24,7 @@ import {
   webrtcCache,
 } from "./webrtc/unit.ts";
 
-const RUST_TARGETS = ["aarch64-apple-ios", "aarch64-apple-ios-sim"];
-const GL_SLICES = [
+const ALL_SLICES = [
   {
     rust: "aarch64-apple-ios",
     angle: "ios-arm64",
@@ -41,6 +40,18 @@ const GL_SLICES = [
     hermes: "ios-arm64_x86_64-simulator",
   },
 ];
+export function iosSlices(sdk: string | undefined): typeof ALL_SLICES {
+  if (sdk == null) return ALL_SLICES;
+  const slices = ALL_SLICES.filter((slice) => slice.sdk === sdk);
+  if (slices.length === 0)
+    throw new Error(
+      `NATIVIUM_IOS_SDK is "${sdk}", which is none of ${ALL_SLICES.map((slice) => slice.sdk).join(", ")}`,
+    );
+  return slices;
+}
+
+const SLICES = iosSlices(process.env.NATIVIUM_IOS_SDK);
+const RUST_TARGETS = SLICES.map((slice) => slice.rust);
 const ANGLE = path.join(homedir(), ".cache", "nativium", "gpu");
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -218,12 +229,12 @@ function xcframework(name: string, slices: Array<string>): void {
 }
 
 function buildGL(): void {
-  const hasAngle = GL_SLICES.every((slice) =>
+  const hasAngle = SLICES.every((slice) =>
     existsSync(path.join(ANGLE, slice.angle, "libGLESv2.framework")),
   );
   for (const name of ["libEGL", "libGLESv2"]) {
     if (hasAngle) {
-      const slices = GL_SLICES.map((slice) =>
+      const slices = SLICES.map((slice) =>
         path.join(ANGLE, slice.angle, `${name}.framework`),
       );
       didPackage(
@@ -242,7 +253,7 @@ function buildGL(): void {
     console.warn(
       "ANGLE isn't built, so WebGL contexts are null on iOS; run pnpm gpu:angle",
     );
-  for (const slice of GL_SLICES)
+  for (const slice of SLICES)
     run("cargo", [
       "build",
       "-p",
@@ -257,7 +268,7 @@ function buildGL(): void {
     [
       path.join(root, "crates", "gl", "include"),
       path.join(root, "crates", "gl", "cpp"),
-      ...GL_SLICES.map((slice) =>
+      ...SLICES.map((slice) =>
         path.join(root, "target", slice.rust, "mobile", "libnativium_gl.a"),
       ),
       ...hermesInputs(),
@@ -266,7 +277,7 @@ function buildGL(): void {
     packagingNotes(),
     () => {
       const scratch = mkdtempSync(path.join(tmpdir(), "nativium-gl-"));
-      const built = GL_SLICES.map((slice) => {
+      const built = SLICES.map((slice) => {
         const framework = path.join(
           scratch,
           slice.angle,
@@ -334,7 +345,7 @@ async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
   const dawn = iosDawn(units);
   if (dawn.length === 0) return;
   await fetchDawn(dawn);
-  for (const slice of GL_SLICES)
+  for (const slice of SLICES)
     run("cargo", [
       "build",
       "-p",
@@ -349,7 +360,7 @@ async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
     [
       path.join(root, "crates", "gpu", "include"),
       path.join(root, "crates", "gpu", "cpp"),
-      ...GL_SLICES.flatMap((slice) => [
+      ...SLICES.flatMap((slice) => [
         path.join(root, "target", slice.rust, "mobile", "libnativium_gpu.a"),
         path.join(dawnCache(), slice.angle, "libwebgpu_dawn.a"),
       ]),
@@ -359,7 +370,7 @@ async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
     packagingNotes(),
     () => {
       const scratch = mkdtempSync(path.join(tmpdir(), "nativium-gpu-"));
-      const built = GL_SLICES.map((slice) => {
+      const built = SLICES.map((slice) => {
         const framework = path.join(
           scratch,
           slice.angle,
@@ -450,7 +461,7 @@ const WEBRTC_FRAMEWORKS = [
 
 function buildWebRTC(units: ReadonlyArray<string>): void {
   if (!units.includes("NativiumWebRTC")) return;
-  if (GL_SLICES.some((slice) => !hasWebRTC(slice.angle))) {
+  if (SLICES.some((slice) => !hasWebRTC(slice.angle))) {
     console.warn(
       "libwebrtc isn't built, so RTCPeerConnection is unavailable on iOS; run pnpm webrtc:build",
     );
@@ -464,14 +475,14 @@ function buildWebRTC(units: ReadonlyArray<string>): void {
       path.join(root, "crates", "core", "include"),
       path.join(root, "scripts", "webrtc", "unit.ts"),
       path.join(root, "scripts", "webrtc", "build.ts"),
-      ...GL_SLICES.map((slice) => webrtcCache(slice.angle)),
+      ...SLICES.map((slice) => webrtcCache(slice.angle)),
       ...hermesInputs(),
       ...frameworkInputs(),
     ],
     packagingNotes(),
     () => {
       const scratch = mkdtempSync(path.join(tmpdir(), "nativium-webrtc-"));
-      const built = GL_SLICES.map((slice) => {
+      const built = SLICES.map((slice) => {
         const framework = path.join(
           scratch,
           slice.angle,
@@ -532,7 +543,7 @@ function buildWebRTC(units: ReadonlyArray<string>): void {
 
 function buildWasm(units: ReadonlyArray<string>): void {
   if (!units.includes("NativiumWasm")) return;
-  for (const slice of GL_SLICES)
+  for (const slice of SLICES)
     run("cargo", [
       "build",
       "-p",
@@ -546,7 +557,7 @@ function buildWasm(units: ReadonlyArray<string>): void {
     [
       path.join(root, "crates", "wasm", "include"),
       path.join(root, "crates", "wasm", "cpp"),
-      ...GL_SLICES.map((slice) =>
+      ...SLICES.map((slice) =>
         path.join(root, "target", slice.rust, "release", "libnativium_wasm.a"),
       ),
       ...hermesInputs(),
@@ -555,7 +566,7 @@ function buildWasm(units: ReadonlyArray<string>): void {
     packagingNotes(),
     () => {
       const scratch = mkdtempSync(path.join(tmpdir(), "nativium-wasm-"));
-      const built = GL_SLICES.map((slice) => {
+      const built = SLICES.map((slice) => {
         const framework = path.join(
           scratch,
           slice.angle,
@@ -696,9 +707,9 @@ async function buildUnits(units: ReadonlyArray<string>): Promise<void> {
   for (const unit of UNITS) {
     if (!units.includes(unit.name)) continue;
     if (unit.crate === "nativium-recorder")
-      await buildCodecs(GL_SLICES.map((slice) => slice.angle));
+      await buildCodecs(SLICES.map((slice) => slice.angle));
     const library = `lib${unit.crate.replaceAll("-", "_")}.a`;
-    for (const slice of GL_SLICES)
+    for (const slice of SLICES)
       run("cargo", [
         "build",
         "-p",
@@ -715,7 +726,7 @@ async function buildUnits(units: ReadonlyArray<string>): Promise<void> {
         path.join(crate, "include"),
         path.join(crate, "cpp"),
         path.join(root, "crates", "core", "include"),
-        ...GL_SLICES.map((slice) =>
+        ...SLICES.map((slice) =>
           path.join(root, "target", slice.rust, "release", library),
         ),
         ...hermesInputs(),
@@ -724,7 +735,7 @@ async function buildUnits(units: ReadonlyArray<string>): Promise<void> {
       packagingNotes(),
       () => {
         const scratch = mkdtempSync(path.join(tmpdir(), `${unit.crate}-`));
-        const built = GL_SLICES.map((slice) => {
+        const built = SLICES.map((slice) => {
           const framework = path.join(
             scratch,
             slice.angle,

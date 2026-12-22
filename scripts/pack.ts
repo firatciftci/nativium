@@ -69,6 +69,11 @@ function pack(directory: string): void {
   }
 }
 
+for (const name of ["NATIVIUM_IOS_SDK", "ORG_GRADLE_PROJECT_nativiumAbis"])
+  if (process.env[name] != null)
+    throw new Error(
+      `${name} is "${process.env[name]}", which would leave targets out of the packages; unset it`,
+    );
 writeHostSpecs(root);
 if (!isForWindows) {
   run(
