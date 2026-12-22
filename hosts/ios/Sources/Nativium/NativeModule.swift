@@ -922,6 +922,7 @@ final class NativeModules {
 
   func call(_ slot: Int, _ arguments: NativeArguments) -> SNValue {
     guard slot < slots.count else { return encoder.failure(DOMError.notFound("no native slot \(slot)")) }
+    let generation = callbacks.generation
     do {
       switch slots[slot] {
       case .sync(let body):
@@ -936,7 +937,8 @@ final class NativeModules {
           } catch {
             outcome = .failure(error)
           }
-          guard let self, self.tasks.removeValue(forKey: call) != nil else { return }
+          guard let self, generation == self.callbacks.generation, self.tasks.removeValue(forKey: call) != nil
+          else { return }
           self.settle(call, outcome)
         }
         return encoder.value(.void)
@@ -945,7 +947,10 @@ final class NativeModules {
         let stream = try body(arguments)
         let (pulls, pull) = AsyncStream<Void>.makeStream()
         let task = Task { @MainActor [weak self] in
-          await stream.run(pulls) { event in self?.deliver(id, event) }
+          await stream.run(pulls) { event in
+            guard let self, generation == self.callbacks.generation else { return }
+            self.deliver(id, event)
+          }
         }
         streams[id] = (task, pull)
         return encoder.value(.void)

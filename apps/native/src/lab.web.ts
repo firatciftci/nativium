@@ -9,4 +9,13 @@ export default {
     for (const probe of probes) total += probe.hits;
     return total;
   },
+  finish: async (label, ms) =>
+    new Promise((resolve) => setTimeout(resolve, ms, label)),
+  trickle: (label, ms) =>
+    new ReadableStream({
+      pull: async (controller) => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+        controller.enqueue(label);
+      },
+    }),
 } satisfies WebModule<Lab>;

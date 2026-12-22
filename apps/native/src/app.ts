@@ -26,7 +26,17 @@ const LINES = [
   "stamped",
   "people",
   "hashed",
+  "late",
 ];
+
+const LATE = 6000;
+
+async function first(stream: ReadableStream<string>): Promise<string> {
+  const reader = stream.getReader();
+  const { value = "nothing" } = await reader.read();
+  await reader.cancel();
+  return value;
+}
 
 async function later(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -53,7 +63,7 @@ function weighed(lead: Probe): number {
 export default function app(body: HTMLElement): () => void {
   const row = (...labels: Array<string>): string =>
     `<div class="actions">${labels.map((label) => `<button>${label}</button>`).join(" ")}</div>`;
-  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> <native-action text="Send"></native-action> <native-card content="note" style="display: block; align-self: stretch"></native-card> <div id="note"><p>Notes from the page</p></div> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash")} ${LINES.slice(
+  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> <native-action text="Send"></native-action> <native-card content="note" style="display: block; align-self: stretch"></native-card> <div id="note"><p>Notes from the page</p></div> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash", "Late")} ${LINES.slice(
     2,
   )
     .map((line) => `<p class="${line}"></p>`)
@@ -76,6 +86,9 @@ export default function app(body: HTMLElement): () => void {
   let ticks = 0;
   let stopTicks: (() => void) | null = null;
   let waiting: AbortController | null = null;
+  const page = crypto.randomUUID();
+  const lastPage = localStorage.getItem("late-page");
+  const late: Array<Promise<string>> = [];
   const stops: Array<() => void> = [];
 
   body.querySelector("h1")?.append(`Native code on ${Device.model()}`);
@@ -91,6 +104,7 @@ export default function app(body: HTMLElement): () => void {
   line("probed", "Probed idle");
   line("stamped", "Stamped idle");
   line("hashed", "Hashed idle");
+  line("late", "Late idle");
   showPeople();
   showTaps();
 
@@ -235,6 +249,23 @@ export default function app(body: HTMLElement): () => void {
       worker.terminate();
     });
     worker.postMessage([104, 105, 33]);
+  });
+
+  on("Late", async () => {
+    line("late", "Late waiting");
+    localStorage.setItem("late-page", page);
+    for (let index = 0; index < 20; index += 1)
+      late.push(Lab.finish(page, LATE), first(Lab.trickle(page, LATE)));
+    let own = 0;
+    let crossed = 0;
+    const labels = await Promise.all(late);
+    for (const label of labels)
+      if (label === page) own += 1;
+      else if (label === lastPage) crossed += 1;
+    line(
+      "late",
+      `Late ${own} of ${labels.length} from this page, ${crossed} from the last`,
+    );
   });
 
   let watched: PermissionStatus | null = null;

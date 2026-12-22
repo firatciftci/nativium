@@ -8,6 +8,10 @@ export interface Lab {
   spawn(label: string): Probe;
   /** Sums the hits of every probe. */
   weigh(probes: Array<Probe>): Int;
+  /** Resolves with `label` after `ms` milliseconds, even when the page that asked is gone. */
+  finish(label: string, ms: number): Promise<string>;
+  /** Sends `label` every `ms` milliseconds. A wait that started always ends, even when the page is gone. */
+  trickle(label: string, ms: number): ReadableStream<string>;
 }
 
 export default defineModule<Lab>("Lab", {

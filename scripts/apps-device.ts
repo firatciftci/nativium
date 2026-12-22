@@ -549,6 +549,40 @@ function opensDuring(kind: Dialog, expected: string): Step {
   });
 }
 
+const LATE_BUTTON =
+  '[...document.querySelectorAll("button")].find((button) => button.textContent === "Late")';
+
+const keepsResultsApart: Step = {
+  name: "native results that finish after a navigation stay out of the next page",
+  check: async (target) => {
+    const started = Number(
+      await target.read(
+        `${LATE_BUTTON}.click(), window.isOld = true, setTimeout(() => location.reload(), 1), Date.now()`,
+      ),
+    );
+    const isLoaded = await isShowing(
+      target,
+      `window.isOld !== true && ${LATE_BUTTON} != null`,
+      "true",
+    );
+    if (!isLoaded) return false;
+    const asked = Number(
+      await target.read(
+        `${LATE_BUTTON}.click(), ${LATE_BUTTON}.click(), Date.now()`,
+      ),
+    );
+    if (asked - started > 5000) {
+      say(`  the page took ${asked - started} ms to load, so nothing was late`);
+      return false;
+    }
+    return isShowing(
+      target,
+      text(".late"),
+      "Late 80 of 80 from this page, 0 from the last",
+    );
+  },
+};
+
 const opensOverNavigation = survives(
   "open a link before the page navigates and asks again",
   async (target) => {
@@ -1418,6 +1452,9 @@ const APPS: Record<string, App> = {
               "true",
             ),
           ]),
+      ...(platform === "ios" || platform === "android"
+        ? [keepsResultsApart]
+        : []),
     ],
   },
   kit: { ...ladder("kit", "Items"), release: "preview" },
