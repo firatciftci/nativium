@@ -56,7 +56,19 @@ open class NativeObject: Equatable {
 
   @discardableResult
   public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) -> Data? {
-    nativeOwner?.emit(nativeBase + slot, writer, object: nativeHandle)
+    nativeOwner?.emit(slot, writer?.bytes, from: nativeBase, object: nativeHandle)
+  }
+
+  public func nativePost(_ slot: Int, _ writer: NativeWriter?) {
+    nativeOwner?.post(slot, writer?.bytes, from: nativeBase, object: nativeHandle)
+  }
+
+  public func nativeChanged(_ slot: Int) {
+    nativeLatest { nativePost(slot, nil) }
+  }
+
+  public func nativeLatest(_ key: String = "", _ emit: () -> Void) {
+    nativeOwner?.latest(key, emit)
   }
 
   public func nativeWriter() -> NativeWriter {
@@ -722,7 +734,29 @@ public struct NativeWriter {
 extension NativeModule {
   @discardableResult
   public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) -> Data? {
-    NativeModules.emit(self, slot: slot, writer: writer)
+    guard let binding = NativeModules.bindings[ObjectIdentifier(self)] else { return nil }
+    return binding.owner.emit(slot, writer?.bytes, from: binding.base)
+  }
+
+  public func nativePost(_ slot: Int, _ writer: NativeWriter?) {
+    guard let binding = NativeModules.bindings[ObjectIdentifier(self)] else { return }
+    binding.owner.post(slot, writer?.bytes, from: binding.base)
+  }
+
+  public func nativeChanged(_ slot: Int) {
+    nativeLatest { nativePost(slot, nil) }
+  }
+
+  public func nativeLatest(_ key: String = "", _ emit: () -> Void) {
+    NativeModules.bindings[ObjectIdentifier(self)]?.owner.latest(key, emit)
+  }
+
+  func nativeUnanswered(_ emit: () -> Void) {
+    NativeModules.bindings[ObjectIdentifier(self)]?.owner.unanswered(emit)
+  }
+
+  func nativeDelivered(_ body: @escaping @MainActor () -> Void) {
+    NativeModules.bindings[ObjectIdentifier(self)]?.owner.delivered(body)
   }
 
   public func nativeAnswer<T>(_ data: Data?, _ read: (inout NativeReader) throws -> T) -> T? {
@@ -778,6 +812,8 @@ final class NativeModules {
   private var objects: Dictionary<Double, (object: NativeObject, refs: Int)> = [:]
   let callbacks = NativeCallbacks()
   private let encoder = ResultEncoder()
+  private var latest: String?
+  private var isUnanswered = false
 
   func attach(_ engine: SNEngine) {
     self.engine = engine
@@ -833,21 +869,42 @@ final class NativeModules {
     return Double(base)
   }
 
-  static func emit(_ module: some NativeModule, slot: Int, writer: NativeWriter?) -> Data? {
-    guard let binding = bindings[ObjectIdentifier(module)] else { return nil }
-    return binding.owner.emit(binding.base + slot, writer, object: 0)
-  }
-
-  func emit(_ id: Int, _ writer: NativeWriter?, object: Double) -> Data? {
-    emit(id, bytes: writer?.bytes, object: object)
-  }
-
-  func emit(_ id: Int, bytes: Array<UInt8>?, object: Double) -> Data? {
-    guard let engine else { return nil }
-    guard let bytes else { return engine.emitNative(UInt32(id), object: object, bytes: nil, length: 0) }
-    return bytes.withUnsafeBytes {
-      engine.emitNative(UInt32(id), object: object, bytes: $0.baseAddress, length: $0.count)
+  func emit(_ slot: Int, _ bytes: Array<UInt8>?, from base: Int, object: Double = 0) -> Data? {
+    if isUnanswered {
+      post(slot, bytes, from: base, object: object)
+      return nil
     }
+    return withBytes(bytes) {
+      engine?.emitNative(UInt32(base + slot), object: object, source: UInt32(base), bytes: $0, length: $1)
+    }
+  }
+
+  func post(_ slot: Int, _ bytes: Array<UInt8>?, from base: Int, object: Double = 0) {
+    withBytes(bytes) {
+      engine?.postNative(
+        UInt32(base + slot), object: object, source: UInt32(base), latest: latest, bytes: $0, length: $1)
+    }
+  }
+
+  func latest(_ key: String, _ emit: () -> Void) {
+    latest = key
+    defer { latest = nil }
+    emit()
+  }
+
+  func unanswered(_ emit: () -> Void) {
+    isUnanswered = true
+    defer { isUnanswered = false }
+    emit()
+  }
+
+  func delivered(_ body: @escaping @MainActor () -> Void) {
+    engine?.afterPosted(body)
+  }
+
+  private func withBytes<T>(_ bytes: Array<UInt8>?, _ body: (UnsafeRawPointer?, Int) -> T) -> T {
+    guard let bytes else { return body(nil, 0) }
+    return bytes.withUnsafeBytes { body($0.baseAddress, $0.count) }
   }
 
   func answer<T>(_ data: Data?, _ read: (inout NativeReader) throws -> T) -> T? {

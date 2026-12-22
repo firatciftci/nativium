@@ -120,7 +120,14 @@ If the native code throws an error, your code receives a `DOMException`.
 
 Synchronous methods and events run on the main thread, so keep them quick. On iOS, JavaScript waits on its own thread while a synchronous method runs. On Android, JavaScript runs on the main thread.
 
-If a synchronous method raises an event, the event's listeners run before the method returns. Any other event waits until the current JavaScript task ends.
+If a synchronous method raises an event, the event's listeners run before the method returns. Events without a result that the same module or native object raised earlier run first if they're still waiting, but an earlier event with a result can run after this one. Any other event waits until the current JavaScript task ends. On iOS, an event with a result makes the main thread wait for that task too, so give an event a result only if native code needs the answer.
+
+Events that wait are queued, so a source that reports many times a second can fill the queue during a long task. If only the newest value matters, wrap the call in `nativeLatest` in Swift, which replaces the event that's already queued:
+
+```swift
+/// file: ios/DeviceModule.swift
+nativeLatest { emitTick(DeviceTickDetail(count: count)) }
+```
 
 Asynchronous methods run on other threads. If an asynchronous method needs UIKit or a View, mark it `@MainActor` in Swift or wrap it in `withContext(Dispatchers.Main)` in Kotlin.
 

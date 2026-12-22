@@ -1,7 +1,10 @@
 import Foundation
 import Nativium
+import QuartzCore
 
 final class LabModule: LabSpec {
+  private var took = 0.0
+
   func spawn(label: String) -> Probe {
     Probe(label: label)
   }
@@ -32,6 +35,19 @@ final class LabModule: LabSpec {
   func interrupt() {
     DispatchQueue.main.async { _ = self.emitInterrupted() }
   }
+
+  func burst() {
+    DispatchQueue.main.async { [self] in
+      let start = CACurrentMediaTime()
+      emitNoted("first")
+      for level in 1...3 { nativeLatest { emitMeasured(level) } }
+      emitNoted("last")
+      took = (CACurrentMediaTime() - start) * 1000
+      _ = emitInterrupted()
+    }
+  }
+
+  func held() -> Double { took }
 
   private static func sum(_ data: borrowing RawSpan) -> Int {
     var total = 0

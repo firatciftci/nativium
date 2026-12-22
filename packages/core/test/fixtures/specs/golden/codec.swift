@@ -115,6 +115,6 @@ extension CodecSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(2, w)
+    nativePost(2, w)
   }
 }

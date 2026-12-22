@@ -25,6 +25,12 @@ export interface Lab {
   ask(label: string, values: Array<number>, data: Uint8Array): Asked;
   /** Raises `interrupted` from outside every call, as soon as the main thread is free. */
   interrupt(): void;
+  /** From outside every call, raises `noted`, `measured` three times, `noted` again, and `interrupted`, as soon as the main thread is free. */
+  burst(): void;
+  /** The milliseconds that raising the first five events of `burst` took. */
+  held(): number;
+  noted: Event<string>;
+  measured: Event<Int>;
   asked: Event<string, string>;
   interrupted: Event<void, Int>;
 }

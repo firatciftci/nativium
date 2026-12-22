@@ -380,7 +380,7 @@ extension KitchenSpec {
   func observe(_ member: KitchenObservable, active: Bool) {}
 
   func levelDidChange() {
-    nativeEmit(24, nil)
+    nativeChanged(24)
   }
 
   func emitMoved(_ detail: Point) {
@@ -391,11 +391,11 @@ extension KitchenSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(25, w)
+    nativePost(25, w)
   }
 
   func emitReady() {
-    nativeEmit(26, nil)
+    nativePost(26, nil)
   }
 
   func emitCut(_ detail: Take) {
@@ -406,7 +406,7 @@ extension KitchenSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(27, w)
+    nativePost(27, w)
   }
 }
 
@@ -436,12 +436,12 @@ extension SessionSpec {
   func observe(_ member: SessionObservable, active: Bool) {}
 
   func stateDidChange() {
-    nativeEmit(33, nil)
+    nativeChanged(33)
   }
 
   func emitLevel(_ detail: Double) {
     var w = nativeWriter()
     w.f64(detail)
-    nativeEmit(34, w)
+    nativePost(34, w)
   }
 }

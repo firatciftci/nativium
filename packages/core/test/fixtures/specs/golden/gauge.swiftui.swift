@@ -168,7 +168,7 @@ extension GaugeInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(5, w)
+    nativePost(5, w)
   }
 
   /// Asks the app whether a level is allowed.
@@ -185,7 +185,7 @@ extension GaugeInstanceSpec {
   }
 
   func emitTapped() {
-    nativeEmit(7, nil)
+    nativePost(7, nil)
   }
 
   func emitResize(_ detail: GaugeSize) {
@@ -196,7 +196,7 @@ extension GaugeInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(8, w)
+    nativePost(8, w)
   }
 }
 

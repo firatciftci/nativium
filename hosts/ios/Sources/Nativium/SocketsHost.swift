@@ -29,8 +29,11 @@ private final class SocketDelegate: NSObject, URLSessionWebSocketDelegate {
 }
 
 final class SocketsHost: SnSocketsSpec {
+  private static let window = 1 << 20
+
   private var sockets: Dictionary<Double, URLSessionWebSocketTask> = [:]
   private var ids: Dictionary<Int, Double> = [:]
+  private var unread: Dictionary<Double, Int> = [:]
   private var session: URLSession?
 
   isolated deinit {
@@ -75,6 +78,7 @@ final class SocketsHost: SnSocketsSpec {
   func finished(_ task: URLSessionTask, code: Int, reason: Data?, error: (any Error)?) {
     guard let id = ids.removeValue(forKey: task.taskIdentifier) else { return }
     sockets[id] = nil
+    unread[id] = nil
     let isClean = error == nil && code != 1006
     if !isClean { emitFailed(SocketRef(id: id)) }
     emitClosed(
@@ -101,14 +105,28 @@ final class SocketsHost: SnSocketsSpec {
     task.receive { [weak self] result in
       Task { @MainActor in
         guard let self, self.sockets[id] === task else { return }
+        var size = 256
         switch result {
-        case .success(.string(let text)): self.emitReceived(SocketMessage(id: id, text: text))
-        case .success(.data(let data)): self.emitReceived(SocketMessage(id: id, data: data))
+        case .success(.string(let text)):
+          size += text.utf8.count
+          self.emitReceived(SocketMessage(id: id, text: text))
+        case .success(.data(let data)):
+          size += data.count
+          self.emitReceived(SocketMessage(id: id, data: data))
         case .success: break
         case .failure: return
         }
-        self.listen(task, id)
+        let waiting = self.unread[id, default: 0] + size
+        self.unread[id] = waiting
+        self.nativeDelivered { [weak self] in self?.delivered(size, task, id) }
+        if waiting < Self.window { self.listen(task, id) }
       }
     }
+  }
+
+  private func delivered(_ size: Int, _ task: URLSessionWebSocketTask, _ id: Double) {
+    guard sockets[id] === task, let waiting = unread[id] else { return }
+    unread[id] = waiting - size
+    if waiting >= Self.window, waiting - size < Self.window { listen(task, id) }
   }
 }

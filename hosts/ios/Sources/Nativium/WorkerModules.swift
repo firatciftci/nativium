@@ -39,7 +39,17 @@ extension NativeWorkerModule {
   @discardableResult
   public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) -> Data? {
     guard let binding = NativeBindings.binding(of: self) else { return nil }
-    return binding.sink.emit(binding.base + slot, writer?.bytes)
+    return binding.sink.emit(slot, writer?.bytes, from: binding.base)
+  }
+
+  public func nativePost(_ slot: Int, _ writer: NativeWriter?) {
+    guard let binding = NativeBindings.binding(of: self) else { return }
+    binding.sink.post(slot, writer?.bytes, from: binding.base, latest: nil)
+  }
+
+  public func nativeChanged(_ slot: Int) {
+    guard let binding = NativeBindings.binding(of: self) else { return }
+    binding.sink.post(slot, nil, from: binding.base, latest: "")
   }
 
   public func nativeAnswer<T>(_ data: Data?, _ read: (inout NativeReader) throws -> T) -> T? {
@@ -65,7 +75,8 @@ extension NativeWorkerModule {
 }
 
 protocol NativeSink: AnyObject, Sendable {
-  func emit(_ slot: Int, _ bytes: Array<UInt8>?) -> Data?
+  func emit(_ slot: Int, _ bytes: Array<UInt8>?, from base: Int) -> Data?
+  func post(_ slot: Int, _ bytes: Array<UInt8>?, from base: Int, latest: String?)
 }
 
 enum NativeBindings {
@@ -87,19 +98,39 @@ enum NativeBindings {
 
 final class PageSink: NativeSink, @unchecked Sendable {
   nonisolated(unsafe) private weak var modules: NativeModules?
+  private let generation: Int
 
-  init(_ modules: NativeModules) {
+  @MainActor init(_ modules: NativeModules) {
     self.modules = modules
+    generation = modules.callbacks.generation
   }
 
-  func emit(_ slot: Int, _ bytes: Array<UInt8>?) -> Data? {
+  func emit(_ slot: Int, _ bytes: Array<UInt8>?, from base: Int) -> Data? {
     guard Thread.isMainThread else {
-      DispatchQueue.main.async { [self] in
-        MainActor.assumeIsolated { _ = modules?.emit(slot, bytes: bytes, object: 0) }
-      }
+      onMain { _ = $0.emit(slot, bytes, from: base) }
       return nil
     }
-    return MainActor.assumeIsolated { modules?.emit(slot, bytes: bytes, object: 0) }
+    return MainActor.assumeIsolated { modules?.emit(slot, bytes, from: base) }
+  }
+
+  func post(_ slot: Int, _ bytes: Array<UInt8>?, from base: Int, latest: String?) {
+    let post: @MainActor @Sendable (NativeModules) -> Void = { modules in
+      guard let latest else { return modules.post(slot, bytes, from: base) }
+      modules.latest(latest) { modules.post(slot, bytes, from: base) }
+    }
+    guard Thread.isMainThread else { return onMain(post) }
+    MainActor.assumeIsolated {
+      if let modules { post(modules) }
+    }
+  }
+
+  private func onMain(_ body: @escaping @MainActor @Sendable (NativeModules) -> Void) {
+    DispatchQueue.main.async { [self] in
+      MainActor.assumeIsolated {
+        guard let modules, modules.callbacks.generation == generation else { return }
+        body(modules)
+      }
+    }
   }
 }
 
@@ -170,9 +201,13 @@ final class WorkerModules: NativeSink, @unchecked Sendable {
     tasks.withLock { $0.removeValue(forKey: target) }?.cancel()
   }
 
-  func emit(_ slot: Int, _ bytes: Array<UInt8>?) -> Data? {
-    guard let bytes else { return link.emit(UInt32(slot), bytes: nil, length: 0) }
-    return bytes.withUnsafeBytes { link.emit(UInt32(slot), bytes: $0.baseAddress, length: $0.count) }
+  func emit(_ slot: Int, _ bytes: Array<UInt8>?, from base: Int) -> Data? {
+    guard let bytes else { return link.emit(UInt32(base + slot), bytes: nil, length: 0) }
+    return bytes.withUnsafeBytes { link.emit(UInt32(base + slot), bytes: $0.baseAddress, length: $0.count) }
+  }
+
+  func post(_ slot: Int, _ bytes: Array<UInt8>?, from base: Int, latest: String?) {
+    _ = emit(slot, bytes, from: base)
   }
 
   func close() {

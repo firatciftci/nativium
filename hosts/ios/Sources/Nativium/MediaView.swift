@@ -327,7 +327,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     source.tapSource = tapSource
     source.tapGain = player.isMuted ? 0 : player.volume
     metrics = (total: 0, dropped: 0)
-    source.onTime = { [weak self] time in self?.events.time(MediaTime(time: time)) }
+    source.onTime = { [weak self] time in self?.moved(to: time) }
     source.onSeeked = { [weak self] time in self?.events.seeked(MediaTime(time: time)) }
     source.onEnded = { [weak self] in self?.events.ended() }
     source.onSize = { [weak self] _ in self?.setNeedsLayout() }
@@ -419,7 +419,8 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     let loaded = ranges(item.loadedTimeRanges)
     let duration = item.duration.seconds
     let isDone = loaded.contains { $0[0] <= 0.05 && $0[1] >= duration - 0.05 }
-    events.buffered(MediaBuffered(buffered: loaded, seekable: ranges(item.seekableTimeRanges), done: isDone))
+    let detail = MediaBuffered(buffered: loaded, seekable: ranges(item.seekableTimeRanges), done: isDone)
+    events.instance?.nativeLatest { events.buffered(detail) }
   }
 
   private func bufferChanged() {
@@ -466,8 +467,12 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   private func tick(_ time: CMTime) {
     guard hasMetadata, !isSeeking else { return }
     reported = (time.seconds, CACurrentMediaTime(), Double(player.rate))
-    events.time(MediaTime(time: time.seconds))
+    moved(to: time.seconds)
     updateBar()
+  }
+
+  private func moved(to time: Double) {
+    events.instance?.nativeLatest { events.time(MediaTime(time: time)) }
   }
 
   private func reachedEnd() {

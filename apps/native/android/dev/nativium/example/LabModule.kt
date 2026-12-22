@@ -2,6 +2,7 @@ package dev.nativium.example
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -10,6 +11,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 
 class LabModule : LabSpec() {
+  private var took = 0.0
+
   override fun spawn(label: String): ProbeSpec = Probe(label)
 
   override fun weigh(probes: List<ProbeSpec>): Int = probes.sumOf { it.hits }
@@ -36,6 +39,19 @@ class LabModule : LabSpec() {
   override fun interrupt() {
     Handler(Looper.getMainLooper()).post { emitInterrupted() }
   }
+
+  override fun burst() {
+    Handler(Looper.getMainLooper()).post {
+      val start = SystemClock.elapsedRealtimeNanos()
+      emitNoted("first")
+      for (level in 1..3) emitMeasured(level)
+      emitNoted("last")
+      took = (SystemClock.elapsedRealtimeNanos() - start) / 1e6
+      emitInterrupted()
+    }
+  }
+
+  override fun held(): Double = took
 
   private fun sum(data: ByteBuffer): Int = (0 until data.limit()).sumOf { data.get(it).toInt() and 0xFF }
 

@@ -78,7 +78,7 @@ final class GeolocationHost: NSObject, SnGeolocationSpec, CLLocationManagerDeleg
       speed: location.speed >= 0 ? location.speed : nil,
       timestamp: location.timestamp.timeIntervalSince1970 * 1000)
     MainActor.assumeIsolated {
-      if isRunning { emitPositioned(reading) }
+      if isRunning { nativeLatest { emitPositioned(reading) } }
     }
   }
 

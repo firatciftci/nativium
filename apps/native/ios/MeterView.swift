@@ -24,6 +24,7 @@ final class MeterView: UIProgressView, MeterViewSpec {
     _ size: CGSize, withHorizontalFittingPriority horizontal: UILayoutPriority,
     verticalFittingPriority vertical: UILayoutPriority
   ) -> CGSize {
+    events.sized()
     if let shade {
       self.shade = nil
       window?.overrideUserInterfaceStyle = shade

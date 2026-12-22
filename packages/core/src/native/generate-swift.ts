@@ -455,7 +455,7 @@ function requirement(
 }
 
 function changer(property: PropertyMember, index: number): string {
-  return `${comment(property.doc, "  ")}  func ${property.name}DidChange() {\n    nativeEmit(${index}, nil)\n  }`;
+  return `${comment(property.doc, "  ")}  func ${property.name}DidChange() {\n    nativeChanged(${index})\n  }`;
 }
 
 function emitter(event: EventMember, index: number): string {
@@ -463,7 +463,7 @@ function emitter(event: EventMember, index: number): string {
   const hasDetail = event.detail.kind !== "void";
   const isAnswered = event.result.kind !== "void";
   const param = hasDetail ? `_ detail: ${swiftType(event.detail)}` : "";
-  const emit = `nativeEmit(${index}, ${hasDetail ? "w" : "nil"})`;
+  const emit = `${isAnswered ? "nativeEmit" : "nativePost"}(${index}, ${hasDetail ? "w" : "nil"})`;
   const send = isAnswered
     ? `    return nativeAnswer(${emit}) { (r: inout NativeReader) throws in try ${read(event.result)} }`
     : `    ${emit}`;

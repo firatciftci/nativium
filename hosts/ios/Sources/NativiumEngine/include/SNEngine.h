@@ -175,8 +175,16 @@ NS_SWIFT_UI_ACTOR
 - (void)settleNative:(double)call value:(SNValue)value NS_SWIFT_NAME(settleNative(_:value:));
 - (nullable NSData *)emitNative:(uint32_t)slot
                          object:(double)object
+                         source:(uint32_t)source
                           bytes:(const void *_Nullable)bytes
-                         length:(size_t)length NS_SWIFT_NAME(emitNative(_:object:bytes:length:));
+                         length:(size_t)length NS_SWIFT_NAME(emitNative(_:object:source:bytes:length:));
+- (void)postNative:(uint32_t)slot
+            object:(double)object
+            source:(uint32_t)source
+            latest:(nullable NSString *)latest
+             bytes:(const void *_Nullable)bytes
+            length:(size_t)length NS_SWIFT_NAME(postNative(_:object:source:latest:bytes:length:));
+- (void)afterPosted:(void (NS_SWIFT_UI_ACTOR ^)(void))block;
 - (void)edit:(uint32_t)target
         from:(SNFieldText *)base
           to:(SNFieldText *)next
@@ -197,8 +205,12 @@ NS_SWIFT_UI_ACTOR
 - (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value NS_SWIFT_NAME(action(_:name:value:));
 - (BOOL)hardwareKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat
     NS_SWIFT_NAME(hardwareKey(_:key:down:modifiers:repeat:));
+- (void)postKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers
+    NS_SWIFT_NAME(postKey(_:key:down:modifiers:));
+- (void)resize:(uint32_t)target x:(float)x y:(float)y;
 - (void)focused:(int32_t)target;
 - (BOOL)back:(BOOL)animated;
+- (void)postBack;
 - (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url NS_SWIFT_NAME(allowsLoad(_:url:));
 - (void)visibility:(BOOL)hidden done:(void (NS_SWIFT_SENDABLE ^)(void))done NS_SWIFT_NAME(visibility(_:done:));
 - (void)markPrerendering;

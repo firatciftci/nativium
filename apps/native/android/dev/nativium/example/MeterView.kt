@@ -18,6 +18,11 @@ class MeterView(context: Context, private val events: MeterEvents) :
     if (changed.label) contentDescription = props.label
   }
 
+  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    post { events.sized() }
+  }
+
   override fun ping(): Int = events.pinged(MeterPing(progress.toDouble())) ?: -1
 
   override fun shade(isShaded: Boolean): Int = ping()

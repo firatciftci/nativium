@@ -569,6 +569,27 @@ bool outlivesPage(SEL selector) {
 
 }
 
+namespace {
+
+struct PostedEvent {
+  uint32_t slot;
+  uint32_t source;
+  double object;
+  NSString *_Nullable latest;
+  NSData *_Nullable bytes;
+
+  bool isFrom(uint32_t from, double of) const { return source == from && object == of; }
+};
+
+struct Input {
+  uint64_t order = 0;
+  uint64_t inside = 0;
+  dispatch_block_t body = nil;
+  std::optional<PostedEvent> event;
+};
+
+}
+
 @interface SNEngine ()
 @property(nonatomic, readonly) BOOL isOpen;
 - (void)tick:(CADisplayLink *)link;
@@ -679,7 +700,8 @@ static void wakePorts(void *context) {
   std::map<uint32_t, std::pair<float, float>> _scrolls;
   std::mutex _scrollsLock;
   std::mutex _inputsLock;
-  std::deque<std::pair<uint64_t, dispatch_block_t>> _inputs;
+  std::deque<Input> _inputs;
+  uint64_t _inputOrder;
   CADisplayLink *_link;
   uint64_t _dueGeneration;
   std::atomic<double> _frameLag;
@@ -1572,7 +1594,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
         [marked addObject:string(rt, steps.getValueAtIndex(rt, index))];
     }
     [engine->_delegate engineType:target(rt, args[0]) text:string(rt, args[1]) marked:marked];
-    [engine drainInputs];
+    [engine drainInputsUpTo:[engine lastInput]];
     return jsi::Value::undefined();
   });
   method(host, "randomBytes", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1749,50 +1771,82 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)withJs:(std::function<void()>)body {
-  uint64_t inside = callInside();
+  uint64_t inside = callInside(), last = [self lastInput];
   withJs([&] {
-    if (inside == 0) [self drainInputs];
+    if (inside == 0) [self drainInputsUpTo:last];
     else [self drainInputsRaisedBy:inside];
     body();
   });
 }
 
 - (void)queueInput:(dispatch_block_t)input {
-  uint64_t inside = callInside();
-  {
-    std::lock_guard<std::mutex> guard(_inputsLock);
-    _inputs.emplace_back(inside, [input copy]);
-  }
-  postJs(^{
-    [self takeInput];
-  });
+  [self queue:{.inside = callInside(), .body = [input copy]}];
 }
 
-- (BOOL)takeInput {
-  dispatch_block_t input;
+- (void)queue:(Input)input {
+  uint64_t order;
   {
     std::lock_guard<std::mutex> guard(_inputsLock);
-    if (_inputs.empty()) return NO;
-    input = _inputs.front().second;
-    _inputs.pop_front();
+    if (input.event && [self replaceQueued:*input.event]) return;
+    order = input.order = ++_inputOrder;
+    _inputs.push_back(std::move(input));
   }
-  input();
-  return YES;
+  postJs(^{ [self drainInputsUpTo:order]; });
 }
 
-- (void)drainInputs {
-  while ([self takeInput]) {
+- (uint64_t)lastInput {
+  std::lock_guard<std::mutex> guard(_inputsLock);
+  return _inputOrder;
+}
+
+- (BOOL)replaceQueued:(const PostedEvent &)event {
+  if (event.latest == nil) return NO;
+  for (auto input = _inputs.rbegin(); input != _inputs.rend(); input++) {
+    if (!input->event || !input->event->isFrom(event.source, event.object)) continue;
+    if (input->event->latest == nil) return NO;
+    if (input->event->slot != event.slot || ![input->event->latest isEqual:event.latest]) continue;
+    input->event->bytes = event.bytes;
+    return YES;
   }
+  return NO;
+}
+
+- (void)runInputs:(std::function<std::deque<Input>::iterator(std::deque<Input> &)>)next {
+  for (;;) {
+    Input input;
+    {
+      std::lock_guard<std::mutex> guard(_inputsLock);
+      auto found = next(_inputs);
+      if (found == _inputs.end()) return;
+      input = std::move(*found);
+      _inputs.erase(found);
+    }
+    if (input.event)
+      [self deliver:input.event->slot object:input.event->object bytes:input.event->bytes.bytes length:input.event->bytes.length];
+    else
+      input.body();
+  }
+}
+
+- (void)drainInputsUpTo:(uint64_t)order {
+  [self runInputs:[order](auto &inputs) {
+    return !inputs.empty() && inputs.front().order <= order ? inputs.begin() : inputs.end();
+  }];
 }
 
 - (void)drainInputsRaisedBy:(uint64_t)call {
-  size_t count = 0;
-  {
-    std::lock_guard<std::mutex> guard(_inputsLock);
-    for (size_t i = 0; i < _inputs.size(); i++)
-      if (_inputs[i].first == call) count = i + 1;
-  }
-  for (size_t i = 0; i < count; i++) [self takeInput];
+  [self runInputs:[call](auto &inputs) {
+    if (std::ranges::none_of(inputs, [call](const Input &input) { return input.inside == call; })) return inputs.end();
+    return std::ranges::find_if(inputs, [](const Input &input) { return !input.event; });
+  }];
+}
+
+- (void)drainEventsFrom:(uint32_t)source object:(double)object upTo:(uint64_t)order {
+  [self runInputs:[source, object, order](auto &inputs) {
+    return std::ranges::find_if(inputs, [&](const Input &input) {
+      return input.order <= order && input.event && input.event->isFrom(source, object);
+    });
+  }];
 }
 
 - (void)fire:(uint32_t)id {
@@ -2020,23 +2074,49 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   }];
 }
 
-- (nullable NSData *)emitNative:(uint32_t)slot object:(double)object bytes:(const void *)bytes length:(size_t)length {
-  NSData * out{};
+- (nullable NSData *)deliver:(uint32_t)slot object:(double)object bytes:(const void *)bytes length:(size_t)length {
+  NSData *out = nil;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
+    jsi::Value result = callHost(rt, "nativeEmit", static_cast<double>(slot), std::move(data), object);
+    if (result.isNumber() && _scratch != nullptr) {
+      auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
+      out = [NSData dataWithBytes:_scratch->data() length:size];
+    }
+  });
+  return out;
+}
+
+- (nullable NSData *)emitNative:(uint32_t)slot
+                         object:(double)object
+                         source:(uint32_t)source
+                          bytes:(const void *)bytes
+                         length:(size_t)length {
+  NSData *out{};
+  uint64_t last = [self lastInput];
   [self withJs:[&] {
-    out = [&]() -> NSData * {
-      NSData *out = nil;
-      enter(self, [&](jsi::Runtime &rt) {
-        jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
-        jsi::Value result = callHost(rt, "nativeEmit", static_cast<double>(slot), std::move(data), object);
-        if (result.isNumber() && _scratch != nullptr) {
-          auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
-          out = [NSData dataWithBytes:_scratch->data() length:size];
-        }
-      });
-      return out;
-    }();
+    [self drainEventsFrom:source object:object upTo:last];
+    out = [self deliver:slot object:object bytes:bytes length:length];
   }];
   return out;
+}
+
+- (void)postNative:(uint32_t)slot
+            object:(double)object
+            source:(uint32_t)source
+            latest:(nullable NSString *)latest
+             bytes:(const void *)bytes
+            length:(size_t)length {
+  if (callInside() != 0 && !isMeasuring) {
+    [self emitNative:slot object:object source:source bytes:bytes length:length];
+    return;
+  }
+  NSData *data = bytes == nullptr ? nil : [NSData dataWithBytes:bytes length:length];
+  [self queue:{.event = PostedEvent{.slot = slot, .source = source, .object = object, .latest = [latest copy], .bytes = data}}];
+}
+
+- (void)afterPosted:(dispatch_block_t)block {
+  [self toJs:^{ enqueue(true, block); }];
 }
 
 - (void)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y {
@@ -2160,18 +2240,36 @@ static jsi::Object fieldObject(jsi::Runtime &rt, SNFieldText *field) {
 
 - (BOOL)hardwareKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat {
   BOOL out{};
-  [self withJs:[&] {
-    out = [&]() -> BOOL {
-      bool done = false;
-      enter(self, [&](jsi::Runtime &rt) {
-        jsi::Value result = callHost(rt, "hardwareKey", jsString(rt, code), jsString(rt, key), static_cast<bool>(down),
-                                     static_cast<double>(modifiers), static_cast<bool>(repeat));
-        done = result.isBool() && result.getBool();
-      });
-      return done;
-    }();
-  }];
+  [self withJs:[&] { out = [self deliverKey:code key:key down:down modifiers:modifiers repeat:repeat]; }];
   return out;
+}
+
+- (BOOL)deliverKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat {
+  bool done = false;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "hardwareKey", jsString(rt, code), jsString(rt, key), static_cast<bool>(down),
+                                 static_cast<double>(modifiers), static_cast<bool>(repeat));
+    done = result.isBool() && result.getBool();
+  });
+  return done;
+}
+
+- (void)postKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers {
+  [self queueInput:^{ [self deliverKey:code key:key down:down modifiers:modifiers repeat:NO]; }];
+}
+
+- (void)resize:(uint32_t)target x:(float)x y:(float)y {
+  [self queueInput:^{
+    float size[2] = {0, 0};
+    if (_core == nullptr) return;
+    takeScrolls(self);
+    if (!sn_core_resize_move(_core, x, y, size)) return;
+    NSString *(^side)(float) = ^(float value) { return isnan(value) ? @"" : [NSString stringWithFormat:@"%d", static_cast<int>(value)]; };
+    NSString *value = [NSString stringWithFormat:@"%@ %@", side(size[0]), side(size[1])];
+    enter(self, [&](jsi::Runtime &rt) {
+      callHost(rt, "action", static_cast<double>(target), jsString(rt, @"resize"), jsString(rt, value));
+    });
+  }];
 }
 
 - (void)focused:(int32_t)target {
@@ -2193,6 +2291,10 @@ static jsi::Object fieldObject(jsi::Runtime &rt, SNFieldText *field) {
     }();
   }];
   return out;
+}
+
+- (void)postBack {
+  [self queueInput:^{ enter(self, [&](jsi::Runtime &rt) { callHost(rt, "back", false); }); }];
 }
 
 - (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url {

@@ -8,7 +8,11 @@ export interface MeterPing {
 /** A level meter drawn with the platform's own views. */
 export interface Meter {
   props: { level: number; label?: string };
-  events: { pinged: Event<MeterPing, Int> };
+  events: {
+    pinged: Event<MeterPing, Int>;
+    /** Fires when the native view is measured. */
+    sized: Event<void>;
+  };
   methods: {
     /** Asks the app for a number through the pinged event and returns it. */
     ping(): Int;

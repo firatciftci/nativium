@@ -835,15 +835,7 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   func resize(_ target: UInt32, to point: CGPoint) {
-    let (x, y) = (Float(point.x), Float(point.y))
-    guard
-      let size = run({ core -> Array<Float>? in
-        var size: Array<Float> = [0, 0]
-        return sn_core_resize_move(core, x, y, &size) ? size : nil
-      }) ?? nil
-    else { return }
-    let value = size.map { $0.isNaN ? "" : String(Int($0)) }.joined(separator: " ")
-    _ = engine?.action(target, name: "resize", value: value)
+    engine?.resize(target, x: Float(point.x), y: Float(point.y))
     render()
   }
 
@@ -990,7 +982,7 @@ final class Answer<Value>: @unchecked Sendable {
       guard swipe.action == .close,
         pan.translation(in: self).x > bounds.width / 3 || pan.velocity(in: self).x > 500
       else { return }
-      _ = engine?.back(false)
+      engine?.postBack()
     case .cancelled, .failed:
       swipe.cancel()
     default:
@@ -1181,7 +1173,9 @@ final class Answer<Value>: @unchecked Sendable {
   @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
     guard gesture.state == .began else { return }
     let point = gesture.location(in: self)
-    modules.instance(EditorHost.self)?.emitPress(Press(x: point.x, y: point.y, claimed: claimsContextMenu(at: point)))
+    guard let editor = modules.instance(EditorHost.self) else { return }
+    let press = Press(x: point.x, y: point.y, claimed: claimsContextMenu(at: point))
+    editor.nativeUnanswered { editor.emitPress(press) }
   }
 
   public func gestureRecognizer(
@@ -1278,8 +1272,8 @@ final class Answer<Value>: @unchecked Sendable {
 
   @objc private func tabKey(_ command: UIKeyCommand) {
     let modifiers: Int32 = command.modifierFlags.contains(.shift) ? 1 : 0
-    _ = engine?.hardwareKey("Tab", key: "Tab", down: true, modifiers: modifiers, repeat: false)
-    _ = engine?.hardwareKey("Tab", key: "Tab", down: false, modifiers: modifiers, repeat: false)
+    engine?.postKey("Tab", key: "Tab", down: true, modifiers: modifiers)
+    engine?.postKey("Tab", key: "Tab", down: false, modifiers: modifiers)
     if focusedControl == nil, !contentEditor.isEditing, !isFirstResponder { _ = becomeFirstResponder() }
   }
 
@@ -1310,18 +1304,22 @@ final class Answer<Value>: @unchecked Sendable {
     if focusedControl == nil, !contentEditor.isEditing, !isFirstResponder { _ = becomeFirstResponder() }
   }
 
-  private var routedPresses = Set<ObjectIdentifier>()
+  private var routedPresses: Dictionary<ObjectIdentifier, Bool> = [:]
 
   func routeKey(_ press: UIPress, down: Bool) -> Bool {
     guard let key = press.key else { return false }
     let id = ObjectIdentifier(press)
-    if down {
-      guard routedPresses.insert(id).inserted else { return false }
-    } else {
-      guard routedPresses.remove(id) != nil else { return false }
-    }
     let (code, name, modifiers) = HardwareKeys.event(key)
-    return engine?.hardwareKey(code, key: name, down: down, modifiers: modifiers, repeat: false) ?? false
+    guard down else {
+      guard let isHandled = routedPresses.removeValue(forKey: id) else { return false }
+      engine?.postKey(code, key: name, down: false, modifiers: modifiers)
+      return isHandled
+    }
+    guard routedPresses[id] == nil else { return false }
+    routedPresses[id] = false
+    let isHandled = engine?.hardwareKey(code, key: name, down: true, modifiers: modifiers, repeat: false) ?? false
+    routedPresses[id] = isHandled
+    return isHandled
   }
 
   override public func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

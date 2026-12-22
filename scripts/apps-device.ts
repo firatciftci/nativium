@@ -1,4 +1,6 @@
 import type { ChildProcess } from "node:child_process";
+import type { Duplex } from "node:stream";
+import { Buffer } from "node:buffer";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -17,6 +19,7 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { chromium } from "playwright-core";
@@ -551,6 +554,57 @@ function opensDuring(kind: Dialog, expected: string): Step {
 
 const LATE_BUTTON =
   '[...document.querySelectorAll("button")].find((button) => button.textContent === "Late")';
+
+function* repeated(message: Buffer, count: number): Generator<Buffer> {
+  for (let sent = 0; sent < count; sent += 1) yield message;
+}
+
+const holdsSocket: Step = {
+  name: "a WebSocket stops reading while a long task keeps its messages waiting",
+  check: async (target) => {
+    const size = 65_536;
+    const count = 1024;
+    const head = Buffer.alloc(10);
+    head.writeUInt16BE(0x82_7f);
+    head.writeBigUInt64BE(BigInt(size), 2);
+    const message = Buffer.concat([head, Buffer.alloc(size)]);
+    let read = 0;
+    const open: { socket: Duplex | null } = { socket: null };
+    const server = createServer();
+    server.on("upgrade", (request, socket) => {
+      open.socket = socket;
+      socket.on("error", () => socket.destroy());
+      const key = createHash("sha1")
+        .update(
+          `${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`,
+        )
+        .digest("base64");
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`,
+      );
+      Readable.from(repeated(message, count)).pipe(socket);
+      setTimeout(() => {
+        read = request.socket.bytesWritten - socket.writableLength;
+      }, 1500);
+    });
+    const port = await listen(server, "127.0.0.1");
+    try {
+      await target.read(
+        `globalThis.got = 0, globalThis.socket = Object.assign(new WebSocket("ws://127.0.0.1:${port}/"), { binaryType: "arraybuffer", onopen: () => { const end = performance.now() + 2500; while (performance.now() < end); }, onmessage: ({ data }) => { got += data.byteLength; } }), 0`,
+      );
+      const isWhole = await isShowing(target, "got", String(size * count));
+      const limit = 16_000_000;
+      if (read === 0 || read > limit)
+        say(
+          `  wanted at most ${limit} bytes read during the task, got ${read}`,
+        );
+      return isWhole && read > 0 && read <= limit;
+    } finally {
+      open.socket?.destroy();
+      server.close();
+    }
+  },
+};
 
 const keepsResultsApart: Step = {
   name: "native results that finish after a navigation stay out of the next page",
@@ -1481,6 +1535,24 @@ const APPS: Record<string, App> = {
             acts(
               [
                 "eval",
+                '[...document.querySelectorAll("button")].find((button) => button.textContent === "Size").click()',
+              ],
+              text(".sized"),
+              "Sized task sized",
+            ),
+            acts(
+              [
+                "eval",
+                '[...document.querySelectorAll("button")].find((button) => button.textContent === "Post").click()',
+              ],
+              text(".posted"),
+              platform === "ios"
+                ? "Posted task first 3 last interrupted | free"
+                : "Posted task first 1 2 3 last interrupted | free",
+            ),
+            acts(
+              [
+                "eval",
                 '[...document.querySelectorAll("button")].find((button) => button.textContent === "Hash").click()',
               ],
               text(".hashed"),
@@ -1496,6 +1568,7 @@ const APPS: Record<string, App> = {
                     text(".shaded"),
                     "Shaded and back",
                   ),
+                  holdsSocket,
                 ]
               : []),
             keepsResultsApart,

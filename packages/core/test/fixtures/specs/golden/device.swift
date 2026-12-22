@@ -78,6 +78,6 @@ extension DeviceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(3, w)
+    nativePost(3, w)
   }
 }

@@ -152,7 +152,9 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
     case .changed: phase = "move"
     default: phase = "end"
     }
-    module()?.emitDrag(HandleDrag(handle: handle.isStart ? "start" : "end", x: point.x, y: point.y, phase: phase))
+    let drag = HandleDrag(handle: handle.isStart ? "start" : "end", x: point.x, y: point.y, phase: phase)
+    guard let editor = module() else { return }
+    if phase == "move" { editor.nativeLatest { editor.emitDrag(drag) } } else { editor.emitDrag(drag) }
   }
 
   func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration)

@@ -32,7 +32,9 @@ const LINES = [
   "late",
   "cameras",
   "nested",
+  "sized",
   "shaded",
+  "posted",
 ];
 
 const LATE = 6000;
@@ -103,6 +105,32 @@ function nested(done: (line: string) => void): void {
   order.push("task");
 }
 
+function posted(done: (line: string) => void): void {
+  const order: Array<string> = [];
+  const stops = [
+    Lab.on("noted", (note) => {
+      order.push(note);
+    }),
+    Lab.on("measured", (level) => {
+      order.push(String(level));
+    }),
+    Lab.on("interrupted", () => {
+      order.push("interrupted");
+      setTimeout(() => {
+        for (const stop of stops) stop();
+        const held = Lab.held() < 100 ? "free" : "held";
+        done(`Posted ${order.join(" ")} | ${held}`);
+      }, 0);
+      return 1;
+    }),
+  ];
+  Lab.burst();
+  const end = performance.now() + 200;
+  while (performance.now() < end);
+  Lab.weigh([]);
+  order.push("task");
+}
+
 async function first(stream: ReadableStream<string>): Promise<string> {
   const reader = stream.getReader();
   const { value = "nothing" } = await reader.read();
@@ -135,7 +163,7 @@ function weighed(lead: Probe): number {
 export default function app(body: HTMLElement): () => void {
   const row = (...labels: Array<string>): string =>
     `<div class="actions">${labels.map((label) => `<button>${label}</button>`).join(" ")}</div>`;
-  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> <native-action text="Send"></native-action> <native-card content="note" style="display: block; align-self: stretch"></native-card> <div id="note"><p>Notes from the page</p></div> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash", "Late", "Nest", "Shade")} ${LINES.slice(
+  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> <native-action text="Send"></native-action> <native-card content="note" style="display: block; align-self: stretch"></native-card> <div id="note"><p>Notes from the page</p></div> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash", "Late", "Nest", "Size", "Shade", "Post")} ${LINES.slice(
     2,
   )
     .map((line) => `<p class="${line}"></p>`)
@@ -182,11 +210,14 @@ export default function app(body: HTMLElement): () => void {
     `Cameras ${EastCamera.describe({ east: "one" })}, ${WestCamera.describe({ west: "two" })}`,
   );
   line("nested", "Nested idle");
+  line("sized", "Sized idle");
   line("shaded", "Shaded idle");
+  line("posted", "Posted idle");
   showPeople();
   showTaps();
 
   let isResizing = false;
+  let onSized: (() => void) | null = null;
   const gauge = body.querySelector<HTMLElement>(".meter") ?? body;
   const resize = (): void => {
     gauge.style.fontSize = gauge.style.fontSize === "" ? "32px" : "";
@@ -200,6 +231,7 @@ export default function app(body: HTMLElement): () => void {
       if (isResizing) resize();
       return Math.round(level * 2);
     },
+    onsized: () => onSized?.(),
   });
   const slider = body.querySelector("native-volume");
   if (slider != null) {
@@ -354,6 +386,17 @@ export default function app(body: HTMLElement): () => void {
   });
 
   on("Nest", () => nested((text) => line("nested", text)));
+  on("Size", () => {
+    const order: Array<string> = [];
+    onSized = () => {
+      onSized = null;
+      line("sized", `Sized ${[...order, "sized"].join(" ")}`);
+    };
+    isResizing = true;
+    meter?.methods.ping();
+    isResizing = false;
+    order.push("task");
+  });
   const dark = matchMedia("(prefers-color-scheme: dark)");
   on("Shade", () => {
     dark.addEventListener(
@@ -371,6 +414,7 @@ export default function app(body: HTMLElement): () => void {
       body.dataset.shade = "changed";
     }, 1000);
   });
+  on("Post", () => posted((text) => line("posted", text)));
 
   let watched: PermissionStatus | null = null;
   const follow = (): void => {

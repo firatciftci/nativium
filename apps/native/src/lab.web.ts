@@ -2,8 +2,21 @@ import type { WebModule } from "@nativium/core/native";
 import type { Lab } from "./lab.native.ts";
 import { Probe } from "./device.web.ts";
 
-const askers = new Set<(label: string) => unknown>();
-const interrupters = new Set<() => unknown>();
+type Emitters = {
+  asked: Set<(label: string) => unknown>;
+  interrupted: Set<() => unknown>;
+  noted: Set<(note: string) => unknown>;
+  measured: Set<(level: number) => unknown>;
+};
+
+const emitters: Emitters = {
+  asked: new Set(),
+  interrupted: new Set(),
+  noted: new Set(),
+  measured: new Set(),
+};
+
+const burst = { took: 0 };
 
 function sum(values: Iterable<number>): number {
   let total = 0;
@@ -30,17 +43,28 @@ export default {
   ask: (label, values, data) => {
     const before = sum(data);
     let answer = "nobody";
-    for (const ask of askers) answer = String(ask(label));
+    for (const ask of emitters.asked) answer = String(ask(label));
     return { label, answer, total: sum(values), before, after: sum(data) };
   },
   interrupt: () => {
     setTimeout(() => {
-      for (const interrupt of interrupters) interrupt();
+      for (const interrupt of emitters.interrupted) interrupt();
     }, 0);
   },
+  burst: () => {
+    setTimeout(() => {
+      const start = performance.now();
+      for (const note of emitters.noted) note("first");
+      for (const level of [1, 2, 3])
+        for (const measure of emitters.measured) measure(level);
+      for (const note of emitters.noted) note("last");
+      burst.took = performance.now() - start;
+      for (const interrupt of emitters.interrupted) interrupt();
+    }, 0);
+  },
+  held: () => burst.took,
   observe: (type, emit) => {
-    const listeners: Set<(detail: never) => unknown> =
-      type === "asked" ? askers : interrupters;
+    const listeners: Set<(detail: never) => unknown> = emitters[type];
     listeners.add(emit);
     return () => listeners.delete(emit);
   },
