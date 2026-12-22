@@ -446,8 +446,8 @@
         "fixture": "96d964deb9c81660"
       },
       "scheduler-mac.test.ts": {
-        "test": "e19fbea9ff86eb48",
-        "fixture": "dcf9b28f887929b3"
+        "test": "07ad1aea73606eec",
+        "fixture": "8caaf52881fffd0f"
       },
       "scheduler-mount-boundary.test.ts": {
         "test": "a3c72c2174089fbf",

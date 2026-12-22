@@ -74,7 +74,7 @@ function responsibleOf(output: string): number {
 async function tccRequest(
   plant: string,
 ): Promise<{ output: string; own: number }> {
-  const scheduler = await cluster(plant);
+  const scheduler = await cluster(plant, { scale: 1 });
   await scheduler.worker("w1", { jobSsh: JOB_KEY });
   const probe = path.join(scheduler.root, "tcc-probe");
   execFileSync("xcrun", [
