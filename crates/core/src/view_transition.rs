@@ -1038,17 +1038,22 @@ impl Core {
                 let base = styler
                     .compute_virtual(&lookup, scope, pseudo, virt, &parent, &initial, &env)
                     .unwrap_or_else(|| ComputedStyle::inheriting(&parent, &initial));
-                let units = values::Units {
-                    zoom: base.effective_zoom,
-                    medium: env.medium() * base.effective_zoom,
-                    em: base.font_size,
-                    rem,
-                    vw: env.width,
-                    vh: env.height,
-                    cqw: env.width,
-                    cqh: env.height,
-                    lh: crate::style::line_unit(&base, self.measurer.as_ref()),
-                    rlh: self.rlh,
+                let units = |base: &ComputedStyle| {
+                    let [ex, ch] = styler.font_units(base, self.measurer.as_ref());
+                    values::Units {
+                        zoom: base.effective_zoom,
+                        medium: env.medium() * base.effective_zoom,
+                        em: base.font_size,
+                        rem,
+                        vw: env.width,
+                        vh: env.height,
+                        cqw: env.width,
+                        cqh: env.height,
+                        lh: crate::style::line_unit(base, self.measurer.as_ref()),
+                        rlh: self.rlh,
+                        ex,
+                        ch,
+                    }
                 };
                 let keyframes = |name: &str| {
                     styler
@@ -1070,7 +1075,7 @@ impl Core {
                     Vec::new(),
                     previous,
                     &parent,
-                    units,
+                    &units,
                     false,
                     &keyframes,
                     &recompute,

@@ -2755,6 +2755,74 @@ fn svg_text_takes_font_metrics_from_the_empty_measure() {
 }
 
 #[test]
+fn ex_comes_from_the_empty_measure_and_ch_from_the_zero_glyph() {
+    let mut b = Builder::new();
+    let div = b.element(
+        BODY,
+        "div",
+        &[("style", "font-size: 20px; width: 3ch; height: 2ex")],
+    );
+    let mut core = Core::new(Box::new(WidthOnly));
+    core.apply(&b.words, &b.strings).expect("ops apply");
+    core.update();
+    let frame = core.frame(div).expect("frame");
+    assert_eq!((frame.width, frame.height), (60.0, 32.0));
+}
+
+struct Counted {
+    zeros: std::rc::Rc<std::cell::Cell<u32>>,
+    advance: std::rc::Rc<std::cell::Cell<f32>>,
+}
+
+impl nativium_core::text::TextMeasurer for Counted {
+    fn measure(
+        &self,
+        text: &str,
+        style: &nativium_core::style::ComputedStyle,
+    ) -> nativium_core::text::Measured {
+        if text == "0" {
+            self.zeros.set(self.zeros.get() + 1);
+        }
+        nativium_core::text::Measured {
+            width: text.chars().count() as f32 * style.font_size * self.advance.get(),
+            x_height: style.font_size * 0.5,
+            ..nativium_core::text::Measured::default()
+        }
+    }
+}
+
+#[test]
+fn ch_is_measured_once_per_font_and_again_after_fonts_change() {
+    let zeros = std::rc::Rc::new(std::cell::Cell::new(0));
+    let advance = std::rc::Rc::new(std::cell::Cell::new(1.0));
+    let mut b = Builder::new();
+    let boxes: Vec<_> = (0..6)
+        .map(|index| {
+            let style = format!("font-size: 20px; width: {}ch", index + 1);
+            b.element(BODY, "div", &[("style", style.as_str())])
+        })
+        .collect();
+    let large = b.element(BODY, "div", &[("style", "font-size: 40px; width: 2ch")]);
+    let mut core = Core::new(Box::new(Counted {
+        zeros: zeros.clone(),
+        advance: advance.clone(),
+    }));
+    core.apply(&b.words, &b.strings).expect("ops apply");
+    core.update();
+    let width = |core: &mut Core, id| core.frame(id).expect("frame").width;
+    assert_eq!(width(&mut core, boxes[2]), 60.0);
+    assert_eq!(width(&mut core, large), 80.0);
+    let measured = zeros.get();
+    assert!(measured <= 3, "{measured} measurements");
+    advance.set(0.5);
+    core.invalidate_fonts();
+    core.update();
+    assert_eq!(width(&mut core, boxes[2]), 30.0);
+    assert_eq!(width(&mut core, large), 40.0);
+    assert_eq!(zeros.get(), measured * 2);
+}
+
+#[test]
 fn svg_filters_cover_foreign_objects_and_html_elements() {
     let mut b = Builder::new();
     let svg = b.element(

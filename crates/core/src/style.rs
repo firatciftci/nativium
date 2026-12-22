@@ -1500,6 +1500,37 @@ pub fn line_unit(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer
     }
 }
 
+fn font_units(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer) -> [f32; 2] {
+    let mut plain = style.clone();
+    plain.letter_spacing = 0.0;
+    plain.word_spacing = 0.0;
+    plain.font_settings = style
+        .font_settings
+        .split(',')
+        .filter(|entry| !entry.contains('='))
+        .collect::<Vec<_>>()
+        .join(",")
+        .into();
+    let or_half = |size: f32| {
+        if size > 0.0 {
+            size
+        } else {
+            style.font_size * 0.5
+        }
+    };
+    [
+        or_half(measurer.measure("", &plain).x_height),
+        or_half(measurer.measure("0", &plain).width),
+    ]
+}
+
+fn uses_font_units(value: &str) -> bool {
+    value.as_bytes().windows(3).any(|part| {
+        (part[0].is_ascii_digit() || part[0] == b'.')
+            && (part[1..].eq_ignore_ascii_case(b"ch") || part[1..].eq_ignore_ascii_case(b"ex"))
+    })
+}
+
 const BOX_PACK: [&str; 4] = ["start", "end", "center", "justify"];
 const BOX_ALIGN: [&str; 5] = ["stretch", "start", "end", "center", "baseline"];
 pub const TOUCH_PAN_X: u8 = 3;
@@ -2808,6 +2839,8 @@ pub(crate) const NO_UNITS: Units = Units {
     cqh: 0.0,
     lh: 16.0,
     rlh: 16.0,
+    ex: 8.0,
+    ch: 8.0,
 };
 
 fn system_font_size(keyword: &str) -> Option<&'static str> {
@@ -6344,6 +6377,8 @@ fn same_element(a: &crate::tree::Element, b: &crate::tree::Element) -> bool {
         && a.label == b.label
 }
 
+type FontUnitsKey = (Rc<str>, u32, u16, bool, u8, Rc<str>);
+
 pub struct Styler {
     measured: std::cell::OnceCell<(Dependencies, crate::invalidation::Map)>,
     shared: std::cell::RefCell<HashMap<u64, Vec<SharedEntry>>>,
@@ -6374,6 +6409,8 @@ pub struct Styler {
     first_line_only: std::cell::Cell<bool>,
     first_letter_only: std::cell::Cell<bool>,
     backdrop_only: std::cell::Cell<bool>,
+    font_units: std::cell::Cell<bool>,
+    font_unit_sizes: std::cell::RefCell<HashMap<FontUnitsKey, [f32; 2]>>,
     columns: bool,
     highlight_refs: VarRefs,
     font_generation: u32,
@@ -7170,6 +7207,8 @@ impl Styler {
             first_line_only: std::cell::Cell::new(false),
             first_letter_only: std::cell::Cell::new(false),
             backdrop_only: std::cell::Cell::new(false),
+            font_units: std::cell::Cell::new(false),
+            font_unit_sizes: Default::default(),
             columns: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
@@ -7418,6 +7457,36 @@ impl Styler {
             }
         }
         (dependencies, invalidation)
+    }
+
+    pub(crate) fn uses_font_units(&self) -> bool {
+        self.font_units.get()
+    }
+
+    pub(crate) fn font_units(
+        &self,
+        style: &ComputedStyle,
+        measurer: &dyn crate::text::TextMeasurer,
+    ) -> [f32; 2] {
+        self.font_units.set(true);
+        let key = (
+            style.font_family.clone(),
+            style.font_size.to_bits(),
+            style.font_weight.round() as u16,
+            style.italic,
+            style.numeric,
+            style.font_settings.clone(),
+        );
+        let known = self.font_unit_sizes.borrow().get(&key).copied();
+        known.unwrap_or_else(|| {
+            let sizes = font_units(style, measurer);
+            self.font_unit_sizes.borrow_mut().insert(key, sizes);
+            sizes
+        })
+    }
+
+    pub(crate) fn forget_font_units(&mut self) {
+        self.font_unit_sizes.get_mut().clear();
     }
 
     pub fn dependencies(&self) -> Dependencies {
@@ -8866,6 +8935,15 @@ impl Styler {
                 .windows(2)
                 .any(|pair| pair.eq_ignore_ascii_case(b"lh"))
         });
+        let uses_font = declared.iter().any(|(_, value)| uses_font_units(value));
+        if uses_lines {
+            self.font_units.set(true);
+        }
+        let [ex, ch] = if uses_font {
+            self.font_units(parent, lookup.measurer)
+        } else {
+            [parent.font_size * 0.5; 2]
+        };
         let mut units = Units {
             zoom: 1.0,
             medium: env.medium(),
@@ -8881,6 +8959,8 @@ impl Styler {
                 parent.font_size
             },
             rlh: lookup.rlh,
+            ex,
+            ch,
         };
         let apply = |style: &mut ComputedStyle, name: &str, value: &str, units: &Units| {
             let fallbacks = earlier
@@ -8933,6 +9013,8 @@ impl Styler {
             units.medium *= style.effective_zoom;
             units.em *= ratio;
             units.lh *= ratio;
+            units.ex *= ratio;
+            units.ch *= ratio;
             units.rem *= style.effective_zoom / root_zoom;
             units.rlh *= style.effective_zoom / root_zoom;
         }
@@ -8967,6 +9049,16 @@ impl Styler {
         if is_root {
             units.rem = style.font_size;
         }
+        for (name, value) in &declared {
+            if name.starts_with("font-") && !matches!(name.as_str(), "font-size" | "font-family") {
+                apply(&mut style, name, value, &units);
+            }
+        }
+        [units.ex, units.ch] = if uses_font {
+            self.font_units(&style, lookup.measurer)
+        } else {
+            [style.font_size * 0.5; 2]
+        };
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "line-height") {
             apply(&mut style, "line-height", value, &units);
         }
@@ -8980,16 +9072,12 @@ impl Styler {
             apply(&mut style, "color", value, &units);
         }
         for (name, value) in &declared {
-            if !matches!(
-                name.as_str(),
-                "font-size"
-                    | "font-family"
-                    | "line-height"
-                    | "color"
-                    | "color-scheme"
-                    | "math-depth"
-                    | "zoom"
-            ) {
+            if !name.starts_with("font-")
+                && !matches!(
+                    name.as_str(),
+                    "line-height" | "color" | "color-scheme" | "math-depth" | "zoom"
+                )
+            {
                 if svg::is_longhand(name) {
                     apply(&mut style, name, value, &Units { zoom: 1.0, ..units });
                 } else {
@@ -9054,6 +9142,9 @@ impl Styler {
                 let Some(text) = style.vars.get(&name) else {
                     continue;
                 };
+                if !uses_font && uses_font_units(text) {
+                    [units.ex, units.ch] = self.font_units(&style, lookup.measurer);
+                }
                 let value = registered_value(&registration.syntax, text, &units, style.color)
                     .or_else(|| registration.initial.clone());
                 if value.as_ref() != Some(text) {

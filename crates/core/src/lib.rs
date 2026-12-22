@@ -1247,7 +1247,7 @@ impl Core {
         if old.scale != env.scale {
             self.drawings.clear();
             self.drawing_generation += 1;
-            self.layout.reset(false);
+            self.reset_fonts();
         }
         let resized = Env {
             width: old.width,
@@ -1330,8 +1330,14 @@ impl Core {
             return;
         }
         self.redraw_text();
-        self.layout.reset(false);
+        self.reset_fonts();
+        self.full_restyle |= self.styler.uses_font_units();
         self.dirty = true;
+    }
+
+    fn reset_fonts(&mut self) {
+        self.styler.forget_font_units();
+        self.layout.reset(false);
     }
 
     fn redraw_text(&mut self) {
@@ -2567,23 +2573,26 @@ impl Core {
                         let (base, important) =
                             self.styler
                                 .compute(&lookup, id, parent_style, &initial, &env, None);
-                        let units = values::Units {
-                            zoom: base.effective_zoom,
-                            medium: self.env.medium() * base.effective_zoom,
-                            em: base.font_size,
-                            rem: if is_root { base.font_size } else { rem },
-                            vw: viewport[0],
-                            vh: viewport[1],
-                            cqw: viewport[0],
-                            cqh: viewport[1],
-                            lh: style::line_unit(&base, self.measurer.as_ref()),
-                            rlh: if id == HTML {
-                                style::line_unit(&base, self.measurer.as_ref())
-                            } else {
-                                self.rlh
-                            },
-                        };
                         let styler = &self.styler;
+                        let units = |base: &ComputedStyle| {
+                            let measurer = self.measurer.as_ref();
+                            let lh = style::line_unit(base, measurer);
+                            let [ex, ch] = styler.font_units(base, measurer);
+                            values::Units {
+                                zoom: base.effective_zoom,
+                                medium: self.env.medium() * base.effective_zoom,
+                                em: base.font_size,
+                                rem: if is_root { base.font_size } else { rem },
+                                vw: viewport[0],
+                                vh: viewport[1],
+                                cqw: viewport[0],
+                                cqh: viewport[1],
+                                lh,
+                                rlh: if id == HTML { lh } else { self.rlh },
+                                ex,
+                                ch,
+                            }
+                        };
                         let previous = self.styles[id]
                             .as_deref()
                             .filter(|previous| previous.display != style::Display::None);
@@ -2611,7 +2620,7 @@ impl Core {
                             important,
                             starting.as_ref().or(previous),
                             parent_style,
-                            units,
+                            &units,
                             parent_hidden,
                             &keyframes,
                             &recompute,
@@ -6655,7 +6664,7 @@ impl Core {
         self.font_gates = gates;
         self.redraw_text();
         self.invalidate(HTML, RESTYLE_SUBTREE);
-        self.layout.reset(false);
+        self.reset_fonts();
         self.dirty = true;
         true
     }

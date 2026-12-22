@@ -570,6 +570,8 @@ pub struct Units {
     pub cqh: f32,
     pub lh: f32,
     pub rlh: f32,
+    pub ex: f32,
+    pub ch: f32,
 }
 
 impl Units {
@@ -585,6 +587,8 @@ impl Units {
             cqh: viewport[1],
             lh: font_size,
             rlh: font_size,
+            ex: font_size * 0.5,
+            ch: font_size * 0.5,
         }
     }
 }
@@ -702,8 +706,8 @@ fn unit_to_px(value: f32, unit: &str, units: &Units) -> Option<f32> {
         "em" => value * units.em,
         "lh" => value * units.lh,
         "rlh" => value * units.rlh,
-        "ex" => value * units.em * 0.5,
-        "ch" => value * units.em * 0.5,
+        "ex" => value * units.ex,
+        "ch" => value * units.ch,
         "vw" | "svw" | "lvw" | "dvw" => zoomed(value * units.vw / 100.0),
         "vh" | "svh" | "lvh" | "dvh" => zoomed(value * units.vh / 100.0),
         "vmin" => zoomed(value * units.vw.min(units.vh) / 100.0),

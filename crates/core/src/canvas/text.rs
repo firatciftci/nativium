@@ -154,6 +154,8 @@ pub fn parse_font(value: &str, base: f32) -> Option<FontSpec> {
         cqh: 0.0,
         lh: base,
         rlh: 16.0,
+        ex: base * 0.5,
+        ch: base * 0.5,
     };
     font.size = match size_word {
         "xx-small" => 9.0,

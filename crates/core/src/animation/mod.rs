@@ -1480,7 +1480,7 @@ impl Engine {
         important: Vec<String>,
         previous: Option<&ComputedStyle>,
         parent: &ComputedStyle,
-        units: Units,
+        units: &dyn Fn(&ComputedStyle) -> Units,
         parent_hidden: bool,
         keyframes: &dyn Fn(&str) -> Option<Keyframes>,
         recompute: &dyn Fn(&HashMap<String, String>) -> ComputedStyle,
@@ -1501,6 +1501,7 @@ impl Engine {
             self.bases.remove(&id);
             return base;
         }
+        let units = units(&base);
         let now = self.time();
         let before = previous
             .filter(|style| style.display != Display::None)
