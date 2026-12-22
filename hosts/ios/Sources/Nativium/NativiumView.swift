@@ -286,10 +286,10 @@ final class Answer<Value>: @unchecked Sendable {
 
   isolated deinit {
     BackgroundSync.pages -= 1
-    modules.reset()
-    transport.invalidate()
     engine?.close()
     engine = nil
+    modules.reset()
+    transport.invalidate()
   }
 
   private func makeEngine() -> SNEngine {
@@ -345,9 +345,9 @@ final class Answer<Value>: @unchecked Sendable {
     transport.cancelAll()
     sweep?.stop()
     sweep = nil
-    modules.reset()
     engine?.close()
     engine = nil
+    modules.reset()
     coreSide = CoreSide()
     coreSide.text.thread = SNEngine.javaScriptThread
     coreSide.text.want = { [weak self] face in DispatchQueue.main.async { self?.want(face) } }

@@ -111,7 +111,10 @@ export default function app(body: HTMLElement): () => void {
   const meterProps = (): ViewProps<Meter> => ({
     level: volume,
     label: "Level",
-    onpinged: ({ level }: { level: number }) => Math.round(level * 2),
+    onpinged: ({ level }: { level: number }) => {
+      if (late.length > 0) late.push(Lab.finish(page, LATE));
+      return Math.round(level * 2);
+    },
   });
   const slider = body.querySelector("native-volume");
   if (slider != null) {

@@ -25,5 +25,9 @@ class MeterView(context: Context, private val events: MeterEvents) :
 
   override fun ping(): Int = events.pinged(MeterPing(progress.toDouble())) ?: -1
 
+  override fun close() {
+    ping()
+  }
+
   override suspend fun currentWidth(): Double = width / resources.displayMetrics.density.toDouble()
 }

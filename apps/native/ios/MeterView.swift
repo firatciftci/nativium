@@ -23,6 +23,10 @@ final class MeterView: UIProgressView, MeterViewSpec {
     events.pinged(MeterPing(level: Double(progress * 100))) ?? -1
   }
 
+  func close() {
+    _ = ping()
+  }
+
   func currentWidth() async -> Double {
     Double(bounds.width)
   }
