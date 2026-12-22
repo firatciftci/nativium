@@ -40,6 +40,7 @@ pub mod parts;
 pub mod pin;
 pub mod ports;
 mod pseudo;
+mod reconcile;
 pub mod reference;
 pub mod resizer;
 pub mod script_fonts;
@@ -108,6 +109,7 @@ pub mod op {
     pub const ATTACH_FRAME: u32 = 26;
     pub const SET_ARIA_ELEMENTS: u32 = 27;
     pub const SET_ORIENTATION: u32 = 28;
+    pub const RECONCILE: u32 = 29;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -159,6 +161,40 @@ const STATE_ATTRIBUTES: &[&str] = &[
     "form",
 ];
 
+fn arity(code: u32) -> Option<usize> {
+    Some(match code {
+        op::CREATE_COMMENT
+        | op::CREATE_FRAGMENT
+        | op::REMOVE
+        | op::REMOVE_SHEET
+        | op::DESTROY
+        | op::SET_BASE_URL
+        | op::SET_TOP_LAYER
+        | op::SET_TITLE => 1,
+        op::CREATE_ELEMENT
+        | op::CREATE_TEXT
+        | op::SET_TEXT
+        | op::REMOVE_ATTR
+        | op::SET_STATE
+        | op::SET_LABEL
+        | op::ADD_SHEET
+        | op::ATTACH_SHADOW
+        | op::ATTACH_FRAME
+        | op::ASSIGN_SLOT
+        | op::SET_CUSTOM_STATES
+        | op::SET_DEFAULT_ARIA
+        | op::SET_ORIENTATION => 2,
+        op::INSERT
+        | op::SET_ATTR
+        | op::SET_NATURAL_SIZE
+        | op::ADD_SCOPED_SHEET
+        | op::CREATE_ELEMENT_NS => 3,
+        op::SET_ARIA_ELEMENTS => 3,
+        op::SET_INTRINSIC_SIZE => 4,
+        _ => return None,
+    })
+}
+
 fn stale(code: u32, id: NodeId) {
     if cfg!(debug_assertions) {
         eprintln!("nativium: skipped op {code} on unknown node {id}");
@@ -190,13 +226,33 @@ struct Synced {
     styles: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpError {
-    Truncated(usize),
-    Unknown(u32, usize),
+    Truncated,
+    Unknown,
     MissingString(u32),
-    MissingNode(u32, usize),
-    Hierarchy(usize),
+    MissingNode(u32),
+    Hierarchy,
+}
+
+impl std::fmt::Display for OpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Truncated => write!(f, "the batch ends inside it"),
+            Self::Unknown => write!(f, "the engine doesn't know it"),
+            Self::MissingString(index) => write!(f, "string {index} isn't in the batch"),
+            Self::MissingNode(id) => write!(f, "node {id} doesn't exist"),
+            Self::Hierarchy => write!(f, "the node can't go there"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejection {
+    pub code: u32,
+    pub args: Vec<u32>,
+    pub at: usize,
+    pub reason: OpError,
 }
 
 struct HtmlClip {
@@ -493,6 +549,9 @@ pub struct Core {
     fonts_invalid: bool,
     skipped_update: bool,
     dirty: bool,
+    unlinked: Vec<NodeId>,
+    rejected: Vec<Rejection>,
+    reconciled: usize,
     timelines_moved: bool,
     pins_scrolled: bool,
     pub(crate) trees_built: std::cell::Cell<u32>,
@@ -640,6 +699,9 @@ impl Core {
             deferred: Vec::new(),
             frame_envs: rustc_hash::FxHashMap::default(),
             base_url: None,
+            unlinked: Vec::new(),
+            rejected: Vec::new(),
+            reconciled: 0,
             title: String::new(),
             drawings: rustc_hash::FxHashMap::default(),
             html_clips: rustc_hash::FxHashMap::default(),
@@ -1746,480 +1808,501 @@ impl Core {
         device::set_env(&self.env);
     }
 
-    pub fn apply(&mut self, words: &[u32], strings: &[String]) -> Result<(), OpError> {
+    pub fn apply(&mut self, words: &[u32], strings: &[String]) -> Result<(), Vec<Rejection>> {
+        let mut rejected = Vec::new();
+        let mut reconcile =
+            (words.first() == Some(&op::RECONCILE)).then(|| self.start_reconcile(&words[1..]));
+        let mut at = usize::from(reconcile.is_some());
+        while at < words.len() {
+            let code = words[at];
+            let rest = &words[at + 1..];
+            let (args, result) = match arity(code) {
+                None => (rest, Err(OpError::Unknown)),
+                Some(arity) => match rest.get(..arity) {
+                    None => (rest, Err(OpError::Truncated)),
+                    Some(args)
+                        if reconcile
+                            .as_mut()
+                            .is_some_and(|state| self.is_current(state, code, args, strings)) =>
+                    {
+                        (args, Ok(()))
+                    }
+                    Some(args) => (args, self.apply_op(code, args, strings)),
+                },
+            };
+            if let Err(reason) = result {
+                rejected.push(Rejection {
+                    code,
+                    args: args.iter().take(4).copied().collect(),
+                    at,
+                    reason,
+                });
+                if matches!(reason, OpError::Unknown | OpError::Truncated) {
+                    break;
+                }
+            }
+            at += 1 + args.len();
+        }
+        if let Some(mut state) = reconcile {
+            self.finish_reconcile(&mut state, strings);
+            self.reconciled = state.changes;
+        }
+        for [slot, node] in self.reflow() {
+            rejected.push(Rejection {
+                code: op::ASSIGN_SLOT,
+                args: vec![slot, node],
+                at,
+                reason: OpError::Hierarchy,
+            });
+        }
+        self.relative_changed();
+        self.dirty = true;
+        if rejected.is_empty() {
+            return Ok(());
+        }
+        self.rejected.clone_from(&rejected);
+        Err(rejected)
+    }
+
+    fn apply_op(&mut self, code: u32, args: &[u32], strings: &[String]) -> Result<(), OpError> {
         let text = |index: u32| {
             strings
                 .get(index as usize)
                 .ok_or(OpError::MissingString(index))
         };
-        let mut at = 0;
-        while at < words.len() {
-            let code = words[at];
-            let arity = match code {
-                op::CREATE_COMMENT
-                | op::CREATE_FRAGMENT
-                | op::REMOVE
-                | op::REMOVE_SHEET
-                | op::DESTROY
-                | op::SET_BASE_URL
-                | op::SET_TOP_LAYER
-                | op::SET_TITLE => 1,
-                op::CREATE_ELEMENT
-                | op::CREATE_TEXT
-                | op::SET_TEXT
-                | op::REMOVE_ATTR
-                | op::SET_STATE
-                | op::SET_LABEL
-                | op::ADD_SHEET
-                | op::ATTACH_SHADOW
-                | op::ATTACH_FRAME
-                | op::ASSIGN_SLOT
-                | op::SET_CUSTOM_STATES
-                | op::SET_DEFAULT_ARIA
-                | op::SET_ORIENTATION => 2,
-                op::INSERT
-                | op::SET_ATTR
-                | op::SET_NATURAL_SIZE
-                | op::ADD_SCOPED_SHEET
-                | op::CREATE_ELEMENT_NS => 3,
-                op::SET_ARIA_ELEMENTS => 3,
-                op::SET_INTRINSIC_SIZE => 4,
-                _ => return Err(OpError::Unknown(code, at)),
-            };
-            let args = words
-                .get(at + 1..at + 1 + arity)
-                .ok_or(OpError::Truncated(at))?;
-            match code {
-                op::SET_TEXT
-                | op::SET_ATTR
-                | op::REMOVE_ATTR
-                | op::SET_STATE
-                | op::SET_NATURAL_SIZE
-                | op::SET_INTRINSIC_SIZE
-                | op::SET_ORIENTATION
-                | op::SET_CUSTOM_STATES
-                | op::SET_DEFAULT_ARIA
-                | op::SET_ARIA_ELEMENTS
-                | op::ASSIGN_SLOT
-                    if self.tree.get(args[0]).is_none() =>
-                {
-                    stale(code, args[0]);
-                }
-                op::DESTROY if self.tree.get(args[0]).is_none() => {}
-                op::CREATE_ELEMENT => self.tree.create(
+        match code {
+            op::SET_TEXT
+            | op::SET_ATTR
+            | op::REMOVE_ATTR
+            | op::SET_STATE
+            | op::SET_NATURAL_SIZE
+            | op::SET_INTRINSIC_SIZE
+            | op::SET_ORIENTATION
+            | op::SET_CUSTOM_STATES
+            | op::SET_DEFAULT_ARIA
+            | op::SET_ARIA_ELEMENTS
+            | op::SET_LABEL
+            | op::ASSIGN_SLOT
+                if self.tree.get(args[0]).is_none() =>
+            {
+                stale(code, args[0]);
+            }
+            op::DESTROY if self.tree.get(args[0]).is_none() => {}
+            op::CREATE_ELEMENT => self.tree.create(
+                args[0],
+                Kind::Element(Box::new(Element::new(text(args[1])?))),
+            ),
+            op::CREATE_ELEMENT_NS => {
+                let namespace = self.tree.namespace(text(args[2])?);
+                self.tree.create(
                     args[0],
-                    Kind::Element(Box::new(Element::new(text(args[1])?))),
-                ),
-                op::CREATE_ELEMENT_NS => {
-                    let namespace = self.tree.namespace(text(args[2])?);
-                    self.tree.create(
-                        args[0],
-                        Kind::Element(Box::new(Element::in_namespace(text(args[1])?, namespace))),
-                    );
-                }
-                op::CREATE_TEXT => self
-                    .tree
-                    .create(args[0], Kind::Text(text(args[1])?.clone())),
-                op::CREATE_COMMENT => self.tree.create(args[0], Kind::Comment),
-                op::CREATE_FRAGMENT => self.tree.create(args[0], Kind::Fragment),
-                op::INSERT => {
-                    let anchor = (args[2] != op::NONE).then_some(args[2]);
-                    for id in [Some(args[0]), Some(args[1]), anchor].into_iter().flatten() {
-                        if self.tree.get(id).is_none() {
-                            return Err(OpError::MissingNode(id, at));
-                        }
+                    Kind::Element(Box::new(Element::in_namespace(text(args[1])?, namespace))),
+                );
+            }
+            op::CREATE_TEXT => self
+                .tree
+                .create(args[0], Kind::Text(text(args[1])?.clone())),
+            op::CREATE_COMMENT => self.tree.create(args[0], Kind::Comment),
+            op::CREATE_FRAGMENT => self.tree.create(args[0], Kind::Fragment),
+            op::INSERT => {
+                let anchor = (args[2] != op::NONE).then_some(args[2]);
+                for id in [Some(args[0]), Some(args[1]), anchor].into_iter().flatten() {
+                    if self.tree.get(id).is_none() {
+                        return Err(OpError::MissingNode(id));
                     }
-                    let is_cycle = std::iter::successors(Some(args[0]), |&id| {
-                        self.tree
-                            .get(id)
-                            .and_then(|_| self.tree.composed_parent(id))
+                }
+                let slotted = self.tree.flat_child_above(args[1], args[0]);
+                if self.tree.is_composed_ancestor(args[1], args[0])
+                    || slotted.is_some_and(|id| self.tree.node(id).slot != Some(args[1]))
+                    || self.tree.is_shadow_root(args[1])
+                    || anchor.is_some_and(|anchor| {
+                        anchor == args[1] || self.tree.dom_parent(anchor) != Some(args[0])
                     })
-                    .any(|id| id == args[1]);
-                    if is_cycle
-                        || self.tree.is_shadow_root(args[1])
-                        || anchor.is_some_and(|anchor| {
-                            anchor == args[1] || self.tree.dom_parent(anchor) != Some(args[0])
-                        })
-                    {
-                        return Err(OpError::Hierarchy(at));
-                    }
-                    self.vector_changed(args[0]);
-                    self.vector_changed(args[1]);
-                    let moved: Vec<NodeId> = if self.tree.is_fragment(args[1]) {
-                        self.tree.dom_children(args[1]).collect()
-                    } else {
-                        vec![args[1]]
-                    };
-                    for &id in &moved {
-                        self.ids_changed |= self.has_ids(id);
-                        self.metas_changed |= self.has_metas(id);
-                        if let Some(parent) = self.tree.node(id).parent {
-                            self.position_changed(id);
-                            self.a11y.mark(&self.tree, parent, false);
-                        }
-                        if self
-                            .subtree(id)
-                            .iter()
-                            .any(|node| self.render_index.contains_key(node))
-                        {
-                            self.layout.restructure();
-                        }
-                    }
-                    self.focus_moved(&moved);
-                    self.tree.insert(args[0], args[1], anchor);
-                    let target = self.tree.flat_target(args[0]);
-                    if let Some(target) = target {
-                        self.layout.invalidate(&self.tree, target);
-                    }
-                    for &id in &moved {
-                        self.invalidate(id, RESTYLE_SUBTREE);
+                {
+                    return Err(OpError::Hierarchy);
+                }
+                if let Some(id) = slotted {
+                    self.flat_changed(args[1]);
+                    self.tree.leave_slot(id);
+                    self.unlinked.push(id);
+                }
+                self.vector_changed(args[0]);
+                self.vector_changed(args[1]);
+                let moved: Vec<NodeId> = if self.tree.is_fragment(args[1]) {
+                    self.tree.dom_children(args[1]).collect()
+                } else {
+                    vec![args[1]]
+                };
+                for &id in &moved {
+                    self.ids_changed |= self.has_ids(id);
+                    self.metas_changed |= self.has_metas(id);
+                    if let Some(parent) = self.tree.node(id).parent {
                         self.position_changed(id);
-                        self.a11y.mark(&self.tree, id, true);
-                        self.a11y.inserted(&self.tree, id);
-                    }
-                    self.focus_moved(&moved);
-                    self.children_changed(args[0]);
-                    if let Some(target) = target {
-                        self.a11y.siblings_changed(&self.tree, target);
-                    }
-                }
-                op::REMOVE if self.tree.get(args[0]).is_none() => {
-                    return Err(OpError::MissingNode(args[0], at));
-                }
-                op::REMOVE => {
-                    if self.animation.has_any() {
-                        let removed = self.subtree(args[0]);
-                        self.animation.detach(&removed);
-                    }
-                    self.vector_changed(args[0]);
-                    self.ids_changed |= self.has_ids(args[0]);
-                    self.metas_changed |= self.has_metas(args[0]);
-                    let parent = self.tree.node(args[0]).parent;
-                    let dom_parent = self.tree.dom_parent(args[0]);
-                    if let Some(parent) = parent {
-                        self.layout.invalidate(&self.tree, parent);
-                    }
-                    self.position_changed(args[0]);
-                    self.focus_moved(&[args[0]]);
-                    self.a11y.detach(&self.tree, args[0]);
-                    self.layout.forget(self.subtree(args[0]));
-                    self.tree.detach(args[0]);
-                    if let Some(dom_parent) = dom_parent {
-                        self.children_changed(dom_parent);
-                    }
-                    if let Some(parent) = parent {
-                        self.children_changed(parent);
-                        self.a11y.mark(&self.tree, parent, false);
-                        self.a11y.siblings_changed(&self.tree, parent);
-                    }
-                }
-                op::SET_TEXT => {
-                    if let Some(node) = self.tree.get_mut(args[0]) {
-                        node.kind = Kind::Text(text(args[1])?.clone());
-                    }
-                    self.a11y.mark(&self.tree, args[0], false);
-                    if let Some(parent) = self.tree.get(args[0]).and_then(|node| node.parent) {
-                        self.vector_changed(parent);
-                        self.invalidate(parent, RESTYLE_SELF);
-                        self.content_changed(parent);
-                        self.layout.invalidate(&self.tree, parent);
-                    }
-                }
-                op::SET_ATTR => {
-                    let (name, value) = (text(args[1])?, text(args[2])?);
-                    let resolved = self
-                        .base_url
-                        .as_ref()
-                        .filter(|_| name == "style")
-                        .and_then(|base| css::absolutize(value, base));
-                    let before = self.keys(args[0], name);
-                    if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.set_attr(name, resolved.as_deref().unwrap_or(value));
-                    }
-                    if name == SURFACE {
-                        self.surface_changed(args[0]);
-                    }
-                    self.ids_changed |= name == "id";
-                    self.attribute_changed(args[0], name, &before);
-                }
-                op::REMOVE_ATTR => {
-                    let name = text(args[1])?;
-                    let before = self.keys(args[0], name);
-                    if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.remove_attr(name);
-                    }
-                    if name == SURFACE {
-                        self.surface_changed(args[0]);
-                    }
-                    self.ids_changed |= name == "id";
-                    self.attribute_changed(args[0], name, &before);
-                }
-                op::SET_STATE => {
-                    let mut changed = u32::MAX;
-                    if let Some(element) = self.tree.element_mut(args[0]) {
-                        let owned = State::ACTIVE | State::TARGET | scroll_markers::TARGETS;
-                        let before = element.state.0;
-                        element.state = State((element.state.0 & owned) | (args[1] & !owned));
-                        changed = before ^ element.state.0;
-                        self.focused.retain(|&id| id != args[0]);
-                        if element.state.has(State::FOCUS) {
-                            self.focused.push(args[0]);
-                        }
-                    }
-                    if changed & State::CLICK_LISTENER != 0 {
-                        self.a11y.mark(&self.tree, args[0], true);
-                    }
-                    self.states_changed(args[0], changed);
-                    self.theme_changed(args[0]);
-                }
-                op::SET_NATURAL_SIZE => {
-                    let mut is_image = false;
-                    if let Some(element) = self.tree.element_mut(args[0]) {
-                        let was_broken = element.broken;
-                        element.broken = args[1] == u32::MAX && args[2] == u32::MAX;
-                        element.natural =
-                            (!element.broken && (args[1] > 0 || args[2] > 0)).then(|| {
-                                Box::new(tree::Natural {
-                                    size: (args[1] as f32, args[2] as f32),
-                                    intrinsic: None,
-                                    orientation: 0,
-                                })
-                            });
-                        is_image =
-                            was_broken || parts::Widget::of(element) == Some(parts::Widget::Image);
-                    }
-                    if is_image {
-                        self.invalidate(args[0], RESTYLE_SELF);
-                    }
-                    self.changes.attributes.push(args[0]);
-                    self.layout.invalidate(&self.tree, args[0]);
-                }
-                op::SET_ORIENTATION => {
-                    if let Some(natural) = self
-                        .tree
-                        .element_mut(args[0])
-                        .and_then(|element| element.natural.as_mut())
-                    {
-                        natural.orientation = u8::try_from(args[1]).unwrap_or(0);
-                    }
-                    self.changes.attributes.push(args[0]);
-                    self.layout.invalidate(&self.tree, args[0]);
-                }
-                op::SET_INTRINSIC_SIZE => {
-                    let length =
-                        |bits: u32| Some(f32::from_bits(bits)).filter(|value| *value >= 0.0);
-                    if let Some(natural) = self
-                        .tree
-                        .element_mut(args[0])
-                        .and_then(|element| element.natural.as_mut())
-                    {
-                        natural.intrinsic = Some(svg_image::Intrinsic {
-                            width: length(args[1]),
-                            height: length(args[2]),
-                            ratio: length(args[3]).filter(|ratio| *ratio > 0.0),
-                        });
-                    }
-                    self.changes.attributes.push(args[0]);
-                    self.layout.invalidate(&self.tree, args[0]);
-                }
-                op::SET_LABEL => {
-                    let label = text(args[1])?;
-                    if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.label = (!label.is_empty()).then(|| label.as_str().into());
-                    }
-                    self.invalidate(args[0], RESTYLE_SELF);
-                    self.a11y.mark(&self.tree, args[0], false);
-                    self.layout.invalidate(&self.tree, args[0]);
-                }
-                op::SET_BASE_URL => {
-                    self.base_url = url::Url::parse(text(args[0])?).ok();
-                    self.a11y.invalidate();
-                }
-                op::SET_TITLE => {
-                    text(args[0])?.clone_into(&mut self.title);
-                    self.a11y.mark(&self.tree, HTML, false);
-                }
-                op::ADD_SHEET => {
-                    let sheet = text(args[1])?;
-                    let resolved = self
-                        .base_url
-                        .as_ref()
-                        .and_then(|base| css::absolutize(sheet, base));
-                    self.styler
-                        .add_sheet(args[0], resolved.as_deref().unwrap_or(sheet));
-                    self.full_restyle = true;
-                    self.a11y.invalidate();
-                }
-                op::ADD_SCOPED_SHEET => {
-                    let sheet = text(args[1])?;
-                    let resolved = self
-                        .base_url
-                        .as_ref()
-                        .and_then(|base| css::absolutize(sheet, base));
-                    self.styler.add_scoped_sheet(
-                        args[0],
-                        resolved.as_deref().unwrap_or(sheet),
-                        (args[2] != op::NONE).then_some(args[2]),
-                    );
-                    self.full_restyle = true;
-                    self.a11y.invalidate();
-                }
-                op::ATTACH_SHADOW => {
-                    if self.tree.get(args[0]).is_none() {
-                        return Err(OpError::MissingNode(args[0], at));
-                    }
-                    self.tree.attach_shadow(args[0], args[1]);
-                }
-                op::ATTACH_FRAME => {
-                    if self.tree.get(args[0]).is_none() {
-                        return Err(OpError::MissingNode(args[0], at));
-                    }
-                    self.tree
-                        .attach_frame(args[0], (args[1] != op::NONE).then_some(args[1]));
-                }
-                op::ASSIGN_SLOT => {
-                    let nodes = self.slots.entry(args[0]).or_default();
-                    if args[1] != op::NONE {
-                        nodes.push(args[1]);
-                    }
-                }
-                op::SET_CUSTOM_STATES => {
-                    let states = text(args[1])?
-                        .split_ascii_whitespace()
-                        .map(str::to_owned)
-                        .collect();
-                    if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.states = states;
-                    }
-                    self.state_changed(args[0]);
-                }
-                op::SET_TOP_LAYER => {
-                    let mut top_layer: Vec<NodeId> = Vec::new();
-                    let mut anchors: Vec<(NodeId, Option<NodeId>)> = Vec::new();
-                    for token in text(args[0])?.split_ascii_whitespace() {
-                        let (id, anchor) = token.split_once(':').unwrap_or((token, ""));
-                        let Ok(id) = id.parse() else {
-                            continue;
-                        };
-                        top_layer.push(id);
-                        anchors.push((id, anchor.parse().ok()));
-                    }
-                    let mut changed: Vec<NodeId> = Vec::new();
-                    for id in self.layout.top_layer.clone() {
-                        if !top_layer.contains(&id) && self.layout.set_implicit_anchor(id, None) {
-                            changed.push(id);
-                        }
-                    }
-                    for (id, anchor) in anchors {
-                        if self.layout.set_implicit_anchor(id, anchor) {
-                            changed.push(id);
-                        }
-                    }
-                    for id in changed {
-                        self.layout.invalidate(&self.tree, id);
-                    }
-                    if top_layer != self.layout.top_layer {
-                        let moved: Vec<NodeId> = self
-                            .layout
-                            .top_layer
-                            .iter()
-                            .chain(&top_layer)
-                            .filter_map(|&id| self.tree.get(id).and_then(|node| node.parent))
-                            .chain([tree::HTML])
-                            .collect();
-                        self.layout.top_layer = top_layer;
-                        for id in moved {
-                            self.layout.invalidate(&self.tree, id);
-                        }
-                        self.a11y.mark(&self.tree, tree::HTML, true);
-                    }
-                }
-                op::SET_DEFAULT_ARIA => {
-                    let defaults: Vec<(String, String)> = text(args[1])?
-                        .lines()
-                        .filter_map(|line| line.split_once('='))
-                        .map(|(name, value)| (name.to_owned(), value.to_owned()))
-                        .collect();
-                    if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.aria_defaults = (!defaults.is_empty()).then(|| Box::new(defaults));
-                    }
-                    self.a11y.relink();
-                    self.a11y.mark(&self.tree, args[0], true);
-                }
-                op::SET_ARIA_ELEMENTS => {
-                    let lists: Vec<(String, Vec<NodeId>)> = text(args[2])?
-                        .lines()
-                        .filter_map(|line| line.split_once('='))
-                        .map(|(name, ids)| {
-                            let targets = ids
-                                .split_ascii_whitespace()
-                                .filter_map(|id| id.parse().ok())
-                                .collect();
-                            (name.to_owned(), targets)
-                        })
-                        .collect();
-                    if let Some(element) = self.tree.element_mut(args[0]) {
-                        let mut elements = element.aria_elements.take().unwrap_or_default();
-                        if args[1] == 0 {
-                            elements.explicit = lists;
-                        } else {
-                            elements.defaults = lists;
-                        }
-                        element.aria_elements = (!elements.explicit.is_empty()
-                            || !elements.defaults.is_empty())
-                        .then_some(elements);
-                    }
-                    self.a11y.relink();
-                    self.a11y.mark(&self.tree, args[0], true);
-                }
-                op::REMOVE_SHEET => {
-                    self.styler.remove_sheet(args[0]);
-                    self.full_restyle = true;
-                    self.a11y.invalidate();
-                }
-                _ => {
-                    self.scrolls = self.scrolls.wrapping_add(1);
-                    self.scroll.remove(&args[0]);
-                    if self.tree.get(args[0]).is_none() {
-                        return Err(OpError::MissingNode(args[0], at));
-                    }
-                    self.a11y.detach(&self.tree, args[0]);
-                    if let Some(parent) = self.tree.node(args[0]).parent {
-                        self.vector_changed(parent);
-                        self.layout.invalidate(&self.tree, parent);
-                        self.position_changed(args[0]);
-                        self.focus_moved(&[args[0]]);
-                        self.tree.detach(args[0]);
-                        self.children_changed(parent);
                         self.a11y.mark(&self.tree, parent, false);
                     }
-                    let subtree = self.subtree(args[0]);
-                    let animated = self.animation.has_any();
-                    for &id in &subtree {
-                        if animated {
-                            self.animation.forget(id);
-                        }
-                        if let Some(style) = self.styles.get_mut(id) {
-                            *style = None;
-                        }
+                    if self
+                        .subtree(id)
+                        .iter()
+                        .any(|node| self.render_index.contains_key(node))
+                    {
+                        self.layout.restructure();
                     }
-                    self.layout.forget(subtree);
-                    self.tree.destroy(args[0]);
-                    self.focused.retain(|&id| self.tree.get(id).is_some());
-                    self.snap_target = self.snap_target.filter(|&id| self.tree.get(id).is_some());
-                    self.active.retain(|&id| self.tree.get(id).is_some());
-                    if !self.layout.surfaces.is_empty() {
-                        let tree = &self.tree;
-                        self.layout.surfaces.retain(|&id| tree.get(id).is_some());
-                    }
+                }
+                self.focus_moved(&moved);
+                self.tree.insert(args[0], args[1], anchor);
+                let target = self.tree.flat_target(args[0]);
+                if let Some(target) = target {
+                    self.layout.invalidate(&self.tree, target);
+                }
+                for &id in &moved {
+                    self.invalidate(id, RESTYLE_SUBTREE);
+                    self.position_changed(id);
+                    self.a11y.mark(&self.tree, id, true);
+                    self.a11y.inserted(&self.tree, id);
+                }
+                self.focus_moved(&moved);
+                self.children_changed(args[0]);
+                if let Some(target) = target {
+                    self.a11y.siblings_changed(&self.tree, target);
                 }
             }
-            at += 1 + arity;
+            op::REMOVE if self.tree.get(args[0]).is_none() => {
+                return Err(OpError::MissingNode(args[0]));
+            }
+            op::REMOVE => self.remove(args[0]),
+            op::SET_TEXT => {
+                if let Some(node) = self.tree.get_mut(args[0]) {
+                    node.kind = Kind::Text(text(args[1])?.clone());
+                }
+                self.a11y.mark(&self.tree, args[0], false);
+                if let Some(parent) = self.tree.get(args[0]).and_then(|node| node.parent) {
+                    self.vector_changed(parent);
+                    self.invalidate(parent, RESTYLE_SELF);
+                    self.content_changed(parent);
+                    self.layout.invalidate(&self.tree, parent);
+                }
+            }
+            op::SET_ATTR => {
+                let (name, value) = (text(args[1])?, text(args[2])?);
+                let resolved = self
+                    .base_url
+                    .as_ref()
+                    .filter(|_| name == "style")
+                    .and_then(|base| css::absolutize(value, base));
+                let before = self.keys(args[0], name);
+                if let Some(element) = self.tree.element_mut(args[0]) {
+                    element.set_attr(name, resolved.as_deref().unwrap_or(value));
+                }
+                if name == SURFACE {
+                    self.surface_changed(args[0]);
+                }
+                self.ids_changed |= name == "id";
+                self.attribute_changed(args[0], name, &before);
+            }
+            op::REMOVE_ATTR => self.remove_attribute(args[0], text(args[1])?),
+            op::SET_STATE => {
+                let mut changed = u32::MAX;
+                if let Some(element) = self.tree.element_mut(args[0]) {
+                    let owned = reconcile::OWNED_STATES;
+                    let before = element.state.0;
+                    element.state = State((element.state.0 & owned) | (args[1] & !owned));
+                    changed = before ^ element.state.0;
+                    self.focused.retain(|&id| id != args[0]);
+                    if element.state.has(State::FOCUS) {
+                        self.focused.push(args[0]);
+                    }
+                }
+                if changed & State::CLICK_LISTENER != 0 {
+                    self.a11y.mark(&self.tree, args[0], true);
+                }
+                self.states_changed(args[0], changed);
+                self.theme_changed(args[0]);
+            }
+            op::SET_NATURAL_SIZE => {
+                let mut is_image = false;
+                if let Some(element) = self.tree.element_mut(args[0]) {
+                    let was_broken = element.broken;
+                    element.broken = args[1] == u32::MAX && args[2] == u32::MAX;
+                    element.natural =
+                        (!element.broken && (args[1] > 0 || args[2] > 0)).then(|| {
+                            Box::new(tree::Natural {
+                                size: (args[1] as f32, args[2] as f32),
+                                intrinsic: None,
+                                orientation: 0,
+                            })
+                        });
+                    is_image =
+                        was_broken || parts::Widget::of(element) == Some(parts::Widget::Image);
+                }
+                if is_image {
+                    self.invalidate(args[0], RESTYLE_SELF);
+                }
+                self.changes.attributes.push(args[0]);
+                self.layout.invalidate(&self.tree, args[0]);
+            }
+            op::SET_ORIENTATION => {
+                if let Some(natural) = self
+                    .tree
+                    .element_mut(args[0])
+                    .and_then(|element| element.natural.as_mut())
+                {
+                    natural.orientation = u8::try_from(args[1]).unwrap_or(0);
+                }
+                self.changes.attributes.push(args[0]);
+                self.layout.invalidate(&self.tree, args[0]);
+            }
+            op::SET_INTRINSIC_SIZE => {
+                let length = |bits: u32| Some(f32::from_bits(bits)).filter(|value| *value >= 0.0);
+                if let Some(natural) = self
+                    .tree
+                    .element_mut(args[0])
+                    .and_then(|element| element.natural.as_mut())
+                {
+                    natural.intrinsic = Some(svg_image::Intrinsic {
+                        width: length(args[1]),
+                        height: length(args[2]),
+                        ratio: length(args[3]).filter(|ratio| *ratio > 0.0),
+                    });
+                }
+                self.changes.attributes.push(args[0]);
+                self.layout.invalidate(&self.tree, args[0]);
+            }
+            op::SET_LABEL => {
+                let label = text(args[1])?;
+                if let Some(element) = self.tree.element_mut(args[0]) {
+                    element.label = (!label.is_empty()).then(|| label.as_str().into());
+                }
+                self.invalidate(args[0], RESTYLE_SELF);
+                self.a11y.mark(&self.tree, args[0], false);
+                self.layout.invalidate(&self.tree, args[0]);
+            }
+            op::SET_BASE_URL => {
+                self.base_url = url::Url::parse(text(args[0])?).ok();
+                self.a11y.invalidate();
+            }
+            op::SET_TITLE => {
+                text(args[0])?.clone_into(&mut self.title);
+                self.a11y.mark(&self.tree, HTML, false);
+            }
+            op::ADD_SHEET => {
+                let sheet = text(args[1])?;
+                let resolved = self
+                    .base_url
+                    .as_ref()
+                    .and_then(|base| css::absolutize(sheet, base));
+                self.styler
+                    .add_sheet(args[0], resolved.as_deref().unwrap_or(sheet));
+                self.full_restyle = true;
+                self.a11y.invalidate();
+            }
+            op::ADD_SCOPED_SHEET => {
+                let sheet = text(args[1])?;
+                let resolved = self
+                    .base_url
+                    .as_ref()
+                    .and_then(|base| css::absolutize(sheet, base));
+                self.styler.add_scoped_sheet(
+                    args[0],
+                    resolved.as_deref().unwrap_or(sheet),
+                    (args[2] != op::NONE).then_some(args[2]),
+                );
+                self.full_restyle = true;
+                self.a11y.invalidate();
+            }
+            op::ATTACH_SHADOW => {
+                if self.tree.get(args[0]).is_none() {
+                    return Err(OpError::MissingNode(args[0]));
+                }
+                self.tree.attach_shadow(args[0], args[1]);
+            }
+            op::ATTACH_FRAME => {
+                if self.tree.get(args[0]).is_none() {
+                    return Err(OpError::MissingNode(args[0]));
+                }
+                let root = (args[1] != op::NONE).then_some(args[1]);
+                if root.is_some_and(|root| self.tree.is_composed_ancestor(root, args[0])) {
+                    return Err(OpError::Hierarchy);
+                }
+                self.tree.attach_frame(args[0], root);
+            }
+            op::ASSIGN_SLOT => {
+                let nodes = self.slots.entry(args[0]).or_default();
+                if args[1] != op::NONE {
+                    nodes.push(args[1]);
+                }
+            }
+            op::SET_CUSTOM_STATES => {
+                let states = text(args[1])?
+                    .split_ascii_whitespace()
+                    .map(str::to_owned)
+                    .collect();
+                if let Some(element) = self.tree.element_mut(args[0]) {
+                    element.states = states;
+                }
+                self.state_changed(args[0]);
+            }
+            op::SET_TOP_LAYER => {
+                let mut top_layer: Vec<NodeId> = Vec::new();
+                let mut anchors: Vec<(NodeId, Option<NodeId>)> = Vec::new();
+                for token in text(args[0])?.split_ascii_whitespace() {
+                    let (id, anchor) = token.split_once(':').unwrap_or((token, ""));
+                    let Ok(id) = id.parse() else {
+                        continue;
+                    };
+                    top_layer.push(id);
+                    anchors.push((id, anchor.parse().ok()));
+                }
+                let mut changed: Vec<NodeId> = Vec::new();
+                for id in self.layout.top_layer.clone() {
+                    if !top_layer.contains(&id) && self.layout.set_implicit_anchor(id, None) {
+                        changed.push(id);
+                    }
+                }
+                for (id, anchor) in anchors {
+                    if self.layout.set_implicit_anchor(id, anchor) {
+                        changed.push(id);
+                    }
+                }
+                for id in changed {
+                    self.layout.invalidate(&self.tree, id);
+                }
+                if top_layer != self.layout.top_layer {
+                    let moved: Vec<NodeId> = self
+                        .layout
+                        .top_layer
+                        .iter()
+                        .chain(&top_layer)
+                        .filter_map(|&id| self.tree.get(id).and_then(|node| node.parent))
+                        .chain([tree::HTML])
+                        .collect();
+                    self.layout.top_layer = top_layer;
+                    for id in moved {
+                        self.layout.invalidate(&self.tree, id);
+                    }
+                    self.a11y.mark(&self.tree, tree::HTML, true);
+                }
+            }
+            op::SET_DEFAULT_ARIA => {
+                let defaults: Vec<(String, String)> = text(args[1])?
+                    .lines()
+                    .filter_map(|line| line.split_once('='))
+                    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                    .collect();
+                if let Some(element) = self.tree.element_mut(args[0]) {
+                    element.aria_defaults = (!defaults.is_empty()).then(|| Box::new(defaults));
+                }
+                self.a11y.relink();
+                self.a11y.mark(&self.tree, args[0], true);
+            }
+            op::SET_ARIA_ELEMENTS => {
+                let lists: Vec<(String, Vec<NodeId>)> = text(args[2])?
+                    .lines()
+                    .filter_map(|line| line.split_once('='))
+                    .map(|(name, ids)| {
+                        let targets = ids
+                            .split_ascii_whitespace()
+                            .filter_map(|id| id.parse().ok())
+                            .collect();
+                        (name.to_owned(), targets)
+                    })
+                    .collect();
+                if let Some(element) = self.tree.element_mut(args[0]) {
+                    let mut elements = element.aria_elements.take().unwrap_or_default();
+                    if args[1] == 0 {
+                        elements.explicit = lists;
+                    } else {
+                        elements.defaults = lists;
+                    }
+                    element.aria_elements = (!elements.explicit.is_empty()
+                        || !elements.defaults.is_empty())
+                    .then_some(elements);
+                }
+                self.a11y.relink();
+                self.a11y.mark(&self.tree, args[0], true);
+            }
+            op::REMOVE_SHEET => {
+                self.styler.remove_sheet(args[0]);
+                self.full_restyle = true;
+                self.a11y.invalidate();
+            }
+            op::DESTROY => self.destroy(args[0]),
+            _ => return Err(OpError::Unknown),
         }
-        self.reflow();
-        self.relative_changed();
-        self.dirty = true;
         Ok(())
+    }
+
+    fn destroy(&mut self, id: NodeId) {
+        self.scrolls = self.scrolls.wrapping_add(1);
+        self.scroll.remove(&id);
+        self.a11y.detach(&self.tree, id);
+        if let Some(parent) = self.tree.node(id).parent {
+            self.vector_changed(parent);
+            self.layout.invalidate(&self.tree, parent);
+            self.position_changed(id);
+            self.focus_moved(&[id]);
+            self.tree.detach(id);
+            self.children_changed(parent);
+            self.a11y.mark(&self.tree, parent, false);
+        }
+        let subtree = self.subtree(id);
+        let animated = self.animation.has_any();
+        for &node in &subtree {
+            if animated {
+                self.animation.forget(node);
+            }
+            if let Some(style) = self.styles.get_mut(node) {
+                *style = None;
+            }
+        }
+        self.layout.forget(subtree);
+        self.tree.destroy(id);
+        self.focused.retain(|&id| self.tree.get(id).is_some());
+        self.snap_target = self.snap_target.filter(|&id| self.tree.get(id).is_some());
+        self.active.retain(|&id| self.tree.get(id).is_some());
+        if !self.layout.surfaces.is_empty() {
+            let tree = &self.tree;
+            self.layout.surfaces.retain(|&id| tree.get(id).is_some());
+        }
+    }
+
+    fn remove(&mut self, id: NodeId) {
+        if self.animation.has_any() {
+            let removed = self.subtree(id);
+            self.animation.detach(&removed);
+        }
+        self.vector_changed(id);
+        self.ids_changed |= self.has_ids(id);
+        self.metas_changed |= self.has_metas(id);
+        let parent = self.tree.node(id).parent;
+        let dom_parent = self.tree.dom_parent(id);
+        if let Some(parent) = parent {
+            self.layout.invalidate(&self.tree, parent);
+        }
+        self.position_changed(id);
+        self.focus_moved(&[id]);
+        self.a11y.detach(&self.tree, id);
+        self.layout.forget(self.subtree(id));
+        self.tree.detach(id);
+        if let Some(dom_parent) = dom_parent {
+            self.children_changed(dom_parent);
+        }
+        if let Some(parent) = parent {
+            self.children_changed(parent);
+            self.a11y.mark(&self.tree, parent, false);
+            self.a11y.siblings_changed(&self.tree, parent);
+        }
+    }
+
+    fn remove_attribute(&mut self, id: NodeId, name: &str) {
+        let before = self.keys(id, name);
+        if let Some(element) = self.tree.element_mut(id) {
+            element.remove_attr(name);
+        }
+        if name == SURFACE {
+            self.surface_changed(id);
+        }
+        self.ids_changed |= name == "id";
+        self.attribute_changed(id, name, &before);
     }
 
     fn box_parent(&self, id: NodeId) -> Option<NodeId> {
@@ -2238,15 +2321,22 @@ impl Core {
         None
     }
 
-    fn reflow(&mut self) {
+    fn reflow(&mut self) -> Vec<[NodeId; 2]> {
+        let mut rejected = Vec::new();
         for (slot, mut nodes) in std::mem::take(&mut self.slots) {
             if self.tree.get(slot).is_none() {
                 continue;
             }
-            nodes.retain(|&node| self.tree.get(node).is_some());
+            nodes.retain(|&node| {
+                let is_cycle = self.tree.is_composed_ancestor(node, slot);
+                if is_cycle {
+                    rejected.push([slot, node]);
+                }
+                !is_cycle && self.tree.get(node).is_some()
+            });
             self.tree.assign(slot, nodes);
         }
-        let mut unlinked = Vec::new();
+        let mut unlinked = std::mem::take(&mut self.unlinked);
         for id in self.tree.take_reflow() {
             unlinked.extend(self.tree.children(id));
             let touched = self.tree.reflat(id);
@@ -2262,6 +2352,7 @@ impl Core {
                 unlinked.extend(self.tree.children(id));
             }
         }
+        rejected
     }
 
     fn flat_changed(&mut self, id: NodeId) {

@@ -897,6 +897,18 @@ impl Core {
                 }
                 json!(out)
             }
+            Some("rejected") => std::mem::take(&mut self.rejected)
+                .into_iter()
+                .map(|rejection| {
+                    json!({
+                        "code": rejection.code,
+                        "args": rejection.args,
+                        "at": rejection.at,
+                        "reason": rejection.reason.to_string(),
+                    })
+                })
+                .collect(),
+            Some("reconciled") => json!(self.reconciled),
             Some("client") => {
                 let id = number("id") as NodeId;
                 let size = self.client_box(id);

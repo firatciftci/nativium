@@ -244,6 +244,49 @@ describe.for(MOVES)("%s of a focused element", ([, move]) => {
   );
 });
 
+const DOCUMENT_HANDLERS = {
+  "removes the reference": "mark.remove()",
+  "moves the reference to another parent": "other.append(mark)",
+  "removes the node": "box.remove()",
+  "moves the node elsewhere": "d.append(box)",
+  "adds a root": "empty.append(make('u', 'root'))",
+  "does nothing": "",
+} as const;
+
+const DOCUMENT_MOVES: ReadonlyArray<readonly [string, string]> = [
+  ["appendChild", "empty.appendChild(box)"],
+  ["insertBefore", "empty.insertBefore(box, mark)"],
+  ["replaceChild", "empty.replaceChild(box, mark)"],
+  ["append", "empty.append(box)"],
+  ["append with another", "empty.append(new Comment('new'), box)"],
+  ["prepend", "empty.prepend(box)"],
+  ["replaceChildren", "empty.replaceChildren(box)"],
+  ["before", "mark.before(box)"],
+  ["replaceWith", "mark.replaceWith(box)"],
+];
+
+describe.for(DOCUMENT_MOVES)(
+  "%s of a focused element into a document",
+  ([, move]) => {
+    it.for(Object.entries(DOCUMENT_HANDLERS))(
+      "ends as in Chromium when its blur handler %s",
+      async ([, handler]) => {
+        await compare(`
+        const empty = document.implementation.createHTMLDocument("");
+        const mark = empty.createComment("mark");
+        empty.replaceChildren(mark, empty.createComment("last"));
+        onBlur(() => { ${handler}; });
+        try {
+          ${move};
+        } finally {
+          log.push(new XMLSerializer().serializeToString(empty), box.ownerDocument === empty);
+        }
+      `);
+      },
+    );
+  },
+);
+
 it.for(FRAMES)("moves %s as Chromium does", async ([, move]) => {
   await compare(`
     const frame = make("iframe", "frame");

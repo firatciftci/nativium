@@ -322,11 +322,9 @@ impl Core {
     }
 
     #[napi]
-    pub fn apply(&mut self, words: Uint32Array, strings: Vec<String>) -> napi::Result<()> {
+    pub fn apply(&mut self, words: Uint32Array, strings: Vec<String>) -> bool {
         self.inner.enter();
-        self.inner
-            .apply(&words, &strings)
-            .map_err(|error| napi::Error::from_reason(format!("{error:?}")))
+        self.inner.apply(&words, &strings).is_ok()
     }
 
     #[napi]

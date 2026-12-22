@@ -7285,6 +7285,14 @@ impl Styler {
         self.measured.take();
     }
 
+    pub fn author_sheets(&self) -> Vec<u32> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.origin == Origin::Author)
+            .map(|entry| entry.id)
+            .collect()
+    }
+
     fn remove_entry(&mut self, id: u32) {
         let before = self.entries.len();
         let had_fonts = self.entries.iter().any(|entry| {

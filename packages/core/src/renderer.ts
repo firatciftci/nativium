@@ -1,6 +1,7 @@
 import "./web/ui-events.ts";
 import type { DefaultTreeAdapterMap, html as parse5 } from "parse5";
 import { defaultTreeAdapter, parseFragment } from "parse5";
+import { isDevelopment } from "#dev/state";
 import type { NamedNodeMap } from "./dom/attributes.ts";
 import type { FontFaceSet } from "./dom/fonts.ts";
 import type {
@@ -159,6 +160,7 @@ import {
   MouseEvent,
   operations,
   PointerEvent,
+  report,
   resetActivation,
   scroll,
   setShadows,
@@ -215,7 +217,8 @@ const LEGACY_EVENTS = new Map<string, object | string>([
 ]);
 
 export type Backend = {
-  apply: (words: Uint32Array, strings: Array<string>) => void;
+  apply: (words: Uint32Array, strings: Array<string>) => boolean | void;
+  text?: (request: string) => string;
 };
 
 const OP = {
@@ -247,7 +250,25 @@ const OP = {
   attachFrame: 26,
   setAriaElements: 27,
   setOrientation: 28,
+  reconcile: 29,
 } as const;
+const OP_NAMES = new Map<number, string>(
+  Object.entries(OP).map(([name, code]) => [code, name]),
+);
+
+type Rejection = {
+  code: number;
+  args: Array<number>;
+  at: number;
+  reason: string;
+};
+
+export const rejections = {
+  report: (message: string): void => {
+    if (isDevelopment()) report(new Error(message));
+    else console.warn(message);
+  },
+};
 
 const NONE = 0xff_ff_ff_ff;
 const SIDES = ["top", "right", "bottom", "left"] as const;
@@ -687,6 +708,12 @@ class Bridge {
   private base: string | null = null;
   private isBaseSynced = false;
   private title: string | null = null;
+  private topLayer: string | null = null;
+  private readonly kept = new Map<
+    number,
+    Map<number, Array<number | string>>
+  >();
+  private restated: { leaves: Set<number>; upTo: number } | null = null;
   private nextId = 2;
   private nextSheet = 1;
   private readonly sheets = new Map<
@@ -699,6 +726,81 @@ class Bridge {
   private emitSheet(id: number, css: string, scope: number | undefined): void {
     if (scope == null) this.emit(OP.addSheet, id, this.string(css));
     else this.emit(OP.addScopedSheet, id, this.string(css), scope);
+  }
+
+  private emitKept(
+    code: number,
+    id: number,
+    args: Array<number | string>,
+  ): void {
+    this.emit(
+      code,
+      id,
+      ...args.map((arg) => (typeof arg === "string" ? this.string(arg) : arg)),
+    );
+  }
+
+  private take(): [words: Uint32Array, strings: Array<string>] {
+    const words = new Uint32Array(this.words.length);
+    words.set(this.words);
+    const { strings } = this;
+    this.words = [];
+    this.strings = [];
+    return [words, strings];
+  }
+
+  private recover(backend: Backend): void {
+    const rejected = rejectedBy(backend);
+    const failure = this.rebuild(backend);
+    const message = rejectionText(rejected, failure);
+    queueMicrotask(() => {
+      rejections.report(message);
+    });
+  }
+
+  private rebuild(backend: Backend): string | null {
+    const { isScheduled } = this;
+    this.isScheduled = true;
+    let failure: string | null = null;
+    try {
+      const leaves = this.restate();
+      const upTo = this.nextId;
+      const isApplied = backend.apply(...this.take()) !== false;
+      this.restated = { leaves, upTo };
+      if (isApplied) return null;
+      failure = describeRejections(rejectedBy(backend));
+    } catch (error) {
+      failure = String(error);
+    } finally {
+      this.isScheduled = isScheduled;
+    }
+    this.take();
+    backend.apply(new Uint32Array(0), []);
+    return failure;
+  }
+
+  private restate(): Set<number> {
+    this.emit(OP.reconcile);
+    if (this.base != null) this.emit(OP.setBaseURL, this.string(this.base));
+    if (this.title != null) this.emit(OP.setTitle, this.string(this.title));
+    const leaves = restateNodes(this.elements);
+    for (const [id, ops] of this.kept)
+      if (this.elements.get(id) != null)
+        for (const [key, args] of ops) this.emitKept(Math.abs(key), id, args);
+    for (const [id, { css, scope }] of this.sheets)
+      this.emitSheet(id, css, scope);
+    if (this.topLayer != null)
+      this.emit(OP.setTopLayer, this.string(this.topLayer));
+    return leaves;
+  }
+
+  isGone(id: number): boolean {
+    const { restated } = this;
+    return restated != null && id < restated.upTo && !restated.leaves.has(id);
+  }
+
+  didRestore(id: number): void {
+    this.restated?.leaves.add(id);
   }
 
   id(): number {
@@ -717,6 +819,26 @@ class Bridge {
   emit(...op: Array<number>): void {
     for (const word of op) this.words.push(word);
     this.schedule();
+  }
+
+  keep(code: number, id: number, ...args: Array<number | string>): void {
+    const ops = this.kept.get(id) ?? new Map<number, Array<number | string>>();
+    this.kept.set(id, ops);
+    if (code === OP.setNaturalSize) {
+      ops.delete(OP.setOrientation);
+      ops.delete(OP.setIntrinsicSize);
+    }
+    ops.set(code === OP.setAriaElements && args[0] === 1 ? -code : code, args);
+    this.emitKept(code, id, args);
+  }
+
+  setTopLayer(entries: string): void {
+    this.topLayer = entries;
+    this.emit(OP.setTopLayer, this.string(entries));
+  }
+
+  plant(words: Array<number>): void {
+    this.emit(...words);
   }
 
   unsettle(): void {
@@ -739,6 +861,8 @@ class Bridge {
     this.base = null;
     this.isBaseSynced = false;
     this.title = null;
+    this.topLayer = null;
+    this.restated = null;
     this.syncBase();
     for (const [id, { css, scope }] of this.sheets)
       this.emitSheet(id, css, scope);
@@ -764,6 +888,8 @@ class Bridge {
   }
 
   collected(id: number): void {
+    this.kept.delete(id);
+    this.restated?.leaves.delete(id);
     this.emit(OP.destroy, id);
   }
 
@@ -796,13 +922,10 @@ class Bridge {
     }
     if (this.backend == null) return;
     if (this.words.length > 0) {
-      const words = new Uint32Array(this.words.length);
-      words.set(this.words);
-      const { strings } = this;
-      this.words = [];
-      this.strings = [];
+      const [words, strings] = this.take();
       const start = performance.now();
-      this.backend.apply(words, strings);
+      if (this.backend.apply(words, strings) === false)
+        this.recover(this.backend);
       const flushed = {
         words: words.length,
         strings: strings.length,
@@ -826,7 +949,38 @@ export function onLayout(listener: () => void): () => void {
   return () => layoutListeners.delete(listener);
 }
 
+function rejectedBy(backend: Backend): Array<Rejection> {
+  const text = backend.text?.('{"op":"rejected"}');
+  return text == null ? [] : (JSON.parse(text) as Array<Rejection>);
+}
+
+function describeRejections(rejected: Array<Rejection>): string {
+  const lines = rejected.slice(0, 5).map(({ code, args, at, reason }) => {
+    const [id] = args;
+    const tag = id == null ? undefined : slots(elementById(id))?.tag;
+    const name = OP_NAMES.get(code) ?? `op ${code}`;
+    return `${name}(${args.join(", ")})${tag == null ? "" : ` on <${tag}>`} at word ${at}: ${reason}`;
+  });
+  if (rejected.length > 5) lines.push(`and ${rejected.length - 5} more`);
+  return lines.join("; ");
+}
+
+function rejectionText(
+  rejected: Array<Rejection>,
+  failure: string | null,
+): string {
+  const outcome =
+    failure == null
+      ? "The screen was rebuilt from the document"
+      : `The screen may not match the document, because rebuilding it failed: ${failure}`;
+  return `Nativium's engine rejected ${rejected.length} of the document's changes: ${describeRejections(rejected)}. ${outcome}.`;
+}
+
 const bridge = new Bridge();
+
+export function plantOps(...words: Array<number>): void {
+  bridge.plant(words);
+}
 const lifetimes = new FinalizationRegistry<number>((id) => {
   bridge.collected(id);
 });
@@ -880,7 +1034,7 @@ export function setNaturalSize(
   width: number,
   height: number,
 ): void {
-  bridge.emit(OP.setNaturalSize, id, Math.ceil(width), Math.ceil(height));
+  bridge.keep(OP.setNaturalSize, id, Math.ceil(width), Math.ceil(height));
 }
 
 export function onFlush(listener: FlushListener): () => void {
@@ -984,11 +1138,7 @@ export function setDefaultAria(
   const lines = [...defaults].map(
     ([name, value]) => `${name}=${value.replaceAll("\n", " ")}`,
   );
-  bridge.emit(
-    OP.setDefaultAria,
-    slots(element).nodeId,
-    bridge.string(lines.join("\n")),
-  );
+  bridge.keep(OP.setDefaultAria, slots(element).nodeId, lines.join("\n"));
 }
 
 export function setAriaElements(
@@ -1004,11 +1154,11 @@ export function setAriaElements(
     );
     lines.push(`${name}=${ids.join(" ")}`);
   }
-  bridge.emit(
+  bridge.keep(
     OP.setAriaElements,
     slots(element).nodeId,
     isDefault ? 1 : 0,
-    bridge.string(lines.join("\n")),
+    lines.join("\n"),
   );
 }
 
@@ -1016,11 +1166,7 @@ export function setCustomStates(
   element: SNElement,
   states: Iterable<string>,
 ): void {
-  bridge.emit(
-    OP.setCustomStates,
-    slots(element).nodeId,
-    bridge.string([...states].join(" ")),
-  );
+  bridge.keep(OP.setCustomStates, slots(element).nodeId, [...states].join(" "));
 }
 
 function setFocusState(element: SNElement, flags: number): void {
@@ -1500,6 +1646,12 @@ export function attachFrame(host: SNElement, owner: SNDocument | null): void {
   frameRoots.set(owner, root);
   hostedFrames.set(host, owner);
   frameHosts.set(owner, host);
+  emitFrame(host, owner);
+}
+
+function emitFrame(host: SNElement, owner: SNDocument): void {
+  const root = frameRoots.get(owner);
+  if (root == null) return;
   bridge.emit(OP.attachFrame, slots(host).nodeId, root);
   for (const child of documentNodes(owner))
     if (child instanceof SNElement)
@@ -2268,8 +2420,7 @@ function setFiles(element: SNElement, list: FileList | null): void {
   slots(element).fileList = list;
   markValidity();
   const next = fileLabel(list);
-  if (next !== label)
-    bridge.emit(OP.setLabel, slots(element).nodeId, bridge.string(next));
+  if (next !== label) bridge.keep(OP.setLabel, slots(element).nodeId, next);
 }
 
 function adjacentPlace(
@@ -4231,6 +4382,13 @@ function slotAssignments(
   return next;
 }
 
+function emitAssigned(slot: SNElement): void {
+  const { nodeId, slotNodes } = slots(slot);
+  bridge.emit(OP.assignSlot, nodeId, NONE);
+  for (const node of slotNodes)
+    bridge.emit(OP.assignSlot, nodeId, slots(node).nodeId);
+}
+
 function assignSlots(root: SNShadowRoot): void {
   const found = [...descendants(root)].filter((element) => isSlot(element));
   const next = slotAssignments(root, found);
@@ -4246,9 +4404,7 @@ function assignSlots(root: SNShadowRoot): void {
       if (slots(node).assignedTo === slot) slots(node).assignedTo = null;
     for (const node of nodes) slots(node).assignedTo = slot;
     slots(slot).slotNodes = nodes;
-    bridge.emit(OP.assignSlot, slots(slot).nodeId, NONE);
-    for (const node of nodes)
-      bridge.emit(OP.assignSlot, slots(slot).nodeId, slots(node).nodeId);
+    emitAssigned(slot);
     slotting.signals.add(slot);
     scheduleSlots();
   }
@@ -5460,21 +5616,26 @@ export function createElement(
   return element;
 }
 
+function emitCreation(element: SNElement, name: string): void {
+  const { nodeId, namespaceURI } = slots(element);
+  if (namespaceURI === HTML_NAMESPACE)
+    bridge.emit(OP.createElement, nodeId, bridge.string(name));
+  else
+    bridge.emit(
+      OP.createElementNS,
+      nodeId,
+      bridge.string(name),
+      bridge.string(namespaceURI ?? ""),
+    );
+}
+
 export function createBareElement(
   name: string,
   namespace: string | null = HTML_NAMESPACE,
 ): SNElement {
   const element = bridge.register(newElement(bridge.id(), name, namespace));
   watched.get(name)?.add(element);
-  if (namespace === HTML_NAMESPACE)
-    bridge.emit(OP.createElement, slots(element).nodeId, bridge.string(name));
-  else
-    bridge.emit(
-      OP.createElementNS,
-      slots(element).nodeId,
-      bridge.string(name),
-      bridge.string(namespace ?? ""),
-    );
+  emitCreation(element, name);
   if (VALIDATED_TAGS.has(name)) {
     validated.add(element);
     markValidity();
@@ -6029,19 +6190,9 @@ function documentItems(items: Array<SNNode>): Array<SNDocumentChild> {
   return nodes;
 }
 
-function placeInDocument(
-  owner: SNDocument,
-  node: SNDocumentChild,
-  reference: SNDocumentChild | null,
-): void {
+function leaveAnyParent(node: SNDocumentChild): void {
   if (slots(node).parent == null) unlinkDocumentChild(node);
   else removeNode(linked(node));
-  if (reference != null && documentParents.get(reference) !== owner)
-    throw notReference(insertion.context);
-  adoptInto(node, owner);
-  linkDocumentChild(owner, node, reference);
-  rangesInserted(node, owner);
-  if (node instanceof SNElement) styleChanged(node);
 }
 
 function linkIntoDocument(
@@ -6056,11 +6207,18 @@ function linkIntoDocument(
     reference = slots(reference).next;
   const previous =
     reference == null ? slots(owner).last : slots(reference).prev;
-  if (old != null) {
-    if (reference === old) reference = slots(old).next;
-    unlinkDocumentChild(old);
+  if (old != null && reference === old) reference = slots(old).next;
+  for (const node of nodes) leaveAnyParent(node);
+  if (old != null) leaveAnyParent(old);
+  if (reference != null && documentParents.get(reference) !== owner)
+    throw notReference(insertion.context);
+  checkDocumentInsert(owner, nodes, reference, null, insertion.context);
+  for (const node of nodes) {
+    adoptInto(node, owner);
+    linkDocumentChild(owner, node, reference);
+    rangesInserted(node, owner);
+    if (node instanceof SNElement) styleChanged(node);
   }
-  for (const node of nodes) placeInDocument(owner, node, reference);
   queueChildList(
     owner,
     nodes,
@@ -7626,6 +7784,119 @@ function emitAttribute(
     );
 }
 
+function restateAttribute(
+  element: SNElement,
+  name: string,
+  text: string,
+): void {
+  bridge.emit(
+    OP.setAttribute,
+    slots(element).nodeId,
+    bridge.string(name),
+    bridge.string(text),
+  );
+}
+
+function sentText(element: SNElement, name: string, text: string): string {
+  if (name === "style") return appliedStyle(element);
+  return name === "src" && blockedImages.has(element) ? "data:," : text;
+}
+
+function restateElement(element: SNElement): void {
+  const state = slots(element);
+  emitCreation(element, state.tag);
+  for (const [name, text] of state.attributes.entries())
+    if (!isLiveState(element, name))
+      restateAttribute(element, name, sentText(element, name, text));
+  const { isValueDirty, dirtyValue, attributes } = state;
+  if (
+    isValueDirty &&
+    hasLiveValue(element) &&
+    (dirtyValue !== "" || attributes.has("value"))
+  )
+    restateAttribute(element, "value", dirtyValue);
+  if (state.tag === "input" && state.checkedness)
+    restateAttribute(element, "checked", "");
+  emitState(element);
+}
+
+function restateLeaf(leaf: SNCharacterData): void {
+  const { nodeId, kind, characters } = slots(leaf);
+  if (kind === "text" || kind === "cdata")
+    bridge.emit(OP.createText, nodeId, bridge.string(characters));
+  else bridge.emit(OP.createComment, nodeId);
+}
+
+function restateLeaves(parent: SNNode, leaves: Set<number>): void {
+  for (const child of nodesOf(parent)) {
+    if (child instanceof SNElement) continue;
+    restateLeaf(child);
+    leaves.add(slots(child).nodeId);
+  }
+}
+
+function restoreGone(node: SNNode): void {
+  const { nodeId } = slots(node);
+  if (!bridge.isGone(nodeId)) return;
+  if (node instanceof SNCharacterData) {
+    bridge.didRestore(nodeId);
+    restateLeaf(node);
+  }
+  if (!(node instanceof SNFragment) || node instanceof SNShadowRoot) return;
+  bridge.didRestore(nodeId);
+  bridge.emit(OP.createFragment, nodeId);
+  for (const child of nodesOf(node)) restoreGone(child);
+  restateChildren(node);
+}
+
+function restateChildren(parent: SNNode): void {
+  let next = NONE;
+  for (const child of [...nodesOf(parent)].toReversed()) {
+    bridge.emit(OP.insert, slots(parent).nodeId, slots(child).nodeId, next);
+    next = slots(child).nodeId;
+  }
+}
+
+function fragmentsAround(element: SNElement): Array<SNFragment> {
+  const { parent, templateFragment } = slots(element);
+  const fragments: Array<SNFragment> = [];
+  if (parent instanceof SNFragment && !(parent instanceof SNShadowRoot))
+    fragments.push(parent);
+  if (templateFragment != null) fragments.push(templateFragment);
+  return fragments;
+}
+
+function restateNodes(elements: Iterable<SNElement>): Set<number> {
+  const leaves = new Set<number>();
+  const parents = new Set<SNNode>();
+  const fragments = new Set<SNFragment>();
+  const frames = new Map<SNElement, SNDocument>();
+  for (const element of elements) {
+    restateElement(element);
+    parents.add(element);
+    const { nodeId, shadow } = slots(element);
+    if (shadow != null) {
+      bridge.emit(OP.attachShadow, nodeId, slots(shadow).nodeId);
+      parents.add(shadow);
+    }
+    for (const fragment of fragmentsAround(element)) fragments.add(fragment);
+    const owner = hostedFrames.get(element);
+    if (owner != null) frames.set(element, owner);
+  }
+  for (const fragment of fragments) {
+    bridge.emit(OP.createFragment, slots(fragment).nodeId);
+    leaves.add(slots(fragment).nodeId);
+    parents.add(fragment);
+  }
+  for (const [host, owner] of frames) emitFrame(host, owner);
+  for (const parent of parents) restateLeaves(parent, leaves);
+  for (const parent of parents) {
+    restateChildren(parent);
+    if (isSlot(parent)) emitAssigned(parent);
+  }
+  return leaves;
+}
+
 function hasLiveValue(element: SNElement): boolean {
   return (
     slots(element).tag === "textarea" ||
@@ -8031,6 +8302,8 @@ function placeNode(
     removing(node, previous);
   }
   if (foreign.isPresent) adoptInto(node, ownerOf(parent));
+  restoreGone(parent);
+  restoreGone(node);
   attach(parent, node, anchor);
   if (previous != null) optionsRemoved(previous, node);
   optionsInserted(node);
@@ -8231,6 +8504,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   const wasConnected = hooks != null && isConnectedAnywhere(node);
   detach(node);
   if (parent != null) optionsRemoved(parent, node);
+  restoreGone(node);
   bridge.emit(OP.remove, slots(node).nodeId);
   markValidityAround(node, parent);
   sheetTextChanged(parent);
@@ -8781,7 +9055,7 @@ flushStarting.add(() => {
     );
     if (pickerLabels.get(element) === label) continue;
     pickerLabels.set(element, label);
-    bridge.emit(OP.setLabel, slots(element).nodeId, bridge.string(label));
+    bridge.keep(OP.setLabel, slots(element).nodeId, label);
   }
 });
 
@@ -9670,17 +9944,14 @@ export function setTopLayer(
     emitState(element);
   }
   dialogs.layer = next;
-  bridge.emit(
-    OP.setTopLayer,
-    bridge.string(
-      entries
-        .map(({ element, anchor }) =>
-          anchor == null
-            ? String(slots(element).nodeId)
-            : `${slots(element).nodeId}:${slots(anchor).nodeId}`,
-        )
-        .join(" "),
-    ),
+  bridge.setTopLayer(
+    entries
+      .map(({ element, anchor }) =>
+        anchor == null
+          ? String(slots(element).nodeId)
+          : `${slots(element).nodeId}:${slots(anchor).nodeId}`,
+      )
+      .join(" "),
   );
 }
 
@@ -12326,11 +12597,11 @@ export function hostLoaded(
   const element = bridge.element(id);
   if (element == null) return;
   if (!isImageSource(element)) {
-    bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
+    bridge.keep(OP.setNaturalSize, id, Math.round(width), Math.round(height));
     const url = /^url\("(.*)"\)$/.exec(computedOf(element, "content"))?.[1];
     if (url != null) {
       if (orientation > 1 && isReadable(url, element))
-        bridge.emit(OP.setOrientation, id, orientation);
+        bridge.keep(OP.setOrientation, id, orientation);
       imageLoaded(element, id, resolveURL(url, element), width, height, "css");
     }
     return;
@@ -12342,13 +12613,13 @@ export function hostLoaded(
   const record = imageLoads.get(element);
   imageLoads.delete(element);
   if (record != null) finishImage(record);
-  bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
+  bridge.keep(OP.setNaturalSize, id, Math.round(width), Math.round(height));
   if (orientation > 1 && isReadable(slots(element).sourceURL, element))
-    bridge.emit(OP.setOrientation, id, orientation);
+    bridge.keep(OP.setOrientation, id, orientation);
   imageLoaded(element, id, slots(element).sourceURL, width, height);
   if (intrinsic != null) {
     const floats = Float32Array.from(intrinsic);
-    bridge.emit(
+    bridge.keep(
       OP.setIntrinsicSize,
       id,
       ...new Uint32Array(floats.buffer, floats.byteOffset, floats.length),
@@ -12361,14 +12632,14 @@ export function hostFailed(id: number): void {
   const element = bridge.element(id);
   if (element == null) return;
   if (!isImageSource(element)) {
-    bridge.emit(OP.setNaturalSize, id, NONE, NONE);
+    bridge.keep(OP.setNaturalSize, id, NONE, NONE);
     return;
   }
   slots(element).imageWidth = 0;
   slots(element).imageHeight = 0;
   slots(element).isImageComplete = true;
   slots(element).sourceURL = sourceOf(element);
-  bridge.emit(OP.setNaturalSize, id, NONE, NONE);
+  bridge.keep(OP.setNaturalSize, id, NONE, NONE);
   fire(element, "error");
 }
 

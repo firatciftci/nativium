@@ -21,6 +21,10 @@ export type DevState = {
 
 type DevGlobal = typeof globalThis & { __nativium_dev?: DevState };
 
+export function isDevelopment(): boolean {
+  return (globalThis as DevGlobal).__nativium_dev != null;
+}
+
 export function devState(): DevState {
   const state = (globalThis as DevGlobal).__nativium_dev;
   if (state == null) throw new Error("the dev client is not running");

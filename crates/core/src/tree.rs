@@ -1142,6 +1142,21 @@ impl Tree {
         node.dom.parent.or(node.host)
     }
 
+    pub fn is_composed_ancestor(&self, ancestor: NodeId, id: NodeId) -> bool {
+        std::iter::successors(self.get(id).map(|_| id), |&id| self.composed_parent(id))
+            .any(|id| id == ancestor)
+    }
+
+    pub fn flat_child_above(&self, ancestor: NodeId, id: NodeId) -> Option<NodeId> {
+        std::iter::successors(Some(id), |&id| self.node(id).parent)
+            .find(|&id| self.node(id).parent == Some(ancestor))
+    }
+
+    pub fn leave_slot(&mut self, id: NodeId) {
+        self.unassign(id);
+        self.unlink_flat(id);
+    }
+
     pub fn language(&self, id: NodeId) -> Option<&str> {
         let mut current = Some(id);
         while let Some(id) = current {

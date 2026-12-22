@@ -1197,7 +1197,7 @@ struct Host {
     return env;
   }
 
-  void apply(jsi::Runtime& rt, const jsi::Object& words, const jsi::Array& list) {
+  bool apply(jsi::Runtime& rt, const jsi::Object& words, const jsi::Array& list) {
     size_t length = static_cast<size_t>(words.getProperty(rt, "length").asNumber());
     size_t offset = static_cast<size_t>(words.getProperty(rt, "byteOffset").asNumber());
     jsi::ArrayBuffer buffer = words.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
@@ -1209,11 +1209,10 @@ struct Host {
     std::vector<SnStr> slices;
     slices.reserve(count);
     for (const auto& text : strings) slices.push_back({reinterpret_cast<const uint8_t*>(text.data()), text.size()});
-    if (!sn_core_apply(core, data, length, slices.data(), slices.size())) {
-      __android_log_print(ANDROID_LOG_ERROR, TAG, "sn_core_apply rejected an op buffer");
-    }
+    if (!sn_core_apply(core, data, length, slices.data(), slices.size())) return false;
     sync(true);
     wake();
+    return true;
   }
 
   void wake() {
@@ -2066,8 +2065,7 @@ struct Host {
 
     jsi::Object bridge(rt);
     bridge.setProperty(rt, "apply", hostFunction("apply", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count >= 2) apply(rt, args[0].asObject(rt), args[1].asObject(rt).asArray(rt));
-      return jsi::Value::undefined();
+      return jsi::Value(count < 2 || apply(rt, args[0].asObject(rt), args[1].asObject(rt).asArray(rt)));
     }));
     bridge.setProperty(rt, "platform", jsi::String::createFromAscii(rt, "android"));
     bridge.setProperty(rt, "name", jsi::String::createFromUtf8(rt, name));

@@ -38,7 +38,7 @@ export type SvgCommand = {
 export type SvgDrawing = { key: string; commands: Array<SvgCommand> };
 
 export type NativeCore = {
-  apply: (words: Uint32Array, strings: Array<string>) => void;
+  apply: (words: Uint32Array, strings: Array<string>) => boolean;
   setViewport: (
     viewport: HostEnv & { width: number; height: number; profile?: Profile },
   ) => void;

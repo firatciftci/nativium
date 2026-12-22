@@ -111,6 +111,7 @@ import {
   nativeHost,
   nodesOf,
   nodeTree,
+  rejections,
   shouldInsertKey,
   slots,
   SNElement,
@@ -518,6 +519,9 @@ class Headless {
   ) {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
     this.viewport = viewport ?? PHONE;
+    rejections.report = (message) => {
+      throw new Error(message);
+    };
     this.images = images ?? dataImage;
     this.cssImages = cssImages;
     this.core.setViewport({ ...this.viewport, profile });

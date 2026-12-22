@@ -387,11 +387,12 @@ export class HeadlessHost {
       },
       viewport: () => [this.env.width, this.env.height],
       apply: (words, strings) => {
-        core.apply(words, strings);
+        if (!core.apply(words, strings)) return false;
         loadImages(host);
         loadCssImages();
         this.wake(run, core, host);
         step();
+        return true;
       },
       natives: natives.specs,
       permissions: new HeadlessPermissions(),

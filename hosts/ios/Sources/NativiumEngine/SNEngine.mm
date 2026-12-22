@@ -833,7 +833,7 @@ static void applied(SNEngine *engine) {
   if (sn_core_animating(engine->_core)) [engine wake];
 }
 
-static void apply(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &wordsValue, const jsi::Value &stringsValue) {
+static bool apply(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &wordsValue, const jsi::Value &stringsValue) {
   jsi::Object words = wordsValue.asObject(rt);
   auto length = static_cast<size_t>(words.getProperty(rt, "length").asNumber());
   auto offset = static_cast<size_t>(words.getProperty(rt, "byteOffset").asNumber());
@@ -849,9 +849,9 @@ static void apply(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &wordsVal
   slices.reserve(count);
   for (const auto &string : strings) slices.push_back({reinterpret_cast<const uint8_t *>(string.data()), string.size()});
 
-  if (!sn_core_apply(engine->_core, data, length, slices.data(), slices.size()))
-    report(OS_LOG_TYPE_ERROR, "sn_core_apply rejected the op buffer");
+  if (!sn_core_apply(engine->_core, data, length, slices.data(), slices.size())) return false;
   applied(engine);
+  return true;
 }
 
 static jsi::Value animations(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &request) {
@@ -1210,8 +1210,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return jsi::Value(jsString(rt, [SNIntlData dataForKind:string(rt, args[0]) locale:string(rt, args[1]) request:string(rt, args[2])]));
   }));
   method(host, "apply", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    apply(engine, rt, args[0], args[1]);
-    return jsi::Value::undefined();
+    return jsi::Value(apply(engine, rt, args[0], args[1]));
   });
   method(host, "layout", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     return layout(engine, rt);
