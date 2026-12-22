@@ -339,7 +339,10 @@ public class NativiumView @JvmOverloads public constructor(
     host.receive(text)
   }
 
+  internal fun leave(next: () -> Unit) = host.leave(next)
+
   public fun destroy() {
+    if (isDestroyed) return
     isDestroyed = true
     Choreographer.getInstance().removeFrameCallback(frameCallback)
     removeCallbacks(dueWake)
@@ -351,9 +354,10 @@ public class NativiumView @JvmOverloads public constructor(
     longPresses.clear()
     nativeViews.clear()
     presenters.clear()
-    host.destroy()
-    for (store in stores) store.flush()
-    LivePages.closed(context)
+    host.close {
+      for (store in stores) store.flush()
+      LivePages.closed(context)
+    }
   }
 
   private fun prepare() {
@@ -718,6 +722,7 @@ public class NativiumView @JvmOverloads public constructor(
     sources: Array<String?>,
     cancels: IntArray,
   ) {
+    if (isDestroyed) return
     transitions.damage(frame, count, removed.size)
     applying = true
     try {
@@ -1317,7 +1322,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   private fun postFrame() {
-    if (framePosted) return
+    if (framePosted || isDestroyed) return
     framePosted = true
     Choreographer.getInstance().postFrameCallback(frameCallback)
   }

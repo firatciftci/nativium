@@ -451,6 +451,152 @@ function navigates(selector: string, code: string, expected: string): Step {
   return { name: `follow ${selector}`, check: hasFollowed };
 }
 
+type Dialog = "alert" | "confirm" | "prompt";
+
+function asks(kind: Dialog, before: string): string {
+  return `globalThis.hasAsked = true; localStorage.removeItem("answer"); setTimeout(() => { ${before} const asked = performance.now(); const answer = ${kind}("Leave?", "typed"); document.body.append(String(answer)); localStorage.setItem("answer", String(answer) + (performance.now() - asked > 1000 ? "" : " at once")); }), 1`;
+}
+
+const ANSWER =
+  '(globalThis.hasAsked === true ? "same page" : "next page") + ", " + localStorage.getItem("answer")';
+
+function leavesDuring(kind: Dialog, expected: string): Step {
+  const hasLeft = async (target: Target): Promise<boolean> => {
+    await target.read(asks(kind, 'location.href = "/";'));
+    await delay(2000);
+    await target.act(["answer", "accept"]);
+    return isShowing(target, ANSWER, `next page, ${expected}`);
+  };
+  return { name: `answer ${kind}() after a navigation`, check: hasLeft };
+}
+
+function deviceShell(...args: Array<string>): string {
+  return run(adb, ["-s", serial ?? "", "shell", ...args]);
+}
+
+function activity(): string {
+  return (
+    /ResumedActivity[:=] ?ActivityRecord\{\S+ \S+ (\S+)/.exec(
+      deviceShell("dumpsys", "activity", "activities"),
+    )?.[1] ?? ""
+  );
+}
+
+function survives(
+  name: string,
+  isPassing: (target: Target, id: string) => Promise<boolean>,
+): Step {
+  const hasSurvived = async (target: Target): Promise<boolean> => {
+    const [id = ""] = activity().split("/", 1);
+    const before = deviceShell("pidof", id);
+    if (!(await isPassing(target, id))) return false;
+    if (deviceShell("pidof", id) === before) return true;
+    say("  the app's process restarted");
+    return false;
+  };
+  return { name, check: hasSurvived };
+}
+
+function openLink(origin: string, link: string): void {
+  deviceShell(
+    "am",
+    "start",
+    "-n",
+    activity(),
+    "-a",
+    "android.intent.action.VIEW",
+    "-d",
+    `'${origin}${link}'`,
+    "--es",
+    "nativiumServer",
+    `'${withToken(`${origin}${link}`)}'`,
+  );
+}
+
+function opensDuring(kind: Dialog, expected: string): Step {
+  return survives(`open a link during ${kind}()`, async (target) => {
+    const origin = await target.read("location.origin");
+    await target.read(asks(kind, ""));
+    await delay(2000);
+    openLink(origin, "/");
+    return isShowing(target, ANSWER, `next page, ${expected}`);
+  });
+}
+
+const opensOverNavigation = survives(
+  "open a link before the page navigates and asks again",
+  async (target) => {
+    const origin = await target.read("location.origin");
+    await target.read(
+      'setTimeout(() => { alert("Saved"); location.href = "/?to=page"; alert("Bye"); }), 1',
+    );
+    await delay(2000);
+    openLink(origin, "/?to=link");
+    await delay(2000);
+    await target.act(["answer", "accept"]);
+    return isShowing(target, "location.search", "?to=link");
+  },
+);
+
+function setLanguage(id: string, ...language: Array<string>): void {
+  deviceShell("cmd", "locale", "set-app-locales", id, ...language);
+}
+
+const recreatesDuringConfirm = survives(
+  "recreate the activity during confirm() over an open sheet",
+  async (target, id) => {
+    await target.read('document.querySelector("#snaps").show(), 1');
+    await delay(1000);
+    await target.read(asks("confirm", ""));
+    await delay(2000);
+    setLanguage(id, "--locales", "fr-FR");
+    const hasClosed = await isShowing(target, ANSWER, "next page, false");
+    setLanguage(id);
+    await delay(2000);
+    return hasClosed && isShowing(target, ANSWER, "next page, false");
+  },
+);
+
+const HELD_FILE = `${ANSWER} + ", " + document.documentElement.dataset.heldFile`;
+
+async function hasAnsweredAtStart({ run: ask }: Target): Promise<boolean> {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    await delay(5000);
+    const reply = (await ask?.(["answer", "accept"])) ?? "";
+    if (reply.includes("answered")) return true;
+  }
+  say("  the page asked nothing at its start");
+  return false;
+}
+
+const reopensFile = survives(
+  "recreate the activity during confirm() while a worker holds a file",
+  async (target, id) => {
+    await target.read(
+      'localStorage.setItem("held-file", "yes"), localStorage.removeItem("answer"), setTimeout(() => location.reload(), 1), 1',
+    );
+    if (!(await hasAnsweredAtStart(target))) return false;
+    const isHeld = await isShowing(target, HELD_FILE, "next page, null, open");
+    await target.read(asks("confirm", ""));
+    await delay(2000);
+    setLanguage(id, "--locales", "fr-FR");
+    if (!(await hasAnsweredAtStart(target))) return false;
+    const isReopened = await isShowing(
+      target,
+      HELD_FILE,
+      "next page, false, open",
+    );
+    await target.read('localStorage.removeItem("held-file"), 1');
+    setLanguage(id);
+    await delay(2000);
+    return (
+      (await isShowing(target, HELD_FILE, "next page, false, undefined")) &&
+      isHeld &&
+      isReopened
+    );
+  },
+);
+
 function counter(title: string): App {
   return {
     folder: `frameworks/${title.toLowerCase()}`,
@@ -639,6 +785,19 @@ const APPS: Record<string, App> = {
             ),
             settles,
             { name: "the sheet's backdrop shades the page", check: isShaded },
+          ]
+        : []),
+      ...(platform === "android"
+        ? [
+            leavesDuring("alert", "undefined"),
+            leavesDuring("confirm", "true"),
+            leavesDuring("prompt", "typed"),
+            opensDuring("alert", "undefined"),
+            opensDuring("confirm", "false"),
+            opensDuring("prompt", "null"),
+            opensOverNavigation,
+            recreatesDuringConfirm,
+            reopensFile,
           ]
         : []),
     ]),

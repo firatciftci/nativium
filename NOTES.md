@@ -23,6 +23,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A database whose rows were read but can't be parsed doesn't open, and `databases()` leaves it out if the bad row is the schema. `deleteDatabase()` still deletes it, so its name can be used again, and reports an `oldVersion` of 0, as Chromium does for a database it couldn't open and had to create again. Chromium deletes a corrupted database when it opens it. We don't, because the records may still be readable.
 - `deleteDatabase()` succeeds only once the store has deleted the records. If that write fails, the request reports `UnknownError` and the database stays usable.
 
+### 2026-12-22: On Android, a page outlives its own running JavaScript
+
+- `alert()`, `confirm()`, and `prompt()` run a nested `Looper.loop()` under the page's JavaScript. A navigation used to run inside that loop, destroy the page, and return into its freed runtime when the dialog closed. Now `nativeDestroy` refuses while the page's JavaScript is on the stack, and the host frees the runtime once the script has finished.
+- Only the runtime waits. Everything tied to the activity or shared by the process (native modules, native views, sheets, workers and the files they hold open, the audio session, the media notification, and the launch listener) is released at once in `destroy()`, because Android closes the activity's windows right after `onDestroy()`, and a recreated activity starts its new page in the same message. From then on, the rest of the old script can still write `localStorage` and `sessionStorage`, but its native module calls fail, which includes IndexedDB and OPFS, and its frames aren't drawn. A worker started by another worker releases its files slightly later, once its parent's thread stops.
+- A navigation that the page started before the dialog (`location.href = "/b"; alert("x")`) waits until the user has answered and the script has finished, as in Chromium, where the renderer can't commit the next page while it waits for the answer.
+- A link that opens the app while a dialog is open closes the dialog at once. `alert()` returns `undefined`, `confirm()` returns `false`, and `prompt()` returns `null`, the script runs on, and then the link's page loads. Chrome does the same: `TabModalDialogManager::DidStartNavigation` closes the dialog with those values. A second dialog from the same script opens as usual and holds the navigation back until it's answered, as in Chromium.
+- When a link and the page's own navigation both wait, the link wins, whichever came first. Chromium's `Navigator::ShouldIgnoreIncomingRendererRequest` drops a page's navigation while one from outside the page is under way. Its one exception, a page navigation that follows a recent tap, isn't implemented here.
+- When the activity is destroyed, its dialog closes the same way, returning those same values, and further dialogs from that page return at once without showing.
+- Dialogs of two activities in one process nest on the one UI thread, so the outer page's script continues only after the inner dialog closes.
+
 ### 2026-12-22: Every connection to the dev hub needs the project's token
 
 - The hub took any WebSocket. While `nativium dev` ran, a web page, or with `--lan` any device on the network, could run code in the app under development and read its storage.

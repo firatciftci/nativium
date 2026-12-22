@@ -67,7 +67,12 @@ public open class NativiumActivity : ComponentActivity() {
       return
     }
     windowState.queue(launch)
-    load(launch.url)
+    follow(launch.url)
+  }
+
+  private fun follow(url: String) {
+    val page = prerenders.active
+    if (page == null) load(url) else page.leave { load(url) }
   }
 
   private fun launchOf(intent: Intent): PendingLaunch? =

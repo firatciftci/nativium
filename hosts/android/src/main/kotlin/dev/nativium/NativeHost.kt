@@ -113,7 +113,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   }
 
   override fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
-    if (handle == 0L) null else nativeEmitSpec(handle, id, data, target)
+    if (handle == 0L || isClosing) null else nativeEmitSpec(handle, id, data, target)
 
   override fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeInvokeSpec(handle, id, data)
 
@@ -353,15 +353,28 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   override fun completed(id: Int, error: String?) { if (handle != 0L) nativeCompleted(handle, id, error) }
 
-  fun destroy() {
+  fun close(freed: () -> Unit) {
+    isClosing = true
+    onFreed = freed
     view.context.applicationContext.unregisterComponentCallbacks(pressure)
+    nativeClose(handle)
     modules.reset()
+    openDialog?.first?.dismiss()
+    free()
+  }
+
+  private fun free() {
+    if (openDialog != null || handle == 0L) return
+    synchronized(inspector) {
+      if (nativeDestroy(handle)) handle = 0
+    }
+    if (handle != 0L) {
+      handler.post(::free)
+      return
+    }
     for (runnable in timers.values) handler.removeCallbacks(runnable)
     timers.clear()
-    synchronized(inspector) {
-      nativeDestroy(handle)
-      handle = 0
-    }
+    onFreed()
   }
 
   fun inspect(text: String): Boolean {
@@ -511,7 +524,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   fun reload(url: String?) {
     if (url != null && !view.navigate(url)) return
     val reload = view.onReload ?: return
-    handler.post(reload)
+    handler.post {
+      navigation = reload
+      if (openDialog == null) proceed()
+    }
   }
 
   fun prerender(url: String) {
@@ -551,10 +567,15 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   }
 
   private var openDialog: Pair<AlertDialog, EditText?>? = null
+  private var isClosing = false
+  private var onFreed: () -> Unit = {}
+  private var link: (() -> Unit)? = null
+  private var navigation: (() -> Unit)? = null
 
   fun dialog(kind: Int, message: String, value: String, title: String): String? {
+    if (isClosing) return null
     var answer: String? = null
-    var isLooping = false
+    val loop = DialogLoop(handler)
     val field = if (kind == 2) EditText(view.context).apply {
       setText(value)
       setSingleLine()
@@ -563,9 +584,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     val builder = AlertDialog.Builder(view.context)
       .setMessage(message)
       .setPositiveButton(android.R.string.ok) { _, _ -> answer = field?.text?.toString() ?: "" }
-      .setOnDismissListener {
-        handler.post { if (isLooping) throw DialogExit() }
-      }
+      .setOnDismissListener { loop.exit() }
     if (title.isNotEmpty()) builder.setTitle(title)
     if (kind != 0) builder.setNegativeButton(android.R.string.cancel, null)
     if (field != null) builder.setView(field)
@@ -577,18 +596,29 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
         shown.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
       }
     } catch (_: WindowManager.BadTokenException) {
-      handler.post { if (handle != 0L) nativeResumeDialog(handle) }
-      return null
     }
-    isLooping = true
-    try {
-      Looper.loop()
-    } catch (_: DialogExit) {
-    }
-    isLooping = false
+    if (openDialog != null) loop.run()
     openDialog = null
-    handler.post { if (handle != 0L) nativeResumeDialog(handle) }
+    handler.post(::resumeAfterDialog)
     return answer
+  }
+
+  private fun resumeAfterDialog() {
+    if (openDialog != null) return
+    proceed()
+    if (isClosing) free() else nativeResumeDialog(handle)
+  }
+
+  private fun proceed() {
+    val next = link ?: navigation
+    link = null
+    navigation = null
+    if (!isClosing) next?.invoke()
+  }
+
+  fun leave(next: () -> Unit) {
+    link = next
+    openDialog?.first?.dismiss() ?: proceed()
   }
 
   fun setHistory(step: Int, action: Int) {
@@ -634,7 +664,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun requestFrame() = view.requestFrame()
 
-  fun playTracks(data: DoubleArray) = view.tracks.update(data)
+  fun playTracks(data: DoubleArray) { if (!isClosing) view.tracks.update(data) }
 
   fun wakeAt(delay: Long) = view.wakeAt(delay)
 
@@ -811,7 +841,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   )
   private external fun nativeReceived(handle: Long, id: Int, chunk: ByteArray)
   private external fun nativeCompleted(handle: Long, id: Int, error: String?)
-  private external fun nativeDestroy(handle: Long)
+  private external fun nativeClose(handle: Long)
+  private external fun nativeDestroy(handle: Long): Boolean
 
   private external fun nativeIsInspectable(): Boolean
 
@@ -837,3 +868,30 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 }
 
 private class DialogExit : RuntimeException()
+
+private class DialogLoop(private val handler: Handler) {
+  private var isDone = false
+
+  fun run() {
+    running.addLast(this)
+    try {
+      Looper.loop()
+    } catch (_: DialogExit) {
+    }
+    running.removeLast()
+    running.lastOrNull()?.wake()
+  }
+
+  fun exit() {
+    isDone = true
+    wake()
+  }
+
+  private fun wake() {
+    handler.post { if (running.lastOrNull()?.isDone == true) throw DialogExit() }
+  }
+
+  private companion object {
+    val running = ArrayDeque<DialogLoop>()
+  }
+}

@@ -513,6 +513,8 @@ class NativeLink {
     owner_ = nullptr;
   }
 
+  void close() { closed_ = true; }
+
   jobject owner() const { return owner_; }
 
   void scratch(jsi::Runtime& rt, JNIEnv* e, uint8_t* data, size_t size) {
@@ -525,7 +527,7 @@ class NativeLink {
   }
 
   void observe(jsi::Runtime& rt, JNIEnv* e, size_t id, bool active, double object) {
-    if (id >= slots_.size()) return;
+    if (closed_ || id >= slots_.size()) return;
     e->CallVoidMethod(slots_[id].module, observe_, static_cast<jint>(slots_[id].local), active ? JNI_TRUE : JNI_FALSE,
                       static_cast<jdouble>(object));
     if (e->ExceptionCheck()) raise(rt, e);
@@ -580,7 +582,7 @@ class NativeLink {
     std::u16string nameText = args[0].asString(rt).utf16(rt);
     jstring name = javaString(e, nameText);
     jstring hash = javaString(e, args[1].asString(rt).utf16(rt));
-    jint base = e->CallIntMethod(owner_, bind_, name, hash);
+    jint base = closed_ ? -1 : e->CallIntMethod(owner_, bind_, name, hash);
     e->DeleteLocalRef(hash);
     if (e->ExceptionCheck()) {
       e->DeleteLocalRef(name);
@@ -630,7 +632,7 @@ class NativeLink {
 
   jsi::Value call(jsi::Runtime& rt, JNIEnv* e, const jsi::Value* args, size_t count) {
     auto id = static_cast<size_t>(args[0].asNumber());
-    if (id >= slots_.size() || slots_[id].method == nullptr)
+    if (closed_ || id >= slots_.size() || slots_[id].method == nullptr)
       throw jsi::JSError(rt, nativium::detail::callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotFoundError"),
                                         jsi::String::createFromUtf8(rt, "no native slot " + std::to_string(id))));
     const Slot& slot = slots_[id];
@@ -761,6 +763,7 @@ class NativeLink {
   jmethodID errorName_;
   jmethodID errorMessage_;
   jmethodID control_;
+  bool closed_ = false;
   std::vector<Slot> slots_;
   std::vector<jobject> modules_;
   uint8_t* scratchData_ = nullptr;
@@ -4024,8 +4027,15 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeResumeDialog(JNIEnv*, 
   from(handle)->resumeAfterDialog();
 }
 
-JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, jobject, jlong handle) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeClose(JNIEnv*, jobject, jlong handle) {
   Host* host = from(handle);
+  host->link->close();
+  host->workers->terminateAll();
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, jobject, jlong handle) {
+  Host* host = from(handle);
+  if (host->depth > 0 || host->taskDepth > 0) return JNI_FALSE;
   host->workers->terminateAll();
   sn_ports_detach(host->ports);
   host->units->close();
@@ -4052,6 +4062,7 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, j
   env->DeleteGlobalRef(host->measured);
   env->DeleteGlobalRef(host->viewSize);
   delete host;
+  return JNI_TRUE;
 }
 
 JNIEXPORT jobjectArray JNICALL Java_dev_nativium_BlobsKt_blobRead(JNIEnv* env, jclass, jstring url) {
