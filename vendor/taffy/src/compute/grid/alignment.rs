@@ -4,6 +4,7 @@ use super::types::GridTrack;
 use crate::compute::common::alignment::{
     apply_alignment_fallback, child_first_baseline, compute_alignment_offset, resolve_self_alignment_safety,
 };
+use crate::compute::ratio::derived_height_is_minimum;
 use crate::geometry::{InBothAbsAxis, Line, Point, Rect, Size};
 use crate::style::{
     AlignContent, AlignItems, AlignItemsKeyword, AlignSelf, AvailableSpace, CoreStyle, GridItemStyle, Overflow,
@@ -174,6 +175,7 @@ pub(super) fn align_and_position_item(
     let contain = style.contain();
     let scrollbar_width = style.scrollbar_width();
     let aspect_ratio = style.aspect_ratio();
+    let ratio_floors_height = aspect_ratio.is_some() && derived_height_is_minimum(&style);
     let is_replaced = style.is_replaced();
     // Fall back to the container's justify-items/align-items if unset (`None`), and then resolve
     // writing-mode-relative self-start/self-end keywords against the item's own direction.
@@ -386,6 +388,26 @@ pub(super) fn align_and_position_item(
     // Reapply aspect ratio after stretch and absolute position width adjustments
     let Size { width, height } = Size { width, height: inherent_size.height }.maybe_apply_aspect_ratio(aspect_ratio);
 
+    // A height derived from the aspect ratio is a minimum, so an item with taller content takes its content's height
+    let has_taller_content = !position.is_out_of_flow()
+        && ratio_floors_height
+        && !size_style.height.is_sizing_keyword()
+        && size_style.height.maybe_resolve(containing_block_size.height, |val, basis| tree.calc(val, basis)).is_none()
+        && width.is_some()
+        && height.is_some_and(|height| {
+            let content_height = measure_maybe_subgridded(
+                tree,
+                node,
+                subgrid_ctx,
+                Size { width: width.maybe_clamp(min_size.width, max_size.width), height: None },
+                containing_block_size.map(Option::Some),
+                grid_area_minus_item_margins_size.map(AvailableSpace::Definite),
+                RequestedAxis::Vertical,
+            )
+            .height;
+            content_height > height
+        });
+
     // A height measured from the item's contents is not definite, so percentages within the item
     // must not resolve against it.
     let mut height_is_definite = true;
@@ -441,6 +463,7 @@ pub(super) fn align_and_position_item(
 
     // Clamp size by min and max width/height
     let Size { width, height } = Size { width, height }.maybe_clamp(min_size, max_size);
+    let height = if has_taller_content { None } else { height };
 
     // Layout node
     let size = if position.is_out_of_flow() && (width.is_none() || height.is_none()) {

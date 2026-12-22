@@ -1,0 +1,61 @@
+<div class="grid">
+  <i><b></b></i><i></i><i></i>
+</div>
+<div class="grid wide">
+  <i>a</i><i><b></b></i><i></i>
+</div>
+<div class="grid fixed">
+  <i><b></b></i><i></i>
+</div>
+<div class="grid start">
+  <i><b></b></i><i></i><i></i>
+</div>
+<div class="grid shrink">
+  <i><b></b></i><i></i><i></i>
+</div>
+<div class="grid clip">
+  <i><b></b></i><i></i><i></i>
+</div>
+<div class="grid">
+  <i></i><i></i><i></i><i><b></b></i>
+</div>
+<div class="grid">
+  <u></u><i></i><i></i>
+</div>
+<div class="grid">
+  <i>a</i><i></i><i></i>
+</div>
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    width: 300px;
+  }
+  .grid i {
+    aspect-ratio: 1;
+  }
+  .grid b {
+    display: block;
+    height: 144px;
+  }
+  .wide i {
+    aspect-ratio: 2;
+  }
+  .fixed {
+    grid-template-columns: 80px 1fr;
+  }
+  .start i {
+    align-self: start;
+  }
+  .shrink i {
+    min-width: 0;
+  }
+  .clip i {
+    overflow: hidden;
+  }
+  u {
+    height: 120px;
+  }
+</style>

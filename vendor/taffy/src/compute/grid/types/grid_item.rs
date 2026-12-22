@@ -2,6 +2,7 @@
 use super::GridTrack;
 use crate::compute::common::sizing_keyword::{SizingKeywordResolution, resolve_sizing_keyword};
 use crate::compute::grid::{OriginZeroLine, SubgridContext};
+use crate::compute::ratio::derived_height_is_minimum;
 use crate::geometry::AbstractAxis;
 use crate::geometry::{InBothAbsAxis, Line, Point, Rect, Size};
 use crate::style::CalcHandle;
@@ -57,6 +58,8 @@ pub(in super::super) struct GridItem {
     pub max_size: Size<LengthPercentageAuto>,
     /// The item's aspect_ratio style
     pub aspect_ratio: Option<f32>,
+    /// Whether a height derived from the item's aspect ratio is a minimum, so that content can make the item taller
+    pub ratio_floors_height: bool,
     /// The item's padding style
     pub padding: Rect<LengthPercentage>,
     /// The item's border style
@@ -163,6 +166,7 @@ impl GridItem {
             min_size: style.min_size(),
             max_size: style.max_size(),
             aspect_ratio: style.aspect_ratio(),
+            ratio_floors_height: style.aspect_ratio().is_some() && derived_height_is_minimum(&style),
             padding: style.padding(),
             border: style.border(),
             margin: style.margin(),
@@ -401,6 +405,23 @@ impl GridItem {
         let known_dimensions = self.known_dimensions(tree, grid_area_size);
         self.known_dimensions_cache = Some(KnownDimensionsCacheEntry { grid_area_size, known_dimensions });
         known_dimensions
+    }
+
+    /// When the item's height is derived from its width through its aspect ratio and content can make the item taller,
+    /// clears the height so that the content is measured, and returns it as the floor of the item's height.
+    fn take_height_floor(
+        &self,
+        axis: AbstractAxis,
+        tree: &impl LayoutPartialTree,
+        grid_area_size: Size<Option<f32>>,
+        known_dimensions: &mut Size<Option<f32>>,
+    ) -> Option<f32> {
+        let is_derived = axis == AbstractAxis::Block
+            && self.ratio_floors_height
+            && known_dimensions.width.is_some()
+            && !self.size.height.is_sizing_keyword()
+            && self.size.height.maybe_resolve(grid_area_size.height, |val, basis| tree.calc(val, basis)).is_none();
+        if is_derived { known_dimensions.height.take() } else { None }
     }
 
     /// Whether the given self-alignment stretches the item: `stretch`, or `normal` unless the item is replaced
@@ -646,7 +667,8 @@ impl GridItem {
         grid_area_size: Size<Option<f32>>,
         available_space: Size<Option<f32>>,
     ) -> f32 {
-        let known_dimensions = self.known_dimensions_cached(tree, grid_area_size);
+        let mut known_dimensions = self.known_dimensions_cached(tree, grid_area_size);
+        let floor = self.take_height_floor(axis, tree, grid_area_size, &mut known_dimensions);
         // If the item's size in the axis being measured is already known then that size is its contribution,
         // and we can avoid calling into the child entirely.
         if let Some(size) = known_dimensions.get(axis) {
@@ -657,7 +679,7 @@ impl GridItem {
         // Spec:
         // https://www.w3.org/TR/css-grid-1/#grid-item-sizing
         // https://www.w3.org/TR/css-grid-1/#algo-overview
-        self.measure_child_size_maybe_subgridded(
+        let size = self.measure_child_size_maybe_subgridded(
             tree,
             known_dimensions,
             grid_area_size,
@@ -671,7 +693,8 @@ impl GridItem {
             ),
             SizingMode::InherentSize,
             axis,
-        )
+        );
+        size.maybe_max(floor)
     }
 
     /// Retrieve the item's min content contribution from the cache or compute it using the provided parameters
@@ -698,7 +721,8 @@ impl GridItem {
         grid_area_size: Size<Option<f32>>,
         available_space: Size<Option<f32>>,
     ) -> f32 {
-        let known_dimensions = self.known_dimensions_cached(tree, grid_area_size);
+        let mut known_dimensions = self.known_dimensions_cached(tree, grid_area_size);
+        let floor = self.take_height_floor(axis, tree, grid_area_size, &mut known_dimensions);
         // If the item's size in the axis being measured is already known then that size is its contribution,
         // and we can avoid calling into the child entirely.
         if let Some(size) = known_dimensions.get(axis) {
@@ -707,7 +731,7 @@ impl GridItem {
         // See the min-content path above. Max-content measurement uses the same containing-block
         // basis so percentage-dependent item geometry is measured from the grid area rather than
         // from the container.
-        self.measure_child_size_maybe_subgridded(
+        let size = self.measure_child_size_maybe_subgridded(
             tree,
             known_dimensions,
             grid_area_size,
@@ -721,7 +745,8 @@ impl GridItem {
             ),
             SizingMode::InherentSize,
             axis,
-        )
+        );
+        size.maybe_max(floor)
     }
 
     /// Subtract the item's margins (and baseline shim) from the definite axes of the space available
