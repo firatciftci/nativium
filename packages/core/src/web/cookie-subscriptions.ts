@@ -1,4 +1,3 @@
-import { nativeHost } from "#connection";
 import type { CookieChange, Snapshot } from "./cookie-store.ts";
 import {
   changeBetween,
@@ -6,7 +5,12 @@ import {
   cookieKey,
   snapshotAt,
 } from "./cookie-store.ts";
-import { missingArguments } from "./events.ts";
+import {
+  EngineRecords,
+  pageRecords,
+  RECORDS_RETRY_DELAY,
+} from "./engine-records.ts";
+import { DOMException, missingArguments } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 
 export type CookieSubscription = { name?: string; url: string };
@@ -23,34 +27,24 @@ type Subscribed = Record<string, Array<CookieSubscription>>;
 
 const KEY = "nativium:cookie-subscriptions";
 const INTERNAL = Symbol("cookie store manager");
-const state: {
-  loaded: Subscribed | null;
-  fire: Fire | null;
-  watched: Map<string, Snapshot>;
-} = { loaded: null, fire: null, watched: new Map() };
+const records = new EngineRecords<Subscribed>(
+  pageRecords(KEY),
+  (text) => JSON.parse(text ?? "{}") as Subscribed,
+  (all) => (Object.keys(all).length === 0 ? null : JSON.stringify(all)),
+);
+const state: { fire: Fire | null; watched: Map<string, Snapshot> } = {
+  fire: null,
+  watched: new Map(),
+};
 const managers = slotted<{ scope: string; backend: CookieBackend }>();
 
 function subscribed(): Subscribed {
-  if (state.loaded != null) return state.loaded;
-  let loaded: Subscribed = {};
-  try {
-    const text = nativeHost()?.cache?.load();
-    const all = JSON.parse(text == null || text === "" ? "{}" : text) as Record<
-      string,
-      string
-    >;
-    const stored = all[KEY];
-    if (stored != null) loaded = JSON.parse(stored) as Subscribed;
-  } catch {}
-  state.loaded = loaded;
-  return loaded;
-}
-
-function persist(): void {
-  const all = subscribed();
-  nativeHost()?.cache?.set(
-    KEY,
-    Object.keys(all).length === 0 ? null : JSON.stringify(all),
+  return records.read(
+    () =>
+      new DOMException(
+        "An unknown error occurred while subscribing to cookie changes.",
+        "UnknownError",
+      ),
   );
 }
 
@@ -74,7 +68,7 @@ export async function subscribeCookies(
     watch(entry.url);
   }
   if (current.length > 0) all[scope] = current;
-  persist();
+  records.save();
 }
 
 export async function cookieSubscriptions(
@@ -93,12 +87,14 @@ export async function unsubscribeCookies(
   );
   if (current.length === 0) Reflect.deleteProperty(all, scope);
   else all[scope] = current;
-  persist();
+  records.save();
 }
 
 export function forgetCookieSubscriptions(scope: string): void {
-  Reflect.deleteProperty(subscribed(), scope);
-  persist();
+  const all = records.tryRead();
+  if (all == null) return;
+  Reflect.deleteProperty(all, scope);
+  records.save();
 }
 
 function matching(
@@ -129,19 +125,30 @@ function notify(): void {
     changes.set(url, changeBetween(known, next, null));
     state.watched.set(url, next);
   }
-  for (const [scope, list] of Object.entries(subscribed())) {
+  const all = records.peek() ?? {};
+  for (const [scope, list] of Object.entries(all)) {
+    for (const entry of list) watch(entry.url);
     const change = matching(list, changes);
     if (change.changed.length > 0 || change.deleted.length > 0)
       void fire(scope, change);
   }
 }
 
+function watchSubscribed(): void {
+  const all = records.tryRead();
+  if (all == null) {
+    setTimeout(watchSubscribed, RECORDS_RETRY_DELAY);
+    return;
+  }
+  for (const list of Object.values(all))
+    for (const entry of list) watch(entry.url);
+}
+
 export function listenToCookies(fire: Fire): void {
-  state.loaded = null;
+  records.reset();
   state.fire = fire;
   state.watched.clear();
-  for (const list of Object.values(subscribed()))
-    for (const entry of list) watch(entry.url);
+  watchSubscribed();
   cookieHooks.notify = notify;
 }
 

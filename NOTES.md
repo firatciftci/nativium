@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-22: The engine doesn't save its own records over ones it couldn't read
+
+- Service worker registrations, background syncs, push subscriptions, notifications, cookie subscriptions, and background fetches are kept in the host's cache store. When that store couldn't be read, each of the six took the failure for an empty list, and its next save replaced the stored records. An app could lose its push subscription that way. `engine-records.ts` now loads and saves five of them, and the service worker registry follows the same rule: a failed read isn't remembered, and nothing is saved until a read succeeds.
+- While the store can't be read, the calls that need it reject with Chromium's error for the same failure, such as `AbortError: Registration failed - storage error` from `pushManager.subscribe()`. `getSubscription()` gives null, as in Chromium. The engine reads the due syncs, the cookie subscriptions, and the background fetches again after a minute. A sync that found no readable service worker registry is sent again after a minute, and that try doesn't count as an attempt. A background fetch event in the same position waits for the next launch or progress report. A page whose worker is found only by a later read has no controller until it loads again, as in Chromium.
+- A record that was read but doesn't parse still counts as empty, since reading it again can't help.
+
 ### 2026-12-22: The hosts report SQLite errors, keep unsaved localStorage writes, and save what a page writes as it hides
 
 - On iOS, a read that SQLite ended with an error returned the rows before the error as if they were all of them, and errors from localStorage writes and from opening the file were ignored. Now every statement runs until `SQLITE_DONE` or fails. A failure throws SQLite's message, which reaches JavaScript as `UnknownError`, or as `QuotaExceededError` on a full disk. A connection waits up to 2 s for a lock, because the notification service extension opens the same file.

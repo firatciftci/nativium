@@ -1,4 +1,3 @@
-import type { HostStorage } from "#host";
 import { nativeHost } from "#connection";
 import { useFamily } from "#native/linked";
 import type {
@@ -8,6 +7,7 @@ import type {
   VisibilityHost,
 } from "./push-objects.ts";
 import type { PushDelivery } from "./push.native.ts";
+import { EngineRecords, pageRecords } from "./engine-records.ts";
 import { DOMException } from "./events.ts";
 import { fromBase64, toBase64 } from "./notification-objects.ts";
 import Notifications from "./notifications.native.ts";
@@ -27,45 +27,23 @@ type Deliver = (
 const STORE_KEY = "nativium:push";
 const BUDGET_KEY = "nativium:push-budget";
 const FAILED = "Registration failed - ";
+const UNREGISTER_FAILED = "Unregistration failed - ";
 const VISIBLE_ONLY =
   "Chrome currently only supports the Push API for subscriptions that will result in user-visible messages. You can indicate this by calling pushManager.subscribe({userVisibleOnly: true}) instead. See https://goo.gl/yqv4Q4 for more details.";
 
-const state: {
-  subscriptions: Array<Stored> | null;
-  deliver: Deliver | null;
-  budget: PushBudget | null;
-} = { subscriptions: null, deliver: null, budget: null };
+const budgets = pageRecords(BUDGET_KEY);
+const records = new EngineRecords<Array<Stored>>(
+  pageRecords(STORE_KEY),
+  (text) => JSON.parse(text ?? "[]") as Array<Stored>,
+  (list) => (list.length === 0 ? null : JSON.stringify(list)),
+);
+const state: { deliver: Deliver | null; budget: PushBudget | null } = {
+  deliver: null,
+  budget: null,
+};
 
-function store(): HostStorage | null {
-  return nativeHost()?.cache ?? null;
-}
-
-function storedValue(key: string): string | null {
-  try {
-    const text = store()?.load();
-    const all = JSON.parse(text == null || text === "" ? "{}" : text) as Record<
-      string,
-      string
-    >;
-    return all[key] ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function subscriptions(): Array<Stored> {
-  if (state.subscriptions != null) return state.subscriptions;
-  let loaded: Array<Stored> = [];
-  try {
-    loaded = JSON.parse(storedValue(STORE_KEY) ?? "[]") as Array<Stored>;
-  } catch {}
-  state.subscriptions = loaded;
-  return loaded;
-}
-
-function persist(): void {
-  const list = subscriptions();
-  store()?.set(STORE_KEY, list.length === 0 ? null : JSON.stringify(list));
+function storageError(prefix: string): DOMException {
+  return new DOMException(`${prefix}storage error`, "AbortError");
 }
 
 function recordOf(stored: Stored): SubscriptionRecord {
@@ -104,7 +82,8 @@ export async function subscribePush(
       : notificationPermission();
   if (permission !== "granted") throw denied();
   const encodedKey = toBase64(key);
-  const existing = subscriptions().find((item) => item.scope === scope);
+  const list = records.read(() => storageError(FAILED));
+  const existing = list.find((item) => item.scope === scope);
   if (existing != null) {
     if (existing.key === encodedKey) return recordOf(existing);
     throw new DOMException(
@@ -136,24 +115,24 @@ export async function subscribePush(
     auth: toBase64(crypto.getRandomValues(new Uint8Array(16))),
     privateKey: await crypto.subtle.exportKey("jwk", pair.privateKey),
   };
-  subscriptions().push(stored);
-  persist();
+  list.push(stored);
+  records.save();
   return recordOf(stored);
 }
 
 export async function pushSubscription(
   scope: string,
 ): Promise<SubscriptionRecord | null> {
-  const stored = subscriptions().find((item) => item.scope === scope);
+  const stored = records.tryRead()?.find((item) => item.scope === scope);
   return stored == null ? null : recordOf(stored);
 }
 
 export async function isUnsubscribed(scope: string): Promise<boolean> {
-  const list = subscriptions();
+  const list = records.read(() => storageError(UNREGISTER_FAILED));
   const index = list.findIndex((item) => item.scope === scope);
   if (index === -1) return false;
   list.splice(index, 1);
-  persist();
+  records.save();
   if (list.length === 0 && Native.supported)
     try {
       await Native.unregister();
@@ -167,7 +146,7 @@ export async function pushPermission(): Promise<PermissionState> {
 }
 
 export function forgetPush(scope: string): void {
-  void isUnsubscribed(scope);
+  if (records.tryRead() != null) void isUnsubscribed(scope);
 }
 
 const visibilityHost: VisibilityHost = {
@@ -176,13 +155,13 @@ const visibilityHost: VisibilityHost = {
     return shown.length;
   },
   loadBudget: () => {
-    if (store() == null) return state.budget;
-    const text = storedValue(BUDGET_KEY);
+    if (nativeHost()?.cache == null) return state.budget;
+    const text = budgets.load();
     return text == null ? null : (JSON.parse(text) as PushBudget);
   },
   saveBudget: (budget) => {
     state.budget = budget;
-    store()?.set(BUDGET_KEY, JSON.stringify(budget));
+    budgets.save(JSON.stringify(budget));
   },
   show: async (request) => Notifications.show(request),
   close: (key) => {
@@ -191,7 +170,7 @@ const visibilityHost: VisibilityHost = {
 };
 
 async function received(delivery: PushDelivery): Promise<void> {
-  const list = subscriptions();
+  const list = records.tryRead() ?? [];
   const stored =
     list.find((item) => item.id === delivery.subscription) ??
     (list.length === 1 ? list[0] : undefined);
@@ -210,7 +189,7 @@ async function received(delivery: PushDelivery): Promise<void> {
 }
 
 export function listenToPush(deliver: Deliver): void {
-  state.subscriptions = null;
+  records.reset();
   if (!Native.supported || state.deliver != null) return;
   state.deliver = deliver;
   Native.on("received", (delivery) => {

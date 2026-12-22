@@ -1,5 +1,3 @@
-import type { HostStorage } from "#host";
-import { nativeHost } from "#connection";
 import { useFamily } from "#native/linked";
 import {
   permissionControls,
@@ -11,6 +9,8 @@ import type {
   StoredNotification,
 } from "./notification-objects.ts";
 import type { NotificationResponse } from "./notifications.native.ts";
+import { EngineRecords, pageRecords } from "./engine-records.ts";
+import { DOMException } from "./events.ts";
 import {
   notificationRequest,
   setNotificationBackend,
@@ -27,36 +27,21 @@ type Respond = (
 
 const STORE_KEY = "nativium:notifications";
 
+const records = new EngineRecords<Map<string, Stored>>(
+  pageRecords(STORE_KEY),
+  (text) =>
+    new Map(
+      (JSON.parse(text ?? "[]") as Array<Stored>).map((item) => [
+        item.id,
+        item,
+      ]),
+    ),
+  (all) => (all.size === 0 ? null : JSON.stringify([...all.values()])),
+);
 const state: {
-  records: Map<string, Stored> | null;
   respond: Respond | null;
   watchers: Set<(permission: NotificationPermission) => void>;
-} = { records: null, respond: null, watchers: new Set() };
-
-function store(): HostStorage | null {
-  return nativeHost()?.cache ?? null;
-}
-
-function records(): Map<string, Stored> {
-  if (state.records != null) return state.records;
-  const loaded = new Map<string, Stored>();
-  try {
-    const text = store()?.load();
-    const all = JSON.parse(text == null || text === "" ? "{}" : text) as Record<
-      string,
-      string
-    >;
-    const list = JSON.parse(all[STORE_KEY] ?? "[]") as Array<Stored>;
-    for (const item of list) loaded.set(item.id, item);
-  } catch {}
-  state.records = loaded;
-  return loaded;
-}
-
-function persist(): void {
-  const list = [...records().values()];
-  store()?.set(STORE_KEY, list.length === 0 ? null : JSON.stringify(list));
-}
+} = { respond: null, watchers: new Set() };
 
 function fromState(value: string): NotificationPermission {
   if (value === "granted" || value === "denied") return value;
@@ -95,11 +80,17 @@ export async function showNotification(
 ): Promise<void> {
   useFamily("notifications");
   const stored = storedNotification(scope, record);
-  const all = records();
+  const all = records.read(
+    () =>
+      new DOMException(
+        "Notification data could not be persisted.",
+        "UnknownError",
+      ),
+  );
   for (const [other, item] of all)
     if (item.key === stored.key) all.delete(other);
   all.set(stored.id, stored);
-  persist();
+  records.save();
   await Native.show(notificationRequest(stored));
 }
 
@@ -112,7 +103,7 @@ export async function listNotifications(
   const displayed = await Native.displayed();
   const shown = new Set(displayed.map(({ id }) => id));
   const scheduled = new Set(await Native.scheduled());
-  const all = records();
+  const all = records.tryRead() ?? new Map<string, Stored>();
   for (const { id, record } of displayed)
     if (record !== "" && !all.has(id)) all.set(id, parsed(record));
   let isPruned = false;
@@ -121,7 +112,7 @@ export async function listNotifications(
       all.delete(id);
       isPruned = true;
     }
-  if (isPruned) persist();
+  if (isPruned) records.save();
   return [...all.values()]
     .filter(
       (stored) =>
@@ -132,17 +123,28 @@ export async function listNotifications(
     .map((stored) => storedRecord(stored));
 }
 
+async function closeDisplayed(id: string): Promise<void> {
+  const displayed = await Native.displayed();
+  const record = displayed.find((shown) => shown.id === id)?.record ?? "";
+  if (record !== "") Native.close([parsed(record).key]);
+}
+
 export function closeNotification(id: string): void {
-  const all = records();
+  const all = records.tryRead();
+  if (all == null) {
+    void closeDisplayed(id);
+    return;
+  }
   const stored = all.get(id);
   if (stored == null) return;
   all.delete(id);
-  persist();
+  records.save();
   Native.close([stored.key]);
 }
 
 export function forgetNotifications(scope: string): void {
-  const all = records();
+  const all = records.tryRead();
+  if (all == null) return;
   const keys: Array<string> = [];
   for (const [id, stored] of all)
     if (stored.scope === scope) {
@@ -150,7 +152,7 @@ export function forgetNotifications(scope: string): void {
       keys.push(stored.key);
     }
   if (keys.length === 0) return;
-  persist();
+  records.save();
   Native.close(keys);
 }
 
@@ -159,19 +161,20 @@ function parsed(record: string): Stored {
 }
 
 function responded(response: NotificationResponse): void {
-  const all = records();
+  const all = records.tryRead();
   const stored =
-    all.get(response.id) ??
+    all?.get(response.id) ??
     (response.record === "" ? undefined : parsed(response.record));
   if (stored == null) return;
   if (response.isClosed) {
-    all.delete(response.id);
-    persist();
+    all?.delete(response.id);
+    records.save();
   }
   state.respond?.(storedRecord(stored), response);
 }
 
 export function listenToNotifications(respond: Respond): void {
+  records.reset();
   if (!Native.supported || state.respond != null) return;
   state.respond = respond;
   setNotificationBackend({

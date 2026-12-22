@@ -1,4 +1,3 @@
-import type { HostStorage } from "#host";
 import { nativeHost } from "#connection";
 import type { RequestWire, UIOptions } from "./background-fetch-objects.ts";
 import type { CookieSubscription } from "./cookie-subscriptions.ts";
@@ -31,6 +30,7 @@ import {
   subscribeCookies,
   unsubscribeCookies,
 } from "./cookie-subscriptions.ts";
+import { pageRecords } from "./engine-records.ts";
 import {
   dispatch,
   DOMException,
@@ -157,6 +157,7 @@ const clientState: {
   id: string;
   controller: Version | null;
   isStarted: boolean;
+  isRestored: boolean;
   queue: Array<() => void>;
   ready: Promise<ServiceWorkerRegistration> | null;
   resolveReady: ((registration: ServiceWorkerRegistration) => void) | null;
@@ -167,6 +168,7 @@ const clientState: {
   id: "",
   controller: null,
   isStarted: false,
+  isRestored: false,
   queue: [],
   ready: null,
   resolveReady: null,
@@ -175,11 +177,10 @@ const clientState: {
   nextEvent: 0,
 };
 
-function store(): HostStorage | null {
-  return nativeHost()?.cache ?? null;
-}
+const store = pageRecords(STORE_KEY);
 
 function persist(): void {
+  if (!isRestored()) return;
   const stored: Array<Stored> = [];
   for (const registration of registry.values()) {
     const version = registration.active;
@@ -192,18 +193,22 @@ function persist(): void {
       preload: registration.preload,
     });
   }
-  store()?.set(STORE_KEY, stored.length === 0 ? null : JSON.stringify(stored));
+  store.save(stored.length === 0 ? null : JSON.stringify(stored));
 }
 
-function restore(): void {
+function isRestored(): boolean {
+  if (clientState.isRestored) return true;
+  let text: string | null;
+  try {
+    text = store.load();
+  } catch (error) {
+    console.warn("[nativium] the service workers did not load", error);
+    return false;
+  }
+  clientState.isRestored = true;
   let stored: Array<Stored> = [];
   try {
-    const text = store()?.load();
-    const all = JSON.parse(text == null || text === "" ? "{}" : text) as Record<
-      string,
-      string
-    >;
-    stored = JSON.parse(all[STORE_KEY] ?? "[]") as Array<Stored>;
+    stored = JSON.parse(text ?? "[]") as Array<Stored>;
   } catch {}
   for (const item of stored) {
     const registration: Registration = {
@@ -224,7 +229,18 @@ function restore(): void {
     registration.active.state = "activated";
     registry.set(item.scope, registration);
   }
-  clientState.controller = matching(location.href)?.active ?? null;
+  checkReady();
+  return true;
+}
+
+function unreadable(prefix = ""): DOMException {
+  return new DOMException(`${prefix}Storage data corrupted`, "UnknownError");
+}
+
+function activeVersion(scope: string): Version | null {
+  container();
+  isRestored();
+  return registry.get(scope)?.active ?? null;
 }
 
 function newVersion(
@@ -273,6 +289,7 @@ function newest(registration: Registration): Version | null {
 }
 
 function matching(url: string): Registration | null {
+  isRestored();
   let best: Registration | null = null;
   for (const registration of registry.values())
     if (
@@ -952,6 +969,7 @@ export class ServiceWorkerContainer extends EventTarget {
         `${prefix}The origin of the provided scope ('${scope.origin}') does not match the current origin ('${location.origin}').`,
         "SecurityError",
       );
+    if (!isRestored()) throw unreadable(prefix);
     const existing = registry.get(scope.href);
     const current = existing == null ? null : newest(existing);
     if (
@@ -1015,6 +1033,8 @@ export class ServiceWorkerContainer extends EventTarget {
         }') does not match the current origin ('${location.origin}').`,
         "SecurityError",
       );
+    if (!isRestored())
+      throw unreadable("Failed to get a ServiceWorkerRegistration: ");
     const registration = matching(url.href);
     return registration == null
       ? undefined
@@ -1023,6 +1043,8 @@ export class ServiceWorkerContainer extends EventTarget {
 
   async getRegistrations(): Promise<Array<ServiceWorkerRegistration>> {
     containers.slot(this);
+    if (!isRestored())
+      throw unreadable("Failed to get ServiceWorkerRegistration objects: ");
     return [...registry.values()]
       .filter((registration) => !registration.isUnregistered)
       .map((registration) => realm().registration(info(registration)));
@@ -1041,7 +1063,8 @@ function container(): ServiceWorkerContainer {
   clientState.id = crypto.randomUUID();
   const created = new ServiceWorkerContainer(INTERNAL);
   clientState.container = created;
-  restore();
+  if (isRestored())
+    clientState.controller = matching(location.href)?.active ?? null;
   if (document.readyState === "loading")
     document.addEventListener("DOMContentLoaded", startMessages, {
       once: true,
@@ -1118,6 +1141,17 @@ async function handleFetch(request: Request): Promise<Response | null> {
   });
 }
 
+async function fireEvent(
+  scope: string,
+  type: string,
+  init: Record<string, unknown>,
+): Promise<boolean | null> {
+  const version = activeVersion(scope);
+  if (version != null) return isFired(version, type, init);
+  if (!clientState.isRestored) throw unreadable();
+  return null;
+}
+
 function reset(): void {
   for (const version of versions.values()) stop(version);
   versions.clear();
@@ -1126,6 +1160,7 @@ function reset(): void {
   Object.assign(clientState, {
     controller: null,
     isStarted: false,
+    isRestored: false,
     queue: [],
     ready: null,
     resolveReady: null,
@@ -1141,8 +1176,7 @@ export function installServiceWorkers(): Record<string, unknown> {
     return handleFetch(request);
   };
   listenToNotifications((record, response) => {
-    container();
-    const version = registry.get(record.scope)?.active;
+    const version = activeVersion(record.scope);
     if (version == null) return;
     void isFired(
       version,
@@ -1151,30 +1185,17 @@ export function installServiceWorkers(): Record<string, unknown> {
     );
   });
   listenToCookies(async (scope, change) => {
-    container();
-    const version = registry.get(scope)?.active;
+    const version = activeVersion(scope);
     return version == null
       ? null
       : isFired(version, "cookiechange", { ...change });
   });
-  listenToSync(async (scope, type, init) => {
-    container();
-    const version = registry.get(scope)?.active;
-    return version == null ? null : isFired(version, type, init);
+  listenToSync(fireEvent);
+  listenToBackgroundFetch(fireEvent, (info) => {
+    broadcast(["backgroundFetch", info]);
   });
-  listenToBackgroundFetch(
-    async (scope, type, init) => {
-      container();
-      const version = registry.get(scope)?.active;
-      return version == null ? null : isFired(version, type, init);
-    },
-    (info) => {
-      broadcast(["backgroundFetch", info]);
-    },
-  );
   listenToPush(async (scope, data) => {
-    container();
-    const version = registry.get(scope)?.active;
+    const version = activeVersion(scope);
     if (version != null) await isFired(version, "push", { data });
   });
   watchNotificationPermission((permission) => {

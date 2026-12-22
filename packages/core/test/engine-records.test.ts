@@ -1,0 +1,339 @@
+import type { AddressInfo } from "node:net";
+import { createServer } from "node:http";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { NotificationRecord } from "#web/notification-objects";
+import { nativeHost } from "#connection";
+import { startBackgroundFetch } from "#web/background-fetch";
+import { subscribeCookies } from "#web/cookie-subscriptions";
+import { RECORDS_RETRY_DELAY } from "#web/engine-records";
+import {
+  closeNotification,
+  listNotifications,
+  showNotification,
+} from "#web/notifications";
+import { subscribePush } from "#web/push";
+import { installServiceWorkers } from "#web/service-workers";
+import { registerSync } from "#web/sync";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
+
+const server = createServer((_request, response) => {
+  response.writeHead(200, { "content-type": "text/javascript" });
+  response.end("");
+});
+await new Promise<void>((resolve) => {
+  server.listen(0, "127.0.0.1", resolve);
+});
+const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+const EARLIER = `${origin}/earlier/`;
+const LATER = `${origin}/later/`;
+const FAR = 8_000_000_000_000;
+
+const FETCH = {
+  key: "earlier",
+  scope: EARLIER,
+  id: "earlier",
+  uploadTotal: 0,
+  uploaded: 0,
+  downloadTotal: 0,
+  downloaded: 0,
+  result: "",
+  failureReason: "",
+  recordsAvailable: true,
+  requests: [],
+  title: "",
+  icon: "",
+  state: null,
+  isDispatched: false,
+};
+
+const NOTIFICATION: NotificationRecord = {
+  id: "",
+  scope: "",
+  title: "later",
+  dir: "auto",
+  lang: "",
+  body: "",
+  tag: "",
+  icon: "",
+  image: "",
+  badge: "",
+  vibrate: [],
+  timestamp: 0,
+  requireInteraction: false,
+  silent: null,
+  renotify: false,
+  showTrigger: null,
+  data: new Uint8Array(),
+  actions: [],
+};
+
+const cache = { values: new Map<string, string>(), isFailing: false, loads: 0 };
+const running: { app: ReturnType<typeof launch> | null } = { app: null };
+
+beforeEach(() => {
+  cache.values.clear();
+  cache.isFailing = false;
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const app = launch(Counter, { url: `${origin}/` });
+  running.app = app;
+  app.permissions.set("notifications", "granted");
+  app.setOnline(false);
+  const host = nativeHost();
+  if (host == null) throw new Error("no host");
+  host.cache = {
+    load: () => {
+      cache.loads += 1;
+      if (cache.isFailing) throw new Error("disk I/O error");
+      return JSON.stringify(Object.fromEntries(cache.values));
+    },
+    set: (key, value) => {
+      if (value == null) cache.values.delete(key);
+      else cache.values.set(key, value);
+    },
+    clear: () => {
+      cache.values.clear();
+    },
+  };
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await running.app?.destroy();
+  vi.restoreAllMocks();
+});
+
+afterAll(() => {
+  server.close();
+});
+
+const stores: Array<{
+  name: string;
+  key: string;
+  earlier: unknown;
+  add: () => Promise<unknown>;
+  failure: { name: string; message: string };
+}> = [
+  {
+    name: "service workers",
+    key: "nativium:service-workers",
+    earlier: [
+      {
+        scope: EARLIER,
+        updateViaCache: "imports",
+        scriptURL: `${origin}/earlier/sw.js`,
+        type: "classic",
+        preload: { enabled: false, headerValue: "true" },
+      },
+    ],
+    add: async () => {
+      await navigator.serviceWorker.register("/later/sw.js");
+      await vi.waitFor(() => {
+        expect(cache.values.get("nativium:service-workers")).toContain(LATER);
+      });
+    },
+    failure: {
+      name: "UnknownError",
+      message: `Failed to register a ServiceWorker for scope ('${LATER}') with script ('${LATER}sw.js'): Storage data corrupted`,
+    },
+  },
+  {
+    name: "background syncs",
+    key: "nativium:sync",
+    earlier: {
+      oneShot: [{ scope: EARLIER, tag: "a", attempts: 0, next: FAR }],
+      periodic: [{ scope: EARLIER, tag: "b", minInterval: 0, next: FAR }],
+    },
+    add: async () => registerSync(LATER, "c"),
+    failure: { name: "UnknownError", message: "Background Sync is disabled." },
+  },
+  {
+    name: "push subscriptions",
+    key: "nativium:push",
+    earlier: [
+      {
+        id: "earlier",
+        scope: EARLIER,
+        endpoint: "apns:token",
+        key: "",
+        p256dh: "",
+        auth: "",
+        privateKey: {},
+      },
+    ],
+    add: async () =>
+      subscribePush(
+        LATER,
+        { userVisibleOnly: true, key: new Uint8Array(65).fill(4) },
+        false,
+      ),
+    failure: {
+      name: "AbortError",
+      message: "Registration failed - storage error",
+    },
+  },
+  {
+    name: "notifications",
+    key: "nativium:notifications",
+    earlier: [{ id: "earlier", key: "earlier", scope: EARLIER, tag: "" }],
+    add: async () => showNotification(LATER, NOTIFICATION),
+    failure: {
+      name: "UnknownError",
+      message: "Notification data could not be persisted.",
+    },
+  },
+  {
+    name: "cookie subscriptions",
+    key: "nativium:cookie-subscriptions",
+    earlier: { [EARLIER]: [{ url: EARLIER }] },
+    add: async () => subscribeCookies(LATER, [{ url: LATER }]),
+    failure: {
+      name: "UnknownError",
+      message: "An unknown error occurred while subscribing to cookie changes.",
+    },
+  },
+  {
+    name: "background fetches",
+    key: "nativium:background-fetch",
+    earlier: [FETCH],
+    add: async () =>
+      startBackgroundFetch(
+        LATER,
+        "later",
+        [{ url: `${origin}/file`, method: "GET", headers: [], body: null }],
+        { title: null, icons: [], downloadTotal: 0 },
+      ),
+    failure: {
+      name: "TypeError",
+      message: "Failed to store registration due to I/O error.",
+    },
+  },
+];
+
+it.each(stores)(
+  "keeps the earlier $name when they can't be read, and adds to them once they can",
+  async ({ key, earlier, add, failure }) => {
+    const text = JSON.stringify(earlier);
+    cache.values.set(key, text);
+    cache.isFailing = true;
+    installServiceWorkers();
+    await expect(add()).rejects.toMatchObject(failure);
+    expect(cache.values.get(key)).toBe(text);
+    cache.isFailing = false;
+    await add();
+    expect(cache.values.get(key)).toContain(EARLIER);
+    expect(cache.values.get(key)).toContain(LATER);
+  },
+);
+
+it("reads the syncs and background fetches again a minute after a failed read", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  running.app?.setOnline(true);
+  cache.values.set(
+    "nativium:sync",
+    JSON.stringify({
+      oneShot: [],
+      periodic: [{ scope: EARLIER, tag: "b", minInterval: 0, next: 0 }],
+    }),
+  );
+  cache.values.set(
+    "nativium:background-fetch",
+    JSON.stringify([{ ...FETCH, isDispatched: true }]),
+  );
+  cache.isFailing = true;
+  installServiceWorkers();
+  await vi.advanceTimersByTimeAsync(RECORDS_RETRY_DELAY - 1);
+  cache.isFailing = false;
+  expect(cache.values.size).toBe(2);
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.waitFor(() => {
+    expect(cache.values.size).toBe(0);
+  });
+});
+
+it("keeps a background fetch whose event is running when the late read comes", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  running.app?.setOnline(true);
+  const fetches = (): Array<typeof FETCH> =>
+    JSON.parse(cache.values.get("nativium:background-fetch") ?? "[]") as Array<
+      typeof FETCH
+    >;
+  cache.isFailing = true;
+  installServiceWorkers();
+  await vi.advanceTimersByTimeAsync(RECORDS_RETRY_DELAY / 2);
+  cache.isFailing = false;
+  await startBackgroundFetch(
+    LATER,
+    "later",
+    [{ url: `${origin}/file`, method: "GET", headers: [], body: null }],
+    { title: null, icons: [], downloadTotal: 0 },
+  );
+  await vi.waitFor(() => {
+    expect(fetches()).toMatchObject([{ scope: LATER, isDispatched: true }]);
+  });
+  await vi.advanceTimersByTimeAsync(RECORDS_RETRY_DELAY);
+  expect(fetches()).toMatchObject([{ scope: LATER, isDispatched: true }]);
+});
+
+it("resolves ready once a late read finds the service worker, and leaves the page without a controller as Chromium does", async () => {
+  const scope = `${origin}/`;
+  cache.values.set(
+    "nativium:service-workers",
+    JSON.stringify([
+      {
+        scope,
+        updateViaCache: "imports",
+        scriptURL: `${origin}/sw.js`,
+        type: "classic",
+        preload: { enabled: false, headerValue: "true" },
+      },
+    ]),
+  );
+  cache.isFailing = true;
+  installServiceWorkers();
+  const { ready } = navigator.serviceWorker;
+  cache.isFailing = false;
+  await navigator.serviceWorker.register("/sw.js");
+  const { scope: found } = await ready;
+  expect(found).toBe(scope);
+  expect(navigator.serviceWorker.controller).toBeNull();
+});
+
+it("doesn't count a sync that never reached a worker as an attempt", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  installServiceWorkers();
+  await registerSync(LATER, "c");
+  cache.isFailing = true;
+  running.app?.setOnline(true);
+  await vi.advanceTimersByTimeAsync(5 * RECORDS_RETRY_DELAY);
+  expect(JSON.parse(cache.values.get("nativium:sync") ?? "null")).toMatchObject(
+    { oneShot: [{ scope: LATER, tag: "c", attempts: 0 }] },
+  );
+  cache.isFailing = false;
+  await vi.advanceTimersByTimeAsync(RECORDS_RETRY_DELAY);
+  expect(cache.values.has("nativium:sync")).toBe(false);
+});
+
+it("doesn't read the cookie subscriptions again for every cookie written", async () => {
+  cache.isFailing = true;
+  installServiceWorkers();
+  const { loads } = cache;
+  for (let index = 0; index < 10; index++) {
+    await cookieStore.set(`cookie${index}`, "1");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  expect(cache.loads).toBe(loads);
+});
+
+it("closes a shown notification while its record can't be read", async () => {
+  installServiceWorkers();
+  await showNotification(LATER, NOTIFICATION);
+  cache.isFailing = true;
+  installServiceWorkers();
+  const [shown] = await listNotifications(LATER, "", false);
+  expect(shown?.title).toBe("later");
+  closeNotification(shown?.id ?? "");
+  await vi.waitFor(async () => {
+    expect(await listNotifications(LATER, "", false)).toEqual([]);
+  });
+});

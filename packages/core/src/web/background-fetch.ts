@@ -1,4 +1,3 @@
-import { nativeHost } from "#connection";
 import { useFamily } from "#native/linked";
 import type {
   BackgroundFetchInfo,
@@ -18,6 +17,12 @@ import {
   resultEvent,
 } from "./background-fetch-store.ts";
 import Native from "./background-fetch.native.ts";
+import {
+  EngineRecords,
+  pageRecords,
+  RECORDS_RETRY_DELAY,
+} from "./engine-records.ts";
+import { DOMException } from "./events.ts";
 
 type Fire = (
   scope: string,
@@ -27,34 +32,30 @@ type Fire = (
 
 type Broadcast = (info: BackgroundFetchInfo) => void;
 
+const records = new EngineRecords<Array<StoredFetch>>(
+  pageRecords(FETCH_KEY),
+  parseFetches,
+  (list) => (list.length === 0 ? null : JSON.stringify(list)),
+);
 const state: {
-  loaded: Array<StoredFetch> | null;
   fire: Fire | null;
   broadcast: Broadcast | null;
   waiting: Map<string, Array<() => void>>;
-} = { loaded: null, fire: null, broadcast: null, waiting: new Map() };
+  dispatched: Set<string>;
+} = { fire: null, broadcast: null, waiting: new Map(), dispatched: new Set() };
 
-function entries(): Array<StoredFetch> {
-  if (state.loaded != null) return state.loaded;
-  let loaded: Array<StoredFetch> = [];
-  try {
-    const text = nativeHost()?.cache?.load();
-    const all = JSON.parse(text == null || text === "" ? "{}" : text) as Record<
-      string,
-      string
-    >;
-    loaded = parseFetches(all[FETCH_KEY]);
-  } catch {}
-  state.loaded = loaded;
-  return loaded;
+function entries(action: string): Array<StoredFetch> {
+  return records.read(
+    () =>
+      new DOMException(`Failed to ${action} due to I/O error.`, "AbortError"),
+  );
 }
 
-function persist(): void {
-  const list = entries();
-  nativeHost()?.cache?.set(
-    FETCH_KEY,
-    list.length === 0 ? null : JSON.stringify(list),
-  );
+function keep(isKept: (stored: StoredFetch) => boolean): void {
+  const list = records.tryRead();
+  if (list == null) return;
+  list.splice(0, list.length, ...list.filter((stored) => isKept(stored)));
+  records.save();
 }
 
 function wake(key: string): void {
@@ -72,17 +73,27 @@ function publish(stored: StoredFetch): void {
 async function dispatchResult(stored: StoredFetch): Promise<void> {
   if (stored.isDispatched || state.fire == null) return;
   stored.isDispatched = true;
-  persist();
-  await state.fire(stored.scope, resultEvent(stored), {
-    registration: infoOf(stored),
-  });
+  state.dispatched.add(stored.key);
+  records.save();
+  try {
+    await state.fire(stored.scope, resultEvent(stored), {
+      registration: infoOf(stored),
+    });
+  } catch {
+    stored.isDispatched = false;
+    state.dispatched.delete(stored.key);
+    records.save();
+    return;
+  }
   stored.recordsAvailable = false;
-  persist();
+  records.save();
   publish(stored);
 }
 
 function apply(snapshot: BackgroundFetchState): void {
-  const stored = entries().find((entry) => entry.key === snapshot.key);
+  const list = records.tryRead();
+  if (list == null) return;
+  const stored = list.find((entry) => entry.key === snapshot.key);
   if (stored == null) {
     Native.discard(snapshot.key);
     return;
@@ -90,7 +101,7 @@ function apply(snapshot: BackgroundFetchState): void {
   const isOpen = stored.result === "";
   applySnapshot(stored, snapshot);
   if (isOpen) publish(stored);
-  persist();
+  records.save();
   wake(stored.key);
   if (stored.result !== "") void dispatchResult(stored);
 }
@@ -101,7 +112,9 @@ export async function startBackgroundFetch(
   requests: Array<RequestWire>,
   options: UIOptions & { downloadTotal: number },
 ): Promise<BackgroundFetchInfo> {
-  const list = entries();
+  const list = records.read(
+    () => new TypeError("Failed to store registration due to I/O error."),
+  );
   if (
     list.some(
       (entry) =>
@@ -146,7 +159,7 @@ export async function startBackgroundFetch(
     })),
   });
   list.push(stored);
-  persist();
+  records.save();
   return infoOf(stored);
 }
 
@@ -154,7 +167,7 @@ export async function backgroundFetchOf(
   scope: string,
   id: string,
 ): Promise<BackgroundFetchInfo | null> {
-  const found = entries().find(
+  const found = entries("get registration").find(
     (entry) => entry.scope === scope && entry.id === id && !entry.isDispatched,
   );
   return found == null ? null : infoOf(found);
@@ -163,17 +176,19 @@ export async function backgroundFetchOf(
 export async function backgroundFetchIds(
   scope: string,
 ): Promise<Array<string>> {
-  return entries()
+  return entries("get registration IDs")
     .filter((entry) => entry.scope === scope && !entry.isDispatched)
     .map((entry) => entry.id);
 }
 
 export async function isBackgroundFetchAborted(key: string): Promise<boolean> {
-  const stored = entries().find((entry) => entry.key === key);
+  const stored = entries("abort registration").find(
+    (entry) => entry.key === key,
+  );
   if (stored?.result !== "") return false;
   stored.result = "failure";
   stored.failureReason = "aborted";
-  persist();
+  records.save();
   Native.abort(key);
   publish(stored);
   wake(key);
@@ -202,7 +217,7 @@ export async function backgroundFetchResponse(
   key: string,
   index: number,
 ): Promise<ResponseWire> {
-  const stored = entries().find((entry) => entry.key === key);
+  const stored = records.tryRead()?.find((entry) => entry.key === key);
   if (stored == null)
     return { kind: "error", name: "UnknownError", message: "" };
   await settled(stored, index);
@@ -213,57 +228,68 @@ export async function updateBackgroundFetchUI(
   key: string,
   options: UIOptions,
 ): Promise<void> {
-  const stored = entries().find((entry) => entry.key === key);
+  const stored = records.tryRead()?.find((entry) => entry.key === key);
   if (stored == null) return;
   if (options.title != null) stored.title = options.title;
   if (options.icons.length > 0) stored.icon = options.icons[0]!.src;
-  persist();
+  records.save();
   Native.update(key, stored.title, stored.icon);
 }
 
 export function forgetBackgroundFetch(scope: string): void {
-  const list = entries();
+  const list = records.tryRead() ?? [];
   for (const entry of list)
     if (entry.scope === scope) {
       if (entry.result === "") Native.abort(entry.key);
       Native.discard(entry.key);
     }
-  state.loaded = list.filter((entry) => entry.scope !== scope);
-  persist();
+  keep((entry) => entry.scope !== scope);
+}
+
+function isFromEarlierRun(entry: StoredFetch): boolean {
+  return entry.isDispatched && !state.dispatched.has(entry.key);
+}
+
+function resume(): void {
+  const list = records.tryRead();
+  if (list == null) {
+    setTimeout(resume, RECORDS_RETRY_DELAY);
+    return;
+  }
+  const finished = list.filter((entry) => isFromEarlierRun(entry));
+  if (finished.length > 0) {
+    for (const entry of finished) Native.discard(entry.key);
+    keep((entry) => !isFromEarlierRun(entry));
+  }
+  void (async () => {
+    const snapshots = await Native.states();
+    for (const snapshot of snapshots) apply(snapshot);
+    for (const entry of list)
+      if (entry.result !== "" && !entry.isDispatched)
+        void dispatchResult(entry);
+  })();
 }
 
 export function listenToBackgroundFetch(
   fire: Fire,
   broadcast: Broadcast,
 ): void {
-  state.loaded = null;
+  records.reset();
   state.waiting.clear();
+  state.dispatched.clear();
   if (!Native.supported) return;
   const isListening = state.fire != null;
   state.fire = fire;
   state.broadcast = broadcast;
-  const list = entries();
-  const finished = list.filter((entry) => entry.isDispatched);
-  if (finished.length > 0) {
-    for (const entry of finished) Native.discard(entry.key);
-    state.loaded = list.filter((entry) => !entry.isDispatched);
-    persist();
-  }
   if (!isListening) {
     Native.on("progressed", apply);
     Native.on("clicked", (key) => {
-      const stored = entries().find((entry) => entry.key === key);
+      const stored = records.tryRead()?.find((entry) => entry.key === key);
       if (stored != null)
         void state.fire?.(stored.scope, "backgroundfetchclick", {
           registration: infoOf(stored),
         });
     });
   }
-  void (async () => {
-    const snapshots = await Native.states();
-    for (const snapshot of snapshots) apply(snapshot);
-    for (const entry of entries())
-      if (entry.result !== "" && !entry.isDispatched)
-        void dispatchResult(entry);
-  })();
+  resume();
 }
