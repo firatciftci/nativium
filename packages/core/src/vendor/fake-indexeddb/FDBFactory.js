@@ -17,6 +17,21 @@ const runTaskInConnectionQueue = (connectionQueues, name, task) => {
   const queue = connectionQueues.get(name) ?? Promise.resolve();
   connectionQueues.set(name, queue.then(task));
 };
+const loadThen = (databases, name, kind, task, cb) => async () => {
+  try {
+    await databases.load?.(name, kind);
+  } catch (err) {
+    await new Promise(resolve => queueTask(() => {
+      try {
+        cb(err);
+      } finally {
+        resolve();
+      }
+    }));
+    return;
+  }
+  await task();
+};
 const waitForOthersClosedDelete = (databases, name, openDatabases, cb) => {
   const anyOpen = openDatabases.some(openDatabase2 => {
     return !openDatabase2._closed && !openDatabase2._closePending;
@@ -25,8 +40,8 @@ const waitForOthersClosedDelete = (databases, name, openDatabases, cb) => {
     queueTask(() => waitForOthersClosedDelete(databases, name, openDatabases, cb));
     return;
   }
-  databases.delete(name);
-  cb(null);
+  const removed = databases.remove?.(name) ?? Promise.resolve(databases.delete(name));
+  removed.then(() => queueTask(() => cb(null)), err => queueTask(() => cb(err)));
 };
 
 // https://w3c.github.io/IndexedDB/#delete-a-database
@@ -101,7 +116,7 @@ const deleteDatabase = (databases, connectionQueues, name, request, cb) => {
       }
     });
   };
-  runTaskInConnectionQueue(connectionQueues, name, deleteDBTask);
+  runTaskInConnectionQueue(connectionQueues, name, loadThen(databases, name, "deleteDatabase", deleteDBTask, cb));
 };
 
 // https://w3c.github.io/IndexedDB/#ref-for-database-version%E2%91%A0%E2%91%A2
@@ -298,7 +313,7 @@ const openDatabase = (databases, connectionQueues, name, version, request, cb) =
       }
     });
   };
-  runTaskInConnectionQueue(connectionQueues, name, openDBTask);
+  runTaskInConnectionQueue(connectionQueues, name, loadThen(databases, name, "open", openDBTask, cb));
 };
 class FDBFactory {
   _databases = new Map();
@@ -314,6 +329,7 @@ class FDBFactory {
   // https://w3c.github.io/IndexedDB/#dom-idbfactory-deletedatabase
   deleteDatabase(name) {
     validateRequiredArguments(arguments.length, 1, "IDBFactory.deleteDatabase");
+    name = `${name}`;
     const request = new FDBOpenDBRequest();
     request._source = null;
     queueTask(() => {
@@ -344,6 +360,7 @@ class FDBFactory {
   // http://www.w3.org/TR/2015/REC-IndexedDB-20150108/#widl-IDBFactory-open-IDBOpenDBRequest-DOMString-name-unsigned-long-long-version
   open(name, version) {
     validateRequiredArguments(arguments.length, 1, "IDBFactory.open");
+    name = `${name}`;
     if (arguments.length > 1 && version !== undefined) {
       // Based on spec, not sure why "MAX_SAFE_INTEGER" instead of "unsigned long long", but it's needed to pass
       // tests

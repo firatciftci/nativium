@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-22: A failed read that the host reports never makes an IndexedDB database count as new
+
+- `indexedDB.open()` ignored an error from loading the stored schema, so the library behind it (fake-indexeddb) created an empty database under the same name, and saving that empty database deleted the stored records.
+- The load now runs in the request's own turn in the connection queue. If the host reports a failed read, the open or the delete ends with Chromium's `UnknownError`, nothing is written, and the next request reads again. `databases()` rejects the same way.
+- This covers only the errors that the host reports. The iOS host still returns success for a read that SQLite ended with an error, so the loss on iOS ends with the next change to the hosts.
+- Every upgrade stores one state row (the record count and the key generator) for each object store. If a store has none, the open fails too, because a key generator that starts again at 1 would overwrite the first records.
+- A database whose rows were read but can't be parsed doesn't open, and `databases()` leaves it out if the bad row is the schema. `deleteDatabase()` still deletes it, so its name can be used again, and reports an `oldVersion` of 0, as Chromium does for a database it couldn't open and had to create again. Chromium deletes a corrupted database when it opens it. We don't, because the records may still be readable.
+- `deleteDatabase()` succeeds only once the store has deleted the records. If that write fails, the request reports `UnknownError` and the database stays usable.
+
 ### 2026-12-21: The test cache's key holds the versions of Xcode, macOS, and the C compiler
 
 - Prior art checked: ccache hashes the compiler's modification time and size, or its contents, with every result. Bazel puts the Xcode version in an action's key, but with only the command line tools installed it has none, and results from before an update of the tools stay in use (bazelbuild/apple_support#718).

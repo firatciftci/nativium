@@ -130,6 +130,11 @@ const ERRORS = {
     "VersionError",
     "The requested version (%s) is less than the existing version (%s).",
   ],
+  openFailed: [
+    "UnknownError",
+    "Internal error opening backing store for indexedDB.%s.",
+  ],
+  deleteFailed: ["UnknownError", "Internal error deleting database."],
   arguments: ["TypeError", "%s required, but only %s present."],
   enumValue: [
     "TypeError",

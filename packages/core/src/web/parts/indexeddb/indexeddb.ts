@@ -105,10 +105,7 @@ export type DatabaseSchema = {
   version: number;
   stores: Array<ObjectStoreSchema>;
 };
-type RawFactory = {
-  _databases: Map<string, RawDatabase>;
-  _connectionQueues: Map<string, Promise<void>>;
-};
+type RawFactory = { _databases: Map<string, RawDatabase> };
 type Constructors = {
   Database: new (name: string, version: number) => RawDatabase;
   Store: new (
@@ -173,6 +170,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 class CacheMiss extends Error {}
+class UnreadableDatabase extends Error {}
 
 const cacheMiss = new CacheMiss("IndexedDB cache miss");
 const calls = new WeakMap<object, Call>();
@@ -1114,6 +1112,57 @@ class Persistence {
     return context.misses;
   }
 
+  private restore(
+    name: string,
+    meta: Uint8Array,
+    rows: Array<Entry>,
+    { Database, Store, Index }: Constructors,
+  ): RawDatabase {
+    const schema = JSON.parse(decoder.decode(meta)) as Schema;
+    const prefix = statePrefix(name);
+    const states = new Map<number, StoreState>();
+    for (const [row, value] of rows) {
+      const reader = new KeyReader(row);
+      reader.offset = prefix.length;
+      states.set(reader.u32(), JSON.parse(decoder.decode(value)) as StoreState);
+    }
+    const database = new Database(name, schema.version);
+    const persisted = new Set<number>();
+    for (const description of schema.stores) {
+      const store = new Store(
+        database,
+        description.name,
+        description.keyPath,
+        description.autoIncrement,
+      );
+      const stored = states.get(description.id);
+      if (stored == null) throw new Error("an object store has no state");
+      if (store.keyGenerator != null) store.keyGenerator.num = stored.current;
+      this.attach(database, store, description.id, false, stored.count);
+      persisted.add(description.id);
+      for (const index of description.indexes) {
+        const raw = new Index(
+          store,
+          index.name,
+          index.keyPath,
+          index.multiEntry,
+          index.unique,
+        );
+        raw.initialized = true;
+        store.rawIndexes.set(index.name, raw);
+        this.attach(database, raw, index.id, false);
+        persisted.add(index.id);
+      }
+      database.rawObjectStores.set(description.name, store);
+    }
+    this.databases.set(database, {
+      next: schema.next,
+      persisted,
+      isNew: false,
+    });
+    return database;
+  }
+
   owns(database: RawDatabase): boolean {
     return this.databases.has(database);
   }
@@ -1167,14 +1216,12 @@ class Persistence {
     state.isNew = false;
   }
 
-  remove(name: string): void {
-    void this.store
-      .write([
-        { type: "delete", key: metaKey(name) },
-        wholeRange(dataPrefix(name)),
-        wholeRange(statePrefix(name)),
-      ])
-      .catch(() => {});
+  async remove(name: string): Promise<void> {
+    await this.store.write([
+      { type: "delete", key: metaKey(name) },
+      wholeRange(dataPrefix(name)),
+      wholeRange(statePrefix(name)),
+    ]);
   }
 
   async list(): Promise<Map<string, number>> {
@@ -1184,8 +1231,10 @@ class Persistence {
     for (const [key, value] of entries) {
       const reader = new KeyReader(key);
       reader.byte();
-      const schema = JSON.parse(decoder.decode(value)) as Schema;
-      out.set(reader.string(), schema.version);
+      try {
+        const schema = JSON.parse(decoder.decode(value)) as Schema;
+        out.set(reader.string(), schema.version);
+      } catch {}
     }
     return out;
   }
@@ -1194,51 +1243,14 @@ class Persistence {
     const key = metaKey(name);
     const [meta] = await this.store.read(key, successor(key));
     if (meta == null) return null;
-    const schema = JSON.parse(decoder.decode(meta[1])) as Schema;
     const prefix = statePrefix(name);
-    const states = new Map<number, StoreState>();
     const rows = await this.store.read(prefix, successor(prefix));
-    for (const [row, value] of rows) {
-      const reader = new KeyReader(row);
-      reader.offset = prefix.length;
-      states.set(reader.u32(), JSON.parse(decoder.decode(value)) as StoreState);
+    const classes = await this.constructors;
+    try {
+      return this.restore(name, meta[1], rows, classes);
+    } catch (error) {
+      throw new UnreadableDatabase(name, { cause: error });
     }
-    const { Database, Store, Index } = await this.constructors;
-    const database = new Database(name, schema.version);
-    const persisted = new Set<number>();
-    for (const description of schema.stores) {
-      const store = new Store(
-        database,
-        description.name,
-        description.keyPath,
-        description.autoIncrement,
-      );
-      const stored = states.get(description.id);
-      if (store.keyGenerator != null)
-        store.keyGenerator.num = stored?.current ?? 0;
-      this.attach(database, store, description.id, false, stored?.count ?? 0);
-      persisted.add(description.id);
-      for (const index of description.indexes) {
-        const raw = new Index(
-          store,
-          index.name,
-          index.keyPath,
-          index.multiEntry,
-          index.unique,
-        );
-        raw.initialized = true;
-        store.rawIndexes.set(index.name, raw);
-        this.attach(database, raw, index.id, false);
-        persisted.add(index.id);
-      }
-      database.rawObjectStores.set(description.name, store);
-    }
-    this.databases.set(database, {
-      next: schema.next,
-      persisted,
-      isNew: false,
-    });
-    return database;
   }
 
   prepare(
@@ -1326,14 +1338,6 @@ const createIndex = method(IDBObjectStore.prototype, "createIndex") as (
   this: RawObjectStore,
   ...args: Array<unknown>
 ) => { _rawIndex: RawIndex };
-const open = method(IDBFactory.prototype, "open") as (
-  this: RawFactory,
-  ...args: Array<unknown>
-) => unknown;
-const deleteDatabase = method(IDBFactory.prototype, "deleteDatabase") as (
-  this: RawFactory,
-  ...args: Array<unknown>
-) => unknown;
 const databases = method(IDBFactory.prototype, "databases") as (
   this: RawFactory,
 ) => Promise<Array<{ name: string; version: number }>>;
@@ -1366,30 +1370,6 @@ async function resume(
     return;
   }
   transaction._start();
-}
-
-async function hydrate(
-  previous: Promise<void>,
-  factory: RawFactory,
-  persistence: Persistence,
-  name: string,
-): Promise<void> {
-  await previous;
-  if (factory._databases.has(name)) return;
-  try {
-    const database = await persistence.load(name);
-    if (database == null || factory._databases.has(name)) return;
-    owners.set(database, persistence);
-    Map.prototype.set.call(factory._databases, name, database);
-  } catch {}
-}
-
-function ensure(factory: RawFactory, name: string): void {
-  const persistence = factories.get(factory);
-  if (persistence == null || factory._databases.has(name)) return;
-  const queues = factory._connectionQueues;
-  const previous = queues.get(name) ?? Promise.resolve();
-  queues.set(name, hydrate(previous, factory, persistence, name));
 }
 
 Object.assign(IDBTransaction.prototype, {
@@ -1483,21 +1463,18 @@ Object.assign(IDBObjectStore.prototype, {
 });
 
 Object.assign(IDBFactory.prototype, {
-  open(this: RawFactory, ...args: Array<unknown>): unknown {
-    if (args.length > 0) ensure(this, String(args[0]));
-    return open.apply(this, args);
-  },
-  deleteDatabase(this: RawFactory, ...args: Array<unknown>): unknown {
-    if (args.length > 0) ensure(this, String(args[0]));
-    return deleteDatabase.apply(this, args);
-  },
   async databases(
     this: RawFactory,
   ): Promise<Array<{ name: string; version: number }>> {
     const persistence = factories.get(this);
     const memory = await databases.call(this);
     if (persistence == null) return memory;
-    const listed = await persistence.list();
+    let listed: Map<string, number>;
+    try {
+      listed = await persistence.list();
+    } catch {
+      throw idbError("openFailed", "", "databases()");
+    }
     for (const { name, version } of memory) listed.set(name, version);
     for (const [name, database] of this._databases)
       if (database.version === 0) listed.delete(name);
@@ -1585,9 +1562,28 @@ class Databases extends Map<string, RawDatabase> {
     return super.set(name, database);
   }
 
-  override delete(name: string): boolean {
-    this.persistence.remove(name);
-    return super.delete(name);
+  async load(name: string, kind: "deleteDatabase" | "open"): Promise<void> {
+    if (this.has(name)) return;
+    let database: RawDatabase | null;
+    try {
+      database = await this.persistence.load(name);
+    } catch (error) {
+      if (kind === "deleteDatabase" && error instanceof UnreadableDatabase)
+        return this.remove(name);
+      throw idbError("openFailed", "", kind);
+    }
+    if (database == null) return;
+    owners.set(database, this.persistence);
+    super.set(name, database);
+  }
+
+  async remove(name: string): Promise<void> {
+    try {
+      await this.persistence.remove(name);
+    } catch {
+      throw idbError("deleteFailed");
+    }
+    this.delete(name);
   }
 }
 
