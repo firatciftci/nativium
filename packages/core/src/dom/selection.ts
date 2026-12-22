@@ -1,5 +1,5 @@
 import type { DOMRectList } from "#web/geometry";
-import { DOMException, Event, readOn } from "#web/events";
+import { DOMException, Event, operations, readOn } from "#web/events";
 import { DOMRect, rectList } from "#web/geometry";
 import { idl, illegal, slotted } from "#web/idl";
 import { trustedString } from "#web/trusted-types";
@@ -20,6 +20,7 @@ const FRAGMENT = 11;
 
 export type TreeNode = {
   nodeType: number;
+  nodeName: string;
   parentNode: TreeNode | null;
   childNodes: ArrayLike<TreeNode> & Iterable<TreeNode>;
   textContent: string | null;
@@ -427,7 +428,13 @@ function cloneContents(slot: Slot): TreeNode {
   return fragment;
 }
 
-function extract(slot: Slot, isKept: boolean): TreeNode {
+function extract(slot: Slot, isKept: boolean, method: string): TreeNode {
+  return operations.during(`Failed to execute '${method}' on 'Range': `, () =>
+    extractNow(slot, isKept, method),
+  );
+}
+
+function extractNow(slot: Slot, isKept: boolean, method: string): TreeNode {
   const fragment = isKept
     ? cloneContents(slot)
     : documentOf(slot.startContainer).createDocumentFragment();
@@ -438,7 +445,7 @@ function extract(slot: Slot, isKept: boolean): TreeNode {
     collapseSlot(slot, true);
     return fragment;
   }
-  let target: Point = [startContainer, startOffset];
+  let target: Point | null = null;
   if (!isInclusiveAncestor(startContainer, endContainer)) {
     let reference = startContainer;
     for (
@@ -447,15 +454,12 @@ function extract(slot: Slot, isKept: boolean): TreeNode {
       parent = parentOf(parent)
     )
       reference = parent;
-    target = [
-      requiredParent("deleteContents", reference),
-      indexOf(reference) + 1,
-    ];
+    target = [requiredParent(method, reference), indexOf(reference) + 1];
   }
   const contained = [...nodesOf(slot)].filter(
     (node) =>
       isContained(slot, node) &&
-      !isContained(slot, requiredParent("deleteContents", node)),
+      !isContained(slot, requiredParent(method, node)),
   );
   if (isCharacterData(startContainer)) {
     removeData(
@@ -468,8 +472,10 @@ function extract(slot: Slot, isKept: boolean): TreeNode {
   if (isCharacterData(endContainer)) {
     removeData(endContainer, 0, endOffset);
   }
-  slot.startContainer = target[0];
-  slot.startOffset = Math.min(target[1], nodeLength(target[0]));
+  if (target != null) {
+    slot.startContainer = target[0];
+    slot.startOffset = Math.min(target[1], nodeLength(target[0]));
+  }
   collapseSlot(slot, true);
   return fragment;
 }
@@ -551,20 +557,31 @@ function selectNode(slot: Slot, node: TreeNode): void {
   slot.endOffset = index + 1;
 }
 
-function insertNode(slot: Slot, node: TreeNode): void {
+function insertNode(slot: Slot, node: TreeNode, method: string): void {
+  operations.during(`Failed to execute '${method}' on 'Range': `, () => {
+    insertAtStart(slot, node, method);
+  });
+}
+
+function insertAtStart(slot: Slot, node: TreeNode, method: string): void {
   const { startContainer, startOffset } = slot;
+  if (node === startContainer)
+    throw new DOMException(
+      `Failed to execute '${method}' on 'Range': Unable to insert a node into a Range starting from the node itself.`,
+      "HierarchyRequestError",
+    );
   if (
     typeOf(startContainer) === COMMENT ||
     isInclusiveAncestor(node, startContainer)
   )
     throw new DOMException(
-      "Failed to execute 'insertNode' on 'Range': The new child element contains the parent.",
+      `Failed to execute '${method}' on 'Range': The new child element contains the parent.`,
       "HierarchyRequestError",
     );
   let parent: TreeNode;
   let reference: TreeNode | null;
   if (typeOf(startContainer) === TEXT) {
-    parent = requiredParent("insertNode", startContainer);
+    parent = requiredParent(method, startContainer);
     reference = Reflect.apply(
       Reflect.get(startContainer, "splitText") as (offset: number) => TreeNode,
       startContainer,
@@ -738,13 +755,13 @@ export class Range extends NodeRange<TreeNode> {
   }
 
   deleteContents(): void {
-    extract(slotOf(this), false);
+    extract(slotOf(this), false, "deleteContents");
   }
 
   detach(): void {}
 
   extractContents(): TreeNode {
-    return extract(slotOf(this), true);
+    return extract(slotOf(this), true, "extractContents");
   }
 
   getBoundingClientRect(): DOMRect {
@@ -756,7 +773,7 @@ export class Range extends NodeRange<TreeNode> {
   }
 
   insertNode(node: TreeNode): void {
-    insertNode(slotOf(this), node);
+    insertNode(slotOf(this), node, "insertNode");
   }
 
   intersectsNode(node: TreeNode): boolean {
@@ -831,14 +848,19 @@ export class Range extends NodeRange<TreeNode> {
           "Failed to execute 'surroundContents' on 'Range': The Range has partially selected a non-Text node.",
           "InvalidStateError",
         );
-    const contents = extract(slot, true);
+    if (![ELEMENT, TEXT, COMMENT].includes(typeOf(parent)))
+      throw new DOMException(
+        `Failed to execute 'surroundContents' on 'Range': The node provided is of type '${parent.nodeName}'.`,
+        "InvalidNodeTypeError",
+      );
+    const contents = extract(slot, true, "surroundContents");
     for (
       let first = childrenOf(parent)[0];
       first != null;
       first = childrenOf(parent)[0]
     )
       parent.removeChild(first);
-    insertNode(slot, parent);
+    insertNode(slot, parent, "surroundContents");
     parent.appendChild(contents);
     selectNode(slot, parent);
   }

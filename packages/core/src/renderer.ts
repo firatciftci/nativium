@@ -1081,13 +1081,16 @@ function emptyIfNull(value: unknown): string {
 
 export function convertNodes(
   items: Array<NodeLike>,
-): Array<SNChild | SNFragment> {
+  context: string,
+): Array<SNChild | SNFragment> | null {
   const nodes = items.map((item) => toNode(item));
   if (nodes.length < 2) return nodes;
-  for (const node of nodes)
-    if (!(node instanceof SNFragment) && slots(node).parent != null)
-      removeNode(node);
-  return nodes;
+  during(context, () => {
+    for (const node of nodes)
+      if (!(node instanceof SNFragment) && slots(node).parent != null)
+        removeNode(node);
+  });
+  return nodes.some((node) => isPlacedChild(node)) ? null : nodes;
 }
 
 function viableSibling(
@@ -1107,9 +1110,12 @@ function insertAt(
   anchor: SNChild | null,
   context: string,
 ): void {
-  if (parent instanceof SNDocument)
+  if (parent instanceof SNDocument) {
     insertIntoDocument(parent, items, anchor, context);
-  else insertChecked(parent, items, anchor, context);
+    return;
+  }
+  assertListInsertable(parent, items, context);
+  during(context, () => insertNodes(parent, items, anchor));
 }
 
 function interfaceOf(node: SNNode | SNDocument): string {
@@ -1120,17 +1126,66 @@ function interfaceOf(node: SNNode | SNDocument): string {
   return "CharacterData";
 }
 
+function isRootedIn(node: SNNode, owner: SNDocument): boolean {
+  let root = rootOf(node);
+  while (root instanceof SNShadowRoot) root = rootOf(root.host);
+  return root === owner;
+}
+
+function containsParent(context: string): DOMException {
+  return new DOMException(
+    `${context}The new child element contains the parent.`,
+    "HierarchyRequestError",
+  );
+}
+
+function notReference(context: string): DOMException {
+  return new DOMException(
+    `${context}The node before which the new node is to be inserted is not a child of this node.`,
+    "NotFoundError",
+  );
+}
+
 export function assertInsertable(
   parent: SNParent,
   items: Array<SNChild | SNFragment>,
   context: string,
+  assertReference?: () => void,
 ): void {
   for (const item of items)
-    if (isShadowIncluding(item, parent))
+    if (
+      item instanceof SNDocument
+        ? isRootedIn(parent, item)
+        : isShadowIncluding(item, parent)
+    )
+      throw containsParent(context);
+  assertReference?.();
+  for (const item of items)
+    if (!(
+      item instanceof SNElement ||
+      item instanceof SNCharacterData ||
+      item instanceof SNFragment
+    ))
       throw new DOMException(
-        `${context}The new child element contains the parent.`,
+        `${context}Nodes of type '${nodeNameOf(item)}' may not be inserted inside nodes of type '${nodeNameOf(parent)}'.`,
         "HierarchyRequestError",
       );
+}
+
+function assertListInsertable(
+  parent: SNParent,
+  items: Array<SNChild | SNFragment>,
+  context: string,
+): void {
+  assertInsertable(
+    parent,
+    items.some((item) => item instanceof SNFragment)
+      ? items.flatMap((item) =>
+          item instanceof SNFragment ? [...nodesOf(item)] : [item],
+        )
+      : items,
+    context,
+  );
 }
 
 export function insertChecked(
@@ -1427,18 +1482,22 @@ export function frameRootOf(owner: SNDocument): number | undefined {
   return frameRoots.get(owner);
 }
 
+function closeFrame(owner: SNDocument): void {
+  frameHosts.delete(owner);
+  for (const child of documentNodes(owner))
+    if (child instanceof SNElement) bridge.emit(OP.remove, slots(child).nodeId);
+}
+
 export function attachFrame(host: SNElement, owner: SNDocument | null): void {
+  const previous = hostedFrames.get(host);
+  if (previous != null && previous !== owner) closeFrame(previous);
   if (owner == null) {
-    const previous = hostedFrames.get(host);
-    if (previous != null) frameHosts.delete(previous);
     hostedFrames.delete(host);
     bridge.emit(OP.attachFrame, slots(host).nodeId, NONE);
     return;
   }
   const root = frameRoots.get(owner) ?? bridge.id();
   frameRoots.set(owner, root);
-  const previous = hostedFrames.get(host);
-  if (previous != null && previous !== owner) frameHosts.delete(previous);
   hostedFrames.set(host, owner);
   frameHosts.set(owner, host);
   bridge.emit(OP.attachFrame, slots(host).nodeId, root);
@@ -1736,12 +1795,15 @@ export abstract class SNNode extends EventTarget {
       return node;
     }
     const parent = asParent(this, "insertBefore");
-    if (reference != null && slots(reference).parent !== parent)
-      throw new DOMException(
-        "Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.",
-        "NotFoundError",
-      );
-    insertChecked(parent, [node], reference, executing("insertBefore", "Node"));
+    const context =
+      insertion.context === ""
+        ? executing("insertBefore", "Node")
+        : insertion.context;
+    assertInsertable(parent, [node], context, () => {
+      if (reference != null && slots(reference).parent !== parent)
+        throw notReference(context);
+    });
+    during(context, () => insertNodes(parent, [node], reference));
     return node;
   }
 
@@ -1760,7 +1822,9 @@ export abstract class SNNode extends EventTarget {
         "Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.",
         "NotFoundError",
       );
-    removeNode(node);
+    during(executing("removeChild", "Node"), () => {
+      removeNode(node);
+    });
     return node;
   }
 
@@ -1781,20 +1845,25 @@ export abstract class SNNode extends EventTarget {
       return old;
     }
     const parent = asParent(this, "replaceChild");
-    assertInsertable(parent, [node], executing("replaceChild", "Node"));
-    if (!Object.is(slots(old).parent, this))
-      throw new DOMException(
-        "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
-        "NotFoundError",
-      );
-    during(executing("replaceChild", "Node"), () => {
+    const context = executing("replaceChild", "Node");
+    assertInsertable(parent, [node], context, () => {
+      if (slots(old).parent !== parent)
+        throw new DOMException(
+          `${context}The node to be replaced is not a child of this node.`,
+          "NotFoundError",
+        );
+    });
+    during(context, () => {
       replaceNode(parent, [node], old);
     });
     return old;
   }
 
   remove(): void {
-    if (slots(this).parent != null) removeNode(asChild(this));
+    if (slots(this).parent != null)
+      during(executing("remove", interfaceOf(this)), () => {
+        removeNode(asChild(this));
+      });
     else {
       const owner = documentParents.get(this);
       if (owner != null) removeFromDocument(owner, this, "remove");
@@ -1804,43 +1873,43 @@ export abstract class SNNode extends EventTarget {
   before(...nodes: Array<NodeLike>): void {
     const parent = parentOf(this);
     if (parent == null) return;
+    const context = executing("before", interfaceOf(this));
     const previous = viableSibling(this, nodes, "prev");
-    const items = convertNodes(nodes);
+    const items = convertNodes(nodes, context);
+    if (items == null) return;
     const anchor =
       previous == null
         ? (states.get(parent)?.first ?? null)
         : slots(previous).next;
-    insertAt(parent, items, anchor, executing("before", interfaceOf(this)));
+    insertAt(parent, items, anchor, context);
   }
 
   after(...nodes: Array<NodeLike>): void {
     const parent = parentOf(this);
     if (parent == null) return;
+    const context = executing("after", interfaceOf(this));
     const next = viableSibling(this, nodes, "next");
-    const items = convertNodes(nodes);
-    insertAt(parent, items, next, executing("after", interfaceOf(this)));
+    const items = convertNodes(nodes, context);
+    if (items != null) insertAt(parent, items, next, context);
   }
 
   replaceWith(...nodes: Array<NodeLike>): void {
     const parent = parentOf(this);
     if (parent == null) return;
+    const context = executing("replaceWith", interfaceOf(this));
+    const next = viableSibling(this, nodes, "next");
+    const items = convertNodes(nodes, context);
+    if (items == null) return;
     if (parent instanceof SNDocument) {
-      insertIntoDocument(
-        parent,
-        convertNodes(nodes),
-        this,
-        executing("replaceWith", interfaceOf(this)),
-        linked(this),
-      );
+      insertIntoDocument(parent, items, this, context, linked(this));
       return;
     }
-    const items = convertNodes(nodes);
-    assertInsertable(
-      parent,
-      items,
-      executing("replaceWith", interfaceOf(this)),
-    );
-    during(executing("replaceWith", interfaceOf(this)), () => {
+    if (slots(this).parent !== parent) {
+      insertAt(parent, items, next, context);
+      return;
+    }
+    assertListInsertable(parent, items, context);
+    during(context, () => {
       replaceNode(parent, items, asChild(this));
     });
   }
@@ -1879,25 +1948,25 @@ export abstract class SNNode extends EventTarget {
 
   append(...nodes: Array<NodeLike>): void {
     const context = executing("append", interfaceOf(this));
-    insertChecked(asParent(this, "append"), convertNodes(nodes), null, context);
+    const items = convertNodes(nodes, context);
+    if (items != null) insertAt(asParent(this, "append"), items, null, context);
   }
 
   prepend(...nodes: Array<NodeLike>): void {
     const context = executing("prepend", interfaceOf(this));
-    insertChecked(
-      asParent(this, "prepend"),
-      convertNodes(nodes),
-      slots(this).first,
-      context,
-    );
+    const items = convertNodes(nodes, context);
+    if (items == null) return;
+    insertAt(asParent(this, "prepend"), items, slots(this).first, context);
   }
 
   replaceChildren(...nodes: Array<NodeLike>): void {
-    const items = convertNodes(nodes);
     const context = executing("replaceChildren", interfaceOf(this));
-    assertInsertable(asParent(this, "replaceChildren"), items, context);
+    const items = convertNodes(nodes, context);
+    if (items == null) return;
+    const parent = asParent(this, "replaceChildren");
+    assertListInsertable(parent, items, context);
     during(context, () => {
-      replaceAll(asParent(this, "replaceChildren"), items);
+      replaceAll(parent, items);
     });
   }
 
@@ -2506,18 +2575,15 @@ export class SNElement extends SNNode {
       );
     const { parent } = slots(this);
     if (parent == null) return;
-    replaceNode(
-      parent,
-      [
-        markupFragment(
-          this,
-          parent instanceof SNElement ? parent : null,
-          markup,
-          failure,
-        ),
-      ],
+    const fragment = markupFragment(
       this,
+      parent instanceof SNElement ? parent : null,
+      markup,
+      failure,
     );
+    during(failure, () => {
+      replaceNode(parent, [fragment], this);
+    });
   }
 
   insertAdjacentHTML(position: string, value: unknown): void {
@@ -4970,26 +5036,22 @@ export class SNDocument extends EventTarget {
   }
 
   append(...nodes: Array<NodeLike>): void {
-    insertIntoDocument(
-      this,
-      convertNodes(nodes),
-      null,
-      executing("append", "Document"),
-    );
+    const context = executing("append", "Document");
+    const items = convertNodes(nodes, context);
+    if (items != null) insertIntoDocument(this, items, null, context);
   }
 
   prepend(...nodes: Array<NodeLike>): void {
-    insertIntoDocument(
-      this,
-      convertNodes(nodes),
-      slots(this).first,
-      executing("prepend", "Document"),
-    );
+    const context = executing("prepend", "Document");
+    const items = convertNodes(nodes, context);
+    if (items == null) return;
+    insertIntoDocument(this, items, slots(this).first, context);
   }
 
   replaceChildren(...nodes: Array<NodeLike>): void {
     const context = executing("replaceChildren", "Document");
-    const items = convertNodes(nodes);
+    const items = convertNodes(nodes, context);
+    if (items == null) return;
     if (this !== roots().document) {
       checkDocumentInsert(this, items, null, null, context, true);
       reacting(() => {
@@ -5967,6 +6029,21 @@ function documentItems(items: Array<SNNode>): Array<SNDocumentChild> {
   return nodes;
 }
 
+function placeInDocument(
+  owner: SNDocument,
+  node: SNDocumentChild,
+  reference: SNDocumentChild | null,
+): void {
+  if (slots(node).parent == null) unlinkDocumentChild(node);
+  else removeNode(linked(node));
+  if (reference != null && documentParents.get(reference) !== owner)
+    throw notReference(insertion.context);
+  adoptInto(node, owner);
+  linkDocumentChild(owner, node, reference);
+  rangesInserted(node, owner);
+  if (node instanceof SNElement) styleChanged(node);
+}
+
 function linkIntoDocument(
   owner: SNDocument,
   items: Array<SNNode>,
@@ -5983,14 +6060,7 @@ function linkIntoDocument(
     if (reference === old) reference = slots(old).next;
     unlinkDocumentChild(old);
   }
-  for (const node of nodes) {
-    if (slots(node).parent == null) unlinkDocumentChild(node);
-    else removeNode(linked(node));
-    adoptInto(node, owner);
-    linkDocumentChild(owner, node, reference);
-    rangesInserted(node, owner);
-    if (node instanceof SNElement) styleChanged(node);
-  }
+  for (const node of nodes) placeInDocument(owner, node, reference);
   queueChildList(
     owner,
     nodes,
@@ -6019,8 +6089,10 @@ export function insertIntoDocument(
       `${context}The document element cannot be replaced.`,
       "NotSupportedError",
     );
-  reacting(() => {
-    linkIntoDocument(owner, items, anchor, old);
+  during(context, () => {
+    reacting(() => {
+      linkIntoDocument(owner, items, anchor, old);
+    });
   });
 }
 
@@ -7902,19 +7974,48 @@ function customWalk(node: SNChild, visit: (element: SNElement) => void): void {
   for (const element of shadowIncluding(node)) visit(element);
 }
 
+function isFramed(parent: SNParent, node: SNChild): boolean {
+  if (!foreign.isPresent) return false;
+  for (
+    let host = frameHosts.get(ownerOf(parent));
+    host != null;
+    host = frameHosts.get(ownerOf(host))
+  )
+    if (isShadowIncluding(node, host)) return true;
+  return false;
+}
+
+function leaveParent(
+  parent: SNParent,
+  node: SNChild,
+  anchor: SNChild | null,
+): SNParent | null {
+  let previous = slots(node).parent;
+  const isScripted =
+    previous != null && !moving.isActive && didLeaveFocus(node, previous);
+  if (previous != null && isFramed(parent, node)) {
+    removeNodeNow(node, true);
+    previous = slots(node).parent;
+  }
+  const failure = isShadowIncluding(node, parent)
+    ? containsParent(insertion.context)
+    : anchor != null && slots(anchor).parent !== parent
+      ? notReference(insertion.context)
+      : null;
+  if (failure != null) {
+    if (isScripted && previous != null) removeNodeNow(node, true);
+    throw failure;
+  }
+  return previous;
+}
+
 function placeNode(
   parent: SNParent,
   node: SNChild,
   anchor: SNChild | null,
   isMoveRecorded: boolean,
 ): void {
-  if (isShadowIncluding(node, parent))
-    throw new DOMException(
-      "The new child element contains the parent.",
-      "HierarchyRequestError",
-    );
-  const previous = slots(node).parent;
-  if (previous != null && !moving.isActive) blurRemoved(node);
+  const previous = leaveParent(parent, node, anchor);
   const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
   if (
     hooks != null &&
@@ -7964,6 +8065,7 @@ function insertNodesNow(
 ): Array<SNChild> {
   const nodes: Array<SNChild> = [];
   const emptied = new Set<SNParent>();
+  let reference = anchor;
   for (const item of items) {
     if (!(item instanceof SNFragment)) {
       nodes.push(item);
@@ -7974,10 +8076,13 @@ function insertNodesNow(
     emptied.add(item);
     nodes.push(...children);
   }
+  if (reference != null && (items[0] === reference || emptied.has(parent)))
+    while (reference != null && nodes.includes(reference))
+      reference = slots(reference).next;
   for (const node of nodes)
-    placeNode(parent, node, anchor, !isEmptied(emptied, slots(node).parent));
+    placeNode(parent, node, reference, !isEmptied(emptied, slots(node).parent));
   if (isRecorded)
-    queueChildList(parent, nodes, [], slots(nodes[0])?.prev ?? null, anchor);
+    queueChildList(parent, nodes, [], slots(nodes[0])?.prev ?? null, reference);
   return nodes;
 }
 
@@ -7994,11 +8099,23 @@ export function replaceAll(
   items: Array<SNChild | SNFragment>,
 ): void {
   inserting(() => {
-    const removed = [...nodesOf(parent)];
-    for (const child of removed) removeNode(child, false);
+    if (focus.element !== parent) didBlurInside(parent);
+    const removed: Array<SNChild> = [];
+    for (
+      let child = slots(parent).first;
+      child != null;
+      child = slots(parent).first
+    ) {
+      removed.push(child);
+      removeNode(child, false);
+    }
     const added = insertNodes(parent, items, null, false);
     queueChildList(parent, added, removed, null, null);
   });
+}
+
+function isPlacedChild(node: SNChild | SNFragment): node is SNChild {
+  return !(node instanceof SNFragment) && slots(node).parent != null;
 }
 
 function replaceNode(
@@ -8011,7 +8128,14 @@ function replaceNode(
     let anchor = slots(old).next;
     while (anchor != null && items.includes(anchor))
       anchor = slots(anchor).next;
-    removeNode(old, false);
+    const isScripted =
+      focus.element != null &&
+      [old, ...items].some((node) => isShadowIncluding(node, focus.element));
+    if (isScripted)
+      for (const item of items) if (isPlacedChild(item)) removeNode(item);
+    if (slots(old).parent != null)
+      removeNode(old, slots(old).parent !== parent);
+    if (isScripted && items.some((item) => isPlacedChild(item))) return;
     const added = insertNodes(parent, items, anchor, false);
     queueChildList(parent, added, [old], prev, anchor);
   });
@@ -8023,11 +8147,26 @@ export function removeNode(node: SNChild, isRecorded = true): void {
   });
 }
 
-function blurRemoved(node: SNChild): void {
-  if (focus.element == null || !isShadowIncluding(node, focus.element)) return;
+function didBlurInside(node: SNNode): boolean {
+  if (focus.element == null || !isShadowIncluding(node, focus.element))
+    return false;
   focus.isRemoving = true;
-  focusElement(null, false);
-  focus.isRemoving = false;
+  try {
+    focusElement(null, false);
+  } finally {
+    focus.isRemoving = false;
+  }
+  return true;
+}
+
+function didLeaveFocus(node: SNChild, parent: SNParent | null): boolean {
+  if (!didBlurInside(node)) return false;
+  if (slots(node).parent !== parent)
+    throw new DOMException(
+      `${insertion.context}The node to be removed is no longer a child of this node. Perhaps it was moved in a 'blur' event handler?`,
+      "NotFoundError",
+    );
+  return true;
 }
 
 type Picker = { show: () => void; dismiss: () => void };
@@ -8079,7 +8218,7 @@ function selectFocused(element: SNElement, isFromHost: boolean): void {
 }
 
 function removeNodeNow(node: SNChild, isRecorded: boolean): void {
-  blurRemoved(node);
+  didLeaveFocus(node, slots(node).parent);
   closeRemovedPicker(node);
   const { parent } = slots(node);
   if (parent != null) {

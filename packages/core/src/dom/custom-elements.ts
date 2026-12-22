@@ -27,7 +27,7 @@ import {
   SNNode,
   SNShadowRoot,
 } from "#renderer";
-import { DOMException, invokeOn } from "#web/events";
+import { DOMException, invokeOn, operations } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { formStateHooks } from "./form-state.ts";
 import { bindConstruct } from "./html-element.ts";
@@ -97,7 +97,7 @@ function process(elements: Array<SNElement>): void {
     const list = reactions.get(element) ?? [];
     for (let next = list.shift(); next != null; next = list.shift()) {
       try {
-        next();
+        operations.during("", next);
       } catch (error) {
         report(error);
       }

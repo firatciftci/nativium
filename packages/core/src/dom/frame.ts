@@ -9,6 +9,7 @@ import {
   frameHooks,
   hostFocused,
   interfaces,
+  isConnectedNode,
   onFlush,
   ownerOf,
   slots,
@@ -239,7 +240,7 @@ class Frame {
             return null;
           }
           case "closed": {
-            return !this.element.isConnected;
+            return !isConnectedNode(this.element);
           }
           case "length": {
             return 0;
@@ -407,13 +408,17 @@ class Frame {
     const { element } = this;
     if (this.remote != null && this.remote.key !== sourceKey(element))
       this.remote = null;
-    if (element.isConnected && this.remote == null && isLocalFrame(element)) {
+    if (
+      isConnectedNode(element) &&
+      this.remote == null &&
+      isLocalFrame(element)
+    ) {
       if (this.local == null) this.openLocal();
       else this.local.sync();
       return;
     }
     this.closeLocal();
-    if (!element.isConnected || !FrameView.supported) {
+    if (!isConnectedNode(element) || !FrameView.supported) {
       this.destroy();
       return;
     }
@@ -582,7 +587,7 @@ function syncFrames(): void {
 
 function openLocalFrames(): void {
   for (const element of elements)
-    if (element.isConnected && isLocalFrame(element))
+    if (isConnectedNode(element) && isLocalFrame(element))
       frameOf(element).openLocal();
   syncAllIndices();
 }
@@ -648,20 +653,20 @@ export function installFrames(): void {
     contentWindow: {
       configurable: true,
       get(this: SNElement) {
-        return this.isConnected ? frameOf(this).contentWindow : null;
+        return isConnectedNode(this) ? frameOf(this).contentWindow : null;
       },
     },
     contentDocument: {
       configurable: true,
       get(this: SNElement) {
-        return this.isConnected ? frameOf(this).contentDocument : null;
+        return isConnectedNode(this) ? frameOf(this).contentDocument : null;
       },
     },
   });
   frameHooks.inserted = openLocalFrames;
   frameHooks.removed = (node) => {
     for (const element of framesIn(node))
-      if (!element.isConnected) frames.get(element)?.sync();
+      if (!isConnectedNode(element)) frames.get(element)?.sync();
   };
   treeHooks.attached.push(attached);
   treeHooks.detaching.push(detaching);
