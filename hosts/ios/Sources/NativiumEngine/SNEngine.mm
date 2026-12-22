@@ -968,8 +968,24 @@ struct OwnedValue {
   }
 };
 
+static bool withNatives(SNEngine *engine, const std::function<void(void *)> &body) {
+  bool isOpen = false;
+  onUi(true, [&] {
+    isOpen = engine.isOpen;
+    if (!isOpen) return;
+    __attribute__((objc_precise_lifetime)) id kept = (__bridge id)engine->_nativeContext;
+    body((__bridge void *)kept);
+  });
+  return isOpen;
+}
+
+[[noreturn]] static void closedError(jsi::Runtime &rt) {
+  throw jsi::JSError(rt, callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "InvalidStateError"),
+                                  jsi::String::createFromAscii(rt, "the page is closed")));
+}
+
 static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context, uint8_t *scratch, size_t scratchSize,
-                              const jsi::Value *args, size_t count, bool hops = false) {
+                              const jsi::Value *args, size_t count, SNEngine *page = nil) {
   constexpr size_t limit = 16;
   if (count == 0 || count > limit + 1) throw jsi::JSError(rt, "nativeCall takes a slot and at most 16 arguments");
   SNValue values[limit];
@@ -1011,9 +1027,10 @@ static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context
     }
   }
   auto slot = static_cast<uint32_t>(args[0].asNumber());
-  if (!hops) return nativeResult(rt, call(context, slot, values, size, scratch, scratchSize), scratch, scratchSize);
+  if (page == nil) return nativeResult(rt, call(context, slot, values, size, scratch, scratchSize), scratch, scratchSize);
   std::optional<OwnedValue> owned;
-  onUi(true, [&] { owned.emplace(call(context, slot, values, size, scratch, scratchSize)); });
+  if (!withNatives(page, [&](void *natives) { owned.emplace(call(natives, slot, values, size, scratch, scratchSize)); }))
+    closedError(rt);
   return nativeResult(rt, owned->view(), scratch, scratchSize);
 }
 
@@ -1021,7 +1038,7 @@ static jsi::Value nativeCall(SNEngine *engine, jsi::Runtime &rt, const jsi::Valu
   if (engine->_nativeCall == nullptr) throw jsi::JSError(rt, "this app links no native modules");
   Scratch *scratch = engine->_scratch.get();
   return callThrough(rt, engine->_nativeCall, engine->_nativeContext, scratch == nullptr ? nullptr : scratch->data(),
-                     scratch == nullptr ? 0 : scratch->size(), args, count, true);
+                     scratch == nullptr ? 0 : scratch->size(), args, count, engine);
 }
 
 static jsi::Value computed(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id, const jsi::Value &property) {
@@ -1404,8 +1421,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "nativeModule", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     NSString *name = string(rt, args[0]);
     double base = [engine->_delegate engineNativeModule:name hash:string(rt, args[1])];
+    if (!engine.isOpen) closedError(rt);
     if (base < 0) nativium::detail::moduleError(rt, name.UTF8String, base);
-    if (base == 0 && !engine.isOpen) throw jsi::JSError(rt, "the page is closed");
     return jsi::Value(base);
   });
   for (const char *name : {"nativeObserve", "nativeObserveDirect"})
@@ -1414,7 +1431,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       auto slot = static_cast<uint32_t>(args[0].asNumber());
       bool active = args[1].getBool();
       double object = args[2].asNumber();
-      onUi(true, [&] { engine->_nativeObserve(engine->_nativeContext, slot, active, object); });
+      withNatives(engine, [&](void *natives) { engine->_nativeObserve(natives, slot, active, object); });
       return jsi::Value::undefined();
     });
   method(host, "nativeControl", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1422,7 +1439,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     double target = args[0].asNumber();
     int op = static_cast<int>(args[1].asNumber());
     double out = 0;
-    onUi(true, [&] { out = engine->_nativeControl(engine->_nativeContext, target, op); });
+    bool isOpen = withNatives(engine, [&](void *natives) { out = engine->_nativeControl(natives, target, op); });
+    if (!isOpen && op == 3) closedError(rt);
     return jsi::Value(out);
   });
   method(host, "nativeMemory", 2, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {

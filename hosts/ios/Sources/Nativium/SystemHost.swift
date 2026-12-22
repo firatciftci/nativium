@@ -8,6 +8,7 @@ final class SystemHost: SnSystemSpec {
 
   isolated deinit {
     paths?.cancel()
+    if let locale { NotificationCenter.default.removeObserver(locale) }
   }
 
   func version() -> SystemVersion {

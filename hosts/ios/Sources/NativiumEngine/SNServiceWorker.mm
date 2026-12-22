@@ -6,6 +6,7 @@
 #include <NativiumCore/nativium.h>
 #include <NativiumCore/nativium_workers.hpp>
 
+#include <atomic>
 #include <memory>
 #include <string>
 
@@ -41,8 +42,32 @@ jsi::Function hostFunction(jsi::Runtime &rt, const char *name, unsigned params, 
   return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), params, std::move(body));
 }
 
-std::shared_ptr<jsi::Function> callback(jsi::Runtime &rt, const jsi::Value &value) {
-  return std::make_shared<jsi::Function>(value.asObject(rt).asFunction(rt));
+struct Life {
+  NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+  std::atomic<bool> isClosed = false;
+  int nextReply = 1;
+
+  ~Life() { [session invalidateAndCancel]; }
+};
+
+jsi::Object repliesOf(jsi::Runtime &rt) {
+  return rt.global().getPropertyAsObject(rt, "__nativium").getPropertyAsObject(rt, "serviceReplies");
+}
+
+int keep(jsi::Runtime &rt, Life &life, const jsi::Value &value) {
+  int id = life.nextReply++;
+  repliesOf(rt).setProperty(rt, std::to_string(id).c_str(), value);
+  return id;
+}
+
+void reply(nativium::WorkerPort &port, int id, NSString *_Nullable value) {
+  port.post([id, value](jsi::Runtime &rt) {
+    jsi::Object replies = repliesOf(rt);
+    std::string name = std::to_string(id);
+    jsi::Function done = replies.getPropertyAsFunction(rt, name.c_str());
+    replies.deleteProperty(rt, name.c_str());
+    done.call(rt, jsText(rt, value));
+  });
 }
 
 void request(jsi::Runtime &rt, const jsi::Value *args, size_t count, NSURLSession *session,
@@ -98,31 +123,34 @@ void request(jsi::Runtime &rt, const jsi::Value *args, size_t count, NSURLSessio
 }
 
 void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::WorkerPort> port,
-             id<SNServiceWorkerHost> owner, NSURLSession *session) {
+             id<SNServiceWorkerHost> owner, std::shared_ptr<Life> life) {
   jsi::Object service(rt);
-  service.setProperty(rt, "show", hostFunction(rt, "show", 2, [owner, port](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
-    auto done = callback(rt, args[1]);
+  service.setProperty(rt, "show", hostFunction(rt, "show", 2, [owner, port, life](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    if (life->isClosed) return jsi::Value::undefined();
+    int id = keep(rt, *life, args[1]);
     [owner serviceShow:text(rt, args[0])
                  reply:^(NSString *error) {
-                   port->post([done, error](jsi::Runtime &rt) { done->call(rt, jsText(rt, error)); });
+                   reply(*port, id, error);
                  }];
     return jsi::Value::undefined();
   }));
-  service.setProperty(rt, "shown", hostFunction(rt, "shown", 1, [owner, port](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
-    auto done = callback(rt, args[0]);
+  service.setProperty(rt, "shown", hostFunction(rt, "shown", 1, [owner, port, life](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    int id = keep(rt, *life, args[0]);
     [owner serviceShown:^(NSString *list) {
-      port->post([done, list](jsi::Runtime &rt) { done->call(rt, jsText(rt, list)); });
+      reply(*port, id, list);
     }];
     return jsi::Value::undefined();
   }));
-  service.setProperty(rt, "close", hostFunction(rt, "close", 1, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+  service.setProperty(rt, "close", hostFunction(rt, "close", 1, [owner, life](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    if (life->isClosed) return jsi::Value::undefined();
     [owner serviceClose:text(rt, args[0])];
     return jsi::Value::undefined();
   }));
   service.setProperty(rt, "load", hostFunction(rt, "load", 1, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
     return jsText(rt, [owner serviceLoad:text(rt, args[0])]);
   }));
-  service.setProperty(rt, "save", hostFunction(rt, "save", 2, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+  service.setProperty(rt, "save", hostFunction(rt, "save", 2, [owner, life](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    if (life->isClosed) return jsi::Value::undefined();
     [owner serviceSave:text(rt, args[0]) value:args[1].isString() ? text(rt, args[1]) : nil];
     return jsi::Value::undefined();
   }));
@@ -136,8 +164,9 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
     return nativium::detail::arrayBuffer(rt, static_cast<const uint8_t *>(data.bytes), data.length);
   }));
   host.setProperty(rt, "serviceHost", service);
-  host.setProperty(rt, "request", hostFunction(rt, "request", 3, [session, port](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
-    request(rt, args, count, session, port);
+  host.setProperty(rt, "serviceReplies", jsi::Object(rt));
+  host.setProperty(rt, "request", hostFunction(rt, "request", 3, [life, port](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (!life->isClosed) request(rt, args, count, life->session, port);
     return jsi::Value::undefined();
   }));
   host.setProperty(rt, "cancelRequest", hostFunction(rt, "cancelRequest", 1, [](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
@@ -150,7 +179,7 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
 @implementation SNServiceWorker {
   Root *_root;
   std::shared_ptr<nativium::Worker> _worker;
-  NSURLSession *_session;
+  std::weak_ptr<Life> _life;
 }
 
 - (instancetype)initWithOptions:(NSString *)options
@@ -158,7 +187,6 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
                           files:(NSString *)files
                            host:(id<SNServiceWorkerHost>)host {
   if ((self = [super init])) {
-    _session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
     _root = new Root();
     _root->id = sn_ports_attach(&wakeRoot, _root, 0);
     uint32_t ports[2] = {0, 0};
@@ -166,9 +194,10 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
     auto platform = SNMakeWorkerPlatform(baseURL, files, nil);
     platform->native = nullptr;
     platform->isMemoryLimited = true;
-    NSURLSession *session = _session;
-    platform->extend = [host, session](jsi::Runtime &rt, jsi::Object &object, std::shared_ptr<nativium::WorkerPort> port) {
-      install(rt, object, std::move(port), host, session);
+    auto life = std::make_shared<Life>();
+    _life = life;
+    platform->extend = [host, life](jsi::Runtime &rt, jsi::Object &object, std::shared_ptr<nativium::WorkerPort> port) {
+      install(rt, object, std::move(port), host, life);
     };
     std::string settings = options.UTF8String;
     std::string marker = "\"port\":0";
@@ -180,9 +209,9 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
 }
 
 - (void)terminate {
+  if (auto life = _life.lock()) life->isClosed = true;
   if (_worker != nullptr) _worker->terminate();
   _worker = nullptr;
-  [_session invalidateAndCancel];
   if (_root == nullptr) return;
   sn_ports_detach(_root->id);
   Root *root = _root;
