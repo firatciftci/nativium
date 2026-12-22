@@ -236,6 +236,8 @@ const VALIDITY = [
   '<geolocation style="visibility: hidden"></geolocation>',
   '<geolocation style="display: none"></geolocation>',
   '<div style="position: absolute; top: 2000px"><geolocation></geolocation></div>',
+  '<geolocation style="display: inline"></geolocation><div style="position: absolute; left: 0; top: 6px; width: 17px; height: 10.5px; background: red"></div>',
+  '<geolocation style="color: #777; background-color: #888"></geolocation><div style="position: absolute; left: 0; top: 0; width: 300px; height: 80px; background: red"></div>',
 ];
 const ROWS = 9;
 
@@ -304,6 +306,108 @@ it("validates the element's visibility and style like Chromium", async () => {
     actual.push(...(await validity(indexed.slice(start, start + ROWS))));
   await app.destroy();
   expect(actual).toEqual(await expected);
+}, 40_000);
+
+const COVER =
+  '<div style="position: absolute; left: 0; top: 0; width: 300px; height: 80px; background: red"></div>';
+const RESTYLED: Array<[string, Array<string>]> = [
+  [
+    `<geolocation style="color: #777; background-color: #888"></geolocation>${COVER}`,
+    [""],
+  ],
+  [`<geolocation style="display: inline"></geolocation>${COVER}`, [""]],
+  [
+    `<geolocation></geolocation>${COVER}`,
+    ["color: #777; background-color: #888", ""],
+  ],
+  [
+    '<geolocation style="color: #777; background-color: #888"></geolocation>',
+    [""],
+  ],
+];
+
+async function restyle([markup, styles]: [string, Array<string>]): Promise<
+  Array<string>
+> {
+  type Capability = HTMLElement & { isValid: boolean; invalidReason: string };
+  const row = document.createElement("div");
+  row.setAttribute("style", "position: absolute; left: 0; top: 90px");
+  row.innerHTML = markup;
+  const element = row.querySelector<Capability>("geolocation")!;
+  const states: Array<string> = [];
+  const record = () => {
+    const state = `${element.isValid} ${element.invalidReason}`;
+    if (states.at(-1) !== state) states.push(state);
+  };
+  element.addEventListener("validationstatuschange", record);
+  document.body.append(row);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  states.length = 0;
+  record();
+  const poll = setInterval(record, 10);
+  for (const style of styles) {
+    element.setAttribute("style", style);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  clearInterval(poll);
+  row.remove();
+  return states;
+}
+
+it("keeps a covered element invalid while its style turns valid, like Chromium", async () => {
+  const expected = Promise.all(
+    RESTYLED.map(async (entry) => {
+      const page = await open(false);
+      const states = await page.evaluate<Array<string>>(
+        `(${String(restyle)})(${JSON.stringify(entry)})`,
+      );
+      await page.close();
+      return states;
+    }),
+  );
+  const app = launch(Counter);
+  const actual: Array<Array<string>> = [];
+  for (const entry of RESTYLED) actual.push(await restyle(entry));
+  await app.destroy();
+  expect(actual).toEqual(await expected);
+  expect(actual.slice(0, 3).flat()).not.toContain("true ");
+}, 40_000);
+
+const COLUMNS =
+  '<div style="columns: 2; column-gap: 10px; width: 280px; height: 25px"><geolocation style="display: block; font-size: 13px; width: 100px; height: 30px"></geolocation></div>';
+const SPLIT = [
+  COLUMNS,
+  `${COLUMNS}<div style="position: absolute; left: 210px; top: 0; width: 130px; height: 40px; background: red"></div>`,
+];
+
+function boxes(markup: string): number {
+  document.body.innerHTML = markup;
+  const { length } = document.querySelector("geolocation")!.getClientRects();
+  document.body.replaceChildren();
+  return length;
+}
+
+it("checks each box of an element split over columns", async () => {
+  const indexed = SPLIT.map((markup, index): [number, string] => [
+    index,
+    markup,
+  ]);
+  const expected = chromiumValidity(indexed);
+  const app = launch(Counter);
+  const count = boxes(COLUMNS);
+  const actual = await validity(indexed);
+  await app.destroy();
+  expect(count).toBe(2);
+  const [uncovered, covered] = await expected;
+  expect(actual[0]).toEqual(uncovered);
+  expect(covered).toEqual([1, true, "", true, ""]);
+  expect(actual[1]).toEqual([
+    1,
+    false,
+    "intersection_occluded_or_distorted",
+    true,
+    "intersection_occluded_or_distorted",
+  ]);
 }, 40_000);
 
 const MOVED = { latitude: 1, longitude: 2, accuracy: 20 };

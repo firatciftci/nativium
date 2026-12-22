@@ -150,6 +150,8 @@ function enabledState(capability: Capability): {
 } {
   if (!capability.isRegistered)
     return { isValid: false, reason: "unsuccessful_registration" };
+  if (capability.reasons.get("style_invalid") === Infinity)
+    return { isValid: false, reason: "style_invalid" };
   for (const [reason, until] of capability.reasons)
     if (until === Infinity) return { isValid: false, reason };
   if (capability.timer != null)
@@ -321,34 +323,43 @@ function isDistorted(element: SNElement): boolean {
   return false;
 }
 
-function isCovered(element: SNElement, inner: Box): boolean {
-  const xs = [
-    inner.x + 0.5,
-    inner.x + inner.width / 2,
-    inner.x + inner.width - 0.5,
-  ];
-  const ys = [
-    inner.y + 0.5,
-    inner.y + inner.height / 2,
-    inner.y + inner.height - 0.5,
-  ];
-  for (const x of xs)
-    for (const y of ys) {
-      const hit = document.elementFromPoint(x, y);
-      if (hit !== element && (hit == null || !element.contains(hit)))
-        return true;
-    }
-  return false;
-}
-
-function visibilityOf(element: SNElement): Visibility {
-  const box = element.getBoundingClientRect();
-  const inner: Box = {
+function inset(box: Box): Box {
+  return {
     x: box.x + MARGIN,
     y: box.y + MARGIN,
     width: box.width - MARGIN * 2,
     height: box.height - MARGIN * 2,
   };
+}
+
+function isCovered(element: SNElement): boolean {
+  let isSampled = false;
+  for (const rect of element.getClientRects()) {
+    const inner = inset(rect);
+    if (inner.width <= 0 || inner.height <= 0) continue;
+    isSampled = true;
+    const xs = [
+      inner.x + 0.5,
+      inner.x + inner.width / 2,
+      inner.x + inner.width - 0.5,
+    ];
+    const ys = [
+      inner.y + 0.5,
+      inner.y + inner.height / 2,
+      inner.y + inner.height - 0.5,
+    ];
+    for (const x of xs)
+      for (const y of ys) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit !== element && (hit == null || !element.contains(hit)))
+          return true;
+      }
+  }
+  return !isSampled;
+}
+
+function visibilityOf(element: SNElement): Visibility {
+  const inner = inset(element.getBoundingClientRect());
   if (inner.width <= 0 || inner.height <= 0) return "clipped";
   const visible = visibleArea(element, inner);
   if (
@@ -356,9 +367,7 @@ function visibilityOf(element: SNElement): Visibility {
     visible.width * visible.height < inner.width * inner.height - 0.5
   )
     return "clipped";
-  return isDistorted(element) || isCovered(element, inner)
-    ? "occluded"
-    : "visible";
+  return isDistorted(element) || isCovered(element) ? "occluded" : "visible";
 }
 
 function parseColor(value: string): [number, number, number, number] | null {
