@@ -8,10 +8,13 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.SQLException
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.Keep
 import androidx.core.os.LocaleListCompat
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -31,11 +34,20 @@ internal fun appOrigin(context: Context): String =
     ?.getString("dev.nativium.origin")
     ?.trimEnd('/') ?: "https://localhost"
 
-internal class ServiceRuntime(private val context: Context, origin: String, private val finished: () -> Unit) : NetworkSink {
+private fun readCache(context: Context, origin: String): JSONObject? =
+  try {
+    JSONObject(Storage.of(context, "$origin cache").load())
+  } catch (error: SQLException) {
+    Log.e("Nativium", "reading the service workers' stored state failed", error)
+    null
+  }
+
+internal class ServiceRuntime(private val context: Context, private val origin: String, private val finished: () -> Unit) : NetworkSink {
   private val files = AppFiles(BundleUpdates.peek(context, "app"), "$origin/")
   private val http = Clients.http(context).newBuilder().addInterceptor(files).build()
   private val network = Network(http) { this }
   private val cache = Storage.of(context, "$origin cache")
+  private val unread = ConcurrentHashMap.newKeySet<String>()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private var handle = 0L
 
@@ -132,10 +144,16 @@ internal class ServiceRuntime(private val context: Context, origin: String, priv
   }
 
   @Keep
-  fun serviceLoad(key: String): String? = JSONObject(cache.load()).optString(key).ifEmpty { null }
+  fun serviceLoad(key: String): String? {
+    val stored = readCache(context, origin)
+    if (stored == null) unread.add(key) else unread.remove(key)
+    return stored?.optString(key)?.ifEmpty { null }
+  }
 
   @Keep
-  fun serviceSave(key: String, value: String?) = cache.set(key, value)
+  fun serviceSave(key: String, value: String?) {
+    if (key in unread) Log.e("Nativium", "$key isn't saved, because its stored value couldn't be read") else cache.set(key, value)
+  }
 
   @Keep
   fun serviceFinished() = finished()
@@ -230,7 +248,7 @@ internal object ServiceWorkers {
 
   fun push(context: Context, subscription: String, payload: String): Boolean {
     val origin = appOrigin(context)
-    val cache = JSONObject(Storage.of(context, "$origin cache").load())
+    val cache = readCache(context, origin) ?: return false
     val subscriptions = list(cache, PUSH)
     val found = subscriptions.firstOrNull { it.optString("id") == subscription } ?: subscriptions.singleOrNull() ?: return false
     val registration = list(cache, WORKERS).firstOrNull { it.optString("scope") == found.optString("scope") } ?: return false
@@ -242,7 +260,7 @@ internal object ServiceWorkers {
 
   fun wake(context: Context) {
     val origin = appOrigin(context)
-    val cache = JSONObject(Storage.of(context, "$origin cache").load())
+    val cache = readCache(context, origin) ?: return
     val now = System.currentTimeMillis()
     val scopes = SyncWakeups.entries(cache.optString(SyncWakeups.KEY)).filter { it.optLong("next") <= now }.map { it.optString("scope") }.toSet()
     val registrations = list(cache, WORKERS)
@@ -255,15 +273,15 @@ internal object ServiceWorkers {
 
   fun backgroundFetch(context: Context, key: String, state: JSONObject) {
     val origin = appOrigin(context)
-    val storage = Storage.of(context, "$origin cache")
-    val cache = JSONObject(storage.load())
+    val cache = readCache(context, origin) ?: return
     val stored = list(cache, FETCHES).firstOrNull { it.optString("key") == key && !it.optBoolean("isDispatched") } ?: return
     val scope = stored.optString("scope")
     val registration = list(cache, WORKERS).firstOrNull { it.optString("scope") == scope } ?: return
     val local = JSONObject().put("kind", "fetch").put("scope", scope).put("key", key).put("state", state)
     val options = options(context, registration, local) ?: return
     run(context, origin, options, WAKE_LIMIT)
-    val title = list(JSONObject(storage.load()), FETCHES).firstOrNull { it.optString("key") == key }?.optString("title") ?: return
+    val after = readCache(context, origin) ?: return
+    val title = list(after, FETCHES).firstOrNull { it.optString("key") == key }?.optString("title") ?: return
     BackgroundFetches.update(context, key, title)
   }
 
@@ -321,8 +339,8 @@ internal object SyncWakeups {
   }
 
   fun refresh(context: Context) {
-    val origin = appOrigin(context)
-    schedule(context, JSONObject(Storage.of(context, "$origin cache").load()).optString(KEY).ifEmpty { null })
+    val cache = readCache(context, appOrigin(context)) ?: return
+    schedule(context, cache.optString(KEY).ifEmpty { null })
   }
 }
 

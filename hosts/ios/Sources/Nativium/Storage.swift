@@ -6,13 +6,134 @@ import SQLite3
 private let log = Logger(subsystem: "dev.nativium", category: "storage")
 private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
+struct StorageFailure: LocalizedError {
+  var message: String
+  var isQuota = false
+
+  var errorDescription: String? { message }
+}
+
+private enum Value {
+  case text(String)
+  case blob(Data)
+}
+
+private final class Database {
+  private let file: URL?
+  private let schema: String
+  private var handle: OpaquePointer?
+
+  init(_ file: URL?, schema: String) {
+    self.file = file
+    self.schema = schema
+  }
+
+  deinit {
+    sqlite3_close(handle)
+  }
+
+  static func folder(isShared: Bool = false) -> URL? {
+    let files = FileManager.default
+    let base =
+      (isShared ? AppGroup.container : nil)
+      ?? (try? files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+    let folder = base?.appending(path: "Nativium/Storage", directoryHint: .isDirectory)
+    if let folder { try? files.createDirectory(at: folder, withIntermediateDirectories: true) }
+    return folder
+  }
+
+  func transaction(_ body: () throws -> Void) throws {
+    try exec("BEGIN IMMEDIATE")
+    do {
+      try body()
+      try exec("COMMIT")
+    } catch {
+      try? exec("ROLLBACK")
+      throw error
+    }
+  }
+
+  func run(_ sql: String, _ values: Value..., row: (OpaquePointer) -> Void = { _ in }) throws {
+    let database = try open()
+    var statement: OpaquePointer?
+    let prepared = sqlite3_prepare_v2(database, sql, -1, &statement, nil)
+    guard prepared == SQLITE_OK, let statement else { throw Self.failure(database, prepared) }
+    defer { sqlite3_finalize(statement) }
+    for (index, value) in values.enumerated() {
+      let bound = Self.bind(value, to: statement, at: Int32(index + 1))
+      if bound != SQLITE_OK { throw Self.failure(database, bound) }
+    }
+    while true {
+      let code = sqlite3_step(statement)
+      if code == SQLITE_DONE { return }
+      guard code == SQLITE_ROW else { throw Self.failure(database, code) }
+      row(statement)
+    }
+  }
+
+  private func open() throws -> OpaquePointer {
+    if let handle { return handle }
+    guard let file else { throw StorageFailure(message: "no storage folder") }
+    var opened: OpaquePointer?
+    let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
+    var code = sqlite3_open_v2(file.path, &opened, flags, nil)
+    if code == SQLITE_OK {
+      sqlite3_busy_timeout(opened, 2000)
+      code = sqlite3_exec(
+        opened, "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; CREATE TABLE IF NOT EXISTS \(schema) WITHOUT ROWID;",
+        nil, nil, nil)
+    }
+    guard code == SQLITE_OK, let opened else {
+      let failure = Self.failure(opened, code)
+      sqlite3_close(opened)
+      throw failure
+    }
+    handle = opened
+    return opened
+  }
+
+  private func exec(_ sql: String) throws {
+    let database = try open()
+    let code = sqlite3_exec(database, sql, nil, nil, nil)
+    if code != SQLITE_OK { throw Self.failure(database, code) }
+  }
+
+  private static func failure(_ database: OpaquePointer?, _ code: Int32) -> StorageFailure {
+    StorageFailure(message: String(cString: sqlite3_errmsg(database)), isQuota: code == SQLITE_FULL)
+  }
+
+  private static func bind(_ value: Value, to statement: OpaquePointer, at position: Int32) -> Int32 {
+    switch value {
+    case .text(let text):
+      text.withCString { sqlite3_bind_text(statement, position, $0, Int32(text.utf8.count), transient) }
+    case .blob(let data) where data.isEmpty:
+      sqlite3_bind_zeroblob(statement, position, 0)
+    case .blob(let data):
+      data.withUnsafeBytes { sqlite3_bind_blob(statement, position, $0.baseAddress, Int32($0.count), transient) }
+    }
+  }
+}
+
+private struct Writes {
+  var isCleared = false
+  var items: Dictionary<String, String?> = [:]
+
+  var isEmpty: Bool { !isCleared && items.isEmpty }
+
+  mutating func add(_ later: Writes) {
+    if later.isCleared { self = later } else { items.merge(later.items) { $1 } }
+  }
+}
+
 final class Storage: @unchecked Sendable {
   private static let lock = NSLock()
   nonisolated(unsafe) private static var stores: Dictionary<String, Storage> = [:]
   private let queue = DispatchQueue(label: "dev.nativium.storage")
-  private let name: String
-  private let isShared: Bool
-  private var database: OpaquePointer?
+  private let database: Database
+  private let pendingLock = NSLock()
+  private var pending = Writes()
+  private var isQueued = false
+  private var isRetrying = false
   private(set) var version = 0.0
 
   static func of(origin: String, isShared: Bool = false) -> Storage {
@@ -25,91 +146,85 @@ final class Storage: @unchecked Sendable {
   }
 
   private init(origin: String, isShared: Bool) {
-    name = origin.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
-    self.isShared = isShared
-    queue.async { [self] in _ = open() }
+    let name = origin.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
+    database = Database(
+      Database.folder(isShared: isShared)?.appending(path: "\(name).sqlite"),
+      schema: "items (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
   }
 
-  deinit {
-    sqlite3_close(database)
-  }
-
-  func load() -> String {
-    queue.sync {
+  func load() throws -> String {
+    try queue.sync {
+      drain()
       var items: Dictionary<String, String> = [:]
-      run("SELECT key, value FROM items") { statement in
-        while sqlite3_step(statement) == SQLITE_ROW {
-          items[Self.column(statement, 0)] = Self.column(statement, 1)
-        }
+      try database.run("SELECT key, value FROM items") { statement in
+        items[Self.column(statement, 0)] = Self.column(statement, 1)
       }
-      guard let data = try? JSONSerialization.data(withJSONObject: items) else { return "{}" }
-      return String(decoding: data, as: UTF8.self)
+      let unwritten = pendingLock.withLock { pending }
+      if unwritten.isCleared { items = [:] }
+      for (key, value) in unwritten.items { items[key] = value }
+      return String(decoding: try JSONSerialization.data(withJSONObject: items), as: UTF8.self)
     }
   }
 
   func set(_ key: String, value: String?) {
-    version += 1
-    queue.async { [self] in
-      if let value {
-        run("INSERT OR REPLACE INTO items (key, value) VALUES (?, ?)", key, value) { sqlite3_step($0) }
-      } else {
-        run("DELETE FROM items WHERE key = ?", key) { sqlite3_step($0) }
-      }
-    }
+    enqueue(Writes(items: [key: value]))
   }
 
   func clear() {
-    version += 1
-    queue.async { [self] in
-      run("DELETE FROM items") { sqlite3_step($0) }
-    }
+    enqueue(Writes(isCleared: true))
   }
 
   func flush() {
-    queue.sync {}
+    queue.sync { drain() }
   }
 
-  private func open() -> OpaquePointer? {
-    if let database { return database }
-    let files = FileManager.default
-    guard
-      let base = (isShared ? AppGroup.container : nil)
-        ?? (try? files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
-    else { return nil }
-    let folder = base.appending(path: "Nativium/Storage", directoryHint: .isDirectory)
-    try? files.createDirectory(at: folder, withIntermediateDirectories: true)
-    var handle: OpaquePointer?
-    let path = folder.appending(path: "\(name).sqlite").path
-    guard
-      sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK
-    else {
-      log.error("opening \(path, privacy: .public) failed")
-      sqlite3_close(handle)
-      return nil
+  private func enqueue(_ writes: Writes) {
+    version += 1
+    let isFirst = pendingLock.withLock {
+      let isFirst = !isQueued
+      isQueued = true
+      pending.add(writes)
+      return isFirst
     }
-    sqlite3_exec(
-      handle,
-      """
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
-      CREATE TABLE IF NOT EXISTS items (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
-      """, nil, nil, nil)
-    database = handle
-    return handle
+    if isFirst { queue.async { [self] in drain() } }
   }
 
-  private func run(_ sql: String, _ values: String..., body: (OpaquePointer) -> Void) {
-    guard let database = open() else { return }
-    var statement: OpaquePointer?
-    guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-      log.error("\(String(cString: sqlite3_errmsg(database)), privacy: .public)")
-      return
+  private func drain() {
+    var writes = pendingLock.withLock {
+      let taken = pending
+      pending = Writes()
+      isQueued = false
+      return taken
     }
-    defer { sqlite3_finalize(statement) }
-    for (index, value) in values.enumerated() {
-      _ = value.withCString { sqlite3_bind_text(statement, Int32(index + 1), $0, Int32(value.utf8.count), transient) }
+    if writes.isEmpty { return }
+    do {
+      try database.transaction {
+        if writes.isCleared { try database.run("DELETE FROM items") }
+        for (key, value) in writes.items {
+          if let value {
+            try database.run("INSERT OR REPLACE INTO items (key, value) VALUES (?, ?)", .text(key), .text(value))
+          } else {
+            try database.run("DELETE FROM items WHERE key = ?", .text(key))
+          }
+        }
+      }
+    } catch {
+      pendingLock.withLock {
+        writes.add(pending)
+        pending = writes
+      }
+      log.error("saving localStorage failed, and is tried again: \(error.localizedDescription, privacy: .public)")
+      retry()
     }
-    body(statement)
+  }
+
+  private func retry() {
+    if isRetrying { return }
+    isRetrying = true
+    queue.asyncAfter(deadline: .now() + 5) { [self] in
+      isRetrying = false
+      drain()
+    }
   }
 
   private static func column(_ statement: OpaquePointer, _ index: Int32) -> String {
@@ -120,11 +235,6 @@ final class Storage: @unchecked Sendable {
 }
 
 final class DataStore: @unchecked Sendable {
-  struct Failure: Error {
-    var message: String
-    var isQuota: Bool
-  }
-
   private static let lock = NSLock()
   nonisolated(unsafe) private static var stores: Dictionary<String, DataStore> = [:]
 
@@ -139,24 +249,16 @@ final class DataStore: @unchecked Sendable {
 
   private let queue = DispatchQueue(label: "dev.nativium.data")
   private let file: URL?
-  private var database: OpaquePointer?
+  private let database: Database
 
   private init(origin: String) {
     let name = origin.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
-    let files = FileManager.default
-    let base = try? files.url(
-      for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-    let folder = base?.appending(path: "Nativium/Storage", directoryHint: .isDirectory)
-    if let folder { try? files.createDirectory(at: folder, withIntermediateDirectories: true) }
-    file = folder?.appending(path: "\(name).sqlite")
-  }
-
-  deinit {
-    sqlite3_close(database)
+    file = Database.folder()?.appending(path: "\(name).sqlite")
+    database = Database(file, schema: "entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL)")
   }
 
   func read(
-    _ range: Data, limit: Int?, isReverse: Bool, done: @escaping @Sendable (Result<Data, Failure>) -> Void
+    _ range: Data, limit: Int?, isReverse: Bool, done: @escaping @Sendable (Result<Data, Error>) -> Void
   ) {
     queue.async { [self] in
       let parts = Self.split(range)
@@ -171,27 +273,23 @@ final class DataStore: @unchecked Sendable {
               Self.append(Data(), to: &out)
               Self.append(Data(), to: &out)
             }
-            try run(
+            try database.run(
               "SELECT key, value FROM entries WHERE key >= ?1 AND key < ?2 ORDER BY key \(order)\(bound)",
-              [parts[start], parts[start + 1]]
+              .blob(parts[start]), .blob(parts[start + 1])
             ) { statement in
-              while sqlite3_step(statement) == SQLITE_ROW {
-                Self.append(Self.blob(statement, 0), to: &out)
-                Self.append(Self.blob(statement, 1), to: &out)
-              }
-              return SQLITE_DONE
+              Self.append(Self.blob(statement, 0), to: &out)
+              Self.append(Self.blob(statement, 1), to: &out)
             }
           }
           return out
-        }.mapError { $0 as? Failure ?? Failure(message: "\($0)", isQuota: false) })
+        })
     }
   }
 
-  func write(_ ops: Data, done: @escaping @Sendable (Failure?) -> Void) {
+  func write(_ ops: Data, done: @escaping @Sendable (Error?) -> Void) {
     queue.async { [self] in
       do {
-        try exec("BEGIN IMMEDIATE")
-        do {
+        try database.transaction {
           var offset = ops.startIndex
           while offset < ops.endIndex {
             let op = ops[offset]
@@ -199,21 +297,22 @@ final class DataStore: @unchecked Sendable {
             let first = Self.take(ops, &offset)
             let second = Self.take(ops, &offset)
             switch op {
-            case 0: try run("INSERT OR REPLACE INTO entries (key, value) VALUES (?1, ?2)", [first, second]) { sqlite3_step($0) }
-            case 1: try run("DELETE FROM entries WHERE key = ?1", [first]) { sqlite3_step($0) }
-            default: try run("DELETE FROM entries WHERE key >= ?1 AND key < ?2", [first, second]) { sqlite3_step($0) }
+            case 0:
+              try database.run("INSERT OR REPLACE INTO entries (key, value) VALUES (?1, ?2)", .blob(first), .blob(second))
+            case 1: try database.run("DELETE FROM entries WHERE key = ?1", .blob(first))
+            default: try database.run("DELETE FROM entries WHERE key >= ?1 AND key < ?2", .blob(first), .blob(second))
             }
           }
-          try exec("COMMIT")
-          done(nil)
-        } catch {
-          try? exec("ROLLBACK")
-          throw error
         }
+        done(nil)
       } catch {
-        done(error as? Failure ?? Failure(message: "\(error)", isQuota: false))
+        done(error)
       }
     }
+  }
+
+  func settled(_ done: @escaping @Sendable () -> Void) {
+    queue.async(execute: done)
   }
 
   func estimate() -> Dictionary<String, Any> {
@@ -226,58 +325,6 @@ final class DataStore: @unchecked Sendable {
     }
     let capacity = (try? file?.resourceValues(forKeys: [.volumeTotalCapacityKey]).volumeTotalCapacity) ?? 0
     return ["usage": usage, "quota": Int(Double(capacity) * 0.6)]
-  }
-
-  private func open() throws -> OpaquePointer {
-    if let database { return database }
-    guard let file else { throw Failure(message: "no storage folder", isQuota: false) }
-    var handle: OpaquePointer?
-    guard
-      sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nil)
-        == SQLITE_OK, let handle
-    else {
-      sqlite3_close(handle)
-      throw Failure(message: "opening \(file.path) failed", isQuota: false)
-    }
-    sqlite3_exec(
-      handle,
-      """
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
-      CREATE TABLE IF NOT EXISTS entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID;
-      """, nil, nil, nil)
-    database = handle
-    return handle
-  }
-
-  private func failure(_ database: OpaquePointer, _ code: Int32) -> Failure {
-    Failure(message: String(cString: sqlite3_errmsg(database)), isQuota: code == SQLITE_FULL)
-  }
-
-  private func exec(_ sql: String) throws {
-    let database = try open()
-    let code = sqlite3_exec(database, sql, nil, nil, nil)
-    if code != SQLITE_OK { throw failure(database, code) }
-  }
-
-  private func run(_ sql: String, _ values: Array<Data>, body: (OpaquePointer) -> Int32) throws {
-    let database = try open()
-    var statement: OpaquePointer?
-    let prepared = sqlite3_prepare_v2(database, sql, -1, &statement, nil)
-    guard prepared == SQLITE_OK, let statement else { throw failure(database, prepared) }
-    defer { sqlite3_finalize(statement) }
-    for (index, value) in values.enumerated() {
-      let position = Int32(index + 1)
-      if value.isEmpty {
-        sqlite3_bind_zeroblob(statement, position, 0)
-      } else {
-        _ = value.withUnsafeBytes {
-          sqlite3_bind_blob(statement, position, $0.baseAddress, Int32($0.count), transient)
-        }
-      }
-    }
-    let code = body(statement)
-    if code != SQLITE_DONE && code != SQLITE_ROW { throw failure(database, code) }
   }
 
   private static func blob(_ statement: OpaquePointer, _ index: Int32) -> Data {

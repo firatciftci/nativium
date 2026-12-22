@@ -54,15 +54,15 @@ function versionOf(slot: Slot): number | null {
 function itemsOf(slot: Slot): Map<string, string> {
   const version = versionOf(slot);
   if (slot.items != null && version === slot.version) return slot.items;
+  const text = slot.backend?.load() ?? "";
+  const stored = JSON.parse(text === "" ? "{}" : text) as Record<
+    string,
+    unknown
+  >;
   const items = new Map<string, string>();
   slot.items = items;
   slot.size = 0;
   slot.version = version;
-  if (slot.backend == null) return items;
-  const stored = JSON.parse(slot.backend.load() || "{}") as Record<
-    string,
-    unknown
-  >;
   for (const [key, value] of Object.entries(stored)) {
     if (typeof value !== "string") continue;
     items.set(key, value);

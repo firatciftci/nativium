@@ -52,7 +52,8 @@
     "capture-platform": "node scripts/capture-platform.ts",
     "device": "node scripts/device-run.ts",
     "corpus": "node scripts/corpus.ts",
-    "verify:device": "node scripts/verify-device.ts"
+    "verify:device": "node scripts/verify-device.ts",
+    "verify:storage": "node scripts/storage-device.ts"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"

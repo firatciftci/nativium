@@ -100,7 +100,7 @@ NS_SWIFT_UI_ACTOR
                gap:(double)milliseconds
            planted:(NSString *)planted NS_SWIFT_NAME(engineKeys(_:gap:planted:));
 - (nullable NSString *)engineField;
-- (NSString *)engineStorageLoad:(NSInteger)scope NS_SWIFT_NAME(engineStorageLoad(_:));
+- (id)engineStorageLoad:(NSInteger)scope NS_SWIFT_NAME(engineStorageLoad(_:));
 - (void)engineStorageSet:(NSString *)key value:(nullable NSString *)value scope:(NSInteger)scope NS_SWIFT_NAME(engineStorageSet(_:value:scope:));
 - (void)engineStorageClear:(NSInteger)scope NS_SWIFT_NAME(engineStorageClear(_:));
 - (double)engineStorageVersion:(NSInteger)scope NS_SWIFT_NAME(engineStorageVersion(_:));
@@ -197,7 +197,7 @@ NS_SWIFT_UI_ACTOR
 - (void)focused:(int32_t)target;
 - (BOOL)back:(BOOL)animated;
 - (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url NS_SWIFT_NAME(allowsLoad(_:url:));
-- (void)visibility:(BOOL)hidden;
+- (void)visibility:(BOOL)hidden done:(void (NS_SWIFT_SENDABLE ^)(void))done NS_SWIFT_NAME(visibility(_:done:));
 - (void)markPrerendering;
 - (void)activate;
 - (void)keyboard:(double)inset;

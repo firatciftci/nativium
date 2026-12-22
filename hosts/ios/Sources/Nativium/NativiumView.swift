@@ -950,15 +950,29 @@ final class Answer<Value>: @unchecked Sendable {
     for store in stores { store.flush() }
   }
 
-  @objc private func didEnterBackground() {
-    flushStorage()
+  private static func saveState() {
     BackgroundSync.schedule()
-    engine?.visibility(true)
     Restoration.save()
   }
 
+  @objc private func didEnterBackground() {
+    flushStorage()
+    Self.saveState()
+    guard let engine else { return }
+    let task = BackgroundTask(named: "dev.nativium.storage")
+    engine.visibility(true) { [stores, data] in
+      for store in stores { store.flush() }
+      DispatchQueue.main.async {
+        Self.saveState()
+        DispatchQueue.main.asyncAfter(deadline: .now() + transactionGrace) {
+          data.settled { DispatchQueue.main.async { task.end() } }
+        }
+      }
+    }
+  }
+
   @objc private func willEnterForeground() {
-    engine?.visibility(false)
+    engine?.visibility(false) {}
   }
 
   @objc private func edgeSwiped(_ pan: UIScreenEdgePanGestureRecognizer) {
@@ -1769,8 +1783,8 @@ final class Answer<Value>: @unchecked Sendable {
     }
   }
 
-  public func engineStorageLoad(_ scope: Int) -> String {
-    stores[scope].load()
+  public func engineStorageLoad(_ scope: Int) -> Any {
+    do { return try stores[scope].load() } catch { return error as NSError }
   }
 
   public func engineStorageSet(_ key: String, value: String?, scope: Int) {
@@ -1787,6 +1801,23 @@ final class Answer<Value>: @unchecked Sendable {
 }
 
 private let tapSlop: CGFloat = 10
+
+private let transactionGrace = 1.0
+
+@MainActor
+private final class BackgroundTask {
+  private var id = UIBackgroundTaskIdentifier.invalid
+
+  init(named name: String) {
+    id = UIApplication.shared.beginBackgroundTask(withName: name) { self.end() }
+  }
+
+  func end() {
+    if id == .invalid { return }
+    UIApplication.shared.endBackgroundTask(id)
+    id = .invalid
+  }
+}
 
 final class ResizeGrip: UIView {
   weak var owner: NativiumView?

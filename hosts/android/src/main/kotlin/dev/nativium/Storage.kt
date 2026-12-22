@@ -2,24 +2,103 @@ package dev.nativium
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.DatabaseErrorHandler
+import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteFullException
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.StatFs
+import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+
+private val keepsDamagedFile = DatabaseErrorHandler { db ->
+  Log.e("Nativium", "SQLite reports that ${db.path} is damaged")
+}
+
+private const val CHUNK = 512 * 1024
+
+private fun whole(column: String, blob: String = column) = "CASE WHEN length($blob) <= $CHUNK THEN $column END, length($blob)"
+
+private fun SQLiteDatabase.inPieces(blob: String, row: String, length: Long): ByteArray {
+  val out = ByteArrayOutputStream(length.toInt())
+  var offset = 1L
+  while (offset <= length) {
+    rawQuery("SELECT substr($blob, $offset, $CHUNK) FROM entries WHERE $row", null).use { cursor ->
+      if (cursor.moveToFirst()) out.write(cursor.getBlob(0) ?: ByteArray(0))
+    }
+    offset += CHUNK
+  }
+  return out.toByteArray()
+}
+
+private fun textOf(bytes: ByteArray): String {
+  val out = StringBuilder(bytes.size)
+  var at = 0
+  while (at < bytes.size) {
+    val lead = bytes[at++].toInt() and 0xff
+    val more =
+      when {
+        lead < 0xc0 -> 0
+        lead < 0xe0 -> 1
+        lead < 0xf0 -> 2
+        else -> 3
+      }
+    var code = if (more == 0) lead else lead and (0x3f shr more)
+    repeat(more) { code = (code shl 6) or (bytes.getOrElse(at++) { 0 }.toInt() and 0x3f) }
+    out.appendCodePoint(if (Character.isValidCodePoint(code)) code else 0xfffd)
+  }
+  return out.toString()
+}
+
+private fun SQLiteDatabase.transact(body: () -> Unit) {
+  beginTransaction()
+  try {
+    body()
+    setTransactionSuccessful()
+  } catch (error: Exception) {
+    try {
+      endTransaction()
+    } catch (rollback: SQLException) {
+      error.addSuppressed(rollback)
+    }
+    throw error
+  }
+  endTransaction()
+}
 
 internal class Storage private constructor(context: Context, scope: String) {
   private val context = context.applicationContext
-  private class Write(val key: String?, val value: String?)
+
+  private class Writes(var isCleared: Boolean = false, var items: HashMap<String, String?> = HashMap()) {
+    val isEmpty: Boolean
+      get() = !isCleared && items.isEmpty()
+
+    fun add(later: Writes) {
+      if (later.isCleared) {
+        isCleared = true
+        items = HashMap(later.items)
+      } else {
+        items.putAll(later.items)
+      }
+    }
+
+    fun applyTo(stored: JSONObject): JSONObject {
+      val out = if (isCleared) JSONObject() else stored
+      for ((key, value) in items) out.put(key, value)
+      return out
+    }
+  }
 
   private val helper =
-    object : SQLiteOpenHelper(context.applicationContext, fileName(scope), null, 1) {
+    object : SQLiteOpenHelper(context.applicationContext, fileName(scope), null, 1, keepsDamagedFile) {
       override fun onConfigure(db: SQLiteDatabase) {
         db.enableWriteAheadLogging()
       }
@@ -30,43 +109,64 @@ internal class Storage private constructor(context: Context, scope: String) {
 
       override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
     }
-  private val writer: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "nativium-storage") }
-  private var pending = ArrayList<Write>()
+  private val writer = Executors.newSingleThreadScheduledExecutor { Thread(it, "nativium-storage") }
+  private var pending = Writes()
+  private var isQueued = false
+  private var isRetrying = false
   var version = 0.0
     private set
 
   init {
-    writer.execute { helper.readableDatabase }
+    writer.execute {
+      try {
+        helper.readableDatabase
+      } catch (error: SQLException) {
+        Log.e("Nativium", "opening localStorage failed", error)
+      }
+    }
   }
 
   fun load(): String =
-    writer
-      .submit<String> {
-        val out = JSONObject()
-        helper.readableDatabase.rawQuery("SELECT key, value FROM entries", null).use { cursor ->
-          while (cursor.moveToNext()) out.put(cursor.getString(0), cursor.getString(1))
+    try {
+      writer
+        .submit<String> {
+          drain()
+          val out = JSONObject()
+          val db = helper.readableDatabase
+          db.rawQuery("SELECT rowid, ${whole("key", KEY)}, ${whole("value", VALUE)} FROM entries", null).use { cursor ->
+            while (cursor.moveToNext()) {
+              val row = "rowid = ${cursor.getLong(0)}"
+              val key = if (cursor.isNull(1)) textOf(db.inPieces(KEY, row, cursor.getLong(2))) else cursor.getString(1)
+              val value = if (cursor.isNull(3)) textOf(db.inPieces(VALUE, row, cursor.getLong(4))) else cursor.getString(3)
+              out.put(key, value)
+            }
+          }
+          synchronized(this) { pending.applyTo(out) }.toString()
         }
-        out.toString()
-      }
-      .get()
+        .get()
+    } catch (error: ExecutionException) {
+      throw error.cause ?: error
+    }
 
   fun set(key: String, value: String?) {
-    enqueue(Write(key, value))
+    enqueue(Writes(items = hashMapOf(key to value)))
     if (key == SyncWakeups.KEY) SyncWakeups.changed(context, value)
   }
 
-  fun clear() = enqueue(Write(null, null))
+  fun clear() = enqueue(Writes(isCleared = true))
 
   fun flush() {
-    writer.submit {}.get()
+    writer.submit(::drain).get()
   }
 
-  private fun enqueue(write: Write) {
+  private fun enqueue(writes: Writes) {
     version++
     val isFirst =
       synchronized(this) {
-        pending.add(write)
-        pending.size == 1
+        val isFirst = !isQueued
+        isQueued = true
+        pending.add(writes)
+        isFirst
       }
     if (isFirst) writer.execute(::drain)
   }
@@ -75,36 +175,61 @@ internal class Storage private constructor(context: Context, scope: String) {
     val writes =
       synchronized(this) {
         val taken = pending
-        pending = ArrayList()
+        pending = Writes()
+        isQueued = false
         taken
       }
-    if (writes.isEmpty()) return
-    val db = helper.writableDatabase
-    db.beginTransaction()
+    if (writes.isEmpty) return
     try {
-      for (write in writes) {
-        when {
-          write.key == null -> db.delete("entries", null, null)
-          write.value == null -> db.delete("entries", "key = ?", arrayOf(write.key))
-          else ->
-            db.insertWithOnConflict(
-              "entries",
-              null,
-              ContentValues().apply {
-                put("key", write.key)
-                put("value", write.value)
-              },
-              SQLiteDatabase.CONFLICT_REPLACE,
-            )
-        }
+      save(writes)
+    } catch (error: SQLException) {
+      synchronized(this) {
+        writes.add(pending)
+        pending = writes
       }
-      db.setTransactionSuccessful()
-    } finally {
-      db.endTransaction()
+      Log.e("Nativium", "saving localStorage failed, and is tried again", error)
+      retry()
     }
   }
 
+  private fun save(writes: Writes) {
+    val db = helper.writableDatabase
+    db.transact {
+      if (writes.isCleared) db.delete("entries", null, null)
+      for ((key, value) in writes.items) {
+        if (value == null) {
+          db.delete("entries", "key = ?", arrayOf(key))
+          continue
+        }
+        db.insertWithOnConflict(
+          "entries",
+          null,
+          ContentValues().apply {
+            put("key", key)
+            put("value", value)
+          },
+          SQLiteDatabase.CONFLICT_REPLACE,
+        )
+      }
+    }
+  }
+
+  private fun retry() {
+    if (isRetrying) return
+    isRetrying = true
+    writer.schedule(
+      {
+        isRetrying = false
+        drain()
+      },
+      5,
+      TimeUnit.SECONDS,
+    )
+  }
+
   companion object {
+    private const val KEY = "CAST(key AS BLOB)"
+    private const val VALUE = "CAST(value AS BLOB)"
     private val stores = HashMap<String, Storage>()
 
     fun of(context: Context, scope: String): Storage =
@@ -123,7 +248,7 @@ internal class DataStore private constructor(context: Context, scope: String) {
   private val name = "nativium-data-${digest(scope)}.db"
   private val file = context.applicationContext.getDatabasePath(name)
   private val helper =
-    object : SQLiteOpenHelper(context.applicationContext, name, null, 1) {
+    object : SQLiteOpenHelper(context.applicationContext, name, null, 1, keepsDamagedFile) {
       override fun onConfigure(db: SQLiteDatabase) {
         db.enableWriteAheadLogging()
       }
@@ -150,12 +275,12 @@ internal class DataStore private constructor(context: Context, scope: String) {
             append(out, ByteArray(0))
           }
           val query =
-            "SELECT key, CASE WHEN length(value) <= $CHUNK THEN value END, length(value) FROM entries " +
+            "SELECT key, ${whole("value")} FROM entries " +
               "WHERE key >= ${hex(parts[start])} AND key < ${hex(parts[start + 1])} ORDER BY key $order$bound"
           db.rawQuery(query, null).use { cursor ->
             while (cursor.moveToNext()) {
               val key = cursor.getBlob(0)
-              val value = if (cursor.isNull(1)) large(db, key, cursor.getLong(2)) else cursor.getBlob(1)
+              val value = if (cursor.isNull(1)) db.inPieces("value", "key = ${hex(key)}", cursor.getLong(2)) else cursor.getBlob(1)
               append(out, key)
               append(out, value)
             }
@@ -171,8 +296,7 @@ internal class DataStore private constructor(context: Context, scope: String) {
     executor.execute {
       try {
         val db = helper.writableDatabase
-        db.beginTransaction()
-        try {
+        db.transact {
           val put = db.compileStatement("INSERT OR REPLACE INTO entries (key, value) VALUES (?, coalesce(?, zeroblob(0)))")
           val remove = db.compileStatement("DELETE FROM entries WHERE key = ?")
           val range = db.compileStatement("DELETE FROM entries WHERE key >= ? AND key < ?")
@@ -192,9 +316,6 @@ internal class DataStore private constructor(context: Context, scope: String) {
             if (op != 1) statement.bindBlob(2, second)
             statement.executeUpdateDelete()
           }
-          db.setTransactionSuccessful()
-        } finally {
-          db.endTransaction()
         }
         done(null)
       } catch (error: Exception) {
@@ -209,22 +330,9 @@ internal class DataStore private constructor(context: Context, scope: String) {
     return JSONObject().put("usage", usage).put("quota", (total * 0.6).toLong())
   }
 
-  private fun large(db: SQLiteDatabase, key: ByteArray, length: Long): ByteArray {
-    val out = ByteArrayOutputStream(length.toInt())
-    var offset = 1L
-    while (offset <= length) {
-      db.rawQuery("SELECT substr(value, $offset, $CHUNK) FROM entries WHERE key = ${hex(key)}", null).use { cursor ->
-        if (cursor.moveToFirst()) out.write(cursor.getBlob(0) ?: ByteArray(0))
-      }
-      offset += CHUNK
-    }
-    return out.toByteArray()
-  }
-
   private fun failure(error: Exception) = Failure(error.message ?: error.toString(), error is SQLiteFullException)
 
   companion object {
-    private const val CHUNK = 512 * 1024
     private val stores = HashMap<String, DataStore>()
 
     fun of(context: Context, scope: String): DataStore =

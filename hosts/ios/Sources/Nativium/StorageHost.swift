@@ -52,7 +52,8 @@ final class StorageHost: SnStorageSpec {
     return store
   }
 
-  nonisolated private static func error(_ failure: DataStore.Failure) -> DOMError {
-    failure.isQuota ? .quotaExceeded(failure.message) : .unknown(failure.message)
+  nonisolated private static func error(_ error: Error) -> DOMError {
+    (error as? StorageFailure)?.isQuota == true
+      ? .quotaExceeded(error.localizedDescription) : .unknown(error.localizedDescription)
   }
 }

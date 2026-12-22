@@ -1,0 +1,584 @@
+import { DEV_ACTIVITY } from "nativium/internal/hosts";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { devShell } from "#cli/build";
+import { withToken } from "#core/dev/token";
+import { adb as runAdb } from "./adb.ts";
+import { isEventually, startDev, suiteExit, target } from "./device.ts";
+import { simctl } from "./simctl.ts";
+
+const root = path.resolve(import.meta.dirname, "..");
+const app = path.join(root, "apps/counter");
+const { platform, name: device, udid = "", serial = "" } = target();
+const isIos = platform === "ios";
+const local = isIos ? "items" : "entries";
+
+const HOST_THREW = "threw the Android host threw";
+const READY = 'document.querySelector(".count") != null';
+const RAISE = "abs(-9223372036854775808 + 0 * length(key))";
+
+const HELPERS = `
+globalThis.settle = (request) => new Promise((resolve) => {
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => resolve(request.error.name);
+});
+globalThis.openNotes = () => new Promise((resolve) => {
+  const request = indexedDB.open("notes", 1);
+  request.onupgradeneeded = () => request.result.createObjectStore("notes");
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => resolve(request.error.name);
+});
+globalThis.ended = (transaction) => new Promise((resolve) => {
+  transaction.oncomplete = () => resolve("complete");
+  transaction.onabort = () => resolve(transaction.error.name);
+});
+globalThis.putNote = async (key) => {
+  const transaction = (await openNotes()).transaction("notes", "readwrite");
+  transaction.objectStore("notes").put("note " + key, key);
+  return ended(transaction);
+};
+globalThis.fillNotes = async (count) => {
+  const transaction = (await openNotes()).transaction("notes", "readwrite");
+  for (let key = 0; key < count; key++)
+    transaction.objectStore("notes").put("note ".padEnd(300, "x"), 1000 + key);
+  return ended(transaction);
+};
+globalThis.countNotes = async () => {
+  const db = await openNotes();
+  return typeof db === "string" ? db : settle(db.transaction("notes").objectStore("notes").count());
+};
+globalThis.readNotes = async () => {
+  const db = await openNotes();
+  if (typeof db === "string") return "open " + db;
+  const transaction = db.transaction("notes");
+  const end = ended(transaction);
+  const request = transaction.objectStore("notes").getAll();
+  const read = await new Promise((resolve) => {
+    request.onsuccess = () => resolve(String(request.result.length));
+    request.onerror = (event) => { event.preventDefault(); resolve("failed"); };
+  });
+  return read === "failed" ? end : read;
+};
+globalThis.item = (key) => {
+  try { return String(localStorage.getItem(key)); } catch (error) { return "threw " + error.message; }
+};
+true;`;
+
+const results: Array<[string, boolean]> = [];
+
+function check(name: string, isPassing: boolean, got: unknown = ""): void {
+  results.push([name, isPassing]);
+  process.stdout.write(
+    `${isPassing ? "ok" : "FAILED"} ${name}${isPassing ? "" : ` (${String(got)})`}\n`,
+  );
+}
+
+const dev = await startDev(app, {
+  launch: [platform],
+  on: device,
+  ready: READY,
+});
+const { id } = await devShell(app, platform);
+
+async function evaluate(code: string): Promise<unknown> {
+  return dev.drive("eval", [code], device);
+}
+
+function adb(...args: Array<string>): string {
+  return runAdb(serial, args);
+}
+
+const origin = String(await evaluate("location.origin"));
+
+function fileOf(scope: string): string {
+  if (!isIos) {
+    const digest = createHash("sha256")
+      .update(scope)
+      .digest("hex")
+      .slice(0, 24);
+    return `databases/nativium-${scope === origin ? "" : "data-"}${digest}.db`;
+  }
+  const name = scope.replaceAll(
+    /[^\dA-Z]/gi,
+    (character) =>
+      `%${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(2, "0")}`,
+  );
+  return path.join(
+    simctl(["get_app_container", udid, id, "data"]).trim(),
+    "Library/Application Support/Nativium/Storage",
+    `${name}.sqlite`,
+  );
+}
+
+const files = { local: fileOf(origin), data: fileOf(`${origin} data`) };
+
+function sql(file: string, text: string): string {
+  const input = `.timeout 5000\n${text}\n`;
+  return isIos
+    ? execFileSync("sqlite3", ["-bail", file], { input, encoding: "utf8" })
+    : runAdb(serial, ["shell", "run-as", id, "sqlite3", "-bail", file], {
+        input,
+      });
+}
+
+function tool(...args: Array<string>): string {
+  const [command = "", ...rest] = args;
+  return isIos
+    ? execFileSync(command, rest, { encoding: "utf8", stdio: "pipe" })
+    : adb("shell", "run-as", id, ...args);
+}
+
+function damage(file: string, query: string): () => void {
+  sql(file, "PRAGMA wal_checkpoint(TRUNCATE);");
+  const size = Number(sql(file, "PRAGMA page_size;"));
+  const page = Number(sql(file, query));
+  if (page <= 1 || Number.isNaN(page))
+    throw new Error(`no page to damage in ${file}`);
+  const block = String(((page - 1) * size) / 8);
+  const whole = `${file}.whole`;
+  tool("cp", file, whole);
+  const patch = (from: string, skip: string): void => {
+    tool(
+      "dd",
+      `if=${from}`,
+      `of=${file}`,
+      "bs=8",
+      "count=1",
+      `skip=${skip}`,
+      `seek=${block}`,
+      "conv=notrunc",
+    );
+  };
+  patch("/dev/zero", "0");
+  return () => {
+    patch(whole, block);
+    tool("rm", whole);
+  };
+}
+
+function plantFull(file: string, table: string): void {
+  sql(
+    file,
+    `CREATE TABLE planted (id INTEGER PRIMARY KEY AUTOINCREMENT);
+INSERT INTO planted VALUES (9223372036854775807);
+CREATE TRIGGER planted_full BEFORE INSERT ON ${table} BEGIN INSERT INTO planted VALUES (NULL); END;`,
+  );
+}
+
+function freeSpace(file: string): void {
+  sql(file, "DROP TRIGGER planted_full; DROP TABLE planted;");
+}
+
+function plantUnreadable(file: string, table: string, rows: string): void {
+  sql(
+    file,
+    `ALTER TABLE ${table} RENAME TO planted;
+CREATE VIEW ${table} AS SELECT ${table === "entries" && file === files.local ? "rowid, " : ""}key, CASE WHEN ${rows} THEN ${RAISE} ELSE value END AS value FROM planted;`,
+  );
+}
+
+function makeReadable(file: string, table: string): void {
+  sql(file, `DROP VIEW ${table}; ALTER TABLE planted RENAME TO ${table};`);
+}
+
+async function stop(): Promise<void> {
+  if (isIos) simctl(["terminate", udid, id]);
+  else adb("shell", "am", "force-stop", id);
+  await delay(500);
+}
+
+async function start(): Promise<void> {
+  const server = withToken(dev.url);
+  if (isIos) simctl(["launch", udid, id, "-nativiumServer", server]);
+  else
+    adb(
+      "shell",
+      "am",
+      "start",
+      "-n",
+      `${id}/${DEV_ACTIVITY}`,
+      "--es",
+      "nativiumServer",
+      server,
+      "--es",
+      "nativiumDevice",
+      device,
+    );
+  if (
+    !(await isEventually(
+      async () =>
+        (await evaluate(`globalThis.isOld == null && ${READY}`)) === true,
+    ))
+  )
+    throw new Error("the app didn't come back after a relaunch");
+  await evaluate(HELPERS);
+}
+
+async function relaunch(): Promise<void> {
+  await evaluate("globalThis.isOld = true");
+  await stop();
+  await start();
+}
+
+function hide(): void {
+  if (isIos) simctl(["launch", udid, "com.apple.Preferences"]);
+  else adb("shell", "input", "keyevent", "KEYCODE_HOME");
+}
+
+try {
+  await evaluate(HELPERS);
+  for (const key of [1, 2, 3]) await evaluate(`putNote(${key})`);
+  await evaluate('localStorage.setItem("kept", "yes")');
+  check(
+    "three notes are stored",
+    await isEventually(async () => (await evaluate("countNotes()")) === 3),
+  );
+
+  const long = '"aé€😀".repeat(60_000)';
+  const odd: Array<[string, string, string | null]> = [
+    [
+      "ending in half a surrogate pair",
+      String.raw`"a\ud83d"`,
+      isIos ? String.raw`"a\ufffd"` : null,
+    ],
+    [
+      "with half a surrogate pair in the middle",
+      String.raw`"a\ud83db"`,
+      isIos ? String.raw`"a\ufffdb"` : String.raw`"a\ud83d\udc62"`,
+    ],
+    ["with a NUL in the middle", String.raw`"a\0b"`, null],
+    [
+      "over 512 KiB ending in half a surrogate pair",
+      String.raw`${long} + "\ud83d"`,
+      isIos ? String.raw`${long} + "\ufffd"` : null,
+    ],
+  ];
+  for (const [index, [, code]] of odd.entries())
+    await evaluate(`localStorage.setItem("odd ${index}", ${code}); true`);
+  const count = `SELECT count(*) FROM ${local} WHERE key LIKE 'odd %';`;
+  await isEventually(
+    () => sql(files.local, count).trim() === String(odd.length),
+    20_000,
+  );
+  await relaunch();
+  for (const [index, [name, code, known]] of odd.entries()) {
+    const got = await evaluate(
+      `(() => { const got = localStorage.getItem("odd ${index}") ?? "", want = ${known ?? code}; const at = Math.max(0, want.length - 3); return got === want ? "same" : got.length + " of " + want.length + ": " + Array.from({ length: 6 }, (_, i) => got.charCodeAt(at + i).toString(16)).join(" "); })()`,
+    );
+    check(
+      known == null
+        ? `localStorage keeps a value ${name}`
+        : `localStorage still changes a value ${name} to ${known.replace(long, "...")} (expected: webapi/localstorage-half-surrogates)`,
+      got === "same",
+      got,
+    );
+    await evaluate(`localStorage.removeItem("odd ${index}"); true`);
+  }
+
+  await relaunch();
+  plantUnreadable(files.data, "entries", "1");
+  const opened = await evaluate("readNotes()");
+  makeReadable(files.data, "entries");
+  check(
+    "a SQLite error on the schema fails the open",
+    opened === "open UnknownError",
+    opened,
+  );
+  await relaunch();
+  const kept = await evaluate("countNotes()");
+  check("the notes are there on the next launch", kept === 3, kept);
+
+  await relaunch();
+  const last = "key = (SELECT max(key) FROM planted WHERE key < x'03')";
+  plantUnreadable(files.data, "entries", last);
+  const read = await evaluate("readNotes()");
+  makeReadable(files.data, "entries");
+  check(
+    "a SQLite error after the first records fails the read",
+    read === "UnknownError",
+    read,
+  );
+
+  await relaunch();
+  plantFull(files.data, "entries");
+  const full = await evaluate("putNote(4)");
+  freeSpace(files.data);
+  check(
+    "a full disk aborts the transaction with QuotaExceededError",
+    full === "QuotaExceededError",
+    full,
+  );
+
+  plantFull(files.local, local);
+  await evaluate('localStorage.setItem("queued", "first")');
+  await delay(1000);
+  await evaluate('localStorage.setItem("queued", "second")');
+  await evaluate('localStorage.removeItem("kept")');
+  await delay(1000);
+  const alive = await evaluate('item("queued")');
+  check("the app runs on with a full disk", alive === "second", alive);
+  const stored = `SELECT key || '=' || value FROM ${local} WHERE key IN ('queued', 'kept');`;
+  const before = sql(files.local, stored).trim();
+  check("nothing is stored on a full disk", before === "kept=yes", before);
+  freeSpace(files.local);
+  check(
+    "the queued writes are stored once space returns",
+    await isEventually(
+      () => sql(files.local, stored).trim() === "queued=second",
+      20_000,
+    ),
+    sql(files.local, stored).trim(),
+  );
+
+  plantFull(files.local, local);
+  const failed = Date.now();
+  await evaluate('localStorage.setItem("queued", "third")');
+  await delay(500);
+  freeSpace(files.local);
+  await evaluate('localStorage.setItem("queued", "fourth")');
+  const isStored = await isEventually(
+    () => sql(files.local, stored).trim() === "queued=fourth",
+    20_000,
+  );
+  const took = Date.now() - failed;
+  check(
+    "a new write is stored at once after a failed one, before the retry at 5 s",
+    isStored && took < 4500,
+    `${took} ms`,
+  );
+
+  await relaunch();
+  plantUnreadable(files.local, local, "1");
+  const unread = [
+    await evaluate('item("queued")'),
+    await evaluate('item("queued")'),
+  ];
+  makeReadable(files.local, local);
+  check(
+    "localStorage reports a SQLite error on every read until it can read",
+    unread.every((value) =>
+      String(value).includes(isIos ? "integer overflow" : HOST_THREW),
+    ),
+    unread.join(", "),
+  );
+  const again = await evaluate('item("queued")');
+  check("localStorage reads again afterward", again === "fourth", again);
+
+  await evaluate("fillNotes(400)");
+  await evaluate('localStorage.setItem("kept", "again")');
+  const firstPage = (table: string): string =>
+    `SELECT rootpage FROM sqlite_master WHERE name = '${table}';`;
+  for (const [name, page, expected] of [
+    ["the first page", firstPage("entries"), "open UnknownError"],
+    [
+      "a page in the middle",
+      "SELECT page_count / 2 FROM pragma_page_count;",
+      "UnknownError",
+    ],
+  ] as const) {
+    await isEventually(
+      () => sql(files.local, stored).includes("kept=again"),
+      20_000,
+    );
+    await evaluate("globalThis.isOld = true");
+    await stop();
+    const mend = damage(files.data, page);
+    await start();
+    const got = await evaluate("readNotes()");
+    check(
+      `a file with damage in ${name} fails the read`,
+      got === expected,
+      got,
+    );
+    await stop();
+    mend();
+    await start();
+    const whole = await evaluate("readNotes()");
+    check(
+      `every record is there once ${name} is mended${isIos ? " (a guard: iOS passed before the fix)" : ""}`,
+      whole === "403",
+      whole,
+    );
+  }
+
+  await evaluate("globalThis.isOld = true");
+  await stop();
+  const mend = damage(files.local, firstPage(local));
+  await start();
+  const damaged = await evaluate('item("kept")');
+  check(
+    "localStorage reports a damaged file",
+    String(damaged).includes(isIos ? "malformed" : HOST_THREW),
+    damaged,
+  );
+  await stop();
+  mend();
+  await start();
+  const mended = await evaluate('item("kept")');
+  check(
+    "localStorage is there once the file is mended",
+    mended === "again",
+    mended,
+  );
+
+  for (const [name, key, value] of [
+    ["a value that fills the quota", "large", 4_999_985],
+    ["a key of 3,000,000 characters", "k".repeat(3_000_000), 1000],
+  ] as const) {
+    const code = `"aé€".repeat(2_000_000).slice(0, ${value})`;
+    const at = key.length > 10 ? `"k".repeat(${key.length})` : `"${key}"`;
+    await evaluate(
+      `localStorage.clear(); localStorage.setItem("empty", ""); localStorage.setItem(${at}, ${code}); true`,
+    );
+    const size = `SELECT count(*) FROM ${local} WHERE length(value) = ${value} AND length(key) = ${key.length};`;
+    if (!(await isEventually(() => sql(files.local, size).trim() === "1")))
+      throw new Error(`${name} was never stored`);
+    await relaunch();
+    const got = await evaluate(
+      `(() => { try { return [localStorage.length, localStorage.getItem("empty") === "", localStorage.getItem(${at}) === ${code}].join(); } catch (error) { return "threw " + error.message; } })()`,
+    );
+    check(
+      `localStorage reads ${name} after a relaunch`,
+      got === "2,true,true",
+      got,
+    );
+    sql(files.local, `DELETE FROM ${local};`);
+    await relaunch();
+  }
+
+  if (isIos) {
+    const folder = path.join(
+      simctl(["get_app_container", udid, id, "data"]).trim(),
+      "Library/Caches",
+    );
+    await evaluate('sessionStorage.setItem("under", "an alert"); true');
+    await evaluate('setTimeout(() => alert("open"), 100); true');
+    await delay(2000);
+    hide();
+    const isSaved = await isEventually(
+      () =>
+        readdirSync(folder).some(
+          (name) =>
+            name.startsWith("dev.nativium.session.") &&
+            readFileSync(path.join(folder, name), "utf8").includes("an alert"),
+        ),
+      10_000,
+    );
+    check("sessionStorage is saved when the app hides under an alert", isSaved);
+    await stop();
+  } else {
+    const didReload = async (): Promise<boolean> => {
+      await evaluate(
+        "globalThis.isOld = true; setTimeout(() => location.reload(), 200); true",
+      );
+      await delay(1000);
+      return isEventually(
+        async () =>
+          (await evaluate(`globalThis.isOld == null && ${READY}`)) === true,
+        30_000,
+      );
+    };
+    if (!(await didReload())) throw new Error("the app didn't reload");
+    await evaluate("globalThis.isOld = true");
+    await stop();
+    const caches = tool("ls", "databases")
+      .split(/\s+/)
+      .filter((name) => /^nativium-[\da-f]{24}\.db$/.test(name))
+      .map((name) => `databases/${name}`)
+      .filter((file) => file !== files.local);
+    if (caches.length < 2)
+      throw new Error(
+        "the page and the service workers should each have a cache database",
+      );
+    const mends = caches.map((file) => {
+      sql(file, "INSERT OR REPLACE INTO entries VALUES ('planted', 'kept');");
+      return damage(file, firstPage("entries"));
+    });
+    await start();
+    const pid = adb("shell", "pidof", id).trim();
+    const isBack = await didReload();
+    await delay(2000);
+    let after = "none";
+    try {
+      after = adb("shell", "pidof", id).trim();
+    } catch {}
+    check(
+      "the app reloads with a damaged cache database",
+      isBack && after === pid,
+      `back: ${isBack}, process ${pid} then ${after}`,
+    );
+    await stop();
+    for (const mend of mends) mend();
+    const left = caches.map((file) =>
+      sql(file, "SELECT value FROM entries WHERE key = 'planted';").trim(),
+    );
+    for (const file of caches)
+      sql(file, "DELETE FROM entries WHERE key = 'planted';");
+    check(
+      "the cache database keeps its rows",
+      left.every((value) => value === "kept"),
+      left.join(","),
+    );
+  }
+  await start();
+
+  const hiding: Array<[string, number, number]> = [
+    ["right after the app hides", 0, 0],
+  ];
+  if (!isIos)
+    hiding.push(["after 2 seconds of work in the handler", 2000, 6000]);
+  for (const [name, busy, wait] of hiding) {
+    await relaunch();
+    await evaluate(`
+      document.addEventListener("visibilitychange", () => {
+        const end = Date.now() + ${busy};
+        while (Date.now() < end);
+        localStorage.setItem("visibilitychange", "${busy}");
+        void putNote("hidden ${busy}");
+      });
+      addEventListener("pagehide", () => {
+        localStorage.setItem("pagehide", "${busy}");
+        globalThis.isHidden = true;
+      });
+      globalThis.isOld = true;`);
+    hide();
+    if (
+      wait === 0 &&
+      !(await isEventually(
+        async () => (await evaluate("globalThis.isHidden === true")) === true,
+      ))
+    )
+      throw new Error("the page never heard that the app hid");
+    await delay(wait);
+    await stop();
+    await start();
+    const saved = await evaluate(
+      '[item("visibilitychange"), item("pagehide")].join()',
+    );
+    check(
+      `localStorage keeps what the page saved when it was killed ${name} (a guard: passed before the fix)`,
+      saved === `${busy},${busy}`,
+      saved,
+    );
+    if (wait === 0) continue;
+    const note = await evaluate(
+      `openNotes().then((db) => settle(db.transaction("notes").objectStore("notes").count("hidden ${busy}")))`,
+    );
+    check(
+      `IndexedDB keeps what the page saved when it was killed ${name} (a guard: passed before the fix)`,
+      note === 1,
+      note,
+    );
+  }
+} finally {
+  await dev.close();
+  try {
+    await stop();
+  } catch {}
+  if (!isIos) adb("reverse", "--remove-all");
+}
+process.exitCode = suiteExit(results);

@@ -1484,7 +1484,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   for (NSInteger scope = 0; scope < 2; scope++) {
     jsi::Object store(rt);
     method(store, "load", 0, [scope](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
-      return jsi::Value(jsString(rt, [engine->_delegate engineStorageLoad:scope]));
+      id items = [engine->_delegate engineStorageLoad:scope];
+      if ([items isKindOfClass:NSError.class]) throw jsi::JSError(rt, [items localizedDescription].UTF8String);
+      return jsi::Value(jsString(rt, items));
     });
     method(store, "set", 1, [scope](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
       NSString *value = count >= 2 && args[1].isString() ? string(rt, args[1]) : nil;
@@ -2060,9 +2062,10 @@ static jsi::Object fieldObject(jsi::Runtime &rt, SNFieldText *field) {
   }];
 }
 
-- (void)visibility:(BOOL)hidden {
+- (void)visibility:(BOOL)hidden done:(dispatch_block_t)done {
   [self toJs:^{
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "visibility", static_cast<bool>(hidden)); });
+    done();
   }];
 }
 
